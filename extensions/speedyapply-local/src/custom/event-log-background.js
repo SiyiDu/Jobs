@@ -1,6 +1,6 @@
 import { stableStringify } from "./stable-value.js";
 import { diagnosticEvidence } from "./diagnostic-evidence.js";
-import { boundEventLog } from "./event-log-limits.js";
+import { boundEventLog, serviceRecord } from "./event-log-limits.js";
 import {
   DiagnosticUploadError,
   diagnosticRejection,
@@ -317,14 +317,18 @@ export function initializeEventLogBackground() {
             delete state.applications[key];
             delete state.retentions?.[key];
           }
+        // Capacity never drops an unacknowledged run. Pinned and case-retained
+        // runs the service has acknowledged are kept there too, so they go
+        // after ordinary runs; nothing releases their old markers any more.
+        const retained = (row) =>
+          row.pinned || !!row.data.caseRetention?.unresolvedCaseIds.length;
         const disposable = Object.entries(state.applications)
-          .filter(
-            ([, row]) =>
-              !row.pinned &&
-              !row.data.caseRetention?.unresolvedCaseIds.length &&
-              row.ack === row.revision,
-          )
-          .sort((a, b) => a[1].data.lastSeen - b[1].data.lastSeen);
+          .filter(([, row]) => row.ack === row.revision)
+          .sort(
+            (a, b) =>
+              Number(retained(a[1])) - Number(retained(b[1])) ||
+              a[1].data.lastSeen - b[1].data.lastSeen,
+          );
         while (
           Object.keys(state.applications).length > MAX_RUNS ||
           store.size(state) > MAX_ARCHIVE_BYTES
@@ -359,9 +363,10 @@ export function initializeEventLogBackground() {
             rejected[url].retryAt > Date.now()
           )
             continue;
-          const size = bytes(entry.data);
+          const item = forUpload ? serviceRecord(entry.data) : entry.data;
+          const size = bytes(item);
           if (used + size > budget || items.length >= 10) continue;
-          items.push(entry.data);
+          items.push(item);
           ack.push({ url, revision: entry.revision });
           used += size;
         }
@@ -454,9 +459,8 @@ export function initializeEventLogBackground() {
             bytes: store.size(state),
             unacked: pendingRuns.length,
             retained: rows.filter(kept).length,
-            disposable: rows.filter(
-              (row) => row.ack === row.revision && !kept(row),
-            ).length,
+            // Acknowledged runs, retained ones included, can make room.
+            disposable: rows.filter((row) => row.ack === row.revision).length,
             oldestAt: rows.length
               ? Math.min(...rows.map((row) => row.data.firstSeen))
               : 0,

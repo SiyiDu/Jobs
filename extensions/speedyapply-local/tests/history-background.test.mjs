@@ -1190,3 +1190,82 @@ test("failed durable capture and archive state reach the service without the pri
   await h.api.sync();
   assert.equal(calls.filter((call) => call.health).length, 1);
 });
+
+test("a full archive makes room from acknowledged retained runs, never unacknowledged ones", async () => {
+  const h = setup();
+  await h.api.capture(report());
+  const prototype = Object.values(archive(h.local).applications)[0];
+  const base = prototype.data.lastSeen;
+  const rows = Object.fromEntries(
+    Array.from({ length: 999 }, (_, i) => {
+      const row = structuredClone(prototype);
+      row.ack = row.revision;
+      row.data.lastSeen = base + 10 + i;
+      if (i % 2) row.pinned = true;
+      else row.data.caseRetention = { revision: 1, unresolvedCaseIds: ["old"] };
+      return ["retained-" + i, row];
+    }),
+  );
+  // The oldest run is the only one the service has not acknowledged.
+  rows["pending-0"] = { ...structuredClone(prototype), ack: 0 };
+  h.local.jobsDiagnosticHistoryV1 = { applications: rows };
+  await h.api.capture({ ...report(2), observedAt: base + 5000 });
+  const kept = archive(h.local).applications;
+  assert.equal(Object.keys(kept).length, 1000);
+  assert(kept["pending-0"], "unacknowledged run kept");
+  assert.equal(kept["retained-0"], undefined, "oldest retained run evicted");
+  assert(kept["retained-1"]);
+  assert(Object.values(kept).some((row) => row.data.url.includes("Role_R2")));
+  const health = await h.api.health();
+  assert.equal(health.archive.unacked, 2);
+  assert.equal(health.archive.disposable, 998);
+});
+
+test("uploads trim stored field text to the service limits and keep field identity", async () => {
+  const h = connectedHistory();
+  const longId = (suffix) => "control-" + "x".repeat(100) + suffix;
+  const value = report();
+  value.fields = [
+    { ...value.fields[0], id: longId("a"), kind: " ", status: "s".repeat(200) },
+    { ...value.fields[0], id: longId("b"), kind: "text" },
+  ];
+  value.events.push({
+    at: value.startedAt + 2,
+    type: "auto_known_answer_applied",
+    fieldId: longId("a"),
+  });
+  await h.api.capture(value);
+  const sent = [];
+  h.context.fetch = async (_, options) => {
+    sent.push(JSON.parse(options.body));
+    return Response.json({
+      historyAccepted: true,
+      eventLog: 1,
+      historyEvidence: 1,
+    });
+  };
+  await h.api.sync();
+  const run = sent.find((body) => body.history.length).history[0];
+  const fields = run.events.filter((event) => event.field);
+  assert.equal(fields.length, 2);
+  for (const event of run.events)
+    if (event.fieldId) assert([...event.fieldId].length <= 80, event.fieldId);
+  for (const event of fields) {
+    assert.equal(event.fieldId, event.field.id);
+    assert([...event.field.status].length <= 80);
+    assert(event.field.kind.trim());
+  }
+  assert.notEqual(fields[0].field.id, fields[1].field.id);
+  assert.equal(fields[0].field.kind, "unknown");
+  assert(
+    run.events.some(
+      (event) =>
+        event.type === "auto_known_answer_applied" &&
+        event.fieldId === fields[0].field.id,
+    ),
+  );
+  assert.equal(run.truncated, true);
+  // The local archive keeps the original record; only the upload is bounded.
+  const local = Object.values(archive(h.local).applications)[0].data;
+  assert(local.events.some((event) => event.fieldId === longId("a")));
+});
