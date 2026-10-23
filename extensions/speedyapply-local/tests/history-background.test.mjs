@@ -360,7 +360,11 @@ test("archive capacity never evicts pinned or unacknowledged runs", async () => 
   };
   const before = JSON.stringify(h.local);
   await assert.rejects(h.api.capture(report(2)), /存储已满/);
-  assert.equal(JSON.stringify(h.local), before);
+  // Only the fixed failure cause is added for the service health report.
+  const { jobsDiagnosticCaptureV1: failure, ...after } = h.local;
+  assert.equal(JSON.stringify(after), before);
+  assert.equal(failure.failure, "archive_full");
+  assert.equal((await h.api.health()).archive.disposable, 0);
 });
 
 test("an old connection acknowledgement leaves synthetic history pending for the current connection", async () => {
@@ -1134,4 +1138,55 @@ test("answer batch counts survive restart, discard text, and wait for service ca
   await h.api.sync();
   assert.deepEqual(calls.at(-1).history[0].events.at(-1).answerUsage, usage);
   assert.equal((await h.api.pending(300000)).items.length, 0);
+});
+
+test("failed durable capture and archive state reach the service without the private viewer", async () => {
+  const h = connectedHistory();
+  await h.api.capture(report());
+  const set = h.context.chrome.storage.local.set;
+  h.context.chrome.storage.local.set = async (data) => {
+    if (Object.keys(data).some((k) => k.startsWith("jobsDiagnosticRunV2:")))
+      throw Error("QUOTA_BYTES quota exceeded PRIVATE_ANSWER");
+    return set(data);
+  };
+  await assert.rejects(
+    h.api.capture({ ...report(2), observedAt: Date.now() + 5 }),
+  );
+  h.context.chrome.storage.local.set = set;
+  const calls = [];
+  h.context.fetch = async (_, options) => {
+    calls.push(JSON.parse(options.body));
+    return Response.json({
+      historyAccepted: true,
+      eventLog: 1,
+      historyEventMetrics: 1,
+      historyEvidence: 1,
+      historyAnswerUsage: 1,
+      historyHealth: 1,
+    });
+  };
+  await h.api.sync();
+  const reports = calls.filter((call) => call.health);
+  assert.equal(reports.length, 1);
+  const { health } = reports[0];
+  assert.deepEqual(reports[0].history, []);
+  assert.equal(health.capture.failure, "storage_quota");
+  assert.equal(health.capture.failures, 1);
+  assert.deepEqual(
+    { ...health.archive, bytes: undefined, oldestAt: undefined },
+    {
+      runs: 1,
+      unacked: 1,
+      retained: 0,
+      disposable: 0,
+      bytes: undefined,
+      oldestAt: undefined,
+    },
+  );
+  assert(health.archive.bytes > 0 && health.newestLocalAt > 0);
+  assert(!JSON.stringify(calls.map((c) => c.health)).includes("PRIVATE"));
+  // The run itself still uploads; a later sync inside the interval sends no report.
+  assert(calls.some((call) => call.history.length === 1));
+  await h.api.sync();
+  assert.equal(calls.filter((call) => call.health).length, 1);
 });

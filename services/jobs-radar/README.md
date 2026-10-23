@@ -42,7 +42,7 @@ The private website uses its own approved session. Approve a browser request usi
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install -r requirements-audit.txt -e '.[dev]'
+.venv/bin/pip install -r requirements-lock.txt -e '.[dev]'
 .venv/bin/python -m ruff check .
 .venv/bin/python -m pytest tests -q
 cd web
@@ -53,11 +53,9 @@ npm run build
 
 Ruff is pinned in the `dev` extra and checks unused imports/locals (`F401`/`F841`) across runtime code, deployment helpers and tests. Intentional compatibility exports and imported pytest fixtures are explicit aliases; registered validators remain in place. The release receipt requires this check before tests.
 
-On Windows use `.venv/Scripts/python.exe` and a workspace-local pytest `--basetemp` when the system temporary directory is restricted. Local full-suite validation includes the recovery-content auditor and its pinned PDF parser in `requirements-audit.txt`; production continues to install only `requirements-lock.txt`. Linux process/resource tests need a separate bounded Linux environment, and an environment skip is not a pass. Docker compiles the service and website from the same committed tree. Static output is generated from `web/`, not reused from the running host. Plugin builds are a separate artifact whose loaded version must be verified.
+On Windows use `.venv/Scripts/python.exe` and a workspace-local pytest `--basetemp` when the system temporary directory is restricted. Production installs only `requirements-lock.txt`; the `dev` extra adds the pinned checkers. Linux process/resource tests need a separate bounded Linux environment, and an environment skip is not a pass. Docker compiles the service and website from the same committed tree. Static output is generated from `web/`, not reused from the running host. Plugin builds are a separate artifact whose loaded version must be verified.
 
 Use only committed [release.sh](deploy/release.sh): `--build` builds exact archived source on the fixed local macOS or WSL Docker Desktop engine, `--rehearse` uses local synthetic data on WSL, and `release --artifact <directory>` verifies and imports that artifact before switching production. `release --image-id sha256:<64 hex>` accepts an already verified image of the exact commit; `--rollback` uses a compatible recorded image/archive pair. Production build, import-smoke and rehearsal paths are disabled. See [the release contract](deploy/RELEASE.md). Do not copy individual service files to production. The driver pauses writers, verifies database/attachment backup, previews migration, applies it transactionally and checks the matching website. Startup probes have no network or published ports. Failures before public startup can restore matching code/data; once public startup is issued, failures stop the service and preserve possible new writes for review.
-
-The pre-v2 image cannot read the new schema. Its [offline recovery procedure](deploy/LEGACY_RECOVERY.md) preserves a complete current backup and checks old-code reads and non-application writes on a disposable projection. This is not a full online rollback. Do not expose the projection publicly or restart automatic applications from it.
 
 Website-only changes have an independent release path in the same repository:
 on Windows run `./services/jobs-radar/deploy/web.ps1 Build` from the repository

@@ -23,6 +23,7 @@ from typing import Any, Literal
 class DiagnosticRequest(RequestModel):
     protocolVersion: Literal[1]
     history: list[dict[str, Any]]
+    health: dict[str, Any] | None = None
 
 
 class ControlRequest(RequestModel):
@@ -96,13 +97,15 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     from .answer_jobs import AnswerJobs
     answer_jobs = AnswerJobs(store, answers)
     api = RouteAPI(server)
-    from .event_log import Diagnostics
+    from .event_log import Diagnostics, rejection
     diagnostics = Diagnostics(store)
     def profile_access(request):
         auth = request.headers.get('authorization', '')
         return profiles.authenticate(auth[7:] if auth.startswith('Bearer ') else '')
 
-    @api.route('/api/extension/diagnostics', ['POST'], profile_access, DiagnosticRequest, max_bytes=2 * 1024 * 1024)
+    # The extension maps these fixed validator messages to its rejection causes.
+    @api.route('/api/extension/diagnostics', ['POST'], profile_access, DiagnosticRequest, max_bytes=2 * 1024 * 1024,
+               error_response=lambda error: json_response({'error': rejection(error)}, 400))
     def extension_diagnostics(request, payload, device):
         return diagnostics.receive(device, payload.model_dump())
     def response(value,status=200):

@@ -220,7 +220,7 @@ def test_history_keeps_unrecognized_questions_with_structure_only(history):
 
 def test_history_metrics_survive_storage_restart_and_empty_capability_probe(history):
     store, control, send = history
-    assert send([]) == {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1}
+    assert send([]) == {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1, 'historyHealth': 1}
     assert control.history()['applications'] == []
     p = packet()
     p['events'] = [

@@ -13,6 +13,50 @@ from .job_match import job_key
 RETENTION_DAYS = 30
 MAX_RUNS = 2000
 MAX_BYTES = 160_000
+MAX_DEVICES = 50
+# Fixed reasons and event types only; exception text from parsers can echo input.
+SAFE_CODE = re.compile(r'[a-z][a-z0-9_]{0,59}')
+SAFE_REASON = re.compile(r'[A-Za-z][A-Za-z0-9 ;,.\[\]_-]{2,119}')
+
+
+def rejection(error):
+    """The validator's fixed message for a rejected packet, never raw input."""
+    message = str(error) if isinstance(error, ValueError) else ''
+    return message if SAFE_REASON.fullmatch(message) else 'Invalid request data'
+
+
+def health_record(value, now):
+    """The browser's own archive/capture/transport state, as counts and codes."""
+    from .validation import shape, integer, text
+    def code(v):
+        if not isinstance(v, str) or not SAFE_CODE.fullmatch(v):
+            raise ValueError('Invalid diagnostic health code')
+        return v
+    def times(v):
+        return integer(v, now + 60_000)
+    def fields(value, codes=(), clocks=(), counts=()):
+        shape(value, (), (*codes, *clocks, *counts))
+        return {k: code(v) if k in codes else times(v) if k in clocks else integer(v, 10**12)
+                for k, v in value.items()}
+    shape(value, ('at', 'state', 'archive'),
+          ('build', 'pending', 'checkedAt', 'lastAckAt', 'newestLocalAt', 'failure', 'capture'))
+    result = fields({k: v for k, v in value.items() if k not in ('build', 'archive', 'failure', 'capture')},
+                    ('state',), ('at', 'checkedAt', 'lastAckAt', 'newestLocalAt'), ('pending',))
+    if 'build' in value:
+        result['build'] = text(value['build'], 80)
+    result['archive'] = fields(value['archive'], ('error',), ('oldestAt',),
+                               ('runs', 'bytes', 'unacked', 'retained', 'disposable'))
+    if 'failure' in value:
+        result['failure'] = fields(value['failure'], ('reason',), ('at',), ('httpStatus',))
+    if 'capture' in value:
+        result['capture'] = fields(value['capture'], ('failure',), ('failureAt',), ('failures',))
+    return result
+
+
+def note_device(c, device, now, **changes):
+    row = c.execute('SELECT data FROM browser_diagnostic_devices WHERE device=?', (device,)).fetchone()
+    data = {**(json.loads(row['data']) if row else {}), **changes, 'updatedAt': now}
+    c.execute('INSERT OR REPLACE INTO browser_diagnostic_devices VALUES(?,?,?)', (device, now, encoded(data)))
 
 
 def event_metrics(event):
@@ -124,9 +168,12 @@ def field_record(field, now):
     return f
 
 
-def validate(value, now):
+def validate(value, now, where=None):
     from .validation import shape, text, integer, boolean, sequence, safe_url
     from .public_job_url import public_job_url
+    # Where a rejection happened, as structure only, for the device's record.
+    where = {} if where is None else where
+    where.update(part='header')
     shape(value, ('schemaVersion', 'runId', 'build', 'url', 'ats', 'firstSeen', 'lastSeen', 'snapshots', 'events', 'truncated'), ('caseRetention',))
     if value['schemaVersion'] != 2:
         raise ValueError('Diagnostic schema version 2 is required')
@@ -143,7 +190,8 @@ def validate(value, now):
                                    'unresolvedCaseIds': sorted(case_ids)}
     if result['firstSeen'] > result['lastSeen']:
         raise ValueError('Invalid history timestamps')
-    for snapshot in sequence(value['snapshots'], 60):
+    for index, snapshot in enumerate(sequence(value['snapshots'], 60)):
+        where.update(part='snapshot', index=index)
         shape(snapshot, ('at', 'document', 'phase', 'step', 'fields'), ('unrecognized',))
         item = dict(at=integer(snapshot['at'], now + 60_000, 1),
                     document=text(snapshot['document'], 128), phase=text(snapshot['phase'], 80),
@@ -162,7 +210,10 @@ def validate(value, now):
                                                  reason=text(entry['reason'], 40),
                                                  structure=text(entry['structure'], 800, empty=True)))
         result['snapshots'].append(item)
-    for event in sequence(value['events'], 1500):
+    for index, event in enumerate(sequence(value['events'], 1500)):
+        kind = event.get('type') if isinstance(event, dict) else None
+        where.update(part='event', index=index,
+                     eventType=kind if isinstance(kind, str) and SAFE_CODE.fullmatch(kind) else 'unknown')
         shape(event, ('at', 'document', 'type'), ('fieldId', 'phase', 'build', 'timing', 'visibility', 'answerUsage', 'sequence', 'evidence', 'trace', 'decision', 'field'))
         item = dict(at=integer(event['at'], now + 60_000), document=text(event['document'], 128),
                     type=text(event['type'], 80))
@@ -191,6 +242,9 @@ def validate(value, now):
             if item['field'] is None: continue
             if item.get('fieldId') != item['field']['id']: raise ValueError('Field observation identity mismatch')
         result['events'].append(item)
+    for key in ('index', 'eventType'):
+        where.pop(key, None)
+    where['part'] = 'size'
     if len(encoded(result).encode()) > MAX_BYTES:
         raise ValueError('History packet is too large')
     return event_only(result)
@@ -214,6 +268,7 @@ def initialize(c):
     c.execute('CREATE INDEX IF NOT EXISTS browser_diagnostic_recent ON browser_diagnostic_history(last_seen DESC,id DESC)')
     c.execute('CREATE TABLE IF NOT EXISTS browser_diagnostic_pins(id TEXT PRIMARY KEY,case_ref TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS browser_diagnostic_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS browser_diagnostic_devices(device TEXT PRIMARY KEY,updated_at INTEGER NOT NULL,data TEXT NOT NULL)')
     c.execute("INSERT OR IGNORE INTO browser_diagnostic_settings VALUES('redaction_salt',?)", (secrets.token_hex(32),))
 
 
@@ -280,6 +335,9 @@ def cleanup(c, now=None):
         ) DELETE FROM browser_diagnostic_history WHERE id IN (SELECT id FROM ordinary)
         AND (last_seen<? OR id NOT IN (SELECT id FROM ordinary ORDER BY last_seen DESC,id DESC LIMIT ?))''',
         (now - RETENTION_DAYS * 86400000, MAX_RUNS))
+    c.execute('''DELETE FROM browser_diagnostic_devices WHERE updated_at<? OR device NOT IN
+        (SELECT device FROM browser_diagnostic_devices ORDER BY updated_at DESC LIMIT ?)''',
+        (now - RETENTION_DAYS * 86400000, MAX_DEVICES))
 
 
 def pin(c, history_id, case_ref=None):
@@ -301,14 +359,32 @@ class Diagnostics:
 
     def receive(self, device, payload):
         from .validation import shape, sequence
-        shape(payload, ('protocolVersion', 'history'))
+        if payload.get('health') is None:
+            payload.pop('health', None)
+        shape(payload, ('protocolVersion', 'history'), ('health',))
         if payload['protocolVersion'] != 1:
             raise ValueError('Diagnostic transport version 1 is required')
         now = self.clock()
-        items = [validate(v, now) for v in sequence(payload['history'], 10)]
+        # A rejected packet is otherwise invisible to agents: keep its fixed
+        # reason and structural position per device, then reject as before.
+        where, items = {}, []
+        try:
+            for index, value in enumerate(sequence(payload['history'], 10)):
+                where = {'item': index}
+                items.append(validate(value, now, where))
+            where = {'part': 'health'}
+            health = health_record(payload['health'], now) if 'health' in payload else None
+        except (ValueError, KeyError, TypeError) as error:
+            with self.store.connect(True) as c:
+                note_device(c, device, now, rejection={'at': now, 'reason': rejection(error), **where})
+            raise
         with self.store.connect(True) as c:
             save(c, device, items, now)
-        return {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1}
+            if items or health:
+                note_device(c, device, now, **({'acceptedAt': now} if items else {}),
+                            **({'health': health} if health else {}))
+        return {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1,
+                'eventLog': 1, 'historyHealth': 1}
 
     def history(self, application_id=None):
         with self.store.connect(True) as c:
@@ -347,7 +423,11 @@ def read(c, application_id=None):
             platform['aiFields'] += source in {'ai', 'model', 'ai-reviewed'}
             platform['manualFields'] += source in {'manual', 'remote', 'review'}
             platform['failedFields'] += bool(field['invalid'] or field['status'] in {'failed', 'validation_error', 'abstained'})
-    return {'retentionDays': RETENTION_DAYS, 'capacityRuns': MAX_RUNS, 'platformStats': stats, 'applications': [
+    # Each browser's own archive/capture/upload state and last rejected packet,
+    # so a missing run can be explained without the extension's private viewer.
+    devices = [dict(device=hashlib.sha256(r['device'].encode()).hexdigest()[:12], **json.loads(r['data']))
+               for r in c.execute('SELECT * FROM browser_diagnostic_devices ORDER BY updated_at DESC')]
+    return {'retentionDays': RETENTION_DAYS, 'capacityRuns': MAX_RUNS, 'platformStats': stats, 'uploadHealth': devices, 'applications': [
         dict(id=r['id'], url=r['url'], firstSeen=r['first_seen'], lastSeen=r['last_seen'],
              ats=(d := json.loads(r['data']))['ats'], runId=d.get('runId'), build=d.get('build'),
              jobKey=d.get('jobKey'), schemaVersion=d.get('schemaVersion', 1),

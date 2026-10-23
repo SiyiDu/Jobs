@@ -284,7 +284,7 @@ runs website tests/build/artifact validation, `python -m ruff check .` for the
 service's configured F401/F841 checks, and the full service pytest suite,
 and refuses source changes during validation. Python uses `JOBS_BUILD_PYTHON`,
 the existing service `.venv`, or the invoking Python in that order. From the
-service directory, install `python -m pip install -r requirements-audit.txt -e '.[dev]'`
+service directory, install `python -m pip install -r requirements-lock.txt -e '.[dev]'`
 into that environment first; pytest and the pinned Ruff must already be available.
 No private corpus or credentials enter the archive.
 A missing optional corpus remains an explicit skipped test, not acceptance.

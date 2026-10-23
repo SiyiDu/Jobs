@@ -387,29 +387,114 @@ export function initializeEventLogBackground() {
         await write(state, check ? { check, pendingAcks } : undefined);
       });
     }
-    const HEALTH = "jobsDiagnosticTransportV1";
+    const HEALTH = "jobsDiagnosticTransportV1",
+      CAPTURE = "jobsDiagnosticCaptureV1";
+    // Page callers keep the inspector working when a durable write fails, so
+    // the failure is otherwise invisible. Keep only a fixed cause.
+    function captureCause(error) {
+      const message = String(error?.message || "");
+      if (message.startsWith("诊断存储已满")) return "archive_full";
+      if (/^诊断记录不完整|incomplete diagnostic run/.test(message))
+        return "incomplete_record";
+      if (message.includes("storage budget")) return "metadata_budget";
+      if (/quota/i.test(message)) return "storage_quota";
+      return /^[A-Za-z]{1,40}$/.test(error?.name || "")
+        ? "other_" + error.name.toLowerCase()
+        : "other";
+    }
+    async function recordCapture(report) {
+      try {
+        return await capture(report);
+      } catch (error) {
+        const saved = /** @type {{failures?: number} | undefined} */ (
+          (await chrome.storage.local.get(CAPTURE))[CAPTURE]
+        );
+        await chrome.storage.local
+          .set({
+            [CAPTURE]: {
+              failure: captureCause(error),
+              failureAt: Date.now(),
+              failures: (saved?.failures || 0) + 1,
+            },
+          })
+          .catch(() => {});
+        throw error;
+      }
+    }
+    /** @returns {Promise<Record<string, any>>} */
     async function health() {
       const saved = /** @type {Record<string, any>} */ (
         (await chrome.storage.local.get(HEALTH))[HEALTH]
       ) || {
         state: "local",
       };
+      const capture = (await chrome.storage.local.get(CAPTURE))[CAPTURE];
       return serial(async () => {
-        const state = await read("__summary_only__");
-        const pendingRuns = Object.values(state.applications).filter(
-          (row) => row.ack !== row.revision,
-        );
+        let state;
+        try {
+          state = await read("__summary_only__");
+        } catch (error) {
+          return {
+            ...saved,
+            ...(capture ? { capture } : {}),
+            archive: { error: captureCause(error) },
+          };
+        }
+        const rows = Object.values(state.applications);
+        const pendingRuns = rows.filter((row) => row.ack !== row.revision);
+        const kept = (row) =>
+          row.pinned || row.data.caseRetention?.unresolvedCaseIds.length;
         return {
           ...saved,
           pending: pendingRuns.length,
-          newestLocalAt: Math.max(
-            0,
-            ...Object.values(state.applications).map(
-              (row) => row.data.lastSeen,
-            ),
-          ),
+          newestLocalAt: Math.max(0, ...rows.map((row) => row.data.lastSeen)),
+          ...(capture ? { capture } : {}),
+          archive: {
+            runs: rows.length,
+            bytes: store.size(state),
+            unacked: pendingRuns.length,
+            retained: rows.filter(kept).length,
+            disposable: rows.filter(
+              (row) => row.ack === row.revision && !kept(row),
+            ).length,
+            oldestAt: rows.length
+              ? Math.min(...rows.map((row) => row.data.firstSeen))
+              : 0,
+          },
         };
       });
+    }
+    // Counts, times and fixed codes only, in the service's health shape.
+    async function healthReport() {
+      const value = await health();
+      const time = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : undefined);
+      const code = (v) =>
+        typeof v === "string" && /^[a-z][a-z0-9_]{0,59}$/.test(v)
+          ? v
+          : undefined;
+      const failure = value.lastFailure;
+      return {
+        at: Date.now(),
+        state: code(value.state) || "local",
+        build: JobsBuildInfo?.id || "unknown",
+        pending: time(value.pending),
+        checkedAt: time(value.checkedAt),
+        lastAckAt: time(value.lastAckAt),
+        newestLocalAt: time(value.newestLocalAt),
+        ...(failure
+          ? {
+              failure: {
+                reason: code(failure.reason) || "other",
+                httpStatus: time(failure.httpStatus),
+                at: time(failure.at),
+              },
+            }
+          : {}),
+        ...(value.capture ? { capture: value.capture } : {}),
+        archive: value.archive.error
+          ? { error: value.archive.error }
+          : value.archive,
+      };
     }
     async function setHealth(value, epoch) {
       const previous =
@@ -436,7 +521,9 @@ export function initializeEventLogBackground() {
         },
       });
     }
-    let uploading;
+    let uploading,
+      healthReportedAt = 0;
+    const HEALTH_REPORT_MS = 300000;
     async function upload() {
       const epoch = JobsPrivateSession.epoch;
       await JobsSync.ready;
@@ -451,19 +538,12 @@ export function initializeEventLogBackground() {
         return;
       }
       const batch = await pending(495000, true);
-      if (!batch.items.length) return;
-      await setHealth(
-        {
-          state: "uploading",
-          checkedAt: Date.now(),
-          pending: batch.items.length,
-        },
-        epoch,
-      );
+      const reportDue = Date.now() - healthReportedAt >= HEALTH_REPORT_MS;
+      if (!batch.items.length && !reportDue) return;
       const origin = JobsBrand.origin;
       if (!origin) throw Error("Diagnostics connection is unavailable");
       JobsPrivateSession.assertCurrent(epoch);
-      const post = async (history) => {
+      const post = async (history, health = undefined) => {
         JobsPrivateSession.assertCurrent(epoch);
         const response = await fetch(origin + "/api/extension/diagnostics", {
           method: "POST",
@@ -473,7 +553,11 @@ export function initializeEventLogBackground() {
             "Content-Type": "application/json",
             Authorization: "Bearer " + connection.profileToken,
           },
-          body: JSON.stringify({ protocolVersion: 1, history }),
+          body: JSON.stringify({
+            protocolVersion: 1,
+            history,
+            ...(health ? { health } : {}),
+          }),
           signal: AbortSignal.timeout(10000),
         });
         await checkRecoveryPause(response, epoch);
@@ -489,6 +573,7 @@ export function initializeEventLogBackground() {
           evidence: data.historyEvidence === 1,
           answerUsage: data.historyAnswerUsage === 1,
           eventFields: data.eventLog === 1,
+          health: data.historyHealth === 1,
         };
       };
       const accepted = (response) => {
@@ -496,6 +581,15 @@ export function initializeEventLogBackground() {
           throw new DiagnosticUploadError(response.status, response.reason);
         return response;
       };
+      if (batch.items.length)
+        await setHealth(
+          {
+            state: "uploading",
+            checkedAt: Date.now(),
+            pending: batch.items.length,
+          },
+          epoch,
+        );
       const hasFields = batch.items.some((item) =>
         item.events.some((event) => event.field),
       );
@@ -518,10 +612,26 @@ export function initializeEventLogBackground() {
         }));
       // Probe with the existing empty-packet contract. Old servers never see
       // new event fields; the local archive still retains those measurements.
-      const capabilities =
-        hasMetrics || hasEvidence || hasAnswerUsage || hasFields
-          ? accepted(await post([]))
-          : null;
+      const rich = hasMetrics || hasEvidence || hasAnswerUsage || hasFields;
+      let probe = null;
+      if (rich || reportDue)
+        try {
+          probe = accepted(await post([]));
+        } catch (error) {
+          if (batch.items.length) throw error;
+        }
+      // Agents read archive, capture and upload state from the service even
+      // when no run can be captured or uploaded. Old services never see it.
+      if (reportDue) {
+        healthReportedAt = Date.now();
+        try {
+          if (probe?.health) accepted(await post([], await healthReport()));
+        } catch {
+          /* A lost report is sent again on a later sync. */
+        }
+      }
+      if (!batch.items.length) return;
+      const capabilities = rich ? probe : null;
       if (
         (hasFields && !capabilities?.eventFields) ||
         (hasEvidence && !capabilities?.evidence) ||
@@ -682,7 +792,7 @@ export function initializeEventLogBackground() {
       void sync().catch(() => {});
     }
     JobsEventLog = {
-      capture,
+      capture: recordCapture,
       pending,
       acknowledge,
       sync,

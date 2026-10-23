@@ -46,8 +46,41 @@ def test_diagnostics_upload_is_independent_of_remote_control(tmp_path, monkeypat
         body = {'protocolVersion': 1, 'history': [data]}
         assert client.post('/api/extension/diagnostics', json=body).status_code == 401
         response = client.post('/api/extension/diagnostics', json=body, headers={'authorization': 'Bearer ' + token})
-        assert response.json() == {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1}
+        assert response.json() == {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1, 'historyHealth': 1}
+        rejected = client.post('/api/extension/diagnostics', json={'protocolVersion': 1, 'history': [{}] * 11},
+                               headers={'authorization': 'Bearer ' + token})
+        assert rejected.status_code == 400 and rejected.json() == {'error': 'Invalid browser control list'}
     assert len(Diagnostics(store).history()['applications']) == 1
+
+
+def test_rejected_packets_and_browser_health_reach_the_history_index(tmp_path):
+    from jobs_radar.event_log import rejection
+    diagnostics = Diagnostics(Store(tmp_path / 'health.sqlite'), lambda: NOW)
+    bad = packet()
+    bad['events'].append({'at': NOW, 'document': 'doc-1', 'type': 'fill_trace', 'evidence': {}})
+    with pytest.raises(ValueError, match='Evidence requires a causal event'):
+        diagnostics.receive('device', {'protocolVersion': 1, 'history': [packet(), bad]})
+    health = {'at': NOW, 'state': 'rejected', 'pending': 7, 'lastAckAt': NOW - 5, 'newestLocalAt': NOW - 9,
+              'build': '9a8a7805fc65c891', 'failure': {'reason': 'http_error', 'httpStatus': 400, 'at': NOW - 1},
+              'archive': {'runs': 3, 'bytes': 1200, 'unacked': 1, 'retained': 0, 'disposable': 2, 'oldestAt': NOW - 99},
+              'capture': {'failure': 'archive_full', 'failureAt': NOW - 2, 'failures': 4}}
+    diagnostics.receive('device', {'protocolVersion': 1, 'history': [], 'health': health})
+    index = diagnostics.history()
+    assert index['applications'] == []
+    [device] = index['uploadHealth']
+    assert device['rejection'] == {'at': NOW, 'reason': 'Evidence requires a causal event', 'item': 1,
+                                   'part': 'event', 'index': 1, 'eventType': 'fill_trace'}
+    assert device['health'] == health and 'acceptedAt' not in device
+    assert len(device['device']) == 12 and device['device'] != 'device'
+    with pytest.raises(ValueError):
+        diagnostics.receive('device', {'protocolVersion': 1, 'history': [], 'health': {**health, 'state': 'Private text'}})
+    [device] = diagnostics.history()['uploadHealth']
+    assert device['rejection']['part'] == 'health' and device['health'] == health
+    diagnostics.receive('device', {'protocolVersion': 1, 'history': [packet()]})
+    assert diagnostics.history()['uploadHealth'][0]['acceptedAt'] == NOW
+    # Parser and lookup errors can echo input; only fixed validator text is kept.
+    assert rejection(ValueError("invalid literal for int() with base 10: 'PRIVATE'")) == 'Invalid request data'
+    assert rejection(KeyError('PRIVATE')) == 'Invalid request data'
 
 
 def test_run_identity_expiry_and_pinned_unresolved_cases(tmp_path, monkeypatch):

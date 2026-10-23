@@ -22,7 +22,7 @@
 - `scripts/`：仍在使用的管理和诊断工具。旧本地领岗/记账以及一次性改简历脚本已经退出运行入口。
 - `notes/ats-bugs/`：按故障机制保存案例；`notes/archive/` 和 `services/jobs-radar/docs/archive/` 保存历史证据，不能当作当前操作说明。
 
-开发扩展使用独立浏览器 profile；日常安装保留固定 `dist`。私人配置、数据库、附件、现有回滚包和未解决故障证据不按缓存处理。机器迁移时再查 [Mac 恢复记录](MAC-MIGRATION.md)。
+开发扩展使用独立浏览器 profile；日常安装保留固定 `dist`。私人配置、数据库、附件、现有回滚包和未解决故障证据不按缓存处理。换机器时先拉取 `main`，另行恢复不进 Git 的 `.env`、私钥、数据库和网站的 `services/jobs-radar/web/vendor`（私有 HeroUI Pro 包），再按锁文件安装依赖；路径与密钥位置见 [AGENTS.md](AGENTS.md)。
 
 ## 两种操作模式
 
