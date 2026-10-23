@@ -5,6 +5,7 @@ import re
 from .answer_values import PREDICATES, PATHS, BOOLEAN, DISCLOSURE, COUNTRIES, evaluate, normalized, DEFAULTS as DEFAULTS
 from .answer_semantics import field_key
 from .field_answers import CHOICES, _exact_date
+from .history_dates import history_form_dates, POLICY_PATH
 
 BINDING_CACHE_VERSION = 6
 INSTRUCTIONS = '''Map each public question to exactly one supported Profile path, computed predicate,
@@ -208,6 +209,11 @@ def answer(binding, meaning, field, profile, profile_id, version, *, defaults=Tr
     fact=evaluate(route,profile,binding['argument'],defaults=defaults)
     if fact is None: return None
     value,paths=fact
+    if field['type'] == 'date' and paths:
+        computed = history_form_dates(profile).get(paths[0])
+        if computed:
+            if computed != value: paths = [*paths, POLICY_PATH]
+            value = computed
     if route == 'applicationData.salaryPreference':
         if value == 'custom': return None  # Requires currency, period and bounds.
         value = {'posted_range':'Within the posted salary range', 'negotiable':'Negotiable'}.get(value,value)

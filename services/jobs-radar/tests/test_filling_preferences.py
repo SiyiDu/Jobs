@@ -32,7 +32,7 @@ def test_delegated_defaults_are_answers_without_review(tmp_path, category, quest
 
 def test_both_engines_receive_preferences_but_disabled_terms_stays_disabled():
     profile=fixture()
-    assert set(default_categories(profile))=={'phoneDeviceType','recruitingSource'}
+    assert set(default_categories(profile))=={'phoneDeviceType','recruitingSource','historyDate'}
     text=render_profile(profile)
     for preference in filling_defaults().values(): assert preference in text
     assert 'I consent to ordinary' not in text

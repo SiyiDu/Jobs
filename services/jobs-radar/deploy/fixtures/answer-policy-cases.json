@@ -235,7 +235,7 @@
       },
       "question": "Graduation date",
       "type": "date",
-      "rule": null,
+      "rule": "2027-05-10",
       "invalidModelValues": [
         "2027-05",
         "2027-05-01",
@@ -243,12 +243,15 @@
         "2027-05-14"
       ],
       "expected": {
-        "state": "needs_input",
-        "value": null,
-        "source": "unknown",
-        "needsConfirmation": true
+        "state": "answer",
+        "value": "2027-05-10",
+        "source": "profile",
+        "needsConfirmation": false
       },
-      "evidence": []
+      "evidence": [
+        "educationData.0.endDate",
+        "answerPolicy.fillingDefaults.historyDate"
+      ]
     }
   ]
 }

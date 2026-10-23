@@ -41,7 +41,7 @@ def test_default_enabled_only_and_explicit_false_wins():
 
 def test_date_precision_and_actual_month_are_preserved():
     p={'educationData':[{'endDate':'2027-05'}]}
-    assert value('educationData.latest.endDate',p,'date',[]) is None
+    assert value('educationData.latest.endDate',p,'date',[])=='2027-05-10'
     assert value('educationData.latest.endDate',p,'month',[])=='2027-05'
     p['educationData'][0]['graduationDate']='2027-05-26'
     assert value('educationData.latest.graduationDate',p,'date',[])=='2027-05-26'

@@ -20,7 +20,7 @@ Read every option fully, preserving negations, time windows and all compound qua
 Read formDocument as shared form instructions and independent field states; use its ordered text and field markers to resolve short or missing captions.
 Answer only the requested fields, once per fieldId. Shared instructions do not merge separate questions or make a signature another radio option. Current page answers provide context, not proof of unknown personal facts; truncated context may be incomplete.
 Never invent personal facts, legal status, credentials, numbers or exact dates.
-A month does not establish a day. Today is allowed only for a current signing date.
+A month does not establish a factual day; use the supplied history-date filling values only within the authorized history preference. Today is allowed only for a current signing date.
 Ordinary employment/contracting history is complete: unlisted employers mean never employed.
 Completeness does not establish activities or qualifications outside employment history.
 Apply authorized filling preferences directly, including their allowed fallback when labels differ; these are answers, not drafts or missing facts. Outside that scope, use unknown instead of guessing.
@@ -31,7 +31,7 @@ Set jobSpecific true when the answer depends on the company, role, job descripti
 Set signingDate true only for entering today's date when signing the current form.
 Use exact option values, arrays for multi-select, booleans for checkboxes, strings otherwise.
 For search-choice return a factual search phrase; the browser matches actual search results.'''
-PROMPT_VERSION = 'simple-4'
+PROMPT_VERSION = 'simple-5'
 
 
 def schema(fields):

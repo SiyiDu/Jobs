@@ -13,6 +13,7 @@ from .field_answers import fields_input
 from .answer_transport import request_json, record_failure, record_rejection
 from .answer_timing import database, request_state, add
 from .answer_defaults import default_categories
+from .history_dates import history_form_dates
 
 INSTRUCTIONS = flexible.INSTRUCTIONS
 
@@ -100,6 +101,7 @@ class Answers:
                         'fields':pending,'context':context,'profile':projected,
                         'recordedAnswers':memory.prompt(),
                         'defaultCategories':default_categories(profile),
+                        'historyDateValues':history_form_dates(projected),
                         'bindingDomains':bindings.PREDICATES,
                     },schema,len(pending))
                     generated=unique_rows(body,'answers')

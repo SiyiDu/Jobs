@@ -7,6 +7,7 @@ explicit deterministic constraints. They are not a second semantic model.
 from . import answer_bindings as bindings
 from .draft_quality import basic_issues
 from .answer_defaults import default_categories, FILLING_DEFAULTS
+from .history_dates import history_form_dates, POLICY_PATH
 
 
 INSTRUCTIONS = '''Answer the supplied job-application questions using the selected Profile. Read the complete Profile including applicationData.aiNotes, work/education/project history, explicit identity fields, preferences, and enabled default categories. Interpret normal paraphrases, compound options, qualifications and dates. A question
@@ -16,7 +17,7 @@ Never invent personal facts, completed qualifications, legal status or exact dat
 The history includes employers explicitly mentioned in supplemental notes too. The owner explicitly confirms this company-history completeness policy; it supersedes an older generic incompleteness warning in notes. It does not imply no badges, clearances, government contracts, or other activities outside ordinary employment.
 For any broader claim preserve every qualifier; unrelated experience is not evidence. US work eligibility is distinct from unrestricted/permanent rights and citizenship. Current disability is not lifetime disability history. For a current-or-past question, current false alone cannot establish never; use an explicit history fact or a matching
 person-saved answer. Do not map that question to voluntary_current_disability. Current and future sponsorship are separate; either explicit true answers a combined now-or-future question Yes. No requires both false or an explicit combined fact. highestCompletedEducation excludes a future degree. Match equivalent offered labels
-such as High School and High School Diploma/GED. Do not invent a day from a month. salaryPreference=posted_range means Within the posted salary range, never the literal token posted_range or an invented number. custom preserves amounts, currency and hourly/annual units; negotiable means Negotiable. Do not convert units speculatively.
+such as High School and High School Diploma/GED. For history full-date fields only, use the supplied historyDateValues under the authorized filling preference when the Profile records only a month; otherwise preserve recorded date precision. salaryPreference=posted_range means Within the posted salary range, never the literal token posted_range or an invented number. custom preserves amounts, currency and hourly/annual units; negotiable means Negotiable. Do not convert units speculatively.
 defaultCategories contains ONLY the owner's enabled defaults. Each applies only to its stated category; explicit personal facts and saved answers take precedence. An enabled government default is the owner's current No for government employment and official relationships, including federal/state/local, civilian/military,
 contract/program roles and past time windows. Narrower positive facts override it; an old note merely saying those facts were unspecified does not. For an all-No answer, alternative Yes choices with further timing/NDA qualifiers need no extra fact. Government employment defaults do NOT answer participation in private-sector bids
 or competitive proposals, even for a government contractor. Criminal/sanctions defaults do NOT answer a particular civil-liability judgment (including the civil False Claims Act). Those require their own applicable fact or person-saved answer. For compound questions explain only the unsupported clause: complete employer and
@@ -134,8 +135,12 @@ def checked(raw, field, profile, pid, version, saved, *, rejections=None):
     if draft and (field['type'] not in {'text','textarea'} or raw.get('intent') not in {'motivation','preference','experience'}): return reject('draft_type')
     if draft and basic_issues(value,field['question']): return reject('draft_quality')
     if basis not in {'profile','saved','default','suggestion'}: return reject('answer_basis')
-    # A structured month cannot acquire a guessed day through prose generation.
-    if field['type'] == 'date' and not quote and value not in [available[p] for p in evidence]: return reject('date_precision')
+    # Only recorded history months may use the owner's full-date convention.
+    if field['type'] == 'date' and not quote:
+        dates = history_form_dates(profile)
+        derived = value in (dates.values() if category == 'historyDate' else [dates[p] for p in evidence if p in dates])
+        if value not in [available[p] for p in evidence if p in available] and not derived: return reject('date_precision')
+        if derived and POLICY_PATH not in evidence: evidence = [*evidence, POLICY_PATH]
     row = bindings.result(field,pid,version,value,evidence,draft=draft,reason=meta.get('reason','依据当前资料作答'),route='draft.'+raw['intent'] if draft else 'flexible')
     row['source'] = basis
     if ref: row['evidence'].append({'savedResponse':ref})

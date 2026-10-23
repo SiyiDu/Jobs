@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "description": "Shared application-answer policy. Contains no applicant facts. Both deterministic rules and model prompts reference these requirements.",
   "rules": {
     "personalFactsSource": "selected_profile",
@@ -18,6 +18,12 @@
       "terms": "I consent to ordinary job-application and recruiting processes, whether mandatory or optional and regardless of variations in the process or data-processing wording. This is a standing preference requiring no per-question confirmation. It includes processing, retaining and sharing applicant data and future recruiting contact, and certifying that my application information is true, accurate and complete. It does not establish unknown personal facts or qualifications or authorize payments, new employment conditions or contractual obligations unrelated to recruiting."
     },
     "fillingDefaults": {
+      "historyDate": {
+        "preferred": ["second Monday of the recorded month"],
+        "weekday": 1,
+        "ordinal": 2,
+        "description": "For employment and education history start/end dates, preserve an explicitly recorded full date. If only year and month are recorded and the form requires a day, use the second Monday of that same month. This is the owner's authorized form-filling convention, not a newly asserted historical fact. Keep month-only fields at month precision. Do not apply it to dates outside history, missing months, invalid dates, or an end date for a current job."
+      },
       "phoneDeviceType": {
         "preferred": ["Mobile"],
         "description": "For the contact phone's device/type category, prefer the recorded type, otherwise Mobile. If offered labels differ, choose the closest ordinary category; if none matches, any available phone-type category is acceptable without confirmation. This is a filling preference, not a claim about ownership, permission to contact, or the phone number."

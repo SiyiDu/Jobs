@@ -15,8 +15,9 @@ def test_invalid_new_fields_rejected_without_provider(tmp_path,parts):
     a,p=setup(tmp_path)
     with pytest.raises(ValueError):save(a,p,**parts)
 
-def test_month_fact_cannot_become_exact_date(tmp_path):
+def test_history_month_uses_authorized_form_date_without_changing_profile(tmp_path):
     a,p=setup(tmp_path);p=save(a,p,educationData=[{'school':'Example','endDate':'2027-05'}])
     f=field(question='Graduation date',type='date',options=[])
     row=run(a,p,Client([mapping(route='educationData.latest.endDate',options=[])]),[f])['answers'][0]
-    assert row['value'] is None and row['decision']=='ask'
+    assert row['value']=='2027-05-10' and row['decision']=='write'
+    assert Profiles(a.store).at_version(p['profileId'],p['profileVersion'])['educationData'][0]['endDate']=='2027-05'

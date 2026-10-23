@@ -2,6 +2,7 @@
 import re
 from .profile_contract import project_answer_profile
 from .answer_defaults import filling_defaults, DEFAULT_DESCRIPTIONS
+from .history_dates import history_form_dates
 
 DECLARATIONS = {
     'government': 'I have never been employed by a government entity and have no relationship with government officials.',
@@ -41,4 +42,8 @@ def render_profile(profile):
     visit(data, [])
     if categories: lines.extend(['', 'Standard declarations:', *[DECLARATIONS[k] for k in categories if k in DECLARATIONS]])
     lines.extend(['', 'Filling preferences (Profile facts and explicit preferences take precedence):', *filling_defaults().values()])
+    dates = history_form_dates(profile)
+    if dates:
+        lines.extend(['', 'History date values for full-date controls under the authorized filling preference (not new historical facts):',
+                      *[f'{path}: {value}' for path, value in dates.items()]])
     return '\n'.join(lines)
