@@ -86,12 +86,13 @@ console.log(JSON.stringify(values.map(value=>JobsProfileContract.validate(value)
 
 def test_projection_omits_binary_and_preserves_false_without_mutation():
     value = fixture()
-    value.update(resumeData={"resumeBase64": "synthetic-binary"}, contactData={"email": "fixture@example.test"},
+    value.update(resumeData={"resumeBase64": "synthetic-binary"}, contactData={"email": "fixture@example.test", "phoneNumber": "5550100000", "phoneCountryCode": "+1", "phoneDeviceType": "Mobile"},
                  addressData={"line1": "Synthetic street", "city": "Example City"},
                  applicationData={"sponsorshipNow": False})
     original = copy.deepcopy(value)
     projected = project_answer_profile(value, partial=False)
-    assert "resumeData" not in projected and "contactData" not in projected
+    assert "resumeData" not in projected
+    assert projected["contactData"] == {"phoneDeviceType": "Mobile"}
     assert projected["addressData"] == {"city": "Example City"}
     assert projected["applicationData"] == {"sponsorshipNow": False}
     assert value == original

@@ -169,6 +169,7 @@ function YesNo({ question }) {
 function Dropdown({
   initial = "",
   options = ["Friend or Referral", "LinkedIn Jobs"],
+  question = referral,
 }) {
   const [value, setValue] = React.useState(initial);
   const [open, setOpen] = React.useState(false);
@@ -179,7 +180,7 @@ function Dropdown({
     h(
       "label",
       { className: "ashby-application-form-question-title" },
-      referral,
+      question,
     ),
     h(
       "div",
@@ -545,7 +546,8 @@ test("opposite selected profiles produce opposite Yes/No answers via the upstrea
     );
 });
 test("Verified answer clicks the complete dropdown option and commits React state", async () => {
-  await fixture(h(Dropdown), async (root) => {
+  const question = "Which contact channel did the referrer use?";
+  await fixture(h(Dropdown, { question }), async (root) => {
     let opens = 0;
     root.querySelector("button").addEventListener("click", () => {
       if (root.querySelector("input").getAttribute("aria-expanded") === "true")
@@ -554,7 +556,7 @@ test("Verified answer clicks the complete dropdown option and commits React stat
     window.testResponses = [
       {
         origin: "person",
-        question: referral,
+        question,
         keywords: ["hear about"],
         appearances: 1,
         response: "Friend or Referral",
@@ -600,11 +602,12 @@ test("unknown personal answers remain unanswered while an ordinary source uses t
   );
 });
 test("partial or loosely similar provider reply never selects a different answer", async () => {
-  await fixture(h(Dropdown), async (root) => {
+  const question = "Which contact channel did the referrer use?";
+  await fixture(h(Dropdown, { question }), async (root) => {
     window.testResponses = [
       {
         origin: "person",
-        question: referral,
+        question,
         keywords: ["hear about"],
         appearances: 1,
         response: "Friend",
@@ -680,11 +683,12 @@ test("does not change disabled or readonly fields, and does not stringify missin
   );
 });
 test("only the combobox-owned listbox is eligible; never a stray matching popup or submit", async () => {
+  const question = "Which contact channel did the referrer use?";
   await fixture(
     h(
       "div",
       null,
-      h(Dropdown, { options: ["Other"] }),
+      h(Dropdown, { question, options: ["Other"] }),
       h(
         "div",
         { role: "listbox", id: "unrelated" },
@@ -700,7 +704,7 @@ test("only the combobox-owned listbox is eligible; never a stray matching popup 
       window.testResponses = [
         {
           origin: "person",
-          question: referral,
+          question,
           keywords: ["hear about"],
           appearances: 1,
           response: "Friend or Referral",

@@ -225,14 +225,16 @@ test("supplement drafts required essay and export acknowledgment for review; opt
     assert.equal(h.w.JobsAIReview.pending(), true);
     assert.equal(h.requests.length, 1);
     const sent = h.requests[0].fields;
-    assert.equal(sent.length, 6);
+    assert.equal(sent.length, 5);
     assert.deepEqual(
       Array.from(
         sent.filter((f) => f.required),
         (f) => f.question.replace(/✱$/, ""),
       ).sort(),
-      [q.essay, q.ack, q.source].sort(),
+      [q.essay, q.ack].sort(),
     );
+    // Source defaults now share the local path across sites and need no AI call.
+    assert(!sent.some((f) => f.question.replace(/✱$/, "") === q.source));
     assert(sent.some((f) => f.question === q.survey && !f.required));
     assert.equal(
       h.root.querySelector('[name="degree"]:checked').value,

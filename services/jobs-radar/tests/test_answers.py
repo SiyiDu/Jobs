@@ -53,7 +53,7 @@ def test_single_generator_reads_profile_but_cannot_override_computed_fact(tmp_pa
     assert result['answers'][0]['value']=='n' and result['answers'][0]['decision']=='write'
     assert len(client.calls)==1 and client.calls[0]['store'] is False
     assert 'profile' in json.loads(client.calls[0]['input'])
-    assert 'contactData' not in json.loads(client.calls[0]['input'])['profile']
+    assert json.loads(client.calls[0]['input'])['profile']['contactData']=={}
     assert 'value' not in client.calls[0]['text']['format']['schema']['properties']['mappings']['items']['properties']
     assert result['answerUsage']==dict(fieldCount=1,cacheHits=0,modelFields=1,modelCalls=1)
 

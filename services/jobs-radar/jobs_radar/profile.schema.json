@@ -559,8 +559,10 @@
       "reason": "Coarse residence supports location questions; exact street and postal fields are resolved locally. Residence does not establish work authorization."
     },
     "contactData": {
-      "mode": "exclude",
-      "reason": "Email and telephone are resolved locally without a provider call."
+      "mode": "project",
+      "include": ["phoneDeviceType"],
+      "exclude": ["email", "phoneNumber", "phoneCountryCode"],
+      "reason": "Only the phone-type preference reaches the chooser; email and telephone numbers are resolved locally."
     },
     "jobData": {
       "mode": "include"
@@ -1004,7 +1006,7 @@
     "conflicts": "亲属在职、利益冲突或外部兼职：无",
     "screening": "背景调查与药检：愿意",
     "referral": "内推：无",
-    "terms": "条款与信息真实准确声明：同意",
+    "terms": "常规招聘流程同意及申请信息真实性声明：同意",
     "requirements": "满足基本要求和核心职责：是",
     "location": "为该职位搬迁、通勤或驻场：愿意"
   }

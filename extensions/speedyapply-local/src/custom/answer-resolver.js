@@ -27,7 +27,7 @@ export function initializeAnswerResolver() {
       };
     const personal = JobsProfileAnswers;
     const value = personal.resolve(question.question, profile, context);
-    if (!value || value.fillingDefault)
+    if (!value)
       return {
         status: "unmatched",
         answer: null,
@@ -56,7 +56,7 @@ export function initializeAnswerResolver() {
     return {
       status: answer ? "answered" : "unmatched",
       answer: answer || null,
-      source: value.source || "profile",
+      source: value.fillingDefault ? "default" : value.source || "profile",
       field: value.field || null,
       reason: answer ? "profile" : "server_decision_required",
       profileAnswer: value,

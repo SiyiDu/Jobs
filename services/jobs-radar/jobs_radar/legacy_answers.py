@@ -10,8 +10,9 @@ from . import answer_bindings as bindings
 from . import flexible_answers as flexible
 from .answer_memory import AnswerMemory, request_context
 from .field_answers import fields_input
-from .answer_transport import request_json, record_failure
+from .answer_transport import request_json, record_failure, record_rejection
 from .answer_timing import database, request_state, add
+from .answer_defaults import default_categories
 
 INSTRUCTIONS = flexible.INSTRUCTIONS
 
@@ -93,12 +94,12 @@ class Answers:
                 schema={'type':'object','properties':{'mappings':{'type':'array','items':{'type':'object','properties':{
                     'fieldId':{'type':'string','enum':[f['fieldId'] for f in pending]},'binding':bindings.schema()},
                     'required':['fieldId','binding'],'additionalProperties':False}},
-                    'answers':{'type':'array','items':flexible.schema(pending,projected)}},'required':['mappings','answers'],'additionalProperties':False}
+                    'answers':{'type':'array','items':flexible.schema(pending,projected,{key for matches in memory.by_field.values() for key in matches})}},'required':['mappings','answers'],'additionalProperties':False}
                 try:
                     body=await request(active,flexible.INSTRUCTIONS,{
                         'fields':pending,'context':context,'profile':projected,
                         'recordedAnswers':memory.prompt(),
-                        'defaultCategories':{k:bindings.DEFAULTS[k] for k in profile.get('applicationData',{}).get('defaultAnswers',[]) if k in bindings.DEFAULTS},
+                        'defaultCategories':default_categories(profile),
                         'bindingDomains':bindings.PREDICATES,
                     },schema,len(pending))
                     generated=unique_rows(body,'answers')
@@ -115,7 +116,8 @@ class Answers:
             for field in fields:
                 fid=field['fieldId']; plan=plans.get(fid)
                 row=bindings.answer(plan,None,field,profile,pid,version,defaults=False) if plan else None
-                candidate=flexible.checked(generated.get(fid),field,projected,pid,version,memory.by_field.get(fid,{}))
+                rejections=[]
+                candidate=flexible.checked(generated.get(fid),field,projected,pid,version,memory.by_field.get(fid,{}),rejections=rejections)
                 # Explicit Profile facts, including grounded flexible deductions,
                 # precede remembered answers and category defaults.
                 if row is None and candidate and generated[fid].get('basis')=='profile' and candidate['state']=='answer': row=candidate
@@ -126,6 +128,8 @@ class Answers:
                 draft=bool(plan and plan['predicate'].startswith('draft.'))
                 interruption = mapping_failure if mapping_failure == 'ai_unavailable' else 'answer_invalid' if fid in generated else 'draft_unavailable' if draft else 'missing_fact' if plan and plan['predicate']!='unknown' else 'answer_missing'
                 reason = {'missing_fact':'已识别题目，但资料中缺少作答所需的事实', 'ai_unavailable':'AI 服务暂时不可用，当前填写已保留', 'answer_missing':'AI 没有返回这道题的有效回答，请重试', 'answer_invalid':'AI 返回的答案无法用于这道题，请重试', 'draft_unavailable':'开放题草稿未生成，请手动作答或重试'}[interruption]
+                if row is None and fid in generated and rejections:
+                    failures.append(record_rejection(rid,'legacy',bindings.field_key(field),rejections))
                 row=row or bindings.result(field,pid,version,reason=reason,route=plan['predicate'] if plan else 'unknown',interruption=interruption)
                 origin=row['source']
                 if candidate and row['value'] is not None and row['value']==candidate['value'] and generated[fid].get('basis')==origin:

@@ -18,14 +18,6 @@ export function extraProfileAnswer(question, profile, context = {}) {
       "applicationData.availableUntil",
       app.availableUntil,
     ],
-    "how did you hear about this position": [
-      "applicationData.defaultSource",
-      app.defaultSource,
-    ],
-    "how did you hear about us": [
-      "applicationData.defaultSource",
-      app.defaultSource,
-    ],
     citizenship: [
       "employmentData.citizenships",
       emp.citizenships?.length === 1 ? emp.citizenships[0] : null,

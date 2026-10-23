@@ -62,3 +62,11 @@ def record_failure(error, request_id, engine):
     record = {'requestId': request_id, 'engine': engine, **details}
     logger.warning('answer_provider_failure %s', json.dumps(record, sort_keys=True))
     return record
+
+
+def record_rejection(request_id, engine, field_key, checks):
+    """Only validator codes and a public field digest; no model/user answers."""
+    record = {'requestId': request_id, 'engine': engine, 'category': 'answer_invalid',
+              'fieldKey': field_key, 'checks': list(checks)}
+    logger.warning('answer_validation_failure %s', json.dumps(record, sort_keys=True))
+    return record

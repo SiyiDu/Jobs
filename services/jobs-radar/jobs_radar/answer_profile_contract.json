@@ -10,7 +10,7 @@
       "exclude": ["line1", "line2", "postalCode"],
       "reason": "Coarse residence supports location questions; exact street and postal fields are resolved locally. Residence does not establish work authorization."
     },
-    "contactData": { "mode": "exclude", "reason": "Email and telephone are resolved locally without a provider call." },
+    "contactData": { "mode": "project", "include": ["phoneDeviceType"], "exclude": ["email", "phoneNumber", "phoneCountryCode"], "reason": "Only the phone-type preference reaches the chooser; email and telephone numbers are resolved locally." },
     "jobData": { "mode": "include" },
     "educationData": { "mode": "include" },
     "languageData": { "mode": "include" },

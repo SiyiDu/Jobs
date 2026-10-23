@@ -5,6 +5,7 @@ import {
   hasAdditionalDescription,
 } from "./profile-question-types.js";
 import { AnswerVocabulary } from "./answer-vocabulary.js";
+import { JobsAnswerPolicy } from "./answer-policy.js";
 import { signatureAnswer } from "./signature-answer.js";
 import { JobsOptionMatch } from "./option-match.js";
 export var JobsProfileAnswers;
@@ -628,21 +629,18 @@ export function initializeProfileAnswers() {
       }
       return result;
     }
-    // Filling defaults for facts the Profile does not hold yet. A Profile value
-    // always wins; these can later become Profile settings.
+    // The same non-factual filling preferences are supplied to the AI fallback.
     const defaults = Object.freeze({
-      phoneDeviceType: "Mobile",
-      recruitingSource: [
-        "LinkedIn",
-        "Job Board/Online",
-        "Company Website/Careers",
-        "Other",
-      ],
+      phoneDeviceType:
+        JobsAnswerPolicy.fillingDefaults.phoneDeviceType.preferred[0],
+      recruitingSource:
+        JobsAnswerPolicy.fillingDefaults.recruitingSource.preferred,
     });
     function phoneTypeSpec(value) {
       value = String(value ?? "").trim() || defaults.phoneDeviceType;
       const result = literalSpec("phone_type", value);
       if (!result) return null;
+      result.preferenceOnly = true;
       const aliases = [
         ["Mobile", "Cell", "Cellular", "Cell Phone", "Mobile Phone"],
         ["Home", "Home Phone"],
@@ -760,16 +758,30 @@ export function initializeProfileAnswers() {
       const list = block?.match(
         /^(?:For ordinary .+? I authorize an automatic default without asking me to confirm:\s*)?prefer ([^.]+)\./i,
       )?.[1];
+      const preferred = String(
+        profile?.applicationData?.defaultSource || "",
+      ).trim();
       const values = list
         ? list
             .split(/\s*→\s*|,\s*(?:then\s+)?/i)
             .map((value) => value.trim().replace(/^then\s+/i, ""))
-        : defaults.recruitingSource;
+        : [...defaults.recruitingSource];
+      // The structured preference and the shared strategy must agree even on
+      // generic pages. Unknown labels still go to AI, not new local aliases.
+      if (preferred) {
+        const existing = values.findIndex(
+          (value) =>
+            sourceEquals(value, preferred) ||
+            (key(value) && key(value) === key(preferred)),
+        );
+        if (existing >= 0) values.splice(existing, 1);
+        values.unshift(preferred);
+      }
       const keys = values.map(key);
       if (
         !keys.length ||
-        keys.some((key) => !key) ||
-        new Set(keys).size !== keys.length
+        values.some((value) => !value) ||
+        new Set(values.map(normalize)).size !== values.length
       )
         return null;
       const ordinary = (label) =>
@@ -782,21 +794,23 @@ export function initializeProfileAnswers() {
       // Search prompts (Workday) list categories until searched; each preferred
       // source is searched by its plain name.
       const queries = keys.map(
-        (key) =>
+        (key, index) =>
           ({
             linkedin: "LinkedIn",
             online: "Job Board",
             website: "Website",
             other: "Other",
-          })[key],
+          })[key] || values[index],
       );
       return {
         topic: "recruiting_source",
-        tiers: keys.map((key) => sourceCategories[key]),
+        tiers: keys.map(
+          (key, index) => sourceCategories[key] || [values[index]],
+        ),
         answer: values[0],
         query: "",
         queries,
-        origin: list ? "profile_preference" : "default",
+        origin: list || preferred ? "profile_preference" : "default",
         // Source preferences guide empty fields, not validation of a choice
         // already kept by the site. Explicit application facts stay strict.
         preferenceOnly: true,

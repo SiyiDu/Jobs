@@ -27,7 +27,7 @@ test("each schema Profile root and projected child declares an explicit AI priva
     if (policy.mode === "exclude") assert(policy.reason);
   }
 });
-test("schema-generated projection keeps confirmed facts and coarse location and excludes binaries and contact", () => {
+test("schema-generated projection keeps phone type but excludes contact numbers and binaries", () => {
   const profile = {
     profileName: "Fixture",
     nameData: { firstName: "Example" },
@@ -37,7 +37,12 @@ test("schema-generated projection keeps confirmed facts and coarse location and 
       country: "United States",
       line1: "PRIVATE",
     },
-    contactData: { email: "PRIVATE" },
+    contactData: {
+      email: "PRIVATE",
+      phoneNumber: "PRIVATE",
+      phoneCountryCode: "PRIVATE",
+      phoneDeviceType: "Mobile",
+    },
     resumeData: { resumeBase64: "PRIVATE" },
     educationData: [{ endDate: "2027-05", graduationDate: "2027-05-17" }],
     applicationData: { sponsorshipNow: false, sponsorshipFuture: true },
@@ -59,7 +64,7 @@ test("schema-generated projection keeps confirmed facts and coarse location and 
     state: "State",
     country: "United States",
   });
-  assert.equal(projected.contactData, undefined);
+  assert.deepEqual(projected.contactData, { phoneDeviceType: "Mobile" });
   assert.equal(projected.resumeData, undefined);
   assert(!JSON.stringify(projected).includes("PRIVATE"));
 });

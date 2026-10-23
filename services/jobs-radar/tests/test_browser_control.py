@@ -500,7 +500,7 @@ def test_actual_extension_snapshot_and_command_result_match_server(subject):
       for (const name of ['job-match-rules', 'job-match', 'control-fields', 'operation-context', 'control-content'])
         w.eval(await readWithDependencies(new URL('./src/custom/' + name + '.js', import.meta.url), 'utf8'));
       async function ashbyRunApplication(options) { await options.getProfile(); options.setMessage('autofill-complete'); }
-      await w.JobsPageSession.run(ashbyRunApplication, { getProfile: async () => ({ profileName: 'Newgrad' }),
+      await w.JobsPageSession.run(ashbyRunApplication, { jobsAdapterId: 'ashby', getProfile: async () => ({ profileName: 'Newgrad' }),
         setMessage: () => {}, autofillSettings: {} });
       const invoke = message => new Promise(resolve => {
         for (const listener of listeners) listener(message, { id: 'test-extension' }, resolve);

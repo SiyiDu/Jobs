@@ -1,6 +1,7 @@
 """Readable Profile facts, with enabled defaults rendered as declarations."""
 import re
 from .profile_contract import project_answer_profile
+from .answer_defaults import filling_defaults, DEFAULT_DESCRIPTIONS
 
 DECLARATIONS = {
     'government': 'I have never been employed by a government entity and have no relationship with government officials.',
@@ -11,7 +12,7 @@ DECLARATIONS = {
     'conflicts': 'I have no relatives at the company, conflicts of interest, or outside employment.',
     'screening': 'I am willing to undergo background checks and drug screening.',
     'referral': 'I was not referred by an employee.',
-    'terms': 'I accept application terms and certify that my application information is true, accurate and complete.',
+    'terms': DEFAULT_DESCRIPTIONS['terms'],
     'requirements': 'I meet the basic requirements and can perform the essential functions of the role.',
     'location': 'I am willing to relocate, commute or work on-site as required for this role.',
 }
@@ -39,4 +40,5 @@ def render_profile(profile):
             lines.append(' / '.join(path) + ': ' + text)
     visit(data, [])
     if categories: lines.extend(['', 'Standard declarations:', *[DECLARATIONS[k] for k in categories if k in DECLARATIONS]])
+    lines.extend(['', 'Filling preferences (Profile facts and explicit preferences take precedence):', *filling_defaults().values()])
     return '\n'.join(lines)
