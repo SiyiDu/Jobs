@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "description": "Shared application-answer policy. Contains no applicant facts. Both deterministic rules and model prompts reference these requirements.",
   "rules": {
     "personalFactsSource": "selected_profile",
@@ -15,7 +15,7 @@
     "salaryUnitConversion": "never_assume",
     "confirmationDoesNotPermitFabrication": true,
     "defaultDescriptions": {
-      "terms": "I consent to ordinary job-application and recruiting processes, whether mandatory or optional and regardless of variations in the process or data-processing wording. This is a standing preference requiring no per-question confirmation. It includes processing, retaining and sharing applicant data and future recruiting contact, and certifying that my application information is true, accurate and complete. It does not establish unknown personal facts or qualifications or authorize payments, new employment conditions or contractual obligations unrelated to recruiting."
+      "terms": "I consent to ordinary job-application and recruiting processes, whether mandatory or optional and regardless of variations in the process or data-processing wording. This is a standing preference requiring no per-question confirmation. It includes processing, retaining and sharing applicant data and future recruiting contact, certifying that my application information is true, accurate and complete, and routine notice or procedural acknowledgements within these processes. These acknowledgements express this standing preference; they do not require an additional personal-history fact. This preference does not establish independent completed activities, unknown personal facts or qualifications, or authorize payments, new employment conditions or contractual obligations unrelated to recruiting."
     },
     "fillingDefaults": {
       "historyDate": {

@@ -133,9 +133,9 @@ def checked(binding, meaning, field, context=None):
     if len(set(labels))!=len(labels): return None
     domain=PREDICATES[route]
     if domain and any(v not in (*domain,'unused') for v in choices): return None
-    # Several qualified Yes options do not make a unique No ambiguous.
-    # field_value checks uniqueness for the person's actual answer.
-    if domain in (BOOLEAN,DISCLOSURE) and choices and not all(v in choices for v in BOOLEAN): return None
+    # A form may offer only part of the domain. field_value still requires a
+    # unique offered choice for the person's actual value, never its opposite.
+    if domain in (BOOLEAN,DISCLOSURE) and choices and not any(v in domain for v in choices): return None
     arg=binding.get('argument',''); polarity=binding.get('polarity',True)
     if not isinstance(arg,str) or len(arg)>300 or type(polarity) is not bool: return None
     if route in {'previous_employer','previous_employer_group','citizen_of'}:

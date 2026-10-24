@@ -15,6 +15,7 @@ answer: offered option value(s), checkbox boolean, or text supported by applican
 draft: concise open motivation, preference or experience text grounded in real experience;
 unknown: information is missing, conflicting or insufficient; value must be null.
 Use current Profile facts and enabled declarations before past answers; within the same kind of information, newer information wins.
+Enabled process permissions cover their routine notice or procedural acknowledgements; use that preference directly without treating these as missing personal-history facts. They do not establish independent completed activities, personal qualifications or obligations outside the category.
 Past answers scoped to a company, role, country or time apply only within that scope.
 Read every option fully, preserving negations, time windows and all compound qualifications.
 Read formDocument as shared form instructions and independent field states; use its ordered text and field markers to resolve short or missing captions.
@@ -31,7 +32,7 @@ Set jobSpecific true when the answer depends on the company, role, job descripti
 Set signingDate true only for entering today's date when signing the current form.
 Use exact option values, arrays for multi-select, booleans for checkboxes, strings otherwise.
 For search-choice return a factual search phrase; the browser matches actual search results.'''
-PROMPT_VERSION = 'simple-5'
+PROMPT_VERSION = 'simple-6'
 
 
 def schema(fields):
