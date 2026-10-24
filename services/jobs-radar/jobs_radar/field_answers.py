@@ -24,8 +24,10 @@ def fields_input(payload):
                'description':_string(item.get('description',''),20000,'description',True)}
         options=item.get('options',[])
         if not isinstance(options,list) or len(options)>1000: raise ValueError('Invalid options: '+field['fieldId'])
+        # Live controls can return full condition text as the option label.
+        # Keep its ending intact under the same bound as an offered value.
         field['options']=[{'value':_string(option.get('value'),2000,'option value'),
-                           'label':_string(option.get('label'),500,'option label')} for option in options if isinstance(option,dict)]
+                           'label':_string(option.get('label'),2000,'option label')} for option in options if isinstance(option,dict)]
         if len(field['options'])!=len(options): raise ValueError('Invalid options: '+field['fieldId'])
         unique={}
         for option in field['options']:
