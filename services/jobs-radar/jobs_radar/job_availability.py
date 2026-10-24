@@ -11,10 +11,10 @@ from .application_records import can_remove_unsubmitted
 
 # Whole terminal messages, not arbitrary occurrences of 'closed' in a job description.
 APOLOGY = r"(?:(?:we(?:'re| are) )?sorry[.!…,: -]*\s*)?"
-SUBJECT = r"(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: are|'re) (?:trying to apply for|applying for|looking for|interested in))?"
+SUBJECT = r"(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: requested|(?: are|'re) (?:trying to apply for|applying for|looking for|interested in)))?"
 MESSAGES = {
     "page_missing": r"the page you are looking for (?:doesn't|does not) exist[.!]?",
-    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?",
+    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?",
     "applications_closed": APOLOGY + SUBJECT + r" is no longer accepting applications[.!]?",
 }
 
@@ -107,7 +107,7 @@ class JobAvailability:
         if not manual and any(row['manual_keep'] for row in previous.values()):
             return {**result,'reason':'manually_kept'}
         evidence = [{'url':p['job_url'],'quote':p['quote'],'observed_at':p['observed_at'],'event_id':p['event_id']}]
-        reason = 'manual' if manual else 'DNE' if p['code']=='page_missing' or re.search(r'does not exist|was not found',p['quote'],re.I) else 'applications_closed' if p['code']=='applications_closed' else 'job_closed'
+        reason = 'manual' if manual else 'DNE' if p['code']=='page_missing' or re.search(r'does not exist|not found',p['quote'],re.I) else 'applications_closed' if p['code']=='applications_closed' else 'job_closed'
         detail = p.get('detail',p['quote']).strip() if manual else p['quote']
         removed = []
         for kind in sorted({s.get('kind') for s in sources} & {'newgrad','internship'}):

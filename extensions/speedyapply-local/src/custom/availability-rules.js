@@ -8,7 +8,7 @@ export function initializeAvailabilityRules() {
     // the posting being viewed. Never match a closed/filled keyword in prose.
     const apology = "(?:(?:we(?:'re| are) )?sorry[.!…,: -]*\\s*)?";
     const subject =
-      "(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: are|'re) (?:trying to apply for|applying for|looking for|interested in))?";
+      "(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: requested|(?: are|'re) (?:trying to apply for|applying for|looking for|interested in)))?";
     const messages = {
       page_missing:
         /^the page you are looking for (?:doesn't|does not) exist[.!]?$/i,
@@ -16,7 +16,7 @@ export function initializeAvailabilityRules() {
         "^" +
           apology +
           subject +
-          " (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?$",
+          " (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?$|^(?:job(?: posting| requisition)?|position) not found[.!]?$",
         "i",
       ),
       applications_closed: new RegExp(

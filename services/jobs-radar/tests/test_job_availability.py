@@ -176,6 +176,8 @@ def test_removal_uses_existing_trash_actual_reason_queue_suppression_and_restore
 @pytest.mark.parametrize('quote,code,reason',[
     ('This job has been closed.','job_missing','job_closed'),
     ('This position was not found.','job_missing','DNE'),
+    ('Job not found','job_missing','DNE'),
+    ('The job you requested was not found.','job_missing','DNE'),
     ('This job is no longer accepting applications.','applications_closed','applications_closed'),
 ])
 def test_actual_reason(setup,quote,code,reason):

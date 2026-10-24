@@ -102,6 +102,44 @@ test("client and service terminal-message contract covers posting references wit
   }
 });
 
+test("missing postings report the visible heading or requested-job statement once", async () => {
+  const href = "https://jobs.ashbyhq.com/example/removed-posting";
+  const heading = "Job not found";
+  const statement = "The job you requested was not found.";
+  for (const [html, expected] of [
+    [`<h1>${heading}</h1><p>${statement}</p>`, heading],
+    [`<p>${statement}</p>`, statement],
+  ]) {
+    const h = page(html, href);
+    try {
+      assert.equal(h.sent.length, 0);
+      await h.advance(1600);
+      assert.equal(h.sent.length, 1);
+      assert.equal(h.sent[0].code, "job_missing");
+      assert.equal(h.sent[0].quote, expected);
+      assert.equal(h.sent[0].url, href);
+      assert.match(h.views.at(-1).message, /岗位已失效/);
+      await h.advance(1600);
+      assert.equal(h.sent.length, 1);
+    } finally {
+      h.dom.window.close();
+    }
+  }
+  for (const html of [
+    `<h1 hidden>${heading}</h1><p aria-hidden="true">${statement}</p>`,
+    `<div data-jobs-owner><h1>${heading}</h1><p>${statement}</p></div>`,
+    `<h1>Example: ${heading}</h1><p>If ${statement.toLowerCase()}</p>`,
+  ]) {
+    const h = page(html, href);
+    try {
+      await h.advance(1600);
+      assert.equal(h.sent.length, 0);
+    } finally {
+      h.dom.window.close();
+    }
+  }
+});
+
 test("company-hosted terminal pages use a live adapter marker, not a generic job ID", async () => {
   const href = "https://careers.example.org/careers/us/en/job/123?gh_jid=123";
   const text =
