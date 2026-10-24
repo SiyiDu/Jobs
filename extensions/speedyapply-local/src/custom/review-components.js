@@ -23,10 +23,10 @@ function createReviewControl(parent, tag, props = {}) {
           ...props,
         })
       : tag === "textarea"
-        ? React.createElement(TextArea, { variant: "secondary", ...props })
+        ? React.createElement(TextArea, { variant: "primary", ...props })
         : tag === "select"
           ? React.createElement(NativeSelect, {
-              variant: "secondary",
+              variant: "primary",
               fullWidth: true,
               children: [
                 React.createElement(NativeSelect.Trigger, {
@@ -40,7 +40,7 @@ function createReviewControl(parent, tag, props = {}) {
                 }),
               ],
             })
-          : React.createElement(Input, { variant: "secondary", ...props });
+          : React.createElement(Input, { variant: "primary", ...props });
   flushSync(() => root.render(node));
   return mount.querySelector(tag);
 }

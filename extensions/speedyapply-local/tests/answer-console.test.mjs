@@ -8,6 +8,7 @@ import {
   choosePage,
   consoleSummary,
   filterOptions,
+  jobLabel,
   keyIndex,
   nextQuestion,
   optionKey,
@@ -61,26 +62,53 @@ test("pages are grouped by what the person must do and ordered by urgency", () =
     { ...statusRow(8, "ai-review"), reviewPending: true },
   ];
   assert.deepEqual(rows.map(pageGroup), [
-    "done",
-    "busy",
+    "submitted",
+    "working",
     "attention",
-    "review",
-    "ready",
+    "attention",
+    "attention",
     "attention",
     "idle",
-    "review",
+    "attention",
   ]);
   assert.deepEqual(
     orderPages(rows).map((row) => row.tabId),
-    [4, 8, 3, 6, 5, 2, 7, 1],
+    [4, 8, 3, 5, 6, 2, 7, 1],
   );
   assert.deepEqual(consoleSummary(rows), {
     pages: 2,
     questions: 1,
-    attention: 2,
-    done: 1,
-    busy: 1,
+    attention: 3,
+    submitted: 1,
+    working: 1,
     total: 8,
+  });
+});
+
+test("submission outcomes and progress reports keep their own group", () => {
+  const groups = Object.fromEntries(
+    [
+      "submitting",
+      "checking",
+      "uploading-resume",
+      "submission-error",
+      "submission-unconfirmed",
+      "resume-upload-failed",
+      "message",
+      "applied-synced",
+      "autofill-off",
+    ].map((phase) => [phase, pageGroup(statusRow(1, phase))]),
+  );
+  assert.deepEqual(groups, {
+    submitting: "working",
+    checking: "working",
+    "uploading-resume": "working",
+    "submission-error": "attention",
+    "submission-unconfirmed": "attention",
+    "resume-upload-failed": "attention",
+    message: "attention",
+    "applied-synced": "submitted",
+    "autofill-off": "idle",
   });
 });
 
@@ -518,4 +546,31 @@ test("the package ships the console page and its keyboard command", async () => 
   );
   for (const file of ["console.html", "custom/console.js", "custom/popup.css"])
     await fs.access(result.stage + "/" + file);
+});
+
+test("page names prefer the posting title and unwrap generic tab titles", () => {
+  assert.deepEqual(
+    { ...jobLabel({ jobTitle: "Data Engineer Intern", company: "Acme" }) },
+    { title: "Data Engineer Intern", company: "Acme" },
+  );
+  assert.deepEqual(
+    {
+      ...jobLabel({
+        title: "Job Application for Analytics Engineer Intern at Example Co",
+      }),
+    },
+    { title: "Analytics Engineer Intern", company: "Example Co" },
+  );
+  assert.equal(
+    jobLabel({ title: "Example · Developer Tools Engineer" }).title,
+    "Example · Developer Tools Engineer",
+  );
+  assert.deepEqual(
+    { ...jobLabel({ title: "Developer Intern - Winter 2027 @ 1Password" }) },
+    { title: "Developer Intern - Winter 2027", company: "1Password" },
+  );
+  assert.equal(
+    jobLabel({ url: "https://jobs.example.test/1" }).title,
+    "jobs.example.test",
+  );
 });

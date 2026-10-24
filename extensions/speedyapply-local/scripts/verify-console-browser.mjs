@@ -304,7 +304,7 @@ try {
     .locator('.console-question[data-active="true"]')
     .filter({ hasText: "提交前核对项目说明" })
     .waitFor();
-  await page.getByText("需要你处理 · 1 项", { exact: true }).waitFor();
+  await page.getByText("在这里回答 · 1 项", { exact: true }).waitFor();
   await page.screenshot({
     path: path.join(output, "desktop.png"),
     fullPage: true,

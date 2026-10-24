@@ -22,6 +22,10 @@ export function createPanelController(api, changed) {
       if (disposed || seq !== revision || tab !== owner) return;
       if (result?.error) throw Error(result.error);
       changed({
+        tabId: owner.id,
+        title: owner.title || "",
+        url: owner.url || "",
+        job: result?.job,
         text:
           result?.status?.text ||
           (result?.review ? "等待你确认答案" : "当前页面暂无投递进度"),

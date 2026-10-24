@@ -6,7 +6,7 @@ import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
 import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
-import { stoppedMessage } from "../../src/custom/run-stop.js";
+import { isPhase, statusText } from "../../src/custom/status-catalog.js";
 
 const postingHeading =
   '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"]';
@@ -17,25 +17,6 @@ let savedDetails = "",
   previousDetails,
   metadataSync = Promise.resolve();
 
-const phases = {
-  idle: "已识别页面，等待申请表单",
-  "in-progress": "正在填写",
-  "ai-thinking": "正在准备回答",
-  "ai-filling": "正在填写回答",
-  "ai-review": "等待审核",
-  "complete-required": "请检查必填或校验提示",
-  "complete-manually": "请在网页继续",
-  "profile-unavailable": "请选择或检查本页 Profile",
-  "page-complete": "本页已填好",
-  "autofill-complete": "本页已填好",
-  "ready-submit": "已填好，请检查后提交",
-  preparing: "正在准备本页（读取设置和档案）…",
-  submitting: "已尝试提交，等待网站确认",
-  confirmed: "网站已确认，投递完成",
-  "already-applied": "网站显示已申请，无需再次提交",
-  "awaiting-transition": "等待下一页",
-  "site-error": "网站返回错误",
-};
 // After a submission the page's outcome stays visible. An adapter closing its
 // status surface (null) or a later idle report must not read as "not started".
 const terminalPhases = new Set(["submitting", "confirmed", "already-applied"]);
@@ -178,10 +159,19 @@ export function statusPresenter(context) {
     }
     if (terminal) value = terminal;
     current = value || "";
-    const stopped = stoppedMessage(value);
-    return publish(stopped || phases[value] || value || phases.idle, {
-      // The phase key lets the answer console group pages; text stays display-only.
-      phase: stopped || phases[value] ? value : value ? "message" : "idle",
+    const known = isPhase(value);
+    return publish(known ? statusText(value) : value || statusText("idle"), {
+      // The phase key lets every surface group pages; text stays display-only.
+      phase: known ? value : value ? "message" : "idle",
+      blockers: [
+        "ai-review",
+        "complete-required",
+        "complete-manually",
+        "site-error",
+        "submission-error",
+      ].includes(value)
+        ? JobsPageSession?.blockers?.() || []
+        : [],
     });
   };
   present.phase = () => current;
@@ -219,9 +209,12 @@ export function extractJob(doc = document) {
   // active document. Only plain text is returned to the background.
   const detached = doc.createElement("template");
   detached.innerHTML = source;
+  // schema.org names the employer; display only.
+  const company = json?.hiringOrganization?.name;
   return {
     title,
     observedTitle,
+    company: typeof company === "string" ? company.trim().slice(0, 200) : "",
     identityUrl: typeof json?.url === "string" ? json.url : "",
     description: detached.content.textContent
       .replace(/\s+/g, " ")
@@ -312,7 +305,7 @@ export async function startPage(existingContext, recovery = false) {
       .catch(() => {});
     const config = await send({ type: "getAutofillConfig" });
     if (!config?.enabled) {
-      void present("自动填写已关闭");
+      void present("autofill-off");
       return true;
     }
     if (!route) {

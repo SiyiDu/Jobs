@@ -6,6 +6,7 @@ import {
   notifyPanel,
 } from "./panel-state.js";
 import { readOperator } from "./operator-background.js";
+import { readCompletionIssues } from "./completion-issues.js";
 
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -84,6 +85,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         documentId: sender.documentId,
         url: sender.tab.url,
         text: message.text,
+        blockers: readCompletionIssues(message.blockers),
         phase:
           typeof message.phase === "string" && message.phase.length <= 80
             ? message.phase
@@ -166,10 +168,18 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           review = { ...route, data: result.data };
       } catch {}
     }
+    // The posting's own title and employer, recorded by the page; display only.
+    const job = /** @type {{title?:string,company?:string}|undefined} */ (
+      (await chrome.storage.session.get("job_" + tab.id))["job_" + tab.id]
+    );
     return {
       status: status?.url === tab.url ? status : null,
       review,
       operator: await readOperator(tab.id),
+      job: {
+        title: String(job?.title || "").slice(0, 300),
+        company: String(job?.company || "").slice(0, 200),
+      },
     };
   };
   run().then(reply, (error) =>

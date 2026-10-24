@@ -71,7 +71,7 @@ export async function handle(message, sender) {
       throw Error("Invalid job URL");
     const key = "job_" + id;
     const previous =
-      /** @type {{appUrl:string,title:string,description:string}|undefined} */ (
+      /** @type {{appUrl:string,title:string,description:string,company?:string}|undefined} */ (
         (await chrome.storage.session.get(key))[key]
       );
     const sameJob =
@@ -96,6 +96,9 @@ export async function handle(message, sender) {
         description: String(
           message.description || (sameJob && previous.description) || "",
         ).slice(0, 18000),
+        company: String(
+          message.company || (sameJob && previous.company) || "",
+        ).slice(0, 200),
         appUrl: message.appUrl,
       },
     });

@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Alert,
   Button,
   Label,
   Dropdown,
   Modal,
-  Card,
-  buttonVariants,
   TextArea,
   TextField,
 } from "@heroui/react";
@@ -15,6 +14,7 @@ import { JobsBuildInfo } from "./build-info.js";
 import { createPopupProfiles } from "./popup-profiles.js";
 import { createPopupJob } from "./popup-job.js";
 import { PanelProgress } from "./panel-progress.jsx";
+import { OtherPages } from "./panel-pages.jsx";
 import { PopupAccount } from "./popup-account.jsx";
 
 function useController(create, initial) {
@@ -29,9 +29,9 @@ function useController(create, initial) {
   return [state, controller];
 }
 
-// Pages across all tabs whose answers wait for the person.
-function useWaitingPages() {
-  const [count, setCount] = useState(0);
+// Open application pages across all tabs (status only, no answers).
+function useOpenPages() {
+  const [rows, setRows] = useState([]);
   useEffect(() => {
     let active = true,
       timer;
@@ -39,11 +39,7 @@ function useWaitingPages() {
       chrome.runtime
         .sendMessage({ type: "jobs:console-read" })
         .then((result) => {
-          if (active && !result?.error)
-            setCount(
-              (result?.data?.tabs || []).filter((tab) => tab.reviewPending)
-                .length,
-            );
+          if (active && !result?.error) setRows(result?.data?.tabs || []);
         })
         .catch(() => {});
     const changed = (message, sender) => {
@@ -63,13 +59,16 @@ function useWaitingPages() {
       chrome.runtime.onMessage.removeListener(changed);
     };
   }, []);
-  return count;
+  return rows;
 }
 
 export function Popup() {
-  const waiting = useWaitingPages();
+  const pages = useOpenPages();
+  const waiting = pages.filter((tab) => tab.reviewPending).length;
   const [versionNotice, setVersionNotice] = useState("");
   const [dialog, setDialog] = useState(null);
+  const [panel, setPanel] = useState(null);
+  const agent = !!panel?.operator && panel.operator.mode !== "person";
   useEffect(() => {
     chrome.runtime
       .sendMessage({ type: "jobs:runtime-version", build: JobsBuildInfo.id })
@@ -107,15 +106,6 @@ export function Popup() {
           >
             答题台{waiting ? ` · ${waiting}` : ""}
           </Button>
-          <a
-            id="jobs-manage"
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
-            href={JobsBrand.website + "/#/applications"}
-            target="_blank"
-            rel="noreferrer"
-          >
-            投递管理
-          </a>
           <Dropdown>
             <Button
               size="sm"
@@ -129,11 +119,31 @@ export function Popup() {
               <Dropdown.Menu
                 aria-label="扩展工具"
                 onAction={(key) => {
-                  if (key === "diagnostics")
+                  if (key === "manage")
+                    window.open(
+                      JobsBrand.website + "/#/applications",
+                      "_blank",
+                      "noreferrer",
+                    );
+                  else if (key === "operator")
+                    void panel
+                      ?.setOperator?.(agent ? "person" : "agent")
+                      .catch(() => {});
+                  else if (key === "diagnostics")
                     window.open("diagnostics.html", "_blank");
                   else setDialog(String(key));
                 }}
               >
+                <Dropdown.Item id="manage" textValue="投递管理">
+                  <Label>投递管理</Label>
+                </Dropdown.Item>
+                <Dropdown.Item
+                  id="operator"
+                  isDisabled={!panel?.operator}
+                  textValue={agent ? "交还给我操作" : "切换为 AI 操作"}
+                >
+                  <Label>{agent ? "交还给我操作" : "切换为 AI 操作"}</Label>
+                </Dropdown.Item>
                 <Dropdown.Item
                   id="delete"
                   isDisabled={!job.actionable && !job.deleting}
@@ -147,36 +157,72 @@ export function Popup() {
                 <Dropdown.Item id="diagnostics" textValue="填写诊断">
                   <Label>填写诊断</Label>
                 </Dropdown.Item>
+                {profile.settings && (
+                  <Dropdown.Item
+                    id="settings"
+                    isDisabled
+                    textValue="自动化设置"
+                  >
+                    <Label>
+                      {profile.settings.enabled ? "自动填写开" : "自动填写关"}
+                      {" · 自动继续"}
+                      {profile.settings.autofillSettings.autoClickNextPage
+                        ? "开"
+                        : "关"}
+                      {" · 自动提交"}
+                      {profile.settings.autofillSettings.autoSubmit
+                        ? "开"
+                        : "关"}
+                    </Label>
+                  </Dropdown.Item>
+                )}
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
         </div>
       </header>
       {versionNotice && (
-        <p className="popup-hint" role="status">
-          {versionNotice}
-        </p>
+        <Alert status="warning" role="status">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{versionNotice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
-      <PanelProgress />
-      <Card
-        id="jobs-profile-switch"
-        className="popup-section"
-        aria-label="本页资料"
+      <PanelProgress
+        onState={setPanel}
+        settings={
+          profile.settings?.enabled
+            ? profile.settings.autofillSettings
+            : undefined
+        }
       >
-        <Card.Content>
+        <section
+          id="jobs-profile-switch"
+          className="popup-profile"
+          aria-label="本页资料"
+        >
           <div className="popup-section-heading">
-            <h2>
-              本页：
-              {profile.kind === "intern"
-                ? "实习"
-                : profile.kind === "newgrad"
-                  ? "全职"
-                  : "待识别"}
-              {profile.profileName ? `（${profile.profileName}）` : ""}
-            </h2>
+            <p className="popup-profile-line">
+              <strong>
+                本页：
+                {profile.kind === "intern"
+                  ? "实习"
+                  : profile.kind === "newgrad"
+                    ? "全职"
+                    : "待识别"}
+                {profile.profileName ? `（${profile.profileName}）` : ""}
+              </strong>
+              {profile.bound && (
+                <span className="popup-hint">
+                  {" · 简历："}
+                  {profile.resume?.fileName || "未绑定文件"}
+                </span>
+              )}
+            </p>
             <Button
               size="sm"
-              variant="secondary"
+              variant="ghost"
               isDisabled={
                 profile.busy ||
                 !profile.available ||
@@ -193,36 +239,20 @@ export function Popup() {
               改为{profile.kind === "intern" ? "全职" : "实习"}
             </Button>
           </div>
-          <p
-            id="jobs-profile-hint"
-            className="popup-hint"
-            role="status"
-            data-error={profile.error || false}
-          >
-            {profile.message}
-          </p>
-          {profile.bound && (
-            <p className="popup-hint">
-              简历：{profile.resume?.fileName || "未绑定文件"}
-              {profile.profileUpdatedAt &&
-              Number.isFinite(Date.parse(profile.profileUpdatedAt))
-                ? ` · 资料更新 ${new Date(profile.profileUpdatedAt).toLocaleString()}`
-                : ""}
+          {/* Routine binding notes stay quiet; only an unbound or failed read needs words. */}
+          {(profile.error || !profile.available || profile.bound === false) && (
+            <p
+              id="jobs-profile-hint"
+              className="popup-hint"
+              role="status"
+              data-error={profile.error || false}
+            >
+              {profile.message}
             </p>
           )}
-          {profile.settings && (
-            <p className="popup-hint">
-              {profile.settings.enabled ? "自动填写已开" : "自动填写已关"}
-              {" · 自动继续"}
-              {profile.settings.autofillSettings.autoClickNextPage
-                ? "开"
-                : "关"}
-              {" · 自动提交"}
-              {profile.settings.autofillSettings.autoSubmit ? "开" : "关"}
-            </p>
-          )}
-        </Card.Content>
-      </Card>
+        </section>
+      </PanelProgress>
+      <OtherPages rows={pages} current={panel?.tabId} />
       <Modal.Backdrop
         isOpen={!!dialog}
         onOpenChange={(open) => {

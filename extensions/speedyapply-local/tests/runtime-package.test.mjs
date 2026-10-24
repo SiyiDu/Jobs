@@ -300,7 +300,7 @@ test("native shell extracts job details, publishes side-panel status and obtains
     assert(
       h.sent.some(
         (message) =>
-          message.type === "jobs:panel-status" && message.text === "等待审核",
+          message.type === "jobs:panel-status" && message.text === "请确认答案",
       ),
     );
     assert.equal((await h.runs[0].getProfile()).profileName, "Intern");

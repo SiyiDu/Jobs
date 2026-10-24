@@ -47,7 +47,8 @@ try {
           {
             id: current,
             windowId: 5,
-            title: "Software Engineering Intern · Example",
+            title:
+              "Job Application for Summer Intern 2027 - Software Engineering Intern at Example University Recruiting",
             url: "https://fixture.invalid/job/" + current,
           },
         ],
@@ -79,10 +80,41 @@ try {
             };
           }
           if (message.type === "jobs:job-action") return { state: "ready" };
+          if (message.type === "jobs:console-read")
+            return {
+              data: {
+                tabs: [
+                  ["Data Engineer Intern", "Acme", "ai-review", true],
+                  ["Platform Intern", "Globex", "ai-filling", false],
+                  ["Backend Intern", "Initech", "confirmed", false],
+                ].map(([jobTitle, company, phase, reviewPending], index) => ({
+                  tabId: 30 + index,
+                  windowId: 5,
+                  index,
+                  url: "https://fixture.invalid/other/" + index,
+                  jobTitle,
+                  company,
+                  reviewPending,
+                  status: {
+                    phase,
+                    text: {
+                      "ai-review": "请确认答案",
+                      "ai-filling": "正在填写回答",
+                      confirmed: "网站已确认，投递完成",
+                    }[phase],
+                  },
+                })),
+              },
+            };
           if (message.type === "jobs:panel-read")
             return current === 12
               ? {
-                  status: { text: review ? "等待你确认答案" : "本页已填好" },
+                  status: review
+                    ? { text: "请确认答案", phase: "ai-review" }
+                    : {
+                        text: "本页已填好，请在网页继续",
+                        phase: "page-complete",
+                      },
                   review: review
                     ? {
                         id: "review",
@@ -90,15 +122,23 @@ try {
                         data: {
                           id: "review",
                           title: "需要你补充 · 1 项",
-                          status: "检查答案后确认，再继续申请。",
+                          status: "",
+                          action: "next",
                           canConfirm: true,
+                          blockers: [
+                            {
+                              fieldId: "unlabelled",
+                              question: "Unlabelled control",
+                              reason: "unknown-requiredness",
+                            },
+                          ],
                           items: [
                             {
                               id: "0",
                               question: "你希望参与哪类项目？",
                               answer: value || "待补充",
-                              reason:
-                                "This detailed rationale is retained for AI review only.",
+                              empty: !value,
+                              reason: "档案里没有这一项，请补充你的偏好。",
                               evidence: [
                                 { profilePath: "synthetic.profile.path" },
                               ],
@@ -109,6 +149,21 @@ try {
                                 version,
                                 schemaVersion: 1,
                                 valid: !!value,
+                              },
+                            },
+                            {
+                              id: "1",
+                              question:
+                                "你就读于哪所院校？若列表中没有，请选择“其他”。",
+                              answer: "填写失败",
+                              empty: true,
+                              source: "待核对",
+                              reviewState: "pending",
+                              editor: {
+                                kind: "options",
+                                version: 1,
+                                schemaVersion: 1,
+                                valid: false,
                               },
                             },
                           ],
@@ -143,8 +198,8 @@ try {
   await page
     .getByRole("textbox", { name: "你希望参与哪类项目？" })
     .fill("I would like to work on developer tools.");
-  await page.getByRole("button", { name: "确认这些答案" }).click();
-  await page.getByText("本页已填好", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "确认并进入下一页" }).click();
+  await page.getByText("本页已填好，请在网页继续", { exact: true }).waitFor();
   const commands = await page.evaluate(() => fixture.commands);
   assert.deepEqual(
     commands.map((item) => item.action),

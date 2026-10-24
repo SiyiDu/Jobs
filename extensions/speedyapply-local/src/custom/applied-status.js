@@ -98,16 +98,14 @@ export function initializeAppliedStatus() {
       const data = reply?.data;
       if (reply?.error || !data?.ok) throw Error("not_acknowledged");
       if (data.state === "disabled") {
-        present("网站显示已申请；投递记录已关闭");
+        present("applied-record-closed");
         completed = identity;
       } else if (data.state === "unmatched") {
-        present("网站显示已申请；未匹配到岗位记录");
+        present("applied-unmatched");
       } else {
         JobsPageSession?.confirmed();
         present(
-          data.state === "confirmed"
-            ? "网站显示已申请，后台已同步"
-            : "网站显示已申请，已记录并等待同步",
+          data.state === "confirmed" ? "applied-synced" : "applied-recorded",
         );
         JobsDiagnostics?.note("already_applied_recorded", null, data.state);
         if (data.state === "confirmed") completed = identity;
@@ -115,7 +113,7 @@ export function initializeAppliedStatus() {
     } catch {
       if (stopped || stableStringify(detectAppliedStatus()) !== identity)
         return;
-      present("网站显示已申请；回填尚未确认，联网或返回页面时重试");
+      present("applied-sync-failed");
       JobsDiagnostics?.note(
         "already_applied_sync_failed",
         null,

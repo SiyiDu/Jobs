@@ -79,6 +79,7 @@ export async function consoleSnapshot({
       url: tab.url,
       favIconUrl: /^https:/.test(tab.favIconUrl || "") ? tab.favIconUrl : "",
       jobTitle: String(stored["job_" + tab.id]?.title || "").slice(0, 300),
+      company: String(stored["job_" + tab.id]?.company || "").slice(0, 200),
       status: pickStatus(liveStatus),
       review,
       reviewPending: !!liveRoute,

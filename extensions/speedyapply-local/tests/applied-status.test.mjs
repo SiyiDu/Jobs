@@ -165,14 +165,14 @@ test("dated receipt passes live-document verification and reaches the ATS receip
       }),
     }),
   );
-  await until(() => h.messages.at(-1)?.includes("等待同步"));
+  await until(() => h.messages.at(-1) === "applied-recorded");
   assert.equal(verifies, 2);
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0].jobLink, posting);
   assert.equal(writes[0][0].jobTitle, "");
   assert.equal(writes[0][1].proof, "ats_confirmation");
   h.change();
-  await until(() => h.messages.at(-1)?.includes("后台已同步"));
+  await until(() => h.messages.at(-1) === "applied-synced");
   assert.equal(writes.length, 1);
 });
 test("hidden messages, listing descriptions, recommendations, ambiguous badges and non-postings do not mark applied", async (t) => {
@@ -235,11 +235,11 @@ test("late message is observed, failed delivery retries on focus, and pending de
     };
   });
   h.w.document.querySelector("main").innerHTML = `<p>${quote}</p>`;
-  await until(() => h.messages.at(-1)?.includes("尚未确认"));
+  await until(() => h.messages.at(-1) === "applied-sync-failed");
   h.w.dispatchEvent(new h.w.Event("focus"));
-  await until(() => h.messages.at(-1)?.includes("等待同步"));
+  await until(() => h.messages.at(-1) === "applied-recorded");
   h.change();
-  await until(() => h.messages.at(-1)?.includes("后台已同步"));
+  await until(() => h.messages.at(-1) === "applied-synced");
   assert.equal(attempts, 3);
 });
 test("navigation during asynchronous response does not confirm a replacement posting", async (t) => {

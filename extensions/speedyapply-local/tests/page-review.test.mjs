@@ -64,6 +64,11 @@ test("page and panel share one editor; reads never claim control and writes cann
     });
     const host = document.querySelector("[data-jobs-operator]");
     assert.equal(host.shadowRoot.querySelector(".review").hidden, true);
+    // Person mode is a corner mark; browser-tool operators find it by name.
+    assert.equal(
+      host.shadowRoot.querySelector("button").getAttribute("aria-label"),
+      "AI 接手",
+    );
     assert.equal(claims.length, 0, "a status read never changes ownership");
     await host.shadowRoot.querySelector("button").onclick({ isTrusted: true });
     assert.equal(operator.read().mode, "page-tool");

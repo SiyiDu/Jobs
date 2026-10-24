@@ -110,89 +110,174 @@ body {
   gap: 8px;
   margin-block-start: 12px;
 }
-/* HeroUI CSS components inside the isolated review editor. Only layout lives here. */
+/* HeroUI CSS components inside the isolated review editor. The panel or page
+   card around it owns the heading and status; this lists questions flat. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .review-card {
   font:
     14px/1.5 system-ui,
     sans-serif;
-  padding: 16px;
 }
-.review-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.review-card [hidden] {
+  display: none !important;
 }
-.review-heading h2 {
-  font-weight: 600;
-  font-size: 14px;
-  margin: 0;
-}
-.review-row {
-  padding-block: 12px;
-  border-bottom: 1px solid var(--separator);
-}
-.review-group {
+.review-group + .review-group {
   margin-block-start: 16px;
 }
+.review-group h3 {
+  margin-block-end: 4px;
+}
 .review-group h3,
-.review-group summary {
-  font-size: 14px;
+.review-group summary,
+.panel-group-title {
+  font-size: 12px;
   font-weight: 600;
+  color: var(--muted);
   margin: 0;
 }
 .review-group summary {
-  cursor: pointer;
-  padding-block: 8px;
+  cursor: var(--cursor-interactive, pointer);
+  padding-block: 4px;
 }
 .review-group summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.review-row {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--separator);
+}
+.review-row:last-child {
+  border-bottom: 0;
+}
+/* Rows read as one list: a hairline between questions, sections spaced. */
+.review-group h3 + .group-items .review-row:first-child,
+.review-group h3 + .web-items li:first-child {
+  border-top: 0;
+}
+.review-row {
+  border-bottom: 0;
+  border-top: 1px solid var(--separator);
+  padding-block: 12px;
+}
+/* Question on the left, its one label on the right, details below. */
 .item {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: start;
   width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
   text-align: start;
-  cursor: pointer;
+  white-space: normal;
+  cursor: var(--cursor-interactive, pointer);
   background: transparent;
   border: 0;
-  padding: 0;
   color: inherit;
+}
+.item:hover {
+  background: transparent;
 }
 .question,
 .answer,
-.source,
 .error {
   display: block;
   overflow-wrap: anywhere;
 }
-.answer {
-  margin-block-start: 4px;
+.question {
+  grid-column: 1;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.45;
+}
+.item .answer,
+.item .evidence {
+  grid-column: 1 / -1;
+}
+.answer {
+  margin-block-start: 2px;
+  font-weight: 400;
   white-space: pre-wrap;
 }
-.source,
-.review-card #status {
+.answer[data-empty="true"] {
   color: var(--muted);
   font-size: 12px;
-  margin-block: 6px;
+}
+.source {
+  grid-column: 2;
+  grid-row: 1;
+  margin-block-start: 1px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+}
+.source[data-tone="confirm"] {
+  background: var(--warning-soft);
+  color: var(--warning-soft-foreground);
+}
+.source[data-tone="quiet"] {
+  display: none;
+}
+.evidence {
+  display: block;
+  margin-block-start: 4px;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .editor {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-block-start: 8px;
+}
+/* A search box and its button share one line. */
+.editor > [data-review-control="input"] {
+  flex: 1 1 140px;
+  min-width: 0;
+  width: auto !important;
+}
+.editor input,
+.editor textarea {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+/* A hairline keeps fields and choices recognisable on any surface. */
+.editor .input,
+.editor .textarea,
+.editor .choice {
+  border: 1px solid var(--separator);
 }
 .editor .choice {
   white-space: normal;
   height: auto;
-  min-height: 32px;
+  min-height: 30px;
+  padding-inline: 12px;
+  border-radius: 8px;
   text-align: start;
   overflow-wrap: anywhere;
 }
 .editor .choice[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-foreground);
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+  border-color: var(--accent);
 }
 .answer-input {
   width: 100%;
@@ -212,73 +297,203 @@ select[multiple].answer-input {
 .error:empty {
   display: none;
 }
-.review-card footer {
-  padding-block-start: 12px;
+.web-items,
+.console-web {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
 }
-.review-card [hidden] {
-  display: none !important;
-}
-
-.panel-progress-heading {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.popup {
-  max-width: 720px;
-  margin-inline: auto;
-  gap: 14px;
-  padding: 16px;
-}
-.popup-header-actions {
-  margin: 0;
-}
-.popup-brand {
-  font-size: 20px;
-  font-weight: 600;
-}
-.popup-section-heading h2 {
-  min-width: 0;
+/* Items handled on the page itself: listed like questions, no editor. */
+.web-items li,
+.panel-blockers li,
+.console-web li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 10px;
+  border-top: 1px solid var(--separator);
   overflow-wrap: anywhere;
 }
-.popup-section-heading .button {
-  flex-shrink: 0;
+.web-question {
+  font-weight: 600;
 }
-.popup-section .card {
-  box-shadow: none;
+.web-reason {
+  font-size: 12px;
+  color: var(--muted);
 }
-.review-card {
-  border-radius: var(--radius-2xl);
+.review-card footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block-start: 12px;
 }
-.review-card .item {
-  padding: 10px;
-  background: var(--surface-secondary);
-  border-radius: var(--radius-field);
-  height: auto;
-  white-space: normal;
+.review-card #status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 .review-card .button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-.review-heading .button {
-  min-height: 32px;
+
+/* Side panel: header, one task card, one quiet Profile line. */
+.popup {
+  max-width: 720px;
+  margin-inline: auto;
+  gap: 12px;
+  padding: 12px;
 }
-.editor .choice[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+.popup-header-actions {
+  margin: 0;
 }
-@media (width < 480px) {
-  .popup {
-    padding: 12px;
-  }
-  .popup-section-heading {
-    align-items: flex-start;
-  }
-  .review-card {
-    padding: 12px;
-  }
+.popup-brand {
+  font-size: 18px;
+  font-weight: 600;
+}
+.panel-task {
+  box-shadow: none;
+  border: 1px solid var(--separator);
+  border-radius: 16px;
+}
+.panel-task-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.panel-task-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Long posting names stay within two lines; the full tab title is a tooltip. */
+.panel-task-title .card__title {
+  font-size: 15px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.panel-next {
+  margin: 0;
+}
+.panel-task-footer {
+  border-top: 1px solid var(--separator);
+  padding-top: 12px;
+}
+.panel-task-footer .popup-profile {
+  width: 100%;
+  padding-inline: 0;
+}
+.panel-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline: 4px;
+}
+.panel-pages ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.panel-page {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  margin-inline: -10px;
+  box-sizing: content-box;
+  text-align: start;
+  border: 0;
+  border-radius: var(--radius-field);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: var(--cursor-interactive, pointer);
+}
+.panel-page:hover {
+  background: var(--surface-secondary);
+}
+.panel-page:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.panel-page-title,
+.panel-page-meta .popup-hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.panel-page-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.panel-page-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.panel-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.panel-status-line p {
+  margin: 0;
+  font-size: 13px;
+}
+.panel-task-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.panel-task-body:has(> #jobs-panel-review:only-child:empty) {
+  display: none;
+}
+.panel-operator {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.panel-operator .button {
+  margin-inline-start: auto;
+}
+#jobs-panel-review:empty {
+  display: none;
+}
+.panel-blockers ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.popup-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline: 4px;
+}
+.popup-profile-line {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.popup-profile-line strong {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.popup-section-heading .button {
+  flex-shrink: 0;
 }
 
 /* Answer console: one page for every open application. Layout only; HeroUI
@@ -447,7 +662,7 @@ select[multiple].answer-input {
 .console-question {
   padding: 12px 14px;
   border-radius: var(--radius-field);
-  background: var(--surface-secondary);
+  border: 1px solid var(--separator);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -522,6 +737,13 @@ select[multiple].answer-input {
 }
 .console-kbd {
   font-size: 11px;
+}
+.console-keys summary {
+  cursor: var(--cursor-interactive, pointer);
+  width: fit-content;
+}
+.console-keys p {
+  margin: 6px 0 0;
 }
 .console-empty {
   padding: 64px 16px;

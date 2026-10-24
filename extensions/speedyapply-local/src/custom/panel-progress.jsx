@@ -1,12 +1,50 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Card, Chip, Switch } from "@heroui/react";
+import { Button, Card, Chip, Spinner } from "@heroui/react";
 import { createPanelController } from "./panel-controller.js";
 import { createReviewView } from "./review-view.js";
+import {
+  completionIssueLabels,
+  issueQuestion,
+  outsideIssues,
+  readCompletionIssues,
+} from "./completion-issues.js";
+import { statusColors, statusGroup, statusLabels } from "./status-catalog.js";
+import { jobLabel } from "./console-model.js";
 
-export function PanelProgress() {
+// What the plugin does once the page is filled, from the person's settings.
+function nextStep(settings) {
+  if (!settings) return "";
+  if (!settings.autoClickNextPage) return "填好本页后停下，由你在网页继续";
+  return settings.autoSubmit
+    ? "填好后自动翻页，最后一页自动提交"
+    : "填好后自动翻页，最后一页停下等你提交";
+}
+
+// One task card: what is happening, what is left, and the next action.
+// A live review owns its questions and the page's remaining items.
+export function PanelProgress({
+  onState = undefined,
+  settings = undefined,
+  children = undefined,
+}) {
   const [state, setState] = useState({ text: "正在读取投递状态…" });
   const [error, setError] = useState("");
   const container = useRef(null);
+  const review = state.review?.data;
+  const group = review ? "attention" : statusGroup(state.status?.phase || "");
+  const left = review
+    ? // Older page scripts omit reviewState; the card shows those as pending.
+      review.items.filter((item) => item.reviewState !== "ready").length +
+      outsideIssues(review.blockers, review.items).length
+    : 0;
+  const blockers = review ? [] : readCompletionIssues(state.status?.blockers);
+  const agent = state.operator && state.operator.mode !== "person";
+  const job = jobLabel({
+    jobTitle: state.job?.title,
+    company: state.job?.company,
+    title: state.title,
+    url: state.url,
+  });
   useEffect(() => {
     const view = createReviewView();
     view.attach(container.current, container.current, () => {});
@@ -21,6 +59,7 @@ export function PanelProgress() {
       view.show(null);
     };
   }, []);
+  useEffect(() => onState?.(state), [state]);
   async function act(action) {
     try {
       await state.statusAction?.(action);
@@ -29,43 +68,73 @@ export function PanelProgress() {
     }
   }
   return (
-    <section className="popup-section" aria-label="本页进度">
-      <Card>
-        <Card.Header className="panel-progress-heading">
-          <Card.Title>本页进度</Card.Title>
-          {state.review && (
-            <Chip size="sm" color="accent">
-              待确认
+    <Card className="panel-task" aria-label="本页进度">
+      <Card.Header className="panel-task-header">
+        {(state.title || state.url) && (
+          <div className="panel-task-title">
+            <Card.Title title={state.title}>{job.title}</Card.Title>
+            {job.company && <span className="popup-hint">{job.company}</span>}
+          </div>
+        )}
+        <div className="panel-status-line">
+          {state.status || review ? (
+            <Chip size="sm" variant="soft" color={statusColors[group]}>
+              {statusLabels[group]}
             </Chip>
-          )}
-        </Card.Header>
-        <Card.Content>
-          {state.operator && (
-            <Switch
-              isSelected={state.operator.mode !== "person"}
-              onChange={(selected) =>
+          ) : null}
+          <p id="jobs-panel-status" role="status" className="popup-detail">
+            {review
+              ? left
+                ? `还差 ${left} 项`
+                : "已答完，确认后继续"
+              : state.text}
+          </p>
+          {group === "working" && <Spinner size="sm" aria-hidden="true" />}
+        </div>
+        {group === "working" && nextStep(settings) && (
+          <p className="popup-hint panel-next">{nextStep(settings)}</p>
+        )}
+      </Card.Header>
+      <Card.Content className="panel-task-body">
+        {agent && (
+          <div className="panel-operator">
+            <Chip size="sm" variant="soft" color="accent">
+              AI 正在操作
+            </Chip>
+            <span className="popup-hint">AI 写的答案不会记为你的回答</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() =>
                 void state
-                  .setOperator(selected ? "agent" : "person")
+                  .setOperator("person")
                   .catch((error) => setError(error.message))
               }
             >
-              <Switch.Content>
-                AI 操作中
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-              </Switch.Content>
-            </Switch>
-          )}
-          {state.operator?.mode !== "person" && state.operator && (
-            <p className="popup-detail">
-              AI 填写的内容不会记为你的回答。亲自接手时关闭此开关。
+              交还给我
+            </Button>
+          </div>
+        )}
+        {blockers.length > 0 && (
+          <div className="panel-blockers" aria-live="polite">
+            <p className="panel-group-title">
+              到网页处理 · {blockers.length} 项
             </p>
-          )}
-          <p id="jobs-panel-status" role="status" className="popup-detail">
-            {state.text}
-          </p>
-          {state.status?.canFill && !state.review && (
+            <ul aria-label="待完成项">
+              {blockers.map((item) => (
+                <li key={item.fieldId}>
+                  <span>{issueQuestion(item)}</span>
+                  <span className="popup-hint">
+                    {completionIssueLabels[item.reason]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {state.status?.canFill &&
+          !review &&
+          !["working", "submitted"].includes(group) && (
             <Button
               size="sm"
               variant="secondary"
@@ -74,34 +143,36 @@ export function PanelProgress() {
               准备本页回答
             </Button>
           )}
-          {state.status?.dismissible && (
-            <div className="panel-actions">
-              {state.status.canRestore && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onPress={() => void act("restore")}
-                >
-                  恢复岗位
-                </Button>
-              )}
+        {state.status?.dismissible && (
+          <div className="panel-actions">
+            {state.status.canRestore && (
               <Button
                 size="sm"
                 variant="secondary"
-                onPress={() => void act("dismiss")}
+                onPress={() => void act("restore")}
               >
-                关闭提示
+                恢复岗位
               </Button>
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="popup-hint" data-error="true">
-              {error}
-            </p>
-          )}
-        </Card.Content>
-      </Card>
-      <div ref={container} id="jobs-panel-review" />
-    </section>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => void act("dismiss")}
+            >
+              关闭提示
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="popup-hint" data-error="true">
+            {error}
+          </p>
+        )}
+        <div ref={container} id="jobs-panel-review" />
+      </Card.Content>
+      {children && (
+        <Card.Footer className="panel-task-footer">{children}</Card.Footer>
+      )}
+    </Card>
   );
 }

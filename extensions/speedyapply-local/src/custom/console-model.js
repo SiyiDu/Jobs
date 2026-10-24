@@ -1,51 +1,23 @@
 // Ordering and progress for the answer console. Pure functions over the
 // worker's tab snapshot; the page documents stay the only source of answers.
-const busy = new Set([
-  "preparing",
-  "in-progress",
-  "ai-thinking",
-  "ai-filling",
-  "checking",
-  "awaiting-transition",
-]);
-const done = new Set(["submitting", "confirmed", "already-applied"]);
-const ready = new Set(["page-complete", "autofill-complete", "ready-submit"]);
-const attention = new Set([
-  "complete-required",
-  "complete-manually",
-  "profile-unavailable",
-  "site-error",
-  "ai-review",
-  "message",
-]);
-const rank = { review: 0, attention: 1, ready: 2, busy: 3, idle: 4, done: 5 };
+import { statusGroup, statusLabels } from "./status-catalog.js";
 
-/** @returns {"review"|"attention"|"ready"|"busy"|"idle"|"done"} */
+// A page with answers to confirm here leads the "needs you" group.
+export const hasReview = (row) => !!(row.review?.data || row.reviewPending);
+
+/** @returns {"attention"|"working"|"submitted"|"idle"} */
 export function pageGroup(row) {
-  if (row.review?.data || row.reviewPending) return "review";
-  const phase = row.status?.phase || "";
-  if (done.has(phase)) return "done";
-  if (busy.has(phase)) return "busy";
-  if (ready.has(phase)) return "ready";
-  if (attention.has(phase) || phase.startsWith("stopped-")) return "attention";
-  return "idle";
+  return hasReview(row) ? "attention" : statusGroup(row.status?.phase || "");
 }
 
-export const groupLabels = {
-  review: "待你作答",
-  attention: "需要到网页处理",
-  ready: "已填好",
-  busy: "正在填写",
-  idle: "等待表单",
-  done: "提交记录",
-};
+export const groupLabels = statusLabels;
+const rank = { attention: 1, working: 2, idle: 3, submitted: 4 };
+const pageRank = (row) => (hasReview(row) ? 0 : rank[pageGroup(row)]);
 
 export function orderPages(rows) {
   return [...rows].sort(
     (a, b) =>
-      rank[pageGroup(a)] - rank[pageGroup(b)] ||
-      a.windowId - b.windowId ||
-      a.index - b.index,
+      pageRank(a) - pageRank(b) || a.windowId - b.windowId || a.index - b.index,
   );
 }
 
@@ -70,18 +42,16 @@ export function consoleSummary(rows) {
     pages: 0,
     questions: 0,
     attention: 0,
-    done: 0,
-    busy: 0,
+    submitted: 0,
+    working: 0,
     total: rows.length,
   };
   for (const row of rows) {
     const group = pageGroup(row);
-    if (group === "review") {
+    if (hasReview(row)) {
       counts.pages++;
       counts.questions += pendingItems(row).length;
-    } else if (group === "attention") counts.attention++;
-    else if (group === "done") counts.done++;
-    else if (group === "busy") counts.busy++;
+    } else if (group in counts) counts[group]++;
   }
   return counts;
 }
@@ -99,8 +69,26 @@ export function pageHost(url) {
     return "";
   }
 }
-export const pageTitle = (row) =>
-  row.jobTitle || row.title || pageHost(row.url) || "投递页面";
+// A short name for a page: the posting's own title, else the tab title
+// without a generic "Job Application for … at Employer" wrapper.
+export function jobLabel(row) {
+  let title = String(row.jobTitle || "").trim(),
+    company = String(row.company || "").trim();
+  if (!title) {
+    // Only the unambiguous wrapper is removed; "A · B" and "A | B" order
+    // differs between sites, so those titles stay whole.
+    title = String(row.title || "")
+      .replace(/^(?:job\s+)?application\s+for\s+|^apply\s+(?:for|to)\s+/i, "")
+      .trim();
+    const at = title.match(/^(.+)\s+(?:at|@)\s+(.+)$/i);
+    if (at) {
+      title = at[1];
+      company ||= at[2];
+    }
+  }
+  return { title: title || pageHost(row.url) || "投递页面", company };
+}
+export const pageTitle = (row) => jobLabel(row).title;
 
 // Filter long option lists by every typed word, case-insensitively.
 export function filterOptions(options, query) {
@@ -120,8 +108,7 @@ export function filterOptions(options, query) {
 export function choosePage(rows, selected) {
   const ordered = orderPages(rows);
   const current = ordered.find((row) => row.tabId === selected);
-  if (current && ["review", "attention"].includes(pageGroup(current)))
-    return current.tabId;
-  const next = ordered.find((row) => pageGroup(row) === "review");
+  if (current && pageGroup(current) === "attention") return current.tabId;
+  const next = ordered.find(hasReview);
   return next?.tabId ?? current?.tabId ?? ordered[0]?.tabId ?? null;
 }

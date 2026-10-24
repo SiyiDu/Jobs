@@ -17,35 +17,36 @@ import {
   consoleSummary,
   filterOptions,
   groupLabels,
+  hasReview,
   keyIndex,
   nextQuestion,
   optionKey,
   orderPages,
   pageGroup,
+  jobLabel,
   pageHost,
   pageTitle,
   pendingItems,
   reviewItems,
 } from "./console-model.js";
+import { statusColors } from "./status-catalog.js";
+import {
+  completionIssueLabels,
+  issueQuestion,
+  outsideIssues,
+} from "./completion-issues.js";
 
-const groupColors = {
-  review: "accent",
-  attention: "warning",
-  ready: "success",
-  busy: "default",
-  idle: "default",
-  done: "success",
-};
+// Only answers someone other than the person wrote carry a visible label.
 const sourceColors = {
-  依据档案: "success",
-  已保存回答: "success",
-  你的回答: "success",
-  默认设置: "default",
-  "AI 建议": "accent",
+  "AI 填写": "accent",
   "AI 补答": "accent",
   待你确认: "warning",
-  已手动修改: "warning",
   提交前核对的草稿: "warning",
+};
+const confirmLabels = {
+  fill: "确认答案",
+  next: "确认并进入下一页",
+  submit: "确认并提交",
 };
 const optionLabel = (label) => ({ Yes: "是", No: "否" })[label] || label;
 const same = (a, b) => a === b || (a != null && String(a) === String(b));
@@ -67,7 +68,7 @@ function ChoiceEditor({ item, state, onAnswer, inputRef }) {
       {many && (
         <Input
           ref={inputRef}
-          variant="secondary"
+          variant="primary"
           fullWidth
           aria-label="筛选选项"
           placeholder={`共 ${editor.options.length} 个选项，输入关键词筛选，Enter 选第一项`}
@@ -230,7 +231,7 @@ function TextEditor({ item, state, draft, onDraft, onAnswer, inputRef }) {
   };
   const common = {
     ref: inputRef,
-    variant: "secondary",
+    variant: "primary",
     fullWidth: true,
     "aria-label": item.originalQuestion || item.question,
     value,
@@ -305,7 +306,7 @@ function OptionsEditor({ item, state, onOptions, inputRef }) {
       <Input
         ref={inputRef}
         aria-label={`${item.question} 搜索选项`}
-        placeholder="可输入关键词搜索网页选项"
+        placeholder="搜索选项，可留空"
         value={query}
         maxLength={500}
         disabled={disabled}
@@ -386,13 +387,11 @@ function Question({
             aria-label={state.loadingOptions ? "正在加载选项" : "正在填入"}
           />
         ) : (
-          <Chip
-            size="sm"
-            variant="soft"
-            color={sourceColors[item.source] || "default"}
-          >
-            {item.source}
-          </Chip>
+          sourceColors[item.source] && (
+            <Chip size="sm" variant="soft" color={sourceColors[item.source]}>
+              {item.source}
+            </Chip>
+          )
         )}
       </div>
       {item.reason && <p className="console-reason">{item.reason}</p>}
@@ -465,6 +464,8 @@ function PageCard({
   const editablePending = pending.filter(answerable);
   const group = pageGroup(row);
   const data = row.review?.data;
+  const outside = data ? outsideIssues(data.blockers, items) : [];
+  const left = pending.length + outside.length;
   // Keep the active question while it is pending; otherwise take the next.
   useEffect(() => {
     if (
@@ -684,13 +685,13 @@ function PageCard({
         <div className="console-card-title">
           <Card.Title>{pageTitle(row)}</Card.Title>
           <Card.Description>
-            {pageHost(row.url)}
+            {jobLabel(row).company || pageHost(row.url)}
             {row.profileName ? ` · 档案：${row.profileName}` : ""}
-            {row.operator && row.operator !== "person" ? " · AI 操作中" : ""}
+            {row.operator && row.operator !== "person" ? " · AI 正在操作" : ""}
           </Card.Description>
         </div>
         <div className="console-card-tools">
-          <Chip size="sm" variant="soft" color={groupColors[group]}>
+          <Chip size="sm" variant="soft" color={statusColors[group]}>
             {groupLabels[group]}
           </Chip>
           <Button size="sm" variant="secondary" onPress={() => locate(active)}>
@@ -700,16 +701,18 @@ function PageCard({
       </Card.Header>
       <Card.Content className="console-card-body">
         <p className="console-status" role="status">
-          {data?.status || row.status?.text || "正在读取页面状态…"}
+          {data
+            ? data.status || (left ? `还差 ${left} 项` : "已答完，确认后继续")
+            : row.status?.text || "正在读取页面状态…"}
         </p>
-        {group === "review" && !data && (
+        {hasReview(row) && !data && (
           <p className="console-hint">
             这一页有待确认的答案，但暂时读不到内容。页面可能正在重新加载，稍后会自动刷新，或跳到网页查看。
           </p>
         )}
-        {group !== "review" &&
+        {!hasReview(row) &&
           row.status?.canFill &&
-          !["busy", "done"].includes(group) && (
+          !["working", "submitted"].includes(group) && (
             <div className="console-row-actions">
               <Button
                 size="sm"
@@ -722,16 +725,33 @@ function PageCard({
             </div>
           )}
         {pending.length > 0 && (
-          <section aria-label="需要你处理">
+          <section aria-label="在这里回答">
             <h3 className="console-group-title">
-              需要你处理 · {pending.length} 项
+              在这里回答 · {pending.length} 项
             </h3>
             <ol className="console-questions">{pending.map(renderQuestion)}</ol>
           </section>
         )}
+        {outside.length > 0 && (
+          <section aria-label="到网页处理">
+            <h3 className="console-group-title">
+              到网页处理 · {outside.length} 项
+            </h3>
+            <ul className="console-web" aria-label="待完成项">
+              {outside.map((issue) => (
+                <li key={issue.fieldId}>
+                  <span>{issueQuestion(issue)}</span>
+                  <span className="console-hint">
+                    {completionIssueLabels[issue.reason]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {settled.length > 0 && (
           <details className="console-settled">
-            <summary>已确定 · {settled.length} 项</summary>
+            <summary>已填 · {settled.length} 项</summary>
             <ol className="console-questions">{settled.map(renderQuestion)}</ol>
           </details>
         )}
@@ -749,7 +769,7 @@ function PageCard({
             isPending={busy === "confirm"}
             onPress={() => void confirm()}
           >
-            确认这些答案
+            {confirmLabels[data.action] || "确认这些答案"}
             {editablePending.length
               ? `（还有 ${editablePending.length} 项待答）`
               : ""}
@@ -786,10 +806,10 @@ function PageList({ rows, selected, onSelect }) {
             >
               <span className="console-list-title">{pageTitle(row)}</span>
               <span className="console-list-meta">
-                {pageHost(row.url)}
-                {group === "review" && count ? ` · ${count} 题` : ""}
+                {jobLabel(row).company || pageHost(row.url)}
+                {hasReview(row) && count ? ` · ${count} 题` : ""}
               </span>
-              {group !== "review" && row.status?.text && (
+              {!hasReview(row) && row.status?.text && (
                 <span className="console-list-status">{row.status.text}</span>
               )}
             </button>
@@ -922,19 +942,13 @@ export function ConsoleApp() {
           <span>答题台</span>
         </div>
         <div className="console-summary" aria-live="polite">
-          <Chip color="accent" variant="soft">
-            待答 {summary.questions} 题 · {summary.pages} 页
+          <Chip
+            color={summary.pages + summary.attention ? "warning" : "default"}
+            variant="soft"
+          >
+            需要你处理 {summary.pages + summary.attention} 页
+            {summary.questions ? ` · 待答 ${summary.questions} 题` : ""}
           </Chip>
-          {summary.attention > 0 && (
-            <Chip color="warning" variant="soft">
-              需处理 {summary.attention} 页
-            </Chip>
-          )}
-          {summary.done > 0 && (
-            <Chip color="success" variant="soft">
-              有提交记录 {summary.done} 页
-            </Chip>
-          )}
         </div>
         <div className="console-header-actions">
           {candidates.length > 0 && (
@@ -962,7 +976,7 @@ export function ConsoleApp() {
               });
             }}
           >
-            {autoAdvance ? "答完自动下一题：开" : "答完自动下一题：关"}
+            {autoAdvance ? "自动下一题：开" : "自动下一题：关"}
           </Button>
           <Button
             size="sm"
@@ -1020,8 +1034,7 @@ export function ConsoleApp() {
                 setDrafts={setDrafts}
                 onConfirmed={(tabId) => {
                   const next = orderPages(rows).find(
-                    (entry) =>
-                      entry.tabId !== tabId && pageGroup(entry) === "review",
+                    (entry) => entry.tabId !== tabId && hasReview(entry),
                   );
                   if (next) {
                     setSelected(next.tabId);
@@ -1032,12 +1045,15 @@ export function ConsoleApp() {
             ) : (
               <p className="console-hint">选择左侧的页面。</p>
             )}
-            <p className="console-keys">
-              <Kbd>1</Kbd>–<Kbd>9</Kbd> 选择 · <Kbd>↵</Kbd>{" "}
-              保留当前答案或确认本页 · <Kbd>J</Kbd>/<Kbd>K</Kbd> 上下题 ·{" "}
-              <Kbd>[</Kbd>/<Kbd>]</Kbd> 上下页 · <Kbd>G</Kbd> 跳到网页 ·{" "}
-              <Kbd>⌥⇧J</Kbd> 从任意页面回到答题台
-            </p>
+            <details className="console-keys">
+              <summary>快捷键</summary>
+              <p>
+                <Kbd>1</Kbd>–<Kbd>9</Kbd> 选择 · <Kbd>↵</Kbd>{" "}
+                保留当前答案或确认本页 · <Kbd>J</Kbd>/<Kbd>K</Kbd> 上下题 ·{" "}
+                <Kbd>[</Kbd>/<Kbd>]</Kbd> 上下页 · <Kbd>G</Kbd> 跳到网页 ·{" "}
+                <Kbd>⌥⇧J</Kbd> 从任意页面回到答题台
+              </p>
+            </details>
           </section>
         </div>
       )}

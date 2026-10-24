@@ -4,11 +4,29 @@ import {
 } from "./review-components.js";
 import { stableStringify } from "./stable-value.js";
 import { calendarDate } from "./calendar-date.js";
+import {
+  completionIssueLabels,
+  issueQuestion,
+  outsideIssues,
+} from "./completion-issues.js";
+// Only answers someone other than the person wrote carry a visible label.
+const sourceTones = {
+  "AI 填写": "ai",
+  "AI 补答": "ai",
+  待你确认: "confirm",
+  提交前核对的草稿: "confirm",
+};
+const confirmLabels = {
+  fill: "确认答案",
+  next: "确认并进入下一页",
+  submit: "确认并提交",
+};
 // Shared by the side panel and the in-page AI surface. The editor keeps the existing
 // versioned write/confirm contract around the shared HeroUI React controls.
 export function createReviewView({
   stylesheetHref = "custom/popup.css",
   showReasons = false,
+  theme = "",
 } = {}) {
   let slot, view, last;
   function removeView() {
@@ -33,7 +51,7 @@ export function createReviewView({
         box.replaceChildren();
         const input = createReviewControl(box, "input");
         input.setAttribute("aria-label", row.question + " 搜索选项");
-        input.placeholder = "可输入关键词搜索网页选项";
+        input.placeholder = "搜索选项，可留空";
         input.maxLength = 500;
         const button = createReviewControl(box, "button");
         button.type = "button";
@@ -170,7 +188,7 @@ export function createReviewView({
           for (const option of editor.options) {
             const button =
               /** @type {HTMLButtonElement & {valueKey?:string|boolean}} */ (
-                createReviewControl(box, "button")
+                createReviewControl(box, "button", { variant: "outline" })
               );
             button.type = "button";
             button.classList.add("choice");
@@ -308,22 +326,23 @@ export function createReviewView({
       removeView();
       const host = document.createElement("div");
       host.id = "jobs-ai-review";
+      // HeroUI scopes theme colors to :root or a themed :host. Inside another
+      // site's page nothing above this host defines them.
+      if (theme) host.dataset.theme = theme;
       host.style.cssText = "display:block;width:100%;min-width:0";
       const shadow = host.attachShadow({ mode: "open" });
-      shadow.innerHTML = `<link rel="stylesheet"><section class="card card--default review-card" aria-label="AI 补填确认"><header class="review-heading"><h2>AI 补填</h2><button id="toggle" class="button button--secondary button--sm" type="button" aria-expanded="true" aria-controls="body">收起</button></header><div id="body"><div id="list"><section class="review-group" data-group="pending" aria-labelledby="pending-heading"><h3 id="pending-heading"></h3><div class="group-items"></div></section><details class="review-group" data-group="ready"><summary></summary><div class="group-items"></div></details></div><footer><p id="status" role="status"></p><button id="confirm" class="button button--primary button--full-width" type="button" disabled>确认这些答案</button></footer></div></section>`;
-      for (const id of ["toggle", "confirm"]) {
-        const old = shadow.querySelector("#" + id);
-        const control = createReviewControl(old.parentElement, "button", {
-          id,
-          variant: id === "confirm" ? "primary" : "secondary",
-          fullWidth: id === "confirm",
+      // The surrounding panel or page card owns the heading, status and
+      // collapse; this view lists questions and the one confirm action.
+      shadow.innerHTML = `<link rel="stylesheet"><section class="review-card" aria-labelledby="review-title"><h2 id="review-title" class="visually-hidden"></h2><div id="body"><div id="list"><section class="review-group" data-group="pending" aria-labelledby="pending-heading"><h3 id="pending-heading"></h3><div class="group-items"></div></section><section class="review-group" data-group="web" aria-labelledby="web-heading"><h3 id="web-heading"></h3><ul class="web-items" aria-label="待完成项"></ul></section><details class="review-group" data-group="ready"><summary></summary><div class="group-items"></div></details></div><footer><p id="status" role="status"></p><button id="confirm" type="button" disabled>确认这些答案</button></footer></div></section>`;
+      const old = shadow.querySelector("#confirm");
+      old.replaceWith(
+        createReviewControl(old.parentElement, "button", {
+          id: "confirm",
+          variant: "primary",
+          fullWidth: true,
           children: old.textContent,
-        });
-        for (const attribute of old.attributes)
-          if (attribute.name.startsWith("aria-"))
-            control.setAttribute(attribute.name, attribute.value);
-        old.replaceWith(control.closest("[data-review-control]"));
-      }
+        }).closest("[data-review-control]"),
+      );
       shadow.querySelector("link").href = stylesheetHref;
       view = { id: data.id, host, shadow, hidden: [], items: new Map(), act };
       if (slot)
@@ -332,19 +351,6 @@ export function createReviewView({
           node.style.display = "none";
         }
       (slot?.container || document.body).append(host);
-      /** @type {HTMLButtonElement} */ (
-        shadow.querySelector("#toggle")
-      ).onclick = () => {
-        const body = /** @type {HTMLDivElement} */ (
-            shadow.querySelector("#body")
-          ),
-          toggle = /** @type {HTMLButtonElement} */ (
-            shadow.querySelector("#toggle")
-          );
-        body.hidden = !body.hidden;
-        toggle.textContent = body.hidden ? "展开" : "收起";
-        toggle.setAttribute("aria-expanded", String(!body.hidden));
-      };
       /** @type {HTMLButtonElement} */ (
         shadow.querySelector("#confirm")
       ).onclick = (event) => {
@@ -367,20 +373,33 @@ export function createReviewView({
     view.act = act;
     const { shadow, items } = view;
     shadow.querySelector("h2").textContent = data.title;
-    shadow.querySelector("#status").textContent = data.status;
-    /** @type {HTMLButtonElement} */ (
+    const status = shadow.querySelector("#status");
+    status.textContent = data.status || "";
+    status.hidden = !status.textContent;
+    const confirm = /** @type {HTMLButtonElement} */ (
       shadow.querySelector("#confirm")
-    ).disabled = !data.canConfirm;
-    if (data.expand) {
-      /** @type {HTMLDivElement} */ (shadow.querySelector("#body")).hidden =
-        false;
-      /** @type {HTMLButtonElement} */ (
-        shadow.querySelector("#toggle")
-      ).textContent = "收起";
-      /** @type {HTMLButtonElement} */ (
-        shadow.querySelector("#toggle")
-      ).setAttribute("aria-expanded", "true");
-    }
+    );
+    confirm.disabled = !data.canConfirm;
+    const label = confirmLabels[data.action] || "确认这些答案";
+    if (confirm.textContent !== label) confirm.textContent = label;
+    // Fields outside the card still hold the page; name them once, here.
+    const outside = outsideIssues(data.blockers, data.items);
+    shadow.querySelector(".web-items").replaceChildren(
+      ...outside.map((issue) => {
+        const entry = document.createElement("li");
+        entry.append(
+          Object.assign(document.createElement("span"), {
+            className: "web-question",
+            textContent: issueQuestion(issue),
+          }),
+          Object.assign(document.createElement("span"), {
+            className: "web-reason",
+            textContent: completionIssueLabels[issue.reason],
+          }),
+        );
+        return entry;
+      }),
+    );
     for (const [id, item] of items) {
       if (!data.items.some((row) => row.id === id)) {
         releaseReviewControls(item);
@@ -410,7 +429,17 @@ export function createReviewView({
       item.querySelector(".question").textContent = row.question;
       item.querySelector(".answer").textContent = row.answer;
       item.title = row.originalQuestion || row.question;
-      item.querySelector(".source").textContent = row.source;
+      const source = item.querySelector(".source");
+      source.textContent = row.source;
+      // A basis label only describes an answer that exists.
+      source.dataset.tone = row.empty
+        ? "quiet"
+        : sourceTones[row.source] || "quiet";
+      const answer = item.querySelector(".answer");
+      answer.dataset.empty = String(!!row.empty);
+      // A visible editor already shows the answer. Keep this independent of
+      // the value so typing and saving never shift the confirm button.
+      answer.hidden = !!row.editor && row.editor.kind !== "options";
       const evidence = item.querySelector(".evidence");
       if (evidence) {
         evidence.textContent =
@@ -445,11 +474,12 @@ export function createReviewView({
         item.closest("details").open = true;
     }
     for (const [state, label] of Object.entries({
-      pending: "需要你处理",
-      ready: "已确定",
+      pending: "在这里回答",
+      web: "到网页处理",
+      ready: "已填",
     })) {
       const group = shadow.querySelector(`[data-group="${state}"]`),
-        count = group.querySelector(".group-items").children.length;
+        count = group.querySelector(".group-items,.web-items").children.length;
       group.hidden = count === 0;
       group.querySelector("h3,summary").textContent = `${label} · ${count} 项`;
     }

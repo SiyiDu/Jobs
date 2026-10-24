@@ -2553,6 +2553,7 @@ export function initializeControlFields() {
       continuation,
       complete,
       completion,
+      blocksCompletion,
       needsAnswer,
       component,
       chooseSpec,

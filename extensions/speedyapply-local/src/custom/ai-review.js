@@ -7,7 +7,16 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { captureCorpusPage } from "./corpus-content.js";
 import { JobsOperator } from "./operator-state.js";
+import { completionIssues } from "./completion-issues.js";
 export var JobsAIReview;
+// The page keeps each card field's state, so a restarted script (extension
+// reload) restores which answers awaited the person and which were settled.
+const reviewMark = (item) =>
+  item.needsInput
+    ? "needs-input"
+    : item.needsConfirmation
+      ? "confirm"
+      : "filled";
 let initialized = false;
 export function initializeAiReview() {
   if (initialized) return;
@@ -110,10 +119,7 @@ export function initializeAiReview() {
           if (reader.response(row)?.response !== item.originalResponse)
             item.needsConfirmation = true;
           node.removeAttribute("data-jobs-ai-review");
-          row.node.setAttribute(
-            "data-jobs-ai-review",
-            item.needsInput ? "needs-input" : "",
-          );
+          row.node.setAttribute("data-jobs-ai-review", reviewMark(item));
           JobsAnswerMemory?.followReview?.(node, row.node);
           JobsDiagnostics?.note(
             "auto_review_field_followed",
@@ -136,16 +142,20 @@ export function initializeAiReview() {
           if ((!record && !item.omitted) || row?.public.invalid) unresolved++;
           if (!record && item.omitted) omitted++;
           if (record) filled++;
-          const basis = item.needsConfirmation
-            ? "待你确认"
-            : {
-                profile: "依据档案",
-                saved: "已保存回答",
-                default: "默认设置",
-                suggestion: "AI 建议",
-              }[item.source] || "待核对";
           const response = record?.response,
             unchanged = response === item.originalResponse;
+          // "待你确认" names an answer on the page that awaits a check. A
+          // missing or failed answer is for the person to supply instead, and
+          // an answer the AI matched to the question needs no confirmation.
+          const basis =
+            item.needsConfirmation && response
+              ? "待你确认"
+              : {
+                  profile: "依据档案",
+                  saved: "已保存回答",
+                  default: "默认设置",
+                  suggestion: "AI 填写",
+                }[item.source] || "待核对";
           const signature = row && own.signature(row);
           const schema =
             row &&
@@ -229,6 +239,8 @@ export function initializeAiReview() {
           }
           items.push({
             id: item.id,
+            fieldId: row?.public.id,
+            empty: !response,
             question: item.questionZh || item.question,
             originalQuestion: item.question,
             evidence: item.evidence,
@@ -295,12 +307,6 @@ export function initializeAiReview() {
           row.node,
           ...(row.group || []),
         ]);
-        const blockers = outside.length
-          ? `网页另有 ${outside.length} 项未完成：${outside
-              .slice(0, 3)
-              .map((row) => "“" + row.public.question.slice(0, 40) + "”")
-              .join("、")}${outside.length > 3 ? " 等" : ""}，请到网页处理。`
-          : "";
         present(own, {
           id: own.id,
           title: own.summary.length
@@ -308,18 +314,16 @@ export function initializeAiReview() {
             : filled || omitted
               ? `AI 补填 · ${filled} 项${omitted ? ` · 留空 ${omitted} 项` : ""}${unresolved ? ` · 待补 ${unresolved} 项` : ""}`
               : `需要你补充 · ${own.items.size} 项`,
-          status: [
+          // Fields outside the card are listed from `blockers`; the line only
+          // carries what the list cannot say.
+          status:
             own.confirmationError ||
-              (own.summary.length
-                ? "统一检查这些草稿；需修改前面步骤时可先返回。"
-                : unresolved && own.onConfirm
-                  ? `还有 ${unresolved} 项待补或需检查，可直接在这里作答。`
-                  : own.status),
-            blockers,
-          ]
-            .filter(Boolean)
-            .join(" "),
+            (own.summary.length
+              ? "统一检查这些草稿；需修改前面步骤时可先返回。"
+              : own.status),
+          action: own.action || "",
           canConfirm: own.canConfirm,
+          blockers: completionIssues(rows, JobsControlFields.blocksCompletion),
           items,
           expand,
         });
@@ -362,7 +366,7 @@ export function initializeAiReview() {
         });
         row.node.setAttribute(
           "data-jobs-ai-review",
-          needsInput ? "needs-input" : "",
+          reviewMark(own.items.get(row.node)),
         );
         own.refresh();
       };
@@ -646,7 +650,7 @@ export function initializeAiReview() {
         return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      active.status = "先检查卡片中的答案、补齐缺项，再点“确认这些答案”。";
+      active.status = "先处理这里的题目，再点下方按钮确认。";
       active.refresh(true);
       note("auto_navigation_blocked", "AI answers await user review");
     }
@@ -765,11 +769,7 @@ export function initializeAiReview() {
         active.onConfirm = onConfirm;
         active.action = action;
         active.validate = validate;
-        active.status =
-          "可在这里直接作答，点题目可查看原字段。" +
-          (action === "fill"
-            ? "确认后由你继续。"
-            : `确认后${action === "next" ? "进入下一步" : "提交"}，有缺项会停下。`);
+        active.status = "";
         active.refresh();
       },
       confirm,

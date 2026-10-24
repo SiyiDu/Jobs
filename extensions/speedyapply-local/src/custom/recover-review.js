@@ -5,9 +5,12 @@ export function recoverReview(reader, add) {
       row.node.matches("[data-jobs-ai-review],[data-jobs-review-pending]") ||
       (row.public.required && !row.public.filled)
     ) {
+      // Only an answer marked settled stays settled; older unmarked cards and
+      // anything else are checked again.
       add(row, {
         source: "unknown",
-        needsConfirmation: true,
+        needsConfirmation:
+          row.node.getAttribute("data-jobs-ai-review") !== "filled",
         needsInput: !row.public.filled,
       });
       row.node.removeAttribute("data-jobs-review-pending");

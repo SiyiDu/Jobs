@@ -187,7 +187,7 @@ test("unverified suggestions leave every choice blank and cannot continue", asyn
       h.shadow().querySelectorAll('.choice[aria-pressed="true"]').length,
       0,
     );
-    assert.doesNotMatch(h.shadow().textContent, /AI 建议/);
+    assert.doesNotMatch(h.shadow().textContent, /AI 建议|AI 填写/);
     assert.equal(h.clicks(), 0);
     assert.equal(await h.w.JobsAIReview.confirm(), true);
     assert.deepEqual(
@@ -475,8 +475,8 @@ test("review puts missing and uncertain answers together above collapsed confirm
     const shadow = h.shadow(),
       pending = shadow.querySelector('[data-group="pending"]'),
       ready = shadow.querySelector('[data-group="ready"]');
-    assert.equal(pending.querySelector("h3").textContent, "需要你处理 · 2 项");
-    assert.equal(ready.querySelector("summary").textContent, "已确定 · 1 项");
+    assert.equal(pending.querySelector("h3").textContent, "在这里回答 · 2 项");
+    assert.equal(ready.querySelector("summary").textContent, "已填 · 1 项");
     assert.equal(ready.open, false);
     assert.deepEqual(
       [...shadow.querySelectorAll(".review-row")].map((row) => row.title),

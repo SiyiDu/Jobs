@@ -1026,8 +1026,11 @@ test("TRC replay: optional salary is skipped, missing employment fact stays acti
     assert.match(shadow.querySelector("h2").textContent, /需要你补充/);
     assert.equal(shadow.textContent.includes(reason), false);
     assert.equal(shadow.querySelector(".answer").textContent, "待补充");
+    // A question left to the person asks for an answer, not a confirmation.
+    assert.notEqual(shadow.querySelector(".source").textContent, "待你确认");
     assert.equal(shadow.querySelector("#confirm").disabled, false);
-    assert.match(shadow.querySelector("#status").textContent, /待补/);
+    // The count lives in the surrounding panel; the card adds no status line.
+    assert.equal(shadow.querySelector("#status").hidden, true);
     assert.equal(h.saved.length, 0);
     assert.equal(h.clicks(), 0);
     shadow.querySelector(".item").click();

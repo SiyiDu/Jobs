@@ -1,4 +1,28 @@
 import { loadReviewView } from "./deferred-review-view.js";
+import { statusGroup, statusLabels } from "./status-catalog.js";
+
+// Self-contained so person mode never loads the full stylesheet: a quiet
+// corner mark, or a compact card while an AI operates the page.
+const styles = `:host{all:initial}
+section{box-sizing:border-box;font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#18181b;background:#fff;border:1px solid #e4e4e7;border-radius:16px;box-shadow:0 8px 28px rgba(0,0,0,.12);padding:12px;display:flex;flex-direction:column;gap:10px}
+header,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{justify-content:space-between}
+button{font:inherit;border:0;border-radius:999px;padding:4px 12px;background:#f4f4f5;color:#18181b;cursor:pointer}
+button:hover{background:#e4e4e7}
+button:focus-visible{outline:2px solid #0485f7;outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.chip{font-size:12px;padding:1px 8px;border-radius:999px;background:#f4f4f5;color:#52525b}
+.chip[data-tone="ai"]{background:#e0f2fe;color:#075985}
+.chip[data-tone="attention"]{background:#fef3c7;color:#92400e}
+.chip[data-tone="submitted"]{background:#dcfce7;color:#166534}
+p{margin:0;color:#3f3f46}
+.review{max-height:60vh;overflow:auto}
+.review:empty,[hidden]{display:none!important}
+section[data-mode="person"]{padding:0;gap:0;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.12);opacity:.85}
+section[data-mode="person"]:hover,section[data-mode="person"]:focus-within{opacity:1}
+section[data-mode="person"] .toggle{min-width:32px;height:32px;padding:0 10px;background:#fff;font-weight:600;white-space:nowrap}
+section[data-mode="person"] .label{display:none;margin-inline-start:6px;font-weight:400}
+section[data-mode="person"] .toggle:hover .label,section[data-mode="person"] .toggle:focus-visible .label{display:inline}`;
 
 // Browser operators use the same editor and versioned actions as the side panel.
 // The host page can interact with this surface, so it can only claim AI ownership.
@@ -15,6 +39,9 @@ export function createPageReview({
   )
     return { show() {}, status() {}, expand() {}, dispose() {} };
   let host,
+    section,
+    mode,
+    group,
     container,
     status,
     toggle,
@@ -26,6 +53,7 @@ export function createPageReview({
     view,
     loading,
     loadError = "",
+    collapsed = false,
     disposed = false;
   const enabled = () => ["agent", "page-tool"].includes(operator.read().mode);
   function loadEditor() {
@@ -39,6 +67,7 @@ export function createPageReview({
         view = createReviewView({
           stylesheetHref: chrome.runtime.getURL("custom/popup.css"),
           showReasons: true,
+          theme: "light",
         });
         view.attach(host, container, () => {});
       })
@@ -59,16 +88,26 @@ export function createPageReview({
       "all:initial;position:fixed;right:16px;bottom:16px;width:360px;max-width:calc(100vw - 32px);z-index:2147483646;color-scheme:light";
     const shadow = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
-    style.textContent =
-      ":host{font:14px system-ui;color:#171717}section{background:#fff;border:1px solid #ddd;border-radius:14px;box-shadow:0 8px 32px #0002;padding:12px}header{display:flex;align-items:center;justify-content:space-between;gap:12px}button{font:inherit;background:#f3f3f3;color:#171717;border:1px solid #ddd;border-radius:8px;padding:7px 10px;cursor:pointer}button:disabled{opacity:.5}p{margin:8px 0 0;font-size:12px;color:#555}.review{max-height:65vh;overflow:auto;margin-top:8px}.review:empty{display:none}";
-    const section = document.createElement("section"),
-      header = document.createElement("header"),
-      title = document.createElement("strong");
-    title.textContent = "Jobs";
+    style.textContent = styles;
+    section = document.createElement("section");
+    const header = document.createElement("header"),
+      line = document.createElement("div");
+    mode = Object.assign(document.createElement("span"), {
+      className: "chip",
+      textContent: "AI 正在操作",
+      title: "AI 写的答案不会记为你的回答；交还请到侧边栏。",
+    });
+    mode.dataset.tone = "ai";
     toggle = document.createElement("button");
     toggle.type = "button";
+    toggle.className = "toggle";
+    group = Object.assign(document.createElement("span"), {
+      className: "chip",
+    });
     status = document.createElement("p");
     status.setAttribute("role", "status");
+    line.className = "line";
+    line.append(group, status);
     container = document.createElement("div");
     container.className = "review";
     prepare = document.createElement("button");
@@ -101,8 +140,8 @@ export function createPageReview({
         prepare.disabled = false;
       }
     };
-    header.append(title, toggle);
-    section.append(header, status, prepare, container);
+    header.append(mode, toggle);
+    section.append(header, line, prepare, container);
     shadow.append(style, section);
     document.body.append(host);
     toggle.onclick = async (event) => {
@@ -116,8 +155,8 @@ export function createPageReview({
         operator.read().mode !== "person" &&
         operator.read().mode !== "unknown"
       ) {
-        container.hidden = !container.hidden;
-        toggle.textContent = container.hidden ? "展开补答" : "收起补答";
+        collapsed = !collapsed;
+        refresh();
         return;
       }
       toggle.disabled = true;
@@ -135,22 +174,36 @@ export function createPageReview({
     if (disposed) return;
     mount();
     if (!host) return;
-    const active = enabled();
+    const active = enabled(),
+      open = active && !collapsed;
     loadEditor();
-    toggle.textContent = active
-      ? loadError
-        ? "重试补答"
-        : "收起补答"
-      : "AI 接手";
-    host.style.width = active ? "360px" : "auto";
-    status.hidden = !active;
-    prepare.hidden = !active || !progress?.canFill || !!last;
-    status.textContent = active
-      ? loadError ||
-        (loading ? "正在加载补答…" : progress?.text || "AI 操作中") +
-          " · 补答不会记为本人回答"
-      : "亲自填写可使用侧边栏；AI 操作前先点接手。";
-    container.hidden = !active;
+    section.dataset.mode = active ? "agent" : "person";
+    if (active)
+      toggle.textContent = loadError ? "重试补答" : collapsed ? "展开" : "收起";
+    else {
+      // The accessible name stays "AI 接手" for browser-tool operators.
+      toggle.replaceChildren(
+        Object.assign(document.createElement("span"), { textContent: "j" }),
+        Object.assign(document.createElement("span"), {
+          className: "label",
+          textContent: "AI 接手",
+        }),
+      );
+    }
+    toggle.setAttribute("aria-label", active ? toggle.textContent : "AI 接手");
+    toggle.title = active ? "" : "Jobs：AI 接手本页";
+    host.style.width = open ? "360px" : "auto";
+    mode.hidden = !active;
+    const tone = last ? "attention" : statusGroup(progress?.phase || "");
+    group.dataset.tone = tone;
+    group.textContent = statusLabels[tone];
+    group.hidden = !progress && !last;
+    status.parentElement.hidden = !open;
+    prepare.hidden = !open || !progress?.canFill || !!last;
+    status.textContent =
+      loadError ||
+      (loading ? "正在加载补答…" : progress?.text || "等待本页状态");
+    container.hidden = !open;
     const shownId = last?.id,
       action = act;
     view?.show(active ? last : null, async (...args) => {

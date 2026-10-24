@@ -284,7 +284,7 @@ for (const scenario of ["filled", "no-profile-skills", "no-matching-options"]) {
       assert.equal(card.querySelector(".answer").textContent, "待补充");
       assert.match(
         card.textContent,
-        /确认这些答案/,
+        /确认答案/,
         "unresolved required skills stay visible for review",
       );
     }

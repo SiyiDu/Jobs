@@ -94,12 +94,10 @@ test("HeroUI side panel places status and review together and clears the previou
       () =>
         h.w.document.querySelector("#jobs-ai-review") &&
         h.w.document.querySelector("#jobs-panel-status")?.textContent ===
-          "正在填写回答",
+          "还差 1 项",
     );
-    assert.equal(
-      h.w.document.querySelector("#jobs-panel-status").textContent,
-      "正在填写回答",
-    );
+    // A live review states what is left, not the page's older progress text.
+    assert(h.w.document.body.textContent.includes("需要你处理"));
     const host = h.w.document.querySelector("#jobs-ai-review");
     assert(host.closest("#jobs-panel-review"));
     assert.equal(host.style.position, "");
@@ -120,7 +118,7 @@ test("HeroUI side panel places status and review together and clears the previou
       url: "https://example.test/second",
     });
     await until(() => !h.w.document.querySelector("#jobs-ai-review"));
-    await until(() => !h.w.document.body.textContent.includes("正在填写回答"));
+    await until(() => !h.w.document.body.textContent.includes("还差 1 项"));
     assert.deepEqual(h.errors, []);
   } finally {
     h.close();

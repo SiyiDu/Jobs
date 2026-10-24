@@ -1,5 +1,6 @@
 import { stableStringify } from "./stable-value.js";
 import { publicPageUrl } from "./public-job-url.js";
+import { completionIssues } from "./completion-issues.js";
 import { JobsControlConfig } from "./control-config.js";
 import { JobsAutomatic } from "./automatic-fill.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -802,6 +803,8 @@ export function initializeControlContent() {
         return profileVersion;
       },
       root,
+      blockers: () =>
+        completionIssues(fields.scan(), JobsControlFields.blocksCompletion),
       advance,
       profile: () => profile,
       setAutofill: (callback) => {

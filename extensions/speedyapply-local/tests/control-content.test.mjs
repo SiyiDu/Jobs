@@ -1366,14 +1366,20 @@ test("a review card names required fields outside it that still hold the page", 
       });
       h.w.JobsAIReview.ready(async () => {}, "next");
     });
-    const status = shown.at(-1).status;
-    assert.match(status, /网页另有 1 项未完成：“Graduation term”/);
+    const outside = (data) =>
+      data.blockers.filter(
+        (issue) => !data.items.some((item) => item.fieldId === issue.fieldId),
+      );
+    assert.deepEqual(
+      Array.from(outside(shown.at(-1)), (issue) => issue.question),
+      ["Graduation term"],
+    );
     assert.equal(shown.at(-1).items.length, 1, "the card itself is unchanged");
     const term = h.doc.querySelector('[name="term"]');
     term.value = "Spring 2027";
     term.dispatchEvent(new h.w.Event("input", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.doesNotMatch(shown.at(-1).status, /网页另有/);
+    assert.equal(outside(shown.at(-1)).length, 0);
   } finally {
     h.close();
   }
