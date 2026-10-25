@@ -13,7 +13,7 @@ import { receiptSite } from "../../src/custom/receipt-sites.js";
 const postingHeading =
   '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"]';
 const descriptionSelector =
-  '[data-automation-id="jobPostingDescription"],.jobs-description,.job-description,[itemprop="description"]';
+  '[data-automation-id="jobPostingDescription"],.jobs-description,.job-description,.iCIMS_JobContent,[itemprop="description"]';
 const metadataSelector = `title,h1,${postingHeading},${descriptionSelector},script[type="application/ld+json"]`;
 let savedDetails = "",
   previousDetails,
@@ -210,34 +210,32 @@ export function extractJob(doc = document) {
       json = rows.find((row) => row["@type"] === "JobPosting");
       if (json) break;
     } catch {}
-  const observedTitle =
-    [
-      doc.querySelector(postingHeading)?.textContent,
-      json?.title,
-      doc.querySelector("h1")?.textContent,
-    ]
-      .map(jobsJobTitle)
-      .find(Boolean) || "";
-  const title = observedTitle || jobsJobTitle(doc.title);
   const source =
     json?.description ||
     doc.querySelector(descriptionSelector)?.innerHTML ||
     "";
-  // Template contents are inert and never attach loading images/iframes to the
-  // active document. Only plain text is returned to the background.
+  // Parse description text without attaching content to the active document.
   const detached = doc.createElement("template");
   detached.innerHTML = source;
+  const description = detached.content.textContent.replace(/\s+/g, " ").trim();
+  // Like the original posting reader, a generic heading needs posting content.
+  // Login, registration and question headings alone are not job metadata.
+  const observedTitle =
+    [
+      json?.title,
+      doc.querySelector(postingHeading)?.textContent,
+      description ? doc.querySelector("h1")?.textContent : "",
+    ]
+      .map(jobsJobTitle)
+      .find(Boolean) || "";
   // schema.org names the employer; display only.
   const company = json?.hiringOrganization?.name;
   return {
-    title,
+    title: observedTitle,
     observedTitle,
     company: typeof company === "string" ? company.trim().slice(0, 200) : "",
     identityUrl: typeof json?.url === "string" ? json.url : "",
-    description: detached.content.textContent
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 18000),
+    description: description.slice(0, 18000),
     appUrl: location.href,
   };
 }
@@ -322,7 +320,7 @@ export async function startPage(existingContext, recovery = false) {
   try {
     // A title lookup must not hold up account entry or autofill if the server
     // is slow. It has its own acknowledgement and can retry on page activity.
-    await syncJobDetails(context);
+    void syncJobDetails(context).catch(() => {});
     // Settings and the Profile can take seconds; say so instead of leaving
     // the side panel with "no progress" until the first fill status.
     void present("preparing");

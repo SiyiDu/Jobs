@@ -148,6 +148,45 @@ test("stale captured title and stale receipt closure cannot rename the new SPA j
   );
 });
 
+test("iCIMS record path cannot backfill a reused step header without posting content", async (t) => {
+  const { w, sent } = page(
+    t,
+    "https://fixture.icims.com/jobs/123/research-engineer/job",
+    '<h1 class="iCIMS_Header">Research Engineer</h1><div class="iCIMS_JobContent">Build research tools</div>',
+  );
+  w.eval(await read("source/content/adapters/icims.js"));
+  await w.icimsRecordApplication();
+  assert.equal(
+    sent.find((message) => message.type === "jobs:job-title-observed").title,
+    "Research Engineer",
+  );
+  sent.length = 0;
+  w.document.querySelector(".iCIMS_JobContent").remove();
+  for (const heading of [
+    "Let's get started",
+    "Set up your profile",
+    "Application received",
+  ]) {
+    w.document.querySelector("h1").textContent = heading;
+    await w.icimsRecordApplication();
+    assert.equal(
+      sent.at(-1).jobTitle,
+      "",
+      "empty confirmation title retains existing server title",
+    );
+    assert.equal(
+      sent.at(-1).type,
+      "saveApplication",
+      "receipt behavior is preserved",
+    );
+  }
+  assert.equal(
+    sent.length,
+    3,
+    "receipt reporting must not bypass the posting context check",
+  );
+});
+
 const tracks = [
   [
     "ashby",

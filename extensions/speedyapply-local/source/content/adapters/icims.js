@@ -478,7 +478,12 @@ async function icimsRunApplication({
     });
 }
 function icimsReadApplication() {
-  let e = jobsFindXPath(`//h1[contains(@class, 'iCIMS_Header')]`),
+  // iCIMS reuses its header on login, profile and confirmation steps. Only
+  // pair it with actual posting content; an empty receipt title preserves the
+  // server's existing role instead of promoting a step heading.
+  let e = document.querySelector(".iCIMS_JobContent")?.textContent?.trim()
+      ? jobsFindXPath(`//h1[contains(@class, 'iCIMS_Header')]`)
+      : null,
     t = document.querySelector(`link[rel='canonical']`),
     n = ``,
     r = ``;

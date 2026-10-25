@@ -35,7 +35,7 @@ const registration = await readModule(
 );
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-test("account credentials are available only to a supported, same-origin top frame", async () => {
+test("account credentials stay within supported same-origin documents, including trusted child frames", async () => {
   const h = fixture();
   const good = "https://fixture.myworkdayjobs.com/apply";
   try {
@@ -63,9 +63,24 @@ test("account credentials are available only to a supported, same-origin top fra
     };
     h.w.canReadAccount = canReadAccount;
     h.w.eval(worker);
-    for (const [url, tabUrl, frameId, allowed] of [
+    for (const [url, tabUrl, frameId, allowed, origin] of [
       [good, good, 0, true],
       [good, good, 1, false],
+      [good, good, 1, true, new URL(good).origin],
+      [good, good, 1, false, "null"],
+      [good, good, 1, false, "https://unrelated.invalid"],
+      [good, good, 0, false, "null"],
+      [good, good, -1, false, new URL(good).origin],
+      [good, good, undefined, false, new URL(good).origin],
+      [good, good, 1.5, false, new URL(good).origin],
+      [
+        good,
+        "https://other.myworkdayjobs.com/apply",
+        1,
+        false,
+        new URL(good).origin,
+      ],
+      [good, good, 1, false, ""],
       [good, "https://other.myworkdayjobs.com/apply", 0, false],
       [
         "https://fixture.invalid/a.myworkdayjobs.com/",
@@ -94,7 +109,7 @@ test("account credentials are available only to a supported, same-origin top fra
     ]) {
       const config = await h.w.handle(
         { type: "getAutofillConfig" },
-        { id: "jobs", tab: { id: 1, url: tabUrl }, url, frameId },
+        { id: "jobs", tab: { id: 1, url: tabUrl }, url, frameId, origin },
       );
       assert.equal(
         config.accountSettings.accountPassword,
@@ -133,12 +148,14 @@ function fixture(
     runs = [];
   w.jobsAdapterRoutes = [
     {
+      id: "ashby",
       script: async () => {},
       pattern: /jobs\.ashbyhq\.com\/example\/job\/application/,
     },
-    { script: async () => {}, selector: "head[data-ph-id]" },
+    { id: "phenom", script: async () => {}, selector: "head[data-ph-id]" },
   ];
-  w.jobsRunAdapter = async (script, options) => {
+  w.jobsRunAdapter = async (route, options) => {
+    assert(w.jobsAdapterRoutes.includes(route));
     runs.push(options);
   };
   const profile = {
@@ -193,6 +210,43 @@ function fixture(
     },
   };
 }
+test("metadata lookup cannot hide preparation or delay starting the current form", async (t) => {
+  const h = fixture();
+  t.after(() => h.close());
+  const gate = Promise.withResolvers();
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (message) =>
+    message.type === "jobs:job-title-observed" ? gate.promise : send(message);
+  const task = h.w.startPage(h.w.lifecycle());
+  for (let i = 0; i < 80 && !h.runs.length; i++) await tick();
+  assert.equal(h.runs.length, 1);
+  assert(
+    h.sent.some(
+      (m) => m.type === "jobs:panel-status" && m.phase === "preparing",
+    ),
+  );
+  gate.resolve({ ok: true });
+  await task;
+});
+test("a late prior-attempt lookup cannot replace the current form's real filling progress", async (t) => {
+  const h = fixture();
+  t.after(() => h.close());
+  const gate = Promise.withResolvers();
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (message) =>
+    message.type === "jobs:application-status" ? gate.promise : send(message);
+  h.w.jobsRunAdapter = async (_route, options) => {
+    await options.setMessage("ai-filling");
+  };
+  await h.w.startPage(h.w.lifecycle());
+  gate.resolve({ data: { applied: true, confirmed: false } });
+  await tick();
+  await tick();
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:panel-status").at(-1).phase,
+    "ai-filling",
+  );
+});
 test("Workday account startup survives standalone login while posting status checks remain enforced", async () => {
   const posting =
     "https://cae.wd3.myworkdayjobs.com/en-US/career/job/Arlington%2C-TX/Weapons-Simulation-Software-Co-Op_123873/apply/applyManually";
@@ -292,8 +346,17 @@ test("native shell extracts job details, publishes side-panel status and obtains
   try {
     assert.equal(await h.w.startPage(), true);
     assert.equal(h.runs.length, 1);
-    assert.equal(h.sent[0].title, "Fixture engineer");
-    assert.equal(h.sent[0].description, "Build instruments");
+    for (
+      let i = 0;
+      i < 80 && !h.sent.some((message) => message.type === "storeJobDetails");
+      i++
+    )
+      await tick();
+    const details = h.sent.find(
+      (message) => message.type === "storeJobDetails",
+    );
+    assert.equal(details.title, "Fixture engineer");
+    assert.equal(details.description, "Build instruments");
     assert(!h.w.document.querySelector('[data-jobs-ui="status"]'));
     h.runs[0].setMessage("ai-review");
     await tick();
@@ -451,7 +514,10 @@ const waymoPostingUrl =
 const waymoTitle = "2027 Summer Intern, MS, PhD, Software Engineer";
 
 test("a recognized custom posting reports its heading without an autofill adapter", async () => {
-  const h = fixture(waymoPostingUrl, `<h1>${waymoTitle}</h1>`);
+  const h = fixture(
+    waymoPostingUrl,
+    `<h1>${waymoTitle}</h1><div class="job-description">Build simulations</div>`,
+  );
   try {
     h.w.watchPage();
     await tick();
@@ -490,7 +556,10 @@ test("a recognized custom posting reports its heading without an autofill adapte
 });
 
 test("custom posting metadata retries late headings and failed acknowledgements without stale SPA titles", async () => {
-  const h = fixture(waymoPostingUrl, "<title>Careers</title>");
+  const h = fixture(
+    waymoPostingUrl,
+    '<title>Careers</title><div class="job-description">Build simulations</div>',
+  );
   const send = h.w.chrome.runtime.sendMessage;
   let accepted = false;
   h.w.chrome.runtime.sendMessage = async (message) => {
@@ -563,6 +632,74 @@ function postingFixture(html = "") {
     h.sent.filter((message) => message.type === "jobs:job-title-observed");
   return h;
 }
+
+test("generic headings wait for posting content and stop reporting after entering account steps", async () => {
+  const url = "https://fixture.icims.com/jobs/123/research-engineer/job";
+  const h = fixture(url, '<h1 class="iCIMS_Header">Research Engineer</h1>');
+  h.w.jobsAdapterRoutes = [{ pattern: /\.icims\.com\// }];
+  const reports = () =>
+    h.sent.filter((message) => message.type === "jobs:job-title-observed");
+  try {
+    h.w.watchPage();
+    await tick();
+    assert.equal(reports().length, 0, "a heading alone is not a posting");
+    const description = h.w.document.createElement("div");
+    description.className = "iCIMS_JobContent";
+    h.w.document.body.append(description);
+    await tick();
+    assert.equal(
+      reports().length,
+      0,
+      "an empty loading container is insufficient",
+    );
+    description.textContent = "Build research tools";
+    await tick();
+    assert.equal(reports().at(-1).title, "Research Engineer");
+    description.remove();
+    h.w.history.pushState({}, "", url.replace(/\/job$/, "/login"));
+    for (const title of [
+      "Let's get started",
+      "Welcome aboard",
+      "Set up your profile",
+    ]) {
+      h.w.document.querySelector("h1").textContent = title;
+      h.w.document.title = `Login | ${title}`;
+      h.w.dispatchEvent(new h.w.Event("focus"));
+      await tick();
+      assert.equal(reports().length, 1, title);
+      assert.equal(
+        h.w.extractJob().title,
+        "",
+        "document titles cannot reintroduce step labels",
+      );
+    }
+    h.w.history.pushState({}, "", url);
+    h.w.document.querySelector("h1").textContent = "Updated Research Engineer";
+    h.w.document.body.append(description);
+    await tick();
+    assert.equal(
+      reports().at(-1).title,
+      "Updated Research Engineer",
+      "genuine corrections still backfill",
+    );
+    assert(!h.sent.some((message) => message.type === "saveApplication"));
+  } finally {
+    h.close();
+  }
+});
+
+test("structured posting title wins over a step heading, including without visible description", async () => {
+  const h = postingFixture(
+    '<h1>Welcome aboard</h1><script type="application/ld+json">{"@type":"JobPosting","title":"Research Engineer"}</script>',
+  );
+  try {
+    h.w.watchPage();
+    await tick();
+    assert.equal(h.reports().at(-1).title, "Research Engineer");
+  } finally {
+    h.close();
+  }
+});
 
 test("opening a posting reports its full h2 title without autofill, Profile or application records", async () => {
   const h = postingFixture(
@@ -767,7 +904,9 @@ test("temporary job context retains the title through form steps and resets for 
     observedTitle: fullTitle,
     description: "Posting description",
   });
-  const h = postingFixture("<h1>Review Application</h1><title>Review</title>");
+  const h = postingFixture(
+    "<h1>Let's get started</h1><title>Login | Let's get started</title>",
+  );
   try {
     h.w.history.replaceState({}, "", postingUrl + "/apply");
     const details = h.w.extractJob();
