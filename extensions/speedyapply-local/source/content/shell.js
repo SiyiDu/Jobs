@@ -187,6 +187,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       ].includes(value)
         ? JobsPageSession?.blockers?.() || []
         : [],
+      ...(value === "human-verification" ? { canFill: false } : {}),
     });
   };
   present.phase = () => current;

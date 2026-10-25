@@ -1,4 +1,5 @@
 import { JobsDiagnostics } from "./diagnostics.js";
+import { humanVerification } from "./human-verification.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsJobMatch } from "./job-match.js";
@@ -44,15 +45,9 @@ export function initializeSubmissionGuard() {
     }
     return true;
   };
-  function blocker() {
-    if (
-      [
-        ...document.querySelectorAll(
-          'iframe[src*="/bframe"],iframe[title*="challenge"],iframe[title*="Challenge"]',
-        ),
-      ].some(visible)
-    )
-      return "等待验证码处理";
+  function blocker(root) {
+    if (humanVerification(root || document).pending)
+      return "等待你完成人机验证，请在网页操作";
     if (
       [
         ...document.querySelectorAll(
@@ -107,7 +102,7 @@ export function initializeSubmissionGuard() {
       submissionGuard = reply.data.id;
     }
     signal.throwIfAborted();
-    const reason = blocker();
+    const reason = blocker(root);
     if (reason) throw Error(reason);
     verify();
   }

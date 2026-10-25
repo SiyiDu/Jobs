@@ -1,4 +1,5 @@
 import { continuation } from "./continuation.js";
+import { humanVerification } from "./human-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldDescription } from "./field-description.js";
@@ -1447,7 +1448,8 @@ export function initializeControlFields() {
       function state({ review = false, next = false } = {}) {
         const scope = root(),
           rows = scan();
-        const failure = pageFailure();
+        const failure = pageFailure(),
+          verification = humanVerification(scope);
         // Live regions also announce successful uploads and ordinary progress.
         // Only actual field validation / ATS error surfaces block navigation.
         const errors = [
@@ -1487,22 +1489,26 @@ export function initializeControlFields() {
           invalid,
           busy,
           failure,
+          verification,
           blockers,
           ready:
             !!scope &&
             (rows.length > 0 || review) &&
             !failure &&
+            !verification.pending &&
             !busy &&
             !errors.length &&
             !invalid.length &&
             (!unsupported || next),
           phase: failure
             ? "site-error"
-            : errors.length || invalid.length
-              ? "complete-required"
-              : unsupported
-                ? "complete-manually"
-                : "page-complete",
+            : verification.pending
+              ? "human-verification"
+              : errors.length || invalid.length
+                ? "complete-required"
+                : unsupported
+                  ? "complete-manually"
+                  : "page-complete",
         };
       }
       async function settle(
@@ -1544,6 +1550,7 @@ export function initializeControlFields() {
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current);
           const gaps = !!pending && current.rows.some(pending);
+          if (current.verification.pending && !gaps) return null;
           // An empty intermediate render is no more authoritative than a filled
           // one. Both must survive the same quiet interval before acting.
           if (

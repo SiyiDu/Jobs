@@ -1,4 +1,7 @@
 import { requestAnswerBatch } from "./request-answers.js";
+import { completionIssues } from "./completion-issues.js";
+import { stableStringify } from "./stable-value.js";
+import { watchHumanVerification } from "./human-verification.js";
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
 import { searchAnswerSpec } from "./search-answer.js";
 import { prepareAnswerBatch } from "./prepare-answers.js";
@@ -53,6 +56,7 @@ export function initializeAutomaticFill() {
     const isChoice = (row) =>
       JobsControlFields.choiceTypes.includes(row.public.type);
     const stoppedPhases = new Set([
+      "human-verification",
       "complete-required",
       "complete-manually",
       "page-complete",
@@ -199,7 +203,10 @@ export function initializeAutomaticFill() {
             errorTimer = null;
             return;
           }
-          if (transitionPhases.has(page.phase)) {
+          if (
+            transitionPhases.has(page.phase) &&
+            state.phase !== "human-verification"
+          ) {
             if (state.phase !== "complete-required") {
               clearTimeout(errorTimer);
               errorTimer = null;
@@ -257,6 +264,7 @@ export function initializeAutomaticFill() {
             refresh();
           }, 100);
         };
+        const stopVerification = watchHumanVerification(root, scheduleRefresh);
         const observer = new MutationObserver(scheduleRefresh);
         observer.observe(root, {
           subtree: true,
@@ -270,6 +278,7 @@ export function initializeAutomaticFill() {
           clearTimeout(errorTimer);
           clearTimeout(refreshTimer);
           observer.disconnect();
+          stopVerification();
           root.removeEventListener("input", scheduleRefresh, true);
           root.removeEventListener("change", scheduleRefresh, true);
           stopWatching = () => {};

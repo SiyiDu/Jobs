@@ -238,3 +238,19 @@ test("JazzHR reaches page complete only after all fixture answers are resolved",
     h.close();
   }
 });
+
+test("JazzHR never reports a filled page or submits while its Human Check awaits the person", async () => {
+  const h = setup({
+    html: '<label>Name<input required value="Fixture"></label><div class="form-group"><label>Human Check *</label><div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea name="g-recaptcha-response" hidden></textarea></div></div>',
+  });
+  try {
+    assert.equal(await h.run(), false);
+    assert.equal(h.messages.at(-1), "human-verification");
+    assert(!h.messages.includes("page-complete"));
+    assert.equal(h.reader.state().ready, false);
+    assert.equal(h.calls(), 0);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});

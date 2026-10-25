@@ -144,3 +144,58 @@ test("an undispatched click retains preparation without inventing an attempt", a
     h.w.close();
   }
 });
+
+test("an earlier submit attempt permits Next without recording another submission and blocks every automatic final retry", async () => {
+  const h = fixture();
+  try {
+    const root = h.w.document.querySelector("form");
+    let attempted = 0,
+      clicks = 0;
+    h.api.attach({ attempted: () => attempted++ });
+    h.button.onclick = () => clicks++;
+    await h.api.beforeNavigate("submit", root, h.button);
+    assert.equal(h.api.clickNavigate("submit", h.button), true);
+    assert.equal(attempted, 1);
+    await h.api.beforeNavigate("next", root, h.button);
+    assert.equal(h.api.clickNavigate("next", h.button), true);
+    assert.equal(attempted, 1, "Next is not another submission attempt");
+    assert.equal(
+      h.messages.filter((m) => m.type === "jobs:submission-attempted").length,
+      1,
+    );
+    await assert.rejects(h.api.beforeNavigate("submit", root, h.button), {
+      code: "submission_pending",
+    });
+    assert.equal(h.api.clickNavigate("submit", h.button), false);
+    assert.equal(clicks, 2, "no second automatic final click");
+    h.button.click();
+    assert.equal(
+      clicks,
+      3,
+      "the guard does not intercept the person's website button",
+    );
+  } finally {
+    h.w.close();
+  }
+});
+
+test("an unchecked human check prevents final submission and remains operable by the person", async () => {
+  const h = fixture();
+  try {
+    const root = h.w.document.querySelector("form");
+    root.insertAdjacentHTML(
+      "beforeend",
+      '<div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea name="g-recaptcha-response" hidden></textarea></div>',
+    );
+    await assert.rejects(
+      h.api.beforeNavigate("submit", root, h.button),
+      /等待你完成人机验证/,
+    );
+    assert(!h.messages.some((m) => m.type === "jobs:submission-attempted"));
+    root.querySelector("textarea").value = "synthetic-response";
+    await h.api.beforeNavigate("submit", root, h.button);
+    assert(!h.messages.some((m) => m.type === "jobs:submission-attempted"));
+  } finally {
+    h.w.close();
+  }
+});
