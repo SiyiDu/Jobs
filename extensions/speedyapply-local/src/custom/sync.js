@@ -822,9 +822,23 @@ export function initializeSync() {
       if (!answerRequest.profileId || !answerRequest.profileVersion)
         throw Error("本页 Profile 版本不可用，请重新开始填写");
       const body = answerRequest;
+      const responseKey = "jobsResponses:" + body.profileId;
+      const saved = await chrome.storage.session.get([
+        responseKey,
+        "jobsManagementBaseV1",
+      ]);
+      // A completed task predates later person answers. Hash both pending local
+      // edits and the server acknowledgement, without storing another answer copy.
       const digest = await crypto.subtle.digest(
         "SHA-256",
-        new TextEncoder().encode(JSON.stringify([state.deviceId, body])),
+        new TextEncoder().encode(
+          stableStringify([
+            state.deviceId,
+            body,
+            saved[responseKey] ?? [],
+            saved.jobsManagementBaseV1?.[responseKey]?.revision ?? 0,
+          ]),
+        ),
       );
       const key = Array.from(new Uint8Array(digest), (b) =>
         b.toString(16).padStart(2, "0"),

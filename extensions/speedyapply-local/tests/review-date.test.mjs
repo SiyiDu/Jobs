@@ -70,6 +70,77 @@ function setup() {
   };
 }
 
+for (const initial of ["", "2027-12-23"])
+  test(`review date keeps its type and draft through hover and focus (${initial || "empty"})`, async () => {
+    const h = setup();
+    try {
+      if (initial) await h.setParts(["12", "23", "2027"]);
+      h.w.JobsAIReview.release(h.w.document.querySelector("form"));
+      const answers = [];
+      h.w.JobsReviewPresenter.show(
+        {
+          id: "date-interaction",
+          items: [
+            {
+              id: "0",
+              question: "Available date",
+              editor: {
+                kind: "text",
+                inputType: "date",
+                value: initial,
+                version: 1,
+              },
+            },
+          ],
+        },
+        async (action, id, data) => {
+          assert.equal(action, "answer");
+          answers.push(data);
+          return { ok: true };
+        },
+      );
+      const input = h.editor();
+      assert.equal(input.type, "date");
+      assert.equal(input.value, initial);
+      input.dispatchEvent(
+        new h.w.PointerEvent("pointerover", {
+          bubbles: true,
+          pointerType: "mouse",
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(input.dataset.hovered, "true");
+      assert.equal(input.type, "date");
+      input.value = "2030-06-10";
+      input.oninput();
+      input.focus();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      input.dispatchEvent(
+        new h.w.PointerEvent("pointerout", {
+          bubbles: true,
+          pointerType: "mouse",
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(h.editor(), input, "interaction must retain the draft node");
+      assert.equal(input.type, "date");
+      assert.equal(input.value, "2030-06-10");
+      assert.equal(h.reader.scan()[0].raw, initial);
+      assert.equal(
+        answers.length,
+        0,
+        "hover and focus must not submit a draft",
+      );
+      await h.shadow().querySelector(".review-row").flush();
+      assert.equal(answers.length, 1);
+      assert.equal(answers[0].value, "2030-06-10");
+      assert.equal(answers[0].version, 1);
+      assert.equal(h.editor().type, "date");
+    } finally {
+      h.close();
+    }
+  });
+
 test("Workday partial date typing never sends masked or invalid dates into the review date input", async () => {
   const h = setup();
   try {

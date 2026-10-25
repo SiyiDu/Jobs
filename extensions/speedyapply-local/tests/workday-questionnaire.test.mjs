@@ -341,19 +341,23 @@ test("confirmation of an unreadable field stays blocked until the same field is 
       setMessage: observed.setMessage,
     });
     const input = h.root.querySelector("#missing");
+    const review = h.w.JobsAIReview.remoteState(h.root);
     input.disabled = true;
-    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(await h.w.JobsAIReview.confirm(), false);
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert.equal(h.w.JobsAIReview.remoteState(h.root).id, review.id);
     h.root.append(h.w.document.createElement("span"));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(h.messages.at(-1), "complete-required");
+    assert.equal(h.messages.at(-1), "ai-review");
     input.disabled = false;
     input.value = "Fixture response";
     input.dispatchEvent(new h.w.Event("change", { bubbles: true }));
-    await h.w.JobsDOMWait.until(() => h.messages.at(-1) === "page-complete", {
-      timeout: 1000,
-      interval: 10,
-    });
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert.equal(h.clicks(), 0);
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
     assert.equal(h.messages.at(-1), "page-complete");
+    assert.equal(h.root.querySelector("#kept").value, "fixture");
     assert.equal(h.clicks(), 0);
   } finally {
     h.close();

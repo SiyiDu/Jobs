@@ -91,9 +91,11 @@ export function statusPresenter(context, { canFill = true } = {}) {
       sender.id === chrome.runtime.id &&
       !sender.tab
     ) {
-      relocated();
-      reply({ ok: true });
-      return;
+      Promise.resolve(relocated()).then(
+        () => reply({ ok: true }),
+        (error) => reply({ error: error.message }),
+      );
+      return true;
     }
     if (message?.type !== "jobs:status-command") return;
     if (
@@ -133,7 +135,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
   // such as Workday's move to Candidate Home after Submit. Re-announce it.
   const relocated = () => {
     if (active && last)
-      present(
+      return present(
         last.extra.phase === "message"
           ? last.text
           : last.extra.phase || current,

@@ -1,0 +1,329 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { readModule } from "./helpers/module-source.mjs";
+import { panelWorker, dispatch } from "./helpers/panel-worker.mjs";
+import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
+import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+
+initializeJobMatchRules();
+initializeJobMatch();
+const shell = await readModule(
+  new URL("../source/content/shell.js", import.meta.url),
+  "utf8",
+);
+const url =
+  "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/123/apply/email";
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+async function until(check) {
+  for (let i = 0; i < 100 && !check(); i++) await tick();
+  assert(check(), "status recovery did not complete");
+}
+function fixture(t, initialUrl = url) {
+  const w = new JSDOM("<body/>", {
+    url: initialUrl,
+    runScripts: "outside-only",
+  }).window;
+  const listeners = [],
+    invalidated = [],
+    requests = [];
+  const h = panelWorker({
+    send: async (_tabId, message, target) => {
+      requests.push({ message, target });
+      if (target.documentId && target.documentId !== "top-doc")
+        throw Error("Receiving end does not exist");
+      if (message.type === "jobs:document-check")
+        return { active: true, url: w.location.href };
+      return dispatch(listeners, message, { id: "jobs" });
+    },
+  });
+  Object.assign(h.tabs.get(1), { url: initialUrl, status: "complete" });
+  w.JobsJobMatch = JobsJobMatch;
+  w.JobsPageSession = {};
+  w.chrome = {
+    runtime: {
+      id: "jobs",
+      sendMessage: (message) =>
+        h.call(message, {
+          ...h.page,
+          // Chrome retains the document's original URL across pushState.
+          url: initialUrl,
+          tab: { ...h.tabs.get(1) },
+        }),
+      onMessage: {
+        addListener: (fn) => listeners.push(fn),
+        removeListener: (fn) => {
+          const index = listeners.indexOf(fn);
+          if (index >= 0) listeners.splice(index, 1);
+        },
+      },
+    },
+  };
+  w.eval(shell);
+  const present = w.statusPresenter({
+    onInvalidated: (fn) => invalidated.push(fn),
+  });
+  t.after(() => {
+    invalidated.forEach((fn) => fn());
+    w.close();
+  });
+  const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
+  return { ...h, w, present, requests, read };
+}
+
+test("AI progress remains visible after a same-document move from posting to application", async (t) => {
+  const posting = "https://jobs.ashbyhq.com/fixture/role";
+  const h = fixture(t, posting);
+  await h.present("preparing");
+  h.w.history.pushState({}, "", posting + "/application");
+  h.tabs.get(1).url = h.w.location.href;
+  await h.present("ai-thinking");
+  const waiting = await h.read();
+  assert.equal(waiting.review, null, "no AI answers have arrived yet");
+  assert.equal(waiting.status?.phase, "ai-thinking");
+  assert.equal(waiting.status?.text, "正在准备回答");
+  assert.equal(waiting.status?.url, h.w.location.href);
+  delete h.storage["jobsPanel:1:status"];
+  assert.equal((await h.read()).status?.phase, "ai-thinking");
+  await h.present("ai-filling");
+  assert.equal((await h.read()).status?.phase, "ai-filling");
+  assert(
+    h.requests.some(
+      ({ message, target }) =>
+        message.type === "jobs:document-check" &&
+        target.documentId === "top-doc",
+    ),
+  );
+});
+
+test("a URL change cannot let an old or removed document replace current progress", async (t) => {
+  const h = fixture(t);
+  await h.present("preparing");
+  const before = structuredClone(h.storage["jobsPanel:1:status"]);
+  const next = url.replace("/email", "/section/1");
+  h.tabs.get(1).url = next;
+  const report = {
+    type: "jobs:panel-status",
+    id: "stale",
+    text: "正在准备回答",
+    phase: "ai-thinking",
+    documentUrl: next,
+  };
+  const sender = { ...h.page, url };
+  assert.match((await h.call(report, sender)).error, /location changed/);
+  assert.match(
+    (await h.call(report, { ...sender, documentId: "removed-doc" })).error,
+    /Receiving end does not exist/,
+  );
+  assert.match(
+    (await h.call({ ...report, documentUrl: url }, sender)).error,
+    /location changed/,
+  );
+  assert.deepEqual(h.storage["jobsPanel:1:status"], before);
+});
+
+test("an embedded document can report a changed location without confusing it with its host URL", async () => {
+  const documentUrl = "https://embedded.test/application";
+  const requests = [];
+  const h = panelWorker({
+    send: async (_id, message, target) => {
+      requests.push({ message, target });
+      if (message.type === "jobs:document-check")
+        return { active: false, url: documentUrl };
+    },
+  });
+  const result = await h.call(
+    {
+      type: "jobs:panel-status",
+      id: "embedded",
+      text: "正在准备本页",
+      phase: "preparing",
+      documentUrl,
+    },
+    {
+      ...h.page,
+      frameId: 3,
+      documentId: "frame-doc",
+      url: "https://embedded.test/posting",
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(h.storage["jobsPanel:1:status"].url, h.tabs.get(1).url);
+  assert.equal(h.storage["jobsPanel:1:status"].documentId, "frame-doc");
+  assert.deepEqual(JSON.parse(JSON.stringify(requests[0].target)), {
+    documentId: "frame-doc",
+  });
+});
+
+test("a missing side-panel status is restored from the current document without starting a fill", async (t) => {
+  const h = fixture(t);
+  await h.present("awaiting-transition");
+  delete h.storage["jobsPanel:1:status"];
+  const { status } = await h.read();
+  assert.equal(status.text, "等待下一页");
+  assert.equal(status.phase, "awaiting-transition");
+  assert.equal(status.url, url);
+  assert(
+    h.requests.every(({ message }) =>
+      ["jobs:page-status", "jobs:status-refresh"].includes(message.type),
+    ),
+  );
+  const requests = h.requests.length;
+  await h.read();
+  assert.equal(
+    h.requests.length,
+    requests,
+    "a valid record needs no extra page request",
+  );
+});
+
+test("a delayed loading clear cannot erase the AI status restored on load completion", async (t) => {
+  const h = fixture(t);
+  await h.present("ai-thinking");
+  const remove = h.chrome.storage.session.remove;
+  let release,
+    cleared = false;
+  h.chrome.storage.session.remove = async (keys) => {
+    await new Promise((resolve) => (release = resolve));
+    await remove(keys);
+    cleared = true;
+  };
+  h.tabs.get(1).status = "loading";
+  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
+  await until(() => !!release);
+  h.tabs.get(1).status = "complete";
+  h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
+  await tick();
+  await tick();
+  release();
+  await until(() => cleared);
+  await tick();
+  await tick();
+  assert.equal(h.storage["jobsPanel:1:status"]?.phase, "ai-thinking");
+});
+
+test("sidebar status carries named completion blockers without copying answers and clears them after completion", async (t) => {
+  const h = fixture(t);
+  let blockers = [
+    {
+      fieldId: "field-1",
+      question: "Required choice",
+      reason: "required-empty",
+      value: "never transport this",
+    },
+  ];
+  h.w.JobsPageSession.blockers = () => blockers;
+  await h.present("complete-required");
+  const { status } = await h.read();
+  assert.deepEqual(status.blockers, [
+    {
+      fieldId: "field-1",
+      question: "Required choice",
+      reason: "required-empty",
+    },
+  ]);
+  assert.equal(JSON.stringify(status).includes("never transport this"), false);
+  blockers = [];
+  await h.present("page-complete");
+  assert.deepEqual((await h.read()).status.blockers, []);
+});
+
+test("status refresh replies only after the republished record has reached storage", async (t) => {
+  const h = fixture(t);
+  await h.present("preparing");
+  delete h.storage["jobsPanel:1:status"];
+  const save = h.chrome.storage.session.set;
+  let release,
+    settled = false;
+  h.chrome.storage.session.set = async (data) => {
+    await new Promise((resolve) => (release = resolve));
+    await save(data);
+  };
+  const reading = h.read().then((result) => {
+    settled = true;
+    return result;
+  });
+  await until(() => !!release);
+  await tick();
+  assert.equal(settled, false);
+  release();
+  assert.equal((await reading).status.phase, "preparing");
+});
+
+test("the sidebar recovers after a login route report races the browser URL and loading clear", async (t) => {
+  const h = fixture(t);
+  await h.present("awaiting-transition");
+  h.w.history.replaceState({}, "", url.replace("/email", "/section/1"));
+  // The page sees its new URL before Chrome's tab snapshot. Its first report
+  // is correctly rejected; the old-URL status must not appear on the new page.
+  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
+  await tick();
+  assert.equal(h.storage["jobsPanel:1:status"].url, url);
+  Object.assign(h.tabs.get(1), { url: h.w.location.href, status: "loading" });
+  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
+  await until(() => !h.storage["jobsPanel:1:status"]);
+  const requests = h.requests.length;
+  assert.equal((await h.read()).status, null);
+  assert.equal(
+    h.requests.length,
+    requests,
+    "loading never resurrects the outgoing document",
+  );
+  h.tabs.get(1).status = "complete";
+  h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
+  await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
+  assert.equal((await h.read()).status.text, "等待下一页");
+});
+
+test("a stale document route falls back to the new top document's current progress", async (t) => {
+  const h = fixture(t);
+  await h.present("preparing");
+  h.storage["jobsPanel:1:status"].documentId = "removed-doc";
+  h.storage["jobsPanel:1:status"].url = "https://example.test/old";
+  const { status } = await h.read();
+  assert.equal(status.documentId, "top-doc");
+  assert.equal(status.phase, "preparing");
+  assert.deepEqual(
+    h.requests
+      .filter(({ message }) => message.type === "jobs:status-refresh")
+      .map(({ target }) => JSON.parse(JSON.stringify(target))),
+    [{ documentId: "removed-doc" }, { frameId: 0 }],
+  );
+});
+
+test("SmartRecruiters confirmation survives success-route status recovery without leaking to another posting", async (t) => {
+  const posting =
+    "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/11111111-1111-4111-8111-111111111111";
+  const h = fixture(t, posting);
+  await h.present("confirmed");
+  h.w.history.replaceState({}, "", posting + "/success?dcr_ci=Fixture");
+  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
+  await tick();
+  Object.assign(h.tabs.get(1), { url: h.w.location.href, status: "loading" });
+  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
+  await until(() => !h.storage["jobsPanel:1:status"]);
+  assert.equal((await h.read()).status, null);
+  h.tabs.get(1).status = "complete";
+  h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
+  await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
+  const { status } = await h.read();
+  assert.equal(status.phase, "confirmed");
+  assert.equal(status.text, "网站已确认，投递完成");
+  assert.equal(status.canFill, false);
+
+  h.w.history.replaceState({}, "", posting.replace("11111111", "22222222"));
+  Object.assign(h.tabs.get(1), { url: h.w.location.href });
+  h.chrome.tabs.onUpdated.emit(1, { url: h.w.location.href });
+  await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
+  assert.equal((await h.read()).status.phase, "preparing");
+});
+
+test("human verification progress survives panel recovery and offers no fill action", async (t) => {
+  const h = fixture(t);
+  await h.present("human-verification");
+  delete h.storage["jobsPanel:1:status"];
+  const { status } = await h.read();
+  assert.equal(status.phase, "human-verification");
+  assert.match(status.text, /等待你完成人机验证/);
+  assert.equal(status.canFill, false);
+});

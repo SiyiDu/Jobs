@@ -165,7 +165,10 @@ for (const [name, body] of [
         card.querySelector(".question").textContent,
         h.reader.scan()[0].public.question,
       );
-      assert.equal(await h.w.JobsAIReview.confirm(), true);
+      assert.equal(await h.w.JobsAIReview.confirm(), false);
+      assert.equal(h.w.JobsAIReview.pending(), true);
+      assert.equal(h.w.JobsAIReview.remoteState(h.root).id, review.id);
+      assert.equal(h.phases.at(-1), "ai-review");
       assert.equal(
         h.clicks(),
         0,

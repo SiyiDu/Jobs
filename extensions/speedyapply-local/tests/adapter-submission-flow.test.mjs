@@ -272,6 +272,7 @@ async function oraclePage(t, options = {}) {
   // unrelated Oracle controls. The page and worker tracking remain real.
   const advances = [];
   h.w.JobsAutomatic = {
+    release() {},
     advance: async (options) => {
       advances.push(options);
       return true;

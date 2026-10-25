@@ -189,7 +189,8 @@ test("unverified suggestions leave every choice blank and cannot continue", asyn
     );
     assert.doesNotMatch(h.shadow().textContent, /AI 建议|AI 填写/);
     assert.equal(h.clicks(), 0);
-    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(await h.w.JobsAIReview.confirm(), false);
+    assert.equal(h.w.JobsAIReview.pending(), true);
     assert.deepEqual(
       [...h.w.document.querySelectorAll("select")].map((n) => n.value),
       ["", ""],
@@ -223,9 +224,18 @@ test("confirmation preserves a manual correction and never applies a changed pro
     await changed.run();
     changed.w.document.querySelector('option[value="N"]').textContent =
       "No current or prior clearance";
-    assert.equal(await changed.w.JobsAIReview.confirm(), true);
+    assert.equal(await changed.w.JobsAIReview.confirm(), false);
+    assert.equal(changed.w.JobsAIReview.pending(), true);
     assert.equal(changed.w.document.querySelector("select").value, "");
     assert.equal(changed.clicks(), 0);
+    changed
+      .shadow()
+      .querySelectorAll(".choice")[1]
+      .onclick({ isTrusted: true });
+    await until(() => changed.w.document.querySelector("select").value === "N");
+    assert.equal(await changed.w.JobsAIReview.confirm(), true);
+    assert.equal(changed.w.JobsAIReview.pending(), false);
+    assert.equal(changed.clicks(), 1);
   } finally {
     changed.close();
   }

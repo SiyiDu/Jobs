@@ -28,7 +28,11 @@ export function createPanelController(api, changed) {
         job: result?.job,
         text:
           result?.status?.text ||
-          (result?.review ? "等待你确认答案" : "当前页面暂无投递进度"),
+          (result?.review
+            ? "等待你确认答案"
+            : result?.loading
+              ? "正在加载申请页面…"
+              : "暂未收到本页状态"),
         status: result?.status,
         review: result?.review,
         operator: result?.operator,
@@ -112,6 +116,7 @@ export function createPanelController(api, changed) {
   const updated = (id, change) => {
     if (id === tab?.id && (change.url || change.status === "loading"))
       void select();
+    else if (id === tab?.id && change.status === "complete") void refresh();
   };
   return {
     start() {

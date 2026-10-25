@@ -11,12 +11,34 @@ import { readCompletionIssues } from "./completion-issues.js";
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch(() => {});
+// Chrome can deliver completion while the preceding loading clear is still
+// awaiting storage. Keep that clear ahead of the new document's publication.
+const tabUpdates = new Map();
 async function clear(tabId, kinds = ["review", "status"]) {
   await chrome.storage.session.remove(
     kinds.map((kind) => panelKey(tabId, kind)),
   );
   await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
   await notifyPanel(tabId);
+}
+async function refreshStatus(tabId, previous) {
+  const message = { type: "jobs:status-refresh" };
+  try {
+    const result = await chrome.tabs.sendMessage(
+      tabId,
+      message,
+      previous?.documentId
+        ? { documentId: previous.documentId }
+        : { frameId: 0 },
+    );
+    if (result?.ok || !previous?.documentId) return;
+  } catch {}
+  // A full navigation can remove the previous status owner's document. The
+  // new top document may already be ready to report its own status.
+  if (previous?.documentId)
+    await chrome.tabs
+      .sendMessage(tabId, message, { frameId: 0 })
+      .catch(() => {});
 }
 chrome.tabs.onRemoved.addListener((tabId) => {
   void clear(tabId);
@@ -25,24 +47,23 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   // A same-document URL change (an SPA step) keeps the document's status; its
   // page re-announces it for the new URL. Readers ignore a status whose URL
   // differs from the tab, and a new document always starts empty.
-  void (async () => {
-    const previous = await readPanelRecord(tabId, "status");
-    if (change.status === "loading") await clear(tabId);
-    else if (change.url) await clear(tabId, ["review"]);
-    if (change.url || change.status === "complete") {
-      // Ask the surviving document to publish after the clear has completed;
-      // ordering no longer depends on 250/1500ms page timers.
-      await chrome.tabs
-        .sendMessage(
-          tabId,
-          { type: "jobs:status-refresh" },
-          previous?.documentId
-            ? { documentId: previous.documentId }
-            : { frameId: 0 },
-        )
-        .catch(() => {});
-    }
-  })();
+  if (!change.url && !["loading", "complete"].includes(change.status)) return;
+  const update = (tabUpdates.get(tabId) || Promise.resolve())
+    .then(async () => {
+      const previous = await readPanelRecord(tabId, "status");
+      if (change.status === "loading") await clear(tabId);
+      else if (change.url) await clear(tabId, ["review"]);
+      if (change.url || change.status === "complete") {
+        // Ask the surviving document to publish after the clear has completed;
+        // ordering no longer depends on 250/1500ms page timers.
+        await refreshStatus(tabId, previous);
+      }
+    })
+    .catch(() => {});
+  tabUpdates.set(tabId, update);
+  void update.finally(() => {
+    if (tabUpdates.get(tabId) === update) tabUpdates.delete(tabId);
+  });
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === "jobs:panel-open") {
@@ -74,16 +95,27 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         message.text.length > 4000
       )
         throw Error("Application document required");
-      if (
-        message.documentUrl &&
-        (message.documentUrl !== sender.url ||
-          (sender.frameId === 0 && sender.tab.url !== message.documentUrl))
-      )
-        throw Error("Application location changed");
+      const tab = await chrome.tabs.get(sender.tab.id);
+      if (message.documentUrl) {
+        if (sender.frameId === 0 && tab.url !== message.documentUrl)
+          throw Error("Application location changed");
+        // sender.url remains the document's original URL after pushState.
+        // Verify the live location in that exact document, rather than reject
+        // every progress report after a same-document application transition.
+        if (message.documentUrl !== sender.url) {
+          const document = await chrome.tabs.sendMessage(
+            tab.id,
+            { type: "jobs:document-check" },
+            { documentId: sender.documentId },
+          );
+          if (document?.url !== message.documentUrl)
+            throw Error("Application location changed");
+        }
+      }
       await storePanelRecord(sender.tab.id, "status", {
         id: message.id,
         documentId: sender.documentId,
-        url: sender.tab.url,
+        url: tab.url,
         text: message.text,
         blockers: readCompletionIssues(message.blockers),
         phase:
@@ -98,7 +130,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       // console. Memory Saver must not discard (and reload) a live form; a
       // page the site has confirmed may be discarded again.
       const keep = !["confirmed", "already-applied"].includes(message.phase);
-      if (sender.tab.autoDiscardable !== !keep)
+      if (tab.autoDiscardable !== !keep)
         await chrome.tabs
           .update(sender.tab.id, { autoDiscardable: !keep })
           .catch(() => {});
@@ -137,7 +169,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if ((!pageAction && !isPanel(sender)) || !Number.isInteger(message.tabId))
       throw Error("Side panel required");
     const tab = await chrome.tabs.get(message.tabId);
-    const status = await readPanelRecord(tab.id, "status");
+    let status = await readPanelRecord(tab.id, "status");
+    if (
+      message.type === "jobs:panel-read" &&
+      tab.status !== "loading" &&
+      (!status || status.url !== tab.url)
+    ) {
+      await refreshStatus(tab.id, status);
+      status = await readPanelRecord(tab.id, "status");
+    }
     if (message.type === "jobs:panel-status-action" || pageAction) {
       if (
         !status ||
@@ -174,6 +214,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     );
     return {
       status: status?.url === tab.url ? status : null,
+      loading: tab.status === "loading",
       review,
       operator: await readOperator(tab.id),
       job: {

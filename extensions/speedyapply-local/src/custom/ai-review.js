@@ -8,6 +8,7 @@ import { JobsAnswerMemory } from "./answer-memory.js";
 import { captureCorpusPage } from "./corpus-content.js";
 import { JobsOperator } from "./operator-state.js";
 import { completionIssues } from "./completion-issues.js";
+import { reviewShape } from "./automatic-field-policy.js";
 export var JobsAIReview;
 // The page keeps each card field's state, so a restarted script (extension
 // reload) restores which answers awaited the person and which were settled.
@@ -537,6 +538,16 @@ export function initializeAiReview() {
         return { error: item.error };
       }
       const expected = item.signature;
+      const reviewed = (currentRow) => {
+        const card = JobsFormPipeline.ledgerFor(own.root)?.peek(node)?.card;
+        if (card) card.shape = reviewShape(currentRow);
+        item.question = currentRow.public.question;
+        item.reviewed = true;
+        item.answerOrigin = origin;
+        item.userAnswered = origin === "person";
+        item.needsInput = false;
+        item.omitted = false;
+      };
       own.busy = true;
       item.error = "";
       own.refresh();
@@ -555,11 +566,7 @@ export function initializeAiReview() {
             own.reader.response(row)?.response !== item.originalResponse
           )
             captureCorpusPage(node);
-          item.reviewed = true;
-          item.answerOrigin = origin;
-          item.userAnswered = origin === "person";
-          item.needsInput = false;
-          item.omitted = false;
+          reviewed(row);
           return { ok: true };
         }
         // The person's answer goes through the run's one write, as decider "user".
@@ -585,11 +592,7 @@ export function initializeAiReview() {
           own.reader.response(after)?.response !== item.originalResponse
         )
           captureCorpusPage(node);
-        item.reviewed = true;
-        item.answerOrigin = origin;
-        item.userAnswered = origin === "person";
-        item.needsInput = false;
-        item.omitted = false;
+        reviewed(row);
         JobsAnswerMemory?.remember(item.question, node, {
           requireReview: true,
           learn: origin === "person",
@@ -626,10 +629,14 @@ export function initializeAiReview() {
         if (active !== own || own.busy || !own.onConfirm) return false;
         if (!canProceed()) throw Error("补答命令已过期或页面已变化");
         own.busy = true;
-        await own.onConfirm([...own.items.keys()], () => own.dispose(), {
-          canProceed,
-        });
-        return true;
+        const result = await own.onConfirm(
+          [...own.items.keys()],
+          () => own.dispose(),
+          {
+            canProceed,
+          },
+        );
+        return result !== false || active !== own;
       } catch (error) {
         own.confirmationError = error.message || "无法确认，请检查页面。";
         own.status = own.confirmationError;

@@ -203,15 +203,25 @@ export function createReviewView({
           }
         } else {
           const choice = ["select", "multiple"].includes(editor.kind),
+            tag = choice
+              ? "select"
+              : editor.kind === "textarea"
+                ? "textarea"
+                : "input",
             control =
               /** @type {(HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement)&{draftVersion?:number|null,draftRevision?:number,draftSchemaVersion?:number,failedDraft?:boolean}} */ (
                 createReviewControl(
                   box,
-                  choice
-                    ? "select"
-                    : editor.kind === "textarea"
-                      ? "textarea"
-                      : "input",
+                  tag,
+                  // React must own the type across hover/focus renders.
+                  tag === "input"
+                    ? {
+                        type:
+                          editor.inputType === "search"
+                            ? "text"
+                            : editor.inputType || "text",
+                      }
+                    : {},
                 )
               );
           control.setAttribute("aria-label", row.question);
@@ -231,12 +241,7 @@ export function createReviewView({
               node.textContent = option.label;
               control.append(node);
             }
-          } else if (control instanceof HTMLInputElement)
-            control.type =
-              editor.inputType === "search"
-                ? "text"
-                : editor.inputType || "text";
-          else if (control instanceof HTMLTextAreaElement) control.rows = 3;
+          } else if (control instanceof HTMLTextAreaElement) control.rows = 3;
           control.oninput = () => {
             control.draftVersion = item.reviewRow.editor.version;
             control.draftSchemaVersion = item.reviewRow.editor.schemaVersion;

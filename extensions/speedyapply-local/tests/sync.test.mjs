@@ -55,6 +55,155 @@ test("two observers of one receipt deduplicate even when their captured titles d
     1,
   );
 });
+test("Amazon account receipt confirms only its matching public job across hosts", async () => {
+  const receipt =
+    "https://account.amazon.jobs/en-US/applicant/jobs/12345678/summary?result=success";
+  for (const [sourceUrl, id, proof] of [
+    [receipt, "12345678", "ats_confirmation"],
+    [receipt, "12345679", "tracker_record"],
+    [
+      receipt.replace("account.amazon.jobs", "fake.amazon.jobs"),
+      "12345678",
+      "tracker_record",
+    ],
+    [
+      receipt.replace("summary?result=success", "apply"),
+      "12345678",
+      "tracker_record",
+    ],
+  ]) {
+    const h = harness();
+    await h.api.record(
+      { status: "applied", jobLink: "https://amazon.jobs/en/jobs/" + id },
+      { url: sourceUrl, proof: "ats_confirmation" },
+    );
+    const state = (await h.chrome.storage.local.get()).jobsSyncV1;
+    assert.equal(state.outbox[0].payload.proof, proof);
+  }
+});
+test("receipt-only cross-host redirects retain strong proof only for the exact observed job and recent attempt", async () => {
+  const original = "https://jobs.intuit.com/job/location/engineer/123/987654",
+    receipt =
+      "https://intuit.avature.net/externalCareers/ApplicationComplete?jobId=456";
+  for (const variant of [
+    "matching",
+    "no-attempt",
+    "wrong-target",
+    "expired",
+    "other-tenant",
+  ]) {
+    const session = {
+      "jobsTabSubmit:7": {
+        jobUrl: original,
+        at: Date.now(),
+        id: "fixture-attempt",
+      },
+      "jobsReceiptContext:7": {
+        jobUrl: original,
+        at: Date.now(),
+        targetUrl: "https://intuit.avature.net/externalCareers/JobDetail/456",
+      },
+    };
+    if (variant === "no-attempt") delete session["jobsTabSubmit:7"];
+    if (variant === "wrong-target")
+      session["jobsReceiptContext:7"].targetUrl = session[
+        "jobsReceiptContext:7"
+      ].targetUrl.replace("456", "789");
+    if (variant === "expired") session["jobsTabSubmit:7"].at -= 31 * 60 * 1000;
+    const h = harness({}, undefined, undefined, session);
+    await h.api.record(
+      { status: "applied", jobLink: original },
+      {
+        url:
+          variant === "other-tenant"
+            ? receipt.replace("intuit.avature.net", "other.avature.net")
+            : receipt,
+        tabId: 7,
+        proof: "ats_confirmation",
+      },
+    );
+    assert.equal(
+      (await h.chrome.storage.local.get()).jobsSyncV1.outbox[0].payload.proof,
+      variant === "matching" ? "ats_confirmation" : "tracker_record",
+      variant,
+    );
+  }
+});
+
+test("known receipt routes cannot confirm a different job on the same host", async () => {
+  for (const [receipt, posting, other] of [
+    [
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/1234567/success",
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/1234567",
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Other/publication/1234567",
+    ],
+    [
+      "https://jobs.dayforcehcm.com/en-US/fixture/CANDIDATEPORTAL/jobs/123/apply/success",
+      "https://jobs.dayforcehcm.com/en-US/fixture/CANDIDATEPORTAL/jobs/123",
+      "https://jobs.dayforcehcm.com/en-US/fixture/CANDIDATEPORTAL/jobs/456",
+    ],
+    [
+      "https://fixture.avature.net/careers/ApplicationComplete?jobId=123",
+      "https://fixture.avature.net/careers/JobDetail/123",
+      "https://fixture.avature.net/careers/JobDetail/456",
+    ],
+    [
+      "https://sjobs.brassring.com/TGnewUI/confirm?partnerid=123&siteid=456&jobid=789",
+      "https://sjobs.brassring.com/TGnewUI/Search/home/HomeWithPreLoad?partnerid=123&siteid=456&PageType=JobDetails&jobid=789",
+      "https://sjobs.brassring.com/TGnewUI/Search/home/HomeWithPreLoad?partnerid=321&siteid=456&PageType=JobDetails&jobid=789",
+    ],
+  ]) {
+    for (const jobLink of [posting, other]) {
+      const h = harness();
+      await h.api.record(
+        { status: "applied", jobLink },
+        { url: receipt, proof: "ats_confirmation" },
+      );
+      assert.equal(
+        (await h.chrome.storage.local.get()).jobsSyncV1.outbox[0].payload.proof,
+        jobLink === posting ? "ats_confirmation" : "tracker_record",
+        receipt + " -> " + jobLink,
+      );
+    }
+  }
+});
+
+test("JazzHR confirmation proof requires the same tab's recent original posting attempt", async () => {
+  const receipt = "https://fixture.applytojob.com/apply/confirm/AbC123xyZ9";
+  const posting = "https://fixture.applytojob.com/apply/AbC123xyZ9/Engineer";
+  for (const variant of [
+    "matching",
+    "missing",
+    "other-job",
+    "other-tab",
+    "expired",
+  ]) {
+    const attempt = { jobUrl: posting, at: Date.now() };
+    if (variant === "other-job")
+      attempt.jobUrl = posting.replace("AbC123xyZ9", "Other98765");
+    if (variant === "expired") attempt.at -= 31 * 60000;
+    const h = harness(
+      {},
+      undefined,
+      undefined,
+      variant === "missing" ? {} : { "jobsTabSubmit:7": attempt },
+    );
+    await h.api.record(
+      { status: "applied", jobLink: posting },
+      {
+        url: receipt,
+        proof: "ats_confirmation",
+        tabId: variant === "other-tab" ? 8 : 7,
+      },
+    );
+    assert.equal(
+      (await h.chrome.storage.local.get()).jobsSyncV1.outbox[0].payload.proof,
+      variant === "matching" ? "ats_confirmation" : "tracker_record",
+      variant,
+    );
+  }
+});
+
 function harness(initial = {}, respond, privateConnection, session = {}) {
   let storage = structuredClone(initial),
     listener,
@@ -1783,6 +1932,105 @@ test("answer polling allows queued work to finish beyond the old two-minute dead
     "Queued answer",
   );
   assert.equal(polls, 3);
+});
+
+for (const changed of ["answers", "acknowledged revision"])
+  test(`saved ${changed} invalidate a completed missing-fact task after worker restart`, async () => {
+    const initial = connected();
+    initial.jobsSyncV1.profileToken = "b".repeat(64);
+    const profileId = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+      key = "jobsResponses:" + profileId,
+      session = {
+        [key]: [],
+        jobsManagementBaseV1: { [key]: { revision: 1, value: [] } },
+      },
+      payload = {
+        profileId,
+        profileVersion: "fixture",
+        fields: [{ fieldId: "gap", question: "Preferred office?" }],
+      },
+      ids = [],
+      results = new Map();
+    let saved = false;
+    const respond = async (_path, options) => {
+      const { requestId } = JSON.parse(options.body);
+      ids.push(requestId);
+      if (!results.has(requestId))
+        results.set(requestId, {
+          answers: [
+            saved
+              ? { fieldId: "gap", kind: "answer", value: "Fixture office" }
+              : {
+                  fieldId: "gap",
+                  kind: "unknown",
+                  interruptionReason: "missing_fact",
+                },
+          ],
+        });
+      return Response.json({
+        state: "completed",
+        result: results.get(requestId),
+      });
+    };
+    const h = harness(initial, respond, undefined, session);
+    assert.equal(
+      (await h.api.generateAnswer(payload)).answers[0].kind,
+      "unknown",
+    );
+    saved = true;
+    if (changed === "answers")
+      session[key] = [
+        { question: "Preferred office?", response: "Fixture office" },
+      ];
+    else session.jobsManagementBaseV1[key].revision++;
+    const restarted = harness(h.local(), respond, undefined, session);
+    assert.equal(
+      (await restarted.api.generateAnswer(payload)).answers[0].kind,
+      "answer",
+    );
+    assert.notEqual(
+      ids[0],
+      ids[1],
+      "new saved evidence needs a fresh server task",
+    );
+    await restarted.api.generateAnswer(payload);
+    assert.equal(
+      ids[1],
+      ids[2],
+      "unchanged evidence retains the durable task ID",
+    );
+    assert(
+      !JSON.stringify(session.jobsAnswerTasksV1).includes("Fixture office"),
+    );
+  });
+
+test("another Profile's saved-answer changes do not replace the bound Profile's task", async () => {
+  const initial = connected();
+  initial.jobsSyncV1.profileToken = "b".repeat(64);
+  const session = {},
+    ids = [];
+  const h = harness(
+    initial,
+    async (_path, options) => {
+      ids.push(JSON.parse(options.body).requestId);
+      return Response.json({ state: "completed", result: { answers: [] } });
+    },
+    undefined,
+    session,
+  );
+  const payload = {
+    profileId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    profileVersion: "fixture",
+    fields: [],
+  };
+  await h.api.generateAnswer(payload);
+  const other = "jobsResponses:bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb";
+  session[other] = [
+    { question: "Preferred office?", response: "Other office" },
+  ];
+  session.jobsManagementBaseV1 = { [other]: { revision: 2 } };
+  await h.api.generateAnswer(payload);
+  assert.equal(ids[0], ids[1]);
 });
 
 for (const reason of ["ai_unavailable", "missing_fact", "answer_missing"])

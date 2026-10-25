@@ -185,6 +185,26 @@ test("the run answers from the resolver before considering AI", async () => {
   }
 });
 
+test("a stopped page republishes changed blockers even when another required gap keeps its phase unchanged", async () => {
+  const h = setup(
+    '<label>First<input aria-required="true"></label><label>Second<input aria-required="true"></label>',
+  );
+  try {
+    await h.wrapped.getProfile();
+    h.wrapped.setMessage("complete-required");
+    const before = h.phases.length;
+    const first = h.w.document.querySelector("input");
+    first.value = "Synthetic completed answer";
+    first.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+    await until(() => h.phases.length > before);
+    assert.equal(h.phases.at(-1), "complete-required");
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 test("Upbound Degree selects the explicit Profile degree without an AI request or confirmation", async () => {
   const h = setup(
     '<div data-automation-id="formField-degree"><label for="degree">Degree*</label><button id="degree" name="degree" aria-haspopup="listbox" aria-label="Degree Select One Required">Select One</button></div>',
@@ -741,11 +761,55 @@ test("a delayed parent-form callback after AI failure does not retry the same qu
     await until(() => h.requests.length === 1);
     h.requests[0].resolve({ error: "Provider unavailable" });
     await task;
-    assert.equal(h.phases.at(-1), "complete-required");
+    assert.equal(h.phases.at(-1), "ai-review");
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert(h.w.document.querySelector('[data-jobs-ai-review="needs-input"]'));
     h.wrapped.setMessage("complete-manually");
     await delay(30);
     assert.equal(h.requests.length, 1);
-    assert.equal(h.phases.at(-1), "complete-required");
+    assert.equal(h.phases.at(-1), "ai-review");
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("human verification completion and expiration refresh status without continuing or submitting", async () => {
+  const h = setup(
+    '<label>Answer<input required value="Ready"></label><div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea hidden name="g-recaptcha-response"></textarea></div>',
+  );
+  try {
+    await h.wrapped.getProfile();
+    assert.equal(await h.run({ action: "fill" }), false);
+    assert.equal(h.phases.at(-1), "human-verification");
+    assert.equal(h.clicks(), 0);
+    const response = h.w.document.querySelector("textarea");
+    response.value = "synthetic-response";
+    await until(() => h.phases.at(-1) === "page-complete");
+    assert.equal(h.clicks(), 0);
+    response.value = "";
+    await until(() => h.phases.at(-1) === "human-verification");
+    response.value = "synthetic-response";
+    h.w.document.querySelector("input").setAttribute("aria-invalid", "true");
+    await until(() => h.phases.at(-1) === "complete-required");
+    assert.equal(h.clicks(), 0);
+    assert.equal(h.requests.length, 0);
+  } finally {
+    h.close();
+  }
+});
+test("a challenge outside the form takes over progress and clears without replaying navigation", async () => {
+  const h = setup('<label>Answer<input required value="Ready"></label>');
+  try {
+    await h.wrapped.getProfile();
+    await h.run({ action: "fill" });
+    h.w.document.body.insertAdjacentHTML(
+      "beforeend",
+      '<iframe title="reCAPTCHA challenge" src="https://www.google.com/recaptcha/api2/bframe"></iframe>',
+    );
+    await until(() => h.phases.at(-1) === "human-verification");
+    h.w.document.querySelector("iframe").remove();
+    await until(() => h.phases.at(-1) === "page-complete");
     assert.equal(h.clicks(), 0);
   } finally {
     h.close();

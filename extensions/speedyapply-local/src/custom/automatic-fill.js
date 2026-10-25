@@ -189,7 +189,9 @@ export function initializeAutomaticFill() {
         if (!root) return;
         const url = location.href,
           reader = JobsControlFields.create(document, () => root);
-        let errorTimer, refreshTimer;
+        let errorTimer,
+          refreshTimer,
+          completionKey = "";
         const refresh = () => {
           if (checkFailure()) return;
           if (!active || !reader.visible(root) || location.href !== url) {
@@ -251,7 +253,11 @@ export function initializeAutomaticFill() {
                   : "page-complete"
                 : "complete-manually"
               : state.phase;
-          if (next !== page.phase) {
+          const nextKey = stableStringify(
+            completionIssues(state.rows, JobsControlFields.blocksCompletion),
+          );
+          if (next !== page.phase || nextKey !== completionKey) {
+            completionKey = nextKey;
             page.phase = next;
             options.setMessage(next);
           }
@@ -369,6 +375,10 @@ export function initializeAutomaticFill() {
       // Each form/step owns one attempt. No repeated AI bill or repeated submit.
       const key = fieldKey(root);
       const old = runs.get(root) || owner?.previous(root, key);
+      if (old?.requestFailed && (options.retry || old.owner !== owner)) {
+        JobsAIReview.release(root);
+        old.superseded = true;
+      }
       if (old?.current() && old.key === key && needsReview())
         return adoptNavigation(old, options, note);
       const retry =
@@ -414,6 +424,7 @@ export function initializeAutomaticFill() {
         review: options.review === true,
         action: options.action || "submit",
         submitted: false,
+        requestFailed: false,
         hasIncompleteReview: /** @type {(() => boolean) | null} */ (null),
         current: diagnosticGuard(
           [
@@ -468,6 +479,7 @@ export function initializeAutomaticFill() {
           }),
         )
         .catch((error) => {
+          record.requestFailed = error.answerRequestFailed === true;
           if (!record.current()) controller.abort("invalidated");
           else if (!needsReview()) flow.block();
           note("auto_blocked", null, error.message || String(error));
@@ -760,41 +772,34 @@ export function initializeAutomaticFill() {
             });
           };
           onReviewCheck(incomplete);
-          // Learn only committed, unchanged controls. Confirmation releases the
-          // navigation lock even if another answer still needs manual repair.
+          // Resolve newly revealed fields without retiring the existing review.
+          await JobsFormPipeline.settled(root, { canProceed: current });
+          const state = reader.state();
+          const discovered = state.rows.some(
+            (row) =>
+              row.public.required &&
+              canFill(row.node, row.public) &&
+              supplement(row) &&
+              !book.peek(row.node)?.card &&
+              !book.peek(row.node)?.aiTried,
+          );
+          if (discovered && resumeFields) {
+            flow.move("checking");
+            return await resumeFields();
+          }
+          if (incomplete() || state.blockers.length || state.errors.length) {
+            flow.move("review");
+            note("auto_blocked", null, "补答尚未完成，保留审核卡继续作答");
+            setMessage("ai-review");
+            return false;
+          }
+          // Only a complete review can retire its card or confirm saved answers.
           if (automatic) JobsAnswerMemory?.discardReview?.(nodes);
           else JobsAnswerMemory?.confirmReview(accepted);
           await drafts?.confirm();
           release();
           note("auto_review_confirmed", null, String(nodes.length));
-          if (incomplete()) {
-            flow.block();
-            note(
-              "auto_blocked",
-              null,
-              "部分补答待完善，已确认可读答案并交还手动操作",
-            );
-            setMessage("complete-required");
-            return false;
-          }
           try {
-            // Review edits can expose more required fields. Resolve them in
-            // this run before testing readiness or starting another review.
-            await JobsFormPipeline.settled(root, { canProceed: current });
-            const discovered = reader
-              .scan()
-              .some(
-                (row) =>
-                  row.public.required &&
-                  canFill(row.node, row.public) &&
-                  supplement(row) &&
-                  !book.peek(row.node)?.card &&
-                  !book.peek(row.node)?.aiTried,
-              );
-            if (discovered && resumeFields) {
-              flow.move("checking");
-              return await resumeFields();
-            }
             return await finish(undefined, canProceed);
           } catch (error) {
             flow.block();
@@ -1001,7 +1006,15 @@ export function initializeAutomaticFill() {
                 .slice(0, 500),
             },
             (usage) => note("auto_answer_batch", null, JSON.stringify(usage)),
-          );
+          ).catch(async (error) => {
+            await binding();
+            for (const previous of submitted) {
+              if (!previous.field.required) continue;
+              const row = await unchanged(previous.row, previous.shape);
+              if (row) leave(row, "ai_unavailable");
+            }
+            throw Object.assign(error, { answerRequestFailed: true });
+          });
           await binding();
           flow.move("writing");
           setMessage("ai-filling");

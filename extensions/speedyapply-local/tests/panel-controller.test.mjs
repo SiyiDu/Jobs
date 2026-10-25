@@ -4,6 +4,53 @@ import { createPanelController } from "../src/custom/panel-controller.js";
 import { event } from "./helpers/panel-worker.mjs";
 import { popupPage, until } from "./helpers/popup-page.mjs";
 const tick = () => new Promise((r) => setImmediate(r));
+test("a missing page report is described as unavailable status, not an unstarted application", async () => {
+  const views = [];
+  const api = {
+    runtime: {
+      id: "jobs",
+      onMessage: event(),
+      sendMessage: async () => ({ status: null, review: null }),
+    },
+    tabs: {
+      query: async () => [{ id: 1, windowId: 7 }],
+      onActivated: event(),
+      onUpdated: event(),
+    },
+  };
+  const controller = createPanelController(api, (view) => views.push(view));
+  await controller.start();
+  assert.equal(views.at(-1).text, "暂未收到本页状态");
+  controller.dispose();
+});
+test("loading is shown as loading and completion re-reads progress without another panel notification", async () => {
+  const views = [];
+  let result = { loading: true, status: null, review: null };
+  const api = {
+    runtime: {
+      id: "jobs",
+      onMessage: event(),
+      sendMessage: async () => result,
+    },
+    tabs: {
+      query: async () => [{ id: 1, windowId: 7 }],
+      onActivated: event(),
+      onUpdated: event(),
+    },
+  };
+  const controller = createPanelController(api, (view) => views.push(view));
+  await controller.start();
+  assert.equal(views.at(-1).text, "正在加载申请页面…");
+  result = { loading: false, status: { text: "正在准备回答" }, review: null };
+  api.tabs.onUpdated.emit(1, { status: "complete" });
+  await tick();
+  assert.equal(views.at(-1).text, "正在准备回答");
+  assert.equal(
+    views.some((view) => view.text === "暂未收到本页状态"),
+    false,
+  );
+  controller.dispose();
+});
 test("panel follows its window, discards late snapshots and refuses actions captured before switching tabs", async () => {
   let tab = { id: 1, windowId: 7 },
     pending;

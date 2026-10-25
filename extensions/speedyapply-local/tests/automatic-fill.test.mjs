@@ -542,6 +542,53 @@ test("explicitly restarting autofill can recover a failed AI request without rel
   }
 });
 
+test("a failed AI batch exposes every required gap even when another review card already exists", async () => {
+  const h = setup(
+    '<label>Existing gap<input id="existing" required></label><label>First pending<input id="first" required></label><label>Second pending<input id="second" required></label>',
+    async () => {
+      throw Error("Provider unavailable");
+    },
+  );
+  const root = h.w.document.querySelector("form");
+  try {
+    assert.equal(
+      await h.run({
+        action: "fill",
+        fill: async () => {
+          await h.w.JobsFormPipeline.bind([
+            { name: "existing", find: "#existing", answer: "Original" },
+          ]);
+          root.querySelector("#existing").value = "";
+        },
+      }),
+      false,
+    );
+    assert.equal(h.calls(), 1);
+    assert.equal(h.w.JobsAIReview.remoteState(root).items.length, 3);
+    assert.equal(
+      root.querySelectorAll('[data-jobs-ai-review="needs-input"]').length,
+      3,
+    );
+    await h.run({ action: "fill" });
+    assert.equal(
+      h.calls(),
+      1,
+      "ordinary observation does not retry a failed request",
+    );
+    for (const input of root.querySelectorAll("input")) {
+      input.value = "Manual answer";
+      input.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+    }
+    const review = h.w.JobsAIReview.remoteState(root);
+    await h.w.JobsAIReview.remoteConfirm(root, review.id, () => true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(h.calls(), 1);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 test("large forms resolve Profile answers before applying the AI request size limit", async () => {
   const h = setup(
     Array.from(
@@ -880,7 +927,7 @@ test("review card shows human choice labels, locates fields, learns corrected an
   }
 });
 
-test("confirmation does not navigate with auto-next off or remaining required gaps; changed Profile cannot confirm or learn", async () => {
+test("confirmation keeps required gaps on review; changed Profile cannot confirm or learn", async () => {
   for (const scenario of ["manual", "gap", "profile"]) {
     const h = setup(
       "<label>Answer<input required></label>" +
@@ -908,21 +955,78 @@ test("confirmation does not navigate with auto-next off or remaining required ga
           profileName: "Newgrad",
           employmentData: { sponsorship: true },
         });
-      assert.equal(await h.w.JobsAIReview.confirm(), scenario !== "profile");
+      assert.equal(await h.w.JobsAIReview.confirm(), scenario === "manual");
       assert.equal(h.clicks(), 0);
-      assert.equal(learned.length, scenario !== "profile" ? 1 : 0);
-      assert.equal(h.w.JobsAIReview.pending(), scenario === "profile");
+      assert.equal(learned.length, scenario === "manual" ? 1 : 0);
+      assert.equal(h.w.JobsAIReview.pending(), scenario !== "manual");
       if (scenario === "gap") {
         h.w.document.querySelector("#submit").click();
         assert.equal(
           h.clicks(),
-          1,
-          "user can ask the ATS to validate after confirming",
+          0,
+          "an incomplete review remains active after confirmation",
         );
       }
     } finally {
       h.close();
     }
+  }
+});
+
+test("partial confirmation preserves the same card and chosen answers, then completes once after the gap is answered", async () => {
+  const h = setup(
+    '<label>First choice<select aria-required="true"><option value="">Choose</option><option value="a">A</option></select></label><label>Second choice<select aria-required="true"><option value="">Choose</option><option value="b">B</option></select></label><label>Optional attachment<input type="file"></label>',
+    async (message) =>
+      message.fields.map((field, index) =>
+        index
+          ? {
+              fieldId: field.fieldId,
+              state: "needs_input",
+              value: null,
+              source: "unknown",
+            }
+          : reply(field, "a"),
+      ),
+  );
+  let presentation,
+    confirmations = 0;
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show(data, ...args) {
+      presentation = data;
+      return view.show(data, ...args);
+    },
+  };
+  h.w.JobsAnswerMemory.confirmReview = () => confirmations++;
+  try {
+    await h.run();
+    const reviewId = presentation.id;
+    assert.deepEqual(
+      Array.from(presentation.blockers, (item) => item.question),
+      ["Second choice"],
+    );
+    assert.equal(presentation.blockers[0].reason, "required-empty");
+    assert.equal(await h.w.JobsAIReview.confirm(), false);
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert.equal(presentation.id, reviewId);
+    assert.equal(h.w.document.querySelectorAll("select")[0].value, "a");
+    assert.equal(confirmations, 0);
+    assert.equal(h.clicks(), 0);
+    const gap = h.w.document.querySelectorAll("select")[1];
+    gap.value = "b";
+    gap.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    await Promise.resolve();
+    assert.equal(presentation.blockers.length, 0);
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(confirmations, 1);
+    assert.equal(h.clicks(), 1);
+    assert.equal(await h.w.JobsAIReview.confirm(), false);
+    assert.equal(h.clicks(), 1);
+    assert.equal(h.calls(), 1);
+  } finally {
+    h.close();
   }
 });
 
@@ -955,7 +1059,7 @@ test("invalidating an adapter while waiting for mounted fields prevents a late A
   }
 });
 
-test("cleared or rerendered education search fields cannot deadlock review or be learned as completed answers", async () => {
+test("cleared or rerendered required fields retain review without learning partial answers", async () => {
   for (const replacement of [false, true]) {
     const h = setup(
       "<label>School<input required></label><label>Major<input required></label>",
@@ -973,20 +1077,19 @@ test("cleared or rerendered education search fields cannot deadlock review or be
       const card = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
       assert.equal(card.querySelector("#confirm").disabled, false);
       assert.match(card.querySelector("h2").textContent, /待补 1/);
-      assert.equal(await h.w.JobsAIReview.confirm(), true);
-      assert.equal(h.w.JobsAIReview.pending(), false);
+      assert.equal(await h.w.JobsAIReview.confirm(), false);
+      assert.equal(h.w.JobsAIReview.pending(), true);
       assert.equal(
         h.clicks(),
         0,
         "confirmation alone cannot advance an incomplete form",
       );
-      assert.equal(approved.length, 1);
-      assert.notEqual(approved[0], input);
+      assert.equal(approved.length, 0);
       h.w.document.querySelector("#submit").click();
       assert.equal(
         h.clicks(),
-        1,
-        "native continuation is released for manual repair",
+        0,
+        "incomplete confirmation does not release the review",
       );
     } finally {
       h.close();
@@ -1746,19 +1849,13 @@ for (const scenario of [
       await Promise.resolve();
       await h.w.JobsAIReview.confirm();
       const complete = ["answered", "optional-cleared"].includes(scenario);
-      assert.equal(
-        phases.at(-1),
-        complete ? "page-complete" : "complete-required",
-      );
+      assert.equal(phases.at(-1), complete ? "page-complete" : "ai-review");
       // Trigger the passive owner after confirmation; it must not revive the stale warning.
       h.w.document
         .querySelector("form")
         .append(h.w.document.createElement("span"));
       await new Promise((resolve) => setTimeout(resolve, 180));
-      assert.equal(
-        phases.at(-1),
-        complete ? "page-complete" : "complete-required",
-      );
+      assert.equal(phases.at(-1), complete ? "page-complete" : "ai-review");
       assert.equal(h.clicks(), 0);
       assert.equal(
         select.value,
