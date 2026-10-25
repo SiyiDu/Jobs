@@ -88,8 +88,8 @@ function harness(
       options.setMessage("autofill-complete");
       return "upstream-result";
     };
-    Object.defineProperty(script, "name", { value: ats });
     return w.JobsPageSession.run(script, {
+      jobsAdapterId: ats,
       getProfile: async () => ({ profileName: "Newgrad" }),
       setMessage: (value) => messages.push(value),
       autofillSettings: {
@@ -137,6 +137,20 @@ const ashby = (body) =>
 const textbox = '<label>Project summary<input required name="summary"></label>';
 const submit =
   '<button type="button" class="ashby-application-form-submit-button">Submit application</button>';
+
+test("page sessions require an explicit ID even when the function has an ATS name", () => {
+  const h = harness(ashby(textbox));
+  try {
+    for (const jobsAdapterId of [undefined, null, "", 0])
+      assert.throws(
+        () => h.w.JobsPageSession.run(function ashby() {}, { jobsAdapterId }),
+        /explicit ATS adapter ID/,
+      );
+    assert.equal(h.sent.length, 0);
+  } finally {
+    h.close();
+  }
+});
 
 test("document checks report only a live adapter and accept only the extension background", async () => {
   const h = harness(ashby(textbox));
@@ -359,6 +373,7 @@ test("invalid initial context aborts existing lifecycle without starting the ada
         called++;
       },
       {
+        jobsAdapterId: "ashby",
         setMessage() {},
         ctx: {
           onInvalidated: (fn) => callbacks.push(fn),
@@ -449,7 +464,7 @@ test("renamed Workday and Greenhouse entry points retain protocol IDs, form root
         options.setMessage("autofill-complete");
         return "adapter-result";
       };
-      Object.defineProperty(h.w[name], "name", { value: name });
+      Object.defineProperty(h.w[name], "name", { value: "renamed" });
 
       h.w.JobsDiagnostics = {
         recentEvents: () => [],
@@ -460,12 +475,15 @@ test("renamed Workday and Greenhouse entry points retain protocol IDs, form root
       };
       h.w.eval(functionBlock(content, "jobsRunAdapter"));
       assert.equal(
-        await h.w.jobsRunAdapter(h.w[name], {
-          getProfile: async () => ({ profileName: "Newgrad" }),
-          setMessage() {},
-          autofillSettings: {},
-          ctx: {},
-        }),
+        await h.w.jobsRunAdapter(
+          { id: ats, script: h.w[name] },
+          {
+            getProfile: async () => ({ profileName: "Newgrad" }),
+            setMessage() {},
+            autofillSettings: {},
+            ctx: {},
+          },
+        ),
         "adapter-result",
       );
       const report = await h.inspect();
@@ -664,11 +682,17 @@ test("disabled remote control preserves the page session and refuses commands", 
       expected = { unchanged: true };
     let called = 0;
     assert.equal(
-      await h.w.testRun((actual) => {
-        called++;
-        assert.equal(actual.autofillSettings, options.autofillSettings);
-        return expected;
-      }, options),
+      await h.w.testRun(
+        {
+          id: "ashby",
+          script: (actual) => {
+            called++;
+            assert.equal(actual.autofillSettings, options.autofillSettings);
+            return expected;
+          },
+        },
+        options,
+      ),
       expected,
     );
     assert.equal(called, 1);
@@ -732,6 +756,7 @@ test("extension recovery keeps observing corrected validation without filling or
         assert.fail("Recovery must not restart the adapter");
       },
       {
+        jobsAdapterId: "greenhouse",
         jobsRecovery: true,
         getProfile: async () => ({ profileName: "Newgrad" }),
         setMessage: (phase) => h.messages.push(phase),

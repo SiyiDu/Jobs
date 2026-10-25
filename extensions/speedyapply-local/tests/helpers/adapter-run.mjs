@@ -11,6 +11,8 @@ const read = (path) =>
   readWithDependencies(new URL("../../" + path, import.meta.url), "utf8");
 const custom = await Promise.all(
   [
+    "job-match-rules",
+    "job-match",
     "answer-policy",
     "option-match",
     "profile-answers",
@@ -39,9 +41,13 @@ const custom = await Promise.all(
   ].map((name) => read("src/custom/" + name + ".js")),
 );
 const shared = await Promise.all(
-  ["profile-format", "dom-controls", "answer-helpers", "response-capture"].map(
-    (name) => read("source/content/shared/" + name + ".js"),
-  ),
+  [
+    "profile-format",
+    "dom-controls",
+    "step-watcher",
+    "answer-helpers",
+    "response-capture",
+  ].map((name) => read("source/content/shared/" + name + ".js")),
 );
 const adapters = new Map();
 
@@ -113,7 +119,10 @@ export async function adapterPage(
     }),
     w = dom.window,
     doc = w.document;
-  t?.after(() => w.close());
+  t?.after(() => {
+    w.dispatchEvent(new w.Event("pagehide"));
+    w.close();
+  });
   const notes = [],
     traces = [],
     requests = [],

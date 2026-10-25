@@ -368,7 +368,7 @@ export async function startPage(existingContext, recovery = false) {
       getProfile: jobsGetProfile,
       jobsRecovery: recovery,
     };
-    await jobsRunAdapter(route.script, options);
+    await jobsRunAdapter(route, options);
     // An adapter waiting for its form reports nothing; leave "preparing".
     if (present.phase() === "preparing") void present("idle");
   } catch (error) {

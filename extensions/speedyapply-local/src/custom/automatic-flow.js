@@ -1,4 +1,18 @@
 // Run transitions and the non-replayable navigation latch.
+export function adoptNavigation(record, options, note) {
+  if (record.action === "fill" && ["next", "submit"].includes(options.action)) {
+    record.navigation = {
+      action: options.action,
+      selector: options.selector,
+      target: options.target,
+      review: options.review === true,
+    };
+    record.action = options.action;
+    note("auto_navigation_attached", null, options.action);
+  }
+  return record.task;
+}
+
 const transitions = Object.freeze({
   created: ["verifying"],
   verifying: ["filling", "checking", "review"],

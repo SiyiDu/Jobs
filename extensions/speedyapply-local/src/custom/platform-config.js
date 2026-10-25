@@ -741,9 +741,12 @@ export function initializePlatformConfig() {
         confirmation: "oc-success-page-content",
         root: "oc-oneclick-form",
         questionsRoot: "oc-screening-questions",
+        back: "[data-test='footer-back']:not([disabled])",
         next: "[data-test='footer-next']:not([disabled])",
+        // The legacy SPL fallback may be inside the named footer action.
+        // Match that one action once, while retaining distinct-button ambiguity.
         submit:
-          "[data-test='footer-submit']:not([disabled]),oc-nav-screening-questions spl-button[type='primary']:not([disabled])",
+          "[data-test='footer-submit']:not([disabled]),oc-nav-screening-questions spl-button[type='primary']:not([disabled]):not([data-test='footer-submit'] *)",
       },
       successfactors: {
         confirmation: "#applyConfirmMsg",

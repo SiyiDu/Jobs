@@ -495,7 +495,9 @@ export function initializeControlContent() {
       return start(script, options);
     }
     function start(script, options) {
-      const owner = { ats: options.jobsAdapterId || script.name };
+      if (typeof options.jobsAdapterId !== "string" || !options.jobsAdapterId)
+        throw Error("An explicit ATS adapter ID is required");
+      const owner = { ats: options.jobsAdapterId };
       const lifecycleId = crypto.randomUUID();
       adapter = owner;
       JobsDiagnostics?.start(owner.ats, { ...options, pageSession: pageState });

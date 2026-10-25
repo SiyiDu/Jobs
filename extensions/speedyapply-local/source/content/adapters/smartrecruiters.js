@@ -4,16 +4,18 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { JobsJobMatch } from "../../../src/custom/job-match.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
 } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
+import { jobsWatchSteps } from "../shared/step-watcher.js";
 import {
   jobsWaitForConfirmation,
   jobsClick,
   jobsUploadResume,
-  jobsWaitForCssNodes,
+  jobsStepNavigation,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatProfileMonth,
@@ -236,10 +238,45 @@ async function smartrecruitersRunApplication({
   autofillSettings: autofillSettings,
   ctx: context,
 }) {
-  const step = (selector, fill, navigation) =>
-    jobsWaitForCssNodes(selector).then(async () => {
+  const structure = JobsPlatformConfig.structure.smartrecruiters;
+  const entryUrl = performance.getEntriesByType?.("navigation")[0]?.name;
+  const enteredScreening =
+    !!entryUrl &&
+    JobsJobMatch.same(entryUrl, location.href) &&
+    /\/screening\/?$/.test(new URL(entryUrl).pathname);
+  let initialSeen = false,
+    recoveryAttempted = false;
+  jobsWatchSteps(
+    "smartrecruiters",
+    async (root, current) => {
+      const initial = root.matches(structure.root);
+      // A document loaded directly on screening loses Oneclick's first-page
+      // model. Attaching after an in-document Next is not that failure: the
+      // navigation entry still names the page the document actually loaded.
+      if (!initial && !initialSeen && enteredScreening) {
+        if (!autofillSettings.autoClickNextPage || recoveryAttempted) {
+          setMessage("restore-previous");
+          return;
+        }
+        setMessage("restoring-previous");
+        const back = await JobsDOMWait.until(
+          () => {
+            if (!current()) return true;
+            const nodes = [...root.querySelectorAll(structure.back)];
+            return nodes.length === 1 && nodes[0];
+          },
+          { root, signal: context?.signal, timeout: 10000 },
+        );
+        if (!current()) return;
+        recoveryAttempted = true;
+        if (!(back instanceof HTMLElement) || !JobsPageActions.click(back))
+          throw Error("请在网页返回上一页恢复申请资料");
+        return;
+      }
+      initialSeen ||= initial;
       void jobsReportJobTitle(smartrecruitersReadApplication().jobTitle);
       const profile = await getProfile();
+      if (!current()) return;
       await jobsMountManualAnswerControls(context, [
         [
           `//div[contains(@class, 'application--questions')]//textarea`,
@@ -247,34 +284,29 @@ async function smartrecruitersRunApplication({
         ],
       ]);
       await JobsAutomatic.advance({
+        root,
         profile,
         setMessage,
-        ...navigation,
-        fill: (canProceed) => fill(profile, canProceed),
+        canProceed: current,
+        ...jobsStepNavigation(
+          autofillSettings,
+          structure.next,
+          structure.submit,
+        ),
+        fill: (canProceed) =>
+          initial
+            ? smartrecruitersFillApplication(profile, canProceed)
+            : JobsFormPipeline.bind([
+                {
+                  name: "consent",
+                  find: `[data-test='consent-box'] spl-checkbox`,
+                  topic: "consent",
+                },
+              ]),
       });
-    });
-  step(
-    JobsPlatformConfig.structure.smartrecruiters.root,
-    smartrecruitersFillApplication,
-    {
-      action: autofillSettings.autoClickNextPage ? `next` : `fill`,
-      selector: JobsPlatformConfig.structure.smartrecruiters.next,
     },
-  );
-  step(
-    JobsPlatformConfig.structure.smartrecruiters.questionsRoot,
-    () =>
-      JobsFormPipeline.bind([
-        {
-          name: "consent",
-          find: `[data-test='consent-box'] spl-checkbox`,
-          topic: "consent",
-        },
-      ]),
-    {
-      action: autofillSettings.autoSubmit ? `submit` : `fill`,
-      selector: JobsPlatformConfig.structure.smartrecruiters.submit,
-    },
+    context,
+    (error) => setMessage(error.message),
   );
   autofillSettings.saveApplications &&
     jobsWaitForConfirmation("smartrecruiters").then(() => {

@@ -11,9 +11,12 @@ const read = (name) =>
   readModule(new URL("../" + name, import.meta.url), "utf8");
 const common = await Promise.all(
   [
+    "src/custom/job-match-rules.js",
+    "src/custom/job-match.js",
     "src/custom/platform-config.js",
     "src/custom/dom-wait.js",
     "source/content/shared/dom-controls.js",
+    "source/content/shared/step-watcher.js",
     "source/content/shared/response-capture.js",
     "source/content/shared/runtime-messages.js",
   ].map(read),

@@ -10,7 +10,7 @@ import { createDraftReview } from "./draft-review.js";
 import { JobsOperator } from "./operator-state.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { createRunState } from "./run-state.js";
-import { createFlow } from "./automatic-flow.js";
+import { createFlow, adoptNavigation } from "./automatic-flow.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import {
   canReportProfileFailure,
@@ -349,22 +349,6 @@ export function initializeAutomaticFill() {
       }
       // The adapter may name a Workday step while observation names its parent.
       // They are one operation, not two independently billable supplement runs.
-      const adoptNavigation = (record) => {
-        if (
-          record.action === "fill" &&
-          ["next", "submit"].includes(options.action)
-        ) {
-          record.navigation = {
-            action: options.action,
-            selector: options.selector,
-            target: options.target,
-            review: options.review === true,
-          };
-          record.action = options.action;
-          note("auto_navigation_attached", null, options.action);
-        }
-        return record.task;
-      };
       for (const record of pendingRuns)
         if (
           record.current() &&
@@ -380,13 +364,13 @@ export function initializeAutomaticFill() {
             note("auto_run_superseded", null, record.action);
             return record.task.then(() => advance(options));
           }
-          return adoptNavigation(record);
+          return adoptNavigation(record, options, note);
         }
       // Each form/step owns one attempt. No repeated AI bill or repeated submit.
       const key = fieldKey(root);
       const old = runs.get(root) || owner?.previous(root, key);
       if (old?.current() && old.key === key && needsReview())
-        return adoptNavigation(old);
+        return adoptNavigation(old, options, note);
       const retry =
         options.retry === true &&
         old &&

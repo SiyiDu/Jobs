@@ -13,7 +13,9 @@ export async function buildPopup(root, stage, plugins) {
       outfile: path.join(stage, "custom/" + name + ".js"),
       format: "iife",
       target: "chrome120",
-      minify: true,
+      minifyWhitespace: true,
+      minifySyntax: true,
+      minifyIdentifiers: false,
       define: { "process.env.NODE_ENV": '"production"' },
       plugins,
     });

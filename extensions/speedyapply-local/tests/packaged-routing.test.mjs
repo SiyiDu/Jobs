@@ -1,0 +1,544 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { parse } from "@babel/parser";
+import { JSDOM } from "jsdom";
+import { nativePackage } from "./helpers/native-package.mjs";
+import { receiptMatches } from "../src/custom/receipt-sites.js";
+
+const entries = [
+  ["workday", "https://fixture.myworkdayjobs.com/apply"],
+  ["greenhouse", "https://job-boards.greenhouse.io/fixture/jobs/123"],
+  ["lever", "https://jobs.lever.co/fixture/123/apply"],
+  ["successfactors", "https://fixture.successfactors.com/apply"],
+  ["icims", "https://fixture.icims.com/jobs/123"],
+  ["workable", "https://apply.workable.com/fixture/j/123/apply"],
+  ["rippling", "https://ats.rippling.com/fixture/jobs/123"],
+  ["breezy", "https://fixture.breezy.hr/p/123"],
+  ["jazzhr", "https://fixture.applytojob.com/apply/123/Engineer"],
+  ["ashby", "https://jobs.ashbyhq.com/fixture/123/application"],
+  [
+    "smartrecruiters",
+    "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/123",
+  ],
+  ["paylocity", "https://recruiting.paylocity.com/Recruiting/Jobs/Details/123"],
+  ["freshteam", "https://fixture.freshteam.com/jobs/123/engineer"],
+  ["dover", "https://app.dover.com/apply/fixture/123"],
+  ["pinpoint", "https://fixture.pinpointhq.com/postings/123"],
+  ["comeet", "https://www.comeet.co/jobs/fixture/123/apply"],
+  ["gusto", "https://jobs.gusto.com/postings/fixture/applicants/new"],
+  ["polymer", "https://jobs.polymer.co/fixture/123#apply"],
+  ["adp", "https://workforcenow.adp.com/mascsr/default?jobId=123"],
+  ["jobvite", "https://jobs.jobvite.com/fixture/job/123/apply"],
+  ["ultipro", "https://recruiting.ultipro.com/apply"],
+  ["tesla", "https://www.tesla.com/careers/search/job/apply/123"],
+  ["tiktok", "https://lifeattiktok.com/search/123"],
+  ["eightfold", "https://fixture.eightfold.ai/careers?pid=123"],
+  ["seek", "https://www.seek.com.au/job/123/apply"],
+  ["bamboohr", "https://fixture.bamboohr.com/careers/123"],
+  ["phenom", null],
+  ["dayforce", "https://fixture.dayforcehcm.com/apply"],
+  ["indeed", "https://smartapply.indeed.com/fixture"],
+  [
+    "oracle",
+    "https://fixture.oraclecloud.com/hcmUI/CandidateExperience/en/sites/fixture/job/123/apply",
+  ],
+];
+const profile = {
+  profileName: "Fixture",
+  nameData: { firstName: "Example", lastName: "Applicant" },
+  contactData: { email: "example@example.invalid", phoneNumber: "5550100" },
+  addressData: {},
+  websiteData: { websites: [] },
+  resumeData: {},
+  employmentData: {},
+  jobData: [],
+  educationData: [],
+  languageData: [],
+  skillsData: [],
+};
+
+async function fixture(
+  t,
+  {
+    html = "",
+    url = "https://fixture.invalid/",
+    embedded = false,
+    recovery = false,
+    enabled = true,
+    saveApplications = false,
+    applied = false,
+  } = {},
+) {
+  const directory =
+    process.env.JOBS_ROUTING_PACKAGE_DIR || (await nativePackage()).stage;
+  const source = await fs.readFile(
+    directory + "/custom/runtime-bundle.js",
+    "utf8",
+  );
+  const ast = parse(source);
+  const body = ast.program.body.find(
+    (node) =>
+      node.type === "ExpressionStatement" &&
+      node.expression.callee?.type === "ArrowFunctionExpression",
+  )?.expression.callee.body;
+  assert(body, "packaged content IIFE exists");
+  assert(
+    body.body.some(
+      (node) =>
+        node.type === "FunctionDeclaration" &&
+        node.id.name === "jobsRunAdapter",
+    ),
+    "packaged functions retain their names",
+  );
+  // Expose references only; execute every packaged initializer and startup body unchanged.
+  const probe =
+    "globalThis.packagedJobs={jobsAdapterRoutes,jobsRunAdapter,lifecycle,JobsPageSession,JobsPlatformConfig,JobsDiagnostics,JobsDOMWait};";
+  const instrumented =
+    source.slice(0, body.end - 1) + probe + source.slice(body.end - 1);
+  const dom = new JSDOM(
+    embedded ? "<iframe></iframe>" : "<!doctype html><body>" + html,
+    {
+      url: embedded ? "https://careers.fixture.test/jobs/123" : url,
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    },
+  );
+  if (embedded) dom.window.document.querySelector("iframe").src = url;
+  const w = embedded ? dom.window.frames[0] : dom.window,
+    listeners = [],
+    sent = [];
+  t.after(async () => {
+    w.dispatchEvent(new w.Event("pagehide"));
+    w.packagedJobs?.JobsDiagnostics.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    dom.window.close();
+  });
+  if (embedded) w.document.write("<!doctype html><body>" + html);
+  w.__jobsRecoveryStart = recovery;
+  w.TextEncoder = TextEncoder;
+  Object.defineProperty(w.HTMLElement.prototype, "innerText", {
+    get() {
+      return this.textContent;
+    },
+  });
+  w.chrome = {
+    storage: { onChanged: { addListener() {}, removeListener() {} } },
+    runtime: {
+      id: "fixture-extension",
+      getManifest: () => ({ version: "fixture" }),
+      getURL: (path) => "https://fixture.invalid/" + path,
+      onMessage: {
+        addListener: (fn) => listeners.push(fn),
+        removeListener: (fn) => {
+          const index = listeners.indexOf(fn);
+          if (index >= 0) listeners.splice(index, 1);
+        },
+      },
+      sendMessage: async (message) => {
+        sent.push(message);
+        if (message.type === "getAutofillConfig")
+          return {
+            data: {
+              enabled,
+              autofillSettings: {
+                autoClickNextPage: false,
+                autoSubmit: false,
+                saveApplications,
+                saveResponses: false,
+              },
+              accountSettings: {},
+            },
+          };
+        if (message.type === "jobs:tab-profile")
+          return { data: { id: "fixture-profile", profile } };
+        if (message.type === "jobs:application-status")
+          return { data: { applied, confirmed: false } };
+        if (message.type === "saveApplication") return { ok: true };
+        if (message.type === "jobs:operator-read")
+          return { state: { mode: "person", epoch: "fixture", since: 1 } };
+        if (message.type === "jobs:removal-check")
+          return { data: { removed: false } };
+        if (
+          [
+            "jobs:applied-status-observed",
+            "jobs:submitted-notice-observed",
+          ].includes(message.type)
+        )
+          return { data: { ok: true, state: "confirmed" } };
+        return { data: {} };
+      },
+    },
+  };
+  w.eval(instrumented);
+  const inspect = () => {
+    let reply;
+    for (const listener of listeners)
+      listener(
+        { type: "jobs:control-inspect" },
+        { id: "fixture-extension" },
+        (value) => {
+          reply = value;
+        },
+      );
+    assert(!reply?.error, reply?.error);
+    return reply.data;
+  };
+  return { w, api: w.packagedJobs, inspect, sent };
+}
+
+for (const recovery of [false, true]) {
+  for (const enabled of [false, true]) {
+    test(`packaged Greenhouse iframe receipt syncs on ${recovery ? "extension recovery" : "startup"} with autofill ${enabled ? "enabled" : "disabled"}`, async (t) => {
+      const url =
+        "https://job-boards.greenhouse.io/embed/job_app/confirmation?for=fixture&token=123";
+      const h = await fixture(t, {
+        url,
+        html: "<h1>Submit resume. Check!</h1><p>We will review your resume.</p>",
+        embedded: true,
+        recovery,
+        enabled,
+        saveApplications: true,
+        applied: true,
+      });
+      assert.notEqual(h.w, h.w.top);
+      assert(
+        await h.api.JobsDOMWait.until(
+          () =>
+            h.sent.some(
+              (m) => m.type === "jobs:panel-status" && m.phase === "confirmed",
+            ),
+          { timeout: 3000 },
+        ),
+      );
+      const saved = h.sent.filter((m) => m.type === "saveApplication");
+      assert.equal(saved.length, 1);
+      assert.equal(
+        saved[0].jobLink,
+        "https://job-boards.greenhouse.io/fixture/jobs/123",
+      );
+      assert.equal(saved[0].jobsSyncProof, "ats_confirmation");
+      assert.equal(saved[0].jobTitle, "");
+      const status = h.sent
+        .filter((m) => m.type === "jobs:panel-status")
+        .at(-1);
+      assert.equal(status.text, "网站已确认，投递完成");
+      assert.equal(status.documentUrl, url);
+      assert.equal(status.canFill, false);
+      assert.equal(
+        h.sent.some((m) =>
+          [
+            "jobs:tab-profile",
+            "jobs:control-register",
+            "jobs:submission-prepare",
+            "jobs:submission-observed",
+          ].includes(m.type),
+        ),
+        false,
+        "receipt recovery never loads a Profile, starts a form, or submits again",
+      );
+    });
+  }
+}
+
+test("packaged JazzHR confirmation reports the receipt without starting the filling route", async (t) => {
+  for (const domain of ["applytojob.com", "theresumator.com"]) {
+    const url = `https://fixture.${domain}/apply/confirm/AbC123xyZ9`;
+    const h = await fixture(t, {
+      url,
+      html: "<h1>Example Engineer</h1><h2>Your application has been received.</h2>",
+    });
+    assert(
+      await h.api.JobsDOMWait.until(
+        () =>
+          h.sent.some(
+            (m) => m.type === "jobs:panel-status" && m.phase === "confirmed",
+          ),
+        { timeout: 3000 },
+      ),
+    );
+    const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+    assert.equal(status.text, "网站已确认，投递完成");
+    assert.equal(status.canFill, false);
+    assert.equal(
+      h.sent.filter((m) => m.type === "jobs:submitted-notice-observed").length,
+      1,
+    );
+    assert(
+      !h.sent.some((m) =>
+        [
+          "getAutofillConfig",
+          "jobs:tab-profile",
+          "jobs:control-register",
+          "jobs:applied-status-observed",
+          "saveApplication",
+        ].includes(m.type),
+      ),
+    );
+  }
+});
+
+test("packaged JazzHR ordinary application still starts autofill after confirmation support", async (t) => {
+  const h = await fixture(t, {
+    url: "https://fixture.applytojob.com/apply/AbC123xyZ9/Example-Engineer",
+    html: '<form id="resumator-application-form"><label>First name<input id="resumator-firstname-value" required></label><label>Last name<input id="resumator-lastname-value" required></label></form>',
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.w.document.querySelector("#resumator-firstname-value").value ===
+          "Example" &&
+        h.w.document.querySelector("#resumator-lastname-value").value ===
+          "Applicant",
+      { timeout: 5000 },
+    ),
+  );
+  assert(h.sent.some((m) => m.type === "getAutofillConfig"));
+  assert(h.sent.some((m) => m.type === "jobs:tab-profile"));
+});
+
+test("packaged SmartRecruiters success startup confirms independently of the filling route", async (t) => {
+  const url =
+    "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/11111111-1111-4111-8111-111111111111/success?dcr_ci=Fixture";
+  const h = await fixture(t, {
+    url,
+    html: '<oc-success-page-content><div data-test="success-page"><h2 data-test="success-page-confirmation">Application submitted!</h2><p>Your application for Example Engineer at Fixture has been submitted successfully. You’ll receive a confirmation email shortly.</p></div></oc-success-page-content>',
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.sent.some(
+          (m) =>
+            m.type === "jobs:panel-status" && /已申请|投递完成/.test(m.text),
+        ),
+      { timeout: 3000 },
+    ),
+  );
+  const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+  assert.match(status.text, /已申请|投递完成/);
+  assert.equal(status.phase, "confirmed");
+  assert.equal(status.documentUrl, url);
+  assert.equal(status.canFill, false);
+  assert(
+    !h.sent.some((m) =>
+      [
+        "getAutofillConfig",
+        "jobs:tab-profile",
+        "jobs:control-register",
+        "saveApplication",
+      ].includes(m.type),
+    ),
+    "the success document needs neither a filling session nor its settings",
+  );
+});
+
+test("packaged Amazon receipt-only startup reports confirmation to the side panel without starting autofill", async (t) => {
+  for (const host of [
+    "www.amazon.jobs",
+    "amazon.jobs",
+    "account.amazon.jobs",
+  ]) {
+    const h = await fixture(t, {
+      url: `https://${host}/en-US/applicant/jobs/12345678/summary?result=success`,
+      html: '<h1 class="submission-complete">Next steps of your application</h1><div class="col-sm-8"><p>Thank you for applying! Your application for Example Engineer (Job ID: 12345678) has been submitted.</p></div>',
+    });
+    for (
+      let i = 0;
+      i < 100 && !h.sent.some((m) => m.type === "jobs:panel-status");
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const statuses = h.sent.filter((m) => m.type === "jobs:panel-status");
+    assert.equal(statuses.at(-1)?.text, "网站已确认，投递完成");
+    assert.equal(statuses.at(-1)?.phase, "confirmed");
+    assert.equal(statuses.at(-1).canFill, false);
+    assert.equal(
+      h.sent.some(
+        (m) => m.type === "getAutofillConfig" || m.type === "jobs:tab-profile",
+      ),
+      false,
+    );
+    assert.equal(
+      h.sent.filter((m) => m.type === "jobs:applied-status-observed").length,
+      1,
+    );
+  }
+  const directory = (await nativePackage()).stage;
+  const manifest = JSON.parse(
+    await fs.readFile(directory + "/manifest.json", "utf8"),
+  );
+  const runtime = manifest.content_scripts.find((row) =>
+    row.js.includes("custom/runtime-bundle.js"),
+  );
+  for (const host of ["www.amazon.jobs", "amazon.jobs", "account.amazon.jobs"])
+    assert(runtime.matches.includes(`https://${host}/*`));
+});
+
+test("receipt-only platforms start independently, publish confirmation, and never request an autofill Profile", async (t) => {
+  const urls = [
+    "https://fixture.avature.net/careers/ApplicationComplete?jobId=123",
+    "https://jobs.ea.com/en_US/careers/ApplicationComplete?jobId=123",
+    "https://fixture.taleo.net/careersection/external/application.jss?job=123",
+    "https://www.janestreet.com/join-jane-street/apply/123/",
+    "https://joinbytedance.com/search/123",
+    "https://fixture.yello.co/jobs/abc123",
+    "https://www.metacareers.com/profile/job_details/123/",
+    "https://sjobs.brassring.com/TGnewUI/Search/home/HomeWithPreLoad?partnerid=123&siteid=456&jobid=789",
+    "https://www.google.com/about/careers/applications/jobs/apply/123",
+    "https://apply.careers.microsoft.com/careers/job/123",
+    "https://careers.wolve.com/en/postings/abc123/applications/new",
+    "https://career.innovativesystems.com/apply/abc123/Engineer",
+    "https://www.nimbleway.com/open-position?uid=AB.123",
+    "https://careers.oracle.com/en/sites/jobsearch/job/123/apply",
+    "https://fixture.avature.net/careers/ApplicationComplete",
+  ];
+  for (const url of urls) {
+    const html = url.includes("janestreet.com")
+      ? '<div id="thanks-modal" role="dialog"><h4>Thank you for your application.</h4></div>'
+      : "<main><h2>Your application has been submitted successfully.</h2></main>";
+    const h = await fixture(t, { url, html });
+    for (
+      let i = 0;
+      i < 100 && !h.sent.some((m) => m.type === "jobs:panel-status");
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 10));
+    const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+    assert.match(status?.text || "", /已申请|投递完成/, url);
+    assert.equal(status.canFill, false, url);
+    assert(
+      !h.sent.some((m) =>
+        ["getAutofillConfig", "jobs:tab-profile", "saveApplication"].includes(
+          m.type,
+        ),
+      ),
+      url,
+    );
+  }
+  const directory = (await nativePackage()).stage;
+  const manifest = JSON.parse(
+    await fs.readFile(directory + "/manifest.json", "utf8"),
+  );
+  const script = manifest.content_scripts.find((row) =>
+    row.js.includes("custom/runtime-bundle.js"),
+  );
+  for (const pattern of receiptMatches)
+    assert(script.matches.includes(pattern), pattern);
+});
+
+test("all 30 packaged routes preserve names and dispatch fixed IDs even after function renaming", async (t) => {
+  const h = await fixture(t),
+    { jobsAdapterRoutes: routes, JobsPageSession: session } = h.api;
+  assert.equal(routes.length, entries.length);
+  assert.equal(new Set(routes.map((route) => route.id)).size, 30);
+  const realRun = session.run,
+    calls = [],
+    result = {};
+  session.run = (script, options) => {
+    calls.push({ script, options });
+    return result;
+  };
+  try {
+    for (const [id, url] of entries)
+      await t.test(id, () => {
+        if (!url) h.w.document.head.setAttribute("data-ph-id", "fixture");
+        const route = url
+          ? routes.find((row) => row.pattern?.test(url))
+          : routes.find(
+              (row) => row.selector && h.w.document.querySelector(row.selector),
+            );
+        assert.equal(route?.id, id);
+        assert(Object.hasOwn(h.api.JobsPlatformConfig.structure, id));
+        const name = route.script.name;
+        assert.equal(name, id + "RunApplication");
+        Object.defineProperty(route.script, "name", { value: "a" });
+        try {
+          const settings = {};
+          assert.equal(
+            h.api.jobsRunAdapter(route, {
+              autofillSettings: settings,
+              jobsAdapterId: "wrong",
+            }),
+            result,
+          );
+          assert.equal(calls.at(-1).script, route.script);
+          assert.equal(calls.at(-1).options.jobsAdapterId, id);
+          assert.equal(calls.at(-1).options.autofillSettings, settings);
+        } finally {
+          Object.defineProperty(route.script, "name", { value: name });
+        }
+      });
+  } finally {
+    session.run = realRun;
+  }
+});
+
+for (const [id, html, tag, action] of [
+  [
+    "smartrecruiters",
+    '<oc-oneclick-form><label>Summary<input value="Ready"></label><button data-test="footer-next">Next</button></oc-oneclick-form>',
+    "OC-ONECLICK-FORM",
+    "next",
+  ],
+  [
+    "workday",
+    '<main data-automation-id="ApplyFlowPage"><label>Summary<input value="Ready"></label><button data-automation-id="pageFooterNextButton">Next</button></main>',
+    "MAIN",
+    "next",
+  ],
+  [
+    "greenhouse",
+    '<form id="application-form"><label>Summary<input value="Ready"></label><button id="submit_app">Submit</button></form>',
+    "FORM",
+    "submit",
+  ],
+])
+  test(`packaged ${id} identity reaches form discovery, navigation and diagnostics`, async (t) => {
+    const h = await fixture(t, { html });
+    await h.api.jobsRunAdapter(
+      {
+        id,
+        script: async function renamed(options) {
+          await options.getProfile();
+          options.setMessage("page-complete");
+        },
+      },
+      {
+        getProfile: async () => profile,
+        setMessage() {},
+        autofillSettings: {},
+        ctx: h.api.lifecycle(),
+      },
+    );
+    const report = h.inspect();
+    assert.equal(report.ats, id);
+    assert.equal(report.fields.length, 1);
+    assert.equal(report.phase, "page-complete");
+    assert(report.actions.includes(action));
+    assert.equal(h.api.JobsPageSession.root().tagName, tag);
+    assert.equal(h.api.JobsDiagnostics.snapshot().ats, id);
+  });
+
+test("packaged SmartRecruiters startup fills its custom root without a manual command", async (t) => {
+  const h = await fixture(t, {
+    url: entries.find(([id]) => id === "smartrecruiters")[1],
+    html: '<oc-oneclick-form><oc-personal-information><label for="first-name-input">First name</label><input id="first-name-input" required><label for="last-name-input">Last name</label><input id="last-name-input" required></oc-personal-information></oc-oneclick-form>',
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.w.document.querySelector("#first-name-input").value === "Example" &&
+        h.w.document.querySelector("#last-name-input").value === "Applicant" &&
+        h.inspect().phase === "page-complete",
+      { timeout: 5000 },
+    ),
+  );
+  assert.equal(h.inspect().ats, "smartrecruiters");
+  assert(
+    !h.sent.some((message) =>
+      ["jobs:submission-prepare", "jobs:submission-attempted"].includes(
+        message.type,
+      ),
+    ),
+  );
+});
