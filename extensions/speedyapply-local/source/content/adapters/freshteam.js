@@ -16,7 +16,7 @@ import {
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import {
-  jobsFormatProfileDate,
+  jobsFormatHistoryDate,
   jobsIsProfileMonthInPast,
   jobsProfileWebsiteEntries,
 } from "../shared/profile-format.js";
@@ -128,12 +128,12 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
             find: field(`input`, `start_date`),
             answer:
               entry.startDate &&
-              jobsFormatProfileDate(entry.startDate, `MMMM dd, yyyy`),
+              jobsFormatHistoryDate(entry.startDate, `MMMM dd, yyyy`),
           },
           {
             name: "end-date",
             find: field(`input`, `end_date`),
-            answer: jobsFormatProfileDate(
+            answer: jobsFormatHistoryDate(
               entry.graduationDate || entry.endDate,
               `MMMM dd, yyyy`,
             ),
@@ -169,15 +169,14 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
             find: field(`start_date`),
             answer:
               entry.startDate &&
-              jobsFormatProfileDate(entry.startDate, `MMMM dd, yyyy`),
+              jobsFormatHistoryDate(entry.startDate, `MMMM dd, yyyy`),
           },
           {
             name: "end-date",
             find: field(`end_date`),
-            answer: jobsFormatProfileDate(
-              entry.graduationDate || entry.endDate,
-              `MMMM dd, yyyy`,
-            ),
+            answer: entry.currentlyWorkHere
+              ? undefined
+              : jobsFormatHistoryDate(entry.endDate, `MMMM dd, yyyy`),
           },
           {
             name: "current",

@@ -26,9 +26,14 @@ function fixture() {
       "Feb",
       "May",
     ]) +
-    select("CandProfileFields.EducationStartDate_Date", ["1", "28", "29"]) +
+    select("CandProfileFields.EducationStartDate_Date", [
+      "1",
+      "14",
+      "28",
+      "29",
+    ]) +
     select("CandProfileFields.GraduationDate_Month", ["May", "December"]) +
-    select("CandProfileFields.GraduationDate_Date", ["1", "31"]) +
+    select("CandProfileFields.GraduationDate_Date", ["1", "11", "31"]) +
     select("CandProfileFields.IsGraduated", ["Yes", "No"]) +
     "</fieldset></section>";
   const w = new JSDOM(html, {
@@ -54,11 +59,11 @@ function fixture() {
     close: () => w.close(),
   };
 }
-test("date specifications require real day precision and share numeric/name month equivalents", () => {
+test("history date specifications apply authorized month precision and share numeric/name month equivalents", () => {
   const h = fixture(),
     api = h.w.JobsProfileAnswers;
   try {
-    assert.equal(api.datePartSpec("2027-05", "day"), null);
+    assert.equal(api.datePartSpec("2027-05", "day").answer, "10");
     assert.equal(api.datePartSpec("2027-02-29", "day"), null);
     assert.equal(api.datePartSpec("2028-02-29", "day").answer, "29");
     for (const label of ["February", "Feb", "02", "2"])
@@ -71,7 +76,7 @@ test("date specifications require real day precision and share numeric/name mont
     h.close();
   }
 });
-test("iCIMS actual education form never fabricates the first day or graduation from a past month", async () => {
+test("iCIMS education uses the second Monday for a month and preserves recorded full dates", async () => {
   for (const startDate of ["2028-02", "2028-02-29"]) {
     const h = fixture();
     try {
@@ -81,10 +86,10 @@ test("iCIMS actual education form never fabricates the first day or graduation f
       assert.equal(h.selected("EducationStartDate_Month"), "Feb");
       assert.equal(
         h.selected("EducationStartDate_Date"),
-        startDate.length === 10 ? "29" : "Select",
+        startDate.length === 10 ? "29" : "14",
       );
       assert.equal(h.selected("GraduationDate_Month"), "May");
-      assert.equal(h.selected("GraduationDate_Date"), "Select");
+      assert.equal(h.selected("GraduationDate_Date"), "11");
       assert.equal(h.selected("IsGraduated"), "Select");
     } finally {
       h.close();

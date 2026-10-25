@@ -31,6 +31,7 @@ import { initializeTagControls } from "../../src/custom/tag-controls.js";
 import { initializeDisclosureControls } from "../../src/custom/disclosure-controls.js";
 import { initializeAriaControls } from "../../src/custom/aria-controls.js";
 import { initializeTeslaControls } from "../../src/custom/tesla-controls.js";
+import { initializeTextDateControls } from "../../src/custom/text-date-controls.js";
 import { initializeFormPipeline } from "../../src/custom/form-pipeline.js";
 import { initializeOperationContext } from "../../src/custom/operation-context.js";
 import { initializeControlContent } from "../../src/custom/control-content.js";
@@ -74,6 +75,7 @@ if (!globalThis.__jobsNativePage) {
   initializeDisclosureControls();
   initializeAriaControls();
   initializeTeslaControls();
+  initializeTextDateControls();
   initializeFormPipeline();
   initializeOperationContext();
   initializeControlContent();

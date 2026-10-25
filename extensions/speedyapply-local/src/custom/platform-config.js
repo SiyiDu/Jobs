@@ -286,6 +286,11 @@ export function initializePlatformConfig() {
       },
     };
     const jazzhr = {
+      // JazzHR's jQuery UI calendar uses a text input and the default US format.
+      textDate: {
+        selector: "input.resumator-datepicker",
+        format: "MM/DD/YYYY",
+      },
       // These native EEO lists can initially select their first option. The
       // shared rule decides whether its wording is an unanswered default.
       defaultChoice: (node) =>

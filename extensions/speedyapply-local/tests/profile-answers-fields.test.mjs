@@ -197,7 +197,7 @@ test("typed answers: existing identity/contact/address/links fields use actual v
     assert.equal(typedAnswer(api, question, profile()), null, question);
 });
 
-test("typed answers: graduation day precision is opt-in and is never invented from a month", () => {
+test("typed answers: history full dates use the authorized month convention and preserve precise facts", () => {
   assert.equal(answer("Graduation date"), "May 2027");
   assert.equal(
     answer("Graduation date", profile(), { inputType: "date" }),
@@ -211,10 +211,13 @@ test("typed answers: graduation day precision is opt-in and is never invented fr
   assert.equal(answer("Graduation date (DD/MM/YYYY)"), "14/05/2027");
   const month = profile({ educationData: [{ endDate: "2027-05" }] });
   assert.equal(answer("Graduation date", month), "May 2027");
-  assert.equal(answer("Graduation date", month, { inputType: "date" }), null);
   assert.equal(
-    typedAnswer(api, "Graduation date", month, { inputType: "date" }).reason,
-    "missing_day_precision",
+    answer("Graduation date", month, { inputType: "date" }),
+    "2027-05-10",
+  );
+  assert.equal(
+    typedAnswer(api, "Graduation date", month, { inputType: "date" }).answer,
+    "2027-05-10",
   );
   assert.equal(
     answer(
@@ -257,7 +260,7 @@ test("typed answers: graduation ranges and enrollment dates retain previous comp
   assert.equal(answer("School start date"), "September 2023");
   assert.equal(
     answer("School start date", profile(), { inputType: "date" }),
-    null,
+    "2023-09-11",
   );
 });
 
@@ -706,8 +709,8 @@ test("typed answers: actual shared matcher respects calendar precision and expli
   const graduation = [{ question: "Graduation date", inputType: "date" }],
     monthOnly = profile({ educationData: [{ endDate: "2027-05" }] });
   assert.equal(
-    (await context.JobsAnswerResolver.resolve(graduation, monthOnly)).length,
-    0,
+    (await context.JobsAnswerResolver.resolve(graduation, monthOnly))[0].answer,
+    "2027-05-10",
   );
   assert.equal(
     (await context.JobsAnswerResolver.resolve(graduation, profile()))[0].answer,

@@ -70,9 +70,9 @@ async function smartrecruitersFillApplication(
         {
           name: "to",
           find: `${form} [data-test='experience-date-to'] spl-date-field`,
-          answer:
-            entry.endDate &&
-            jobsFormatProfileMonth(entry.endDate, `yyyy-MM-dd`),
+          answer: entry.currentlyWorkHere
+            ? undefined
+            : jobsFormatProfileMonth(entry.endDate, `yyyy-MM-dd`),
         },
         {
           name: "current",
@@ -113,9 +113,10 @@ async function smartrecruitersFillApplication(
         {
           name: "to",
           find: `${form} [data-test='education-date-to'] spl-date-field`,
-          answer:
-            entry.endDate &&
-            jobsFormatProfileMonth(entry.endDate, `yyyy-MM-dd`),
+          answer: jobsFormatProfileMonth(
+            entry.graduationDate || entry.endDate,
+            `yyyy-MM-dd`,
+          ),
         },
         {
           name: "current",

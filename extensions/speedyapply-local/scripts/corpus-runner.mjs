@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createHash } from "node:crypto";
 import { readerSource } from "./repro-runner.mjs";
+import { historyDate } from "../src/custom/history-date.js";
 import {
   mountCorpus,
   captureCorpus,
@@ -323,6 +324,17 @@ export function corpusReport(corpus, previous = null) {
         });
       const profile = syntheticProfiles.find((p) => p.id === answer.identity);
       const dates = JSON.stringify(profile).match(/\d{4}-\d{2}-\d{2}/g) || [];
+      // The owner-authorized history convention is an allowed filling value,
+      // while arbitrary exact dates still fail this replay invariant.
+      for (const entry of profile?.educationData || [])
+        dates.push(
+          historyDate(entry.startDate),
+          historyDate(entry.graduationDate || entry.endDate),
+        );
+      for (const entry of profile?.jobData || []) {
+        dates.push(historyDate(entry.startDate));
+        if (!entry.currentlyWorkHere) dates.push(historyDate(entry.endDate));
+      }
       if (
         answer.answer != null &&
         definition.type === "date" &&

@@ -21,7 +21,10 @@ import {
   jobsWatchAttribute,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
-import { jobsIsProfileMonthInPast } from "../shared/profile-format.js";
+import {
+  jobsIsProfileMonthInPast,
+  jobsFormatHistoryDate,
+} from "../shared/profile-format.js";
 async function dayforceFillLogin(accountSettings) {
   await jobsFillAccount([
     { find: `#loginForm #email`, value: accountSettings.accountEmail },
@@ -83,12 +86,14 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
           {
             name: "start",
             find: field(`effectiveStart`),
-            answer: entry.startDate,
+            answer: jobsFormatHistoryDate(entry.startDate),
           },
           {
             name: "end",
             find: field(`effectiveEnd`),
-            answer: entry.endDate,
+            answer: jobsFormatHistoryDate(
+              entry.graduationDate || entry.endDate,
+            ),
           },
           {
             name: "not-completed",
@@ -121,12 +126,14 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
           {
             name: "start",
             find: field(`effectiveStart`),
-            answer: entry.startDate,
+            answer: jobsFormatHistoryDate(entry.startDate),
           },
           {
             name: "end",
             find: field(`effectiveEnd`),
-            answer: entry.endDate,
+            answer: entry.currentlyWorkHere
+              ? undefined
+              : jobsFormatHistoryDate(entry.endDate),
           },
           {
             name: "current",

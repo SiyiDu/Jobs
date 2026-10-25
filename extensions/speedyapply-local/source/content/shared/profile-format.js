@@ -1,6 +1,8 @@
 import { format, parse } from "date-fns";
+import { historyDate } from "../../../src/custom/history-date.js";
 export function jobsFormatProfileMonth(value, pattern) {
-  return format(parse(value, "yyyy-MM", new Date()), pattern);
+  // History adapters share this formatter for month-only and full-date fields.
+  return jobsFormatHistoryDate(value, pattern);
 }
 export function jobsFormatProfileDate(value, pattern = "MM/dd/yyyy") {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return undefined;
@@ -8,6 +10,11 @@ export function jobsFormatProfileDate(value, pattern = "MM/dd/yyyy") {
   if (Number.isNaN(parsed.getTime()) || format(parsed, "yyyy-MM-dd") !== value)
     return undefined;
   return format(parsed, pattern);
+}
+// Owner-authorized history-date preference: when only a month is recorded,
+// use its second Monday for a form requiring a full date. Keep Profile facts intact.
+export function jobsFormatHistoryDate(value, pattern = "yyyy-MM-dd") {
+  return jobsFormatProfileDate(historyDate(value), pattern);
 }
 export function jobsFormatToday(pattern = "MM/dd/yyyy") {
   return format(new Date(), pattern);

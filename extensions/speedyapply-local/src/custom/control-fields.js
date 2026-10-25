@@ -18,6 +18,7 @@ import { JobsGreenhouseControls } from "./greenhouse-controls.js";
 import { JobsAshbyControls } from "./ashby-controls.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { JobsTeslaControls } from "./tesla-controls.js";
+import { JobsTextDateControls } from "./text-date-controls.js";
 import { JobsAriaControls } from "./aria-controls.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { recordCorpusOptions } from "./corpus-observations.js";
@@ -180,6 +181,7 @@ export function initializeControlFields() {
         ["ashby-listbox", JobsAshbyControls],
         ["ashby-saved", JobsAshbySavedControls],
         ["tesla-calendar", JobsTeslaControls],
+        ["text-date", JobsTextDateControls],
         ["aria-combobox", JobsAriaControls, null, true],
       ].filter(([, api]) => api?.isControl);
     const discoverable = () => registry().filter(([, api]) => api.find);

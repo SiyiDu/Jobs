@@ -80,6 +80,7 @@ const dependencies = {
     "platform-config.js",
     "option-match.js",
     "profile-answers.js",
+    "text-date-controls.js",
   ],
   "legacy-select-controls.js": [
     "page-actions.js",
@@ -118,6 +119,7 @@ const dependencies = {
     "form-pipeline.js",
   ],
   "ai-review.js": [
+    "automatic-field-policy.js",
     "operator-state.js",
     "page-actions.js",
     "form-pipeline.js",

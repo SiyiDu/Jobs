@@ -8,6 +8,7 @@ import { AnswerVocabulary } from "./answer-vocabulary.js";
 import { JobsAnswerPolicy } from "./answer-policy.js";
 import { signatureAnswer } from "./signature-answer.js";
 import { JobsOptionMatch } from "./option-match.js";
+import { historyDate } from "./history-date.js";
 export var JobsProfileAnswers;
 let initialized = false;
 export function initializeProfileAnswers() {
@@ -555,6 +556,7 @@ export function initializeProfileAnswers() {
       };
     }
     function datePartSpec(value, part) {
+      if (part === "day") value = historyDate(value);
       const match = String(value || "").match(
         /^(\d{4})-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$/,
       );
@@ -2149,9 +2151,12 @@ export function initializeProfileAnswers() {
           (context.inputType || context.type) === "date" ||
           /\bdd\b/.test(context.placeholder || "");
         if (wantsExact) {
-          if (rule.topic === "education_start")
-            return missing("missing_day_precision");
-          const exact = educations.map((row) => row.graduationDate),
+          const starting = rule.topic === "education_start";
+          const exact = educations.map((row) =>
+              historyDate(
+                starting ? row.startDate : row.graduationDate || row.endDate,
+              ),
+            ),
             valid = exact.filter(dateParts);
           if (
             valid.length !== educations.length ||
@@ -2161,7 +2166,10 @@ export function initializeProfileAnswers() {
             return missing("missing_day_precision");
           if (
             educations.some(
-              (row) => row.endDate && row.endDate !== valid[0].slice(0, 7),
+              (row) =>
+                !starting &&
+                row.endDate &&
+                row.endDate.slice(0, 7) !== valid[0].slice(0, 7),
             )
           )
             return missing("education_date_conflict");
@@ -2169,7 +2177,9 @@ export function initializeProfileAnswers() {
           return {
             ...answered(answer, [answer, valid[0]], { isoDate: valid[0] }),
             kind: "exact-date",
-            field: "educationData.graduationDate",
+            field: starting
+              ? "educationData.startDate"
+              : "educationData.graduationDate",
           };
         }
         const dateField =

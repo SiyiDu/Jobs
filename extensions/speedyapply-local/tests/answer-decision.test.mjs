@@ -21,7 +21,7 @@ const profile = {
   educationData: [{ degree: "Bachelor of Arts", endDate: "2027-05" }],
 };
 
-test("known facts carry their source, while missing date precision goes to the server", async () => {
+test("known facts and authorized history month dates carry their Profile source", async () => {
   const decisions = [];
   const answers = await JobsAnswerResolver.resolve(
     [
@@ -39,12 +39,13 @@ test("known facts carry their source, while missing date precision goes to the s
     answers.map((row) => [row.index, row.answer, row.source]),
     [
       [0, "Example", "profile"],
+      [1, "2027-05-10", "profile"],
       [2, "Yes", "profile"],
     ],
   );
   assert.deepEqual(
     decisions.map((row) => row.status),
-    ["answered", "unmatched", "answered"],
+    ["answered", "answered", "answered"],
   );
 });
 

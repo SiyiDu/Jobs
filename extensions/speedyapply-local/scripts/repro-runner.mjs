@@ -10,6 +10,7 @@ export const readerModules = [
   "aria-controls",
   "oracle-controls",
   "tesla-controls",
+  "text-date-controls",
   "dom-wait",
   "option-match",
   "profile-answers",

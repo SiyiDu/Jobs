@@ -22,7 +22,6 @@ import {
 import {
   jobsFormatFullName,
   jobsFormatProfileMonth,
-  jobsFormatToday,
 } from "../shared/profile-format.js";
 async function successfactorsFillLogin(accountSettings) {
   await jobsFillAccount([
@@ -126,7 +125,7 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
         {
           name: "end",
           find: successfactorsDate(field(row, `contains(., 'End')`)),
-          answer: iso(entry.endDate) || jobsFormatToday(`yyyy-MM-dd`),
+          answer: entry.currentlyWorkHere ? undefined : iso(entry.endDate),
         },
       ],
       canProceed,
@@ -183,7 +182,7 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
           find: successfactorsDate(
             field(row, `contains(., 'End') or contains(., 'Graduation')`),
           ),
-          answer: iso(entry.endDate),
+          answer: iso(entry.graduationDate || entry.endDate),
         },
         {
           name: "graduation-year",

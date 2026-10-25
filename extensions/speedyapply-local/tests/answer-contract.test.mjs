@@ -297,7 +297,7 @@ test("legacy foreign-country answers do not bypass server evidence verification"
   }
 });
 
-test("legacy saved dates cannot override missing Profile facts or manufacture date precision", async () => {
+test("legacy saved dates cannot override missing facts or the authorized history date convention", async () => {
   const h = fixture(
     '<label>Earliest start date<input id="start" type="date"></label><label>Graduation date<input id="grad" type="date"></label>',
     undefined,
@@ -321,11 +321,9 @@ test("legacy saved dates cannot override missing Profile facts or manufacture da
       h.reader.scan().map((row) => ({ ...row.public, node: row.node })),
       { ...profile, educationData: [{ endDate: "2027-05" }] },
     );
-    assert.equal(answers.length, 0);
-    assert.equal(
-      h.records[0].decisions[1].profileAnswer.reason,
-      "missing_day_precision",
-    );
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0].answer, "2027-05-10");
+    assert.equal(answers[0].index, 1);
   } finally {
     h.close();
   }

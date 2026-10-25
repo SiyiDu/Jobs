@@ -171,10 +171,13 @@ async function icimsFillEducationHistory(
             ? `${group}//input[contains(@id,'CandProfileFields.EducationStartDate_Year')]`
             : date(`EducationStartDate`, part),
         ),
-        ...icimsDateBindings(`graduation`, entry.endDate, (part) =>
-          part === `Year`
-            ? `${group}//input[contains(@id,'CandProfileFields.GraduationDate_Year')]`
-            : date(`GraduationDate`, part),
+        ...icimsDateBindings(
+          `graduation`,
+          entry.graduationDate || entry.endDate,
+          (part) =>
+            part === `Year`
+              ? `${group}//input[contains(@id,'CandProfileFields.GraduationDate_Year')]`
+              : date(`GraduationDate`, part),
         ),
       ];
     },
