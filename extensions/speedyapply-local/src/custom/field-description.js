@@ -40,6 +40,8 @@ export function fieldDescription(node, group, scope, platform, visible) {
       !element ||
       errors.has(element) ||
       element.matches(omitted) ||
+      ([...element.classList].some((name) => name.endsWith("__placeholder")) &&
+        members.some((member) => member.getAttribute("role") === "combobox")) ||
       (!explicit && !visible(element))
     )
       return "";

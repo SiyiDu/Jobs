@@ -1,0 +1,222 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { prepareAnswerBatch } from "../src/custom/prepare-answers.js";
+
+const source = await readWithDependencies(
+  new URL("../src/custom/control-fields.js", import.meta.url),
+  "utf8",
+);
+function fixture(t, html) {
+  const w = new JSDOM(`<form>${html}</form>`, {
+    url: "https://jobs.example.test/apply",
+    runScripts: "outside-only",
+  }).window;
+  t.after(() => w.close());
+  w.eval(source);
+  installAnswerResolver(w);
+  const root = w.document.querySelector("form");
+  return {
+    w,
+    root,
+    reader: w.JobsControlFields.create(w.document, () => root),
+  };
+}
+
+test("numeric amount stays numeric through scan, first-pass rules and supplemental request", async (t) => {
+  const h = fixture(
+    t,
+    `<fieldset><legend>What is your desired salary?</legend>
+    <label>Currency<select><option value="USD">USD</option></select></label>
+    <label>Amount (Numbers only)<input id="amount" required></label>
+    <label>Time Frame<select><option value="annual">Year</option></select></label>
+  </fieldset>`,
+  );
+  let events = 0;
+  for (const type of ["focus", "click", "input", "change"])
+    h.root.addEventListener(type, () => events++);
+  const row = h.reader.scan().find((row) => row.node.id === "amount");
+  assert.match(row.public.question, /Amount \(Numbers only\)/);
+  assert.equal(row.public.type, "number");
+  assert.equal(row.node.type, "text", "do not mutate the site's native input");
+  const [question] = h.w.JobsControlFields.describeQuestions(
+    [{ node: row.node, question: "Salary expectations", type: "text" }],
+    { root: h.root },
+  );
+  assert.equal(question.type, "number");
+  assert.equal(question.inputType, "number");
+  for (const salaryPreference of ["posted_range", "negotiable"]) {
+    const results = await h.w.JobsAnswerResolver.resolve([question], {
+      applicationData: { salaryPreference },
+    });
+    assert.equal(results.length, 0, "a preference is not a numeric amount");
+  }
+  const [submitted] = await prepareAnswerBatch([row], {
+    book: { entry: () => ({}), peek: () => ({ state: "open" }) },
+    reader: h.reader,
+    binding: async () => {},
+    operation: {},
+    current: () => true,
+    assertCurrent() {},
+    isChoice: () => false,
+    leave() {
+      assert.fail("numeric text input should be answerable");
+    },
+    note() {},
+  });
+  assert.equal(submitted.field.type, "number");
+  assert.equal(row.node.value, "");
+  assert.equal(events, 0);
+});
+
+test("numeric semantics use only the field's own help and numeric widget attributes", (t) => {
+  const h = fixture(
+    t,
+    `<p id="numeric-help">Only numbers are accepted.</p>
+    <label>Expected compensation<input id="help" aria-describedby="numeric-help"></label>
+    <label>Comment<input id="other"></label>
+    <label>Quantity<input id="spin" role="spinbutton"></label>
+    <label>Reference<input id="digits" pattern="[0-9]+"></label>
+    <label>Measurement<input id="decimal" pattern="-?\\d+(?:\\.\\d+)?"></label>
+    <label>Code<input id="keyboard" inputmode="numeric"></label>
+    <label>Phone (digits only)<input id="phone" type="tel" inputmode="numeric"></label>
+    <label>Start date<input id="date" type="date"></label>
+    <label>Choice (Numbers only)<select id="choice"><option>One</option></select></label>
+    <label>Reference<input id="mixed" pattern="[A-Z0-9]+"></label>`,
+  );
+  const rows = h.reader.scan();
+  const types = Object.fromEntries(
+    rows.map((row) => [row.node.id, row.public.type]),
+  );
+  for (const id of ["help", "spin", "digits", "decimal"])
+    assert.equal(types[id], "number", id);
+  for (const id of ["other", "keyboard", "mixed"])
+    assert.equal(types[id], "text", id);
+  assert.equal(types.phone, "tel");
+  assert.equal(types.date, "date");
+  assert.equal(types.choice, "select-one");
+  assert.equal(h.w.document.getElementById("digits").value, "");
+});
+
+test("local numeric formatting works for direct collectors as well as scanned controls", (t) => {
+  const h = fixture(t, "");
+  const api = h.w.JobsProfileAnswers;
+  const fixed = {
+    applicationData: {
+      salaryPreference: "custom",
+      salaryCurrency: "USD",
+      salaryPeriod: "annual_base",
+      salaryMin: "105000",
+    },
+  };
+  for (const hint of [
+    "Numbers only",
+    "Number only",
+    "Digits only",
+    "Only numbers",
+    "Numeric value",
+  ]) {
+    const question = `Expected annual base salary in USD (${hint})`;
+    assert.equal(
+      api.resolve(question, fixed, { inputType: "text" })?.answer,
+      "105000",
+      hint,
+    );
+  }
+  for (const salaryPreference of ["posted_range", "negotiable"]) {
+    const p = { applicationData: { salaryPreference } };
+    const limited = api.resolve("Salary expectations (Numbers only)", p, {
+      inputType: "text",
+    });
+    assert.equal(limited?.answer, null);
+    assert.equal(limited?.reason, "salary_amount_unspecified");
+    assert.ok(api.resolve("Salary expectations", p)?.answer);
+  }
+});
+
+test("numeric wording does not narrow mixed text or option questions", (t) => {
+  const h = fixture(
+    t,
+    `<label>Use letters and numbers only<input id="mixed"></label>
+    <label>Do not enter numbers only<input id="negative"></label>
+    <label>Only numbers or letters are accepted<input id="alternatives"></label>
+    <label>Phone number<input id="ordinary"></label>`,
+  );
+  for (const row of h.reader.scan())
+    assert.equal(row.public.type, "text", row.node.id);
+});
+
+test("field-linked validation reveals numeric meaning without changing the question or help", (t) => {
+  const h = fixture(
+    t,
+    '<div><label for="amount">What are your current compensation requirements?*</label>' +
+      '<input id="amount" required aria-describedby="amount-error" aria-invalid="true"></div>' +
+      '<p role="alert" id="amount-error">Please enter a number using only the digits 0 to 9 with a value between -2147483648 and 2147483647. Do not include any commas, decimals, or letters.</p>' +
+      '<label>Comment<input id="comment"></label>',
+  );
+  let row = h.reader.scan().find((row) => row.node.id === "amount");
+  assert.equal(row.public.type, "number");
+  assert.equal(row.description, "");
+  assert.equal(
+    row.public.question,
+    "What are your current compensation requirements?*",
+  );
+  assert.equal(
+    h.reader.scan().find((row) => row.node.id === "comment").public.type,
+    "text",
+  );
+  h.w.document.getElementById("amount-error").remove();
+  row.node.removeAttribute("aria-invalid");
+  row = h.reader.scan().find((row) => row.node.id === "amount");
+  assert.equal(
+    row.public.type,
+    "number",
+    "the constraint survives a successful value/error update",
+  );
+  h.root.querySelector('label[for="amount"]').textContent =
+    "Free text explanation";
+  assert.equal(
+    h.reader.scan().find((row) => row.node.id === "amount").public.type,
+    "text",
+    "a reused control with a different question does not inherit the constraint",
+  );
+});
+
+test("local inline validation is scoped to a single control and does not narrow its neighbors", (t) => {
+  const h = fixture(
+    t,
+    '<div><p class="error-message">Enter a valid number.</p>' +
+      '<label>Measurement<input id="measurement"></label></div>' +
+      '<div><label>Comment<input id="comment"></label></div>' +
+      '<div role="alert">A different form field needs numbers only.</div>',
+  );
+  const rows = h.reader.scan();
+  assert.equal(
+    rows.find((row) => row.node.id === "measurement").public.type,
+    "number",
+  );
+  assert.equal(
+    rows.find((row) => row.node.id === "comment").public.type,
+    "text",
+  );
+});
+
+test("numeric patterns do not turn formatted identifiers into scalar numbers", (t) => {
+  const h = fixture(
+    t,
+    String.raw`
+    <label>Reference<input id="zip" pattern="\d{5}(-\d{4})?"></label>
+    <label>Reference<input id="any" pattern="[0-9]+."></label>
+    <label>Reference<input id="alternatives" pattern="[0-9]+|letters"></label>
+    <label>Value<input id="signed" pattern="^[+-]?[0-9]+(\.[0-9]{1,2})?$"></label>
+    <label>Value<input id="integer" pattern="^\d{1,8}$"></label>`,
+  );
+  const types = Object.fromEntries(
+    h.reader.scan().map((row) => [row.node.id, row.public.type]),
+  );
+  for (const id of ["zip", "any", "alternatives"])
+    assert.equal(types[id], "text", id);
+  for (const id of ["signed", "integer"]) assert.equal(types[id], "number", id);
+});

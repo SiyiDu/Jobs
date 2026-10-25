@@ -2,7 +2,7 @@ import { continuation } from "./continuation.js";
 import { humanVerification } from "./human-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { calendarDate } from "./calendar-date.js";
-import { fieldDescription } from "./field-description.js";
+import { fieldSemantics } from "./field-input-type.js";
 import { JobsSelectState } from "./select-state.js";
 import { JobsWorkdayControls } from "./workday-controls.js";
 import { JobsOracleControls } from "./oracle-controls.js";
@@ -896,10 +896,19 @@ export function initializeControlFields() {
           // section); the rule layer uses it to pick that entry's facts.
           const educationIndex =
             details?.educationIndex ?? facts?.educationIndex;
+          const description = fieldSemantics(
+            node,
+            kind,
+            label,
+            group,
+            scope,
+            platform,
+            visible,
+          );
           const descriptor = {
             id: id(node),
             question: label || "Unlabelled control",
-            type: kind,
+            type: description.inputType,
             required,
             filled: !empty(value),
             invalid,
@@ -938,7 +947,7 @@ export function initializeControlFields() {
           rows.push({
             node,
             group,
-            ...fieldDescription(node, group, scope, platform, visible),
+            ...description,
             // Repeated entries are separate fields even when one editor closes
             // before the next opens. A replacement inside the same entry follows.
             identityScope: identityScope ? id(identityScope) : "",

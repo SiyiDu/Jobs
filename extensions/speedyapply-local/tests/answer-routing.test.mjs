@@ -112,7 +112,7 @@ test("fallback retains missing facts, extra conditions and incompatible options"
       options: ["Yes", "No"],
     },
   ];
-  const current = { ...profile, educationData: [{ endDate: "2027-05" }] };
+  const current = { ...profile, educationData: [{}] };
   const decisions = [];
   assert.deepEqual(
     await JobsAnswerResolver.resolve(questions, current, {

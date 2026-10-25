@@ -180,6 +180,7 @@ test("unresolved facts retain the original AI and user-review fallback", async (
   for (const kind of ["precision", "country"]) {
     const p = profile();
     delete p.educationData[0].graduationDate;
+    delete p.educationData[0].endDate;
     const html =
       kind === "precision"
         ? '<label>Graduation date<input id="missing" type="date" required></label>'

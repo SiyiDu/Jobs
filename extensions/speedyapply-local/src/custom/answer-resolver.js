@@ -35,7 +35,13 @@ export function initializeAnswerResolver() {
         field: null,
         reason: "server_decision_required",
       };
-    if (value.profileOnly && value.answer === "" && question.required === false)
+    if (
+      question.required === false &&
+      ((value.profileOnly && value.answer === "") ||
+        (value.kind === "boolean" &&
+          value.answer === "No" &&
+          ["checkbox", "custom-checkbox"].includes(context.inputType)))
+    )
       return {
         status: "omit",
         answer: "",

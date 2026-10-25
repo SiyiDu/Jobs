@@ -1,4 +1,5 @@
 import { stableStringify } from "./stable-value.js";
+import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
 import {
   classifyProfileQuestion,
@@ -256,6 +257,15 @@ export function initializeProfileAnswers() {
         .replace(/hispanic\s*\/\s*latino/g, "hispanic or latino")
         .trim();
     function eeoSpec(topic, employment = {}, context = {}) {
+      const key = (label) => {
+        const text = eeoKey(label);
+        return topic === "veteran" || topic === "protected_veteran"
+          ? text
+              .replace(/^(?:i am|i identify as) /, "")
+              .replace(/^(not )?an? /, "$1")
+              .replace(/^declines /, "decline ")
+          : text;
+      };
       const spec = (tiers, extra = {}) => ({
         topic: "eeo:" + topic,
         tiers,
@@ -266,7 +276,7 @@ export function initializeProfileAnswers() {
           (!/\bnot hispanic or latino\b/i.test(label) ||
             topic === "hispanic" ||
             employment.hispanicOrLatino === false) &&
-          eeoKey(label) === eeoKey(alias),
+          key(label) === key(alias),
         ...extra,
       });
       const decline = () => spec([declineWords], { declined: true });
@@ -1076,6 +1086,13 @@ export function initializeProfileAnswers() {
     const managed = (question) => Boolean(classify(question)?.field);
 
     function resolve(question, profile, context = {}, canonicalOnly = false) {
+      context = {
+        ...context,
+        inputType: fieldInputType(context.inputType || context.type || "text", {
+          ...context,
+          question,
+        }),
+      };
       const extra = extraProfileAnswer(question, profile, context);
       if (extra) return extra;
       const signed = signatureAnswer(
@@ -1085,6 +1102,52 @@ export function initializeProfileAnswers() {
         today(),
       );
       if (signed) return signed;
+      // Some forms expose each EEO statement as an independent checkbox.
+      // Reuse the same option meanings; agreeing with a negative statement
+      // checks that box, while its positive peer remains unchecked.
+      if (
+        !canonicalOnly &&
+        ["checkbox", "custom-checkbox"].includes(context.inputType) &&
+        !hasAdditionalDescription(question, context)
+      ) {
+        const topics = ["disability", "veteran"].filter((topic) =>
+          new RegExp("\\b" + topic + "\\b", "i").test(question),
+        );
+        if (topics.length === 1) {
+          const field = topics[0],
+            topic =
+              field === "veteran" && /\bprotected veterans?\b/i.test(question)
+                ? "protected_veteran"
+                : field,
+            statement = questionText(question),
+            matches = (value) => {
+              const spec = eeoSpec(
+                topic,
+                { [field]: value },
+                { knownQuestion: true },
+              );
+              return spec && JobsOptionMatch.pick([statement], spec);
+            };
+          if ([true, false, "undisclosed"].some(matches)) {
+            const spec = eeoSpec(topic, profile?.employmentData, {
+              knownQuestion: true,
+            });
+            if (!spec) return null;
+            const answer = JobsOptionMatch.pick([statement], spec)
+              ? "Yes"
+              : "No";
+            return {
+              topic,
+              field: "employmentData." + field,
+              kind: "boolean",
+              profileOnly: true,
+              answer,
+              aliases: [answer],
+              reason: "profile",
+            };
+          }
+        }
+      }
       return answerForType(
         context.voluntaryVeteranSignature !== undefined &&
           questionText(question) === "signature"
@@ -1673,11 +1736,7 @@ export function initializeProfileAnswers() {
           currency = salaryCurrency(question) || context.salaryCurrency || null;
         const storedPeriod = application.salaryPeriod,
           storedCurrency = application.salaryCurrency;
-        const numeric =
-          (context.inputType || context.type) === "number" ||
-          /\b(?:dollar amount|numeric(?:al)? (?:amount|answer|value)|number only|digits only)\b/.test(
-            normalize(question),
-          );
+        const numeric = context.inputType === "number";
         if (preference !== "custom") {
           if (rule.salaryPart !== "expectation" || numeric)
             return missing("salary_amount_unspecified");

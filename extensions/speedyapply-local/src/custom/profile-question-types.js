@@ -1,6 +1,7 @@
 // Shared question types restored from the last pre-regression resolver.
 // Recognition only: Profile facts, country/precision checks and actual option
 // selection remain in profile-answers. No website, company or saved-value lookup.
+import { disclosureQuestion } from "./disclosure-question.js";
 const normalize = (value) =>
   String(value ?? "")
     .normalize("NFKC")
@@ -1558,6 +1559,9 @@ const recognizers = Object.entries(topics)
   .flatMap(([theme, rules]) => rules.map((rule) => ({ ...rule, theme })))
   .sort((a, b) => a.priority - b.priority);
 export function classifyProfileQuestion(question, context = {}) {
+  const disclosure = disclosureQuestion(question);
+  if (disclosure)
+    return { ...disclosure, theme: "disclosures", additional: true };
   for (const entry of recognizers) {
     const rule = entry.match(question, context);
     if (rule)
