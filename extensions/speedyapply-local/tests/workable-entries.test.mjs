@@ -16,7 +16,15 @@ const adapter = await readModule(
   "utf8",
 );
 
-function page(t, { save = true, replace = false, reuse = false } = {}) {
+function page(
+  t,
+  {
+    save = true,
+    replace = false,
+    reuse = false,
+    delayedNotifications = false,
+  } = {},
+) {
   const w = new JSDOM(
     '<form data-ui="application-form"><section data-ui="experience"><button type="button" data-ui="add-section">Add</button></section></form>',
     {
@@ -34,6 +42,9 @@ function page(t, { save = true, replace = false, reuse = false } = {}) {
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
     until(read, { ...options, timeout: 80 });
+  if (delayedNotifications)
+    w.JobsDOMWait.task = () =>
+      new Promise((resolve) => w.setTimeout(resolve, 20));
   w.jobsClick = (selector) =>
     w.JobsPageActions.click(w.document.querySelector(selector));
   w.eval(adapter);
@@ -41,17 +52,33 @@ function page(t, { save = true, replace = false, reuse = false } = {}) {
     section = root.firstElementChild;
   let adds = 0,
     saves = 0,
-    editor;
+    editor,
+    live = true,
+    pending = 0,
+    dirty = {};
+  // The site's debounced notifications publish a captured group snapshot.
+  // A later editor can therefore restore an earlier entry's dirty marker.
+  function notify(id, value) {
+    if (!delayedNotifications) return;
+    const snapshot = { ...dirty, [id]: value };
+    pending++;
+    w.setTimeout(() => {
+      dirty = snapshot;
+      pending--;
+    }, 25);
+  }
   const values = [],
     titles = [];
   section.querySelector("button").onclick = () => {
     adds++;
+    const id = adds;
     // Deliberately synthetic container: no runtime selector may depend on it.
     if (!reuse || !editor) {
       editor = w.document.createElement("div");
       editor.innerHTML =
         '<label>Title<input id="title" required></label><label>Company<input id="company"></label>';
     }
+    if (delayedNotifications) editor.oninput = () => notify(id, true);
     editor.querySelectorAll("input").forEach((node) => {
       node.value = "";
     });
@@ -74,6 +101,7 @@ function page(t, { save = true, replace = false, reuse = false } = {}) {
     editor.append(button);
     button.onclick = () => {
       saves++;
+      notify(id, false);
       values.push([
         editor.querySelector("#title").value,
         editor.querySelector("#company").value,
@@ -92,15 +120,18 @@ function page(t, { save = true, replace = false, reuse = false } = {}) {
     ],
   ) =>
     w.JobsFormPipeline.within(
-      { root, ledger: book, canProceed: () => true },
+      { root, ledger: book, canProceed: () => live },
       () =>
-        w.workableFillApplication({
-          addressData: {},
-          nameData: {},
-          contactData: {},
-          educationData: [],
-          jobData: entries,
-        }),
+        w.workableFillApplication(
+          {
+            addressData: {},
+            nameData: {},
+            contactData: {},
+            educationData: [],
+            jobData: entries,
+          },
+          () => live,
+        ),
     );
   return {
     w,
@@ -113,8 +144,54 @@ function page(t, { save = true, replace = false, reuse = false } = {}) {
     titles,
     adds: () => adds,
     saves: () => saves,
+    pending: () => pending,
+    unsaved: () => Object.values(dirty).some(Boolean),
+    cancel: () => {
+      live = false;
+    },
   };
 }
+
+test("Workable saved histories drain delayed group changes before another editor or navigation", async (t) => {
+  const h = page(t, { delayedNotifications: true });
+  await h.run();
+  assert.equal(h.adds(), 2);
+  assert.equal(h.saves(), 2);
+  assert.equal(h.section.querySelector("[data-ui='save-section']"), null);
+  const pendingAtReturn = h.pending();
+  await h.w.JobsDOMWait.until(() => h.pending() === 0, {
+    root: h.section,
+    interval: 5,
+  });
+  assert.equal(
+    h.unsaved(),
+    false,
+    "a later save must not restore an old marker",
+  );
+  assert.equal(
+    pendingAtReturn,
+    0,
+    "closing the final editor is not a save acknowledgement",
+  );
+  assert.deepEqual(h.values, [
+    ["First role", "Company One"],
+    ["Second role", "Company Two"],
+  ]);
+});
+
+test("Workable cancellation during delayed save completion cannot open the next editor", async (t) => {
+  const h = page(t, { delayedNotifications: true });
+  const save = h.w.jobsClick;
+  h.w.jobsClick = (selector) => {
+    const result = save(selector);
+    if (selector.includes("save-section")) h.w.setTimeout(() => h.cancel(), 40);
+    return result;
+  };
+  const result = await h.run();
+  assert.match(result.hold, /stopped/);
+  assert.equal(h.adds(), 1);
+  assert.equal(h.saves(), 1);
+});
 
 for (const replace of [false, true])
   test(`Workable two experiences have independent ledger records (same-entry replacement: ${replace})`, async (t) => {

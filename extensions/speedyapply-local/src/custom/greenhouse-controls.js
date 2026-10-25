@@ -259,7 +259,9 @@ export function initializeGreenhouseControls() {
           if (
             relevant.length &&
             (browse || !search || relevant.length === 1) &&
-            relevant.length <= 150 &&
+            // Match the shared field-answer contract; fixed catalogs can exceed
+            // 150 entries without being ambiguous or requiring a search.
+            relevant.length <= 1000 &&
             new Set(relevant).size === relevant.length
           ) {
             const options = relevant.map((label) => ({ value: label, label }));

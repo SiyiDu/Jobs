@@ -9,6 +9,8 @@ const read = (name) =>
   readWithDependencies(new URL("../" + name, import.meta.url), "utf8");
 const codes = await Promise.all(
   [
+    "job-match-rules",
+    "job-match",
     "dom-wait",
     "option-match",
     "profile-answers",
@@ -25,7 +27,10 @@ function fixture(t, html = grid()) {
     url: "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1/apply/section/1",
     runScripts: "outside-only",
   });
-  t.after(() => dom.window.close());
+  t.after(() => {
+    dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+    dom.window.close();
+  });
   const w = dom.window,
     doc = w.document;
   codes.forEach((code) => w.eval(code));
@@ -108,26 +113,27 @@ test("Oracle text typed into a closed dropdown is not a committed choice", (t) =
   assert.equal(row.public.commitState, "unconfirmed");
   assert.equal(f.reader.state().ready, false);
 });
-test("Oracle searchable grid works when the initial list has no options", async (t) => {
-  const f = fixture(t, grid("educationalEstablishment", "School"));
-  const input = menu(f, []);
-  input.addEventListener("input", () => {
-    const box = f.doc.getElementById(input.getAttribute("aria-controls"));
-    if (!box) return;
-    const cell = f.doc.createElement("div");
-    cell.setAttribute("role", "gridcell");
-    cell.textContent = "Example University";
-    cell.onclick = () => {
-      input.value = cell.textContent;
-      input.closest(".input-row").classList.add("input-row--filled");
-      input.setAttribute("aria-expanded", "false");
-      box.remove();
-    };
-    box.replaceChildren(cell);
+for (const name of ["educationalEstablishment", "skills"])
+  test(`Oracle ${name} searchable grid works when the initial list has no options`, async (t) => {
+    const f = fixture(t, grid(name, "Catalog choice"));
+    const input = menu(f, []);
+    input.addEventListener("input", () => {
+      const box = f.doc.getElementById(input.getAttribute("aria-controls"));
+      if (!box) return;
+      const cell = f.doc.createElement("div");
+      cell.setAttribute("role", "gridcell");
+      cell.textContent = "Example University";
+      cell.onclick = () => {
+        input.value = cell.textContent;
+        input.closest(".input-row").classList.add("input-row--filled");
+        input.setAttribute("aria-expanded", "false");
+        box.remove();
+      };
+      box.replaceChildren(cell);
+    });
+    await f.reader.apply(f.reader.scan()[0], "Example University");
+    assert.equal(f.reader.scan()[0].raw, "Example University");
   });
-  await f.reader.apply(f.reader.scan()[0], "Example University");
-  assert.equal(f.reader.scan()[0].raw, "Example University");
-});
 test("Oracle shared pipeline writes pills and reflects selection, with cancellation", async (t) => {
   const f = fixture(
     t,
@@ -263,6 +269,7 @@ test("Oracle adapter always uses the common fill pipeline without final submissi
   let pipeline;
   const profile = { nameData: { firstName: "Example" } };
   f.w.JobsAutomatic = {
+    release() {},
     advance: async (options) => {
       pipeline = options;
       await options.fill(() => true);
@@ -415,6 +422,7 @@ test("Oracle history failure does not suppress unrelated question answers", asyn
     throw Error("School is pending");
   };
   f.w.JobsAutomatic = {
+    release() {},
     advance: async () => {
       called = true;
     },
@@ -456,6 +464,7 @@ test("Oracle resumes a matching education editor and adds only missing employmen
       region.querySelector(".save-btn").remove();
       region.insertAdjacentHTML("afterbegin", tile(...values));
     };
+    return true;
   };
   f.doc.querySelector(".apply-flow-profile-item-tile__new-tile").onclick = () =>
     f.doc
@@ -594,4 +603,92 @@ test("Oracle race aliases use the shared rule inside the labelled group and hono
     [...f.doc.querySelectorAll("input")].map((node) => node.checked),
     [true, false, false],
   );
+});
+
+test("Oracle waits for cells added after a non-busy catalog shell", async (t) => {
+  const f = fixture(t, grid("region2", "State"));
+  const input = menu(f, []);
+  input.addEventListener("click", () => {
+    const box = f.doc.getElementById(input.getAttribute("aria-controls"));
+    setTimeout(() => {
+      const cell = f.doc.createElement("div");
+      cell.setAttribute("role", "gridcell");
+      cell.textContent = "Massachusetts";
+      cell.onclick = () => {
+        input.value = cell.textContent;
+        input.closest(".input-row").classList.add("input-row--filled");
+        input.setAttribute("aria-expanded", "false");
+        box.remove();
+      };
+      box.append(cell);
+    }, 80);
+  });
+  assert.equal(await chooseAnswer(input, "Massachusetts"), input);
+  assert.equal(f.reader.scan()[0].raw, "Massachusetts");
+});
+
+test("Oracle remote reads search despite initial results and retain results before clearing text", async (t) => {
+  const f = fixture(t, grid("city", "City"));
+  const input = menu(f, ["Albany"]);
+  const terms = [];
+  input.addEventListener("input", () => {
+    terms.push(input.value);
+    const cell = f.doc.querySelector('[role="gridcell"]');
+    cell.textContent = input.value ? "Boston, Suffolk, MA" : "Albany";
+  });
+  const found = await f.w.JobsOracleControls.readOptions(input, () => true, {
+    answer: "Boston",
+  });
+  assert.deepEqual(terms, ["Boston", ""]);
+  assert.deepEqual(
+    Array.from(found, (option) => option.label),
+    ["Boston, Suffolk, MA"],
+  );
+  assert.equal(f.w.JobsOracleControls.cachedOptions(input), found);
+  assert.equal(f.w.JobsOracleControls.value(input), "");
+});
+
+test("Oracle geography accepts intermediate administrative levels but still checks known facts and ambiguity", (t) => {
+  const f = fixture(t);
+  for (const [kind, answer, city, labels] of [
+    ["city", "Boston", "", ["Boston, MA", "Boston, Suffolk, MA"]],
+    [
+      "postalCode",
+      "02110",
+      "Boston",
+      ["02110, Boston, MA", "02110, Boston, Suffolk, MA"],
+    ],
+  ]) {
+    const spec = f.w.JobsProfileAnswers.knownSpec("Address", answer, {
+      geography: { kind, state: "MA", city },
+    });
+    for (const label of labels) assert.equal(spec.equals(label, answer), true);
+    assert.equal(spec.equals(labels[1].replace("MA", "CA"), answer), false);
+    if (kind === "postalCode")
+      assert.equal(
+        spec.equals(labels[1].replace("Boston", "Cambridge"), answer),
+        false,
+      );
+    assert.equal(f.w.JobsOptionMatch.pick(labels, spec), null);
+  }
+});
+
+test("Oracle employer location uses the shared history facts for its optional fields", async (t) => {
+  const f = fixture(
+    t,
+    grid("countryCode", "Employer Country", false) +
+      '<div class="input-row"><label class="input-row__label" for="employerCity">Employer City</label><input id="employerCity" name="employerCity"></div>',
+  );
+  menu(f, ["Canada", "United States"]);
+  assert.equal(
+    await f.w.oracleFillHistoryEntry(f.root, "Experience", {
+      location: "Boston, MA",
+    }),
+    true,
+  );
+  assert.equal(
+    f.doc.querySelector('[name="countryCode"]').value,
+    "United States",
+  );
+  assert.equal(f.doc.querySelector('[name="employerCity"]').value, "Boston");
 });

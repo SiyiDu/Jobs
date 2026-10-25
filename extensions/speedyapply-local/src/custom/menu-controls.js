@@ -176,13 +176,27 @@ export function initializeMenuControls() {
         marker = box?.querySelector(
           '.select__single-value,[class*="singleValue"],.single-value,.ant-select-selection-item,[data-selected-label]',
         );
-      if (marker)
+      if (marker) {
+        // Ant Select may render a short selected label while its linked menu
+        // retains the full option identity. Read the explicit selection, never
+        // the active (keyboard-highlighted) option or a shared label prefix.
+        const selected = box.matches(".ant-select")
+          ? [
+              ...(linkedMenu(node)?.querySelectorAll(
+                '[role="option"][aria-selected="true"]',
+              ) || []),
+            ]
+          : [];
         return {
           value: text(
-            marker.getAttribute("data-selected-label") || marker.textContent,
+            selected.length === 1 && text(marker.textContent)
+              ? selected[0].textContent
+              : marker.getAttribute("data-selected-label") ||
+                  marker.textContent,
           ),
           readable: true,
         };
+      }
       const display = node.matches("input[readonly]")
         ? node
         : box?.querySelector('input[readonly]:not([type="hidden"])');

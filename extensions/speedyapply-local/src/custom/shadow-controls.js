@@ -644,7 +644,7 @@ export function initializeShadowControls() {
       p.shadow.addEventListener("input", change, true);
       try {
         if (!(await openSearch(p, current))) return [];
-        if (query && current() && !p.input.readOnly)
+        if (query !== undefined && current() && !p.input.readOnly)
           writeSearch(p, String(query));
         await JobsDOMWait.until(() => !current() || candidates(p).length, {
           root: p.shadow,
@@ -663,7 +663,7 @@ export function initializeShadowControls() {
         return options;
       } finally {
         if (
-          query &&
+          query !== undefined &&
           current() &&
           !p.input.readOnly &&
           p.input.value === String(query)

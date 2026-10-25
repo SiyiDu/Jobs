@@ -6,6 +6,62 @@ import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { menuFixture } from "./helpers/menu-fixtures.mjs";
 
+for (const selection of ["requested", "other", "highlight-only", "ambiguous"]) {
+  test(`Ant Select shortened display uses explicit option identity: ${selection}`, async () => {
+    const labels = ["🇨🇦 +1 Canada", "🇺🇸 +1 United States of America"];
+    const h = menuFixture("dayforce", { nativeBacking: false, labels });
+    try {
+      h.doc.addEventListener("click", (event) => {
+        if (event.target.getAttribute?.("role") !== "option") return;
+        const menu = h.doc.getElementById("target-menu");
+        for (const option of menu.children) {
+          const selected =
+            selection === "ambiguous" ||
+            (selection === "requested" && option.textContent === labels[1]) ||
+            (selection === "other" && option.textContent === labels[0]);
+          option.setAttribute("aria-selected", String(selected));
+        }
+        event.target.classList.add("ant-select-item-option-active");
+        h.node.setAttribute("aria-activedescendant", "highlighted-option");
+        event.target.id = "highlighted-option";
+        h.node.value = "";
+        h.node.parentElement.querySelector(
+          ".ant-select-selection-item",
+        ).textContent = selection === "other" ? "🇨🇦 +1" : "🇺🇸 +1";
+        // The framework can replace the menu and its option nodes on commit.
+        menu.replaceWith(menu.cloneNode(true));
+      });
+      const result = await h.w.JobsControlFields.chooseSpec(
+        h.node,
+        h.w.JobsProfileAnswers.countrySpec("USA"),
+      );
+      assert.equal(!!result, selection === "requested");
+      assert.equal(
+        h.trace.filter((s) => s === "target:option:click:" + labels[1]).length,
+        1,
+      );
+      assert.equal(
+        h.trace.filter((s) => s === "target:option:click:" + labels[0]).length,
+        0,
+      );
+      if (selection === "requested") {
+        assert.equal(h.api.value(h.node), labels[1]);
+        assert.equal(h.api.describe(h.node).commitState, "confirmed");
+        h.node.parentElement
+          .querySelector(".ant-select-selection-item")
+          .remove();
+        assert.equal(
+          h.api.value(h.node),
+          "",
+          "stale hidden options cannot fill a cleared control",
+        );
+      }
+    } finally {
+      h.close();
+    }
+  });
+}
+
 test("generic input containers on other platforms are not claimed as ADP menus", async () => {
   const dom = new JSDOM(
     '<div class="input-container"><input role="combobox" aria-controls="choices"></div>',

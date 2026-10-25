@@ -26,7 +26,9 @@ export function initializeOracleControls() {
     const datePart = (node) => /^(month|year)-/.test(node.id);
     // Remote searches: their list is filled by typing a term.
     const remote = (node) =>
-      ["educationalEstablishment", "city", "postalCode"].includes(node.name);
+      ["educationalEstablishment", "city", "postalCode", "skills"].includes(
+        node.name,
+      );
     function committedText(node, label) {
       return node.closest(".geo-hierarchy-form-element") &&
         ["city", "postalCode"].includes(node.name)
@@ -172,7 +174,10 @@ export function initializeOracleControls() {
           node.isConnected &&
           node.getAttribute("aria-expanded") === "true" &&
           list(node) &&
-          list(node).getAttribute("aria-busy") !== "true",
+          list(node).getAttribute("aria-busy") !== "true" &&
+          // Fixed catalogs mount their empty grid before rendering its cells.
+          // Remote catalogs may stay empty until a search term is entered.
+          (remote(node) || options(node).length > 0),
         { root: node.ownerDocument, timeout: 5000 },
       ));
     }
@@ -208,7 +213,6 @@ export function initializeOracleControls() {
       if (
         remote(node) &&
         !node.matches(".cx-select-input--auto-suggest") &&
-        !options(node).length &&
         text(answer)
       ) {
         try {
@@ -218,7 +222,9 @@ export function initializeOracleControls() {
             canProceed,
             () => options(node).length > 0,
           );
+          return (record(node).options = labels());
         } finally {
+          const found = record(node).options;
           if (
             JobsPageActions.live(canProceed) &&
             node.value &&
@@ -228,6 +234,7 @@ export function initializeOracleControls() {
               canProceed,
               blur: false,
             });
+          record(node).options = found;
         }
       }
       return (record(node).options = labels());

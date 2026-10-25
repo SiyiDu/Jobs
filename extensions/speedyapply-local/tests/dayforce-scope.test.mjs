@@ -168,6 +168,7 @@ test("Dayforce keeps saved history entries separate from the next editor", async
       {
         jobTitle: "Engineer",
         company: "First Example",
+        location: "Seattle, WA",
         description: "First duties",
         startDate: "2025-05",
         endDate: "2025-08",
@@ -175,6 +176,7 @@ test("Dayforce keeps saved history entries separate from the next editor", async
       {
         jobTitle: "Engineer",
         company: "Second Example",
+        location: "Toronto, ON",
         description: "Second duties",
         startDate: "2024-05",
         endDate: "2024-08",
@@ -200,18 +202,45 @@ test("Dayforce keeps saved history entries separate from the next editor", async
         .join("") +
       `<label>Start Date<input type="date" id="jobPostingApplication_workHistory_${index}_effectiveStart"></label>
        <label>End Date<input type="date" id="jobPostingApplication_workHistory_${index}_effectiveEnd"></label>
+       <label>Country<select id="jobPostingApplication_workHistory_${index}_countryCode"><option value=""></option><option value="US">United States of America</option><option value="CA">Canada</option></select></label>
+       <label>State/Province<select disabled id="jobPostingApplication_workHistory_${index}_stateCode"><option value=""></option></select></label>
+       <label>City<input id="jobPostingApplication_workHistory_${index}_city"></label>
        <button type="button" test-id="workHistory-update-button">Update</button>`;
+    const country = form.querySelector("select");
+    country.addEventListener("change", () =>
+      h.w.setTimeout(() => {
+        const state = form.querySelector("select[disabled]");
+        if (!state) return;
+        state.innerHTML +=
+          country.value === "US"
+            ? '<option value="WA">Washington</option>'
+            : '<option value="ON">Ontario</option>';
+        state.disabled = false;
+      }, 30),
+    );
     form.querySelector("button").onclick = () => {
       const values = [...form.querySelectorAll("input[required]")].map(
         (n) => n.value,
       );
       if (values.some((v) => !v)) return;
-      for (const date of form.querySelectorAll("input[type=date]"))
-        assert.equal(
-          date.value,
-          "",
-          "month-only Profile dates must not invent a day",
-        );
+      const expected =
+        index === 0
+          ? ["2025-05-12", "2025-08-11"]
+          : ["2024-05-13", "2024-08-12"];
+      assert.deepEqual(
+        [...form.querySelectorAll("input[type=date]")].map(
+          (date) => date.value,
+        ),
+        expected,
+      );
+      assert.deepEqual(
+        [...form.querySelectorAll("select")].map((n) => n.value),
+        index === 0 ? ["US", "WA"] : ["CA", "ON"],
+      );
+      assert.equal(
+        form.querySelector(`[id$="_city"]`).value,
+        index === 0 ? "Seattle" : "Toronto",
+      );
       saved.push(values);
       form.replaceChildren(h.doc.createTextNode("Saved record"));
     };
@@ -298,4 +327,145 @@ test("Dayforce Ant Select commits the named country rather than the first shared
   } finally {
     h.close();
   }
+});
+
+test("Dayforce leaves optional home country empty and verifies the bound mobile country's short display", async (t) => {
+  const h = await setup(t);
+  const form = h.doc.querySelector("#personalInfo");
+  const labels = ["🇨🇦 +1 Canada", "🇺🇸 +1 United States of America"];
+  for (const kind of ["home", "mobile"]) {
+    const box = h.doc.createElement("div");
+    box.className = "ant-select";
+    box.setAttribute("test-id", `personal-info-${kind}-phone-dropdown`);
+    box.innerHTML = `<input id="${kind}-country" role="combobox" aria-label="Country dialing code" aria-required="false" aria-controls="${kind}-countries">`;
+    form.append(box);
+    const menu = h.doc.createElement("div");
+    menu.id = `${kind}-countries`;
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    h.doc.body.append(menu);
+    const input = box.querySelector("input");
+    input.addEventListener("click", () => {
+      menu.hidden = false;
+    });
+    for (const label of labels) {
+      const option = h.doc.createElement("div");
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.textContent = label;
+      option.addEventListener("click", () => {
+        for (const row of menu.children)
+          row.setAttribute("aria-selected", String(row === option));
+        const marker = h.doc.createElement("span");
+        marker.className = "ant-select-selection-item";
+        marker.textContent = label === labels[1] ? "🇺🇸 +1" : "🇨🇦 +1";
+        box.querySelector(".ant-select-selection-item")?.remove();
+        box.append(marker);
+        input.value = "";
+        menu.hidden = true;
+      });
+      menu.append(option);
+    }
+  }
+  await h.fill((w) => w.dayforceFillPersonalInformation(profile), {
+    root: h.w.JobsPlatformConfig.root(h.doc, "dayforce"),
+  });
+  const home = h.doc.getElementById("home-country");
+  assert.equal(h.w.JobsMenuControls.value(home), "");
+  assert.equal(h.doc.getElementById("home-countries").hidden, true);
+  const mobile = h.doc.getElementById("mobile-country");
+  assert.equal(h.w.JobsMenuControls.value(mobile), labels[1]);
+  const outcome = h.w.JobsFormPipeline.outcome(mobile);
+  assert.equal(outcome.state, "decided");
+  assert.equal(outcome.by, "binding");
+  assert(
+    !h.requests.some((request) =>
+      request.fields.some((field) => field.question === "Country dialing code"),
+    ),
+  );
+});
+
+test("Dayforce optional supplementation follows current requiredness and validation", async (t) => {
+  const h = await setup(t);
+  const node = h.doc.getElementById(
+    "jobPostingApplication_personalInfo_middleName",
+  );
+  const reader = h.w.JobsControlFields.create(h.doc, () =>
+    h.w.JobsPlatformConfig.root(h.doc, "dayforce"),
+  );
+  const field = () => reader.scan().find((row) => row.node === node).public;
+  assert.equal(field().required, false);
+  assert.equal(field().supplement, false);
+  node.required = true;
+  assert.equal(field().required, true);
+  assert.notEqual(field().supplement, false);
+  node.required = false;
+  node.setAttribute("aria-invalid", "true");
+  assert.equal(field().invalid, true);
+  assert.notEqual(field().supplement, false);
+});
+
+test("history location resolves each recorded location without personal address fallback", async (t) => {
+  const h = await setup(t);
+  const read = (entry) =>
+    JSON.parse(JSON.stringify(h.w.JobsProfileAnswers.historyLocation(entry)));
+  assert.deepEqual(read({ location: "San Jose, CA" }), {
+    city: "San Jose",
+    state: "CA",
+    country: "US",
+  });
+  assert.deepEqual(read({ location: "Toronto, ON" }), {
+    city: "Toronto",
+    state: "ON",
+    country: "CA",
+  });
+  assert.deepEqual(read({ location: "London, United Kingdom" }), {
+    city: "London",
+    country: "United Kingdom",
+  });
+  assert.deepEqual(read({ location: "Remote" }), {});
+  assert.deepEqual(read({}), {});
+  assert.deepEqual(
+    read({
+      location: "Seattle, WA",
+      country: "Canada",
+      city: "Ottawa",
+      state: "ON",
+    }),
+    { city: "Ottawa", state: "ON", country: "Canada" },
+  );
+});
+
+test("Dayforce current employment preserves exact start date and leaves end date empty", async (t) => {
+  const h = await setup(
+    t,
+    `<section test-id="manual-application-dayforce-jobs"><button test-id="add-workhistory-record">Add</button></section>`,
+  );
+  h.doc.querySelector("button").onclick = () => {
+    const form = h.doc.createElement("form");
+    form.id = "workHistory-0";
+    form.innerHTML =
+      '<label>Start Date<input type="date" id="jobPostingApplication_workHistory_0_effectiveStart"></label><label>End Date<input type="date" id="jobPostingApplication_workHistory_0_effectiveEnd"></label><label>Current Job<input type="checkbox" id="jobPostingApplication_workHistory_0_isCurrent"></label>';
+    h.doc.querySelector("section").append(form);
+  };
+  const current = {
+    ...profile,
+    educationData: [],
+    jobData: [
+      { startDate: "2025-05-22", endDate: "2025-08", currentlyWorkHere: true },
+    ],
+  };
+  await h.fill((w, live) => w.dayforceFillApplication(current, live), {
+    root: h.doc.querySelector("section"),
+    current,
+  });
+  assert.equal(
+    h.value("#jobPostingApplication_workHistory_0_effectiveStart"),
+    "2025-05-22",
+  );
+  assert.equal(
+    h.value("#jobPostingApplication_workHistory_0_effectiveEnd"),
+    "",
+  );
+  assert.equal(h.doc.querySelector("[type=checkbox]").checked, true);
 });

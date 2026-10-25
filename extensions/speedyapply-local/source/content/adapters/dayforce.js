@@ -114,6 +114,7 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
       `workhistory`,
       profile.jobData,
       (entry, index) => {
+        const location = JobsProfileAnswers.historyLocation(entry);
         const field = (name) =>
           `#jobPostingApplication_workHistory_${index}_${name}`;
         return [
@@ -140,6 +141,35 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
             find: field(`isCurrent`),
             checked: entry.currentlyWorkHere === true ? true : undefined,
           },
+          {
+            name: "country",
+            find: field(`countryCode`),
+            answer: JobsProfileAnswers.countrySpec(location.country),
+            after: async (_node, live) => {
+              if (!location.state) return;
+              await JobsDOMWait.until(
+                () => {
+                  const state = document.querySelector(field(`stateCode`));
+                  return (
+                    !JobsPageActions.live(live) ||
+                    !state ||
+                    (!state.matches(':disabled, [aria-disabled="true"]') &&
+                      !state.closest(".ant-select-disabled"))
+                  );
+                },
+                { timeout: 5000 },
+              );
+            },
+          },
+          {
+            name: "state",
+            find: field(`stateCode`),
+            answer: JobsProfileAnswers.regionSpec(
+              location.state,
+              location.country,
+            ),
+          },
+          { name: "city", find: field(`city`), answer: location.city },
           {
             name: "description",
             find: field(`description`),

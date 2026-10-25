@@ -459,11 +459,11 @@ export function initializeProfileAnswers() {
               return false;
             if (facts.kind === "postalCode")
               return (
-                parts.length === 3 &&
+                parts.length >= 3 &&
                 !!facts.city &&
                 key(parts[1]) === key(facts.city)
               );
-            return parts.length === 2;
+            return true;
           },
         };
       }
@@ -638,6 +638,50 @@ export function initializeProfileAnswers() {
       if (pair) {
         result.tiers = [[value.trim(), ...pair]];
         result.query = pair[1];
+      }
+      return result;
+    }
+    function historyLocation(entry = {}) {
+      const explicit = Object.fromEntries(
+        ["city", "state", "country"]
+          .filter((key) => typeof entry[key] === "string" && entry[key].trim())
+          .map((key) => [key, entry[key].trim()]),
+      );
+      const parts =
+        typeof entry.location === "string"
+          ? entry.location.split(",").map((part) => part.trim())
+          : [];
+      const regionsFor = (value) =>
+        [
+          ["US", usStates],
+          ["CA", canadianRegions],
+        ].filter(([, regions]) =>
+          Object.entries(regions).some((pair) =>
+            pair.some((alias) => normalize(alias) === normalize(value)),
+          ),
+        );
+      /** @type {{city?:string, state?:string, country?:string}} */
+      let parsed = {};
+      if (parts.length === 3 && parts.every(Boolean))
+        parsed = { city: parts[0], state: parts[1], country: parts[2] };
+      else if (parts.length === 2 && parts.every(Boolean)) {
+        const regions = regionsFor(parts[1]);
+        if (regions.length === 1)
+          parsed = { city: parts[0], state: parts[1], country: regions[0][0] };
+        else if (country(parts[1], { exact: true }))
+          parsed = { city: parts[0], country: parts[1] };
+      }
+      if (
+        explicit.country &&
+        parsed.country &&
+        country(explicit.country, { exact: true }) !==
+          country(parsed.country, { exact: true })
+      )
+        parsed = {};
+      const result = { ...parsed, ...explicit };
+      if (!result.country && result.state) {
+        const regions = regionsFor(result.state);
+        if (regions.length === 1) result.country = regions[0][0];
       }
       return result;
     }
@@ -2931,6 +2975,7 @@ export function initializeProfileAnswers() {
       websiteTypeSpec,
       schoolSpec,
       locationSpec,
+      historyLocation,
       datePartSpec,
       countrySpec,
       regionSpec,

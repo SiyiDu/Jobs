@@ -1,5 +1,6 @@
-// Account secrets are only needed by these sign-in adapters. A frame or an
-// unrelated page must never receive them merely because it hosts our script.
+// Account secrets stay on supported HTTPS origins. Embedded sign-in pages
+// must report the same actual origin as their URL and top-level page;
+// an opaque sandbox or unrelated frame must never receive the account.
 const domains = [
   "myworkdayjobs.com",
   "myworkdaysite.com",
@@ -20,7 +21,10 @@ export function canReadAccount(sender) {
     const page = new URL(sender.url),
       tab = new URL(sender.tab?.url);
     return (
-      sender.frameId === 0 &&
+      Number.isInteger(sender.frameId) &&
+      sender.frameId >= 0 &&
+      (sender.origin === page.origin ||
+        (sender.frameId === 0 && sender.origin === undefined)) &&
       page.protocol === "https:" &&
       page.origin === tab.origin &&
       !page.username &&

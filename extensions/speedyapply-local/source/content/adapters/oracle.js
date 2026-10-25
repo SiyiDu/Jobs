@@ -1,5 +1,6 @@
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
+import { JobsOptionMatch } from "../../../src/custom/option-match.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -8,6 +9,7 @@ import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsSubmissionGuard } from "../../../src/custom/submission-guard.js";
+import { JobsJobMatch } from "../../../src/custom/job-match.js";
 import { jobsUploadResume } from "../shared/dom-controls.js";
 // Oracle Recruiting Candidate Experience. The host route deliberately excludes
 // Taleo, job descriptions, sign-in and candidate self-service pages.
@@ -156,7 +158,7 @@ function oracleHistoryIdentity(label, entry) {
     ? [entry.fieldOfStudy, entry.school]
     : label === "Experience"
       ? [entry.jobTitle, entry.company]
-      : [entry.language];
+      : [label === "Skills" ? entry.skill : entry.language];
 }
 function oracleHistoryMatches(label, entry, values) {
   const norm = (value) =>
@@ -173,6 +175,11 @@ function oracleHistoryMatches(label, entry, values) {
       ),
     ];
   const expected = oracleHistoryIdentity(label, entry);
+  if (label === "Skills")
+    return !!JobsOptionMatch.pick(
+      [values[0] || ""],
+      JobsProfileAnswers.skillSpec(entry.skill),
+    );
   return expected.every(
     (value, index) =>
       value &&
@@ -182,14 +189,43 @@ function oracleHistoryMatches(label, entry, values) {
         : norm(values[index]) === norm(value)),
   );
 }
-async function oracleFillHistoryEntry(region, label, entry) {
+async function oracleFillHistoryEntry(
+  region,
+  label,
+  entry,
+  canProceed = () => true,
+) {
   const answers = JobsProfileAnswers,
+    location = answers.historyLocation(entry),
     question = (text) => () =>
       JobsControlFields.create(document, () => region)
         .scan()
         .find((row) => row.public.question === text)?.node;
+  const bind = async (bindings) => {
+    const requested = bindings.filter(
+      (binding) =>
+        binding.find() &&
+        (binding.checked !== undefined ||
+          (binding.answer != null && binding.answer !== "")),
+    );
+    const results = await JobsFormPipeline.bind(requested, { canProceed });
+    return (
+      requested.length > 0 &&
+      results.length === requested.length &&
+      results.every(Boolean)
+    );
+  };
+  if (label === "Skills")
+    return bind([
+      oracleBinding(
+        region,
+        "skill",
+        'input[name="skills"]',
+        answers.skillSpec(entry.skill),
+      ),
+    ]);
   if (label === "Education")
-    return JobsFormPipeline.bind([
+    return bind([
       oracleBinding(region, "major", 'input[name="major"]', entry.fieldOfStudy),
       // The shared degree rule over this list's own options (subtype, then level).
       {
@@ -214,7 +250,7 @@ async function oracleFillHistoryEntry(region, label, entry) {
       ...oracleMonthBindings(region, "dateAcquired", entry.endDate),
     ]);
   if (label === "Experience")
-    return JobsFormPipeline.bind(
+    return bind(
       [
         oracleBinding(
           region,
@@ -234,6 +270,18 @@ async function oracleFillHistoryEntry(region, label, entry) {
           'textarea[name="responsibilities"]',
           entry.description,
         ),
+        oracleBinding(
+          region,
+          "country",
+          'input[name="countryCode"]',
+          answers.countrySpec(location.country),
+        ),
+        oracleBinding(
+          region,
+          "city",
+          'input[name="employerCity"]',
+          location.city,
+        ),
         ...oracleMonthBindings(region, "startDate", entry.startDate),
         entry.currentlyWorkHere === true
           ? {
@@ -250,7 +298,7 @@ async function oracleFillHistoryEntry(region, label, entry) {
           : oracleMonthBindings(region, "endDate", entry.endDate)),
       ].filter(Boolean),
     );
-  return JobsFormPipeline.bind([
+  return bind([
     oracleBinding(
       region,
       "language",
@@ -278,9 +326,17 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
     ["Education", profile.educationData],
     ["Experience", profile.jobData],
     ["Languages", profile.languageData],
+    [
+      "Skills",
+      profile.skillsData
+        ?.filter((skill) => typeof skill === "string" && skill.trim())
+        .map((skill) => ({ skill })),
+    ],
   ]) {
     const region = [...root.querySelectorAll('[role="region"]')].find(
-      (node) => node.getAttribute("aria-label")?.trim() === label,
+      (node) =>
+        node.getAttribute("aria-label")?.trim() === label ||
+        (label === "Skills" && node.querySelector(".skills-desired")),
     );
     if (!region || !entries?.length) continue;
     try {
@@ -317,7 +373,9 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
             ? ["major", "educationalEstablishment"]
             : label === "Experience"
               ? ["jobTitle", "employerName"]
-              : ["contentItemId"];
+              : label === "Skills"
+                ? ["skills"]
+                : ["contentItemId"];
         const values = names.map(
           (name) => region.querySelector(`input[name="${name}"]`)?.value,
         );
@@ -378,9 +436,16 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
             break;
           }
         }
-        await oracleFillHistoryEntry(region, label, entry);
+        // Each editor is a separate record, even when its labels and DOM IDs repeat.
+        JobsControlFields.beginEntry(region);
+        const filled = await oracleFillHistoryEntry(
+          region,
+          label,
+          entry,
+          canProceed,
+        );
         const reader = JobsControlFields.create(document, () => region);
-        if (!reader.state().ready) {
+        if (!filled || !reader.state().ready) {
           complete = false;
           break;
         }
@@ -442,40 +507,90 @@ async function oracleFillApplication(root, profile, canProceed = () => true) {
 // history, then the rules, AI for remaining required answers and review.
 // A final submit is intentionally left manual until live success/consent
 // paths have been validated across Oracle tenants.
-async function oracleRunApplication({
-  setMessage,
-  getProfile,
-  autofillSettings,
-  ctx: context,
-}) {
-  const root = await JobsDOMWait.until(
-    () =>
-      document.querySelector(JobsPlatformConfig.structure.oracle.ready) &&
-      document.querySelector(JobsPlatformConfig.structure.oracle.root),
-    { root: document, timeout: 10000 },
-  );
-  if (!root) return;
-  JobsSubmissionGuard?.trackManualSubmit(
-    root,
-    JobsPlatformConfig.structure.oracle.manualSubmitText,
-  );
-  const url = location.href,
-    canProceed = () =>
-      root.isConnected && location.href === url && !context?.isInvalid;
-  const profile = await getProfile();
-  if (!canProceed()) return;
-  const fill = () =>
-    JobsAutomatic.advance({
+function oracleRunApplication({ setMessage, getProfile, ctx: context }) {
+  const structure = JobsPlatformConfig.structure.oracle,
+    jobUrl = location.href;
+  let step,
+    stopped = false,
+    pending = Promise.resolve();
+  const current = (owner) =>
+    !stopped &&
+    !context?.isInvalid &&
+    step === owner &&
+    !owner.released &&
+    owner.root.isConnected &&
+    owner.ready.isConnected &&
+    location.href === owner.url;
+  const run = async (owner) => {
+    if (!current(owner)) return;
+    setMessage("preparing");
+    const profile = await getProfile();
+    if (!current(owner)) return;
+    const root = owner.root,
+      canProceed = () => current(owner);
+    JobsSubmissionGuard?.trackManualSubmit(root, structure.manualSubmitText);
+    const fill = () =>
+      JobsAutomatic.advance({
+        root,
+        profile,
+        action: "fill",
+        retry: true,
+        setMessage,
+        canProceed,
+        fill: (proceed) => oracleFillApplication(root, profile, proceed),
+      });
+    JobsPageSession?.setAutofill(fill);
+    await fill();
+  };
+  const release = () => {
+    if (step && !step.released) {
+      step.released = true;
+      JobsAutomatic.release(step.root);
+    }
+  };
+  const check = () => {
+    if (stopped || context?.isInvalid) return;
+    const root = document.querySelector(structure.root),
+      ready = document.querySelector(structure.ready);
+    if (step && !current(step)) release();
+    if (!root || !ready || !JobsJobMatch.same(jobUrl, location.href)) return;
+    // URL-first navigation waits for new markup. A form mounted under the
+    // previous URL must also resume when its own URL arrives later.
+    const sameForm = root === step?.root && ready === step?.ready;
+    if (sameForm && (location.href === step.url || !step.awaitingRoute)) return;
+    const awaitingRoute = !!step && !sameForm && step.url === location.href;
+    release();
+    const owner = {
       root,
-      profile,
-      action: "fill",
-      retry: true,
-      setMessage,
-      canProceed,
-      fill: (current) => oracleFillApplication(root, profile, current),
-    });
-  JobsPageSession?.setAutofill(fill);
-  await fill();
+      ready,
+      url: location.href,
+      released: false,
+      awaitingRoute,
+    };
+    step = owner;
+    pending = pending
+      .then(() => run(owner))
+      .catch((error) => {
+        if (current(owner)) setMessage(error.message);
+      });
+  };
+  const observer = new MutationObserver(check);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+  window.addEventListener("jobs:locationchange", check);
+  const stop = () => {
+    stopped = true;
+    observer.disconnect();
+    window.removeEventListener("jobs:locationchange", check);
+    window.removeEventListener("pagehide", stop);
+    release();
+  };
+  context?.onInvalidated?.(stop);
+  window.addEventListener("pagehide", stop, { once: true });
+  check();
+  return pending;
 }
 
 export {

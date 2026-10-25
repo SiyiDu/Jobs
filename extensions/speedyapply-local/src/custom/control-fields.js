@@ -436,11 +436,14 @@ export function initializeControlFields() {
         );
         // The caller passes the field's one decision (its spec, answer and
         // several answers); reading options never decides an answer. Each search
-        // term in turn: the first results the rule can pick from are read, else
-        // the first results found (candidates for the model).
+        // term in turn: use results the rule can pick from, otherwise restore
+        // the unfiltered list for the model (a city may be offered as a region).
         let options = [];
         if (component(row.node))
-          for (const term of searchTerms(context.optionSpec, context.answer)) {
+          for (const term of new Set([
+            ...searchTerms(context.optionSpec, context.answer ?? ""),
+            "",
+          ])) {
             const found =
               (await component(row.node).api.readOptions(row.node, active, {
                 ...context,
@@ -452,7 +455,8 @@ export function initializeControlFields() {
               term,
             );
             if (!current()) return [];
-            if (found.length && !options.length) options = found;
+            if (found.length && (!options.length || term === ""))
+              options = found;
             if (
               found.length &&
               (!context.optionSpec ||

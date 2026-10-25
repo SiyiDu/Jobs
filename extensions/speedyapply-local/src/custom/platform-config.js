@@ -32,6 +32,9 @@ export function initializePlatformConfig() {
       return label.startsWith(prefix) ? label : prefix + label;
     }
     const dayforce = {
+      // Optional blanks are complete; profile bindings may fill known facts,
+      // but supplemental AI must not invent work for an unused field.
+      optionalSupplement: false,
       // Saving one record removes its inputs before the next editor appears.
       // Its fields must not follow same-named inputs into another record.
       fieldScope: dayforceRecord,
@@ -547,6 +550,24 @@ export function initializePlatformConfig() {
       errorSelector: ".error-container .error",
     };
     const lever = {
+      // One question owns the same-named choices; a lone acknowledgment stays
+      // boolean. Keep unrelated permissions separate even in the same wrapper.
+      choiceGroup(node) {
+        if (!node.matches(".application-field")) return null;
+        const options = [...node.querySelectorAll('input[type="checkbox"]')];
+        return options.length > 1 &&
+          options[0].name &&
+          options.every((option) => option.name === options[0].name)
+          ? { multiple: true, requiredAsGroup: true }
+          : null;
+      },
+      discover(scope) {
+        return [
+          ...(scope.matches?.(".application-field") ? [scope] : []),
+          ...scope.querySelectorAll(".application-field"),
+        ].filter((node) => lever.choiceGroup(node));
+      },
+      required: (node) => node.matches(".application-field.required-field"),
       // Follow-ups live in adjacent question items within one card's list.
       // Never cross a card heading to borrow another question's answer.
       answerParent(node) {

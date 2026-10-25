@@ -182,6 +182,12 @@ async function workableAddEntries(
       }))
     )
       return { hold: `${name} entry was not saved` };
+    // Closing the editor precedes Workable's debounced dirty-state reset.
+    // Let that section settle before another editor can capture stale flags,
+    // including after the last entry, before the pipeline reaches navigation.
+    await JobsFormPipeline.quiet(scope, { interval: 300 });
+    if (!JobsPageActions.live(canProceed))
+      return { hold: `${name} filling stopped` };
   }
 }
 function workableFormatMonth(monthValue) {

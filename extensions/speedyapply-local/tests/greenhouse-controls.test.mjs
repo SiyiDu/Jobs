@@ -803,6 +803,14 @@ test("the rules answer school and place searches; other gaps reach AI with real 
       labels: ["A", "B", "C"],
       answer: ["A", "C"],
     },
+    {
+      id: "tenant_large_catalog",
+      multi: true,
+      finite: true,
+      question: "Which catalog entries apply?",
+      labels: Array.from({ length: 240 }, (_, i) => "Catalog entry " + i),
+      answer: ["Catalog entry 17", "Catalog entry 239"],
+    },
   ];
   for (const config of cases) {
     const f = fixture(config),
@@ -1016,6 +1024,59 @@ test("Greenhouse multiple choices read committed pills, add exact options and re
       ["B", "C"],
       "unknown answer cannot erase existing selections",
     );
+  } finally {
+    f.close();
+  }
+});
+
+test("large fixed multi-select catalogs retain all offered options and commit exact selections", async () => {
+  const labels = Array.from({ length: 240 }, (_, i) => "Catalog entry " + i);
+  const f = fixture({
+    id: "question_large_catalog",
+    question: "Which catalog entries apply?",
+    multi: true,
+    finite: true,
+    labels,
+  });
+  try {
+    const writer = w.JobsControlFields.create(w.document, () => w.document, {
+      write: true,
+    });
+    assert.equal(writer.scan()[0].public.type, "select-multiple");
+    const options = await writer.readOptions(writer.scan()[0]);
+    assert.deepEqual(
+      Array.from(options, (option) => option.label),
+      labels,
+    );
+    assert.deepEqual(f.clicks, [], "reading options cannot select an answer");
+    await writer.apply(writer.scan()[0], [labels[17], labels[239]]);
+    assert.deepEqual(f.clicks, [labels[17], labels[239]]);
+    assert.equal(
+      writer.response(writer.scan()[0]).response,
+      labels[17] + "; " + labels[239],
+    );
+    assert.equal(writer.state().ready, true);
+  } finally {
+    f.close();
+  }
+});
+
+test("fixed catalogs beyond the shared option limit stay unselected", async () => {
+  const f = fixture({
+    id: "question_oversized_catalog",
+    question: "Which catalog entries apply?",
+    multi: true,
+    finite: true,
+    labels: Array.from({ length: 1001 }, (_, i) => "Catalog entry " + i),
+  });
+  try {
+    const writer = w.JobsControlFields.create(w.document, () => w.document, {
+      write: true,
+    });
+    const options = await writer.readOptions(writer.scan()[0]);
+    assert.equal(options.length, 0);
+    assert.deepEqual(f.clicks, []);
+    assert.equal(f.reader.scan()[0].public.filled, false);
   } finally {
     f.close();
   }
