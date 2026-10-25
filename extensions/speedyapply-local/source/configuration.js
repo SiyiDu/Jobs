@@ -1,6 +1,11 @@
+import { receiptMatches } from "../src/custom/receipt-sites.js";
 // Static injection is limited to known ATS and job pages. Listed custom
 // domains are resolved and injected by the worker when a tab completes.
 export const applicationMatches = [
+  ...receiptMatches,
+  "https://account.amazon.jobs/*",
+  "https://amazon.jobs/*",
+  "https://www.amazon.jobs/*",
   "*://*.myworkdayjobs.com/*",
   "*://*.myworkdaysite.com/*",
   "*://*.greenhouse.io/*",

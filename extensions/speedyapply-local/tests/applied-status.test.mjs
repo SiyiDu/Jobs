@@ -24,6 +24,20 @@ const url =
   "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_01879030";
 const quote = "You already applied to this job.";
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const amazonUrl =
+  "https://account.amazon.jobs/en-US/applicant/jobs/12345678/summary?result=success";
+const amazonReceipt =
+  "Thank you for applying! Your application for Example Engineer (Job ID: 12345678) has been submitted. Please take a look at the following steps to complete your application.";
+const amazonHtml = `<h1 class="submission-complete">Next steps of your application</h1><div class="col-sm-8"><p>${amazonReceipt}</p></div>`;
+const dayforceUrl =
+  "https://jobs.dayforcehcm.com/fixture/candidateportal/jobs/123/apply/success?canUpdateProfile=yes";
+const dayforceReceipt = "Congratulations, your application has been submitted.";
+const dayforceHtml = `<h1>Example Engineer</h1><h2>${dayforceReceipt} The confirmation number is EXAMPLE123. You must save this confirmation number now.</h2>`;
+const smartUrl =
+  "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/12345678/success";
+const smartQuote =
+  "Your application for Example Engineer at Fixture has been submitted successfully.";
+const smartHtml = `<oc-success-page-content><div data-test="success-page"><h2 data-test="success-page-confirmation">Application submitted!</h2><p>${smartQuote} You’ll receive a confirmation email shortly.</p></div></oc-success-page-content>`;
 async function until(check) {
   for (let i = 0; i < 80 && !check(); i++) await tick();
   assert(check());
@@ -79,6 +93,301 @@ function page(
     change: () => listeners.forEach((fn) => fn({ jobsSyncV1: {} }, "local")),
   };
 }
+test("SmartRecruiters' visible success page confirms without starting an adapter or reading a Profile", async (t) => {
+  const h = page(t, smartHtml, smartUrl);
+  await until(() => h.confirmations() === 1);
+  assert.equal(h.sent[0].type, "jobs:applied-status-observed");
+  assert.equal(h.sent[0].quote, smartQuote);
+  assert.equal(h.sent[0].jobTitle, "Example Engineer");
+  assert.equal(h.sent[0].companyName, "Fixture");
+  assert(h.sent.every((m) => m.type === "jobs:applied-status-observed"));
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.messages.at(-1), "confirmed");
+});
+test("a newly attached receipt presenter cannot replay another SPA location's confirmation", async (t) => {
+  const h = page(t, smartHtml, smartUrl);
+  await until(() => h.confirmations() === 1);
+  h.w.history.replaceState({}, "", smartUrl.replace("12345678", "87654321"));
+  h.w.document.body.replaceChildren();
+  const messages = [];
+  h.w.JobsAppliedStatus.attach((message) => messages.push(message));
+  assert.deepEqual(messages, []);
+});
+test("SmartRecruiters receipt needs its success route and both visible acceptance markers", async (t) => {
+  for (const [html, href] of [
+    [
+      smartHtml.replace(
+        "has been submitted successfully",
+        "has not been submitted",
+      ),
+      smartUrl,
+    ],
+    [
+      smartHtml.replace("Application submitted!", "Application pending"),
+      smartUrl,
+    ],
+    [`<div hidden>${smartHtml}</div>`, smartUrl],
+    [smartHtml.replace("<p>", '<p style="display:none">'), smartUrl],
+    [smartHtml, smartUrl.replace("/success", "/screening")],
+    [
+      smartHtml,
+      smartUrl.replace(
+        "smartrecruiters.com",
+        "smartrecruiters.com.example.test",
+      ),
+    ],
+    ["<h1>Application submitted!</h1>", smartUrl],
+  ]) {
+    const h = page(t, html, href);
+    await tick();
+    assert.equal(h.sent.length, 0, href);
+  }
+});
+test("SmartRecruiters success attribution rechecks the current receipt and records its posting identity", async (t) => {
+  const h = page(t, smartHtml, smartUrl);
+  const live = h.w.detectAppliedStatus();
+  const writes = [];
+  const context = vm.createContext({
+    URL,
+    JobsJobMatch,
+    publicJobUrl,
+    chrome: { tabs: { sendMessage: async () => live } },
+    JobsSync: {
+      resolveJob: async () => ({
+        state: "matched",
+        application: { confirmed: false },
+      }),
+      record: async (...args) => writes.push(args),
+    },
+  });
+  vm.runInContext(worker, context);
+  const sender = {
+    documentId: "doc",
+    frameId: 0,
+    tab: { id: 1 },
+    url: smartUrl,
+  };
+  await context.recordAppliedStatus(live, sender);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0].jobLink, smartUrl.replace("/success", ""));
+  assert.equal(writes[0][0].jobTitle, "Example Engineer");
+  assert.equal(writes[0][1].proof, "ats_confirmation");
+  live.quote = "Changed receipt";
+  await assert.rejects(
+    context.recordAppliedStatus({ ...live, quote: smartQuote }, sender),
+    /changed/i,
+  );
+  assert.equal(writes.length, 1);
+});
+test("Dayforce receipt mounts after SPA navigation, retries delivery and confirms without a form", async (t) => {
+  let attempts = 0;
+  const h = page(
+    t,
+    "<main></main>",
+    dayforceUrl.replace("success", "manualApplication"),
+    async () => {
+      if (++attempts === 1) throw Error("offline");
+      return { data: { ok: true, state: "confirmed" } };
+    },
+  );
+  await tick();
+  assert.equal(attempts, 0);
+  h.w.history.replaceState({}, "", dayforceUrl);
+  h.w.document.querySelector("main").innerHTML = dayforceHtml;
+  await until(() => attempts === 1);
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await until(() => h.confirmations() === 1);
+  assert.equal(h.sent[1].quote, dayforceReceipt);
+  assert.equal(h.sent[1].jobTitle, "Example Engineer");
+  assert(!JSON.stringify(h.sent).includes("EXAMPLE123"));
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(attempts, 2);
+});
+test("Dayforce receipt requires visible acceptance on the job's success route", async (t) => {
+  for (const [html, href] of [
+    ["<h1>Success | Dayforce Jobs</h1>", dayforceUrl],
+    [
+      dayforceHtml.replace("has been submitted", "has not been submitted"),
+      dayforceUrl,
+    ],
+    [`<div hidden>${dayforceHtml}</div>`, dayforceUrl],
+    [`<div style="display:none">${dayforceHtml}</div>`, dayforceUrl],
+    [dayforceHtml, dayforceUrl.replace("success", "manualApplication")],
+    [dayforceHtml, dayforceUrl.replace("jobs/123", "jobs")],
+    [
+      dayforceHtml,
+      dayforceUrl.replace("dayforcehcm.com", "dayforcehcm.com.example.test"),
+    ],
+  ]) {
+    const h = page(t, html, href);
+    await tick();
+    assert.equal(h.sent.length, 0, href);
+  }
+});
+test("Dayforce direct success-page visit records the public posting and rechecks the live receipt", async (t) => {
+  for (const prefix of ["", "/en-US"]) {
+    const href = dayforceUrl.replace("/fixture/", prefix + "/fixture/");
+    const h = page(t, dayforceHtml, href);
+    const writes = [];
+    let live = h.w.detectAppliedStatus();
+    const context = vm.createContext({
+      URL,
+      JobsJobMatch,
+      publicJobUrl,
+      chrome: { tabs: { sendMessage: async () => live } },
+      JobsSync: {
+        resolveJob: async (url) => {
+          assert.equal(url, href.split("/apply/")[0]);
+          return { state: "unmatched" };
+        },
+        record: async (...args) => writes.push(args),
+      },
+    });
+    vm.runInContext(worker, context);
+    const sender = {
+      documentId: "dayforce-doc",
+      frameId: 0,
+      tab: { id: 12 },
+      url: href,
+    };
+    assert.equal(
+      (
+        await context.recordAppliedStatus(
+          { ...live, jobTitle: "Forged" },
+          sender,
+        )
+      ).state,
+      "pending",
+    );
+    assert.equal(writes[0][0].jobLink, href.split("/apply/")[0]);
+    assert.equal(writes[0][0].jobTitle, "Example Engineer");
+    assert.equal(writes[0][1].proof, "ats_confirmation");
+    live = null;
+    await assert.rejects(
+      context.recordAppliedStatus(
+        { url: href, quote: dayforceReceipt },
+        sender,
+      ),
+      /changed/,
+    );
+    assert.equal(writes.length, 1);
+  }
+});
+test("Amazon confirmation is observed without a filling adapter and retries offline delivery", async (t) => {
+  let attempts = 0;
+  const h = page(t, "<main></main>", amazonUrl, async () => {
+    if (++attempts === 1) throw Error("offline");
+    return { data: { ok: true, state: "confirmed" } };
+  });
+  h.w.document.querySelector("main").innerHTML = amazonHtml;
+  await until(() => attempts === 1);
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await until(() => h.confirmations() === 1);
+  assert.equal(h.sent[1].type, "jobs:applied-status-observed");
+  assert.equal(h.sent[1].jobTitle, "Example Engineer");
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(attempts, 2);
+});
+test("Amazon apex, www and account receipt hosts all retain the same job attribution", async (t) => {
+  for (const host of [
+    "amazon.jobs",
+    "www.amazon.jobs",
+    "account.amazon.jobs",
+  ]) {
+    const h = page(
+      t,
+      amazonHtml,
+      amazonUrl.replace("account.amazon.jobs", host),
+    );
+    await until(() => h.confirmations() === 1);
+    assert.equal(h.sent[0].quote, amazonReceipt);
+    assert.equal(h.sent[0].jobTitle, "Example Engineer");
+  }
+  for (const host of ["fake.amazon.jobs", "amazon.jobs.example.test"]) {
+    const h = page(
+      t,
+      amazonHtml,
+      amazonUrl.replace("account.amazon.jobs", host),
+    );
+    await tick();
+    assert.equal(h.sent.length, 0);
+  }
+});
+test("Amazon needs the visible receipt and matching job ID, not a success URL, draft or hidden template", async (t) => {
+  for (const [html, href] of [
+    ["<h1 class='submission-complete'>Next steps</h1>", amazonUrl],
+    [amazonHtml.replace("12345678", "12345679"), amazonUrl],
+    [
+      amazonHtml.replace("has been submitted", "has not been submitted"),
+      amazonUrl,
+    ],
+    [`<div hidden>${amazonHtml}</div>`, amazonUrl],
+    [`<div style="opacity:0">${amazonHtml}</div>`, amazonUrl],
+    [amazonHtml, amazonUrl.replace("account.amazon.jobs", "example.test")],
+    [amazonHtml, amazonUrl.replace("summary?result=success", "apply")],
+    [amazonHtml, amazonUrl.replace("success", "error")],
+  ]) {
+    const h = page(t, html, href);
+    await tick();
+    assert.equal(h.sent.length, 0, href + " " + html);
+  }
+});
+test("Amazon receipt uses public posting identity and live metadata even outside the job board", async (t) => {
+  const h = page(t, amazonHtml, amazonUrl);
+  const writes = [];
+  let live = h.w.detectAppliedStatus(),
+    checks = 0;
+  const context = vm.createContext({
+    URL,
+    JobsJobMatch,
+    publicJobUrl,
+    chrome: {
+      tabs: {
+        sendMessage: async () => {
+          checks++;
+          return live;
+        },
+      },
+    },
+    JobsSync: {
+      resolveJob: async (url) => {
+        assert.equal(url, "https://amazon.jobs/en/jobs/12345678");
+        return { state: "unmatched" };
+      },
+      record: async (...args) => writes.push(args),
+    },
+  });
+  vm.runInContext(worker, context);
+  const sender = {
+    documentId: "amazon-doc",
+    frameId: 0,
+    tab: { id: 12 },
+    url: amazonUrl,
+  };
+  const result = await context.recordAppliedStatus(
+    { ...live, jobTitle: "Forged" },
+    sender,
+  );
+  assert.equal(result.state, "pending");
+  assert.equal(checks, 2);
+  assert.equal(writes[0][0].jobTitle, "Example Engineer");
+  assert.equal(writes[0][0].companyName, "Amazon");
+  assert.equal(writes[0][0].jobLink, "https://amazon.jobs/en/jobs/12345678");
+  assert.equal(writes[0][1].proof, "ats_confirmation");
+  live = null;
+  await assert.rejects(
+    context.recordAppliedStatus(
+      { url: amazonUrl, quote: amazonReceipt },
+      sender,
+    ),
+    /changed/,
+  );
+  assert.equal(writes.length, 1);
+});
 test("already-applied Review error and initial posting badge backfill without clicking or needing a prior attempt", async (t) => {
   for (const html of [
     `<main><ol><li><b>Error - Page Error</b><p>${quote}</p></li></ol><button>Submit</button></main>`,

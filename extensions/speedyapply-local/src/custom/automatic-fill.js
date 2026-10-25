@@ -34,6 +34,7 @@ import {
   reviewShape,
   answerNeedsReview,
   reviewFailure,
+  failurePhase,
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
 let initialized = false;
@@ -69,14 +70,6 @@ export function initializeAutomaticFill() {
           return ids.get(row.node);
         })
         .join(",");
-    function failurePhase(root) {
-      const state = JobsControlFields.create(document, () => root).state();
-      return state.phase === "site-error"
-        ? "site-error"
-        : state.phase === "complete-required"
-          ? "complete-required"
-          : "complete-manually";
-    }
     function observe(options) {
       let active = true,
         failed = false,
@@ -485,13 +478,7 @@ export function initializeAutomaticFill() {
           if (!record.current()) controller.abort("invalidated");
           else if (!needsReview()) flow.block();
           note("auto_blocked", null, error.message || String(error));
-          setMessage(
-            /Profile|资料/.test(error.message || "")
-              ? "profile-unavailable"
-              : needsReview()
-                ? "ai-review"
-                : failurePhase(root),
-          );
+          setMessage(failurePhase(root, error, needsReview()));
           return false;
         })
         .finally(() => {
@@ -819,7 +806,7 @@ export function initializeAutomaticFill() {
           } catch (error) {
             flow.block();
             note("auto_blocked", null, error.message);
-            setMessage(failurePhase(root));
+            setMessage(failurePhase(root, error));
             return false;
           }
         } finally {

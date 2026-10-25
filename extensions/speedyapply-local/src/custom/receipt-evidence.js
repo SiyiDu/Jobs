@@ -1,0 +1,186 @@
+import { receiptSite, receiptPosting, jazzhrPosting } from "./receipt-sites.js";
+
+const excluded =
+  "script,style,template,noscript,nav,footer,aside,blockquote,tr,li,article,[role='row'],[data-job-id],[data-jobs-ui],[data-jobs-owner],[itemprop='description'],.job-description,.jobDescription,[data-testid='job-description']";
+function visible(node) {
+  if (
+    !node?.isConnected ||
+    node.closest("[hidden],[inert],[aria-hidden='true']")
+  )
+    return false;
+  for (let p = node; p; p = p.parentElement) {
+    const style = node.ownerDocument.defaultView.getComputedStyle(p);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse" ||
+      style.opacity === "0"
+    )
+      return false;
+    if (p.tagName === "DETAILS" && !p.hasAttribute("open")) return false;
+  }
+  return true;
+}
+// Generic text scans exclude unrelated page regions. Explicit platform
+// success containers need visibility, but may legitimately live in an article.
+export function receiptVisible(node) {
+  return visible(node) && !node.closest(excluded);
+}
+function text(node) {
+  if (!receiptVisible(node) || node.closest("textarea,input,select,option"))
+    return "";
+  return [...node.childNodes]
+    .map((child) =>
+      child.nodeType === 3
+        ? child.textContent
+        : child.nodeType === 1
+          ? text(child)
+          : "",
+    )
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+// These are complete acceptance statements, not arbitrary occurrences of
+// "success", "submitted", "thank you", a URL parameter or a disabled button.
+const acceptance =
+  /^(?:(?:Congratulations|Thank you for (?:applying|your application))[!.]\s*)?(?:(?:Your (?:job )?application|Application) (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)(?: successfully)?|We(?: have|'ve|’ve) received your (?:job )?application|You(?: have|'ve|’ve) (?:successfully )?submitted your (?:job )?application)(?:[!.](?=\s|$)|$)/i;
+
+export function detectReceiptEvidence(doc) {
+  const site = receiptSite(doc?.location?.href);
+  if (!site) return null;
+  if (site === "janestreet") {
+    const heading = doc.querySelector("#thanks-modal h4");
+    return text(heading) === "Thank you for your application."
+      ? { url: doc.location.href, quote: text(heading) }
+      : null;
+  }
+  if (site === "eightfold") {
+    for (const node of doc.querySelectorAll(
+      "#form-submission-success-message,[data-test-id='success-form']",
+    )) {
+      const quote = text(node);
+      if (
+        quote &&
+        quote.length <= 500 &&
+        !/\b(?:not|error|failed|unable|draft)\b/i.test(quote)
+      )
+        return { url: doc.location.href, quote };
+    }
+  }
+  for (const node of doc.querySelectorAll(
+    "h1,h2,h3,h4,p,[role='status'],[role='alert'],[role='dialog']",
+  )) {
+    const quote = text(node);
+    if (
+      !quote ||
+      quote.length > 700 ||
+      /[?]|\b(?:not|never|failed|unable|draft|withdrawn|removed|remaining open position|will be submitted|if you|once you)\b/i.test(
+        quote,
+      )
+    )
+      continue;
+    const match = quote.match(acceptance);
+    if (!match) continue;
+    if (
+      !receiptPosting(doc.location.href) &&
+      !node.closest("[role='dialog'],[role='status'],[role='alert']") &&
+      !/(?:thank|success|confirm|submitted|applicationcomplete)/i.test(
+        doc.location.pathname,
+      )
+    )
+      continue;
+    // In a candidate list, a receipt in another row cannot confirm this job.
+    if (node.closest("tr,li,[role='row'],article,[data-job-id]")) continue;
+    return { url: doc.location.href, quote: match[0].trim() };
+  }
+  return null;
+}
+
+export function detectRoutedReceiptEvidence(doc, jobUrl) {
+  if (jazzhrPosting(doc.location.href)?.confirmation) {
+    const heading = [...doc.querySelectorAll('h1,h2,h3,[role="heading"]')].find(
+      (node) =>
+        receiptVisible(node) &&
+        /^Your application has been received\.$/i.test(node.textContent.trim()),
+    );
+    return heading
+      ? {
+          url: doc.location.href,
+          quote: heading.textContent.trim(),
+          jobTitle: "",
+          companyName: "",
+        }
+      : null;
+  }
+  if (new URL(jobUrl).hostname === "jobs.smartrecruiters.com") {
+    const container = doc.querySelector("oc-success-page-content");
+    const heading = container?.querySelector(
+      '[data-test="success-page-confirmation"]',
+    );
+    if (
+      !heading ||
+      !visible(heading) ||
+      !/^Application submitted!$/i.test(heading.textContent.trim())
+    )
+      return null;
+    for (const node of container.querySelectorAll("p")) {
+      const match = node.textContent
+        .replace(/\s+/g, " ")
+        .trim()
+        .match(
+          /^(Your application for (.+) at (.+) has been submitted successfully\.)(?:\s|$)/,
+        );
+      if (!match || !visible(node)) continue;
+      return {
+        url: doc.location.href,
+        quote: match[1],
+        jobTitle: match[2],
+        companyName: match[3],
+      };
+    }
+    return null;
+  }
+  if (new URL(jobUrl).hostname === "jobs.dayforcehcm.com") {
+    for (const node of doc.querySelectorAll('h1,h2,h3,[role="heading"]')) {
+      const match = node.textContent
+        .replace(/\s+/g, " ")
+        .trim()
+        .match(
+          /^(Congratulations, your application has been submitted\.)(?:\s|$)/i,
+        );
+      if (!match || !visible(node)) continue;
+      const title = [...doc.querySelectorAll("h1")].find(
+        (heading) => heading !== node && visible(heading),
+      );
+      return {
+        url: doc.location.href,
+        // The confirmation number is unnecessary for acceptance or attribution.
+        quote: match[1],
+        jobTitle: title?.textContent.replace(/\s+/g, " ").trim() || "",
+        companyName: "",
+      };
+    }
+    return null;
+  }
+  // Observed Amazon summary: a completion heading and a separate paragraph
+  // explicitly naming the submitted Job ID. A URL or heading alone is not proof.
+  if (![...doc.querySelectorAll("h1.submission-complete")].some(visible))
+    return null;
+  const jobId = new URL(jobUrl).pathname.split("/").at(-1);
+  for (const node of doc.querySelectorAll(".col-sm-8 > p")) {
+    const quote = node.textContent.replace(/\s+/g, " ").trim();
+    const match = quote.match(
+      /^Thank you for applying! Your application for (.+) \(Job ID: (\d+)\) has been submitted\.(?: |$)/,
+    );
+    if (quote.length > 1500 || !match || match[2] !== jobId || !visible(node))
+      continue;
+    return {
+      url: doc.location.href,
+      quote,
+      jobTitle: match[1],
+      companyName: "Amazon",
+    };
+  }
+  return null;
+}

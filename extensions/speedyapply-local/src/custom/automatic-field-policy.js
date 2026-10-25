@@ -1,6 +1,19 @@
 import { stableStringify } from "./stable-value.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
+import { JobsControlFields } from "./control-fields.js";
+
+export function failurePhase(root, error = null, review = false) {
+  if (error?.code === "submission_pending") return "submission-unconfirmed";
+  if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
+  if (review) return "ai-review";
+  const { phase } = JobsControlFields.create(document, () => root).state();
+  return ["site-error", "complete-required", "human-verification"].includes(
+    phase,
+  )
+    ? phase
+    : "complete-manually";
+}
 
 export function reviewFailure(code) {
   const messages = {

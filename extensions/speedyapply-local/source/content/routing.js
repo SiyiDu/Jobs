@@ -8,7 +8,11 @@ import { dayforceRunApplication } from "./adapters/dayforce.js";
 import { doverRunApplication } from "./adapters/dover.js";
 import { eightfoldRunApplication } from "./adapters/eightfold.js";
 import { freshteamRunApplication } from "./adapters/freshteam.js";
-import { greenhouseRunApplication } from "./adapters/greenhouse.js";
+import {
+  greenhouseRunApplication,
+  greenhouseConfirmationJobUrl,
+  greenhouseObserveConfirmation,
+} from "./adapters/greenhouse.js";
 import { gustoRunApplication } from "./adapters/gusto.js";
 import { icimsRunApplication } from "./adapters/icims.js";
 import { indeedRunApplication } from "./adapters/indeed.js";
@@ -73,6 +77,8 @@ var jobsAdapterRoutes = [
   },
   {
     script: greenhouseRunApplication,
+    receipt: greenhouseConfirmationJobUrl,
+    observeReceipt: greenhouseObserveConfirmation,
     pattern: RegExp(
       `^https?://(job-boards|boards)\\.(eu\\.)?greenhouse\\.io/.*`,
     ),

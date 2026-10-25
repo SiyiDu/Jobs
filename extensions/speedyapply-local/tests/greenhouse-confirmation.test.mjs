@@ -24,7 +24,8 @@ function page(
     saved = [],
     phases = [],
     events = new Map(),
-    queries = [];
+    queries = [],
+    formWaits = [];
   t.after(() => w.close());
   w.chrome = {
     runtime: {
@@ -39,7 +40,10 @@ function page(
     saved.push(structuredClone(value));
     return { ok: true };
   };
-  w.jobsWaitForCssNodes = () => new Promise(() => {});
+  w.jobsWaitForCssNodes = (selector) => {
+    formWaits.push(selector);
+    return new Promise(() => {});
+  };
   const ctx = {
     isInvalid: false,
     addEventListener(_target, event, fn) {
@@ -55,8 +59,93 @@ function page(
         throw Error("Receipt must not read Profile");
       },
     });
-  return { w, dom, saved, phases, queries, events, ctx, run };
+  return { w, dom, saved, phases, queries, events, ctx, run, formWaits };
 }
+
+for (const host of [
+  "job-boards.greenhouse.io",
+  "job-boards.eu.greenhouse.io",
+  "boards.greenhouse.io",
+]) {
+  test(`Greenhouse embedded receipt on ${host} confirms its posting without waiting for a form`, async (t) => {
+    const h = page(t, {
+      url: `https://${host}/embed/job_app/confirmation?token=123&gh_src=referral&for=fixture`,
+    });
+    await h.run();
+    assert.deepEqual(h.saved, [
+      {
+        jobLink: `https://${host}/fixture/jobs/123`,
+        jobTitle: "",
+        jobsSyncProof: "ats_confirmation",
+      },
+    ]);
+    assert.equal(h.phases.at(-1), "confirmed");
+    assert.equal(h.formWaits.length, 0);
+    await h.events.get("focus")();
+    assert.equal(h.saved.length, 1);
+  });
+}
+
+test("Greenhouse embedded form confirms a same-document receipt transition once", async (t) => {
+  const h = page(t, {
+    url: "https://job-boards.greenhouse.io/embed/job_app?for=fixture&token=123",
+  });
+  await h.run();
+  assert.equal(h.saved.length, 0);
+  h.dom.reconfigure({
+    url: "https://job-boards.greenhouse.io/embed/job_app/confirmation/?for=fixture&token=123",
+  });
+  await Promise.all([
+    h.events.get("jobs:locationchange")(),
+    h.events.get("focus")(),
+  ]);
+  assert.equal(h.saved.length, 1);
+  assert.equal(h.phases.at(-1), "confirmed");
+});
+
+test("Greenhouse rejects malformed or ambiguous embedded receipt identities", async (t) => {
+  const h = page(t);
+  await h.run();
+  const base = "https://job-boards.greenhouse.io/embed/job_app/confirmation";
+  for (const url of [
+    base,
+    base + "?for=fixture",
+    base + "?token=123",
+    base + "?for=fixture&token=123&token=456",
+    base + "?for=fixture&for=other&token=123",
+    base + "?for=other&token=123",
+    base + "?for=fixture&token=456",
+    base + "?for=fixture&token=not-a-job",
+    base + "/other?for=fixture&token=123",
+    base.replace("greenhouse.io", "greenhouse.io.example.test") +
+      "?for=fixture&token=123",
+    base.replace("https://", "http://") + "?for=fixture&token=123",
+    base.replace("https://", "https://user:secret@") + "?for=fixture&token=123",
+  ]) {
+    h.dom.reconfigure({ url });
+    await h.events.get("jobs:locationchange")();
+  }
+  assert.equal(h.saved.length, 0);
+  assert.equal(h.queries.length, 0);
+});
+
+test("Greenhouse embedded receipt requires an attempt and retries a missing acknowledgement", async (t) => {
+  const h = page(t, {
+    url: "https://job-boards.greenhouse.io/embed/job_app/confirmation?for=fixture&token=123",
+    applied: false,
+  });
+  await h.run();
+  assert.equal(h.saved.length, 0);
+  let attempts = 0;
+  h.w.chrome.runtime.sendMessage = async () => ({ data: { applied: true } });
+  h.w.jobsSaveApplicationRecord = async () => ({ ok: ++attempts > 1 });
+  await h.events.get("focus")();
+  assert.equal(h.phases.at(-1), "complete-manually");
+  await h.events.get("online")();
+  assert.equal(h.phases.at(-1), "confirmed");
+  await h.events.get("focus")();
+  assert.equal(attempts, 2);
+});
 
 test("Greenhouse confirms the same job on SPA redirect once without filling or replacing its title", async (t) => {
   const h = page(t);

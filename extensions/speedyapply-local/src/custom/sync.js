@@ -6,7 +6,21 @@ import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
 import { JobsManagementSync } from "./management-sync.js";
 import { JobsRemovalBackground } from "./removal-background.js";
-import { rememberSubmitAttempt } from "./tab-submissions.js";
+import {
+  rememberSubmitAttempt,
+  readSubmitAttempt,
+  RECEIPT_WINDOW_MS,
+} from "./tab-submissions.js";
+import {
+  receiptJobUrl,
+  receiptSite,
+  receiptPosting,
+  sameReceiptPosting,
+  receiptRequiresAttempt,
+  receiptMatchesAttempt,
+} from "./receipt-sites.js";
+import { receiptContext } from "./receipt-context.js";
+import { stableStringify } from "./stable-value.js";
 export var JobsSync;
 let initialized = false;
 export function initializeSync() {
@@ -80,9 +94,33 @@ export function initializeSync() {
           url = cleanUrl(application.jobLink);
         if (!["https:", "http:"].includes(page.protocol)) return;
         const target = new URL(url);
-        let confirmationSource =
-          page.hostname === target.hostname ||
-          JobsJobMatch.same(source.url, url);
+        const receiptUrl = receiptJobUrl(source.url),
+          knownReceipt = !!receiptUrl || !!receiptSite(source.url);
+        let confirmationSource = knownReceipt
+          ? !receiptRequiresAttempt(source.url) &&
+            !!receiptUrl &&
+            (receiptPosting(source.url)
+              ? sameReceiptPosting(source.url, url)
+              : JobsJobMatch.same(receiptUrl, url))
+          : page.hostname === target.hostname ||
+            JobsJobMatch.same(source.url, url);
+        if (
+          !confirmationSource &&
+          source.proof === "ats_confirmation" &&
+          Number.isInteger(source.tabId) &&
+          knownReceipt
+        ) {
+          const attempt = await readSubmitAttempt(source.tabId);
+          const context = await receiptContext(source.tabId, source.url);
+          const age = Date.now() - attempt?.at;
+          confirmationSource =
+            !!attempt &&
+            age >= 0 &&
+            age <= RECEIPT_WINDOW_MS &&
+            JobsJobMatch.same(attempt.jobUrl, url) &&
+            (receiptMatchesAttempt(source.url, url) ||
+              (!!context && JobsJobMatch.same(context.jobUrl, url)));
+        }
         // Indeed's receipt lives on SmartApply, while the job lives on www.indeed.
         // Only the background's existing, server-resolved tab binding may bridge
         // those hosts. A job URL or source URL supplied in an event is insufficient.

@@ -2,6 +2,12 @@ import { JobsJobMatch } from "../src/custom/job-match.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 import { JobsSync } from "../src/custom/sync.js";
 import {
+  receiptJobUrl,
+  receiptMatchesAttempt,
+  receiptPosting,
+} from "../src/custom/receipt-sites.js";
+import { receiptContext } from "../src/custom/receipt-context.js";
+import {
   RECEIPT_WINDOW_MS,
   confirmSubmitAttempt,
   readSubmitAttempt,
@@ -22,15 +28,17 @@ export async function recordSubmittedNotice(message, sender) {
   const attempt = await readSubmitAttempt(sender.tab.id);
   const age = Date.now() - attempt?.at;
   const postingKey = attempt && JobsJobMatch.key(attempt.jobUrl);
+  const receiptMatch = receiptMatchesAttempt(sender.url, attempt?.jobUrl);
   if (
     !attempt ||
     !Number.isFinite(attempt.at) ||
     age < 0 ||
     age > RECEIPT_WINDOW_MS ||
     !postingKey ||
-    JSON.parse(postingKey)[1] !== "workday" ||
-    new URL(attempt.jobUrl).origin !== new URL(sender.url).origin ||
-    !/\/userHome\/?$/i.test(new URL(sender.url).pathname)
+    (!receiptMatch &&
+      (JSON.parse(postingKey)[1] !== "workday" ||
+        new URL(attempt.jobUrl).origin !== new URL(sender.url).origin ||
+        !/\/userHome\/?$/i.test(new URL(sender.url).pathname)))
   )
     return { ok: true, state: "unattributed" };
   const live = await chrome.tabs.sendMessage(
@@ -57,16 +65,23 @@ export async function recordSubmittedNotice(message, sender) {
 }
 
 export async function recordAppliedStatus(message, sender) {
+  const receiptUrl = receiptJobUrl(sender.url);
   const key = JobsJobMatch.key(message.url);
   if (
     !sender.documentId ||
     sender.frameId !== 0 ||
-    !key ||
-    JSON.parse(key)[1] !== "workday" ||
-    !JobsJobMatch.same(sender.url, message.url)
+    !sender.tab?.id ||
+    (receiptUrl
+      ? sender.url !== message.url
+      : !key ||
+        JSON.parse(key)[1] !== "workday" ||
+        !JobsJobMatch.same(sender.url, message.url))
   )
     throw Error("Applied status requires the current posting document");
-  const url = publicJobUrl(message.url);
+  const context = receiptPosting(sender.url)
+    ? await receiptContext(sender.tab.id, sender.url)
+    : null;
+  const url = publicJobUrl(context?.jobUrl || receiptUrl || message.url);
   async function verify() {
     const live = await chrome.tabs.sendMessage(
       sender.tab.id,
@@ -75,17 +90,24 @@ export async function recordAppliedStatus(message, sender) {
     );
     if (!live || live.url !== message.url || live.quote !== message.quote)
       throw Error("Applied status changed before recording");
+    return live;
   }
   await verify();
   const resolved = await JobsSync.resolveJob(url);
   if (!resolved) throw Error("Application status unavailable");
-  if (resolved.state !== "matched") return { ok: true, state: "unmatched" };
-  await verify();
+  if (resolved.state !== "matched" && !receiptUrl)
+    return { ok: true, state: "unmatched" };
+  const live = await verify();
   if (resolved.application?.confirmed) return { ok: true, state: "confirmed" };
   // Observation time is not a reconstructed submission date. Preserve existing
   // title/Profile metadata and use the same durable receipt queue as submissions.
   await JobsSync.record(
-    { status: "applied", jobLink: url, jobTitle: "" },
+    {
+      status: "applied",
+      jobLink: url,
+      jobTitle: receiptUrl ? live.jobTitle : "",
+      ...(receiptUrl ? { companyName: live.companyName } : {}),
+    },
     { url: sender.url, tabId: sender.tab.id, proof: "ats_confirmation" },
   );
   return { ok: true, state: "pending" };

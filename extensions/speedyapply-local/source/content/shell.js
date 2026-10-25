@@ -7,6 +7,8 @@ import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import { isPhase, statusText } from "../../src/custom/status-catalog.js";
+import { receiptJobUrl } from "../../src/custom/application-receipts.js";
+import { receiptSite } from "../../src/custom/receipt-sites.js";
 
 const postingHeading =
   '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"]';
@@ -41,7 +43,7 @@ export function lifecycle() {
   });
   return context;
 }
-export function statusPresenter(context) {
+export function statusPresenter(context, { canFill = true } = {}) {
   const id = crypto.randomUUID();
   let available,
     active = true,
@@ -50,7 +52,7 @@ export function statusPresenter(context) {
     last = null,
     transport = Promise.resolve();
   const perform = async (action) => {
-    if (!active || !["draft", "refill"].includes(action))
+    if (!active || !canFill || !["draft", "refill"].includes(action))
       throw Error("当前操作不可用");
     return JobsPageSession[action]();
   };
@@ -58,7 +60,12 @@ export function statusPresenter(context) {
     last = { text, extra };
     const documentUrl = location.href;
     JobsReviewPresenter?.status?.(
-      { id, text, canFill: !!JobsPageSession && !terminal, ...extra },
+      {
+        id,
+        text,
+        canFill: canFill && !!JobsPageSession && !terminal,
+        ...extra,
+      },
       perform,
     );
     transport = transport
@@ -70,7 +77,7 @@ export function statusPresenter(context) {
             id,
             text,
             documentUrl,
-            canFill: !!JobsPageSession && !terminal,
+            canFill: canFill && !!JobsPageSession && !terminal,
             ...extra,
           });
       })
@@ -151,6 +158,14 @@ export function statusPresenter(context) {
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
     }
+    // An attempt is not a receipt. Actual activity or validation on a returned
+    // form replaces its pending display; the durable duplicate guard stays put.
+    if (
+      terminal === "submitting" &&
+      value &&
+      !["idle", "preparing", "submitting"].includes(value)
+    )
+      terminal = "";
     if (
       terminalPhases.has(value) &&
       (!terminal || terminal === "submitting" || value === "confirmed")
@@ -267,7 +282,21 @@ export async function startPage(existingContext, recovery = false) {
     /(^|\.)linkedin\.com$/.test(location.hostname) &&
     location.pathname.startsWith("/jobs/");
   const context = existingContext || lifecycle();
+  // A job-specific receipt takes precedence over a broad filling route. The
+  // receipt observer verifies acceptance; no filling session or Profile is
+  // needed to publish and restore this document's confirmed outcome.
+  if (receiptJobUrl(location.href)) {
+    const present = statusPresenter(context, { canFill: false });
+    JobsAppliedStatus?.attach(present);
+    return true;
+  }
   if (!route && !linkedIn) {
+    // Confirmation-only pages still own a status surface. Neither settings nor
+    // a Profile/filling adapter is needed to report their observed receipt.
+    if (receiptSite(location.href)) {
+      JobsAppliedStatus?.attach(statusPresenter(context, { canFill: false }));
+      return true;
+    }
     // Recognized posting identities can report public metadata before an
     // application adapter exists. Generic URL fallbacks are not posting proof.
     const key = JobsJobMatch.key(location.href);
@@ -299,11 +328,28 @@ export async function startPage(existingContext, recovery = false) {
     const statusUrl = location.href;
     void send({ type: "jobs:application-status", url: statusUrl })
       .then((prior) => {
-        if (!context.isInvalid && statusUrl === location.href && prior?.applied)
-          present(prior.confirmed ? "confirmed" : "submitting");
+        if (
+          !context.isInvalid &&
+          statusUrl === location.href &&
+          prior?.applied
+        ) {
+          if (prior.confirmed) present("confirmed");
+          else if (["preparing", "idle"].includes(present.phase()))
+            present("submission-unconfirmed");
+        }
       })
       .catch(() => {});
     const config = await send({ type: "getAutofillConfig" });
+    // A receipt has no form to recover. Its read-only observer must also run
+    // after extension reload, independently of whether autofill is enabled.
+    if (route?.receipt?.(location.href)) {
+      await route.observeReceipt(
+        context,
+        present,
+        config?.autofillSettings?.saveApplications,
+      );
+      return true;
+    }
     if (!config?.enabled) {
       void present("autofill-off");
       return true;

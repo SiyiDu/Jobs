@@ -200,6 +200,27 @@ test("an SPA URL change re-announces the current status for the new URL", async 
   assert.equal(statuses().at(-1).text, "已尝试提交，等待网站确认");
 });
 
+test("an unconfirmed click does not mask returned-step filling, review or validation", async (t) => {
+  const { present, statuses } = presenter(t);
+  for (const phase of [
+    "in-progress",
+    "ai-thinking",
+    "ai-review",
+    "page-complete",
+    "complete-required",
+    "submission-error",
+    "stopped-user_input",
+  ]) {
+    await present("submitting");
+    await present(phase);
+    assert.equal(statuses().at(-1).phase, phase);
+  }
+  await present("submission-unconfirmed");
+  assert.match(statuses().at(-1).text, /此前/);
+  await present("in-progress");
+  assert.equal(statuses().at(-1).phase, "in-progress");
+});
+
 function receiptPage(t, html, respond) {
   const w = new JSDOM(html, { url: home, runScripts: "outside-only" }).window;
   t.after(() => {

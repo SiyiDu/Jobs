@@ -710,6 +710,25 @@ async function greenhouseLegacyFillApplication(
     greenhouseLegacyFillStandardDisclosures(profile.employmentData, canProceed),
   );
 }
+function greenhouseConfirmationJobUrl(value = location.href) {
+  const url = new URL(value);
+  if (url.username || url.password) return "";
+  const config = JobsPlatformConfig.structure.greenhouse;
+  const route = url.origin + url.pathname;
+  const direct = config.confirmationUrl.exec(route)?.[1];
+  if (direct) return direct;
+  if (!config.embeddedConfirmationUrl.test(route)) return "";
+  const tenants = url.searchParams.getAll("for"),
+    jobs = url.searchParams.getAll("token");
+  if (
+    tenants.length !== 1 ||
+    jobs.length !== 1 ||
+    !/^[a-z\d_-]+$/i.test(tenants[0]) ||
+    !/^\d+$/.test(jobs[0])
+  )
+    return "";
+  return `${url.origin}/${tenants[0]}/jobs/${jobs[0]}`;
+}
 async function greenhouseObserveConfirmation(context, setMessage, record) {
   if (!record) return;
   const initialUrl = location.href;
@@ -717,10 +736,7 @@ async function greenhouseObserveConfirmation(context, setMessage, record) {
     pending;
   const inspect = async () => {
     const url = location.href;
-    const jobLink =
-      JobsPlatformConfig.structure.greenhouse.confirmationUrl.exec(
-        location.origin + location.pathname,
-      )?.[1];
+    const jobLink = greenhouseConfirmationJobUrl();
     if (
       !jobLink ||
       !JobsJobMatch.same(initialUrl, jobLink) ||
@@ -778,12 +794,7 @@ async function greenhouseRunApplication({
     setMessage,
     autofillSettings.saveApplications,
   );
-  if (
-    JobsPlatformConfig.structure.greenhouse.confirmationUrl.test(
-      location.origin + location.pathname,
-    )
-  )
-    return;
+  if (greenhouseConfirmationJobUrl()) return;
   // Both Greenhouse forms run as one page pipeline: declared Profile facts
   // and the question block by rule, then AI for remaining required answers,
   // review and navigation. Filling starts once the page has loaded and the
@@ -910,4 +921,6 @@ export {
   greenhouseLegacyReadUnresolvedResponses,
   greenhouseLegacyFillApplication,
   greenhouseRunApplication,
+  greenhouseConfirmationJobUrl,
+  greenhouseObserveConfirmation,
 };

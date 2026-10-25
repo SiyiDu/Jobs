@@ -1,0 +1,304 @@
+// Receipt-only entry points, in current posting-volume order. No fill routes.
+export const receiptMatches = [
+  "https://*.avature.net/*",
+  "https://jobs.ea.com/*",
+  "https://jobs.intuit.com/*",
+  "https://*.taleo.net/careersection/*",
+  "https://www.janestreet.com/join-jane-street/*",
+  "https://jobs.bytedance.com/*",
+  "https://joinbytedance.com/*",
+  "https://www.joinbytedance.com/*",
+  "https://*.yello.co/*",
+  "https://www.metacareers.com/*",
+  "https://metacareers.com/*",
+  "https://*.brassring.com/*",
+  "https://www.google.com/about/careers/applications/*",
+  "https://www.google.com/about/careers/applications/",
+  "https://careers.google.com/*",
+  "https://apply.careers.microsoft.com/*",
+  "https://careers.wolve.com/*",
+  "https://career.innovativesystems.com/*",
+  "https://www.nimbleway.com/open-position*",
+  "https://careers.oracle.com/*",
+];
+
+function parsed(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+export function receiptSite(value) {
+  const url = parsed(value);
+  if (!url) return "";
+  const h = url.hostname,
+    p = url.pathname;
+  if (
+    /(^|\.)avature\.net$/.test(h) ||
+    ["jobs.ea.com", "jobs.intuit.com"].includes(h)
+  )
+    return "avature";
+  if (/(^|\.)taleo\.net$/.test(h) && p.startsWith("/careersection/"))
+    return "taleo";
+  if (h === "www.janestreet.com" && p.startsWith("/join-jane-street/"))
+    return "janestreet";
+  if (
+    [
+      "jobs.bytedance.com",
+      "joinbytedance.com",
+      "www.joinbytedance.com",
+    ].includes(h)
+  )
+    return "bytedance";
+  if (/(^|\.)yello\.co$/.test(h)) return "yello";
+  if (["www.metacareers.com", "metacareers.com"].includes(h)) return "meta";
+  if (/(^|\.)brassring\.com$/.test(h)) return "brassring";
+  if (
+    (h === "www.google.com" && p.startsWith("/about/careers/applications/")) ||
+    h === "careers.google.com"
+  )
+    return "google";
+  if (h === "apply.careers.microsoft.com") return "eightfold";
+  if (h === "careers.wolve.com") return "pinpoint";
+  if (h === "career.innovativesystems.com") return "jazzhr";
+  if (h === "www.nimbleway.com" && p === "/open-position") return "comeet";
+  if (h === "careers.oracle.com") return "oracle";
+  return "";
+}
+
+// Tenant origins remain separate even when they share an ATS product.
+export function receiptScope(value) {
+  const url = parsed(value),
+    site = receiptSite(value);
+  if (!url || !site) return "";
+  if (site === "brassring") {
+    const partner = url.searchParams.get("partnerid"),
+      tenant = url.searchParams.get("siteid");
+    return /^\d+$/.test(partner || "") && /^\d+$/.test(tenant || "")
+      ? url.origin + "/" + partner + "/" + tenant
+      : "";
+  }
+  if (["bytedance", "meta", "google"].includes(site)) return site;
+  if (["jobs.intuit.com", "intuit.avature.net"].includes(url.hostname))
+    return "intuit-avature";
+  return url.origin;
+}
+
+export function receiptPosting(value) {
+  const url = parsed(value),
+    site = receiptSite(value);
+  if (!url || !site) return null;
+  const p = url.pathname,
+    q = url.searchParams;
+  let id = "",
+    jobUrl = "";
+  if (site === "avature") {
+    const detail = p.match(/^(.*\/)(?:JobDetail)\/(?:[^/]+\/)?(\d+)\/?$/i);
+    const application = p.match(
+      /^(.*\/)(?:Application\w*|JobApplication)\/?$/i,
+    );
+    id = detail?.[2] || q.get("jobId") || q.get("pipelineId") || "";
+    if (detail) jobUrl = url.origin + p;
+    else if (application && /^\d+$/.test(id))
+      jobUrl = url.origin + application[1] + "JobDetail/" + id;
+    if (url.hostname === "jobs.intuit.com") {
+      id = p.match(/\/job\/.*\/(\d+)\/?$/)?.[1] || "";
+      if (id) jobUrl = url.origin + p;
+    }
+  } else if (site === "taleo") {
+    id = q.get("job") || "";
+    const section = p.match(/^\/careersection\/([^/]+)\//)?.[1];
+    if (section && /^[a-z\d_-]+$/i.test(id))
+      jobUrl =
+        url.origin +
+        "/careersection/" +
+        section +
+        "/jobdetail.ftl?job=" +
+        encodeURIComponent(id);
+  } else if (site === "janestreet") {
+    id =
+      p.match(/^\/join-jane-street\/(?:apply|position)\/(\d+)\/?$/)?.[1] || "";
+    if (id) jobUrl = url.origin + "/join-jane-street/position/" + id;
+  } else if (site === "bytedance") {
+    id = p.match(/\/(?:position|resume|search)\/(\d+)(?:\/|$)/)?.[1] || "";
+    if (id) jobUrl = "https://jobs.bytedance.com/en/position/" + id + "/detail";
+  } else if (site === "yello") {
+    id = p.match(/^\/jobs\/([a-z\d_-]+)(?:\/|$)/i)?.[1] || "";
+    if (id)
+      jobUrl =
+        url.origin +
+        "/jobs/" +
+        id +
+        (q.get("job_board_id")
+          ? "?job_board_id=" + encodeURIComponent(q.get("job_board_id"))
+          : "");
+  } else if (site === "meta") {
+    id = p.match(/^\/(?:jobs|profile\/job_details)\/(\d+)(?:\/|$)/)?.[1] || "";
+    if (id) jobUrl = "https://www.metacareers.com/jobs/" + id;
+  } else if (site === "brassring") {
+    id = q.get("jobid") || q.get("JobId") || "";
+    const partner = q.get("partnerid"),
+      tenant = q.get("siteid");
+    if (
+      /^\d+$/.test(id) &&
+      /^\d+$/.test(partner || "") &&
+      /^\d+$/.test(tenant || "")
+    )
+      jobUrl =
+        url.origin +
+        "/TGnewUI/Search/home/HomeWithPreLoad?partnerid=" +
+        partner +
+        "&siteid=" +
+        tenant +
+        "&PageType=JobDetails&jobid=" +
+        id;
+  } else if (site === "google") {
+    // Result URLs may have a title slug; application UUIDs are not job IDs.
+    id =
+      p.match(/\/results\/(\d+)(?:[-/]|$)/)?.[1] ||
+      p.match(/\/apply\/(\d+)(?:\/|$)/)?.[1] ||
+      "";
+    if (id)
+      jobUrl =
+        "https://www.google.com/about/careers/applications/jobs/results/" + id;
+  } else if (site === "eightfold") {
+    id = p.match(/\/careers\/job\/(\d+)(?:\/|$)/)?.[1] || q.get("pid") || "";
+    if (/^\d+$/.test(id)) jobUrl = url.origin + "/careers/job/" + id;
+  } else if (site === "pinpoint") {
+    const path = p.match(/^(.*\/postings\/([a-z\d-]+))(?:\/|$)/i);
+    id = path?.[2] || "";
+    if (path) jobUrl = url.origin + path[1];
+  } else if (site === "jazzhr") {
+    const path = p.match(/^(\/apply\/([a-z\d]+)\/[^/]+)(?:\/|$)/i);
+    id = path?.[2] || "";
+    if (path) jobUrl = url.origin + path[1];
+  } else if (site === "comeet") {
+    const ids = q.getAll("uid");
+    if (ids.length === 1 && /^[a-z\d.]+$/i.test(ids[0])) {
+      id = ids[0];
+      jobUrl = url.origin + p + "?uid=" + id;
+    }
+  } else if (site === "oracle") {
+    const path = (url.hash.replace(/^#/, "/") || p).match(
+      /^(.*\/sites\/[^/]+\/job\/(\d+))(?:\/|$)/,
+    );
+    id = path?.[2] || "";
+    if (path) jobUrl = url.origin + path[1];
+  }
+  return id && jobUrl ? { site, id, jobUrl, scope: receiptScope(value) } : null;
+}
+
+export function sameReceiptPosting(a, b) {
+  const left = receiptPosting(a),
+    right = receiptPosting(b);
+  return (
+    (!!left &&
+      !!right &&
+      !!left.scope &&
+      left.scope === right.scope &&
+      left.id === right.id) ||
+    sameJazzhrPosting(a, b)
+  );
+}
+
+// JazzHR keeps its public posting token when navigating to /apply/confirm/.
+// Preserve the original application URL from the tab's submit attempt; the
+// token alone cannot reconstruct the posting's title slug.
+export function jazzhrPosting(value) {
+  try {
+    const url = new URL(value);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      !/^[^.]+\.(?:applytojob|theresumator)\.com$/.test(url.hostname)
+    )
+      return null;
+    const confirmation = url.pathname.match(
+      /^\/apply\/confirm\/([a-z\d]{6,64})\/?$/i,
+    );
+    const posting = url.pathname.match(
+      /^\/apply\/([a-z\d]{6,64})(?:\/[^/]+)?\/?$/i,
+    );
+    const id = confirmation?.[1] || posting?.[1];
+    if (!id || id === "confirm") return null;
+    return {
+      origin: url.origin,
+      id,
+      confirmation: !!confirmation,
+      jobUrl: url.origin + "/apply/" + id,
+    };
+  } catch {
+    return null;
+  }
+}
+export function sameJazzhrPosting(a, b) {
+  const left = jazzhrPosting(a),
+    right = jazzhrPosting(b);
+  return (
+    !!left && !!right && left.origin === right.origin && left.id === right.id
+  );
+}
+// Receipt-only support does not start an autofill adapter or read a Profile.
+// Keep posting attribution separate from whether the page shows acceptance.
+export function receiptJobUrl(value) {
+  const posting = receiptPosting(value);
+  if (posting) return posting.jobUrl;
+  const jazzhr = jazzhrPosting(value);
+  if (jazzhr?.confirmation) return jazzhr.jobUrl;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    const smart = url.pathname.match(
+      /^(\/oneclick-ui\/company\/[^/]+\/(?:job|publication)\/[^/]+)\/success\/?$/,
+    );
+    if (url.hostname === "jobs.smartrecruiters.com" && smart)
+      return url.origin + smart[1];
+    const dayforce = url.pathname.match(
+      /^(\/(?:[a-z]{2}-[a-z]{2}\/)?[^/]+\/[^/]+\/jobs\/\d+)\/apply\/success\/?$/i,
+    );
+    if (url.hostname === "jobs.dayforcehcm.com" && dayforce)
+      return url.origin + dayforce[1];
+    const match = url.pathname.match(
+      /^\/[a-z]{2}-[A-Z]{2}\/applicant\/jobs\/(\d+)\/summary\/?$/,
+    );
+    if (
+      url.protocol === "https:" &&
+      ["amazon.jobs", "www.amazon.jobs", "account.amazon.jobs"].includes(
+        url.hostname,
+      ) &&
+      !url.username &&
+      !url.password &&
+      match &&
+      url.searchParams.get("result") === "success"
+    )
+      return "https://amazon.jobs/en/jobs/" + match[1];
+  } catch {}
+  return "";
+}
+
+// Some confirmation routes need the original same-tab submission to retain
+// the complete posting URL; a success token alone is not that attribution.
+export function receiptRequiresAttempt(value) {
+  return (
+    !!jazzhrPosting(value)?.confirmation ||
+    (!!receiptSite(value) && !receiptPosting(value))
+  );
+}
+
+export function receiptMatchesAttempt(value, jobUrl) {
+  if (jazzhrPosting(value)?.confirmation)
+    return (
+      !jazzhrPosting(jobUrl)?.confirmation && sameJazzhrPosting(value, jobUrl)
+    );
+  const scope = receiptScope(value);
+  return (
+    !!scope &&
+    scope === receiptScope(jobUrl) &&
+    (!receiptPosting(value) || sameReceiptPosting(value, jobUrl))
+  );
+}

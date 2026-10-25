@@ -69,7 +69,7 @@ export async function readModule(file, encoding) {
   for (const node of ast.program.body)
     if (
       node.type === "ImportDeclaration" &&
-      /\/(continuation|autofill-settings|stable-value|answer-policy|answer-vocabulary|answer-proof|run-state|run-stop|status-catalog|automatic-flow|field-description|form-context|profile-extra|profile-question-types|profile-contract|signature-answer|migration-maintenance|migration-context-fields|storage-migration-policy|diagnostic-evidence|corpus-observations|corpus-case|corpus-content|field-outcome|field-outcome-vocabulary|tab-submissions)\.js$/.test(
+      /\/(human-verification|receipt-sites|receipt-evidence|receipt-observation|receipt-context|receipt-context-background|history-date|calendar-date|application-receipts|continuation|autofill-settings|stable-value|answer-policy|answer-vocabulary|answer-proof|run-state|run-stop|status-catalog|automatic-flow|field-description|field-input-type|form-context|profile-extra|profile-question-types|disclosure-question|profile-contract|signature-answer|migration-maintenance|migration-context-fields|storage-migration-policy|diagnostic-evidence|corpus-observations|corpus-case|corpus-content|field-outcome|field-outcome-vocabulary|tab-submissions)\.js$/.test(
         node.source.value,
       )
     )
@@ -106,12 +106,18 @@ export async function readModule(file, encoding) {
       node.source.value.endsWith("/public-job-url.js")
     ) {
       const base = new URL(node.source.value, fileURL);
-      for (const name of [
-        "job-match-rules.js",
-        "job-match.js",
-        "public-job-url.js",
+      for (const [name, exported] of [
+        ["job-match-rules.js", "JobsMatchRules"],
+        ["job-match.js", "JobsJobMatch"],
+        ["public-job-url.js", "publicJobUrl"],
       ])
-        pure.push(await readModule(new URL(name, base), "utf8"));
+        pure.push(
+          "if (!globalThis." +
+            exported +
+            ") {" +
+            (await readModule(new URL(name, base), "utf8")) +
+            "}",
+        );
     }
   return (
     pure.join("\n") +

@@ -810,6 +810,7 @@ export function initializeTabProfiles() {
               "profile_" + id,
               "jobsResponseTab:" + id,
               "jobsTabSubmit:" + id,
+              "jobsReceiptContext:" + id,
             ]);
           }),
         )

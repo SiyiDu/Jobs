@@ -4,10 +4,18 @@ import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageSession } from "./control-content.js";
 import { JobsAutomatic } from "./automatic-fill.js";
+import { detectApplicationReceipt } from "./application-receipts.js";
+import { detectReceiptEvidence } from "./receipt-evidence.js";
+import { receiptJobUrl, receiptRequiresAttempt } from "./receipt-sites.js";
+import { observeReceiptAttempts } from "./receipt-observation.js";
 
 export var JobsAppliedStatus;
 export function detectAppliedStatus(doc = document) {
   if (!doc?.location) return null;
+  // Routes without a complete posting URL use the matching submit attempt.
+  if (receiptRequiresAttempt(doc.location.href)) return null;
+  const receipt = detectApplicationReceipt(doc);
+  if (receipt) return receipt;
   const key = JobsJobMatch.key(doc.location.href);
   if (!key || JSON.parse(key)[1] !== "workday") return null;
   const found = JobsPlatformConfig.appliedStatus(doc, "workday");
@@ -18,6 +26,10 @@ export function detectAppliedStatus(doc = document) {
 // page may no longer name its posting, so the worker attributes it.
 export function detectSubmittedNotice(doc = document) {
   if (!doc?.location) return null;
+  if (receiptRequiresAttempt(doc.location.href)) {
+    const receipt = detectApplicationReceipt(doc) || detectReceiptEvidence(doc);
+    if (receipt) return { url: receipt.url, quote: receipt.quote };
+  }
   const found = JobsPlatformConfig.submittedNotice(doc);
   return found ? { url: doc.location.href, quote: found.quote } : null;
 }
@@ -26,8 +38,10 @@ let initialized = false;
 export function initializeAppliedStatus() {
   if (initialized || window !== window.top) return;
   initialized = true;
+  observeReceiptAttempts();
   let show,
     message,
+    messageUrl,
     pending = false,
     scheduled = false,
     stopped = false,
@@ -39,6 +53,7 @@ export function initializeAppliedStatus() {
     noticePending = false;
   function present(value) {
     message = value;
+    messageUrl = location.href;
     show?.(value);
   }
   async function scanNotice() {
@@ -105,7 +120,11 @@ export function initializeAppliedStatus() {
       } else {
         JobsPageSession?.confirmed();
         present(
-          data.state === "confirmed" ? "applied-synced" : "applied-recorded",
+          receiptJobUrl(found.url)
+            ? "confirmed"
+            : data.state === "confirmed"
+              ? "applied-synced"
+              : "applied-recorded",
         );
         JobsDiagnostics?.note("already_applied_recorded", null, data.state);
         if (data.state === "confirmed") completed = identity;
@@ -149,7 +168,7 @@ export function initializeAppliedStatus() {
   JobsAppliedStatus = {
     attach(presenter) {
       show = presenter;
-      if (message) show(message);
+      if (message && messageUrl === location.href) show(message);
     },
   };
   const observer = new MutationObserver((records) => {

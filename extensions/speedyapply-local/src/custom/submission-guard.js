@@ -81,6 +81,12 @@ export function initializeSubmissionGuard() {
   async function beforeNavigate(action, root, target) {
     const signal = lifetime.signal;
     verify();
+    // Returning to a newly mounted step may create a new run in this document.
+    // That permits filling/Next, never a second automatic final submission.
+    if (action === "submit" && submissionAttempted)
+      throw Object.assign(Error("此前提交结果待核实，不能重复自动提交"), {
+        code: "submission_pending",
+      });
     const result = await chrome.runtime.sendMessage({
       type: "jobs:removal-check",
       url: location.href,
@@ -121,6 +127,7 @@ export function initializeSubmissionGuard() {
   }
   function clickNavigate(action, target) {
     if (!JobsPageActions.allowed()) return false;
+    if (action === "submit" && submissionAttempted) return false;
     clickingSubmit = action === "submit";
     clickValidation = false;
     let dispatched = false;
@@ -135,7 +142,7 @@ export function initializeSubmissionGuard() {
       window.removeEventListener("click", observeClick, true);
       // A method return or exception alone is not an executed click. Retain
       // preparation if dispatch is unproven; never manufacture an attempt.
-      if (dispatched) afterNavigate();
+      if (dispatched && action === "submit") afterNavigate();
       clickingSubmit = false;
       clickValidation = false;
     }

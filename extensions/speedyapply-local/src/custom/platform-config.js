@@ -634,7 +634,9 @@ export function initializePlatformConfig() {
       },
       greenhouse: {
         confirmationUrl:
-          /^(https:\/\/job-boards(?:\.eu)?\.greenhouse\.io\/[^/]+\/jobs\/\d+)\/confirmation\/?$/,
+          /^(https:\/\/(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/[^/]+\/jobs\/\d+)\/confirmation\/?$/,
+        embeddedConfirmationUrl:
+          /^https:\/\/(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/embed\/job_app\/confirmation\/?$/,
         root: "#application-form",
         olderForm: "#application_form",
         olderRoot: "#application",

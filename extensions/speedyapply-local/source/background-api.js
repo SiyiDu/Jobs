@@ -18,6 +18,8 @@ import {
   RECEIPT_WINDOW_MS,
 } from "../src/custom/tab-submissions.js";
 import { canReadAccount } from "./account-access.js";
+import { observeReceiptContext } from "./receipt-context-background.js";
+import { sameReceiptPosting } from "../src/custom/receipt-sites.js";
 export async function handle(message, sender) {
   if (
     sender.id !== chrome.runtime.id ||
@@ -26,6 +28,14 @@ export async function handle(message, sender) {
   )
     throw Error("Application tab required");
   const id = sender.tab.id;
+  if (
+    [
+      "jobs:receipt-context-observed",
+      "jobs:receipt-submit-observed",
+      "jobs:receipt-link-observed",
+    ].includes(message.type)
+  )
+    return observeReceiptContext(message, sender);
   if (message.type === "jobs:applied-status-observed")
     return recordAppliedStatus(message, sender);
   if (message.type === "jobs:submitted-notice-observed")
@@ -82,7 +92,8 @@ export async function handle(message, sender) {
     if (
       attempt &&
       JobsJobMatch.key(message.appUrl) &&
-      !JobsJobMatch.same(attempt.jobUrl, message.appUrl)
+      !JobsJobMatch.same(attempt.jobUrl, message.appUrl) &&
+      !sameReceiptPosting(attempt.jobUrl, message.appUrl)
     )
       await forgetSubmitAttempt(id);
     await JobsPrivateSession.commit(epoch, {
@@ -197,6 +208,9 @@ function documentTitle(sender) {
   return sender.tab?.title || "Application";
 }
 const types = new Set([
+  "jobs:receipt-context-observed",
+  "jobs:receipt-submit-observed",
+  "jobs:receipt-link-observed",
   "jobs:applied-status-observed",
   "jobs:submitted-notice-observed",
   "jobs:job-title-observed",
