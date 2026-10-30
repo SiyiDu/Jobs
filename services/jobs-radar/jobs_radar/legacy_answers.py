@@ -11,7 +11,7 @@ from . import flexible_answers as flexible
 from .answer_memory import AnswerMemory, request_context
 from .field_answers import fields_input
 from .answer_transport import request_json, record_failure, record_rejection
-from .answer_timing import database, request_state, add
+from .answer_timing import database, bookkeeping, request_state, add
 from .answer_defaults import default_categories
 from .history_dates import history_form_dates
 
@@ -104,7 +104,7 @@ class Answers:
             if pending:
                 try:
                     if active is None: raise ValueError('AI 服务暂时不可用')
-                    await database(request_state,self.store,rid,'started',created=now)
+                    await bookkeeping(request_state,self.store,rid,'started',created=now)
                     usage['modelCalls']+=1; usage['modelFields']=len(pending)
                     body=await request_json(active,generation_payload(pending,projected,context,memory.prompt(),
                         set(memory.references),plans))
@@ -113,7 +113,7 @@ class Answers:
                     new={f['fieldId']:b for f in pending if (b:=bindings.checked(mapped.get(f['fieldId'],{}).get('binding'),None,f,context))}
                     new.update(public_plans)
                     views={f['fieldId']:flexible.presentation(generated.get(f['fieldId']),f) for f in pending}
-                    await database(cache.save_plans,pending,new,context,MODEL,views); plans.update(new); displays.update(views)
+                    await bookkeeping(cache.save_plans,pending,new,context,MODEL,views); plans.update(new); displays.update(views)
                 except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
                     mapping_failure = 'ai_unavailable'
                     failures.append(record_failure(error,rid,'legacy'))
@@ -147,8 +147,8 @@ class Answers:
                 answers[fid]=flexible.display(row,field,displays.get(fid))
             if not await database(memory.current): raise ValueError('已存回答已改变，请重试；当前填写已保留')
             rows=[answers[f['fieldId']] for f in fields]
-            await database(self.profile_gaps.record,pid,profile,fields,rows)
-            await database(request_state,self.store,rid,'needs_input' if any(r['state']=='needs_input' for r in rows) else 'answer')
+            await bookkeeping(self.profile_gaps.record,pid,profile,fields,rows)
+            await bookkeeping(request_state,self.store,rid,'needs_input' if any(r['state']=='needs_input' for r in rows) else 'answer')
             if not batch:
                 row=rows[0]
                 if row['state']=='needs_input': raise ValueError('需要补充资料或本人回答')

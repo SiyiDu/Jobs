@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import os
+import sqlite3
 import time
 import uuid
 from .async_work import run_sync
@@ -77,9 +78,17 @@ class AnswerJobs:
         return await run_sync(self.status, request_id)
 
     def _finish(self, request_id, state, result):
-        with self.store.connect(True) as c:
-            c.execute("UPDATE answer_jobs SET state=?,result=? WHERE id=? AND state='pending'",
-                      (state, json.dumps(result, ensure_ascii=False), request_id))
+        # The result is finished model work: a busy database delays it once
+        # more instead of leaving the job pending until it expires.
+        for attempt in (1, 2):
+            try:
+                with self.store.connect(True) as c:
+                    c.execute("UPDATE answer_jobs SET state=?,result=? WHERE id=? AND state='pending'",
+                              (state, json.dumps(result, ensure_ascii=False), request_id))
+                return
+            except sqlite3.OperationalError:
+                if attempt == 2:
+                    raise
 
     async def _run(self, request_id, payload):
         timings = {}

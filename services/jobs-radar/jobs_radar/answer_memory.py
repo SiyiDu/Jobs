@@ -52,9 +52,13 @@ def request_context(payload):
 
 def applies(record, context):
     captured = record.get('context', {})
-    key = record.get('jobKey') or captured.get('jobKey', '')
-    if record.get('jobKey') and captured.get('jobKey') and record['jobKey'] != captured['jobKey']:
+    top, latest = record.get('jobKey'), captured.get('jobKey')
+    # Confirming a company answer on another job of that company used to move
+    # only its captured job. Within one company the latest confirmation holds.
+    if top and latest and top != latest and (
+            record.get('scope') != 'company' or not company_key(top) or company_key(top) != company_key(latest)):
         return False
+    key = latest or top or ''
     company = company_key(key)
     if captured.get('companyKey') and captured['companyKey'] != company:
         return False
@@ -138,10 +142,20 @@ class AnswerMemory:
             row = c.execute('SELECT value,revision FROM management_documents WHERE key=?', (self.key,)).fetchone()
         return (row['revision'], json.loads(row['value'])) if row else (0, [])
 
+    @staticmethod
+    def applicable(records):
+        # What each applicable answer says, independent of order and of where or
+        # when it was last confirmed: re-confirming an unchanged answer on
+        # another job rewrites its context and moves it to the end.
+        return sorted(json.dumps([normalized(r['question']), r['response'], r['scope'], r['origin'], r['newerThanProfile']],
+                                 ensure_ascii=False) for r in records if r['applicable'])
+
     def current(self):
         revision, rows = self.read()
-        # Retire a response only if its complete saved-answer input changed.
-        return revision == self.revision or self.context_records(rows) == self.records
+        # Every tab saves into one document. Only answers that apply to this
+        # job (job, company or global scope) can change this batch; saves for
+        # other jobs or companies must not retire it.
+        return revision == self.revision or self.applicable(self.context_records(rows)) == self.applicable(self.records)
 
     def prompt(self):
         return self.records

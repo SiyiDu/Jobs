@@ -159,3 +159,17 @@ def test_draft_sample_checks_language_placeholders_and_names():
     assert sample_issues('I built Demo using Rust.',f,p)
     assert sample_issues('[Insert company]',f,p)
     assert sample_issues('I like it.',{'question':'请描述一个项目'},p)
+
+
+def test_locked_bookkeeping_writes_keep_generated_answers(tmp_path, monkeypatch):
+    # Parallel tabs contend for one database; caches and request states are
+    # optional and must not discard the answers the model already produced.
+    import sqlite3
+    from jobs_radar import answer_bindings, legacy_answers, profile_gaps
+    def locked(*args, **kwargs): raise sqlite3.OperationalError('database is locked')
+    a,p=setup(tmp_path); p=save(a,p,employmentData={'eligibilityUS':False})
+    monkeypatch.setattr(answer_bindings.BindingCache,'save_plans',locked)
+    monkeypatch.setattr(profile_gaps.ProfileGaps,'record',locked)
+    monkeypatch.setattr(legacy_answers,'request_state',locked)
+    client=Client(); result=run(a,p,client)
+    assert len(client.calls)==1 and result['answers'][0]['value']=='n'

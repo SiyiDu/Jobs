@@ -575,6 +575,11 @@ test("explicit person review records one company answer and sibling edits update
       1,
       "sibling roles update the same company answer",
     );
+    // Regression: only context.jobKey moved, and the service then rejected
+    // the record on every job because its two job keys disagreed.
+    const [row] = data[responseKey];
+    assert.equal(row.jobKey, row.context.jobKey);
+    assert.equal(row.jobKey, b.w.JobsJobMatch.key(b.w.location.href));
     assert.equal(await a.w.inspectRecord(question), "Corrected answer");
     assert.equal(await other.w.inspectRecord(question), null);
   } finally {

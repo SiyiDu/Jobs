@@ -5,6 +5,7 @@ from jobs_radar.management import Management
 from jobs_radar.job_match import job_key
 from test_answers import setup,field,mapping,Client,run,save
 URL='https://jobs.ashbyhq.com/example/first/application'
+THIRD='https://jobs.ashbyhq.com/unrelated/third/application'
 OTHER='https://jobs.ashbyhq.com/example/second/application'
 
 def record(**patch):
@@ -54,6 +55,50 @@ def test_person_answer_precedes_enabled_default(tmp_path):
 def test_person_answer_change_during_recognition_is_detected(tmp_path):
     a,p,m,key=prepare(tmp_path)
     def changed():m.write([dict(key=key,revision=1,value=[record(response='No')])])
+    with pytest.raises(ValueError,match='已存回答已改变'):run(a,p,Client(changed=changed))
+
+def elsewhere(**patch):
+    key=job_key(THIRD)
+    return record(key='elsewhere',question='A different question',jobKey=key,
+                  context=record()['context']|{'jobKey':key,'companyKey':company_key(key)})|patch
+
+def before():
+    return [record(),record(key='another',question='Another question')]
+
+SIBLING='https://jobs.ashbyhq.com/example/sibling/application'
+
+def moved(**patch):
+    # A company answer confirmed again on a sibling job: older extensions moved
+    # only its captured job and kept the record's own jobKey.
+    return record(context=record()['context']|{'jobKey':job_key(SIBLING),'capturedAt':'2026-10-02T00:00:00Z'})|patch
+
+def test_company_answer_confirmed_on_a_sibling_job_is_still_reused(tmp_path):
+    a,p,_,_=prepare(tmp_path,[moved()])
+    row=run(a,p,Client())['answers'][0]
+    assert row['value']=='y' and row['source']=='saved'
+
+@pytest.mark.parametrize('patch',[{'scope':'job'},{'context':record()['context']|{'jobKey':job_key(THIRD)}}])
+def test_disagreeing_job_keys_outside_one_company_answer_are_not_reused(tmp_path,patch):
+    a,p,_,_=prepare(tmp_path,[moved()|patch])
+    assert run(a,p,Client())['answers'][0]['value'] is None
+
+# Parallel tabs save answers for other jobs while a batch is with the model.
+# Regression: 7012be3 retired every such batch, leaving all its fields blank.
+@pytest.mark.parametrize('after',[
+    lambda: before()[::-1],
+    lambda: before()+[elsewhere()],
+    lambda: before()+[elsewhere(question=field()['question'],response='No')],
+    lambda: before()+[record(key='job-only',scope='job',question='A different question')],
+    lambda: [before()[1],moved()],
+])
+def test_unrelated_or_reordered_saved_answers_during_model_work_keep_the_batch(tmp_path,after):
+    a,p,m,key=prepare(tmp_path,before())
+    row=run(a,p,Client(changed=lambda:m.write([dict(key=key,revision=1,value=after())])))['answers'][0]
+    assert row['value']=='y' and row['source']=='saved'
+
+def test_applicable_saved_answer_added_during_model_work_retires_the_batch(tmp_path):
+    a,p,m,key=prepare(tmp_path,before())
+    def changed():m.write([dict(key=key,revision=1,value=before()+[record(key='new',question='A different question')])])
     with pytest.raises(ValueError,match='已存回答已改变'):run(a,p,Client(changed=changed))
 
 def test_all_saved_answers_enter_model_context_with_scope_and_provenance(tmp_path):

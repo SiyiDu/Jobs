@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 import httpx
 from . import ai_answers
-from .answer_timing import database, request_state, add
+from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
 from .answer_transport import record_failure
@@ -78,7 +78,7 @@ class SimpleAnswers:
         rid = str(uuid.uuid4()); failures = []
         async def run(active):
             if pending:
-                if active: await database(request_state,self.store,rid,'started',created=time.time())
+                if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
                 failure = 'ai_unavailable'; generated = {}
                 if active:
                     usage.update(modelCalls=1,modelFields=len(pending))
@@ -103,13 +103,13 @@ class SimpleAnswers:
                             'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
                             'answer_missing':'AI 没有返回这道题的有效回答，请重试'}[failure])
                     answers[field['fieldId']] = row
-                    await database(cache.put,field,job,row,memory.fingerprint(field))
+                    await bookkeeping(cache.put,field,job,row,memory.fingerprint(field))
             for field in fields:
                 if not await database(memory.current,field):
                     answers[field['fieldId']] = result(field,pid,version,interruptionReason='saved_answer_changed',
                         questionZh=answers[field['fieldId']].get('questionZh',''),reasonZh='这道题参考的已存回答刚刚改变，请重试此题')
             rows = [answers[f['fieldId']] for f in fields]
-            await database(request_state,self.store,rid,'needs_input' if any(r['kind']=='unknown' for r in rows) else 'answer')
+            await bookkeeping(request_state,self.store,rid,'needs_input' if any(r['kind']=='unknown' for r in rows) else 'answer')
             return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage,'flow':'simple', **({'answerDiagnostics':failures} if failures else {})}
         try:
             if client is not None or not pending: return await run(client)

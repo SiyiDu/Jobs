@@ -67,6 +67,9 @@ export async function saveResponses(entries, sender) {
         origin: "person",
         ruleVersion: 3,
         scope: old?.scope || (companyKey ? "company" : "job"),
+        // A company answer confirmed on another of its jobs moves with its
+        // context; the service rejects a record whose two job keys disagree.
+        ...(context ? { jobKey: context } : {}),
         context: {
           jobKey: context,
           companyKey: companyKey || "",
@@ -111,7 +114,6 @@ export async function saveResponses(entries, sender) {
           response,
           key: recordKey,
           fromAutofill: true,
-          ...(context ? { jobKey: context } : {}),
         });
         saved++;
       }
