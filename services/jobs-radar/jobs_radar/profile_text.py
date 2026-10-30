@@ -14,7 +14,7 @@ DECLARATIONS = {
     'screening': 'I am willing to undergo background checks and drug screening.',
     'referral': 'I was not referred by an employee.',
     'terms': DEFAULT_DESCRIPTIONS['terms'],
-    'requirements': 'I meet the basic requirements and can perform the essential functions of the role.',
+    'requirements': DEFAULT_DESCRIPTIONS['requirements'],
     'location': 'I am willing to relocate, commute or work on-site as required for this role.',
 }
 ENUM_TEXT = {

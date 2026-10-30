@@ -9,7 +9,7 @@ import { JobsRemovalBackground } from "./removal-background.js";
 /** @typedef {import('../../../../services/jobs-radar/web/src/manage/profile-types').Profile} Profile */
 /** @typedef {{id:string, profile:Profile, last_sync?:string}} ProfileRecord */
 /** @typedef {{id:string, profile:Profile, profileName:string, selectionSource:string, timestamp:string, lastSync?:string, resumeRef?:string}} TabProfile */
-/** @typedef {{websiteJobId?:string, at:number, jobKey?:string}} TabBinding */
+/** @typedef {{websiteJobId?:string, at:number, jobKey?:string, companyKey?:string}} TabBinding */
 /** @typedef {{jobsProfilesList?:Array<{id:string,profileName:string,last_sync?:string}>, jobsKindProfiles?:Partial<Record<'intern'|'newgrad',string>>,jobsManualProfileDefault?:{id:string,at:number}}} ProfileState */
 export var JobsTabProfiles;
 let initialized = false;
@@ -166,6 +166,9 @@ export function initializeTabProfiles() {
             websiteJobId,
             at: Date.now(),
             ...(jobKey ? { jobKey } : {}),
+            companyKey: url
+              ? JobsJobMatch.companyFromKey(JobsJobMatch.key(url)) || ""
+              : prior?.companyKey || "",
           },
         },
       );
@@ -290,8 +293,22 @@ export function initializeTabProfiles() {
             authoritative.kinds.length === 1 ? authoritative.kinds[0] : null,
           ambiguous: authoritative.kinds.length !== 1,
         };
-      else website = null;
       const binding = value ? await metadata(id) : null;
+      const currentCompany = JobsJobMatch.companyFromKey(JobsJobMatch.key(url));
+      if (
+        value &&
+        currentCompany &&
+        binding?.companyKey &&
+        currentCompany !== binding.companyKey
+      ) {
+        assertTab(id);
+        await JobsPrivateSession.commit(operation.epoch, {}, [
+          "profile_" + id,
+          "jobsResponseTab:" + id,
+          "jobsTabBinding:" + id,
+        ]);
+        value = null;
+      }
       // A tab outlives a job. Preserve manual choices and login/step redirects
       // within the same job, but an explicitly different job starts a new binding.
       if (value && (!website || binding?.websiteJobId === website.jobId)) {
@@ -433,9 +450,18 @@ export function initializeTabProfiles() {
           }
         }
         if (parent) {
+          const company = JobsJobMatch.companyFromKey(
+            JobsJobMatch.key(tab.url || tab.pendingUrl),
+          );
+          if (company && meta?.companyKey && company !== meta.companyKey)
+            return null;
           const value = await bind(
             id,
-            { id: parent.id, profile: parent.profile },
+            {
+              id: parent.id,
+              profile: parent.profile,
+              last_sync: parent.lastSync,
+            },
             meta?.websiteJobId,
             parent.selectionSource || "inherited",
             tab.url || tab.pendingUrl,
@@ -690,18 +716,18 @@ export function initializeTabProfiles() {
       if (msg.action === "select") {
         const chosenId = map[msg.kind];
         if (!chosenId) throw Error("未找到对应档案，请到投递管理检查");
-        // Unknown pages fall back to this explicit choice, not the last viewed tab.
-        await chrome.storage.local.set({
-          [MANUAL_DEFAULT]: { id: chosenId, at: Date.now() },
-        });
-        // Only an already-bound application needs a new filling run. Changing
-        // the global default on Jobs or a browser settings page needs no reload.
+        // A choice made on an application belongs to that tab. Choosing on the
+        // Jobs board or a browser page changes the fallback for future jobs.
         if (
           tab &&
-          ((await selected(tab.id)) ||
-            (await websiteLink(tab.url).catch(() => true)))
+          /^https?:/.test(tab.url || "") &&
+          new URL(tab.url).origin !== ORIGIN
         ) {
           await select(tab.id, await latest(chosenId), msg.url);
+        } else {
+          await chrome.storage.local.set({
+            [MANUAL_DEFAULT]: { id: chosenId, at: Date.now() },
+          });
         }
       }
       const current = tab ? await selected(tab.id) : null;

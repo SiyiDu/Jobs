@@ -231,7 +231,7 @@ async function oracleFillHistoryEntry(
       {
         name: "degree",
         find: question("Degree"),
-        answer: answers.degreeSpec(entry.degree),
+        answer: answers.degreeSpec(entry),
       },
       oracleBinding(
         region,

@@ -81,7 +81,11 @@ export function createPageReview({
       });
   }
   function mount() {
-    if (host || disposed || !document.body) return;
+    if (disposed || typeof document === "undefined" || !document.body) return;
+    if (host) {
+      if (!host.isConnected) document.body.append(host);
+      return;
+    }
     host = document.createElement("aside");
     host.dataset.jobsOperator = "true";
     host.style.cssText =
@@ -220,6 +224,15 @@ export function createPageReview({
     });
   }
   const unsubscribe = operator.subscribe(refresh);
+  // SPA body replacement must preserve the same editor, drafts and callbacks.
+  // Reattaching this host does not reopen a dismissed review or claim control.
+  const attachmentObserver = new MutationObserver(() => {
+    if (!disposed && (!host || !host.isConnected)) mount();
+  });
+  attachmentObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
   refresh();
   return {
     status(data, action) {
@@ -243,6 +256,7 @@ export function createPageReview({
     },
     dispose() {
       disposed = true;
+      attachmentObserver.disconnect();
       unsubscribe();
       view?.show(null);
       last = progress = act = statusAction = null;

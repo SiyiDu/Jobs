@@ -117,8 +117,17 @@ export function fieldSemantics(
   visible,
 ) {
   const description = fieldDescription(node, group, scope, platform, visible);
+  const section =
+    node
+      .closest('section[aria-label],[role="region"][aria-label]')
+      ?.getAttribute("aria-label")
+      ?.trim() || "";
+  if (section)
+    description.description =
+      `Section: ${section}\n${description.description || ""}`.trim();
   return {
     ...description,
+    section,
     inputType: controlInputType(
       node,
       type,

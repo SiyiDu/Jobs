@@ -545,23 +545,19 @@
       "mode": "include"
     },
     "addressData": {
-      "mode": "project",
-      "include": [
-        "city",
-        "state",
-        "country"
-      ],
-      "exclude": [
-        "line1",
-        "line2",
-        "postalCode"
-      ],
-      "reason": "Coarse residence supports location questions; exact street and postal fields are resolved locally. Residence does not establish work authorization."
+      "mode": "include",
+      "reason": "Complete bound address facts are available to answer paraphrased and conditional address questions."
     },
     "contactData": {
       "mode": "project",
-      "include": ["phoneDeviceType"],
-      "exclude": ["email", "phoneNumber", "phoneCountryCode"],
+      "include": [
+        "phoneDeviceType"
+      ],
+      "exclude": [
+        "email",
+        "phoneNumber",
+        "phoneCountryCode"
+      ],
       "reason": "Only the phone-type preference reaches the chooser; email and telephone numbers are resolved locally."
     },
     "jobData": {
@@ -1007,7 +1003,7 @@
     "screening": "背景调查与药检：愿意",
     "referral": "内推：无",
     "terms": "常规招聘流程同意及申请信息真实性声明：同意",
-    "requirements": "满足基本要求和核心职责：是",
+    "requirements": "愿意承担职位职责；不代表满足学历、年限、技能等事实要求",
     "location": "为该职位搬迁、通勤或驻场：愿意"
   }
 }

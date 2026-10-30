@@ -106,6 +106,9 @@ export function initializeProfileAnswers() {
       return !subject || new RegExp("\\b" + subject + "\\b").test(name);
     }
     function degreeSpec(value) {
+      const entry =
+        value && typeof value === "object" ? value : { degree: value };
+      value = entry.degree;
       const tiers = degreeTiers(value);
       const subject =
         tiers.length > 1
@@ -113,7 +116,7 @@ export function initializeProfileAnswers() {
               /^(?:bachelor|master|associate|doctor) of (.+)$/,
             )?.[1]
           : null;
-      return {
+      const base = {
         topic: "degree",
         tiers,
         equals: (label, alias) =>
@@ -122,6 +125,28 @@ export function initializeProfileAnswers() {
         containsTier: tiers.length - 1,
         containsWhen: (tier, alias) =>
           (tiers.length > 1 && tier === 0) || /\bdegree\b/i.test(alias),
+      };
+      const incomplete =
+        entry.currentlyAttending === true ||
+        (/^\d{4}-\d{2}/.test(entry.endDate || "") &&
+          entry.endDate.slice(0, 7) > new Date().toISOString().slice(0, 7));
+      return {
+        ...base,
+        select: (labels) =>
+          JobsOptionMatch.pick(
+            labels.filter((label) => {
+              const completed =
+                /\b(?:conferred|awarded|completed|earned|graduated)\b/i.test(
+                  label,
+                );
+              const negated =
+                /\b(?:not|no|without|incomplete|in.progress|pursuing|candidate|expected)\b/i.test(
+                  label,
+                );
+              return !incomplete || !completed || negated;
+            }),
+            base,
+          )?.label || null,
       };
     }
     function educationTypeSpec(entry = {}) {
@@ -1595,6 +1620,13 @@ export function initializeProfileAnswers() {
             reason: "profile",
             ...(rule.educationField === "school"
               ? { optionSpec: schoolSpec(value) }
+              : {}),
+            ...(rule.educationField === "degree"
+              ? {
+                  optionSpec: degreeSpec(
+                    educations[context.educationIndex ?? 0],
+                  ),
+                }
               : {}),
             ...(rule.educationField === "fieldOfStudy"
               ? { optionSpec: fieldOfStudySpec(value) }

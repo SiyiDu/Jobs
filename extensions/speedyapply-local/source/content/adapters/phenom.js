@@ -324,7 +324,7 @@ async function phenomFillExperiencePage(profile, canProceed = () => true) {
           {
             name: "degree",
             find: `${item}//select[contains(@id, 'degree')]`,
-            answer: JobsProfileAnswers.degreeSpec(entry.degree),
+            answer: JobsProfileAnswers.degreeSpec(entry),
           },
         ];
       },

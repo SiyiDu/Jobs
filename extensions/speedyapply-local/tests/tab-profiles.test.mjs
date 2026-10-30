@@ -602,18 +602,42 @@ test("manual current-application selection updates only that binding without rel
   assert.deepEqual(h.reloaded, []);
   h.tabs.get(2).url = "https://ats.example/application";
   await h.updates[0](2, { url: h.tabs.get(2).url }, h.tabs.get(2));
-  assert.equal(h.data.jobsManualProfileDefault.id, "intern");
+  assert.equal(h.data.jobsManualProfileDefault.id, "ng");
   const denied = await h.popup(
     { action: "select", kind: "newgrad" },
     { id: "jobs", tab: { id: 2 }, url: "https://ats.example/application" },
   );
   assert.match(denied.error, /Invalid popup/);
-  assert.equal(h.data.jobsManualProfileDefault.id, "intern");
+  assert.equal(h.data.jobsManualProfileDefault.id, "ng");
   h.tabs.set(9, { id: 9, url: "chrome://extensions/" });
   assert.equal(
     (await h.popup({ action: "read", tabId: 9 })).data.kind,
-    "intern",
+    "newgrad",
   );
+});
+test("an unrelated employer cannot inherit an opener's Profile or keep its resume binding", async () => {
+  const h = setup({
+    jobsManualProfileDefault: { id: "intern", at: Date.now() },
+  });
+  await h.launch({
+    kind: "newgrad",
+    jobId: "a".repeat(24),
+    url: "https://jobs.ashbyhq.com/first/role",
+  });
+  const child = {
+    id: 9,
+    openerTabId: 2,
+    url: "https://jobs.ashbyhq.com/second/role",
+  };
+  h.tabs.set(9, child);
+  await h.scope.ensure({ tab: child });
+  assert.equal(h.session.profile_9.id, "intern");
+  assert.equal(h.session.profile_2.id, "ng");
+  h.tabs.get(2).url = "https://jobs.ashbyhq.com/third/role";
+  await h.scope.ensure({ tab: h.tabs.get(2) }, false);
+  assert.equal(h.session.profile_2, undefined);
+  await h.scope.ensure({ tab: h.tabs.get(2) });
+  assert.equal(h.session.profile_2.id, "intern");
 });
 test("17 simultaneous newgrad tabs plus internships stay bound across refresh/cross-domain redirects and global switches", async () => {
   const h = setup();

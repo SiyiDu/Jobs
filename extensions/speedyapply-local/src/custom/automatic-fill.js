@@ -756,7 +756,7 @@ export function initializeAutomaticFill() {
               reader.response(row)
             );
           });
-          const incomplete = () => {
+          const incomplete = (checkShape = true) => {
             const currentRows = reader.scan();
             return nodes.some((node) => {
               const row = currentRows.find((item) => item.node === node),
@@ -764,7 +764,7 @@ export function initializeAutomaticFill() {
               return (
                 !row ||
                 !card ||
-                reviewShape(row) !== card.shape ||
+                (checkShape && reviewShape(row) !== card.shape) ||
                 row.public.invalid ||
                 (!reader.response(row) &&
                   (row.public.required || row.public.requiredKnown === false))
@@ -788,12 +788,20 @@ export function initializeAutomaticFill() {
             return await resumeFields();
           }
           if (incomplete() || state.blockers.length || state.errors.length) {
-            flow.move("review");
-            note("auto_blocked", null, "补答尚未完成，保留审核卡继续作答");
-            setMessage("ai-review");
+            if (automatic) {
+              flow.move("review");
+              note("auto_blocked", null, "补答尚未完成，请检查当前页面");
+              setMessage("ai-review");
+              return false;
+            }
+            // Release stale review without accepting drafts or navigating.
+            release();
+            onReviewCheck(() => incomplete(false));
+            flow.block();
+            note("auto_navigation_held", null, "review_incomplete_manual");
+            setMessage("complete-manually");
             return false;
           }
-          // Only a complete review can retire its card or confirm saved answers.
           if (automatic) JobsAnswerMemory?.discardReview?.(nodes);
           else JobsAnswerMemory?.confirmReview(accepted);
           await drafts?.confirm();

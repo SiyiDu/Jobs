@@ -14,6 +14,42 @@ const code = await Promise.all(
 const c = vm.createContext({});
 vm.runInContext(code, c);
 const p = c.JobsProfileAnswers;
+test("detail requests retain their requested type and degree options retain completion status", () => {
+  const profile = {
+    applicationData: { willingToRelocate: true },
+    educationData: [
+      {
+        degree: "Bachelor of Science",
+        currentlyAttending: true,
+        endDate: "2099-05",
+      },
+    ],
+  };
+  for (const question of [
+    "Which locations are you open to relocating to?",
+    "Please list cities where you are willing to work.",
+    "Where are you available to work?",
+  ])
+    assert.notEqual(typedAnswer(p, question, profile)?.answer, "Yes", question);
+  const spec = p.degreeSpec(profile.educationData[0]);
+  assert.equal(
+    c.JobsOptionMatch.pick(["Bachelor's Degree Conferred"], spec),
+    null,
+  );
+  assert.equal(
+    c.JobsOptionMatch.pick(
+      ["Bachelor's Degree Conferred", "Bachelor's Degree In Progress"],
+      spec,
+    )?.label,
+    "Bachelor's Degree In Progress",
+  );
+  assert.equal(
+    p.select(typedAnswer(p, "Degree", profile), [
+      "Bachelor's Degree Conferred",
+    ]),
+    null,
+  );
+});
 test("typed answers: Physics catalog equivalence is shared by bindings and Profile answers", () => {
   const answer = typedAnswer(p, "Field of Study", {
     educationData: [{ fieldOfStudy: "Physics" }],

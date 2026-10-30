@@ -49,7 +49,28 @@ def test_agent_reads_each_profiles_supplemental_facts_without_attachment_bytes(t
             assert facts['profile']['educationData'] == value['educationData']
             assert facts['profile']['applicationData'] == value['applicationData']
             assert facts['profile']['resumeData'] == {'fileName': value['resumeData']['fileName']}
+            assert facts['saved_answers'] == {'revision': 0, 'value': []}
+            assert 'historyDate' in facts['answer_policy']
             assert profiles.get(record['id'])['profile']['resumeData'] == value['resumeData']
+
+
+def test_owner_answer_tool_uses_the_same_read_surface_and_write_permission(tmp_path):
+    from jobs_radar.profiles import Profiles
+    from test_profile_contract import fixture
+    store = Store(tmp_path/'owner-answers.sqlite')
+    profile = Profiles(store).save(fixture())
+    arguments = {'profile_id':profile['id'], 'expected_revision':0,
+                 'answers':[{'question':'Work setting preference','response':'Hybrid','scope':'global'}],
+                 'source_reference':'owner-message:fixture'}
+    with TestClient(create_server(store, ORIGIN).streamable_http_app(), base_url=ORIGIN) as client:
+        readonly,_=connect(client,store,scopes='jobs:read')
+        denied=rpc(client,readonly['access_token'],'tools/call',{'name':'record_profile_answers','arguments':arguments}).json()
+        assert denied.get('error') or denied.get('result',{}).get('isError')
+        token,_=connect(client,store)
+        result=rpc(client,token['access_token'],'tools/call',{'name':'record_profile_answers','arguments':arguments}).json()['result']
+        assert not result.get('isError'),result
+        readback=rpc(client,token['access_token'],'tools/call',{'name':'get_profiles','arguments':{'profile_id':profile['id']}}).json()['result']['structuredContent']
+        assert readback['saved_answers']['value'][0]['response']=='Hybrid'
 
 
 def connect(client, store, scopes="jobs:read applications:write"):

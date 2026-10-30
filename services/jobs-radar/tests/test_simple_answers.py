@@ -64,7 +64,7 @@ def test_all_historical_origins_are_model_inputs(tmp_path):
     a,p=setup(tmp_path)
     document(a,p,[{'question':field()['question'],'response':'No','origin':origin} for origin in ['person','agent','legacy']])
     c=Client([answer()]);run(a,p,c)
-    past=json.loads(c.calls[0]['input'])['pastAnswers']['eligible']
+    past=json.loads(c.calls[0]['input'])['pastAnswers']
     assert {r['origin'] for r in past}=={'person','agent','legacy'}
 
 def test_person_exact_after_profile_needs_no_provider_and_invalidates(tmp_path):
@@ -105,18 +105,17 @@ def test_legacy_returns_same_wire_contract(tmp_path):
     assert not any(k in row for k in ['proof','decision','verification'])
 
 
-def test_unrelated_saved_answer_write_does_not_cancel_or_invalidate_cached_batch(tmp_path):
+def test_all_saved_context_changes_retire_inflight_answers_without_keyword_guessing(tmp_path):
     a,p=setup(tmp_path)
     class Updating(Client):
         async def post(self,url,json):
             document(a,p,[{'question':'Favorite office snack','response':'Fruit','origin':'person'}])
             return await super().post(url,json)
     result=run(a,p,Updating([answer('one'),answer('two')]),[field('one'),field('two')])
-    assert all(row['kind']=='answer' for row in result['answers'])
-    assert run(a,p,None,[field('one')])['answerUsage']['modelCalls']==0
+    assert all(row['kind']=='unknown' and row['interruptionReason']=='saved_answer_changed' for row in result['answers'])
 
 
-def test_relevant_answer_change_invalidates_only_that_question(tmp_path):
+def test_changed_saved_context_invalidates_the_batch_that_read_it(tmp_path):
     a,p=setup(tmp_path)
     class Updating(Client):
         async def post(self,url,json):
@@ -125,7 +124,7 @@ def test_relevant_answer_change_invalidates_only_that_question(tmp_path):
     fields=[field('one'),field('two',question='Do you prefer remote meetings?')]
     rows=run(a,p,Updating([answer('one'),answer('two')]),fields)['answers']
     assert rows[0]['kind']=='unknown' and rows[0]['interruptionReason']=='saved_answer_changed'
-    assert rows[1]['kind']=='answer'
+    assert rows[1]['kind']=='unknown' and rows[1]['interruptionReason']=='saved_answer_changed'
 
 
 def test_option_ids_can_change_without_missing_the_cache(tmp_path):

@@ -200,17 +200,23 @@ export function initializeControlContent() {
         coverage: "partial",
         fields: rows
           .map((row) => {
-            const {
-              supplement,
-              completionReadable,
-              requiredKnown,
-              component,
-              capabilities,
-              completion,
-              commitState,
-              topicHint,
-              ...field
-            } = row.public;
+            // Internal field semantics evolve independently of the remote
+            // contract. Export its explicit fields, never a rest-object that
+            // leaks new section/adapter metadata into an older server schema.
+            const field = Object.fromEntries(
+              [
+                "id",
+                "question",
+                "type",
+                "required",
+                "filled",
+                "invalid",
+                "supported",
+                "options",
+              ]
+                .filter((key) => key in row.public)
+                .map((key) => [key, row.public[key]]),
+            );
             return {
               ...field,
               ...(row.public.type === "file" ? {} : { value: row.raw }),

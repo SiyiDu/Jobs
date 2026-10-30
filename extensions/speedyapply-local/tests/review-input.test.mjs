@@ -172,7 +172,7 @@ test("review Yes/No buttons write the original select and only confirmation cont
   }
 });
 
-test("unverified suggestions leave every choice blank and cannot continue", async () => {
+test("unverified suggestions stay blank when confirmation hands the page back without navigating", async () => {
   const h = setup(
     '<label>Current clearance*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label><label>Prior government employment*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',
   );
@@ -189,8 +189,8 @@ test("unverified suggestions leave every choice blank and cannot continue", asyn
     );
     assert.doesNotMatch(h.shadow().textContent, /AI 建议|AI 填写/);
     assert.equal(h.clicks(), 0);
-    assert.equal(await h.w.JobsAIReview.confirm(), false);
-    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
     assert.deepEqual(
       [...h.w.document.querySelectorAll("select")].map((n) => n.value),
       ["", ""],
@@ -224,17 +224,17 @@ test("confirmation preserves a manual correction and never applies a changed pro
     await changed.run();
     changed.w.document.querySelector('option[value="N"]').textContent =
       "No current or prior clearance";
-    assert.equal(await changed.w.JobsAIReview.confirm(), false);
-    assert.equal(changed.w.JobsAIReview.pending(), true);
-    assert.equal(changed.w.document.querySelector("select").value, "");
-    assert.equal(changed.clicks(), 0);
-    changed
-      .shadow()
-      .querySelectorAll(".choice")[1]
-      .onclick({ isTrusted: true });
-    await until(() => changed.w.document.querySelector("select").value === "N");
     assert.equal(await changed.w.JobsAIReview.confirm(), true);
     assert.equal(changed.w.JobsAIReview.pending(), false);
+    assert.equal(changed.w.document.querySelector("select").value, "");
+    assert.equal(changed.clicks(), 0);
+    const field = changed.w.document.querySelector("select");
+    field.value = "N";
+    field.dispatchEvent(new changed.w.Event("change", { bubbles: true }));
+    assert.equal(await changed.w.JobsAIReview.confirm(), false);
+    assert.equal(changed.w.JobsAIReview.pending(), false);
+    assert.equal(changed.clicks(), 0);
+    changed.w.document.querySelector("#next").click();
     assert.equal(changed.clicks(), 1);
   } finally {
     changed.close();
@@ -1000,6 +1000,25 @@ test("review reports failed site validation inline and does not continue", async
     await until(() => h.shadow().querySelector(".error").textContent);
     assert.equal(h.clicks(), 0);
     await h.w.JobsAIReview.confirm();
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+test("a committed value announced only by a DOM mutation clears the previous editor error", async () => {
+  const h = setup('<label>Details*<input required pattern="[0-9]+"></label>');
+  try {
+    await h.run();
+    const editor = h.shadow().querySelector("input");
+    editor.value = "Invalid";
+    editor.oninput();
+    h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
+    await until(() => h.shadow().querySelector(".error").textContent);
+    const input = h.w.document.querySelector("form input");
+    input.value = "42";
+    input.setAttribute("aria-invalid", "false");
+    await until(() => !h.shadow().querySelector(".error").textContent);
+    assert.match(h.shadow().textContent, /42/);
     assert.equal(h.clicks(), 0);
   } finally {
     h.close();

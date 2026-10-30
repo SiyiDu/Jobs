@@ -60,11 +60,13 @@ test("schema-generated projection keeps phone type but excludes contact numbers 
   assert.equal(projected.applicationData.sponsorshipNow, false);
   assert.equal(projected.educationData[0].graduationDate, "2027-05-17");
   assert.deepEqual(projected.addressData, {
+    line1: "PRIVATE",
     city: "City",
     state: "State",
     country: "United States",
   });
   assert.deepEqual(projected.contactData, { phoneDeviceType: "Mobile" });
   assert.equal(projected.resumeData, undefined);
-  assert(!JSON.stringify(projected).includes("PRIVATE"));
+  assert.equal(projected.contactData.phoneNumber, undefined);
+  assert.equal(projected.contactData.email, undefined);
 });

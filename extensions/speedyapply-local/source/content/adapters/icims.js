@@ -145,7 +145,7 @@ async function icimsFillEducationHistory(
         {
           name: "degree",
           find: degreeTrigger,
-          answer: answers.degreeSpec(entry.degree),
+          answer: answers.degreeSpec(entry),
         },
         {
           name: "graduated",

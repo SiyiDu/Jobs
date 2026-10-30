@@ -27,6 +27,21 @@ export function initializeAnswerResolver() {
       };
     const personal = JobsProfileAnswers;
     const value = personal.resolve(question.question, profile, context);
+    // A short caption in a history editor describes that record, not the
+    // applicant's home/contact identity. Let the full record context answer it.
+    if (
+      value?.personal &&
+      /\b(?:education|academic|employment|experience|work history)\b/i.test(
+        question.section || "",
+      )
+    )
+      return {
+        status: "unmatched",
+        answer: null,
+        source: "none",
+        field: null,
+        reason: "record_context_required",
+      };
     if (!value)
       return {
         status: "unmatched",

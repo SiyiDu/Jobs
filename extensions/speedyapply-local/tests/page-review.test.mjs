@@ -4,6 +4,46 @@ import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { createOperatorState } from "../src/custom/operator-state.js";
 
+test("a replaced body retains the same review editor and disposal never resurrects it", async () => {
+  const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
+  const w = dom.window;
+  w.chrome = { runtime: { getURL: (path) => path } };
+  w.eval(
+    await readWithDependencies(
+      new URL("../src/custom/page-review.js", import.meta.url),
+      "utf8",
+    ),
+  );
+  const operator = createOperatorState();
+  operator.update({ mode: "agent", epoch: "one" });
+  let mounts = 0;
+  const page = w.createPageReview({
+    operator,
+    claim: async () => {},
+    loadView: async () => () => ({
+      attach(host, container) {
+        mounts++;
+        container.textContent = "Uncommitted editor draft";
+      },
+      show() {},
+      expand() {},
+    }),
+  });
+  page.show({ id: "review", items: [] }, async () => {});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const host = w.document.querySelector("[data-jobs-operator]");
+  w.document.body.replaceWith(w.document.createElement("body"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(w.document.querySelector("[data-jobs-operator]"), host);
+  assert.match(host.shadowRoot.textContent, /Uncommitted editor draft/);
+  assert.equal(mounts, 1);
+  page.dispose();
+  w.document.body.append(w.document.createElement("div"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(w.document.querySelector("[data-jobs-operator]"), null);
+  w.close();
+});
+
 test("page and panel share one editor; reads never claim control and writes cannot learn", async () => {
   const dom = new JSDOM("<body><form><input value='existing'></form></body>", {
     url: "https://jobs.ashbyhq.com/example/role",

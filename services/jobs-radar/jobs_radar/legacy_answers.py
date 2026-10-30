@@ -34,9 +34,26 @@ def saved_answer(matches,field,pid,version):
     if len(values)!=1: return None
     value=json.loads(next(iter(values)))
     if value is None: return None
-    row=bindings.result(field,pid,version,value,reason='本人在同一公司对同一题保存的回答',route='saved_response')
+    row=bindings.result(field,pid,version,value,reason='复用适用范围内本人对同一题保存的回答',route='saved_response')
     row['evidence']=[{'savedResponse':key} for key in matches]
     return row
+
+
+def generation_payload(fields, profile, context, recorded_answers, saved_ids, known_bindings=()):
+    properties={}
+    unmapped=[f['fieldId'] for f in fields if f['fieldId'] not in known_bindings]
+    if unmapped:
+        properties['mappings']={'type':'array','items':{'type':'object','properties':{
+            'fieldId':{'type':'string','enum':unmapped},'binding':bindings.schema()},
+            'required':['fieldId','binding'],'additionalProperties':False}}
+    properties['answers']={'type':'array','items':flexible.schema(fields,profile,saved_ids)}
+    schema={'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
+    data={'fields':fields,'context':context,'profile':profile,'recordedAnswers':recorded_answers,
+          'defaultCategories':default_categories(profile),'historyDateValues':history_form_dates(profile)}
+    if unmapped: data['bindingDomains']=bindings.PREDICATES
+    return {'model':MODEL,'store':False,'instructions':flexible.INSTRUCTIONS,'input':json.dumps(data,ensure_ascii=False),
+            'reasoning':{'effort':'low'},'max_output_tokens':max(6000,min(24000,len(fields)*1000)),
+            'text':{'format':{'type':'json_schema','name':'job_question','strict':True,'schema':schema}}}
 
 
 class Answers:
@@ -69,41 +86,28 @@ class Answers:
         context['formContext'] = data['formContext']
         if data['formDocument'] is not None: context['formDocument'] = data['formDocument']
         memory=await database(AnswerMemory,self.store,pid,fields,{**context['jobContext'],'profileVersion':version})
-        cache=await database(bindings.BindingCache,self.store); plans=await database(cache.plans,fields,context,MODEL)
+        cache=await database(bindings.BindingCache,self.store)
+        plans, displays=await database(cache.load,fields,context,MODEL)
         public_plans={f['fieldId']:plan for f in fields if (plan:=bindings.public_binding(f))}
         plans.update(public_plans)
         usage={'fieldCount':len(fields),'cacheHits':len(plans),'modelFields':0,'modelCalls':0}
         projected=project_answer_profile(profile,partial=False)
-        displays=await database(cache.displays,fields,context,MODEL)
-        pending=[f for f in fields if f['fieldId'] not in plans or bindings.answer(plans[f['fieldId']],None,f,profile,pid,version) is None or f['fieldId'] in public_plans and not displays.get(f['fieldId'])]
+        from .answer_application_history import read as application_history
+        projected['applicationHistory'] = await database(application_history,self.store,context['jobContext'])
+        pending=[f for f in fields if f['fieldId'] not in plans or bindings.answer(plans[f['fieldId']],None,f,profile,pid,version) is None or f['fieldId'] in public_plans and not displays.get(f['fieldId']) or plans[f['fieldId']]['predicate'].startswith('default.') and memory.references]
         add('preparationMs',time.monotonic()-started)
         rid=str(uuid.uuid4()); now=time.time(); failures=[]
-
-        async def request(active, instructions, data, schema, count):
-            if active is None: raise ValueError('AI 服务暂时不可用')
-            await database(request_state,self.store,rid,'started',created=now)
-            usage['modelCalls']+=1; usage['modelFields']=max(usage['modelFields'],count)
-            return await request_json(active, {
-                'model':MODEL,'store':False,'instructions':instructions,'input':json.dumps(data,ensure_ascii=False),
-                'reasoning':{'effort':'low'},'max_output_tokens':max(6000,min(24000,count*1000)),
-                'text':{'format':{'type':'json_schema','name':'job_question','strict':True,'schema':schema}}})
 
         async def run(active):
             generated={}
             mapping_failure = 'unrecognized_question'
             if pending:
-                schema={'type':'object','properties':{'mappings':{'type':'array','items':{'type':'object','properties':{
-                    'fieldId':{'type':'string','enum':[f['fieldId'] for f in pending]},'binding':bindings.schema()},
-                    'required':['fieldId','binding'],'additionalProperties':False}},
-                    'answers':{'type':'array','items':flexible.schema(pending,projected,{key for matches in memory.by_field.values() for key in matches})}},'required':['mappings','answers'],'additionalProperties':False}
                 try:
-                    body=await request(active,flexible.INSTRUCTIONS,{
-                        'fields':pending,'context':context,'profile':projected,
-                        'recordedAnswers':memory.prompt(),
-                        'defaultCategories':default_categories(profile),
-                        'historyDateValues':history_form_dates(projected),
-                        'bindingDomains':bindings.PREDICATES,
-                    },schema,len(pending))
+                    if active is None: raise ValueError('AI 服务暂时不可用')
+                    await database(request_state,self.store,rid,'started',created=now)
+                    usage['modelCalls']+=1; usage['modelFields']=len(pending)
+                    body=await request_json(active,generation_payload(pending,projected,context,memory.prompt(),
+                        set(memory.references),plans))
                     generated=unique_rows(body,'answers')
                     mapped=unique_rows(body)
                     new={f['fieldId']:b for f in pending if (b:=bindings.checked(mapped.get(f['fieldId'],{}).get('binding'),None,f,context))}
@@ -117,14 +121,18 @@ class Answers:
             answers={}
             for field in fields:
                 fid=field['fieldId']; plan=plans.get(fid)
-                row=bindings.answer(plan,None,field,profile,pid,version,defaults=False) if plan else None
+                recent = {key:value for key,value in memory.by_field.get(fid,{}).items() if value['newerThanProfile']}
+                row = saved_answer(recent,field,pid,version) if recent else bindings.answer(plan,None,field,profile,pid,version,defaults=False) if plan else None
                 rejections=[]
-                candidate=flexible.checked(generated.get(fid),field,projected,pid,version,memory.by_field.get(fid,{}),rejections=rejections)
+                candidate=flexible.checked(generated.get(fid),field,projected,pid,version,memory.references,rejections=rejections)
                 # Explicit Profile facts, including grounded flexible deductions,
                 # precede remembered answers and category defaults.
-                if row is None and candidate and generated[fid].get('basis')=='profile' and candidate['state']=='answer': row=candidate
+                if candidate and candidate.get('source') == 'saved' and memory.references.get(generated[fid].get('savedResponse'),{}).get('newerThanProfile'):
+                    row = candidate
+                if row is None and not recent and candidate and generated[fid].get('basis')=='profile' and candidate['state']=='answer': row=candidate
                 if row is None: row=saved_answer(memory.by_field.get(fid,{}),field,pid,version)
                 saved=memory.by_field.get(fid,{})
+                if row is None and candidate and candidate.get('source') == 'saved': row=candidate
                 if row is None and plan and not saved: row=bindings.answer(plan,None,field,profile,pid,version)
                 if row is None and candidate: row=candidate
                 draft=bool(plan and plan['predicate'].startswith('draft.'))

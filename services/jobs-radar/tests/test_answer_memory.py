@@ -38,9 +38,9 @@ def test_wrong_provenance_question_context_or_option_is_not_reused(tmp_path,patc
     a,p,_,_=prepare(tmp_path,[record(**patch)])
     assert run(a,p,Client())['answers'][0]['value'] is None
 
-def test_global_record_still_cannot_cross_company(tmp_path):
+def test_explicit_global_record_reuses_across_companies(tmp_path):
     a,p,_,_=prepare(tmp_path,[record(scope='global')]);p['jobUrl']='https://jobs.ashbyhq.com/different/role/application'
-    assert run(a,p,Client())['answers'][0]['value'] is None
+    assert run(a,p,Client())['answers'][0]['value']=='y'
 
 def test_conflicting_person_records_stay_blank(tmp_path):
     a,p,_,_=prepare(tmp_path,[record(),record(key='second',response='No')])
@@ -56,7 +56,7 @@ def test_person_answer_change_during_recognition_is_detected(tmp_path):
     def changed():m.write([dict(key=key,revision=1,value=[record(response='No')])])
     with pytest.raises(ValueError,match='已存回答已改变'):run(a,p,Client(changed=changed))
 
-def test_only_scoped_person_answers_enter_model_input(tmp_path):
+def test_all_saved_answers_enter_model_context_with_scope_and_provenance(tmp_path):
     a,p,_,_=prepare(tmp_path,[record(response='Exact saved answer'),record(key='other',question='Unrelated question',response='Unrelated private answer')]);client=Client();run(a,p,client)
     assert 'Exact saved answer' in client.calls[0]['input']
-    assert all('Unrelated private answer' not in c['input'] for c in client.calls)
+    assert 'Unrelated private answer' in client.calls[0]['input']

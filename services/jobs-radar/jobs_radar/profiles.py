@@ -65,7 +65,11 @@ class Profiles:
         """Read-only facts; no credential-store access or binary attachment payloads."""
         from .profile_contract import VERSION
         if profile_id:
-            return self.get(profile_id, include_attachment=False)
+            from .profile_answers import ProfileAnswers
+            from .answer_defaults import default_categories
+            value = self.get(profile_id, include_attachment=False)
+            return {**value, 'answer_policy': default_categories(value['profile']),
+                    'saved_answers': ProfileAnswers(self.store).read(profile_id)}
         return {'schema_version': VERSION, 'profiles': self.list()}
 
     def at_version(self, profile_id, version):

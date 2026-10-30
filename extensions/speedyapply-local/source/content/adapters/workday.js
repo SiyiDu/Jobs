@@ -277,7 +277,7 @@ async function workdayFillEducationHistory(educationEntries) {
               "//button[(@data-automation-id='degree' or @name='degree') and not(@disabled)]",
             )(),
           ),
-        answer: JobsProfileAnswers.degreeSpec(entry.degree),
+        answer: JobsProfileAnswers.degreeSpec(entry),
         replace: true,
       },
       {

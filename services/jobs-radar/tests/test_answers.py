@@ -72,7 +72,7 @@ def test_cache_recomputes_facts_and_requires_no_key_or_quota(tmp_path,monkeypatc
 def test_unknown_fact_never_becomes_draft_or_proposal(tmp_path,route):
     a,p=setup(tmp_path); client=Client([mapping(route=route,options=[])])
     row=run(a,p,client,[field(type='textarea',options=[])])['answers'][0]
-    assert row['value'] is None and row['decision']=='ask' and row['route']==route
+    assert row['value'] is None and row['decision']=='ask' and row['route']==('unknown' if route=='us_citizen' else route)
     assert 'reviewOnly' not in row and len(client.calls)==1
 
 

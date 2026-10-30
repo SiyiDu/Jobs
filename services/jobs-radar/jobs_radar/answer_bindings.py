@@ -7,7 +7,7 @@ from .answer_semantics import field_key
 from .field_answers import CHOICES, _exact_date
 from .history_dates import history_form_dates, POLICY_PATH
 
-BINDING_CACHE_VERSION = 6
+BINDING_CACHE_VERSION = 7
 INSTRUCTIONS = '''Map each public question to exactly one supported Profile path, computed predicate,
 default category, draft intent, or unknown. You never answer a personal fact.
 Do not infer an answer from the job, other questions, option IDs or typical applicants.
@@ -20,9 +20,9 @@ protected veteran is not generic veteran. Do not discard these distinctions.
 Use direct Profile paths for personal facts including relocation, onsite and sponsorship.
 Use default categories for government employment/official relations, clearance,
 restrictive obligations, criminal/sanctions/debarment, termination, conflicts,
-screening, referral, application terms/accuracy, minimum qualifications/core duties,
+screening, referral, application terms/accuracy, willingness to perform duties (never actual qualifications),
 and willingness to commute/relocate/onsite only. Do not generalize to other commitments.
-previous_employer means EVER employed by a named company, including current employment.
+previous_employer means EVER employed; it never means applied, interviewed or held a badge.
 Use previous_employer_group only when the question explicitly includes that company's
 affiliates, subsidiaries or parent companies. Do not silently broaden a single company.
 Its argument must be the company name verbatim from the public question/context;
@@ -137,6 +137,16 @@ def checked(binding, meaning, field, context=None):
     # unique offered choice for the person's actual value, never its opposite.
     if domain in (BOOLEAN,DISCLOSURE) and choices and not any(v in domain for v in choices): return None
     arg=binding.get('argument',''); polarity=binding.get('polarity',True)
+    # A boolean storage field is not a text value. Let the chooser interpret a
+    # free-text question instead of writing its internal Yes/No representation.
+    if domain in (BOOLEAN, DISCLOSURE) and not choices and field['type'] not in {'checkbox', 'custom-checkbox'}:
+        return None
+    # Canonical Yes/No labels must agree with the mapping's declared polarity.
+    if domain in (BOOLEAN, DISCLOSURE) and type(polarity) is bool:
+        for label, concept in zip(labels, choices):
+            if label in BOOLEAN and concept != (label if polarity else ('false' if label == 'true' else 'true')):
+                return None
+
     if not isinstance(arg,str) or len(arg)>300 or type(polarity) is not bool: return None
     if route in {'previous_employer','previous_employer_group','citizen_of'}:
         if not arg.strip(): return None
@@ -231,29 +241,26 @@ class BindingCache:
         self.corpus=QuestionCorpus(store)
         with store.connect(True) as c: c.execute('CREATE TABLE IF NOT EXISTS answer_bindings(key TEXT PRIMARY KEY,binding TEXT NOT NULL)')
 
-    def plans(self, fields, context, model):
-        found={}
+    def load(self, fields, context, model):
+        plans, displays = {}, {}
+        keys = {f['fieldId']: binding_key(f, context, model) for f in fields}
+        if not keys: return plans, displays
         with self.store.connect(True) as c:
+            marks = ','.join('?' for _ in keys)
+            rows = {row['key']: row['binding'] for row in c.execute(
+                f'SELECT key,binding FROM answer_bindings WHERE key IN ({marks})', tuple(keys.values()))}
             for field in fields:
-                key=binding_key(field,context,model)
-                row=c.execute('SELECT binding FROM answer_bindings WHERE key=?',(key,)).fetchone()
-                if not row: continue
-                try: binding=checked(json.loads(row[0])['binding'],None,field,context)
-                except (TypeError,KeyError,ValueError): continue
+                key = keys[field['fieldId']]
+                if key not in rows: continue
+                try:
+                    record = json.loads(rows[key])
+                    binding = checked(record['binding'], None, field, context)
+                except (TypeError, KeyError, ValueError): continue
+                displays[field['fieldId']] = record.get('display', {})
                 if binding:
-                    found[field['fieldId']]=binding
+                    plans[field['fieldId']] = binding
                     self.corpus.link_binding(c,field,context,model,key)
-        return found
-
-    def displays(self, fields, context, model):
-        found={}
-        with self.store.connect() as c:
-            for field in fields:
-                row=c.execute('SELECT binding FROM answer_bindings WHERE key=?',(binding_key(field,context,model),)).fetchone()
-                if row:
-                    try: found[field['fieldId']]=json.loads(row[0]).get('display',{})
-                    except (ValueError,TypeError): pass
-        return found
+        return plans, displays
 
     def save_plans(self, fields, plans, context, model, displays=None):
         with self.store.connect(True) as c:
@@ -267,6 +274,6 @@ class BindingCache:
             c.execute('DELETE FROM answer_bindings WHERE key NOT IN (SELECT cache_key FROM corpus_bindings) AND rowid NOT IN (SELECT rowid FROM answer_bindings ORDER BY rowid DESC LIMIT 4000)')
 
     def read(self, fields, context, model, profile, profile_id, version, saved=None):
-        plans = self.plans(fields, context, model)
+        plans, _ = self.load(fields, context, model)
         return {f['fieldId']: value for f in fields if f['fieldId'] in plans
                 and (value := answer(plans[f['fieldId']], None, f, profile, profile_id, version))}

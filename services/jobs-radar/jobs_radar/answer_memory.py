@@ -1,9 +1,4 @@
-"""Exact, person-origin evidence from the bound Profile's server document.
-
-Selection never rewrites provenance, scope or the original response. Only exact
-questions with person provenance and compatible company/jurisdiction scope can
-be reused; current structured Profile values take precedence in the answer chain.
-"""
+"""Saved facts retain provenance and scope; exact reuse and model context are separate."""
 import hashlib
 import json
 import re
@@ -64,10 +59,12 @@ def applies(record, context):
     if captured.get('companyKey') and captured['companyKey'] != company:
         return False
     same_job = bool(key and key == context['jobKey'])
-    if not company or company != context['companyKey']:
-        return False
-    scope = record.get('scope')
+    scope = record.get('scope', 'job')
     if scope not in {'job', 'company', 'global'}:
+        return False
+    if scope == 'job' and not same_job:
+        return False
+    if scope == 'company' and (not company or company != context['companyKey']):
         return False
     country = captured.get('country', '')
     current = context['country']
@@ -88,34 +85,51 @@ def applies(record, context):
     return True
 
 
+def context_records(rows, key, context):
+    """One provenance-preserving input format for both answer engines."""
+    result = []
+    for raw in rows:
+        try:
+            if not isinstance(raw, dict):
+                continue
+            row = normalize_record({**raw, 'key': raw.get('key') or raw.get('question')})
+        except ValueError:
+            continue
+        question = row.get('question') or row.get('key')
+        if not isinstance(question, str) or not question.strip():
+            continue
+        ident = hashlib.sha256(json.dumps([key, row], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+        try:
+            newer = (row.get('origin') == 'person' and
+                     datetime.fromisoformat(row.get('context', {}).get('capturedAt', '').replace('Z', '+00:00')) >
+                     datetime.fromisoformat(context.get('profileVersion', '').replace('Z', '+00:00')))
+        except (ValueError, TypeError):
+            newer = False
+        result.append({'savedResponse': ident, 'question': question, 'response': row['response'],
+                       'origin': row.get('origin', 'legacy'), 'scope': row.get('scope', 'job'),
+                       'context': row.get('context', {}), 'applicable': applies(row, context),
+                       'newerThanProfile': newer})
+    return result
+
+
 class AnswerMemory:
     def __init__(self, store, profile_id, fields, context):
         self.store, self.key = store, 'jobsResponses:' + profile_id
         self.fields, self.context = fields, context
         self.revision, rows = self.read()
+        self.records = self.context_records(rows)
+        self.references = {r["savedResponse"]: r for r in self.records if r["applicable"]}
         self.by_field = self.select(rows)
 
+    def context_records(self, rows):
+        return context_records(rows, self.key, self.context)
+
     def select(self, rows):
-        by_field = {}
-        for field in self.fields:
-            matches = {}
-            for raw in rows:
-                try:
-                    row = normalize_record(raw)
-                except ValueError:
-                    continue
-                if (row.get('origin') != 'person' or not isinstance(row.get('question'), str)
-                        or not row['question'].strip() or len(row['question']) > 4000 or len(row['response']) > 4000
-                        or normalized(row['question']) != normalized(field['question']) or not applies(row, self.context)):
-                    continue
-                ident = hashlib.sha256(json.dumps([self.key, row], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
-                matches[ident] = {'savedResponse': ident, 'question': row['question'], 'response': row['response'],
-                                  'origin': 'person', 'scope': row['scope'], 'context': row['context']}
-            # Never truncate qualifiers or choose one of conflicting records by
-            # keyword score. Excess data is not eligible for automatic reuse.
-            if len(matches) <= 8 and len(json.dumps(matches, ensure_ascii=False).encode()) <= 24000:
-                by_field[field['fieldId']] = matches
-        return by_field
+        records = self.context_records(rows)
+        return {field['fieldId']: {row['savedResponse']: row for row in records
+                if row['origin'] == 'person' and row['applicable']
+                and normalized(row['question']) == normalized(field['question'])}
+                for field in self.fields}
 
     def read(self):
         with self.store.connect() as c:
@@ -126,8 +140,8 @@ class AnswerMemory:
 
     def current(self):
         revision, rows = self.read()
-        # Concurrent writes matter only when this batch's scoped evidence changes.
-        return revision == self.revision or self.select(rows) == self.by_field
+        # Retire a response only if its complete saved-answer input changed.
+        return revision == self.revision or self.context_records(rows) == self.records
 
     def prompt(self):
-        return {field: list(rows.values()) for field, rows in self.by_field.items() if rows}
+        return self.records

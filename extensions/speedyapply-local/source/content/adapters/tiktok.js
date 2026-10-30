@@ -137,7 +137,7 @@ async function tiktokFillApplication(profile, canProceed = () => true) {
         {
           name: "degree",
           find: `${item}//div[contains(@id, 'degree')]`,
-          answer: answers.degreeSpec(entry.degree),
+          answer: answers.degreeSpec(entry),
         },
         {
           name: "field-of-study",

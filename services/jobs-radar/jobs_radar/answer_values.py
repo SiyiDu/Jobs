@@ -135,6 +135,8 @@ def evaluate(predicate, profile, argument='', *, defaults=True):
             return ('heterosexual' if predicate == 'sexual_orientation' else 'false'), ['employmentData.identityDefaults']
     if predicate.startswith('default.'):
         category = predicate.split('.')[1]
+        # Willingness to perform duties cannot compute a qualification fact.
+        if category == 'requirements': return None
         if defaults and category in app.get('defaultAnswers',[]):
             return ('true' if category in {'screening','terms','requirements','location'} else 'false'), ['applicationData.defaultAnswers']
     return None

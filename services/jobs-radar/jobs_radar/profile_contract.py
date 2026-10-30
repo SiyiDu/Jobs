@@ -82,7 +82,7 @@ def assert_profile(value):
 
 
 def project_answer_profile(value, *, partial=True):
-    """Validate selected snapshot and omit binary/contact/exact-address values."""
+    """Validate selected snapshot and omit binary and contact-number values."""
     if not isinstance(value, dict):
         raise ValueError("Invalid answer Profile")
     policies = SCHEMA["x-answerProjection"]

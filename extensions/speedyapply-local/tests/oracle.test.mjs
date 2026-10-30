@@ -20,6 +20,32 @@ const codes = await Promise.all(
   ].map((name) => read("src/custom/" + name + ".js")),
 );
 const adapter = await read("source/content/adapters/oracle.js");
+test("a history city carries its section and cannot use the applicant's home address", async (t) => {
+  const f = fixture(
+    t,
+    '<section role="region" aria-label="Education">' +
+      grid("city", "City") +
+      "</section>",
+  );
+  f.w.eval(await read("src/custom/answer-resolver.js"));
+  const row = f.reader.scan()[0];
+  const questions = f.w.JobsControlFields.describeQuestions(
+    [{ question: "City", node: row.node }],
+    { root: f.root },
+  );
+  assert.equal(questions[0].section, "Education");
+  assert.match(questions[0].description, /Section: Education/);
+  const result = f.w.JobsAnswerResolver.decide(
+    questions[0],
+    {
+      addressData: { city: "Home City" },
+      educationData: [{ school: "Example University" }],
+    },
+    questions[0],
+  );
+  assert.equal(result.answer, null);
+  assert.equal(result.reason, "server_decision_required");
+});
 const grid = (name = "country", label = "Country", required = true) =>
   `<div class="input-row input-row--has-picker"><label class="input-row__label ${required ? "input-row__label--required" : ""}" for="${name}-1">${label}</label><div class="cx-select-container"><input class="cx-select-input" role="combobox" name="${name}" id="${name}-1" aria-controls="${name}-1-listbox" aria-expanded="false" aria-invalid="false"></div></div>`;
 function fixture(t, html = grid()) {

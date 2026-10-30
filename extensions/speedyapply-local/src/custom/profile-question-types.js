@@ -44,6 +44,14 @@ function consentMatch(question, context = {}) {
   };
 }
 function classifyWorkFact(q) {
+  // Detail requests can contain a yes/no clause inside them. Its answer is
+  // not the requested place, person, date or explanation.
+  if (
+    /^(?:(?:question body|questionbody)\s*)?(?:\d+[.)]\s*)?(?:which|where|when|who|what|how|(?:please\s+)?(?:list|describe|explain|provide|specify|enter|type))\b/.test(
+      q,
+    )
+  )
+    return null;
   const rule = (key, topic, extra = {}) => ({
     field: "applicationData." + key,
     topic,

@@ -72,6 +72,8 @@ class Store:
         from .workday_identity import initialize as initialize_workday
         with self.connect() as c:
             initialize_workday(c)
+            from .smartrecruiters_identity import initialize as initialize_posting_aliases
+            initialize_posting_aliases(c)
         from .application_schema import initialize
         initialize(self)
         if new_database:

@@ -232,6 +232,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
 
     @api.route('/api/extension/resolve', ['POST'], receipt_access, ResolveRequest, max_bytes=4000)
     def extension_resolve(request, payload, device):
+        from .smartrecruiters_identity import ensure
+        ensure(store, payload.url)
         return extension.resolve(payload.model_dump(exclude_none=True))
 
     @api.route('/api/extension/disconnect', ['POST'], owner_write, DeviceRequest, max_bytes=1000)

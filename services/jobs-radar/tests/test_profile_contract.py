@@ -93,6 +93,6 @@ def test_projection_omits_binary_and_preserves_false_without_mutation():
     projected = project_answer_profile(value, partial=False)
     assert "resumeData" not in projected
     assert projected["contactData"] == {"phoneDeviceType": "Mobile"}
-    assert projected["addressData"] == {"city": "Example City"}
+    assert projected["addressData"] == {"line1": "Synthetic street", "city": "Example City"}
     assert projected["applicationData"] == {"sponsorshipNow": False}
     assert value == original

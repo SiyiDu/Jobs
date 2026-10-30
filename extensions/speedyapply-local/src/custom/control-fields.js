@@ -912,6 +912,7 @@ export function initializeControlFields() {
           const descriptor = {
             id: id(node),
             question: label || "Unlabelled control",
+            section: description.section,
             type: description.inputType,
             required,
             filled: !empty(value),
@@ -2548,6 +2549,7 @@ export function initializeControlFields() {
           inputType: row?.public.type || item.inputType || item.type,
           required: row?.public.required ?? item.required,
           description,
+          ...(row?.public.section ? { section: row.public.section } : {}),
           ...(row?.descriptionIncomplete
             ? { descriptionIncomplete: true }
             : {}),

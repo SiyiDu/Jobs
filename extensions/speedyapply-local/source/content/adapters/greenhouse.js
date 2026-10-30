@@ -136,7 +136,7 @@ async function greenhouseFillEducationHistory(
         {
           name: "degree",
           find: () => greenhouseCombobox(label("degree")),
-          answer: answers.degreeSpec(entry.degree),
+          answer: answers.degreeSpec(entry),
         },
         {
           name: "discipline",
@@ -492,7 +492,7 @@ async function greenhouseLegacyFillEducationHistory(
         {
           name: "degree",
           find: () => document.querySelector(`#education_degree_${index}`),
-          answer: answers.degreeSpec(entry.degree),
+          answer: answers.degreeSpec(entry),
         },
         {
           name: "discipline",

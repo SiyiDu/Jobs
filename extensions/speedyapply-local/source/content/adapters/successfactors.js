@@ -140,7 +140,7 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
         {
           name: "degree",
           find: successfactorsList(field(row, `contains(., 'Degree')`)),
-          answer: answers.degreeSpec(entry.degree),
+          answer: answers.degreeSpec(entry),
         },
         {
           name: "school",

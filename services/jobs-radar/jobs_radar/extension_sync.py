@@ -218,6 +218,11 @@ class ExtensionSync:
             title_override = c.execute('SELECT title FROM job_title_overrides WHERE job_id=?',(selected_id,)).fetchone()
         kinds = sorted({{'internship': 'intern'}.get(r.get('kind'), r.get('kind')) for r in rows} & {'intern', 'newgrad'})
         first = rows[0] if rows else {}
+        # A pool filename is discovery metadata. An explicit internship title
+        # identifies employment type even when a source put it in Newgrad.
+        titles = [str(row.get('title', '')) for row in rows]
+        if titles and all(re.search(r'\b(?:intern(?:ship)?|co[ -]?op)\b', title, re.I) for title in titles):
+            kinds = ['intern']
         return {'state': 'matched', 'job_id': selected_id, 'job_ids': ids, 'kinds': kinds,
                 **({'identity_job_keys': identity_keys} if identity_keys is not None else {}),
                 'matched_by': method, 'company': str(first.get('company', ''))[:250], 'title': title_override['title'] if title_override else str(first.get('title', ''))[:500],

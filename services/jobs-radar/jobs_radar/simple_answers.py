@@ -45,6 +45,8 @@ class SimpleAnswers:
         memory = await database(SavedAnswers,self.store,pid,version,context)
         cache = await database(AnswerCache,self.store,[pid,version,MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),context['country']])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
+        from .answer_application_history import read as application_history
+        job['applicationHistory'] = await database(application_history,self.store,context)
         # Context can include useful public scope, but ephemeral dates must not age every answer.
         try:
             stable_context=json.loads(context['additionalContext'])
@@ -60,9 +62,9 @@ class SimpleAnswers:
             saved = memory.exact(field)
             if saved is not None:
                 row = ai_answers.checked({'kind':'answer', **saved,
-                    'questionZh':saved.get('questionZh') or '沿用你在该公司的同题回答',
+                    'questionZh':saved.get('questionZh') or '沿用适用范围内已保存的回答',
                     'answerZh':saved.get('answerZh') or '你上次确认的答案',
-                    'reasonZh':'复用资料更新后，你在同一公司对同一题保存的回答'},
+                    'reasonZh':'复用资料更新后你已确认、且适用于本次申请的回答'},
                     field,pid,version,{saved['value']} if isinstance(saved['value'],str) else set(),today)
                 if row['kind'] == 'answer':
                     answers[field['fieldId']] = {**row,'source':'saved'}
@@ -82,7 +84,7 @@ class SimpleAnswers:
                     usage.update(modelCalls=1,modelFields=len(pending))
                     try:
                         body = await ai_answers.generate(active,MODEL,pending,{
-                            'profile':readable,'pastAnswers':{f['fieldId']:memory.candidates(f) for f in pending},
+                            'profile':readable,'pastAnswers':memory.candidates(),
                             'job':context,'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today,'fields':pending})
                         rows = body.get('answers',[]) if isinstance(body,dict) else []
                         if isinstance(rows,list):

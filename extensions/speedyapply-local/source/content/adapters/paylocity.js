@@ -157,7 +157,7 @@ async function paylocityFillEducationHistory(
         {
           name: "degree",
           find: `${group}//div[@id='educationHistory.degreeId.${index}']`,
-          answer: entry.endDate && answers.degreeSpec(entry.degree),
+          answer: entry.endDate && answers.degreeSpec(entry),
         },
         {
           name: "graduation-date",

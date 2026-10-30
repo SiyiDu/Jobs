@@ -145,6 +145,22 @@ export function initializeAiReview() {
           if (record) filled++;
           const response = record?.response,
             unchanged = response === item.originalResponse;
+          // Read the committed website value, including widgets that signal a
+          // change only by replacing a pill. Retire an error belonging to the
+          // previous value without inventing a person-authored saved answer.
+          const currentState =
+            row && stableStringify([row.raw, !!row.public.invalid]);
+          if (
+            !own.busy &&
+            item.pageState !== undefined &&
+            currentState !== item.pageState &&
+            record &&
+            !row.public.invalid
+          ) {
+            item.error = "";
+            item.needsInput = false;
+          }
+          item.pageState = currentState;
           // "待你确认" names an answer on the page that awaits a check. A
           // missing or failed answer is for the person to supply instead, and
           // an answer the AI matched to the question needs no confirmation.
@@ -154,6 +170,7 @@ export function initializeAiReview() {
               : {
                   profile: "依据档案",
                   saved: "已保存回答",
+                  history: "申请记录",
                   default: "默认设置",
                   suggestion: "AI 填写",
                 }[item.source] || "待核对";

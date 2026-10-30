@@ -74,10 +74,12 @@ def test_empty_fact_is_not_converted_to_a_default_choice():
 def test_generation_contract_cannot_invent_saved_provenance_or_attach_unused_quote():
     profile={'jobData':[], 'applicationData':{'defaultSource':'LinkedIn'}}
     validator=Draft202012Validator(schema([field()],profile))
-    preference=proposed(basis='default',defaultCategory='recruitingSource',evidencePaths=[],intent='preference')
+    common={k:v for k,v in proposed().items() if k in
+            {'fieldId','state','value','questionZh','reason','optionLabelsZh'}}
+    preference=common | {'basis':'default','defaultCategory':'recruitingSource'}
     assert validator.is_valid(preference)
     assert not validator.is_valid(preference|{'noteQuote':'paraphrased owner preference'})
-    assert not validator.is_valid(proposed(basis='saved',evidencePaths=[]))
+    assert not validator.is_valid(common | {'basis':'saved','savedResponse':'real-saved-id'})
     saved=Draft202012Validator(schema([field()],profile,['real-saved-id']))
-    assert saved.is_valid(proposed(basis='saved',evidencePaths=[],savedResponse='real-saved-id'))
-    assert not saved.is_valid(proposed(basis='saved',evidencePaths=[],savedResponse='invented-id'))
+    assert saved.is_valid(common | {'basis':'saved','savedResponse':'real-saved-id'})
+    assert not saved.is_valid(common | {'basis':'saved','savedResponse':'invented-id'})

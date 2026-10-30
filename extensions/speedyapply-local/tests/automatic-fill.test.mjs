@@ -927,7 +927,7 @@ test("review card shows human choice labels, locates fields, learns corrected an
   }
 });
 
-test("confirmation keeps required gaps on review; changed Profile cannot confirm or learn", async () => {
+test("confirmation hands required gaps back without learning; changed Profile cannot confirm", async () => {
   for (const scenario of ["manual", "gap", "profile"]) {
     const h = setup(
       "<label>Answer<input required></label>" +
@@ -955,16 +955,16 @@ test("confirmation keeps required gaps on review; changed Profile cannot confirm
           profileName: "Newgrad",
           employmentData: { sponsorship: true },
         });
-      assert.equal(await h.w.JobsAIReview.confirm(), scenario === "manual");
+      assert.equal(await h.w.JobsAIReview.confirm(), scenario !== "profile");
       assert.equal(h.clicks(), 0);
       assert.equal(learned.length, scenario === "manual" ? 1 : 0);
-      assert.equal(h.w.JobsAIReview.pending(), scenario !== "manual");
+      assert.equal(h.w.JobsAIReview.pending(), scenario === "profile");
       if (scenario === "gap") {
         h.w.document.querySelector("#submit").click();
         assert.equal(
           h.clicks(),
-          0,
-          "an incomplete review remains active after confirmation",
+          1,
+          "incomplete confirmation hands native controls back to the operator",
         );
       }
     } finally {
@@ -973,7 +973,7 @@ test("confirmation keeps required gaps on review; changed Profile cannot confirm
   }
 });
 
-test("partial confirmation preserves the same card and chosen answers, then completes once after the gap is answered", async () => {
+test("partial confirmation preserves chosen answers and hands the remaining gap to manual operation", async () => {
   const h = setup(
     '<label>First choice<select aria-required="true"><option value="">Choose</option><option value="a">A</option></select></label><label>Second choice<select aria-required="true"><option value="">Choose</option><option value="b">B</option></select></label><label>Optional attachment<input type="file"></label>',
     async (message) =>
@@ -1001,15 +1001,14 @@ test("partial confirmation preserves the same card and chosen answers, then comp
   h.w.JobsAnswerMemory.confirmReview = () => confirmations++;
   try {
     await h.run();
-    const reviewId = presentation.id;
     assert.deepEqual(
       Array.from(presentation.blockers, (item) => item.question),
       ["Second choice"],
     );
     assert.equal(presentation.blockers[0].reason, "required-empty");
-    assert.equal(await h.w.JobsAIReview.confirm(), false);
-    assert.equal(h.w.JobsAIReview.pending(), true);
-    assert.equal(presentation.id, reviewId);
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(presentation, null);
     assert.equal(h.w.document.querySelectorAll("select")[0].value, "a");
     assert.equal(confirmations, 0);
     assert.equal(h.clicks(), 0);
@@ -1017,10 +1016,11 @@ test("partial confirmation preserves the same card and chosen answers, then comp
     gap.value = "b";
     gap.dispatchEvent(new h.w.Event("change", { bubbles: true }));
     await Promise.resolve();
-    assert.equal(presentation.blockers.length, 0);
-    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(await h.w.JobsAIReview.confirm(), false);
     assert.equal(h.w.JobsAIReview.pending(), false);
-    assert.equal(confirmations, 1);
+    assert.equal(confirmations, 0);
+    assert.equal(h.clicks(), 0);
+    h.w.document.querySelector("#submit").click();
     assert.equal(h.clicks(), 1);
     assert.equal(await h.w.JobsAIReview.confirm(), false);
     assert.equal(h.clicks(), 1);
@@ -1059,41 +1059,77 @@ test("invalidating an adapter while waiting for mounted fields prevents a late A
   }
 });
 
-test("cleared or rerendered required fields retain review without learning partial answers", async () => {
-  for (const replacement of [false, true]) {
-    const h = setup(
-      "<label>School<input required></label><label>Major<input required></label>",
-      async (message) => message.fields.map((f) => reply(f, "Draft")),
-    );
-    const approved = [];
-    h.w.JobsAnswerMemory.confirmReview = (nodes) => approved.push(...nodes);
-    try {
-      await h.run({ action: "next" });
-      const input = h.w.document.querySelector("input");
-      if (replacement) input.replaceWith(h.w.document.createElement("input"));
-      else input.value = "";
-      h.w.document.dispatchEvent(new h.w.Event("change", { bubbles: true }));
-      await Promise.resolve();
-      const card = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
-      assert.equal(card.querySelector("#confirm").disabled, false);
-      assert.match(card.querySelector("h2").textContent, /待补 1/);
-      assert.equal(await h.w.JobsAIReview.confirm(), false);
-      assert.equal(h.w.JobsAIReview.pending(), true);
-      assert.equal(
-        h.clicks(),
-        0,
-        "confirmation alone cannot advance an incomplete form",
+for (const mode of ["person", "page-tool"])
+  test(`incomplete confirmation returns manual control without learning or navigating: ${mode}`, async () => {
+    for (const replacement of [false, true]) {
+      const h = setup(
+        "<label>School<input required></label><label>Major<input required></label>",
+        async (message) => message.fields.map((f) => reply(f, "Draft")),
       );
-      assert.equal(approved.length, 0);
-      h.w.document.querySelector("#submit").click();
-      assert.equal(
-        h.clicks(),
-        0,
-        "incomplete confirmation does not release the review",
-      );
-    } finally {
-      h.close();
+      h.w.JobsOperator.update({ mode, epoch: "manual-" + mode, since: 2 });
+      const approved = [];
+      h.w.JobsAnswerMemory.confirmReview = (nodes) => approved.push(...nodes);
+      try {
+        await h.run({ action: "next" });
+        const input = h.w.document.querySelector("input");
+        if (replacement) input.replaceWith(h.w.document.createElement("input"));
+        else input.value = "";
+        h.w.document.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+        await Promise.resolve();
+        const card = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
+        assert.equal(card.querySelector("#confirm").disabled, false);
+        assert.match(card.querySelector("h2").textContent, /待补 1/);
+        assert.equal(await h.w.JobsAIReview.confirm(), true);
+        assert.equal(h.w.JobsAIReview.pending(), false);
+        assert.equal(
+          h.clicks(),
+          0,
+          "confirmation alone cannot advance an incomplete form",
+        );
+        assert.equal(approved.length, 0);
+        assert.equal(await h.w.JobsAIReview.confirm(), false);
+        if (!replacement)
+          assert.equal(
+            h.w.document.querySelector("form").checkValidity(),
+            false,
+          );
+        h.w.document.querySelector("#submit").click();
+        assert.equal(
+          h.clicks(),
+          1,
+          "explicit confirmation releases only the plugin interception",
+        );
+      } finally {
+        h.close();
+      }
     }
+  });
+
+test("an automatic confirmation losing readiness retains review until explicit handoff", async () => {
+  const h = setup(
+    "<label>Required detail<input required></label>",
+    async (message) => message.fields.map((field) => reply(field, "Draft")),
+  );
+  let checked = 0;
+  h.w.JobsAIReview = {
+    ...h.w.JobsAIReview,
+    canAutoConfirm() {
+      checked++;
+      // The page changes after the caller's ready check, before verification.
+      h.w.document.querySelector("input").value = "";
+      return true;
+    },
+  };
+  try {
+    assert.equal(await h.run({ autoConfirm: true }), false);
+    assert.equal(checked, 1);
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert.equal(h.clicks(), 0);
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
   }
 });
 
@@ -1848,14 +1884,17 @@ for (const scenario of [
       select.dispatchEvent(new h.w.Event("change", { bubbles: true }));
       await Promise.resolve();
       await h.w.JobsAIReview.confirm();
-      const complete = ["answered", "optional-cleared"].includes(scenario);
-      assert.equal(phases.at(-1), complete ? "page-complete" : "ai-review");
+      const expected = ["required-empty", "invalid"].includes(scenario)
+        ? "complete-required"
+        : "page-complete";
+      assert.equal(phases.at(-1), expected);
+      assert.equal(h.w.JobsAIReview.pending(), false);
       // Trigger the passive owner after confirmation; it must not revive the stale warning.
       h.w.document
         .querySelector("form")
         .append(h.w.document.createElement("span"));
       await new Promise((resolve) => setTimeout(resolve, 180));
-      assert.equal(phases.at(-1), complete ? "page-complete" : "ai-review");
+      assert.equal(phases.at(-1), expected);
       assert.equal(h.clicks(), 0);
       assert.equal(
         select.value,
