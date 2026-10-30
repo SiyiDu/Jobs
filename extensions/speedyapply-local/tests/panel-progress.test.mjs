@@ -105,8 +105,19 @@ test("the real sidebar renders named required and invalid fields, then removes r
     w.document
       .querySelector("#jobs-ai-review")
       ?.shadowRoot.querySelectorAll('ul[aria-label="待完成项"] li') || [];
-  await until(() => outside().length === 1);
-  assert.equal(w.document.querySelector('ul[aria-label="待完成项"]'), null);
+  // The imperative review and React's surrounding status commit separately.
+  // Observe both surfaces before asserting their combined state.
+  await until(
+    () =>
+      outside().length === 1 &&
+      !w.document.querySelector('ul[aria-label="待完成项"]') &&
+      w.document.querySelector("#jobs-panel-status").textContent ===
+        "还差 2 项",
+  );
+  assert.equal(
+    Boolean(w.document.querySelector('ul[aria-label="待完成项"]')),
+    false,
+  );
   assert.equal(outside()[0].textContent.includes(missing.question), false);
   assert.match(outside()[0].textContent, /Email address网页校验未通过/);
   assert.equal(
@@ -137,6 +148,13 @@ test("the real sidebar renders named required and invalid fields, then removes r
     },
   };
   changed.emit({ type: "jobs:panel-changed", tabId: 1 }, { id: "jobs" });
-  await until(() => outside().length === 0);
-  assert.equal(w.document.querySelector('ul[aria-label="待完成项"]'), null);
+  await until(
+    () =>
+      outside().length === 0 &&
+      !w.document.querySelector('ul[aria-label="待完成项"]'),
+  );
+  assert.equal(
+    Boolean(w.document.querySelector('ul[aria-label="待完成项"]')),
+    false,
+  );
 });
