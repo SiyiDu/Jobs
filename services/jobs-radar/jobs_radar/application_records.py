@@ -293,10 +293,13 @@ class ApplicationRecords:
                     result=upsert(c,value,submission_status='submitted_unconfirmed')
                     c.execute('UPDATE applications SET attempted_at=?,version=version+1 WHERE application_id=?',(time.time(),result['id']))
                     aid=result['id']
-                elif action in {'update','delete'}:
+                elif action in {'update','delete','confirm'}:
                     if not app or type(change.get('expected_version')) is not int or app['record_version']!=change['expected_version']:
                         raise ProfileConflict('申请记录已修改，请刷新后重试')
-                    if action=='update':
+                    if action=='confirm':
+                        from .application_corrections import confirm
+                        confirm(c, app, change.get('value'))
+                    elif action=='update':
                         value=validate(change.get('value'))
                         if posting_key(value['jobLink'], c)!=canonical_key(app['job_key'], c):raise ValueError('Posting identity cannot be changed by a metadata edit')
                         old_value=json.loads(app['record']);value['status']=old_value['status']

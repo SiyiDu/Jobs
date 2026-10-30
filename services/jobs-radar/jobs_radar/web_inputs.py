@@ -24,7 +24,7 @@ class ProgressReviewRequest(RequestModel):
 
 
 class ApplicationChange(RequestModel):
-    action: Literal['create', 'update', 'delete']
+    action: Literal['create', 'update', 'delete', 'confirm']
     application_id: str | None = None
     expected_version: int | None = None
     value: dict[str, Any] | None = None
@@ -50,11 +50,13 @@ class DeviceRequest(RequestModel):
 
 
 class ResolveRequest(RequestModel):
+    embedded_source_url: str | None = None
     url: str
     website_job_id: str | None = None
 
 
 class ReceiptRequest(RequestModel):
+    embedded_source_url: str | None = None
     event_id: str
     job_url: str | None = None
     observed_at: str | None = None

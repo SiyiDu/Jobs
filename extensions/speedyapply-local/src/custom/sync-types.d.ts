@@ -8,6 +8,7 @@ export interface EventPayload {
   profile_id?: string;
   profile_name?: string;
   website_job_id?: string;
+  embedded_source_url?: string;
   removal_event?: string;
   code?: string;
   quote?: string;

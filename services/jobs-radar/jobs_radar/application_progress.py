@@ -350,6 +350,8 @@ class ApplicationProgress:
                 if not current or stage and current['stage']!=stage: continue
                 item={k:row[k] for k in ('id','jobTitle','jobLink','companyName','date','profileName','kind')}
                 item['progress']=row['progress']
+                item['record_version']=row['version']
+                item['submission']=row['submission']
                 item['job_ids']=sorted(index.get(posting_key(row['jobLink'], c),set()))
                 if application_id:
                     item['history']=[{**(event:=json.loads(r[0])), 'from_label':stage_label(event['from'],event.get('previous_round')),'to_label':stage_label(event['to'],event.get('round'),event.get('final'),event.get('assessment_type'))} for r in c.execute(

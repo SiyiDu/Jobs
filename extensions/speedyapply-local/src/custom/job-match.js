@@ -12,6 +12,7 @@ export function initializeJobMatch() {
     const normalizedHost = (value) => {
       let host = value.toLowerCase();
       if (host.startsWith("www.")) host = host.slice(4);
+      if (host === "comeet.co") return "comeet.com";
       return host === "boards.greenhouse.io"
         ? "job-boards.greenhouse.io"
         : host;

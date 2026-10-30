@@ -207,7 +207,9 @@ def create_server(store, origin=None):
     @operation_tool(annotations=write)
     def change_application_record(change: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
         """Correct a missing or conflicting application record from explicit owner instructions or verified evidence.
-        change has action=create|update|delete, application_id, expected_version and value as appropriate.
+        change has action=create|update|delete|confirm, application_id, expected_version and value as appropriate.
+        confirm repairs a verified existing Comeet submission: value={job_id,expected_job_version,source_url,reference,observed_at};
+        read both exact records first. Requires explicit owner confirmation or observed official success. Preserves the original ID/date.
         Read the current exact role first; updates/deletes require its current version. Exact retries reuse the key."""
         require('applications:write')
         from .web_inputs import ApplicationChange

@@ -53,7 +53,7 @@ class ExtensionSync:
     def validate(payload):
         if not isinstance(payload, dict):
             raise ValueError('Invalid receipt')
-        allowed = {'event_id', 'job_url', 'job_title', 'company', 'observed_at', 'proof', 'website_job_id', 'profile_id', 'profile_name', 'run_id', 'detail'}
+        allowed = {'event_id', 'job_url', 'job_title', 'company', 'observed_at', 'proof', 'website_job_id', 'profile_id', 'profile_name', 'run_id', 'detail', 'embedded_source_url'}
         if set(payload) - allowed:
             raise ValueError('Unexpected receipt fields')
         for name, limit in [('event_id', 80), ('job_url', 2000), ('job_title', 500), ('company', 250), ('observed_at', 80), ('proof', 40)]:
@@ -65,6 +65,8 @@ class ExtensionSync:
             raise ValueError('Invalid receipt proof')
         if 'website_job_id' in payload and (not isinstance(payload['website_job_id'],str) or not re.fullmatch(r'[a-f0-9]{24}',payload['website_job_id'])):
             raise ValueError('Invalid website job ID')
+        if 'embedded_source_url' in payload and (not isinstance(payload['embedded_source_url'], str) or len(payload['embedded_source_url']) > 2000):
+            raise ValueError('Invalid embedded source URL')
         canonical = identity(payload.get('job_url', ''))
         parsed = urlsplit(payload['job_url'])
         if parsed.hostname in {'localhost', '127.0.0.1', '::1'}:
@@ -98,6 +100,9 @@ class ExtensionSync:
             if not c.execute('SELECT 1 FROM extension_devices WHERE device_id=? AND revoked=0 AND expires>?',(device_id,now)).fetchone():
                 raise ValueError('Device authorization expired')
             c.execute('UPDATE extension_devices SET last_seen=? WHERE device_id=?',(now,device_id))
+            if payload.get('embedded_source_url'):
+                from .comeet_identity import observe
+                observe(c, payload['job_url'], payload['embedded_source_url'])
             from .job_match import resolve
             ids,method=resolve(c,payload['job_url'],payload.get('website_job_id'))
             if any(blocked_by_owner_undo(c,jid,payload['observed_at']) for jid in ids):
@@ -169,7 +174,7 @@ class ExtensionSync:
 
         The extension binds the matching Profile for pages opened outside the
         website (agent tools, bookmarks, a reloaded extension)."""
-        if not isinstance(payload, dict) or set(payload) - {'url', 'website_job_id'}:
+        if not isinstance(payload, dict) or set(payload) - {'url', 'website_job_id', 'embedded_source_url'}:
             raise ValueError('Invalid resolve request')
         url, hint = payload.get('url'), payload.get('website_job_id')
         if not isinstance(url, str) or len(url) > 2000 or (hint is not None and not isinstance(hint, str)):
@@ -183,6 +188,12 @@ class ExtensionSync:
                 bool(row['application_id'] and row['record']), row['updated']), reverse=True)
             return ({'id': held[0]['application_id'], 'version': held[0]['record_version'],
                      **submission_state(held[0])} if held else None)
+        if payload.get('embedded_source_url'):
+            if not isinstance(payload['embedded_source_url'], str) or len(payload['embedded_source_url']) > 2000:
+                raise ValueError('Invalid embedded source URL')
+            from .comeet_identity import observe
+            with self.store.connect(True) as c:
+                observe(c, url, payload['embedded_source_url'])
         with self.store.connect() as c:
             ids, method = resolve(c, url, hint)
             if not ids:

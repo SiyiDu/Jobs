@@ -96,14 +96,18 @@ export function initializeSync() {
         const target = new URL(url);
         const receiptUrl = receiptJobUrl(source.url),
           knownReceipt = !!receiptUrl || !!receiptSite(source.url);
-        let confirmationSource = knownReceipt
-          ? !receiptRequiresAttempt(source.url) &&
-            !!receiptUrl &&
-            (receiptPosting(source.url)
-              ? sameReceiptPosting(source.url, url)
-              : JobsJobMatch.same(receiptUrl, url))
-          : page.hostname === target.hostname ||
-            JobsJobMatch.same(source.url, url);
+        const sourceKey = JobsJobMatch.key(source.url);
+        const comeet = sourceKey && JSON.parse(sourceKey)[1] === "comeet";
+        let confirmationSource = comeet
+          ? JobsJobMatch.same(source.url, url)
+          : knownReceipt
+            ? !receiptRequiresAttempt(source.url) &&
+              !!receiptUrl &&
+              (receiptPosting(source.url)
+                ? sameReceiptPosting(source.url, url)
+                : JobsJobMatch.same(receiptUrl, url))
+            : page.hostname === target.hostname ||
+              JobsJobMatch.same(source.url, url);
         if (
           !confirmationSource &&
           source.proof === "ats_confirmation" &&
@@ -167,6 +171,12 @@ export function initializeSync() {
           observed_at: new Date().toISOString(),
           proof,
         });
+        if (
+          source.embeddedSourceUrl &&
+          comeet &&
+          JobsJobMatch.same(source.url, url)
+        )
+          payload.embedded_source_url = cleanUrl(source.embeddedSourceUrl);
         if (source.profileId) payload.profile_id = source.profileId;
         if (application.profileName)
           payload.profile_name = application.profileName;
@@ -972,7 +982,11 @@ export function initializeSync() {
     // Which listed job a page belongs to, for Profile binding of pages opened
     // outside the website. Read-only; the URL travels in the body, never a query.
     const resolvingJobs = new Map();
-    async function resolveJob(url, hint, { fresh = false } = {}) {
+    async function resolveJob(
+      url,
+      hint,
+      { fresh = false, sourceUrl = undefined } = {},
+    ) {
       const epoch = JobsPrivateSession.epoch;
       await ready;
       const state = await serial(read);
@@ -980,6 +994,7 @@ export function initializeSync() {
       if (!state.token || state.disabled) return null;
       const body = {
         url: cleanUrl(url),
+        ...(sourceUrl ? { embedded_source_url: cleanUrl(sourceUrl) } : {}),
         ...(/^[a-f0-9]{24}$/.test(hint || "") ? { website_job_id: hint } : {}),
       };
       // Submission and navigation checks must observe a new server read, even

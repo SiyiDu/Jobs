@@ -1,3 +1,4 @@
+import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
 import { ANSWER_PROTOCOL } from "../src/custom/answer-proof.js";
 import { saveResponses } from "./saved-responses.js";
@@ -118,6 +119,7 @@ export async function handle(message, sender) {
   if (message.type === "saveResponses")
     return saveResponses(message.data, sender);
   if (message.type === "saveApplication") {
+    const embedded = await embeddedPosting(sender);
     const bound = await JobsTabProfiles.ensure(sender, false);
     await JobsSync.record(
       {
@@ -138,6 +140,7 @@ export async function handle(message, sender) {
         url: sender.url,
         tabId: id,
         proof: message.jobsSyncProof,
+        embeddedSourceUrl: embedded?.sourceUrl,
         profileId: bound?.id,
       },
     );

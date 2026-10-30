@@ -245,6 +245,29 @@ function background(session = {}) {
   vm.runInContext(matchRules + "\n" + match + "\n" + sync, ctx);
   return { api: ctx.JobsSync, match: ctx.JobsJobMatch, storage, ctx };
 }
+test("Comeet confirmation retains proof across hosts only for the same tenant and posting", async () => {
+  const sourceUrl = "https://www.comeet.co/jobs/01.ABC/12.DEF/apply";
+  const jobUrl = "https://www.comeet.com/jobs/example/01.ABC/engineer/12.DEF";
+  for (const [target, proof] of [
+    [jobUrl, "ats_confirmation"],
+    [jobUrl.replace("12.DEF", "12.AAA"), "tracker_record"],
+    [jobUrl.replace("01.ABC", "02.ABC"), "tracker_record"],
+  ]) {
+    const h = background();
+    await h.api.record(
+      { status: "applied", jobLink: target, jobTitle: "Engineer" },
+      {
+        url: sourceUrl,
+        tabId: 7,
+        proof: "ats_confirmation",
+        embeddedSourceUrl: "https://example.com/job?uid=12.DEF",
+      },
+    );
+    const event = h.storage.jobsSyncV1.outbox[0].payload;
+    assert.equal(event.proof, proof);
+    assert.equal(!!event.embedded_source_url, proof === "ats_confirmation");
+  }
+});
 test("refreshing the bound Profile version preserves the original job digest needed by its receipt", async () => {
   const session = {},
     h = background(session);

@@ -18,6 +18,7 @@ TRACKING = re.compile(r'^(?:utm_.*|gh_src|gclid|fbclid|msclkid|mc_[ce]id|_ga|lev
 def normalized_host(host):
     host = host.lower()
     if host.startswith('www.'): host = host[4:]
+    if host == 'comeet.co': return 'comeet.com'
     return 'job-boards.greenhouse.io' if host == 'boards.greenhouse.io' else host
 
 

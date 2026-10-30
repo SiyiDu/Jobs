@@ -1,3 +1,4 @@
+import { embeddedPosting } from "./embedded-posting.js";
 import { effectiveAutofillSettings } from "./autofill-settings.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsBrand } from "./brand.js";
@@ -202,16 +203,17 @@ export function initializeTabProfiles() {
     // Pages opened outside the website (agent tools, bookmarks, after an
     // extension reload) ask the server which listed job they belong to. One
     // lookup per job identity; an offline server simply leaves them unresolved.
-    async function remoteJob(url, hint) {
+    async function remoteJob(url, hint, sourceUrl = undefined) {
       const epoch = JobsPrivateSession.epoch;
-      const key = await jobDigest(url);
-      if (!key || !JobsSync?.resolveJob) return null;
+      const digest = await jobDigest(url);
+      if (!digest || !JobsSync?.resolveJob) return null;
+      const key = digest + (sourceUrl || "");
       const cached = resolved.get(key);
       if (cached?.epoch === epoch && Date.now() - cached.at < 600000)
         return cached.value;
       let value = null;
       try {
-        const reply = await JobsSync.resolveJob(url, hint);
+        const reply = await JobsSync.resolveJob(url, hint, { sourceUrl });
         if (
           reply?.state === "matched" &&
           /^[a-f0-9]{24}$/.test(reply.job_id || "")
@@ -285,7 +287,10 @@ export function initializeTabProfiles() {
       const url =
         tab.url === "about:blank" ? tab.pendingUrl : tab.url || tab.pendingUrl;
       let website = await websiteLink(url);
-      const authoritative = await remoteJob(url, website?.jobId);
+      const embedded = await embeddedPosting(sender);
+      const authoritative = embedded
+        ? await remoteJob(embedded.url, website?.jobId, embedded.sourceUrl)
+        : await remoteJob(url, website?.jobId);
       if (authoritative)
         website = {
           jobId: authoritative.job_id,

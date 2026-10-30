@@ -87,6 +87,14 @@ const urls = [
   "https://jobs.smartrecruiters.com/oneclick-ui/company/SmithsGroup2/job/123456789",
   "https://jobs.smartrecruiters.com/SmithsGroup2/123456789-engineer",
 ];
+urls.push(
+  "https://www.comeet.co/jobs/01.ABC/12.DEF/apply",
+  "https://www.comeet.com/jobs/example/01.ABC/engineer/12.DEF",
+  "https://comeet.co/jobs/01.ABC/12.DEF/social",
+  "https://www.comeet.com/jobs/example/02.ABC/engineer/12.DEF",
+  "https://www.comeet.co/jobs/01.ABC/13.DEF/apply",
+);
+
 test("server and extension consume the same rules and produce identical keys", () => {
   const python =
     process.platform === "win32"

@@ -2,8 +2,9 @@
 
 Evidence is a compact public CXS tool-output excerpt from the Windows session
 01a0fc16-9b9c-77f0-b35b-275338059221, not a Mac fetch or personal application.
-Adding a binding requires a reviewed pair of official responses. Collectors,
-receipt payloads and website hints cannot register or extend this mapping.
+Bindings require official API evidence or a validated sole-posting embedding
+observed by the extension background / explicitly corrected by the owner.
+Collectors, plain receipt URLs and website hints cannot extend the mapping.
 """
 import json
 
@@ -54,11 +55,12 @@ def _has_dynamic(c):
 
 
 def canonical_key(key, c=None):
+    from .comeet_identity import legacy_key
     if c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         row = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (key,)).fetchone()
         if row:
             return row[0]
-    original = _CANONICAL.get(key, key)
+    original = _CANONICAL.get(key, legacy_key(key))
     if key and _has_dynamic(c):
         row = c.execute('SELECT canonical_key FROM workday_postings WHERE raw_key IN (?,?) ORDER BY raw_key=? DESC LIMIT 1',
                         (key, original, key)).fetchone()
@@ -77,7 +79,8 @@ def canonical_key(key, c=None):
 def canonical_map(c):
     """One snapshot for a whole job index, avoiding a query for every row."""
     dynamic = dict(c.execute('SELECT raw_key,canonical_key FROM workday_postings')) if _has_dynamic(c) else {}
-    result = {**_CANONICAL, **dynamic}
+    from .comeet_identity import legacy_map
+    result = {**_CANONICAL, **legacy_map(c), **dynamic}
     if c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         result.update(dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases')))
     for old, root in _CANONICAL.items():
@@ -94,6 +97,9 @@ def equivalent_keys(key, c=None):
     if not canonical:
         return ()
     keys = {canonical, *(old for old in _CANONICAL if canonical_key(old, c) == canonical)}
+    if canonical.startswith('["comeet.com","comeet",'):
+        from .comeet_identity import legacy_map
+        keys.update(old for old, target in legacy_map(c).items() if target == canonical)
     if c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         keys.update(r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases WHERE canonical_key=?', (canonical,)))
     if _has_dynamic(c):
