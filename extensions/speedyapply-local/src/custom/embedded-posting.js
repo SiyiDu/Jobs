@@ -9,25 +9,32 @@ export async function embeddedPosting(sender) {
   const key = JobsJobMatch.key(sender.url);
   if (!key || JSON.parse(key)[1] !== "comeet") return null;
   try {
-    const frames = await chrome.webNavigation.getAllFrames({
-      tabId: sender.tab.id,
+    const frames = await chrome.scripting.executeScript({
+      target: { tabId: sender.tab.id, allFrames: true },
+      func: () => ({
+        url: location.href,
+        direct: window.parent === window.top,
+      }),
     });
     const current = frames?.find(
       (frame) =>
         frame.frameId === sender.frameId &&
         frame.documentId === sender.documentId &&
-        frame.url === sender.url &&
-        frame.parentFrameId === 0,
+        frame.result?.url === sender.url &&
+        frame.result?.direct === true,
     );
     const top = frames?.find((frame) => frame.frameId === 0);
-    if (!current || !top || top.url !== sender.tab.url) return null;
+    if (!current || !top || top.result?.url !== sender.tab.url) return null;
     const postings = new Set(
       frames
-        .map((frame) => JobsJobMatch.key(frame.url))
+        .map((frame) => JobsJobMatch.key(frame.result?.url))
         .filter((value) => value && JSON.parse(value)[1] === "comeet"),
     );
     if (postings.size !== 1 || !postings.has(key)) return null;
-    return { url: publicJobUrl(sender.url), sourceUrl: publicJobUrl(top.url) };
+    return {
+      url: publicJobUrl(sender.url),
+      sourceUrl: publicJobUrl(top.result.url),
+    };
   } catch {
     return null;
   }

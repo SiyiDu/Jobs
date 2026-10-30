@@ -28,7 +28,19 @@ const frames = [
 test("only the current unique embedded posting can attest its listed parent", async (t) => {
   let current = structuredClone(frames);
   const old = globalThis.chrome;
-  globalThis.chrome = { webNavigation: { getAllFrames: async () => current } };
+  globalThis.chrome = {
+    scripting: {
+      executeScript: async ({ target, func }) => {
+        assert.deepEqual(target, { tabId: 7, allFrames: true });
+        assert.equal(typeof func, "function");
+        return current.map(({ frameId, documentId, parentFrameId, url }) => ({
+          frameId,
+          documentId,
+          result: { url, direct: parentFrameId === 0 },
+        }));
+      },
+    },
+  };
   t.after(() => {
     globalThis.chrome = old;
   });

@@ -110,6 +110,54 @@ def test_legacy_unlinked_record_is_found_before_receiving_another_event(tmp_path
     assert store.get_jobs([jid])[0]['status'] == 'not_started'
 
 
+def test_owner_correction_merges_unchanged_board_marker_without_duplicate_or_stale_undo(tmp_path):
+    from jobs_radar.board import Board
+    store, sync, device, jid = setup(tmp_path)
+    old = legacy_record(store, sync, device)
+    Board(store).mark_submitted(jid, 0, key='board-confirm')
+    records = ApplicationRecords(store)
+    manual = next(r for r in records.list()['applications'] if r['id'] != old['id'])
+    change = correction(old, jid, expected_job_version=1)
+    result = records.mutate([change], 'merge-board-confirm')
+    assert records.mutate([change], 'merge-board-confirm') == result
+    new, = records.list()['applications']
+    assert (new['id'], new['date'], new['job_id']) == (old['id'], old['date'], jid)
+    assert new['submission']['confirmed'] and new['version'] == old['version'] + 1
+    job = store.get_jobs([jid])[0]
+    assert job['version'] > 1
+    assert {e['type'] for e in job['evidence']} >= {'owner_confirmation', 'official_success'}
+    with store.connect() as c:
+        assert c.execute('SELECT count(*) FROM application_events WHERE application_id=?', (manual['id'],)).fetchone()[0] == 0
+        event = c.execute("SELECT payload FROM application_events WHERE kind='identity_merge'").fetchone()
+        assert json.loads(event[0])['retired_application_id'] == manual['id']
+    with pytest.raises(ValueError):
+        Board(store).undo_submitted(jid, job['version'], 'stale-undo')
+    sync.receive(device, receipt(embedded_source_url=SOURCE))
+    assert len(records.list()['applications']) == 1
+
+
+@pytest.mark.parametrize('change', ['metadata', 'progress', 'version'])
+def test_owner_correction_never_overwrites_a_changed_manual_record(tmp_path, change):
+    from jobs_radar.board import Board
+    store, sync, device, jid = setup(tmp_path)
+    old = legacy_record(store, sync, device)
+    Board(store).mark_submitted(jid, 0, key='board-confirm')
+    with store.connect(True) as c:
+        if change == 'metadata':
+            c.execute('UPDATE applications SET record_version=2 WHERE job_id=?', (jid,))
+        elif change == 'progress':
+            c.execute("UPDATE applications SET progress=json_set(progress,'$.stage','interview') WHERE job_id=?", (jid,))
+        else:
+            c.execute('UPDATE applications SET version=2 WHERE job_id=?', (jid,))
+    records = ApplicationRecords(store)
+    before = records.list()
+    with pytest.raises(ValueError):
+        records.mutate([correction(old, jid, expected_job_version=2 if change == 'version' else 1)], 'changed-manual')
+    assert records.list() == before
+    with store.connect() as c:
+        assert c.execute('SELECT count(*) FROM official_posting_aliases').fetchone()[0] == 0
+
+
 @pytest.mark.parametrize('override', [dict(expected_job_version=4), dict(source_url=SOURCE.replace('12.DEF','88.AAA')),
                                      dict(reference=''), dict(observed_at='invalid')])
 def test_bad_correction_rolls_back_without_alias_or_record_changes(tmp_path, override):
