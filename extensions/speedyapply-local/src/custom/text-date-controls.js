@@ -15,20 +15,80 @@ export function initializeTextDateControls() {
       : null;
   }
   function value(node) {
+    if (config(node)?.type === "month")
+      return month(node.value, node) || node.value;
     return calendarDate(node.value)?.iso || node.value;
   }
+  function month(raw, node) {
+    const text = String(raw || "").trim();
+    const parts = /^(\d{4})[-/](\d{1,2})$/.exec(text);
+    const reversed = /^(\d{1,2})\/(\d{4})$/.exec(text);
+    let year = parts?.[1] || reversed?.[2],
+      number = Number(parts?.[2] || reversed?.[1]);
+    if (!year) {
+      year = text.match(/\b\d{4}\b/)?.[0];
+      const label = text
+        .replace(/\b\d{4}\b/, "")
+        .replace(/[.,]/g, "")
+        .trim()
+        .toLocaleLowerCase();
+      for (const width of /** @type {const} */ (["long", "short"])) {
+        let formatter;
+        try {
+          formatter = new Intl.DateTimeFormat(
+            node.ownerDocument.documentElement.lang || "en",
+            { month: width, timeZone: "UTC" },
+          );
+        } catch {
+          return null;
+        }
+        for (let i = 0; i < 12; i++)
+          if (
+            formatter
+              .format(new Date(Date.UTC(2000, i, 1)))
+              .replace(/[.,]/g, "")
+              .toLocaleLowerCase() === label
+          )
+            number = i + 1;
+      }
+    }
+    return year && number >= 1 && number <= 12
+      ? `${year}-${String(number).padStart(2, "0")}`
+      : null;
+  }
   function facts(node) {
-    if (!config(node)) return null;
+    const declared = config(node);
+    if (!declared) return null;
     return {
-      type: "date",
+      type: declared.type || "date",
       value: value(node),
       supported: true,
-      invalid: !!node.value.trim() && !calendarDate(value(node)),
+      invalid:
+        !!node.value.trim() &&
+        !(declared.type === "month"
+          ? month(node.value, node)
+          : calendarDate(value(node))),
     };
   }
   async function chooseFrom(node, pick, options = {}) {
     const declared = config(node),
-      date = calendarDate(pick([]));
+      answer = pick([]);
+    if (declared?.type === "month") {
+      const selected = month(answer, node);
+      if (!selected) throw Error("A complete calendar month is required");
+      const [year, number] = selected.split("-");
+      const format = (
+        node.getAttribute("placeholder") || declared.format
+      ).toUpperCase();
+      const shown = format.startsWith("Y")
+        ? `${year}/${number}`
+        : `${number}/${year}`;
+      return JobsControlFields.writeText(node, shown, {
+        ...options,
+        matchesValue: (actual) => month(actual, node) === selected,
+      });
+    }
+    const date = calendarDate(answer);
     if (!declared || !date) throw Error("A complete calendar date is required");
     const shown =
       declared.format === "MM/DD/YYYY"

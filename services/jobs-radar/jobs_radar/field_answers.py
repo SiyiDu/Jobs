@@ -23,7 +23,7 @@ def fields_input(payload):
                'type':item['type'],'required':item['required'],
                'description':_string(item.get('description',''),20000,'description',True)}
         options=item.get('options',[])
-        if not isinstance(options,list) or len(options)>1000: raise ValueError('Invalid options: '+field['fieldId'])
+        if not isinstance(options,list) or len(options)>5000: raise ValueError('Invalid options: '+field['fieldId'])
         # Live controls can return full condition text as the option label.
         # Keep its ending intact under the same bound as an offered value.
         field['options']=[{'value':_string(option.get('value'),2000,'option value'),

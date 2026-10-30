@@ -876,6 +876,17 @@ export function initializePlatformConfig() {
         },
       ],
       ["breezy", /\.breezy\.hr$/, breezy],
+      [
+        "workable",
+        /^apply\.workable\.com$/,
+        {
+          textDate: {
+            selector: 'input[name="start_date"],input[name="end_date"]',
+            type: "month",
+            format: "MM/YYYY",
+          },
+        },
+      ],
       ["lever", /^jobs(?:\.[a-z]+)?\.lever\.co$/, lever],
       ["tesla", /(^|\.)tesla\.com$/, tesla],
     ]).map(([id, host, features]) =>

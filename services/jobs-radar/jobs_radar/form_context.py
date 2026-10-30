@@ -23,7 +23,7 @@ def form_document(value):
         if not isinstance(item, dict) or type(item.get('required')) is not bool:
             raise ValueError('Invalid form document field')
         options = item.get('options', [])
-        if not isinstance(options, list) or len(options) > 1000 or any(not isinstance(o, dict) for o in options):
+        if not isinstance(options, list) or len(options) > 5000 or any(not isinstance(o, dict) for o in options):
             raise ValueError('Invalid form document options')
         fields.append({
             'fieldId': string(item.get('fieldId'), 80),

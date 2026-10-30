@@ -249,6 +249,7 @@ function jobsUploadResumeValue(
         (input.files = n.files),
         JobsPageActions.dispatch(input, new Event(`input`, { bubbles: !0 })),
         JobsPageActions.dispatch(input, new Event(`change`, { bubbles: !0 })));
+      return input;
     };
     const upload = JobsPlatformConfig.detect(input.ownerDocument).upload;
     return upload ? upload(input, run) : run();

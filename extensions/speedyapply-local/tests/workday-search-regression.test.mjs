@@ -299,6 +299,46 @@ test("an unrelated Workday search result cannot become a claimed skill", async (
   }
 });
 
+test("school search retries the distinctive final word while matching the complete school identity", async () => {
+  const school = "University of Exampleland Cedar";
+  const h = fixture({
+    major: true,
+    labels: (query) =>
+      query === "Cedar" ? [school] : ["University of Exampleland Birch"],
+  });
+  try {
+    assert(await h.choose(h.w.JobsProfileAnswers.schoolSpec(school)));
+    assert.deepEqual(h.values(), [school]);
+    assert(h.trace.includes("search:Cedar"));
+    assert(!h.trace.includes("selected:University of Exampleland Birch"));
+  } finally {
+    h.close();
+  }
+});
+
+test("current popup options replace old cached labels in the field facts", async () => {
+  const h = fixture({ labels: ["Previous result"] });
+  try {
+    await h.w.JobsWorkdayControls.readOptions(h.input);
+    const previous = h.w.JobsWorkdayControls.cachedOptions(h.input);
+    assert(previous?.length);
+    h.input.click();
+    const label = h.w.document.querySelector(
+      '[role="option"] [data-automation-id="promptOption"]',
+    );
+    label.textContent = "Current school";
+    assert.deepEqual(
+      Array.from(
+        h.w.JobsWorkdayControls.cachedOptions(h.input),
+        (option) => option.label,
+      ),
+      ["Current school"],
+    );
+  } finally {
+    h.close();
+  }
+});
+
 test("Java cannot be substituted with JavaScript when only a substring matches", async () => {
   const h = fixture({ labels: ["JavaScript"] });
   try {

@@ -16,7 +16,6 @@ export function initializeOracleControls() {
         .trim();
     const normal = (value) => text(value).normalize("NFKC").toLowerCase();
     const records = new WeakMap();
-    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const isControl = (node) =>
       !!node?.matches?.('input.cx-select-input[role="combobox"]') &&
       /\.oraclecloud\.com$/.test(node.ownerDocument.location.hostname);
@@ -181,24 +180,56 @@ export function initializeOracleControls() {
         { root: node.ownerDocument, timeout: 5000 },
       ));
     }
-    // Oracle debounces remote searches by 500 ms. Do not accept the old list
-    // during that interval or confuse its temporary text with a selection.
+    // Observe the response to this query, not a guessed debounce duration.
     async function search(node, term, canProceed, found) {
-      if (
-        !(await JobsControlFields.writeText(node, text(term), {
-          canProceed,
-          blur: false,
-        }))
-      )
-        return false;
-      await pause(600);
-      return !!(await JobsDOMWait.until(
-        () =>
-          JobsPageActions.live(canProceed) &&
-          list(node)?.getAttribute("aria-busy") !== "true" &&
-          found(),
-        { root: node.ownerDocument, timeout: 5000 },
-      ));
+      const before = options(node),
+        previousList = list(node);
+      let busy = previousList?.getAttribute("aria-busy") === "true";
+      const observe = () => {
+        busy ||= list(node)?.getAttribute("aria-busy") === "true";
+      };
+      const observer = new node.ownerDocument.defaultView.MutationObserver(
+        observe,
+      );
+      observer.observe(node.ownerDocument, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["aria-busy"],
+      });
+      try {
+        if (
+          !(await JobsControlFields.writeText(node, text(term), {
+            canProceed,
+            blur: false,
+          }))
+        )
+          return false;
+        return !!(await JobsDOMWait.until(
+          () => {
+            observe();
+            const current = options(node);
+            const changed =
+              list(node) !== previousList ||
+              current.length !== before.length ||
+              current.some(
+                (option, index) =>
+                  option.node !== before[index]?.node ||
+                  option.label !== before[index]?.label,
+              );
+            return (
+              JobsPageActions.live(canProceed) &&
+              node.value === text(term) &&
+              list(node)?.getAttribute("aria-busy") !== "true" &&
+              (changed || busy) &&
+              found()
+            );
+          },
+          { root: node.ownerDocument, timeout: 5000 },
+        ));
+      } finally {
+        observer.disconnect();
+      }
     }
     // A remote search reads the results of its term; the search text is cleared afterwards.
     async function readOptions(
@@ -216,13 +247,13 @@ export function initializeOracleControls() {
         text(answer)
       ) {
         try {
-          await search(
+          const ready = await search(
             node,
             answer,
             canProceed,
             () => options(node).length > 0,
           );
-          return (record(node).options = labels());
+          return (record(node).options = ready ? labels() : []);
         } finally {
           const found = record(node).options;
           if (
@@ -312,8 +343,13 @@ export function initializeOracleControls() {
       };
       let chosen = pickFrom();
       if (!chosen && remote(node) && text(query)) {
-        await search(node, query, canProceed, () => options(node).length > 0);
-        chosen = pickFrom();
+        const ready = await search(
+          node,
+          query,
+          canProceed,
+          () => options(node).length > 0,
+        );
+        chosen = ready ? pickFrom() : null;
         if (!chosen) {
           if (
             JobsPageActions.live(canProceed) &&

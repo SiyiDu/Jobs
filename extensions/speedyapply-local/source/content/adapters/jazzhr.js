@@ -2,6 +2,8 @@ import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
+import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
@@ -34,12 +36,12 @@ async function jazzhrRunApplication({
         profile,
         setMessage,
         action: `fill`,
-        fill: () => jazzhrFillApplication(profile),
+        fill: (current) => jazzhrFillApplication(profile, current),
       });
     },
   );
 }
-async function jazzhrFillApplication(profile) {
+async function jazzhrFillApplication(profile, canProceed = () => true) {
   const address = profile.addressData,
     school = JobsProfileAnswers.highestEducation(profile.educationData)?.school;
   await JobsFormPipeline.bind([
@@ -94,8 +96,32 @@ async function jazzhrFillApplication(profile) {
   ]);
   await jazzhrFillDisclosures(profile.employmentData);
   if (profile.resumeData?.resumeBase64) {
-    jobsUploadResume(profile.resumeData, `#resumator-resume-value`);
+    if (!JobsPageActions.live(canProceed)) return null;
+    // Switch from pasted text before assigning a file: switching modes can
+    // clear/recreate the file input and install its upload listener.
     jobsClick(`#resumator-choose-upload`);
+    const input = await JobsDOMWait.until(
+      () =>
+        !JobsPageActions.live(canProceed)
+          ? { cancelled: true }
+          : document.querySelector('#resumator-resume-value[type="file"]'),
+      { timeout: 3000 },
+    );
+    if (input?.cancelled) return null;
+    if (!input) return { hold: "resume_upload_unconfirmed" };
+    if (!input.files?.length)
+      jobsUploadResume(profile.resumeData, `#resumator-resume-value`);
+    const accepted = await JobsDOMWait.until(
+      () =>
+        !JobsPageActions.live(canProceed)
+          ? { cancelled: true }
+          : input.isConnected &&
+            input.files?.length &&
+            input.files[0].name === profile.resumeData.fileName &&
+            !input.validity?.valueMissing,
+      { timeout: 3000 },
+    );
+    return accepted ? null : { hold: "resume_upload_unconfirmed" };
   }
 }
 // One EEO rule for every ATS; this form's own options decide the wording.

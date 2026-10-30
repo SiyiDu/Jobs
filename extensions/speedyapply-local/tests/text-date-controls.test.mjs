@@ -106,3 +106,57 @@ test("offline corpus replay uses the same text calendar component", (t) => {
   assert.equal(row.public.type, "date");
   assert.equal(row.public.component, "text-date");
 });
+
+for (const display of ["05/2031", "May 2031"])
+  test(`Workable month accepts its retained ${display} display without inventing a day`, async (t) => {
+    const dom = new JSDOM(
+      '<form><label>From<input name="start_date" placeholder="mm/yyyy"></label></form>',
+      {
+        url: "https://apply.workable.com/example/j/1/apply",
+        runScripts: "outside-only",
+      },
+    );
+    t.after(() => dom.window.close());
+    const w = dom.window;
+    w.chrome = { runtime: { onMessage: { addListener() {} } } };
+    codes.forEach((code) => w.eval(code));
+    const input = w.document.querySelector("input");
+    input.addEventListener("blur", () => {
+      input.value = display;
+    });
+    const reader = w.JobsControlFields.create(
+      w.document,
+      () => w.document.querySelector("form"),
+      { write: true },
+    );
+    assert.equal(reader.scan()[0].public.type, "month");
+    await reader.apply(reader.scan()[0], "2031-05");
+    assert.equal(reader.scan()[0].raw, "2031-05");
+    assert.equal(input.value, display);
+  });
+
+test("a 3302-option school list remains selectable beyond the old cutoff", async (t) => {
+  const dom = new JSDOM(
+    '<form><label>University<select><option value="">Select</option>' +
+      Array.from(
+        { length: 3302 },
+        (_, i) => `<option value="${i}">Institution ${i}</option>`,
+      ).join("") +
+      "</select></label></form>",
+    { url: "https://jobs.lever.co/example/job", runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  w.chrome = { runtime: { onMessage: { addListener() {} } } };
+  codes.forEach((code) => w.eval(code));
+  const reader = w.JobsControlFields.create(
+    w.document,
+    () => w.document.querySelector("form"),
+    { write: true },
+  );
+  const row = reader.scan()[0];
+  assert.equal(row.public.supported, true);
+  assert.equal(row.public.options.length, 3303);
+  await reader.apply(row, "3301");
+  assert.equal(w.document.querySelector("select").value, "3301");
+});

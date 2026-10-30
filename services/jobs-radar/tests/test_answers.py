@@ -26,6 +26,16 @@ def mapping(fid='eligible',route='us_work_eligible',options=None,**patch):
     return dict(fieldId=fid,binding=dict(predicate=route,options=['false','true'] if options is None else options,argument='',polarity=True)|patch)
 
 
+def test_large_native_catalog_reaches_answering_without_losing_its_last_option():
+    options = [{'value': str(i), 'label': f'Institution {i}'} for i in range(3302)]
+    source = field('school', type='select-one', question='University', options=options)
+    result = fields_input({'fields': [source]})['fields'][0]
+    assert len(result['options']) == 3302
+    assert result['options'][-1] == options[-1]
+    with pytest.raises(ValueError, match='Invalid options'):
+        fields_input({'fields': [source | {'options': options + options[:1699]}]})
+
+
 class Client:
     def __init__(self, mappings=None, drafts=None, fail=False, changed=None, answers=None):
         self.answers=answers or []; self.calls=[]; self.mappings=mappings if mappings is not None else [mapping()];self.drafts=drafts or [];self.fail=fail;self.changed=changed

@@ -428,14 +428,15 @@ export function initializeProfileAnswers() {
           .trim();
       const generic =
         /^(?:university|college|institute|school|state|community|technology|technical|polytechnic|academy|of|the|at|and|in|for)$/i;
-      const keyword = full
+      const words = full
         .split(/[,\s–—-]+/)
-        .filter((word) => word.length >= 4 && !generic.test(word))
-        .sort((a, b) => b.length - a.length)[0];
+        .filter((word) => word.length >= 4 && !generic.test(word));
+      const keyword = [...words].sort((a, b) => b.length - a.length)[0];
       return [
         ...new Set([
           full,
           ...(tail.length >= 3 && tail !== full ? [tail] : []),
+          ...(words.length ? [words.at(-1)] : []),
           ...(keyword ? [keyword] : []),
         ]),
       ];

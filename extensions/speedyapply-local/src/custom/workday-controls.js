@@ -90,10 +90,15 @@ export function initializeWorkdayControls() {
           node.getAttribute("aria-label") ||
           node.getAttribute("aria-labelledby"),
       );
-    const cachedOptions = (node) =>
-      cache.get(node)?.title === title(node)
+    const cachedOptions = (node) => {
+      if (roots(node).length && !loading(node))
+        return [...new Set(options(node).map((item) => item.label))].map(
+          (label) => ({ value: label, label }),
+        );
+      return cache.get(node)?.title === title(node)
         ? cache.get(node).options
         : undefined;
+    };
     const press = (node, key) => {
       for (const type of key === "Enter"
         ? ["keydown", "keypress", "keyup"]
@@ -269,6 +274,7 @@ export function initializeWorkdayControls() {
     }
     async function search(node, answer, current, policy = {}) {
       if (!current()) return [];
+      cache.delete(node);
       const note = (type, detail) => JobsDiagnostics?.note(type, node, detail);
       if (!popupHosts(node).length) JobsPageActions.click(node);
       // The search is a native input write without key events or blur, then one
@@ -899,6 +905,12 @@ export function initializeWorkdayControls() {
         disabled,
         invalid:
           !!(parts && (dateHasError(node) || (raw && !parseMonth(raw)))) ||
+          !!(
+            parts &&
+            [parts.month, parts.year].some(
+              (part) => part.value && !renderedDatePart(part, part.value),
+            )
+          ) ||
           group.some(
             (item) =>
               item.getAttribute("aria-invalid") === "true" ||
@@ -927,6 +939,22 @@ export function initializeWorkdayControls() {
     // normalize leading zeroes; the form saves only after the whole group exits.
     const numericDatePart = (actual, expected) =>
       /^\d+$/.test(actual) && Number(actual) === Number(expected);
+    const renderedDatePart = (part, expected) => {
+      const id = part.getAttribute("data-automation-id");
+      const display =
+        id &&
+        part
+          .closest('[data-automation-id="dateInputWrapper"]')
+          ?.querySelector(
+            `[data-automation-id="${id.replace(/-input$/, "-display")}"]`,
+          );
+      return (
+        numericDatePart(part.value, expected) &&
+        (!display || numericDatePart(text(display.textContent), expected)) &&
+        (!part.hasAttribute("aria-valuenow") ||
+          numericDatePart(part.getAttribute("aria-valuenow"), expected))
+      );
+    };
     const dateHasError = (node) =>
       !!node.closest('[aria-invalid="true"]') ||
       [
@@ -938,11 +966,16 @@ export function initializeWorkdayControls() {
       const doc = node.ownerDocument,
         view = doc.defaultView;
       let edited = false,
-        writing = false;
+        writing = false,
+        committing = false;
       const live = () => !edited && current();
       const onEdit = () => {
         if (!writing) edited = true;
       };
+      const onEarlyExit = (event) => {
+        if (!committing && !node.contains(event.relatedTarget)) edited = true;
+      };
+      node.addEventListener("focusout", onEarlyExit);
       for (const part of group)
         for (const type of ["input", "change"])
           part.addEventListener(type, onEdit);
@@ -970,6 +1003,7 @@ export function initializeWorkdayControls() {
             numericDatePart(part.value, values[index]),
           );
         if (!complete()) return null;
+        committing = true;
         // Focus may be redirected to a sibling spinner. Exit the actual active
         // member, and fall back only if no group exit occurred after all writes.
         let exited = false;
@@ -1003,11 +1037,20 @@ export function initializeWorkdayControls() {
         }
         if (!live()) return null;
         const result = await JobsDOMWait.until(
-          () => (!live() ? { ok: false } : accepted() ? { ok: true } : null),
+          () =>
+            !live()
+              ? { ok: false }
+              : accepted() &&
+                  group.every((part, index) =>
+                    renderedDatePart(part, values[index]),
+                  )
+                ? { ok: true }
+                : null,
           { root: doc, timeout: 1500 },
         );
         return result?.ok ? node : null;
       } finally {
+        node.removeEventListener("focusout", onEarlyExit);
         for (const part of group)
           for (const type of ["input", "change"])
             part.removeEventListener(type, onEdit);
@@ -1276,6 +1319,13 @@ export function initializeWorkdayControls() {
         ? ""
         : text(node.textContent);
     function facts(node, ctx) {
+      const date = dateParts(node);
+      if (date)
+        return {
+          invalid: date.some(
+            (part) => part.value && !renderedDatePart(part, part.value),
+          ),
+        };
       if (isPrompt(node)) {
         // Workday clears the search input once a value becomes a selected pill.
         // Search text is never evidence of a committed selection.

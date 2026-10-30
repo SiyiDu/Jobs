@@ -364,7 +364,20 @@ async function greenhouseReadUnresolvedResponses(answered) {
 // resume or a page without the control skips it; an upload that is never
 // confirmed holds the step (no navigation) instead of blocking the pipeline.
 async function greenhouseUploadResume(resume, canProceed = () => true) {
-  if (!resume?.resumeBase64 || !document.querySelector(`#resume`)) {
+  const selector =
+    '#resume[type="file"],#resume input[type="file"],input[type="file"][name="resume"],input[type="file"][aria-labelledby="upload-label-resume"]';
+  const fileName = () =>
+    jobsFindXPath(
+      `//div[@aria-labelledby="upload-label-resume"]//div[contains(@class, "file-upload__filename")]`,
+    );
+  const matches = () =>
+    resume?.fileName && fileName()?.textContent?.trim() === resume.fileName;
+  const completed = () =>
+    matches() &&
+    !fileName()?.closest('[aria-busy="true"]') &&
+    !document.querySelector(selector)?.closest('[aria-busy="true"]');
+  if (completed()) return null;
+  if (!resume?.resumeBase64 || !document.querySelector(selector)) {
     JobsDiagnostics?.note(
       `auto_upload_skipped`,
       null,
@@ -372,14 +385,13 @@ async function greenhouseUploadResume(resume, canProceed = () => true) {
     );
     return null;
   }
-  jobsUploadResume(resume, `#resume`);
+  if (!JobsPageActions.live(canProceed)) return null;
+  const input = document.querySelector(selector);
+  if (!matches())
+    jobsUploadResume(resume, input.id === "resume" ? "#resume" : selector);
   const confirmed = await JobsDOMWait.until(
     () =>
-      !JobsPageActions.live(canProceed)
-        ? { cancelled: true }
-        : jobsFindXPath(
-            `//div[@aria-labelledby="upload-label-resume"]//div[contains(@class, "file-upload__filename")]`,
-          ),
+      !JobsPageActions.live(canProceed) ? { cancelled: true } : completed(),
     { timeout: 30000, interval: 250 },
   );
   return (confirmed && !confirmed.cancelled) || confirmed?.cancelled

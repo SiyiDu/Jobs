@@ -17,7 +17,7 @@ import {
   jobsClick,
   jobsFillAccount,
   jobsFindXPath,
-  jobsPdfFileFromBase64,
+  jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
   jobsWatchXPathPresence,
@@ -73,23 +73,58 @@ async function workdayAddRepeatedSection(addButtonXPath, sectionXPath) {
   }
   return result;
 }
-async function workdayUploadResume(resume) {
-  let t = `:is(div[aria-labelledby='Resume/CV-section'], div[data-automation-id='resumeUpload'], [data-automation-id='quickApplyPage'], [data-fkit-id='resumeAttachments--attachments'])`;
-  document
-    .querySelectorAll(`${t} button[data-automation-id="delete-file"]`)
-    .forEach((e) => JobsPageActions.click(e));
-  let n = jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
-    r = /** @type {HTMLInputElement} */ (
-      document.querySelector(
-        `${t} :is(input[data-automation-id='file-upload-input-ref'], input[data-automation-id='file-upload-input-ref'])`,
-      )
+async function workdayUploadResume(resume, canProceed = () => true) {
+  const selector = `[aria-labelledby='Resume/CV-section'],[data-automation-id='resumeUpload'],[data-fkit-id='resumeAttachments--attachments']`;
+  const scope =
+    document.querySelector(selector) ||
+    document.querySelector('[data-automation-id="quickApplyPage"]');
+  if (!scope || !JobsPageActions.live(canProceed)) return null;
+  const reader = JobsControlFields.create(document);
+  const completed = () =>
+    scope.isConnected &&
+    [...scope.querySelectorAll('[data-automation-id="file-upload-item"]')].some(
+      (item) =>
+        item
+          .querySelector('[data-automation-id="file-upload-item-name"]')
+          ?.textContent?.trim() === resume.fileName &&
+        item.querySelector('[data-automation-id="delete-file"]') &&
+        ![
+          ...scope.querySelectorAll(
+            '[aria-invalid="true"],[data-automation-id="inputAlert"],[role="progressbar"]',
+          ),
+        ].some(
+          (status) =>
+            reader.visible(status) &&
+            (status.matches('[aria-invalid="true"],[role="progressbar"]') ||
+              status.textContent?.trim()),
+        ),
     );
-  if (r) {
-    let e = new DataTransfer();
-    (e.items.add(n),
-      (r.files = e.files),
-      JobsPageActions.dispatch(r, new Event(`change`, { bubbles: !0 })));
+  if (completed()) return null;
+  // Never remove unrelated attachments or re-upload an already pending file.
+  if (!scope.querySelector('[data-automation-id="file-upload-item"]')) {
+    const input = await JobsDOMWait.until(
+      () =>
+        !JobsPageActions.live(canProceed)
+          ? { cancelled: true }
+          : scope.querySelector('input[type="file"]'),
+      { root: scope, timeout: 3000 },
+    );
+    if (input?.cancelled) return null;
+    if (!input) return { hold: "resume_upload_unconfirmed" };
+    jobsUploadResume(resume, 'input[type="file"]', false, scope);
   }
+  const accepted = await JobsDOMWait.until(
+    () =>
+      !JobsPageActions.live(canProceed)
+        ? { cancelled: true }
+        : scope.isConnected && completed(),
+    { root: document, timeout: 30000 },
+  );
+  if (accepted?.cancelled) return null;
+  if (!accepted) return { hold: "resume_upload_unconfirmed" };
+  await JobsFormPipeline.settled(document, { canProceed });
+  if (!JobsPageActions.live(canProceed)) return null;
+  return completed() ? null : { hold: "resume_upload_unconfirmed" };
 }
 async function workdayFillVoluntaryDisclosures(profile) {
   const employment = profile.employmentData,
@@ -145,12 +180,13 @@ async function workdayFillExperiencePage(profile, canProceed = () => true) {
   await section(`education`, () =>
     workdayFillEducationHistory(profile.educationData),
   );
-  await section(
+  const upload = await section(
     `resume`,
     () =>
       profile.resumeData?.resumeBase64 &&
-      workdayUploadResume(profile.resumeData),
+      workdayUploadResume(profile.resumeData, canProceed),
   );
+  if (upload?.hold) return upload;
   await section(`languages`, () => workdayFillLanguages(profile.languageData));
   await section(
     `skills`,
@@ -819,7 +855,8 @@ async function workdayRunApplication({
       (e, c) =>
         JobsFormPipeline.section(
           `resume`,
-          () => e.resumeData?.resumeBase64 && workdayUploadResume(e.resumeData),
+          () =>
+            e.resumeData?.resumeBase64 && workdayUploadResume(e.resumeData, c),
           { canProceed: c },
         ),
       s,

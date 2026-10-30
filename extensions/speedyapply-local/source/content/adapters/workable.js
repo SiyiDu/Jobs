@@ -191,8 +191,8 @@ async function workableAddEntries(
   }
 }
 function workableFormatMonth(monthValue) {
-  let t = monthValue.split(`-`);
-  return `${t[1]}/${t[0]}`;
+  // Keep semantic precision; the native/month widget owns its display format.
+  return monthValue;
 }
 async function workableTrackApplication(record = true) {
   let e = document.querySelector(`h1[data-ui='job-title']`),

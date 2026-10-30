@@ -392,7 +392,7 @@ test("Oracle composite postal labels commit the short value and match city/state
   assert.equal(f.w.JobsOracleControls.value(input), "94579");
 });
 
-test("Oracle waits for debounced remote search rather than stale options", async (t) => {
+test("Oracle waits for a remote response beyond the old debounce allowance", async (t) => {
   const f = fixture(t, grid("educationalEstablishment", "School"));
   const input = menu(f, ["Old University"]);
   input.addEventListener("input", () =>
@@ -408,9 +408,23 @@ test("Oracle waits for debounced remote search rather than stale options", async
         box.remove();
       };
       box.replaceChildren(cell);
-    }, 500),
+    }, 900),
   );
   assert.equal(await chooseAnswer(input, "New University"), input);
+});
+
+test("Oracle never returns an unchanged alphabetical list as a search response", async (t) => {
+  const f = fixture(t, grid("educationalEstablishment", "School"));
+  const input = menu(f, ["Unrelated College"]);
+  const until = f.w.JobsDOMWait.until;
+  f.w.JobsDOMWait.until = (read, options) =>
+    until(read, { ...options, timeout: 80 });
+  const result = await f.w.JobsOracleControls.readOptions(input, () => true, {
+    answer: "Example",
+  });
+  assert.equal(result.length, 0);
+  assert.equal(input.value, "");
+  assert.equal(f.w.JobsOracleControls.value(input), "");
 });
 
 test("Oracle address runs street before dependent geography and commits a shared state-code equivalent", async (t) => {

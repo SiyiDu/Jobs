@@ -496,13 +496,13 @@ export function initializeControlFields() {
         }
         options = [...unique.values()];
         if (
-          options.length > 1000 ||
+          options.length > 5000 ||
           options.some((option) => option.value.length > 2000)
         )
           supported = false;
         options = options
           .filter((option) => option.value.length <= 2000)
-          .slice(0, 1000)
+          .slice(0, 5000)
           .map((option) => ({
             ...option,
             label: option.label.slice(0, 500),
