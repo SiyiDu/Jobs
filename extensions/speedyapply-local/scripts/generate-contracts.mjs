@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { writeGenerated } from "../../../services/jobs-radar/scripts/write-generated.mjs";
 import { pathToFileURL } from "node:url";
 import { writeResponseContract } from "./build-response-contract.mjs";
 import { buildProfileContract } from "../../../services/jobs-radar/scripts/build-profile-contract.mjs";
@@ -13,7 +14,7 @@ export async function generateContracts() {
       "utf8",
     ),
   );
-  await fs.writeFile(
+  await writeGenerated(
     new URL("src/custom/job-match-rules.js", root),
     "// Generated from jobs_radar/job_match_rules.json. Do not edit.\nexport var JobsMatchRules;\nlet initialized=false;\nexport function initializeJobMatchRules(){if(initialized)return;initialized=true;JobsMatchRules=" +
       JSON.stringify(rules) +
@@ -25,7 +26,7 @@ export async function generateContracts() {
       "utf8",
     ),
   );
-  await fs.writeFile(
+  await writeGenerated(
     new URL("src/custom/field-outcome-vocabulary.js", root),
     "// Generated from jobs_radar/field_outcome.json. Do not edit.\nexport const JobsFieldOutcomeVocabulary=" +
       JSON.stringify(outcome) +
@@ -34,7 +35,7 @@ export async function generateContracts() {
   const brand = JSON.parse(
     await fs.readFile(new URL("config/brand.json", service), "utf8"),
   );
-  await fs.writeFile(
+  await writeGenerated(
     new URL("src/custom/brand.js", root),
     "// Generated from config/brand.json. Do not edit.\nexport const JobsBrand=" +
       JSON.stringify({ ...brand, origin: new URL(brand.website).origin }) +

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { writeGenerated } from "./write-generated.mjs";
 import { pathToFileURL } from "node:url";
 
 const service = new URL("../", import.meta.url);
@@ -121,7 +122,7 @@ export async function buildProfileContract({
     if (check) {
       if ((await fs.readFile(url, "utf8")) !== text)
         throw Error(`Stale generated contract: ${url.pathname}`);
-    } else await fs.writeFile(url, text);
+    } else await writeGenerated(url, text);
   }
   return source;
 }

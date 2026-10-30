@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { writeGenerated } from "../../scripts/write-generated.mjs";
 import { pathToFileURL } from "node:url";
 
 export async function responseContractSource() {
@@ -19,11 +20,11 @@ export async function responseContractSource() {
 }
 
 export async function writeResponseContract() {
-  await fs.writeFile(
+  await writeGenerated(
     new URL("../src/manage/saved-response-contract.js", import.meta.url),
     await responseContractSource(),
   );
-  await fs.writeFile(
+  await writeGenerated(
     new URL("../src/manage/saved-response-contract.d.ts", import.meta.url),
     "// Generated Saved Response module declaration.\nexport declare const JobsResponseContract: any;\n",
   );

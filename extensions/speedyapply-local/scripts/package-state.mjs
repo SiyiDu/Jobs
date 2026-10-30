@@ -20,6 +20,7 @@ export const sourceInputs = [
   "jsconfig.json",
   "../../services/jobs-radar/config/brand.json",
   "../../services/jobs-radar/scripts/build-profile-contract.mjs",
+  "../../services/jobs-radar/scripts/write-generated.mjs",
   "../../services/jobs-radar/web/scripts/build-response-contract.mjs",
   "../../services/jobs-radar/contracts/profile-runtime.js",
   "../../services/jobs-radar/contracts/response-contract.js",
