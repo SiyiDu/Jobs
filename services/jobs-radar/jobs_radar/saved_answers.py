@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from .answer_cache import digest
 from .answer_memory import context_records, applies, normalized, request_context as request_context
+from .answer_memory import company_key as company_key  # Retained flow-comparison interface.
 
 def timestamp(value):
     try:
