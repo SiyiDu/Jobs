@@ -1269,3 +1269,22 @@ test("uploads trim stored field text to the service limits and keep field identi
   const local = Object.values(archive(h.local).applications)[0].data;
   assert(local.events.some((event) => event.fieldId === longId("a")));
 });
+
+// Regression: pages without a public job identity send an empty URL. Each
+// event batch threw TypeError (Invalid URL), counted as a capture failure, and
+// the page's event stream resent the same batch every second without end.
+test("an event batch from a page without a public job URL is declined, not a capture failure", async () => {
+  const h = setup();
+  const value = {
+    ...report(),
+    pageUrl: "",
+    eventOnly: true,
+    fields: [],
+    unansweredContainers: [],
+  };
+  assert.equal(await h.api.capture(value), undefined);
+  assert.equal(h.local.jobsDiagnosticCaptureV1, undefined);
+  assert.equal((await h.api.pending(300000)).items.length, 0);
+  await h.api.capture(report());
+  assert.equal((await h.api.pending(300000)).items.length, 1);
+});

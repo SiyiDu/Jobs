@@ -1545,7 +1545,8 @@ export function initializeControlFields() {
         if (!(await verify(canProceed))) return null;
         let deadline = Date.now() + timeout;
         let previous = "",
-          since = Date.now();
+          since = Date.now(),
+          reads = 0;
         const buttonsNow = () =>
           (target
             ? [target]
@@ -1562,6 +1563,7 @@ export function initializeControlFields() {
           stableStringify(current.rows.map((row) => [row.public, row.raw]));
         while (JobsPageActions.live(canProceed) && root() && visible(root())) {
           const current = state({ review, next });
+          reads++;
           if (current.failure) return null;
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current);
@@ -1579,11 +1581,10 @@ export function initializeControlFields() {
             since = Date.now();
             previous = fingerprint;
           } else if (Date.now() - since >= 200) {
-            // A throttled callback may wake after the deadline. Re-read before
-            // timing out: unchanged required gaps still need supplementation.
-            // Navigation keeps its deadline and full authorization barrier.
+            // A throttled tab may wake past the deadline. This current read
+            // matched the last one: gaps still go to supplementation and a
+            // ready page still passes the authorization barrier below.
             if (gaps) return { state: current, pending: true };
-            if (Date.now() >= deadline) break;
             // Async authorization belongs inside the readiness barrier. Its
             // result cannot authorize a DOM snapshot that changed while waiting.
             // Network authorization has its own timeout. Its elapsed time must
@@ -1593,7 +1594,6 @@ export function initializeControlFields() {
               await beforeReady();
               deadline += Date.now() - checking;
               if (
-                Date.now() >= deadline ||
                 !JobsPageActions.live(canProceed) ||
                 !root() ||
                 !visible(root())
@@ -1626,7 +1626,8 @@ export function initializeControlFields() {
             }
             return { state: current, button: buttons[0] };
           }
-          if (Date.now() >= deadline) break;
+          // One throttled sleep can outlast the budget: read a changed page again.
+          if (Date.now() >= deadline && reads > 2) break;
           await new Promise((resolve) =>
             doc.defaultView.setTimeout(resolve, 50),
           );

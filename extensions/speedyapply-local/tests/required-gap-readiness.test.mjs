@@ -239,3 +239,48 @@ test("late final-readiness callbacks never authorize a stale or busy form", asyn
     }
   }
 });
+
+// Regression: a background tab whose readiness poll woke after the deadline
+// reported a stable, ready page as unready and stopped at complete-manually.
+test("a ready form read after a throttled wake past the deadline proceeds", async () => {
+  for (const beforeReady of [undefined, async () => {}]) {
+    const h = setup('<label>Name*<input required value="Example"></label>');
+    try {
+      h.delayPoll();
+      const settled = await h.reader.settle({ selector: "#next", beforeReady });
+      assert.equal(settled?.button, h.w.document.getElementById("next"));
+      assert(!h.events.some(([type]) => type === "auto_readiness_timeout"));
+    } finally {
+      h.close();
+    }
+  }
+});
+
+test("a form that changed during a throttled sleep is read again before timing out", async () => {
+  const h = setup('<label>Name*<input required value="Example"></label>');
+  let wakes = 0;
+  try {
+    h.delayPoll(() => {
+      if (!wakes++) h.root.querySelector("input").value = "Changed";
+    }, true);
+    const settled = await h.reader.settle({ selector: "#next" });
+    assert.equal(settled?.button, h.w.document.getElementById("next"));
+    assert.equal(wakes, 2);
+  } finally {
+    h.close();
+  }
+});
+
+test("an unready form in a throttled tab still times out after a bounded number of reads", async () => {
+  const h = setup("<label>Name*<input required></label>");
+  let wakes = 0;
+  try {
+    h.delayPoll(() => wakes++, true);
+    assert.equal(await h.reader.settle({ selector: "#next" }), null);
+    assert.equal(wakes, 2);
+    assert.equal(h.clicks(), 0);
+    assert(h.events.some(([type]) => type === "auto_readiness_timeout"));
+  } finally {
+    h.close();
+  }
+});

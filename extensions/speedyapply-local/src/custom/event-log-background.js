@@ -146,8 +146,16 @@ export function initializeEventLogBackground() {
           !Number.isFinite(report.observedAt)
         )
           return;
-        const url = identity(report.pageUrl),
-          at = report.observedAt;
+        // A page without a public job identity (sign-in, account home) sends
+        // an empty URL and is never archived. Declining it is not a capture
+        // failure: its event stream would resend the batch every second.
+        let url;
+        try {
+          url = identity(report.pageUrl);
+        } catch {
+          return;
+        }
+        const at = report.observedAt;
         const runId =
           report.runId ||
           report.sessionId +
