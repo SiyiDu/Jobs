@@ -367,8 +367,10 @@ async function greenhouseUploadResume(resume, canProceed = () => true) {
   const selector =
     '#resume[type="file"],#resume input[type="file"],input[type="file"][name="resume"],input[type="file"][aria-labelledby="upload-label-resume"]';
   const fileName = () =>
-    jobsFindXPath(
-      `//div[@aria-labelledby="upload-label-resume"]//div[contains(@class, "file-upload__filename")]`,
+    /** @type {HTMLDivElement | null} */ (
+      jobsFindXPath(
+        `//div[@aria-labelledby="upload-label-resume"]//div[contains(@class, "file-upload__filename")]`,
+      )
     );
   const matches = () =>
     resume?.fileName && fileName()?.textContent?.trim() === resume.fileName;
