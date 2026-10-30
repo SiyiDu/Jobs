@@ -419,3 +419,42 @@ def test_usage_cannot_attach_to_unrelated_event(history):
     _, _, send=history
     with pytest.raises(ValueError):
         send([{**packet(),'events':[{'at':NOW,'document':'doc-1','type':'phase','answerUsage':{'unavailable':True}}]}])
+
+
+def test_history_reads_while_an_upload_holds_the_write_lock(tmp_path):
+    # Reading the index must not queue behind (or block) uploads and page sync.
+    import sqlite3
+    import time
+    from jobs_radar.request_budget import DEADLINE
+    store = Store(tmp_path / 'busy.sqlite')
+    diagnostics = Diagnostics(store, lambda: NOW + 100_000)
+    diagnostics.receive('device', {'protocolVersion': 1, 'history': [packet()]})
+    writer = sqlite3.connect(store.path)
+    writer.execute('BEGIN IMMEDIATE')
+    token = DEADLINE.set(time.monotonic() + 1)
+    try:
+        index = diagnostics.history()['applications']
+        assert len(index) == 1 and diagnostics.history(index[0]['id'])['id'] == index[0]['id']
+    finally:
+        DEADLINE.reset(token)
+        writer.rollback()
+        writer.close()
+
+
+def test_parallel_uploads_share_one_cleanup_per_interval(tmp_path, monkeypatch):
+    # Regression: every upload, even an empty probe, scanned all archives under
+    # the write lock, so parallel tabs timed out and the upload queue grew.
+    from jobs_radar import event_log
+    calls, real = [], event_log.cleanup
+    monkeypatch.setattr(event_log, 'cleanup', lambda c, now=None: (calls.append(now), real(c, now)))
+    clock = [NOW]
+    store = Store(tmp_path / 'uploads.sqlite')
+    def send(items):
+        return Diagnostics(store, lambda: clock[0]).receive('device', {'protocolVersion': 1, 'history': items})
+    for job in range(1, 6):
+        send([packet(job, NOW + job)])
+        send([])
+    assert len(calls) == 1
+    clock[0] += event_log.CLEANUP_INTERVAL_MS
+    send([])
+    assert len(calls) == 2

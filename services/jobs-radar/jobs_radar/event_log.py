@@ -14,6 +14,10 @@ RETENTION_DAYS = 30
 MAX_RUNS = 2000
 MAX_BYTES = 160_000
 MAX_DEVICES = 50
+# Cleanup scans every archive under the write lock. Uploads from parallel
+# tabs must not each pay for it; one schedule per store, shared by instances.
+CLEANUP_INTERVAL_MS = 10 * 60 * 1000
+_cleaned = {}
 # Fixed reasons and event types only; exception text from parsers can echo input.
 SAFE_CODE = re.compile(r'[a-z][a-z0-9_]{0,59}')
 SAFE_REASON = re.compile(r'[A-Za-z][A-Za-z0-9 ;,.\[\]_-]{2,119}')
@@ -321,7 +325,6 @@ def save(c, device, items, now=None):
                 break
         c.execute('INSERT OR REPLACE INTO browser_diagnostic_history VALUES(?,?,?,?,?,?)',
                   (key, device, item['url'], item['firstSeen'], item['lastSeen'], encoded(item)))
-    cleanup(c, now)
 
 
 def cleanup(c, now=None):
@@ -378,22 +381,36 @@ class Diagnostics:
             with self.store.connect(True) as c:
                 note_device(c, device, now, rejection={'at': now, 'reason': rejection(error), **where})
             raise
-        with self.store.connect(True) as c:
-            save(c, device, items, now)
-            if items or health:
+        # An empty capability probe writes nothing.
+        if items or health:
+            with self.store.connect(True) as c:
+                save(c, device, items, now)
                 note_device(c, device, now, **({'acceptedAt': now} if items else {}),
                             **({'health': health} if health else {}))
+        self.maintain(now)
         return {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1,
                 'eventLog': 1, 'historyHealth': 1}
 
-    def history(self, application_id=None):
+    def maintain(self, now=None):
+        now = self.clock() if now is None else now
+        last = _cleaned.get(str(self.store.path))
+        if last is not None and 0 <= now - last < CLEANUP_INTERVAL_MS:
+            return
         with self.store.connect(True) as c:
-            cleanup(c, self.clock())
+            cleanup(c, now)
+        _cleaned[str(self.store.path)] = now
+
+    def history(self, application_id=None):
+        self.maintain()
+        # Decoding the index takes seconds; it must not block uploads and page sync.
+        with self.store.connect(read_only=True) as c:
             return read(c, application_id)
 
     def retain(self, history_id, case_ref=None):
         with self.store.connect(True) as c:
             pin(c, history_id, case_ref)
+        # A released pin applies the retention period on the next read.
+        _cleaned.pop(str(self.store.path), None)
         return {'id': history_id, 'pinned': case_ref is not None}
 
 

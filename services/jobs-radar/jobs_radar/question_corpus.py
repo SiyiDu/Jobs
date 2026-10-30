@@ -139,6 +139,8 @@ class QuestionCorpus:
                 CREATE TABLE IF NOT EXISTS corpus_bindings(question_id TEXT,country TEXT,model TEXT,cache_key TEXT,updated REAL,PRIMARY KEY(question_id,country,model));
                 CREATE TABLE IF NOT EXISTS corpus_searches(id TEXT PRIMARY KEY,page_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS corpus_failures(id TEXT PRIMARY KEY,page_id TEXT NOT NULL,run_id TEXT NOT NULL,document_id TEXT NOT NULL,field_ids TEXT NOT NULL,reason TEXT NOT NULL,created REAL NOT NULL,resolved INTEGER NOT NULL DEFAULT 0);
+                -- Diagnostic cleanup looks up each archive's unresolved failures by run.
+                CREATE INDEX IF NOT EXISTS corpus_failures_run ON corpus_failures(run_id,resolved);
             ''')
 
     def probe(self, fingerprint, company='', job_identity=''):
