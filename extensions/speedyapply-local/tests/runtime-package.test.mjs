@@ -215,6 +215,10 @@ function fixture(
               accountSettings: {},
             },
           };
+        if (message.type === "jobs:application-run")
+          return {
+            data: { state: message.action === "read" ? "" : "started" },
+          };
         if (message.type === "jobs:tab-profile")
           return { data: { id: "profile-id", profile } };
         if (
@@ -328,6 +332,11 @@ test("Workday account startup survives standalone login while posting status che
         session: { get: async () => ({}), set: async () => {} },
       };
       h.w.canReadAccount = canReadAccount;
+      h.w.chrome.tabs = { get: async () => ({ id: 1, url: scenario.url }) };
+      h.w.applicationRun = async () => ({
+        state: "started",
+        id: "fixture-application",
+      });
       h.w.eval(worker);
       const sender = {
         id: "jobs",
@@ -436,6 +445,165 @@ test("a blocked configuration is presented once without an unhandled startup rej
     );
   } finally {
     h.close();
+  }
+});
+test("startup retries once before any adapter starts, then waits for recovery activity without a mutation retry loop", async (t) => {
+  const h = fixture();
+  t.after(() => h.close());
+  const send = h.w.chrome.runtime.sendMessage;
+  const retries = new Map();
+  let timer = 0,
+    requests = 0,
+    unavailable = true;
+  h.w.setTimeout = (callback) => {
+    retries.set(++timer, callback);
+    return timer;
+  };
+  h.w.clearTimeout = (id) => retries.delete(id);
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type === "getAutofillConfig") {
+      requests++;
+      if (unavailable) return { error: "Synthetic startup unavailable" };
+    }
+    return send(message);
+  };
+  h.w.watchPage();
+  await tick();
+  assert.equal(h.runs.length, 0);
+  assert.equal(retries.size, 1, "failed startup schedules bounded recovery");
+  const retry = retries.values().next().value;
+  retries.clear();
+  retry();
+  await tick();
+  assert.equal(requests, 2);
+  assert.equal(retries.size, 0, "persistent errors do not retry forever");
+  h.w.document.body.append(h.w.document.createElement("div"));
+  await tick();
+  assert.equal(requests, 2, "rendering the failure cannot restart itself");
+  unavailable = false;
+  h.w.dispatchEvent(new h.w.Event("online"));
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(requests, 3, "simultaneous recovery events share one attempt");
+  assert.equal(h.runs.length, 1);
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(h.runs.length, 1, "a recovered adapter is never replayed");
+});
+test("a transient startup failure recovers automatically and page exit cancels a scheduled retry", async (t) => {
+  for (const leave of [false, true]) {
+    const h = fixture();
+    t.after(() => h.close());
+    const send = h.w.chrome.runtime.sendMessage;
+    const retries = new Map();
+    let requests = 0;
+    h.w.setTimeout = (callback) => {
+      retries.set(1, callback);
+      return 1;
+    };
+    h.w.clearTimeout = (id) => retries.delete(id);
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "getAutofillConfig" && ++requests === 1)
+        return { error: "Synthetic interrupted startup" };
+      return send(message);
+    };
+    h.w.watchPage();
+    await tick();
+    assert.equal(retries.size, 1);
+    const retry = retries.get(1);
+    if (leave) {
+      h.w.dispatchEvent(new h.w.Event("pagehide"));
+      assert.equal(retries.size, 0);
+    }
+    retry();
+    await tick();
+    assert.equal(requests, leave ? 1 : 2);
+    assert.equal(h.runs.length, leave ? 0 : 1);
+  }
+});
+test("an adapter exception cannot trigger automatic replay of potentially completed writes", async (t) => {
+  const h = fixture();
+  t.after(() => h.close());
+  let attempts = 0;
+  h.w.jobsRunAdapter = async () => {
+    attempts++;
+    throw Error("Synthetic failure after adapter entry");
+  };
+  h.w.watchPage();
+  await tick();
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  h.w.document.body.append(h.w.document.createElement("div"));
+  await tick();
+  assert.equal(attempts, 1);
+});
+test("a superseded startup error cannot overwrite the recovered document or its started state", async (t) => {
+  const h = fixture();
+  t.after(() => h.close());
+  const send = h.w.chrome.runtime.sendMessage;
+  const old = Promise.withResolvers();
+  let requests = 0;
+  h.w.chrome.runtime.sendMessage = (message) =>
+    message.type === "getAutofillConfig" && ++requests === 1
+      ? old.promise
+      : send(message);
+  const context = h.w.watchPage();
+  await tick();
+  context.abort("connection changed");
+  await h.w.__jobsReconnectPage();
+  assert.equal(h.runs.length, 1);
+  await h.runs[0].setMessage("ai-filling");
+  old.resolve({ error: "Synthetic obsolete startup error" });
+  await tick();
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(h.runs.length, 1);
+  assert(!h.sent.some((message) => /obsolete/.test(message.text || "")));
+  assert.equal(
+    h.sent.filter((message) => message.type === "jobs:panel-status").at(-1)
+      .phase,
+    "ai-filling",
+  );
+});
+test("startup recovery still honors auto-start off and an already paused application", async (t) => {
+  for (const state of ["ready", "paused"]) {
+    const h = fixture();
+    t.after(() => h.close());
+    const send = h.w.chrome.runtime.sendMessage;
+    let requests = 0,
+      retry;
+    h.w.setTimeout = (callback) => {
+      retry = callback;
+      return 1;
+    };
+    h.w.clearTimeout = () => {};
+    h.w.chrome.runtime.sendMessage = (message) => {
+      if (message.type === "getAutofillConfig") {
+        if (++requests === 1)
+          return Promise.resolve({ error: "Synthetic transient config" });
+        return Promise.resolve({
+          data: {
+            enabled: true,
+            autofillSettings: { autoStart: false },
+            accountSettings: {},
+          },
+        });
+      }
+      if (message.type === "jobs:application-run") {
+        assert.equal(message.action, "read");
+        return Promise.resolve({ data: state === "paused" ? { state } : {} });
+      }
+      return send(message);
+    };
+    h.w.watchPage();
+    await tick();
+    retry();
+    await tick();
+    assert.equal(h.runs.length, 0);
+    assert.equal(
+      h.sent.filter((message) => message.type === "jobs:panel-status").at(-1)
+        .phase,
+      state === "paused" ? "paused" : "ready-to-start",
+    );
   }
 });
 test("custom job domains wait for framework markers without uploading unrelated page contents", async () => {
@@ -1111,6 +1279,54 @@ test("an application waits for 开始 when auto start is off, and pause and cont
         .map((m) => m.action),
       ["read", "start", "read", "pause", "read", "resume", "read"],
     );
+  } finally {
+    h.close();
+  }
+});
+
+test("queue promotion arriving before the startup read returns is not lost", async () => {
+  const h = fixture();
+  const listeners = new Set();
+  let promoted = false;
+  h.w.chrome.runtime.onMessage = {
+    addListener: (fn) => listeners.add(fn),
+    removeListener: (fn) => listeners.delete(fn),
+  };
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type === "jobs:application-run") {
+      if (promoted) return { data: { state: "started" } };
+      promoted = true;
+      for (const listener of [...listeners])
+        listener(
+          { type: "jobs:application-run-changed", state: "started" },
+          { id: "jobs" },
+          () => {},
+        );
+      return { data: { state: "queued" } };
+    }
+    return send(message);
+  };
+  try {
+    h.w.watchPage();
+    for (let i = 0; i < 100 && !h.runs.length; i++) await tick();
+    assert.equal(h.runs.length, 1);
+    assert.equal(h.runs[0].ctx.run, "started");
+  } finally {
+    h.close();
+  }
+});
+
+test("a failed queue read cannot fall through into autofill", async () => {
+  const h = fixture();
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = (message) =>
+    message.type === "jobs:application-run"
+      ? Promise.resolve({ error: "Queue unavailable" })
+      : send(message);
+  try {
+    await h.w.startPage();
+    assert.equal(h.runs.length, 0);
   } finally {
     h.close();
   }

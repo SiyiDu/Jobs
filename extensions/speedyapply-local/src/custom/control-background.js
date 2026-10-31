@@ -1,7 +1,6 @@
 import { stableStringify } from "./stable-value.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { checkRecoveryPause } from "./recovery-pause.js";
-import { JobsTabProfiles } from "./tab-profiles.js";
 import { JobsDiagnosticsBackground } from "./diagnostics-background.js";
 import { JobsBrand } from "./brand.js";
 import { JobsControlConfig } from "./control-config.js";
@@ -169,12 +168,10 @@ export function initializeControlBackground() {
           sender.tab.id,
           sender.documentId,
         );
-        if (
-          !Object.values(state.frames).some(
-            (row) => row.tabId === sender.tab.id,
-          )
-        )
-          await JobsTabProfiles?.releasePage?.(sender.tab.id);
+        // The Profile belongs to the tab, not its registered adapter frames.
+        // A successor can already be reading configuration before registering;
+        // retiring this document must not cancel or clear that successor's read.
+        // Tab removal and connection invalidation still release private facts.
         return { ok: true };
       });
     }

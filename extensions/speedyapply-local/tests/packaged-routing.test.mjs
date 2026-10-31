@@ -70,6 +70,7 @@ async function fixture(
     applied = false,
     autoStart = true,
     fromJobs = false,
+    initialRun = "",
     setup = () => {},
   } = {},
 ) {
@@ -111,7 +112,7 @@ async function fixture(
   const w = embedded ? dom.window.frames[0] : dom.window,
     listeners = [],
     sent = [];
-  let runState = "",
+  let runState = initialRun,
     entered = false;
   t.after(async () => {
     w.dispatchEvent(new w.Event("pagehide"));
@@ -220,7 +221,16 @@ async function fixture(
           resolve,
         );
     });
-  return { w, api: w.packagedJobs, inspect, sent, command };
+  const notifyRun = (state) => {
+    runState = state;
+    for (const listener of [...listeners])
+      listener(
+        { type: "jobs:application-run-changed", state },
+        { id: "fixture-extension" },
+        () => {},
+      );
+  };
+  return { w, api: w.packagedJobs, inspect, sent, command, notifyRun };
 }
 
 for (const [fromJobs, autoStart, automatic] of [
@@ -691,6 +701,72 @@ test("packaged SmartRecruiters startup fills its custom root without a manual co
       ["jobs:submission-prepare", "jobs:submission-attempted"].includes(
         message.type,
       ),
+    ),
+  );
+});
+
+test("queued company posting never presses Apply or starts a form until its predecessor releases it", async (t) => {
+  let clicks = 0;
+  const h = await fixture(t, {
+    url: "https://jobs.lever.co/fixture/123",
+    fromJobs: true,
+    initialRun: "queued",
+    html: '<a data-qa="show-page-apply" href="/fixture/123/apply">Apply</a>',
+    setup: (w) => {
+      w.document.querySelector("a").onclick = (event) => {
+        event.preventDefault();
+        clicks++;
+      };
+    },
+  });
+  const until = (check) => h.api.JobsDOMWait.until(check, { timeout: 3000 });
+  assert(await until(() => h.sent.some((m) => m.phase === "company-queued")));
+  assert.equal(clicks, 0);
+  assert(
+    !h.sent.some(
+      (m) =>
+        m.type === "jobs:tab-profile" ||
+        m.type === "jobs:sign-in-memory" ||
+        m.action === "enter",
+    ),
+  );
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:panel-status").at(-1).canFill,
+    false,
+  );
+  h.notifyRun("started");
+  assert(await until(() => clicks === 1));
+  assert(!h.sent.some((m) => m.type === "jobs:sign-in-memory"));
+});
+
+test("queued account page reads no password and writes no credential fields", async (t) => {
+  const h = await fixture(t, {
+    url: "https://example.wd5.myworkdayjobs.com/en-US/careers/job/Remote/Engineer_R1/apply/applyManually",
+    initialRun: "queued",
+    html: '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><button data-automation-id="signInSubmitButton">Sign In</button></form>',
+    setup: (w) => {
+      w.chrome.storage.local = {
+        get: () => assert.fail("queued page read account password"),
+      };
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => h.sent.some((m) => m.phase === "company-queued"),
+      { timeout: 3000 },
+    ),
+  );
+  assert(
+    [...h.w.document.querySelectorAll("input")].every(
+      (node) => node.value === "",
+    ),
+  );
+  assert(
+    !h.sent.some(
+      (m) =>
+        m.type === "jobs:sign-in-memory" ||
+        m.type === "jobs:sign-in-attempt" ||
+        m.type === "jobs:tab-profile",
     ),
   );
 });

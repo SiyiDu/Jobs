@@ -22,7 +22,6 @@ import {
   jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
   jobsWaitForXPathRemoval,
-  jobsWatchXPathPresence,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatFullName,
@@ -57,6 +56,7 @@ async function workdayAccountStep(
   settings,
   report,
   ctx,
+  canProceed = () => true,
 ) {
   return jobsAccountStep({
     email: account?.accountEmail,
@@ -71,6 +71,7 @@ async function workdayAccountStep(
     settings,
     report,
     ctx,
+    canProceed,
     fill: (canProceed, onFields) =>
       workdayFillAccount(
         account?.accountEmail,
@@ -79,6 +80,80 @@ async function workdayAccountStep(
         onFields,
       ),
   });
+}
+// Returning to the chooser retires the previous account form, even at the
+// same URL. Selecting a provider belongs to the person and is never remembered.
+function workdayWatchAccountSteps(account, settings, report, context) {
+  const config = JobsPlatformConfig.structure.workday;
+  const reader = JobsControlFields.create(document);
+  const steps = [
+    { kind: "choose-sign-in", selector: config.signInChoices },
+    { kind: "sign-in", selector: config.signInControl },
+    { kind: "create-account", selector: config.createAccountControl },
+    { kind: "reset", selector: '[data-automation-id="resetPasswordButton"]' },
+  ];
+  let current = null,
+    controller = null,
+    stopped = false;
+  const stop = () => {
+    stopped = true;
+    controller?.abort();
+    observer.disconnect();
+    window.removeEventListener("pagehide", stop);
+  };
+  const read = () =>
+    steps
+      .map((step) => ({
+        ...step,
+        node: [...document.querySelectorAll(step.selector)].find((node) =>
+          reader.visible(node),
+        ),
+      }))
+      .find((step) => step.node);
+  const inspect = () => {
+    if (stopped || context?.isInvalid) return;
+    const next = read();
+    if (next?.node === current?.node && next?.kind === current?.kind) return;
+    controller?.abort();
+    const wasChoice = current?.kind === "choose-sign-in";
+    current = next;
+    if (!next) {
+      if (wasChoice) report("idle");
+      return;
+    }
+    if (next.kind === "choose-sign-in") return report(next.kind);
+    if (!account?.accountEmail && !account?.accountPassword)
+      return report("sign-in-yours");
+    controller = new AbortController();
+    const signal = controller.signal;
+    const stepContext = {
+      signal,
+      get isInvalid() {
+        return signal.aborted || context?.isInvalid;
+      },
+    };
+    void workdayAccountStep(
+      next.kind,
+      next.selector,
+      account,
+      settings,
+      (phase, meta) => !stepContext.isInvalid && report(phase, meta),
+      stepContext,
+      () => read()?.node === next.node,
+    ).catch((error) => {
+      if (!stepContext.isInvalid) report(workdayFailurePhase(error));
+    });
+  };
+  const observer = new MutationObserver(inspect);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["hidden", "aria-hidden", "class", "style"],
+  });
+  context?.signal?.addEventListener("abort", stop, { once: true });
+  window.addEventListener("pagehide", stop, { once: true });
+  inspect();
 }
 async function workdayAddRepeatedSection(addButtonXPath, sectionXPath) {
   const reader = JobsControlFields.create(document),
@@ -819,15 +894,6 @@ async function workdayRunApplication({
   // Status belongs to the step's run and, after it, to the status watcher
   // (field errors are declared in platform-config). This adapter reports
   // only facts no run knows: a step that could not start, a review policy.
-  async function a(t, n) {
-    await loaded(n);
-    if (context?.isInvalid) return;
-    await JobsFormPipeline.settled(
-      /** @type {Element} */ (jobsFindXPath(n))?.closest(`form,main`) ||
-        document.body,
-    );
-    if (!context?.isInvalid) await t();
-  }
   async function o(r, i) {
     try {
       await loaded(i);
@@ -858,28 +924,12 @@ async function workdayRunApplication({
       setMessage(workdayFailurePhase(error));
     }
   }
-  if (accountSettings.accountEmail || accountSettings.accountPassword)
-    for (const [kind, id] of [
-      ["sign-in", "signInSubmitButton"],
-      ["create-account", "createAccountSubmitButton"],
-      ["reset", "resetPasswordButton"],
-    ]) {
-      const button = `//*[@data-automation-id='${id}']`;
-      jobsWatchXPathPresence(button, () =>
-        a(
-          () =>
-            workdayAccountStep(
-              kind,
-              button,
-              accountSettings,
-              autofillSettings,
-              setMessage,
-              context,
-            ),
-          button,
-        ),
-      );
-    }
+  workdayWatchAccountSteps(
+    accountSettings,
+    autofillSettings,
+    setMessage,
+    context,
+  );
   let s = JobsPlatformConfig.structure.workday.resumeRootXPath;
   jobsWaitForXPathNodes(s).then(() =>
     o(

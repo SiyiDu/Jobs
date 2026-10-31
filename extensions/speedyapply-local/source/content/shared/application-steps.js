@@ -126,11 +126,12 @@ export async function jobsAccountStep({
   email = undefined,
   switchToSignIn = undefined,
   ctx = undefined,
+  canProceed = () => true,
 }) {
   if (ctx?.isInvalid) return;
   const url = location.href;
   const live = JobsPageActions.guard(
-    () => !ctx?.isInvalid && location.href === url,
+    () => !ctx?.isInvalid && canProceed() && location.href === url,
   );
   if (!live()) return;
   await JobsFormPipeline.settled(document.body, { canProceed: live });

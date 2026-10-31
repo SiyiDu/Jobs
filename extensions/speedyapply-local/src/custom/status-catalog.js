@@ -12,7 +12,10 @@ const phases = {
   "ready-to-start": ["idle", "已识别，点「开始」后自动投递"],
   // The person paused this application; nothing is written or clicked.
   paused: ["attention", "已暂停，点「继续」接着投"],
+  "company-queued": ["idle", "等待同公司的前一份申请完成"],
+  "application-handoff": ["idle", "已在新标签页继续申请"],
   "signing-in": ["working", "正在登录"],
+  "choose-sign-in": ["attention", "请在网页选择登录方式并完成登录"],
   "opening-application": ["working", "正在打开申请表"],
   "entry-opened": ["attention", "已点 Apply，请继续新打开的申请页面"],
   "entry-unavailable": [
@@ -25,7 +28,7 @@ const phases = {
   "reset-account": ["attention", "已填好，请在网页确认密码重置"],
   "own-credentials": ["attention", "这家用你自己的账号，请在网页登录"],
   "sign-in-tried": ["ready", "已自动尝试登录"],
-  "sign-in-attempted": ["attention", "本次已自动尝试过登录，请在网页自己登录"],
+  "sign-in-attempted": ["attention", "这份申请已自动尝试登录，请在网页继续"],
   "ready-sign-in": ["ready", "已填好账号，请点「Sign In」（未开自动下一页）"],
   "sign-in-yours": ["attention", "请在网页登录，登录后会自动继续"],
   "sign-in-failed": ["attention", "自动登录没成功，请在网页自己登录"],

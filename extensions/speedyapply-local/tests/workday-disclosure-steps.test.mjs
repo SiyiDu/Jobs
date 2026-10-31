@@ -114,6 +114,7 @@ async function run(kind, legacy, patched) {
     [
       "workdayFillVoluntaryDisclosures",
       "workdayFillSelfIdentification",
+      "workdayWatchAccountSteps",
       "workdayRunApplication",
     ]
       .map((name) => block(current, name))

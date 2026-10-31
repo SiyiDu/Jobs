@@ -61,6 +61,8 @@ function setup({
       "\n" +
       block("workdayFailurePhase") +
       "\n" +
+      block("workdayWatchAccountSteps") +
+      "\n" +
       block("workdayRunApplication"),
   );
   w.jobsWaitForXPathNodes = (selector) =>
@@ -88,7 +90,10 @@ function setup({
     events,
     clicks: () => clicks,
     profiles: () => profiles,
-    close: () => w.close(),
+    close: () => {
+      w.dispatchEvent(new w.Event("pagehide"));
+      w.close();
+    },
   };
 }
 async function settle(h, predicate) {

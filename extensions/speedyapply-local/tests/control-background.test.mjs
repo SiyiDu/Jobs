@@ -1320,7 +1320,7 @@ test("connection change during an inspection discards the old page snapshot", as
   assert(!JSON.stringify(h.session).includes("OLD_PRIVATE_VALUE"));
 });
 
-test("only the current lifecycle can release a page and only its last frame releases the Profile", async () => {
+test("only the current lifecycle releases its page; even its last frame preserves the tab Profile for the next document", async () => {
   const h = harness({ pages: [], requested: [] });
   const released = [],
     diagnostics = [];
@@ -1371,7 +1371,7 @@ test("only the current lifecycle can release a page and only its last frame rele
   assert.equal(h.session[KEY].journal[id].key, "retired");
   assert.equal(h.session[KEY].journal[id].result.state, "completed");
   assert.equal((await stop(2, "iframe")).ok, true);
-  assert.deepEqual(released, [8]);
+  assert.deepEqual(released, []);
   assert.deepEqual(diagnostics, [
     [8, "browser-0"],
     [8, "browser-2"],

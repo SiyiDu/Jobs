@@ -1,3 +1,4 @@
+import { companyApplication } from "./company-applications.js";
 import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsBrand } from "./brand.js";
@@ -24,7 +25,7 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, fromJobs?:boolean, entered?:string}} ApplicationRecord */
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, fromTab?:number, queueScope?:string, fromJobs?:boolean, entered?:string}} ApplicationRecord */
 
 function scope(url) {
   const key = JobsJobMatch.key(url);
@@ -32,8 +33,21 @@ function scope(url) {
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
+  const account = signInScope(url);
+  const company = key && JobsJobMatch.companyFromKey(key);
+  const kind = key && JSON.parse(key)[1];
   return {
+    queueScope:
+      account && !["dayforce"].includes(account)
+        ? account
+        : (key && JobsJobMatch.companyFromKey(key)) ||
+          (dayforceTenant ? "dayforce:" + dayforceTenant : page.host),
+    job:
+      key && kind !== "exact" && (kind !== "path" || company || dayforceTenant)
+        ? key
+        : "",
     company:
+      (account && account !== "dayforce" ? account : "") ||
       (key && JobsJobMatch.companyFromKey(key)) ||
       (dayforceTenant ? JSON.stringify(["dayforce", dayforceTenant]) : ""),
     host: page.host,
@@ -62,9 +76,7 @@ function sameApplication(record, current) {
 /** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action */
 export async function applicationRun(tabId, url, action) {
   await opening.get(tabId);
-  return serialize(storageKey(tabId), () =>
-    changeApplication(tabId, url, action),
-  );
+  return serialize("applications", () => changeApplication(tabId, url, action));
 }
 async function changeApplication(tabId, url, action) {
   const key = storageKey(tabId);
@@ -72,16 +84,40 @@ async function changeApplication(tabId, url, action) {
   const stored = /** @type {ApplicationRecord | undefined} */ (
     (await chrome.storage.session.get(key))[key]
   );
-  const record = stored && sameApplication(stored, current) ? stored : null;
-  if (stored && !record) await chrome.storage.session.remove(key);
+  const newJob = stored?.job && current.job && stored.job !== current.job;
+  let record =
+    stored && sameApplication(stored, current) && !newJob ? stored : null;
+  if (stored && !record) {
+    await chrome.storage.session.remove(key);
+    await companyApplication(tabId, "", "release");
+  }
+  if (record?.state && record.state !== "finished") {
+    record = {
+      ...record,
+      id: record.id || crypto.randomUUID(),
+      job: record.job || current.job,
+      queueScope: record.queueScope || current.queueScope,
+    };
+    await chrome.storage.session.set({ [key]: record });
+  }
+  const queue = () =>
+    companyApplication(tabId, record.queueScope, "claim", {
+      paused: record.state === "paused",
+      fromTab: record.fromTab,
+    });
   if (action === "read")
     return {
-      state: record?.state || "",
+      state:
+        record?.state && record.state !== "finished"
+          ? (await queue()).state
+          : record?.state || "",
+      ...(record?.id ? { id: record.id } : {}),
       fromJobs: !!record?.fromJobs,
       entered: !!record?.entered && record.entered === posting(url),
     };
   if (action === "enter") {
-    if (record?.state !== "started") throw Error("申请尚未开始");
+    if (record?.state !== "started" || (await queue()).state !== "started")
+      throw Error("申请尚未开始");
     if (record.entered === posting(url)) return { ok: false };
     await chrome.storage.session.set({
       [key]: { ...record, entered: posting(url) },
@@ -90,19 +126,19 @@ async function changeApplication(tabId, url, action) {
   }
   const state = states[action];
   if (!state) throw Error("Unknown application action");
-  await chrome.storage.session.set({
-    [key]: {
-      ...record,
-      ...(record?.state ? {} : current),
-      state,
-      at: Date.now(),
-    },
+  record = {
+    ...record,
+    ...(record?.state ? {} : current),
+    id: record?.id || crypto.randomUUID(),
+    state,
+    at: Date.now(),
+  };
+  await chrome.storage.session.set({ [key]: record });
+  return companyApplication(tabId, record.queueScope, "claim", {
+    paused: state === "paused",
+    fromTab: record.fromTab,
+    resume: action !== "pause",
   });
-  // Every frame of the tab belongs to this application and follows it.
-  void chrome.tabs
-    .sendMessage(tabId, { type: "jobs:application-run-changed", state })
-    .catch(() => {});
-  return { state };
 }
 
 // A tab opened from the Jobs website is an application Jobs started; a tab an
@@ -110,7 +146,7 @@ async function changeApplication(tabId, url, action) {
 async function opened(tab) {
   if (tab.id === undefined || tab.openerTabId === undefined) return;
   const parentKey = storageKey(tab.openerTabId);
-  await pending.get(parentKey)?.catch(() => {});
+  await pending.get("applications")?.catch(() => {});
   const [opener, saved] = await Promise.all([
     chrome.tabs.get(tab.openerTabId).catch(() => null),
     chrome.storage.session.get(parentKey),
@@ -128,35 +164,36 @@ async function opened(tab) {
   const record = website
     ? { state: "", company: "", host: "", fromJobs: true, at: Date.now() }
     : parent?.state
-      ? { ...parent, at: Date.now() }
+      ? { ...parent, fromTab: tab.openerTabId, at: Date.now() }
       : null;
   if (record)
     await chrome.storage.session.set({ [storageKey(tab.id)]: record });
 }
 
-// Identification and accounts without a known Profile/scope fall back to
-// one press per browser session. Leaving a form never clears this attempt.
+// Re-renders and redirects of the same application cannot repeat a login.
+// Another application gets a fresh claim after the company queue admits it.
 /** @param {string} url @param {"check"|"begin"|"reset"} action @param {string} kind */
 export async function signInAttempt(
   url,
   action,
   kind = "sign-in",
   storage = chrome.storage.session,
+  applicationId = "",
 ) {
+  if (!applicationId) throw Error("Application identity required");
   const host = new URL(url).host;
   const key =
-    "jobsSignIn:" +
+    "jobsApplicationSignIn:" +
+    applicationId +
+    ":" +
     (kind === "identify" ? host : signInScope(url) || host) +
     ":" +
     kind;
-  const legacyKey = "jobsSignIn:" + host + ":" + kind;
   return serialize("jobsSignIn:operations", async () => {
-    const attempted = !!(
-      (await storage.get(key))[key] || (await storage.get(legacyKey))[legacyKey]
-    );
+    const attempted = !!(await storage.get(key))[key];
     if (action === "check") return { attempted };
     if (action === "reset") {
-      await storage.remove([key, legacyKey]);
+      await storage.remove(key);
       return { ok: true };
     }
     if (action !== "begin") throw Error("Unknown application action");
@@ -170,10 +207,28 @@ export async function clearSignInAttempts(storage = chrome.storage.session) {
     const keys = storage.getKeys
       ? await storage.getKeys()
       : Object.keys(await storage.get(null));
-    await storage.remove(keys.filter((key) => key.startsWith("jobsSignIn:")));
+    await storage.remove(
+      keys.filter((key) => /^(jobsSignIn|jobsApplicationSignIn):/.test(key)),
+    );
   });
 }
 
+export async function finishApplication(tabId, url) {
+  await opening.get(tabId);
+  return serialize("applications", async () => {
+    const key = storageKey(tabId);
+    const record = /** @type {ApplicationRecord|undefined} */ (
+      (await chrome.storage.session.get(key))[key]
+    );
+    if (!record || !sameApplication(record, scope(url))) return;
+    const job = scope(url).job;
+    if (job && record.job && job !== record.job) return;
+    await chrome.storage.session.set({
+      [key]: { ...record, state: "finished" },
+    });
+    await companyApplication(tabId, "", "release");
+  });
+}
 export function initializeApplicationRuns() {
   chrome.tabs.onCreated.addListener((tab) => {
     const task = opened(tab).catch(() => {});
@@ -183,6 +238,14 @@ export function initializeApplicationRuns() {
     });
   });
   chrome.tabs.onRemoved.addListener((tabId) => {
-    void chrome.storage.session.remove(storageKey(tabId)).catch(() => {});
+    void serialize("applications", async () => {
+      await chrome.storage.session.remove(storageKey(tabId));
+      await companyApplication(tabId, "", "release");
+    }).catch(() => {});
   });
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (!change.url) return;
+    void applicationRun(tabId, change.url, "read").catch(() => {});
+  });
+  void companyApplication(0, "", "prune").catch(() => {});
 }

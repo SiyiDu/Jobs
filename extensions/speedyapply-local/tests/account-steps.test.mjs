@@ -213,11 +213,7 @@ for (const [site, url, html] of [
       setMessage: (phase) => p.phases.push(phase),
       getProfile: async () => profile,
     });
-    assert(
-      await p.w.JobsDOMWait.until(() => p.phases.includes("create-account"), {
-        timeout: 3000,
-      }),
-    );
+    assert(await until(() => p.phases.includes("create-account")));
     assert.equal(clicks, 0);
     assert.equal(
       p.doc.querySelector('input[type="password"]').value,
@@ -337,6 +333,7 @@ test("re-rendering a login form cannot grant success or another automatic press"
           ownCredentials: false,
         },
       };
+    if (message.action === "check") return { data: { attempted } };
     if (message.action === "begin") attempted = true;
     if (message.action === "succeeded") attempted = false;
     return { data: { ok: true } };
@@ -348,8 +345,8 @@ test("re-rendering a login form cannot grant success or another automatic press"
     setMessage: (phase) => p.phases.push(phase),
     getProfile: () => assert.fail("sign-in must not fetch a Profile"),
   });
-  assert(await until(() => p.phases.includes("sign-in-tried")));
-  await delay(300);
+  assert(await until(() => clicks === 1));
+  assert(await until(() => p.phases.includes("sign-in-attempted")));
   assert.equal(clicks, 1);
   assert.equal(actions.includes("succeeded"), false);
   assert.equal(attempted, true, "the unaccepted attempt stays recorded");

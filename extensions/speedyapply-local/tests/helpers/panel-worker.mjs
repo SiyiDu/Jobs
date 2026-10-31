@@ -5,7 +5,7 @@ const code = (
   await build({
     stdin: {
       contents:
-        'import "./src/custom/panel-background.js"; import "./src/custom/review-background.js";',
+        'import "./src/custom/panel-background.js"; import "./src/custom/review-background.js"; import {initializeJobMatchRules} from "./src/custom/job-match-rules.js"; import {initializeJobMatch} from "./src/custom/job-match.js"; initializeJobMatchRules(); initializeJobMatch();',
       resolveDir: new URL("../../", import.meta.url).pathname,
     },
     bundle: true,
@@ -102,7 +102,7 @@ export function panelWorker({
   };
   function restart() {
     listeners = [];
-    vm.runInNewContext(code, { crypto: webcrypto, chrome, console });
+    vm.runInNewContext(code, { crypto: webcrypto, chrome, console, URL });
   }
   restart();
   const panel = { id: "jobs", url: chrome.runtime.getURL("popup.html") };

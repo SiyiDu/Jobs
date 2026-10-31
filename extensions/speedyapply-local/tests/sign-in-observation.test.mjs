@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 import { functionBlock, readModule } from "./helpers/module-source.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
-import { signInAttempt } from "../src/custom/application-run.js";
+import { signInAttempt as runSignInAttempt } from "../src/custom/application-run.js";
+const signInAttempt = (
+  url,
+  action,
+  kind,
+  storage,
+  applicationId = "fixture-application",
+) => runSignInAttempt(url, action, kind, storage, applicationId);
 const step = functionBlock(
   await readModule(
     new URL("../source/content/adapters/workday.js", import.meta.url),
@@ -52,6 +59,7 @@ async function fixture(t, html = registration, url = base + "/login") {
       profileId: "profile",
       email: account.accountEmail,
       active: !ctx.isInvalid,
+      applicationId: "fixture-application",
     }),
   });
   const sender = () => ({

@@ -433,3 +433,40 @@ test("closing the page discards raw traces and rejects a refresh already in flig
   assert.match((await task).error, /页面已离开/);
   assert.equal(Object.keys(h.data.jobsDiagnosticsV1.reports).length, 0);
 });
+
+test("old document cleanup preserves a successor's pending diagnostic read, while closing the tab still cancels it", async () => {
+  for (const closeTab of [false, true]) {
+    const h = harness(),
+      value = report();
+    await h.send(
+      { type: "jobs:diagnostics-push", report: value },
+      {
+        id: "test",
+        tab: { id: 8 },
+        frameId: 0,
+        documentId: "successor",
+        url: value.pageUrl,
+      },
+    );
+    const id = Object.keys(h.data.jobsDiagnosticsV1.reports)[0];
+    const late = Promise.withResolvers();
+    h.respond(late.promise);
+    const task = h.send({ type: "jobs:diagnostics-refresh", id });
+    while (!h.calls.length)
+      await new Promise((resolve) => setImmediate(resolve));
+    await h.context.JobsDiagnosticsBackground.releasePage(
+      8,
+      closeTab ? null : "predecessor",
+    );
+    late.resolve({ data: { ...value, phase: "in-progress" } });
+    const result = await task;
+    if (closeTab) {
+      assert.match(result.error, /页面已离开/);
+      assert.equal(Object.keys(h.data.jobsDiagnosticsV1.reports).length, 0);
+    } else {
+      assert.equal(result.error, undefined);
+      assert.equal(result.data.report.phase, "in-progress");
+      assert.equal(result.data.documentId, "successor");
+    }
+  }
+});

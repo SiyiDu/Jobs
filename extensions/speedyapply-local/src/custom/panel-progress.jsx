@@ -46,7 +46,7 @@ export function PanelProgress({
   const runAction =
     group === "submitted"
       ? ""
-      : { ready: "start", started: "pause", paused: "resume" }[
+      : { ready: "start", started: "pause", queued: "pause", paused: "resume" }[
           state.status?.run
         ] || "";
   const job = jobLabel({
@@ -149,6 +149,7 @@ export function PanelProgress({
             </ul>
           </div>
         )}
+        <div ref={container} id="jobs-panel-review" />
         {(runAction ||
           state.status?.canFill ||
           state.status?.canRetrySignIn) && (
@@ -156,7 +157,7 @@ export function PanelProgress({
             {runAction && (
               <Button
                 size="sm"
-                variant={runAction === "pause" ? "ghost" : "primary"}
+                variant={runAction === "pause" ? "tertiary" : "primary"}
                 onPress={() => void act(runAction)}
               >
                 {runLabels[runAction]}
@@ -197,7 +198,7 @@ export function PanelProgress({
             )}
             <Button
               size="sm"
-              variant="ghost"
+              variant="tertiary"
               onPress={() => void act("dismiss")}
             >
               关闭提示
@@ -209,7 +210,6 @@ export function PanelProgress({
             {error}
           </p>
         )}
-        <div ref={container} id="jobs-panel-review" />
       </Card.Content>
       {children && (
         <Card.Footer className="panel-task-footer">{children}</Card.Footer>

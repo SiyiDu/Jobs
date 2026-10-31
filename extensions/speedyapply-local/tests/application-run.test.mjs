@@ -6,14 +6,25 @@ import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch } from "../src/custom/job-match.js";
 import {
-  applicationRun,
+  applicationRun as realApplicationRun,
   initializeApplicationRuns,
-  signInAttempt,
+  signInAttempt as runSignInAttempt,
 } from "../src/custom/application-run.js";
 import { JobsBrand } from "../src/custom/brand.js";
 initializeJobMatchRules();
 initializeJobMatch();
 
+const signInAttempt = (
+  url,
+  action,
+  kind,
+  storage,
+  applicationId = "fixture-application",
+) => runSignInAttempt(url, action, kind, storage, applicationId);
+const applicationRun = async (...args) => {
+  const { id, ...result } = await realApplicationRun(...args);
+  return result;
+};
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const posting =
   "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Boston/Intern_R1/apply/applyManually";
@@ -41,6 +52,9 @@ function sessionStorage() {
     tabs: {
       onCreated: { addListener: (fn) => (created = fn) },
       onRemoved: { addListener: (fn) => (removed = fn) },
+      onUpdated: { addListener() {} },
+      query: async () =>
+        [...tabs.entries()].map(([id, tab]) => ({ id, ...tab })),
       sendMessage: async (tabId, message) => messages.push({ tabId, message }),
       get: async (tabId) => tabs.get(tabId) || {},
     },
@@ -147,7 +161,7 @@ test("a tab's application keeps its started or paused state through the employer
   assert.equal(store.values.size, 0, "closing the tab ends its application");
 });
 
-test("fallback sign-in is attempted once per site and never inferred successful from leaving a form", async () => {
+test("fallback sign-in is attempted once per application and site and never inferred successful from leaving a form", async () => {
   sessionStorage();
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: false });
   await signInAttempt(login, "begin");

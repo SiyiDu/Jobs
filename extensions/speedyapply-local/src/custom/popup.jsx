@@ -207,8 +207,8 @@ export function Popup() {
           aria-label="本页资料"
         >
           <div className="popup-section-heading">
-            <p className="popup-profile-line">
-              <strong>
+            <div className="popup-profile-text">
+              <p className="popup-profile-line">
                 本页：
                 {profile.kind === "intern"
                   ? "实习"
@@ -216,17 +216,19 @@ export function Popup() {
                     ? "全职"
                     : "待识别"}
                 {profile.profileName ? `（${profile.profileName}）` : ""}
-              </strong>
+              </p>
               {profile.bound && (
-                <span className="popup-hint">
-                  {" · 简历："}
-                  {profile.resume?.fileName || "未绑定文件"}
-                </span>
+                <p
+                  className="popup-hint popup-profile-resume"
+                  title={profile.resume?.fileName || ""}
+                >
+                  简历：{profile.resume?.fileName || "未绑定文件"}
+                </p>
               )}
-            </p>
+            </div>
             <Button
               size="sm"
-              variant="ghost"
+              variant="tertiary"
               isDisabled={
                 profile.busy ||
                 !profile.available ||

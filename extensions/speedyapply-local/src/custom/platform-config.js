@@ -818,6 +818,10 @@ export function initializePlatformConfig() {
         submit: "[data-ui='apply-button']:not([disabled])",
       },
       workday: {
+        // Workday's provider chooser precedes the email account form. These
+        // controls are observed entry points, never application questions.
+        signInChoices:
+          'button[data-automation-id="SignInWithEmailButton"],button[data-automation-id="GoogleSignInButton"],button[data-automation-id="LinkedInSignInButton"]',
         // Observed public account forms: the visible click_filter precedes an
         // aria-hidden button. Keep the button as a fallback, not a visibility exception.
         signInControl:

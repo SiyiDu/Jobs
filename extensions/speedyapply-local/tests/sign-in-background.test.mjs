@@ -40,7 +40,7 @@ test("worker resolves bound Profile and verifies document, scope, active state, 
         profile: { contactData: { email: "account@example.test" } },
       }),
     },
-    applicationRun: async () => ({ state }),
+    applicationRun: async () => ({ state, id: "fixture-application" }),
     signInAttempt: async () => ({ ok: true }),
     chrome: {
       storage: { local, session },

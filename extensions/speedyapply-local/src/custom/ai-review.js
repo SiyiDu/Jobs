@@ -682,7 +682,13 @@ export function initializeAiReview() {
     document.addEventListener("click", block, true);
     document.addEventListener("submit", block, true);
     chrome.runtime.onMessage?.addListener((message, sender, reply) => {
-      if (!["jobs:review-command", "jobs:review-read"].includes(message?.type))
+      if (
+        ![
+          "jobs:review-command",
+          "jobs:review-read",
+          "jobs:review-republish",
+        ].includes(message?.type)
+      )
         return;
       if (
         sender.id !== chrome.runtime.id ||
@@ -699,6 +705,19 @@ export function initializeAiReview() {
               ? active.presentation
               : null,
         });
+        return;
+      }
+      if (message.type === "jobs:review-republish") {
+        // The worker cleared the panel's route while this document survived.
+        if (
+          !active.hidden &&
+          active.root.isConnected &&
+          location.href === active.url
+        ) {
+          active.presented = "";
+          active.refresh();
+        }
+        reply({ ok: true });
         return;
       }
       if (message.action === "locate") {

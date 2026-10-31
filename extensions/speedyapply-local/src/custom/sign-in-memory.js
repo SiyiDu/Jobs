@@ -17,7 +17,7 @@ export function createSignInMemory({ local, session, context }) {
   const migrate = async () => {
     await session.remove(
       (await keys(session)).filter((key) =>
-        /^jobsSignIn(?:Pending|Claims):/.test(key),
+        /^jobsSignIn(?:(?:Pending|Claims))?:/.test(key),
       ),
     );
     const names = (await keys(local)).filter((key) => key.startsWith(prefix));
@@ -70,7 +70,13 @@ export function createSignInMemory({ local, session, context }) {
     };
     await local.set({ [key]: next });
     if (action === "reset")
-      await signInAttempt(sender.url, "reset", "sign-in", session);
+      await signInAttempt(
+        sender.url,
+        "reset",
+        "sign-in",
+        session,
+        current.applicationId,
+      );
     return { ok: true };
   }
   return {
@@ -84,7 +90,7 @@ export function createSignInMemory({ local, session, context }) {
         );
         await session.remove(
           (await keys(session)).filter((key) =>
-            /^jobsSignIn(?:Pending|Claims):/.test(key),
+            /^jobsSignIn(?:(?:Pending|Claims))?:/.test(key),
           ),
         );
         await clearSignInAttempts(session);

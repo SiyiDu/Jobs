@@ -25,6 +25,7 @@ export function signInMemory() {
           ? bound?.profile?.contactData?.email || ""
           : account.accountEmail || "",
         active: run.state === "started",
+        applicationId: run.id,
       };
     },
   }));
@@ -75,12 +76,8 @@ export async function handleSignInAttempt(message, sender) {
   if (!["check", "begin"].includes(message.action))
     throw Error("Unknown sign-in action");
   const current = await accountDocument(message, sender);
-  if (
-    message.action === "begin" &&
-    (await applicationRun(sender.tab.id, current.url, "read")).state !==
-      "started"
-  )
-    return { ok: false };
+  const run = await applicationRun(sender.tab.id, current.url, "read");
+  if (run.state !== "started" || !run.id) return { ok: false, attempted: true };
   if (
     message.action === "begin" &&
     (await signInMemory().act(current, "read")).ownCredentials
@@ -90,6 +87,8 @@ export async function handleSignInAttempt(message, sender) {
     current.url,
     message.action,
     message.kind === "identify" ? "identify" : "sign-in",
+    chrome.storage.session,
+    run.id,
   );
 }
 export function initializeSignInMemory() {

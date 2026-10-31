@@ -19,8 +19,10 @@ export function initializeDiagnosticsBackground() {
     const bytes = (data) =>
       new TextEncoder().encode(JSON.stringify(data)).byteLength;
     const stateEpochs = new WeakMap();
+    const tabRevisions = new Map();
     const pageRevisions = new Map();
-    const revision = (tabId) => pageRevisions.get(tabId) || 0;
+    const revision = (tabId, documentId) =>
+      `${tabRevisions.get(tabId) || 0}:${pageRevisions.get(tabId)?.get(documentId) || 0}`;
     const read = async () => {
       const epoch = JobsPrivateSession.epoch;
       const value =
@@ -68,7 +70,7 @@ export function initializeDiagnosticsBackground() {
       report,
       sender,
       epoch = JobsPrivateSession.epoch,
-      pageRevision = revision(sender.tab?.id),
+      pageRevision = revision(sender.tab?.id, sender.documentId),
     ) {
       JobsPrivateSession.assertCurrent(epoch);
       if (
@@ -107,7 +109,8 @@ export function initializeDiagnosticsBackground() {
       await serial(async () => {
         const state = await read();
         JobsPrivateSession.assertCurrent(epoch);
-        if (revision(sender.tab.id) !== pageRevision) throw Error("页面已离开");
+        if (revision(sender.tab.id, sender.documentId) !== pageRevision)
+          throw Error("页面已离开");
         state.reports[id] = {
           id,
           tabId: sender.tab.id,
@@ -146,7 +149,7 @@ export function initializeDiagnosticsBackground() {
       const state = await serial(read),
         row = state.reports[id];
       if (!row) throw Error("记录不存在");
-      const pageRevision = revision(row.tabId);
+      const pageRevision = revision(row.tabId, row.documentId);
       let timeout;
       try {
         const reply = await Promise.race([
@@ -275,7 +278,16 @@ export function initializeDiagnosticsBackground() {
       return true;
     });
     function releasePage(tabId, documentId = null) {
-      pageRevisions.set(tabId, revision(tabId) + 1);
+      // A retiring document must not invalidate an already-started successor.
+      // Actual tab removal still retires every document's in-flight read.
+      if (documentId) {
+        const documents = pageRevisions.get(tabId) || new Map();
+        documents.set(documentId, (documents.get(documentId) || 0) + 1);
+        pageRevisions.set(tabId, documents);
+      } else {
+        tabRevisions.set(tabId, (tabRevisions.get(tabId) || 0) + 1);
+        pageRevisions.delete(tabId);
+      }
       return serial(async () => {
         const state = await read();
         for (const [id, row] of Object.entries(state.reports))

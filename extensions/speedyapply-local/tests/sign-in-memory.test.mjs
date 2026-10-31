@@ -1,12 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
-import { signInAttempt } from "../src/custom/application-run.js";
+import { signInAttempt as runSignInAttempt } from "../src/custom/application-run.js";
 import { signInScope } from "../src/custom/sign-in-scope.js";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch } from "../src/custom/job-match.js";
 initializeJobMatchRules();
 initializeJobMatch();
+const signInAttempt = (
+  url,
+  action,
+  kind,
+  storage,
+  applicationId = "fixture-application",
+) => runSignInAttempt(url, action, kind, storage, applicationId);
 export function storage() {
   const values = {};
   return {
@@ -28,6 +35,7 @@ function fixture() {
     profileId: "one",
     email: "account@example.test",
     active: true,
+    applicationId: "fixture-application",
   };
   const api = createSignInMemory({
     local,
@@ -113,7 +121,7 @@ test("both legacy states migrate, old pending/claims disappear, clear removes al
   assert.deepEqual(Object.keys(f.local.values), ["autofillAccount"]);
   assert.deepEqual(f.session.values, {});
 });
-test("scope/session alone limits concurrent auto presses, independent of document and new worker", async () => {
+test("application/scope limits concurrent auto presses, independent of document and new worker", async () => {
   const session = storage();
   const attempts = await Promise.all(
     Array.from({ length: 8 }, () =>

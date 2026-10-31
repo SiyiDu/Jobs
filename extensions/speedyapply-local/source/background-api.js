@@ -53,7 +53,8 @@ export async function handle(message, sender) {
   )
     return observeReceiptContext(message, sender);
   if (message.type === "jobs:application-run") {
-    const result = await applicationRun(id, sender.url, message.action);
+    const page = await chrome.tabs.get(id);
+    const result = await applicationRun(id, page.url, message.action);
     return result;
   }
   if (message.type === "jobs:sign-in-memory")

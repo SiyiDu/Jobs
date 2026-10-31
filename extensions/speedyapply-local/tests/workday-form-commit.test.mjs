@@ -23,9 +23,12 @@ function page() {
   return w;
 }
 const endpoint = "/wday/cxs/fixture/jobapplication/fixture-id/selfidentify";
+const calypsoEndpoint =
+  "/wday/calypso/cxs/jobapplication/another-tenant/jobapplication/fixture-id/selfidentify";
+const endpoints = { CXS: endpoint, Calypso: calypsoEndpoint };
 const init = { method: "POST", headers: { "form-definition": "true" } };
 
-test("Workday body completion and form-state continuation precede the next field", async () => {
+async function assertCompletionBeforeNextField(endpoint) {
   const w = page();
   let complete,
     state = { choice: null },
@@ -77,7 +80,11 @@ test("Workday body completion and form-state continuation precede the next field
   } finally {
     w.close();
   }
-});
+}
+
+for (const [route, endpoint] of Object.entries(endpoints))
+  test(`Workday ${route} body and form-state completion precede the next field`, () =>
+    assertCompletionBeforeNextField(endpoint));
 
 test("overlapping definitions must all settle; unrelated fetches are not tracked", async () => {
   const w = page(),
@@ -88,9 +95,16 @@ test("overlapping definitions must all settle; unrelated fetches are not tracked
   });
   installWorkdayCommitObserver(w);
   try {
-    const requests = [w.fetch(endpoint, init), w.fetch(endpoint, init)];
+    const requests = [w.fetch(endpoint, init), w.fetch(calypsoEndpoint, init)];
     const responses = await Promise.all(requests);
     const reads = responses.map((r) => r.json());
+    assert.equal(
+      JSON.parse(
+        w.document.documentElement.getAttribute("data-jobs-form-commit"),
+      ).pending,
+      2,
+      "both route families contribute to the same pending updates",
+    );
     bodies[1]({});
     await reads[1];
     await w.JobsDOMWait.until(
@@ -121,6 +135,62 @@ test("overlapping definitions must all settle; unrelated fetches are not tracked
   }
 });
 
+test("definition tracking preserves origin, service and header boundaries for both routes", async () => {
+  const w = page();
+  const calls = [];
+  w.fetch = async (...args) => {
+    calls.push(args);
+    return new Response("{}");
+  };
+  installWorkdayCommitObserver(w);
+  const state = () =>
+    JSON.parse(
+      w.document.documentElement.getAttribute("data-jobs-form-commit"),
+    );
+  try {
+    const ignored = [
+      [endpoint, {}],
+      [calypsoEndpoint, { headers: { "form-definition": "false" } }],
+      [`https://other.myworkdayjobs.com${endpoint}`, init],
+      [`https://other.myworkdayjobs.com${calypsoEndpoint}`, init],
+      [
+        "/wday/calypso/cxs/another-tenant/jobapplication/fixture-id/selfidentify",
+        init,
+      ],
+      [
+        "/wday/calypso/cxs/other-service/another-tenant/jobapplication/fixture-id/selfidentify",
+        init,
+      ],
+      [
+        "/wday/calypso/cxs/jobapplication/another-tenant/jobapplication//selfidentify",
+        init,
+      ],
+      ["/wday/cxs/fixture/jobs", init],
+    ];
+    for (const args of ignored) {
+      await (await w.fetch(...args)).json();
+      assert.deepEqual(state(), { pending: 0, revision: 0, failed: false });
+    }
+    const request = new Request(
+      new URL(calypsoEndpoint, w.location.href),
+      init,
+    );
+    const response = await w.fetch(request);
+    assert.deepEqual(state(), { pending: 1, revision: 1, failed: false });
+    await response.json();
+    assert.equal(await w.JobsPageCommit.wait(w.document), true);
+    assert.deepEqual(state(), { pending: 0, revision: 2, failed: false });
+    assert.equal(calls.length, ignored.length + 1, "no extra requests");
+    assert.equal(
+      calls.at(-1)[0],
+      request,
+      "the site's request is passed through",
+    );
+  } finally {
+    w.close();
+  }
+});
+
 test("network failure or cancellation never acknowledges a pending form update", async () => {
   const w = page();
   w.fetch = async () => {
@@ -140,7 +210,7 @@ test("network failure or cancellation never acknowledges a pending form update",
   }
 });
 
-test("the actual Self Identify adapter waits for the date update before selecting disability", async () => {
+async function assertSelfIdentifyWaitsForDate(endpoint) {
   const w = page();
   w.document.body.innerHTML = `<main data-automation-id="applyFlowPage"><section data-automation-id="applyFlowSelfIdentifyPage">
     <fieldset><legend>Date*</legend><div id="date" data-automation-id="dateInputWrapper" role="group">
@@ -246,7 +316,11 @@ test("the actual Self Identify adapter waits for the date update before selectin
   } finally {
     w.close();
   }
-});
+}
+
+for (const [route, endpoint] of Object.entries(endpoints))
+  test(`the actual Self Identify adapter awaits the ${route} date update before selecting disability`, () =>
+    assertSelfIdentifyWaitsForDate(endpoint));
 
 test("an unobservable response stays usable by the page but cannot acknowledge a commit", async () => {
   const w = page();

@@ -31,9 +31,11 @@ for (const source of ["top", "frame", "nested"])
       const windows = { top: w, frame, nested };
       const listeners = { top: [], frame: [], nested: [] };
       let injections = 0;
+      const sent = [];
       const h = panelWorker({
         send: async (tabId, message, target) => {
           assert.equal(tabId, 1);
+          sent.push(message.type);
           const name = target.documentId === "form-doc" ? source : "top";
           if (!listeners[name].length)
             throw Error("Receiving end does not exist");
@@ -94,6 +96,12 @@ for (const source of ["top", "frame", "nested"])
           () => source === "top" || w.JobsReviewPresenter?.pending(),
         );
         assert.equal(injections, missingTop ? 1 : 0);
+        // A subframe load reports the tab as loading without a new document.
+        // The unchanged card returns once the status has been asked for again.
+        h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
+        h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
+        await settle(() => sent.includes("jobs:status-refresh"));
+        await settle(async () => (await read())?.review?.data.canConfirm);
         const blocked = new w.MouseEvent("click", {
           bubbles: true,
           cancelable: true,
@@ -244,6 +252,58 @@ test("navigation clears status/review and old review actions cannot target a new
     (await h.call({ type: "jobs:panel-read", tabId: 1 })).status,
     null,
   );
+});
+
+test("a review that outlived a loading report is not republished after its URL changed", async () => {
+  const w = new JSDOM("<body></body>", {
+    url: "https://example.test/job",
+    runScripts: "outside-only",
+  }).window;
+  const listeners = [],
+    sent = [];
+  const h = panelWorker({
+    send: async (_tab, message) => {
+      sent.push(message.type);
+      return dispatch(listeners, message, { id: "jobs" });
+    },
+  });
+  w.chrome = {
+    runtime: {
+      id: "jobs",
+      getURL: (path) => "chrome-extension://jobs/" + path,
+      sendMessage: (message) => h.call(message, h.page),
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+    },
+  };
+  w.eval(fields);
+  w.eval(presenter);
+  w.eval(review);
+  try {
+    const root = w.document.createElement("form");
+    root.innerHTML =
+      '<label>Decision<select required><option value="">Choose</option><option value="Y">Yes</option></select></label>';
+    w.document.body.append(root);
+    const reader = w.JobsControlFields.create(w.document, () => root, {
+      write: true,
+    });
+    w.JobsAIReview.add(root, reader, reader.scan()[0], { needsInput: true });
+    w.JobsAIReview.ready(async () => {}, "fill");
+    const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
+    await settle(async () => (await read())?.review);
+    h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
+    w.history.pushState({}, "", "/job/next");
+    h.tabs.get(1).url = w.location.href;
+    h.chrome.tabs.onUpdated.emit(1, {
+      url: w.location.href,
+      status: "complete",
+    });
+    await settle(() => sent.includes("jobs:review-republish"));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(h.storage["jobsPanel:1:review"], undefined);
+    assert.equal((await read()).review, null);
+  } finally {
+    w.close();
+  }
 });
 
 test("AI page actions share document routing and reject person mode, other frames and stale routes", async () => {

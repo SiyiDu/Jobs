@@ -44,7 +44,9 @@ export function installWorkdayCommitObserver(
       );
       return (
         url.origin === view.location.origin &&
-        /^\/wday\/cxs\/[^/]+\/jobapplication\/[^/]+\//.test(url.pathname) &&
+        /^\/wday\/(?:cxs|calypso\/cxs\/jobapplication)\/[^/]+\/jobapplication\/[^/]+\//.test(
+          url.pathname,
+        ) &&
         new view.Headers(init?.headers ?? input?.headers).get(
           "form-definition",
         ) === "true"

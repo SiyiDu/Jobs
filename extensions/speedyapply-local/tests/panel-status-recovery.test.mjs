@@ -5,6 +5,7 @@ import { readModule } from "./helpers/module-source.mjs";
 import { panelWorker, dispatch, event } from "./helpers/panel-worker.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+import { pageGroup, consoleSummary } from "../src/custom/console-model.js";
 
 initializeJobMatchRules();
 initializeJobMatch();
@@ -74,6 +75,28 @@ function fixture(t, initialUrl = url) {
   const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
   return { ...h, w, present, requests, read };
 }
+
+test("login choice is attention in the console and sidebar without an answer card or fill action", async (t) => {
+  const h = fixture(t);
+  h.present.run("started", async () => {});
+  await h.present("choose-sign-in");
+  const row = await h.read();
+  assert.equal(row.status.text, "请在网页选择登录方式并完成登录");
+  assert.equal(row.status.canFill, false);
+  assert.equal(row.status.canRetrySignIn, false);
+  assert.equal(row.review, null);
+  assert.equal(pageGroup(row), "attention");
+  assert.equal(consoleSummary([row]).questions, 0);
+  const reply = await h.call({
+    type: "jobs:panel-status-action",
+    tabId: 1,
+    id: row.status.id,
+    action: "draft",
+  });
+  assert.match(reply.error, /当前操作不可用/);
+  await h.present("in-progress");
+  assert.equal((await h.read()).status.canFill, true);
+});
 
 test("login retry requires a own-credential login, and disappears after another tab clears it", async (t) => {
   const h = fixture(t);

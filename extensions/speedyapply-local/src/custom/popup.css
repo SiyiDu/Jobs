@@ -24,8 +24,18 @@ body {
 .popup {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 20px;
+}
+/* The side panel and page card are narrow desktop surfaces: keep HeroUI's
+   desktop control heights rather than its touch sizes below 768px. Zero
+   specificity lets rows that size themselves (below) keep height: auto. */
+:where(.popup, .review-card) .button {
+  height: 36px;
+}
+:where(.popup, .review-card) .button--sm {
+  height: 32px;
+}
+:where(.popup) .button--icon-only.button--sm {
+  width: 32px;
 }
 .popup-header,
 .popup-section-heading,
@@ -34,11 +44,6 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-.popup-brand {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.7px;
 }
 .popup-section {
   display: flex;
@@ -104,11 +109,11 @@ body {
   font-size: 12px;
 }
 
+/* Spacing between blocks belongs to the parent's gap. */
 .panel-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-block-start: 12px;
 }
 /* HeroUI CSS components inside the isolated review editor. The panel or page
    card around it owns the heading and status; this lists questions flat. */
@@ -141,7 +146,7 @@ body {
 .review-group summary,
 .panel-group-title {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
   margin: 0;
 }
@@ -153,22 +158,17 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.review-row {
-  padding-block: 10px;
-  border-bottom: 1px solid var(--separator);
-}
-.review-row:last-child {
-  border-bottom: 0;
-}
 /* Rows read as one list: a hairline between questions, sections spaced. */
-.review-group h3 + .group-items .review-row:first-child,
-.review-group h3 + .web-items li:first-child {
-  border-top: 0;
-}
 .review-row {
-  border-bottom: 0;
   border-top: 1px solid var(--separator);
   padding-block: 12px;
+}
+.review-group :is(h3, summary) + .group-items .review-row:first-child {
+  border-top: 0;
+  padding-block-start: 4px;
+}
+.review-group .group-items .review-row:last-child {
+  padding-block-end: 0;
 }
 /* Question on the left, its one label on the right, details below. */
 .item {
@@ -199,7 +199,7 @@ body {
 .question {
   grid-column: 1;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.45;
 }
 .item .answer,
@@ -268,7 +268,8 @@ body {
 .editor .choice {
   white-space: normal;
   height: auto;
-  min-height: 30px;
+  min-height: 32px;
+  min-width: 56px;
   padding-inline: 12px;
   border-radius: 8px;
   text-align: start;
@@ -314,13 +315,32 @@ select[multiple].answer-input {
   border-top: 1px solid var(--separator);
   overflow-wrap: anywhere;
 }
+/* The first row sits under its heading; the last one ends the block. */
+.web-items li:first-child,
+.panel-blockers li:first-child,
+.console-web li:first-child {
+  border-top: 0;
+  padding-block-start: 4px;
+}
+.web-items li:last-child,
+.panel-blockers li:last-child {
+  padding-block-end: 0;
+}
+/* A question link, aligned with the text around it rather than inset by a
+   button's padding. */
 .web-question {
-  font-weight: 600;
+  font-weight: 500;
   justify-content: flex-start;
   height: auto;
-  min-height: 32px;
+  min-height: 0;
+  padding: 0;
   white-space: normal;
   text-align: start;
+  --button-bg-hover: transparent;
+  --button-bg-pressed: transparent;
+}
+.web-question:hover {
+  color: var(--accent);
 }
 .web-reason {
   font-size: 12px;
@@ -437,7 +457,7 @@ select[multiple].answer-input {
 }
 .panel-page-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .panel-page-meta {
   display: flex;
@@ -486,16 +506,24 @@ select[multiple].answer-input {
   gap: 4px;
   padding-inline: 4px;
 }
+/* Profile on one line, its resume on one quiet line below. */
+.popup-profile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .popup-profile-line {
   margin: 0;
   min-width: 0;
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
-.popup-profile-line strong {
-  font-weight: 500;
-  color: var(--foreground);
+.popup-profile-resume {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .popup-section-heading .button {
   flex-shrink: 0;

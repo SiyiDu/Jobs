@@ -190,6 +190,8 @@ test("actual Workday step lifecycle waits for committed fields and enabled foote
     w.eval(
       block("workdayTrackReviewSubmitClick") +
         "\n" +
+        block("workdayWatchAccountSteps") +
+        "\n" +
         block("workdayRunApplication") +
         "\n" +
         block("workdayHandleReviewPage"),

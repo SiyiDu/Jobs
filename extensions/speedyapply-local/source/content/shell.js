@@ -41,6 +41,7 @@ export function lifecycle() {
       controller.signal.addEventListener("abort", callback, { once: true }),
     /** @type {string|undefined} the application's run state at its gate */
     run: undefined,
+    announcedRun: undefined,
   };
   window.addEventListener("pagehide", () => controller.abort("pagehide"), {
     once: true,
@@ -60,13 +61,22 @@ export function statusPresenter(context, { canFill = true } = {}) {
     ownCredentials = false,
     transport = Promise.resolve();
   const perform = async (action) => {
-    if (!active || !canFill || !["draft", "refill"].includes(action))
+    if (
+      !active ||
+      !canFill ||
+      current === "choose-sign-in" ||
+      !["draft", "refill"].includes(action)
+    )
       throw Error("当前操作不可用");
     return JobsPageSession[action]();
   };
   // Only a started application has a filling session to prepare answers in.
   const fillable = () =>
-    canFill && !!JobsPageSession && !terminal && run === "started";
+    canFill &&
+    !!JobsPageSession &&
+    !terminal &&
+    current !== "choose-sign-in" &&
+    run === "started";
   const canRetrySignIn = () =>
     run === "started" &&
     ownCredentials &&
@@ -390,14 +400,19 @@ async function send(message) {
 // pressing Apply on a posting the person opened themselves also stays theirs.
 async function applicationState(config, entering) {
   const message = { type: "jobs:application-run" };
-  const read = await send({ ...message, action: "read" }).catch(() => null);
+  const read = await send({ ...message, action: "read" });
   if (read?.state) return read.state;
   if (config?.autofillSettings?.autoStart === false) return "ready";
   if (entering && !read?.fromJobs) return "ready";
-  const started = await send({ ...message, action: "start" }).catch(() => null);
-  return started?.state || "started";
+  const started = await send({ ...message, action: "start" });
+  if (!started?.state) throw Error("申请队列暂时不可用");
+  return started.state;
 }
-const runActions = { start: "ready", resume: "paused", pause: "started" };
+const runActions = {
+  start: ["ready"],
+  resume: ["paused"],
+  pause: ["started", "queued"],
+};
 export async function startPage(
   existingContext,
   recovery = false,
@@ -459,6 +474,7 @@ export async function startPage(
   JobsAvailability?.attach(present.availability, () => formRoute(route));
   JobsAppliedStatus?.attach(present);
   JobsPageSession?.attachStatus?.(present);
+  let adapterStarted = false;
   try {
     // A title lookup must not hold up account entry or autofill if the server
     // is slow. It has its own acknowledgement and can retry on page activity.
@@ -483,6 +499,7 @@ export async function startPage(
       })
       .catch(() => {});
     const config = await send({ type: "getAutofillConfig" });
+    if (context.isInvalid) return true;
     // A receipt has no form to recover. Its read-only observer must also run
     // after extension reload, independently of whether autofill is enabled.
     if (route?.receipt?.(location.href)) {
@@ -505,12 +522,17 @@ export async function startPage(
     const run = await applicationState(config, entering);
     if (context.isInvalid) return true;
     context.run = run;
+    if (context.announcedRun && context.announcedRun !== run) {
+      void restart?.();
+      return true;
+    }
     // Every frame of the tab follows the change (watchPage restarts it):
     // pausing ends this lifecycle with its runs, waits and watchers; starting
     // or continuing begins a new one that reads the page as it now stands. As
     // in any run, only replace bindings overwrite a value.
     present.run(run, async (action) => {
-      if (runActions[action] !== run || !restart) throw Error("当前操作不可用");
+      if (!runActions[action]?.includes(run) || !restart)
+        throw Error("当前操作不可用");
       await send({ type: "jobs:application-run", action });
     });
     present.signInRetry(async () => {
@@ -525,7 +547,14 @@ export async function startPage(
     if (run !== "started") {
       // A posting the person opened waits for 开始 or their own Apply; once
       // the tab reaches the form, the application starts as usual.
-      void present(run === "paused" ? "paused" : "ready-to-start");
+      void present(
+        {
+          paused: "paused",
+          queued: "company-queued",
+          "handed-off": "application-handoff",
+          finished: "confirmed",
+        }[run] || "ready-to-start",
+      );
       return true;
     }
     const options = {
@@ -548,11 +577,16 @@ export async function startPage(
       formPage: formRoute(route) && !entering,
       restart,
     };
+    // Once entered, the adapter may have written or navigated before throwing.
+    // Only failures before this boundary may retry startup automatically.
+    adapterStarted = true;
     await jobsRunAdapter(route, options);
     // An adapter waiting for its form reports nothing; leave "preparing".
     if (present.phase() === "preparing") void present("idle");
   } catch (error) {
+    if (context.isInvalid) return true;
     await present(error.message);
+    if (!adapterStarted) return null;
     if (recovery) context.abort("recovery unavailable");
   }
   return true;
@@ -563,11 +597,40 @@ export function watchPage() {
   let context = lifecycle();
   let started = false,
     starting = false,
-    url = location.href;
-  const inspect = async () => {
+    url = location.href,
+    waitingForRetry = false,
+    automaticRetries = 0,
+    retryTimer,
+    recovery = globalThis.__jobsRecoveryStart === true;
+  const launch = async () => {
+    const attempt = context;
+    starting = true;
+    try {
+      const result = await startPage(attempt, recovery, restart);
+      // An earlier attempt can finish after a pause/restart replaced it.
+      if (context !== attempt || attempt.isInvalid) return;
+      started = result === true;
+      waitingForRetry = result === null;
+      if (waitingForRetry && automaticRetries++ === 0) {
+        // One backoff for a transient startup read, then only recovery activity.
+        // DOM mutations (including the error UI) cannot create a retry loop.
+        retryTimer = window.setTimeout(() => {
+          retryTimer = undefined;
+          void inspect(true);
+        }, 1000);
+      }
+    } finally {
+      if (context === attempt) {
+        starting = false;
+        if (started) void syncJobDetails(context).catch(() => {});
+      }
+    }
+  };
+  const inspect = async (allowRetry = false) => {
     if (context.isInvalid) return;
     if (location.href !== url) {
       url = location.href;
+      allowRetry = true;
       const event = new Event("jobs:locationchange");
       Object.assign(event, { newUrl: new URL(url) });
       window.dispatchEvent(event);
@@ -576,32 +639,30 @@ export function watchPage() {
       void syncJobDetails(context).catch(() => {});
       return;
     }
-    if (starting) return;
-    starting = true;
-    try {
-      started = await startPage(
-        context,
-        globalThis.__jobsRecoveryStart === true,
-        restart,
-      );
-    } finally {
-      starting = false;
-      if (started) void syncJobDetails(context).catch(() => {});
+    if (starting || (waitingForRetry && !allowRetry)) return;
+    if (waitingForRetry) {
+      // Dispose the failed attempt's status listeners and observers first.
+      context.abort("startup retry");
+      context = lifecycle();
+      waitingForRetry = false;
+      attach();
     }
+    return launch();
   };
   let reconnecting;
-  const reconnect = (recovery = true) => {
+  const reconnect = (recover = true) => {
     if (!context.isInvalid) return Promise.resolve();
     if (!reconnecting) {
       context = lifecycle();
+      started = false;
+      starting = false;
+      waitingForRetry = false;
+      automaticRetries = 0;
+      recovery = recover;
       attach();
-      reconnecting = startPage(context, recovery, restart)
-        .then((value) => {
-          started = value;
-        })
-        .finally(() => {
-          reconnecting = null;
-        });
+      reconnecting = launch().finally(() => {
+        reconnecting = null;
+      });
     }
     return reconnecting;
   };
@@ -616,11 +677,12 @@ export function watchPage() {
     if (
       message?.type === "jobs:application-run-changed" &&
       sender.id === chrome.runtime.id &&
-      !sender.tab &&
-      context.run !== undefined &&
-      message.state !== context.run
-    )
-      void restart();
+      !sender.tab
+    ) {
+      context.announcedRun = message.state;
+      if (context.run !== undefined && message.state !== context.run)
+        void restart();
+    }
   });
   globalThis.__jobsReconnectPage = reconnect;
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -677,13 +739,16 @@ export function watchPage() {
       attributes: true,
       attributeFilter: ["id", "data-ph-id"],
     });
-    context.addEventListener(window, "popstate", inspect);
-    context.addEventListener(window, "hashchange", inspect);
-    context.addEventListener(window, "online", inspect);
-    context.addEventListener(window, "focus", inspect);
+    const resume = () => void inspect(true);
+    context.addEventListener(window, "popstate", resume);
+    context.addEventListener(window, "hashchange", resume);
+    context.addEventListener(window, "online", resume);
+    context.addEventListener(window, "focus", resume);
     if (window.navigation)
-      context.addEventListener(window.navigation, "navigatesuccess", inspect);
+      context.addEventListener(window.navigation, "navigatesuccess", resume);
     context.onInvalidated(() => {
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
       observer.disconnect();
       savedDetails = "";
     });

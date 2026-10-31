@@ -1,3 +1,4 @@
+import { finishApplication } from "./application-run.js";
 import {
   isPanel,
   panelKey,
@@ -40,7 +41,25 @@ async function refreshStatus(tabId, previous) {
       .sendMessage(tabId, message, { frameId: 0 })
       .catch(() => {});
 }
+// Chrome also reports a tab as loading while a subframe loads; the top
+// document and its review survive. The page publishes an unchanged card only
+// once, so ask the review's own document to publish it again. A new document
+// has no such review, and the page refuses once its URL has changed.
+const clearedReviews = new Map();
+async function refreshReview(tabId) {
+  const route = clearedReviews.get(tabId);
+  clearedReviews.delete(tabId);
+  if (!route) return;
+  await chrome.tabs
+    .sendMessage(
+      tabId,
+      { type: "jobs:review-republish", id: route.id },
+      { documentId: route.documentId },
+    )
+    .catch(() => {});
+}
 chrome.tabs.onRemoved.addListener((tabId) => {
+  clearedReviews.delete(tabId);
   void clear(tabId);
 });
 chrome.tabs.onUpdated.addListener((tabId, change) => {
@@ -51,12 +70,16 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   const update = (tabUpdates.get(tabId) || Promise.resolve())
     .then(async () => {
       const previous = await readPanelRecord(tabId, "status");
-      if (change.status === "loading") await clear(tabId);
-      else if (change.url) await clear(tabId, ["review"]);
+      if (change.status === "loading") {
+        const review = await readPanelRecord(tabId, "review");
+        await clear(tabId);
+        if (review) clearedReviews.set(tabId, review);
+      } else if (change.url) await clear(tabId, ["review"]);
       if (change.url || change.status === "complete") {
         // Ask the surviving document to publish after the clear has completed;
         // ordering no longer depends on 250/1500ms page timers.
         await refreshStatus(tabId, previous);
+        if (change.status === "complete") await refreshReview(tabId);
       }
     })
     .catch(() => {});
@@ -127,12 +150,37 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             : "",
         canFill: message.canFill === true,
         canRetrySignIn: message.canRetrySignIn === true,
-        run: ["ready", "started", "paused"].includes(message.run)
+        run: [
+          "ready",
+          "started",
+          "queued",
+          "paused",
+          "handed-off",
+          "finished",
+        ].includes(message.run)
           ? message.run
           : "",
         canRestore: message.canRestore === true,
         dismissible: message.dismissible === true,
       });
+      // Only the existing verified current-document receipt status releases
+      // the company slot; submitting, login and manual attention do not.
+      if (
+        [
+          "confirmed",
+          "already-applied",
+          "receipt-unsaved",
+          "applied-record-closed",
+          "applied-unmatched",
+          "applied-synced",
+          "applied-recorded",
+          "applied-sync-failed",
+        ].includes(message.phase)
+      )
+        await finishApplication(
+          sender.tab.id,
+          message.documentUrl || sender.url,
+        );
       // Applications wait in background tabs while the person answers in the
       // console. Memory Saver must not discard (and reload) a live form; a
       // page the site has confirmed may be discarded again.
