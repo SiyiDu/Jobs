@@ -38,6 +38,7 @@ async function tiktokRunApplication({
       "form:has(input#email):has(input#password)",
       () =>
         jobsAccountStep({
+          email: accountSettings.accountEmail,
           kind: /\/create-?account/i.test(location.pathname)
             ? "create-account"
             : /\/reset-?password/i.test(location.pathname)

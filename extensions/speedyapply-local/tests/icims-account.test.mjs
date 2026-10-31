@@ -45,6 +45,7 @@ for (const [step, html, expected] of [
     w.chrome.storage = {
       local: {
         get: async (keys) => {
+          keys = [keys].flat();
           reads.push([...keys]);
           return Object.fromEntries(keys.map((key) => [key, stored[key]]));
         },
@@ -76,10 +77,14 @@ for (const [step, html, expected] of [
       { ...sender, origin: "null" },
     );
     assert.equal(denied.accountSettings.accountEmail, "");
-    assert.equal(denied.accountSettings.accountPassword, "");
+    assert.equal(denied.accountSettings.accountPassword, undefined);
+    assert.equal(denied.accountSettings.canReadLocal, false);
     assert.equal(reads.at(-1).includes("autofillAccount"), false);
     const config = await w.handle({ type: "getAutofillConfig" }, sender);
     assert(reads.at(-1).includes("autofillAccount"));
+    assert.equal(config.accountSettings.canReadLocal, true);
+    assert.equal(config.accountSettings.accountPassword, undefined);
+    assert(!JSON.stringify(config).includes("synthetic-only"));
     // This fixture stays on one login step; other portal steps never mount.
     w.jobsWaitForXPathNodes = (xpath) => {
       const node = w.jobsFindXPath(xpath);
@@ -87,6 +92,11 @@ for (const [step, html, expected] of [
     };
     await w.icimsRunApplication({
       ...config,
+      accountSettings: {
+        ...config.accountSettings,
+        accountPassword: (await w.chrome.storage.local.get("autofillAccount"))
+          .autofillAccount.accountPassword,
+      },
       setMessage: () => assert.fail("sign-in does not start an answer run"),
       getProfile: () => assert.fail("sign-in uses the account configuration"),
       autofillSettings: { saveApplications: false },

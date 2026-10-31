@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readModule } from "./helpers/module-source.mjs";
-import { panelWorker, dispatch } from "./helpers/panel-worker.mjs";
+import { panelWorker, dispatch, event } from "./helpers/panel-worker.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 
@@ -16,8 +16,11 @@ const url =
   "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/123/apply/email";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function until(check) {
-  for (let i = 0; i < 100 && !check(); i++) await tick();
-  assert(check(), "status recovery did not complete");
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await tick();
+  }
+  assert(await check(), "status recovery did not complete");
 }
 function fixture(t, initialUrl = url) {
   const w = new JSDOM("<body/>", {
@@ -41,6 +44,7 @@ function fixture(t, initialUrl = url) {
   w.JobsJobMatch = JobsJobMatch;
   w.JobsPageSession = {};
   w.chrome = {
+    storage: { onChanged: event() },
     runtime: {
       id: "jobs",
       sendMessage: (message) =>
@@ -70,6 +74,42 @@ function fixture(t, initialUrl = url) {
   const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
   return { ...h, w, present, requests, read };
 }
+
+test("login retry requires a blocked remembered login, and disappears after another tab clears or credits it", async (t) => {
+  const h = fixture(t);
+  let login = true,
+    state = "blocked";
+  h.w.isSignInPage = () => login;
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = (message) =>
+    message.type === "jobs:sign-in-memory"
+      ? Promise.resolve({ data: { state } })
+      : send(message);
+  h.present.run("started", async () => {});
+  await h.present("sign-in-tried");
+  assert.equal(
+    (await h.read()).status.canRetrySignIn,
+    false,
+    "fallback attempt has no persistent record",
+  );
+  await h.present("sign-in-tried", { signInBlocked: true });
+  assert.equal((await h.read()).status.canRetrySignIn, true);
+  state = "allowed";
+  h.w.chrome.storage.onChanged.emit(
+    { "jobsSignInMemory:fixture": {} },
+    "local",
+  );
+  await until(async () => !(await h.read()).status.canRetrySignIn);
+  await tick();
+  assert.equal((await h.read()).status.canRetrySignIn, false);
+  login = false;
+  await h.present("sign-in-blocked", { signInBlocked: true });
+  assert.equal((await h.read()).status.canRetrySignIn, false);
+  login = true;
+  h.present.run("paused", async () => {});
+  await h.present("sign-in-blocked", { signInBlocked: true });
+  assert.equal((await h.read()).status.canRetrySignIn, false);
+});
 
 test("AI progress remains visible after a same-document move from posting to application", async (t) => {
   const posting = "https://jobs.ashbyhq.com/fixture/role";

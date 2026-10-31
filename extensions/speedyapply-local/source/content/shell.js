@@ -4,6 +4,7 @@ import { JobsAvailability } from "../../src/custom/job-availability.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
 import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
 import { jobsEntryPage } from "./shared/application-steps.js";
+import { isSignInPage } from "../../src/custom/sign-in-credit.js";
 import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
@@ -55,6 +56,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
     last = null,
     run = "",
     onRun = null,
+    onSignInRetry = null,
+    signInBlocked = false,
     transport = Promise.resolve();
   const perform = async (action) => {
     if (!active || !canFill || !["draft", "refill"].includes(action))
@@ -64,6 +67,11 @@ export function statusPresenter(context, { canFill = true } = {}) {
   // Only a started application has a filling session to prepare answers in.
   const fillable = () =>
     canFill && !!JobsPageSession && !terminal && run === "started";
+  const canRetrySignIn = () =>
+    run === "started" &&
+    signInBlocked &&
+    ["sign-in-blocked", "sign-in-tried"].includes(current) &&
+    isSignInPage();
   const publish = (text, extra = {}) => {
     last = { text, extra };
     const documentUrl = location.href;
@@ -87,6 +95,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
             text,
             documentUrl,
             canFill: fillable(),
+            canRetrySignIn: canRetrySignIn(),
             run,
             ...extra,
           });
@@ -134,6 +143,17 @@ export function statusPresenter(context, { canFill = true } = {}) {
       );
       return true;
     }
+    if (message.action === "retry-sign-in") {
+      if (!canRetrySignIn() || !onSignInRetry) {
+        reply({ error: "当前页面不能重新尝试登录" });
+        return;
+      }
+      onSignInRetry().then(
+        () => reply({ ok: true }),
+        (error) => reply({ error: error.message }),
+      );
+      return true;
+    }
     if (message.action === "locate") {
       reply(
         JobsPageSession?.locate(message.fieldId) || {
@@ -172,13 +192,45 @@ export function statusPresenter(context, { canFill = true } = {}) {
       );
   };
   window.addEventListener("jobs:locationchange", relocated);
+  const memoryChanged = async (changes, area) => {
+    if (
+      !active ||
+      area !== "local" ||
+      !isSignInPage() ||
+      !Object.keys(changes).some(
+        (key) =>
+          key.startsWith("jobsSignInMemory:") || key === "autofillAccount",
+      )
+    )
+      return;
+    const phase = current;
+    if (!["sign-in-blocked", "sign-in-tried"].includes(phase)) return;
+    try {
+      const memory = await send({
+        type: "jobs:sign-in-memory",
+        action: "read",
+        documentUrl: location.href,
+      });
+      if (active && current === phase)
+        present(phase, {
+          reannounce: true,
+          signInBlocked: memory.state === "blocked",
+        });
+    } catch {}
+  };
+  chrome.storage?.onChanged?.addListener(memoryChanged);
   context.onInvalidated(() => {
     active = false;
     chrome.runtime.onMessage.removeListener(listener);
     window.removeEventListener("jobs:locationchange", relocated);
+    chrome.storage?.onChanged?.removeListener(memoryChanged);
   });
   let current = "";
-  const present = (value, { reannounce = false } = {}) => {
+  const present = (
+    value,
+    { reannounce = false, signInBlocked: blocked = undefined } = {},
+  ) => {
+    if (!reannounce || blocked !== undefined) signInBlocked = blocked === true;
     const identity = JobsJobMatch?.key(location.href);
     if (
       identity &&
@@ -234,6 +286,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
   present.run = (state, handler) => {
     run = state;
     onRun = handler;
+  };
+  present.signInRetry = (handler) => {
+    onSignInRetry = handler;
   };
   present.availability = (data) => {
     available = data;
@@ -443,6 +498,15 @@ export async function startPage(
       if (runActions[action] !== run || !restart) throw Error("当前操作不可用");
       await send({ type: "jobs:application-run", action });
     });
+    present.signInRetry(async () => {
+      const result = await send({
+        type: "jobs:sign-in-memory",
+        action: "reset",
+        documentUrl: location.href,
+      });
+      if (!result.ok) throw Error("登录记录已变化，请查看当前状态");
+      if (!context.isInvalid) await restart?.();
+    });
     if (run !== "started") {
       // A posting the person opened waits for 开始 or their own Apply; once
       // the tab reaches the form, the application starts as usual.
@@ -453,7 +517,16 @@ export async function startPage(
       ctx: context,
       setMessage: present,
       autofillSettings: config.autofillSettings,
-      accountSettings: config.accountSettings,
+      accountSettings: {
+        ...config.accountSettings,
+        // Never relay the password through a runtime message. The worker
+        // authorizes this origin; the page reads the existing local setting.
+        accountPassword: config.accountSettings?.canReadLocal
+          ? /** @type {{autofillAccount?:{accountPassword?:string}}} */ (
+              await chrome.storage.local.get("autofillAccount")
+            ).autofillAccount?.accountPassword || ""
+          : "",
+      },
       getProfile: jobsGetProfile,
       jobsRecovery: recovery,
       entering,

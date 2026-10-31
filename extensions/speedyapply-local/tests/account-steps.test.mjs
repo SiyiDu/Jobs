@@ -17,7 +17,7 @@ const cases = [
   [
     "workday",
     "https://example.wd5.myworkdayjobs.com/en-US/careers/login",
-    '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><button data-automation-id="signInSubmitButton">Sign In</button></form>',
+    '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><div data-automation-id="click_filter" role="button" aria-label="Sign In">Sign In</div><button type="button" data-automation-id="signInSubmitButton" aria-hidden="true" tabindex="-2">Sign In</button></form>',
     2,
     true,
   ],
@@ -81,7 +81,9 @@ for (const [site, url, html, count, automatic] of cases) {
     let clicks = 0;
     const attempts = [];
     let typed = [];
-    const button = p.doc.querySelector('button,input[type="submit"]');
+    const button = p.doc.querySelector(
+      '[data-automation-id="click_filter"],button,input[type="submit"]',
+    );
     button.onclick = (event) => {
       event.preventDefault();
       clicks++;
@@ -95,13 +97,19 @@ for (const [site, url, html, count, automatic] of cases) {
     };
     p.w.chrome.runtime.sendMessage = async (message) => {
       assert.equal(
-        message.type,
-        "jobs:sign-in-attempt",
+        ["jobs:sign-in-attempt", "jobs:sign-in-memory"].includes(message.type),
+        true,
         "credentials never use the answer service",
       );
+      assert(!JSON.stringify(message).includes(account.accountPassword));
       attempts.push([message.action, message.kind]);
       return {
-        data: message.action === "check" ? { attempted: false } : { ok: true },
+        data:
+          message.action === "read"
+            ? { remembered: true, state: "unknown" }
+            : message.action === "check"
+              ? { attempted: false }
+              : { ok: true },
       };
     };
     await p.w[site + "RunApplication"]({
@@ -113,9 +121,7 @@ for (const [site, url, html, count, automatic] of cases) {
     });
     assert(
       await until(() =>
-        automatic
-          ? attempts.some(([action]) => action === "succeeded")
-          : p.phases.includes("ready-account"),
+        automatic ? clicks === 1 : p.phases.includes("ready-account"),
       ),
     );
     assert.equal(clicks, automatic ? 1 : 0);
@@ -133,12 +139,19 @@ for (const [site, url, html, count, automatic] of cases) {
     );
     assert.deepEqual(
       attempts,
-      automatic
-        ? ["check", "begin", "succeeded"].map((action) => [
-            action,
-            site === "icims" ? "identify" : "sign-in",
-          ])
-        : [],
+      site === "eightfold"
+        ? []
+        : site === "icims"
+          ? [
+              ["check", "identify"],
+              ["begin", "identify"],
+            ]
+          : automatic
+            ? [
+                ["read", undefined],
+                ["begin", undefined],
+              ]
+            : [["read", undefined]],
     );
   });
 }
@@ -179,8 +192,12 @@ for (const [site, url, html] of [
     };
     let clicks = 0;
     p.doc.querySelector("button").onclick = () => clicks++;
-    p.w.chrome.runtime.sendMessage = async () =>
-      assert.fail("registration cannot request an automatic sign-in attempt");
+    p.w.chrome.runtime.sendMessage = async (message) => {
+      assert.equal(message.type, "jobs:sign-in-memory");
+      assert.equal(message.action, "read");
+      assert(!JSON.stringify(message).includes(account.accountPassword));
+      return { data: { remembered: true, state: "unknown" } };
+    };
     await p.w[site + "RunApplication"]({
       ctx,
       accountSettings: account,
@@ -272,9 +289,9 @@ test("iCIMS candidate registration fills its credential fields but never automat
   );
 });
 
-test("a sign-in form re-rendered at the same address after the press is a failure, never a second press", async (t) => {
+test("re-rendering a login form cannot grant success or another automatic press", async (t) => {
   const form =
-    '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><button data-automation-id="signInSubmitButton">Sign In</button></form>';
+    '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><div data-automation-id="click_filter" role="button" aria-label="Sign In">Sign In</div><button type="button" data-automation-id="signInSubmitButton" aria-hidden="true" tabindex="-2">Sign In</button></form>';
   const p = await adapterPage(t, {
     site: "workday",
     url: "https://example.wd5.myworkdayjobs.com/en-US/careers/login",
@@ -301,13 +318,17 @@ test("a sign-in form re-rendered at the same address after the press is a failur
     p.doc.querySelector("form").remove();
     setTimeout(() => {
       p.doc.querySelector("main").innerHTML = form;
-      p.doc.querySelector("button").onclick = press;
+      p.doc.querySelector('[data-automation-id="click_filter"]').onclick =
+        press;
     }, 50);
   };
-  p.doc.querySelector("button").onclick = press;
+  p.doc.querySelector('[data-automation-id="click_filter"]').onclick = press;
   p.w.chrome.runtime.sendMessage = async (message) => {
     actions.push(message.action);
-    if (message.action === "check") return { data: { attempted } };
+    if (message.action === "read")
+      return {
+        data: { remembered: true, state: attempted ? "blocked" : "unknown" },
+      };
     if (message.action === "begin") attempted = true;
     if (message.action === "succeeded") attempted = false;
     return { data: { ok: true } };
@@ -319,7 +340,7 @@ test("a sign-in form re-rendered at the same address after the press is a failur
     setMessage: (phase) => p.phases.push(phase),
     getProfile: () => assert.fail("sign-in must not fetch a Profile"),
   });
-  assert(await until(() => p.phases.includes("sign-in-failed")));
+  assert(await until(() => p.phases.includes("sign-in-tried")));
   await delay(300);
   assert.equal(clicks, 1);
   assert.equal(actions.includes("succeeded"), false);

@@ -126,6 +126,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             ? message.phase
             : "",
         canFill: message.canFill === true,
+        canRetrySignIn: message.canRetrySignIn === true,
         run: ["ready", "started", "paused"].includes(message.run)
           ? message.run
           : "",
@@ -189,9 +190,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         !status ||
         status.url !== tab.url ||
         status.id !== message.id ||
-        ![...pageActions, "restore", "dismiss", "locate"].includes(
-          message.action,
-        ) ||
+        ![
+          ...pageActions,
+          "restore",
+          "dismiss",
+          "locate",
+          "retry-sign-in",
+        ].includes(message.action) ||
+        (message.action === "retry-sign-in" && !status.canRetrySignIn) ||
         (message.action === "locate" &&
           !status.blockers?.some(
             (issue) => issue.fieldId === message.fieldId,

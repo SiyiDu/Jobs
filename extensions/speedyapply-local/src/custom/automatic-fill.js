@@ -1,4 +1,5 @@
 import { requestAnswerBatch } from "./request-answers.js";
+import { noteApplicationStep } from "./sign-in-credit.js";
 import { completionIssues } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
 import { watchHumanVerification } from "./human-verification.js";
@@ -449,14 +450,7 @@ export function initializeAutomaticFill() {
       };
       owner?.begin(record);
       pendingRuns.add(record);
-      note(
-        "auto_step_started",
-        null,
-        JSON.stringify({
-          step: root.getAttribute("data-automation-id") || root.tagName,
-          action: record.action,
-        }),
-      );
+      noteApplicationStep(record, note);
       const task = Promise.resolve()
         .then(() =>
           run({

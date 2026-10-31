@@ -3,6 +3,7 @@ import { Button, Input, Label, TextField } from "@heroui/react";
 import {
   readAccountSettings,
   saveAccountSettings,
+  clearSignInRecords,
 } from "./account-settings.js";
 
 function AccountForm({ open }) {
@@ -80,11 +81,30 @@ function AccountForm({ open }) {
       if (mounted.current) setBusy(false);
     }
   }
+  async function clearRecords() {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError(false);
+    try {
+      await clearSignInRecords(chrome.runtime);
+      if (mounted.current)
+        setMessage("自动登录记录已清除；默认邮箱和密码保留。");
+    } catch {
+      if (mounted.current) {
+        setError(true);
+        setMessage("清除失败，请重试。");
+      }
+    } finally {
+      saving.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   if (!open) return null;
   return (
     <form id="jobs-account-form" className="popup-section" onSubmit={save}>
       <p className="popup-hint">
-        用于支持的网站登录和注册。仅保存在当前浏览器，不会跨设备同步。
+        用同一个默认密码填写支持的网站。按档案和网站记住是否可以自动登录，仅保存在当前浏览器。
       </p>
       {draft && (
         <>
@@ -113,7 +133,7 @@ function AccountForm({ open }) {
             onChange={(password) => edit({ password })}
           >
             <Label>
-              {draft.hasPassword ? "更换密码（留空保留）" : "自动填充密码"}
+              {draft.hasPassword ? "更换默认密码（留空保留）" : "默认密码"}
             </Label>
             <Input
               variant="secondary"
@@ -143,6 +163,15 @@ function AccountForm({ open }) {
             fullWidth
           >
             保存账号设置
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            isDisabled={busy}
+            onPress={() => void clearRecords()}
+            fullWidth
+          >
+            清除自动登录记录
           </Button>
         </>
       )}

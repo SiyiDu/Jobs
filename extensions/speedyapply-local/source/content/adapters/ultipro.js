@@ -38,6 +38,7 @@ async function ultiproRunApplication({
 }) {
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
     jobsAccountStep({
+      email: accountSettings.accountEmail,
       kind: "create-account",
       fill: async (canProceed) =>
         ultiproFillRegistration(
@@ -52,6 +53,7 @@ async function ultiproRunApplication({
   );
   jobsWaitForXPathNodes(`//form[contains(@class, 'auth-form')]`).then(() =>
     jobsAccountStep({
+      email: accountSettings.accountEmail,
       fill: (canProceed) => ultiproFillLogin(accountSettings, canProceed),
       settings: autofillSettings,
       report: setMessage,
@@ -119,7 +121,7 @@ async function ultiproFillRegistration(
   profile,
   canProceed = () => true,
 ) {
-  await jobsFillAccount(
+  return jobsFillAccount(
     [
       { find: `#FirstName`, value: profile.nameData.firstName },
       { find: `#FamilyName`, value: profile.nameData.lastName },

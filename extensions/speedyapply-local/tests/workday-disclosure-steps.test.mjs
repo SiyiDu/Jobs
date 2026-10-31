@@ -86,6 +86,8 @@ async function run(kind, legacy, patched) {
   w.chrome = {
     runtime: {
       sendMessage: async (message) => {
+        if (message.type === "jobs:sign-in-memory")
+          return { data: { ok: false } };
         if (message.type !== "jobs:tab-profile") {
           answers++;
           return {

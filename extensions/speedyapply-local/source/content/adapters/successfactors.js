@@ -42,7 +42,7 @@ async function successfactorsFillRegistration(
   canProceed = () => true,
 ) {
   const country = JobsProfileAnswers.countrySpec(profile.addressData.country);
-  await jobsFillAccount(
+  return jobsFillAccount(
     [
       {
         find: `//input[contains(@id,'userName')]`,
@@ -460,6 +460,7 @@ async function successfactorsRunApplication({
 }) {
   jobsWaitForXPathNodes(`//input[@id='username']`).then(() =>
     jobsAccountStep({
+      email: accountSettings.accountEmail,
       kind: document.querySelector("#password") ? "sign-in" : "reset",
       button: {
         find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
@@ -474,6 +475,7 @@ async function successfactorsRunApplication({
   );
   jobsWaitForXPathNodes(`//input[contains(@id,'userName')]`).then(async () =>
     jobsAccountStep({
+      email: accountSettings.accountEmail,
       kind: "create-account",
       fill: async (canProceed) =>
         successfactorsFillRegistration(

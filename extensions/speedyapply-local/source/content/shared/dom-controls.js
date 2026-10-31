@@ -4,6 +4,10 @@ import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
+import {
+  accountFieldOwned,
+  accountFieldWritten,
+} from "../../../src/custom/account-observation.js";
 
 // Waits and watchers belong to the page lifecycle that created them. Pausing
 // or restarting an application ends that lifecycle: its pending waits never
@@ -75,6 +79,7 @@ async function jobsFillAccount(
   const live = JobsPageActions.guard(() => !signal?.aborted && canProceed());
   let entered = 0,
     kept = 0;
+  const credentialNodes = [];
   for (const { find, value, checked, spec, topic } of fields) {
     if (!live()) break;
     const node =
@@ -113,7 +118,10 @@ async function jobsFillAccount(
       });
     else if (value) {
       if (/** @type {HTMLInputElement} */ (node).value || autofilled(node)) {
-        kept++;
+        if (accountFieldOwned(node)) {
+          entered++;
+          credentialNodes.push(node);
+        } else kept++;
         continue;
       }
       const written = await JobsControlFields.writeText(node, value, {
@@ -121,10 +129,14 @@ async function jobsFillAccount(
         click: true,
         canProceed: live,
       });
-      if (written) entered++;
+      if (written) {
+        entered++;
+        accountFieldWritten(node);
+        credentialNodes.push(node);
+      }
     }
   }
-  return { entered, kept };
+  return { entered, kept, credentialNodes };
 }
 function autofilled(node) {
   for (const selector of [":autofill", ":-webkit-autofill"])

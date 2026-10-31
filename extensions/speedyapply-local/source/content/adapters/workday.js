@@ -43,9 +43,8 @@ function workdayFillAccount(email, password, canProceed = () => true) {
   );
 }
 // Sign-in is a step of the application. The person's 自动下一页 setting
-// presses Sign In, once per site and browser session; a sign-in the person or
-// the browser's password manager filled stays theirs. Registration and reset
-// are filled and left for the person to press.
+// permits a remembered Sign In attempt. A sign-in the person or password
+// manager filled stays theirs. Registration and reset remain manual.
 async function workdayAccountStep(
   kind,
   button,
@@ -55,8 +54,15 @@ async function workdayAccountStep(
   ctx,
 ) {
   return jobsAccountStep({
+    email: account?.accountEmail,
     kind,
-    button,
+    switchToSignIn: 'button[data-automation-id="signInLink"]',
+    button:
+      kind === "sign-in"
+        ? JobsPlatformConfig.structure.workday.signInControl
+        : kind === "create-account"
+          ? JobsPlatformConfig.structure.workday.createAccountControl
+          : button,
     settings,
     report,
     ctx,
@@ -809,11 +815,12 @@ async function workdayRunApplication({
   // only facts no run knows: a step that could not start, a review policy.
   async function a(t, n) {
     await loaded(n);
+    if (context?.isInvalid) return;
     await JobsFormPipeline.settled(
       /** @type {Element} */ (jobsFindXPath(n))?.closest(`form,main`) ||
         document.body,
     );
-    await t();
+    if (!context?.isInvalid) await t();
   }
   async function o(r, i) {
     try {

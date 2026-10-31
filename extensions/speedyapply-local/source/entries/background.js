@@ -26,11 +26,13 @@ import { initializeSubmissionBackground } from "../../src/custom/submission-back
 import { initializeConsoleBackground } from "../../src/custom/console-background.js";
 import "../../source/background-api.js";
 import { initializeApplicationRuns } from "../../src/custom/application-run.js";
+import { initializeSignInMemory } from "../sign-in-memory-background.js";
 import { initializeOperatorBackground } from "../../src/custom/operator-background.js";
 import "../../source/runtime-registration.js";
 import "../../src/custom/runtime-version.js";
 initializeOperatorBackground();
 initializeApplicationRuns();
+initializeSignInMemory();
 initializeOptionMatch();
 initializeProfileAnswers();
 

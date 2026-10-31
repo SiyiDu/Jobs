@@ -25,7 +25,20 @@ import {
   applicationRun,
   signInAttempt,
 } from "../src/custom/application-run.js";
+import {
+  handleSignInMemory,
+  signInMemory,
+} from "./sign-in-memory-background.js";
 export async function handle(message, sender) {
+  if (message.type === "jobs:sign-in-memory-clear") {
+    if (
+      sender.id !== chrome.runtime.id ||
+      sender.tab ||
+      sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("popup.html")
+    )
+      throw Error("Account settings required");
+    return signInMemory().clear();
+  }
   if (
     sender.id !== chrome.runtime.id ||
     !sender.tab?.id ||
@@ -41,8 +54,13 @@ export async function handle(message, sender) {
     ].includes(message.type)
   )
     return observeReceiptContext(message, sender);
-  if (message.type === "jobs:application-run")
-    return applicationRun(id, sender.url, message.action);
+  if (message.type === "jobs:application-run") {
+    const result = await applicationRun(id, sender.url, message.action);
+    if (message.action === "pause") await signInMemory().forget(id);
+    return result;
+  }
+  if (message.type === "jobs:sign-in-memory")
+    return handleSignInMemory(message, sender);
   if (message.type === "jobs:sign-in-attempt")
     return signInAttempt(
       sender.url,
@@ -82,7 +100,11 @@ export async function handle(message, sender) {
     return {
       ...effectiveAutofillSettings(data),
       hasProfile: !!bound,
-      accountSettings: account,
+      accountSettings: {
+        accountEmail: account.accountEmail,
+        useProfileEmail: account.useProfileEmail,
+        canReadLocal: accountAllowed,
+      },
     };
   }
   if (message.type === "storeJobDetails") {
@@ -236,6 +258,8 @@ const types = new Set([
   "jobs:application-status",
   "jobs:application-run",
   "jobs:sign-in-attempt",
+  "jobs:sign-in-memory",
+  "jobs:sign-in-memory-clear",
 ]);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!types.has(message?.type)) return;

@@ -108,7 +108,10 @@ test("Apply and sign-in claims are atomic across frames and tabs, and identifica
   assert.deepEqual(await signInAttempt(login, "begin", "identify"), {
     ok: true,
   });
-  await signInAttempt(login, "succeeded", "identify");
+  await assert.rejects(
+    signInAttempt(login, "succeeded", "identify"),
+    /Unknown/,
+  );
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
 });
 
@@ -144,14 +147,14 @@ test("a tab's application keeps its started or paused state through the employer
   assert.equal(store.values.size, 0, "closing the tab ends its application");
 });
 
-test("automatic sign-in is attempted once per site until the sign-in form is left", async () => {
+test("fallback sign-in is attempted once per site and never inferred successful from leaving a form", async () => {
   sessionStorage();
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: false });
   await signInAttempt(login, "begin");
   assert.deepEqual(await signInAttempt(posting, "check"), { attempted: true });
   assert.deepEqual(await signInAttempt(other, "check"), { attempted: false });
-  await signInAttempt(login, "succeeded");
-  assert.deepEqual(await signInAttempt(login, "check"), { attempted: false });
+  await assert.rejects(signInAttempt(login, "succeeded"), /Unknown/);
+  assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
   await assert.rejects(signInAttempt(login, "retry"), /Unknown/);
 });
 
@@ -210,8 +213,11 @@ function page(html, url = login) {
         attempts.push(message.action);
         return {
           data:
-            message.action === "check"
-              ? { attempted: w.attempted === true }
+            message.action === "read"
+              ? {
+                  remembered: true,
+                  state: w.attempted === true ? "blocked" : "unknown",
+                }
               : { ok: true },
         };
       },
@@ -253,7 +259,7 @@ test("waits and watchers an adapter started end with its page session", async ()
 const signIn = `<form>
   <input data-automation-id="email" id="email">
   <input type="password" data-automation-id="password" id="password">
-  <button type="button" data-automation-id="signInSubmitButton" id="go">Sign In</button>
+  <div data-automation-id="click_filter" role="button" aria-label="Sign In" id="go">Sign In</div><button type="button" data-automation-id="signInSubmitButton" aria-hidden="true" tabindex="-2">Sign In</button>
 </form>`;
 const account = {
   accountEmail: "applicant@example.test",
@@ -270,7 +276,7 @@ test("Workday Sign In is pressed once when the person's settings allow it and th
     w.document.getElementById("go").onclick = () => {
       presses++;
       submitted = [value("email"), value("password")];
-      setTimeout(() => w.document.querySelector("form").remove(), 20);
+      w.document.querySelector("form").remove();
     };
     await w.workdayAccountStep(
       "sign-in",
@@ -284,8 +290,8 @@ test("Workday Sign In is pressed once when the person's settings allow it and th
       account.accountPassword,
     ]);
     assert.equal(presses, 1);
-    assert.deepEqual(reports, ["signing-in"]);
-    assert.deepEqual(attempts, ["check", "begin", "succeeded"]);
+    assert.deepEqual(reports, ["sign-in-tried"]);
+    assert.deepEqual(attempts, ["read", "begin"]);
   } finally {
     w.close();
   }
@@ -293,24 +299,24 @@ test("Workday Sign In is pressed once when the person's settings allow it and th
 
 test("Workday sign-in leaves the click to the person when their settings, their own entry or an earlier attempt says so", async () => {
   for (const scenario of [
-    { settings: {}, expected: "ready-sign-in", attempts: [] },
+    { settings: {}, expected: "ready-sign-in", attempts: ["read"] },
     {
       settings: { autoClickNextPage: true },
       prefilled: true,
       expected: "sign-in-yours",
-      attempts: [],
+      attempts: ["read"],
     },
     {
       settings: { autoClickNextPage: true },
       account: { accountEmail: account.accountEmail },
       expected: "sign-in-yours",
-      attempts: [],
+      attempts: ["read"],
     },
     {
       settings: { autoClickNextPage: true },
       attempted: true,
-      expected: "sign-in-attempted",
-      attempts: ["check"],
+      expected: "sign-in-blocked",
+      attempts: ["read"],
     },
   ]) {
     const { w, attempts, value } = page(signIn);
@@ -357,8 +363,8 @@ test("a Sign In that does not leave the form is reported once and never pressed 
       { autoClickNextPage: true },
       (phase) => reports.push(phase),
     );
-    assert.deepEqual(reports, ["signing-in", "sign-in-failed"]);
-    assert.deepEqual(attempts, ["check", "begin"]);
+    assert.deepEqual(reports, ["sign-in-tried"]);
+    assert.deepEqual(attempts, ["read", "begin"]);
   } finally {
     w.close();
   }
@@ -369,7 +375,7 @@ test("Workday registration is filled and left for the person to press Create Acc
     <input data-automation-id="email" id="email">
     <input type="password" data-automation-id="password" id="password">
     <input type="password" data-automation-id="verifyPassword" id="verify">
-    <button type="button" data-automation-id="createAccountSubmitButton" id="go">Create Account</button>
+    <div data-automation-id="click_filter" role="button" aria-label="Create Account" id="go">Create Account</div><button type="button" data-automation-id="createAccountSubmitButton" aria-hidden="true" tabindex="-2">Create Account</button>
   </form>`);
   try {
     const reports = [];
@@ -385,7 +391,7 @@ test("Workday registration is filled and left for the person to press Create Acc
     assert.equal(value("verify"), account.accountPassword);
     assert.equal(presses, 0);
     assert.deepEqual(reports, ["create-account"]);
-    assert.deepEqual(attempts, []);
+    assert.deepEqual(attempts, ["read"]);
   } finally {
     w.close();
   }

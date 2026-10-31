@@ -2,6 +2,11 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
+import {
+  accountFieldOwned,
+  observeDefaultAccount,
+} from "../../../src/custom/account-observation.js";
+import { signInPlatform } from "../../../src/custom/sign-in-scope.js";
 
 // A declaration names a platform control, never an inferred Apply/Submit.
 // Pick the visible copy: career sites often keep a second mobile header hidden.
@@ -110,16 +115,21 @@ export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
   if (live()) setMessage("entry-opened");
 }
 
-// Account fields use the local account settings only. This step never calls
-// AI, creates an account, resets a password, or presses a provider's SSO.
+const accountPages = new WeakMap();
+const switchedAccounts = new WeakSet();
+// Account fields use only local settings. Success comes from the common form
+// run, never from elapsed time, a disappearing button, a URL or an error.
 export async function jobsAccountStep({
   kind = "sign-in",
   fill,
   button = undefined,
   settings,
   report,
+  email = undefined,
+  switchToSignIn = undefined,
   ctx = undefined,
 }) {
+  if (ctx?.isInvalid) return;
   const url = location.href;
   const live = JobsPageActions.guard(
     () => !ctx?.isInvalid && location.href === url,
@@ -127,10 +137,58 @@ export async function jobsAccountStep({
   if (!live()) return;
   await JobsFormPipeline.settled(document.body, { canProceed: live });
   if (!live()) return;
+  const enrolled = !!signInPlatform(url) && kind !== "reset";
+  const memory = (action, extra = {}) =>
+    request("jobs:sign-in-memory", action, {
+      email,
+      documentUrl: url,
+      ...extra,
+    });
+  const remembered = enrolled ? await memory("read") : null;
+  if (!live()) return;
+  if (
+    kind === "create-account" &&
+    remembered?.state === "allowed" &&
+    switchToSignIn
+  ) {
+    const control = jobsStepControl(switchToSignIn);
+    if (control && !switchedAccounts.has(document)) {
+      switchedAccounts.add(document);
+      if (live()) JobsPageActions.click(control);
+      return;
+    }
+  }
   const filled = await fill(live);
   if (!live()) return;
+  const form = filled?.credentialNodes
+    ?.find((node) => node.matches('input[type="password"]'))
+    ?.closest("form");
+  const owner = form || document.body;
+  const pageId = accountPages.get(owner) || crypto.randomUUID();
+  accountPages.set(owner, pageId);
+  const clean = filled && !filled.kept && filled.entered >= 2;
+  // Reuse a default we wrote in this document, without reading/comparing the
+  // password. Trusted edits invalidate its provenance in jobsFillAccount.
+  if (enrolled && clean) {
+    observeDefaultAccount(filled.credentialNodes || [], {
+      live,
+      signal: ctx?.signal,
+      target: button ? () => jobsStepControl(button) : undefined,
+      pressed: () => {
+        if (live())
+          void memory("manual", { pageId, email: filled.email || email }).catch(
+            () => {},
+          );
+      },
+      edited: () => {
+        void memory("abandon").catch(() => {});
+      },
+    });
+  }
   if (kind === "create-account") return report("create-account");
   if (kind === "reset") return report("reset-account");
+  if (remembered?.state === "blocked")
+    return report("sign-in-blocked", { signInBlocked: true });
   const count = kind === "identify" ? 1 : 2;
   if (!filled || filled.kept || filled.entered < count)
     return report("sign-in-yours");
@@ -138,38 +196,45 @@ export async function jobsAccountStep({
   if (!settings?.autoClickNextPage)
     return report(kind === "identify" ? "ready-identify" : "ready-sign-in");
   const target = jobsStepControl(button);
-  const form = target?.closest("form");
-  if (!target || form?.querySelector(":invalid"))
+  if (!target || target.closest("form")?.querySelector(":invalid"))
     return report("sign-in-yours");
   const attempt = (action) => request("jobs:sign-in-attempt", action, { kind });
-  if ((await attempt("check")).attempted) return report("sign-in-attempted");
+  let result;
+  if (remembered?.remembered) result = await memory("begin", { pageId });
+  else {
+    if ((await attempt("check")).attempted) return report("sign-in-attempted");
+    if (!live()) return;
+    result = await attempt("begin");
+  }
+  if (!live()) {
+    if (enrolled) await memory("abandon");
+    return;
+  }
+  if (!result.ok)
+    return report(
+      remembered?.remembered ? "sign-in-blocked" : "sign-in-attempted",
+      { signInBlocked: remembered?.remembered === true },
+    );
+  // A person may edit while the worker claims the attempt. Never press a
+  // changed password, and revoke the pending attribution without reading it.
+  if (
+    filled.credentialNodes?.some(
+      (node) =>
+        node.matches('input[type="password"]') && !accountFieldOwned(node),
+    )
+  ) {
+    if (enrolled) await memory("abandon");
+    if (live()) report("sign-in-yours");
+    return;
+  }
   if (!live()) return;
-  if (!(await attempt("begin")).ok) return report("sign-in-attempted");
-  if (!live()) return;
-  report(kind === "identify" ? "identifying-account" : "signing-in");
-  if (!JobsPageActions.click(target)) return report("sign-in-yours");
-  const left = await JobsDOMWait.until(
-    () =>
-      location.href !== url ||
-      !target.isConnected ||
-      !JobsControlFields.create(document).visible(target),
-    { signal: ctx?.signal, timeout: 20000 },
-  );
-  if (ctx?.isInvalid) return;
-  if (!left) return void (live() && report("sign-in-failed"));
-  // A rejected password can re-render the form at the same address, replacing
-  // the pressed node. Signed in is a new address, or the step's control
-  // staying away; otherwise the attempt stays recorded and is not repeated.
-  const back =
-    location.href === url &&
-    (await JobsDOMWait.until(
-      () =>
-        location.href !== url
-          ? { moved: true }
-          : jobsStepControl(button) && { back: true },
-      { signal: ctx?.signal, timeout: 10000 },
-    ));
-  if (ctx?.isInvalid) return;
-  if (back?.back) report("sign-in-failed");
-  else await attempt("succeeded");
+  if (!JobsPageActions.click(target)) {
+    if (enrolled) await memory("abandon");
+    if (live()) report("sign-in-yours");
+    return;
+  }
+  if (live())
+    report(kind === "identify" ? "identifying-account" : "sign-in-tried", {
+      signInBlocked: remembered?.remembered === true,
+    });
 }

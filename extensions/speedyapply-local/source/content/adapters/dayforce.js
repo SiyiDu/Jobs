@@ -39,7 +39,7 @@ async function dayforceFillRegistration(
   accountSettings,
   canProceed = () => true,
 ) {
-  await jobsFillAccount(
+  const result = await jobsFillAccount(
     [
       {
         find: `#registrationForm #firstName`,
@@ -65,6 +65,7 @@ async function dayforceFillRegistration(
     ],
     { canProceed },
   );
+  return { ...result, email: profile.contactData.email };
 }
 async function dayforceFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
@@ -347,6 +348,7 @@ async function dayforceRunApplication({
       `#loginForm`,
       () =>
         jobsAccountStep({
+          email: accountSettings.accountEmail,
           fill: (canProceed) => dayforceFillLogin(accountSettings, canProceed),
           settings: autofillSettings,
           report: setMessage,
@@ -359,6 +361,7 @@ async function dayforceRunApplication({
       `#registrationForm`,
       () =>
         jobsAccountStep({
+          email: accountSettings.accountEmail,
           kind: "create-account",
           fill: async (canProceed) =>
             dayforceFillRegistration(
@@ -376,6 +379,7 @@ async function dayforceRunApplication({
   }
   jobsWatchCssPresence("#verifyEmailForm", () =>
     jobsAccountStep({
+      email: accountSettings.accountEmail,
       kind: "reset",
       fill: (canProceed) =>
         jobsFillAccount(

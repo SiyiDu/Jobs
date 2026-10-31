@@ -133,11 +133,9 @@ async function opened(tab) {
     await chrome.storage.session.set({ [storageKey(tab.id)]: record });
 }
 
-// One automatic press of a site's sign-in (or identification) step per
-// browser session. An attempt that did not visibly leave the form stays
-// recorded, in this tab and others, so an unaccepted password is never
-// submitted again automatically and cannot lock the account.
-/** @param {string} url @param {"check"|"begin"|"succeeded"} action @param {string} kind */
+// Identification and accounts without a known Profile/scope fall back to
+// one press per browser session. Leaving a form never clears this attempt.
+/** @param {string} url @param {"check"|"begin"} action @param {string} kind */
 export async function signInAttempt(url, action, kind = "sign-in") {
   const key = "jobsSignIn:" + new URL(url).host + ":" + kind;
   return serialize(key, async () => {
@@ -146,8 +144,7 @@ export async function signInAttempt(url, action, kind = "sign-in") {
     if (action === "begin") {
       if ((await chrome.storage.session.get(key))[key]) return { ok: false };
       await chrome.storage.session.set({ [key]: Date.now() });
-    } else if (action === "succeeded") await chrome.storage.session.remove(key);
-    else throw Error("Unknown sign-in action");
+    } else throw Error("Unknown sign-in action");
     return { ok: true };
   });
 }

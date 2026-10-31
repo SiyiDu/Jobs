@@ -59,6 +59,7 @@ test("popup saves credentials locally, hides the existing password, and reports 
   const sent = [];
   const h = popupPage(async (msg) => {
     sent.push(msg);
+    if (msg.type === "jobs:sign-in-memory-clear") return { ok: true };
     return { error: "No job selected" };
   }, storage);
   const find = (id) => h.w.document.getElementById(id);
@@ -93,7 +94,22 @@ test("popup saves credentials locally, hides the existing password, and reports 
     find("jobs-account-toggle").click();
     await until(() => find("jobs-account-password"));
     assert.equal(find("jobs-account-password").value, "");
-    assert.match(h.w.document.body.textContent, /更换密码/);
+    assert.match(h.w.document.body.textContent, /更换默认密码/);
+    [...h.w.document.querySelectorAll("button")]
+      .find((node) => node.textContent.includes("清除自动登录记录"))
+      .click();
+    await until(() =>
+      find("jobs-account-status").textContent.includes("记录已清除"),
+    );
+    assert.equal(storage.value().accountPassword, "synthetic-password");
+    assert.deepEqual(
+      JSON.parse(
+        JSON.stringify(
+          sent.filter((m) => m.type === "jobs:sign-in-memory-clear"),
+        ),
+      ),
+      [{ type: "jobs:sign-in-memory-clear" }],
+    );
     storage.set = async () => {
       throw Error("synthetic sensitive error");
     };

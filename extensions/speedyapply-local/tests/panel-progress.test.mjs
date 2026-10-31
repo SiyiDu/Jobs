@@ -246,6 +246,19 @@ test("one sidebar button starts, pauses and continues the page's application", a
   w.document.querySelector(".panel-actions button").click();
   await until(() => commands.length === 2);
   assert.equal(commands[1].action, "resume");
+  await show(
+    { phase: "sign-in-blocked", run: "started", canRetrySignIn: true },
+    ["暂停", "重新尝试"],
+  );
+  [...w.document.querySelectorAll(".panel-actions button")]
+    .find((node) => node.textContent === "重新尝试")
+    .click();
+  await until(() => commands.length === 3);
+  assert.equal(commands[2].action, "retry-sign-in");
+  await show(
+    { phase: "ready-sign-in", run: "started", canRetrySignIn: false },
+    ["暂停"],
+  );
   await show({ phase: "confirmed", run: "started" }, []);
   await show({ phase: "idle" }, []);
 });

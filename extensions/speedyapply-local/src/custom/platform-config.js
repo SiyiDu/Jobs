@@ -818,6 +818,12 @@ export function initializePlatformConfig() {
         submit: "[data-ui='apply-button']:not([disabled])",
       },
       workday: {
+        // Observed public account forms: the visible click_filter precedes an
+        // aria-hidden button. Keep the button as a fallback, not a visibility exception.
+        signInControl:
+          '[data-automation-id="click_filter"]:has(~ [data-automation-id="signInSubmitButton"]),button[data-automation-id="signInSubmitButton"]',
+        createAccountControl:
+          '[data-automation-id="click_filter"]:has(~ [data-automation-id="createAccountSubmitButton"]),button[data-automation-id="createAccountSubmitButton"]',
         // The official receipt after Submit: an "Application Submitted" dialog
         // over Candidate Home, whose URL no longer names the posting. The
         // worker attributes it only to this tab's own recent submit attempt.

@@ -35,6 +35,39 @@ const registration = await readModule(
 );
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+test("only the extension account popup can clear login memory", async () => {
+  const h = fixture();
+  let clears = 0;
+  try {
+    h.w.chrome.runtime.getURL = (path) => "chrome-extension://jobs/" + path;
+    h.w.chrome.runtime.onConnect = { addListener() {} };
+    h.w.signInMemory = () => ({
+      clear: async () => {
+        clears++;
+        return { ok: true };
+      },
+    });
+    h.w.eval(worker);
+    const popup = { id: "jobs", url: "chrome-extension://jobs/popup.html" };
+    const message = { type: "jobs:sign-in-memory-clear" };
+    for (const sender of [
+      { ...popup, id: "other" },
+      { ...popup, tab: { id: 1 } },
+      { ...popup, url: "https://example.myworkdayjobs.com/login" },
+      { ...popup, url: "chrome-extension://jobs/panel.html" },
+    ])
+      await assert.rejects(
+        h.w.handle(message, sender),
+        /Account settings required/,
+      );
+    assert.equal(clears, 0);
+    assert.equal((await h.w.handle(message, popup)).ok, true);
+    assert.equal(clears, 1);
+  } finally {
+    h.close();
+  }
+});
+
 test("account credentials stay within supported same-origin documents, including trusted child frames", async () => {
   const h = fixture();
   const good = "https://fixture.myworkdayjobs.com/apply";
@@ -111,12 +144,10 @@ test("account credentials stay within supported same-origin documents, including
         { type: "getAutofillConfig" },
         { id: "jobs", tab: { id: 1, url: tabUrl }, url, frameId, origin },
       );
-      assert.equal(
-        config.accountSettings.accountPassword,
-        allowed ? "synthetic-only" : "",
-        url,
-      );
+      assert.equal(config.accountSettings.canReadLocal, allowed, url);
       assert.equal(reads.at(-1).includes("autofillAccount"), allowed);
+      assert.equal(config.accountSettings.accountPassword, undefined);
+      assert(!JSON.stringify(config).includes("synthetic-only"));
     }
     for (const host of [
       "jobs.icims.com",

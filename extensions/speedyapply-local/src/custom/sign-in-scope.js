@@ -1,0 +1,35 @@
+import { JobsJobMatch } from "./job-match.js";
+
+export function signInPlatform(url) {
+  const host = new URL(url).hostname;
+  if (/(^|\.)myworkday(?:jobs|site)\.com$/.test(host)) return "workday";
+  if (/(^|\.)(?:successfactors|sapsf)\.(?:com|eu)$/.test(host))
+    return "successfactors";
+  if (/^(?:careers\.tiktok\.com|lifeattiktok\.com)$/.test(host))
+    return "tiktok";
+  if (/(^|\.)dayforcehcm\.com$/.test(host)) return "dayforce";
+  if (/(^|\.)ultipro\.(?:com|ca)$/.test(host)) return "ultipro";
+  return "";
+}
+
+export function signInScope(url) {
+  const page = new URL(url),
+    platform = signInPlatform(url);
+  if (!platform) return null;
+  if (["dayforce", "tiktok"].includes(platform)) return platform;
+  if (platform === "workday") {
+    // Workdaysite shares hosts: /[locale/]recruiting/<tenant>/<site>/...
+    const tenant = page.hostname.endsWith(".myworkdaysite.com")
+      ? page.pathname.match(
+          /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i,
+        )?.[1]
+      : page.hostname.match(/^([^.]+)\.wd\d+\.myworkdayjobs\.com$/)?.[1];
+    return tenant ? "workday:" + tenant.toLowerCase() : null;
+  }
+  if (platform === "successfactors") {
+    const company = page.searchParams.get("company");
+    return company ? "successfactors:" + company : null;
+  }
+  const key = JobsJobMatch?.key(url);
+  return (key && JobsJobMatch.companyFromKey(key)) || page.hostname;
+}

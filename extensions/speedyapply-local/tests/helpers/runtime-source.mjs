@@ -40,6 +40,14 @@ import { readModule } from "./module-source.mjs";
 // Manifest ordering has its own contract test.
 const custom = new URL("../../src/custom/", import.meta.url);
 const dependencies = {
+  "sign-in-scope.js": ["job-match-rules.js", "job-match.js"],
+  "sign-in-credit.js": [
+    "sign-in-scope.js",
+    "platform-config.js",
+    "control-fields.js",
+  ],
+  "dom-controls.js": ["account-observation.js"],
+  "application-steps.js": ["account-observation.js", "sign-in-scope.js"],
   "diagnostics-ui.js": ["history-event-metrics.js", "diagnostics-view.jsx"],
   "review-presenter.js": ["operator-state.js", "page-review.js"],
   "page-review.js": ["review-view.js", "deferred-review-view.js"],
@@ -107,6 +115,7 @@ const dependencies = {
   ],
   "automatic-background.js": ["answer-proof.js"],
   "automatic-fill.js": [
+    "sign-in-credit.js",
     "prepare-answers.js",
     "request-answers.js",
     "search-answer.js",
@@ -148,7 +157,7 @@ export async function readWithDependencies(path, encoding, ancestors = []) {
   if (encoding !== "utf8") return value;
   const name = String(path)
     .replaceAll("\\", "/")
-    .match(/\/src\/custom\/([^/]+)$/)?.[1];
+    .match(/\/(?:src\/custom|source\/content\/shared)\/([^/]+)$/)?.[1];
   if (name === "operator-state.js")
     return "if (!globalThis.JobsOperator) {" + value + "}";
   if (!name || name === "page-actions.js") return value;

@@ -149,7 +149,9 @@ export function PanelProgress({
             </ul>
           </div>
         )}
-        {(runAction || state.status?.canFill) && (
+        {(runAction ||
+          state.status?.canFill ||
+          state.status?.canRetrySignIn) && (
           <div className="panel-actions">
             {runAction && (
               <Button
@@ -158,6 +160,15 @@ export function PanelProgress({
                 onPress={() => void act(runAction)}
               >
                 {runLabels[runAction]}
+              </Button>
+            )}
+            {state.status?.canRetrySignIn && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => void act("retry-sign-in")}
+              >
+                重新尝试
               </Button>
             )}
             {state.status?.canFill &&
