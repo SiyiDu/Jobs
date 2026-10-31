@@ -140,6 +140,45 @@ function setup(html, url = "https://fixture.myworkdayjobs.com/apply") {
     close: () => w.close(),
   };
 }
+test("review locates fields outside its editable cards and reports missing targets without navigation", async () => {
+  const h = setup(
+    '<label>Quantity<input type="number" required></label><select required><option value="">Choose</option><option value="day">Day</option></select>',
+    "https://jobs.example.test/apply",
+  );
+  try {
+    assert.equal(await h.run(), false);
+    const target = h.w.document.querySelector("select");
+    let scrolled = 0;
+    target.scrollIntoView = () => scrolled++;
+    const button = h.shadow().querySelector(".web-items button");
+    assert(button, "a field outside the review has a locator button");
+    assert.match(
+      h.shadow().querySelector(".input-hint").textContent,
+      /具体数字/,
+    );
+    assert.match(
+      h.shadow().querySelector("input").getAttribute("aria-describedby"),
+      /review-hint/,
+    );
+    button.click();
+    await until(() => scrolled === 1);
+    assert.equal(h.w.document.activeElement, target);
+    assert.equal(target.value, "");
+    assert.equal(h.clicks(), 0);
+    // A control that remains in the scan can still fail to scroll; report the
+    // failure on its current row. Removed controls are covered by locateField.
+    target.scrollIntoView = () => {
+      throw Error("Cannot scroll");
+    };
+    const current = h.shadow().querySelector(".web-items button");
+    const error = current.closest("li").querySelector('[role="alert"]');
+    current.click();
+    await until(() => error.textContent.includes("无法定位"));
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
 test("review Yes/No buttons write the original select and only confirmation continues", async () => {
   const h = setup(
     '<label>Do you agree?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',
@@ -958,36 +997,46 @@ test("review multi-select choices are readable, committed and verified before co
   }
 });
 
-test("Ashby checkbox group reaches AI and review as one question and writes all selected options", async () => {
-  const h = setup(
+for (const [platform, html, url] of [
+  [
+    "Ashby",
     '<fieldset class="ashby-application-form-input-checkbox-group"><label class="ashby-application-form-question-title">Tools*</label><label>A<input type="checkbox"></label><label>B<input type="checkbox"></label><label>C<input type="checkbox"></label></fieldset>',
     "https://jobs.ashbyhq.com/fixture/application",
-  );
-  try {
-    await h.run();
-    assert.equal(h.requests(), 1);
-    assert.equal(h.shadow().querySelectorAll(".review-row").length, 1);
-    const editor = h.shadow().querySelector("select");
-    assert.equal(editor.multiple, true);
-    assert.equal(editor.options.length, 3);
-    editor.options[0].selected = true;
-    editor.options[2].selected = true;
-    editor.oninput();
-    h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
-    await until(
-      () => h.shadow().querySelector(".source").textContent === "你的回答",
-    );
-    assert.equal(h.shadow().querySelector(".answer").textContent, "A; C");
-    assert.deepEqual(
-      [...h.w.document.querySelectorAll("form input")].map((o) => o.checked),
-      [true, false, true],
-    );
-    await h.w.JobsAIReview.confirm();
-    assert.equal(h.clicks(), 1);
-  } finally {
-    h.close();
-  }
-});
+  ],
+  [
+    "Lever",
+    '<div class="application-label multiple-select"><div class="text">Tools✱</div></div><div class="application-field required-field"><label>A<input type="checkbox" name="tools"></label><label>B<input type="checkbox" name="tools"></label><label>C<input type="checkbox"></label></div>',
+    "https://jobs.lever.co/fixture/role/apply",
+  ],
+]) {
+  test(`${platform} checkbox group reaches AI and review as one question and writes all selected options`, async () => {
+    const h = setup(html, url);
+    try {
+      await h.run();
+      assert.equal(h.requests(), 1);
+      assert.equal(h.shadow().querySelectorAll(".review-row").length, 1);
+      const editor = h.shadow().querySelector("select");
+      assert.equal(editor.multiple, true);
+      assert.equal(editor.options.length, 3);
+      editor.options[0].selected = true;
+      editor.options[2].selected = true;
+      editor.oninput();
+      h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
+      await until(
+        () => h.shadow().querySelector(".source").textContent === "你的回答",
+      );
+      assert.equal(h.shadow().querySelector(".answer").textContent, "A; C");
+      assert.deepEqual(
+        [...h.w.document.querySelectorAll("form input")].map((o) => o.checked),
+        [true, false, true],
+      );
+      await h.w.JobsAIReview.confirm();
+      assert.equal(h.clicks(), 1);
+    } finally {
+      h.close();
+    }
+  });
+}
 
 test("review reports failed site validation inline and does not continue", async () => {
   const h = setup('<label>Details*<input required pattern="[0-9]+"></label>');

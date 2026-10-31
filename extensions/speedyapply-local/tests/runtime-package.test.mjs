@@ -363,7 +363,8 @@ test("native shell extracts job details, publishes side-panel status and obtains
     assert(
       h.sent.some(
         (message) =>
-          message.type === "jobs:panel-status" && message.text === "请确认答案",
+          message.type === "jobs:panel-status" &&
+          message.text === "有答案待你确认",
       ),
     );
     assert.equal((await h.runs[0].getProfile()).profileName, "Intern");
@@ -997,6 +998,88 @@ test("slow advisory status cannot block startup and recovery recreates a read-on
     assert.equal(h.runs[1].ctx.isInvalid, false);
     await h.w.__jobsReconnectPage();
     assert.equal(h.runs.length, 2, "healthy page never restarts");
+  } finally {
+    h.close();
+  }
+});
+
+test("an application waits for 开始 when auto start is off, and pause and continue restart its page session in place", async () => {
+  const h = fixture();
+  const listeners = new Set();
+  let stored = "";
+  try {
+    h.w.chrome.runtime.onMessage = {
+      addListener: (fn) => listeners.add(fn),
+      removeListener: (fn) => listeners.delete(fn),
+    };
+    const send = h.w.chrome.runtime.sendMessage;
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "getAutofillConfig")
+        return {
+          data: {
+            enabled: true,
+            autofillSettings: { autoStart: false, saveResponses: true },
+            accountSettings: {},
+          },
+        };
+      if (message.type === "jobs:application-run") {
+        h.sent.push(message);
+        const state = { start: "started", pause: "paused", resume: "started" }[
+          message.action
+        ];
+        if (state) {
+          stored = state;
+          // The worker broadcasts a run change to all of the tab's frames.
+          for (const fn of [...listeners])
+            fn(
+              { type: "jobs:application-run-changed", state },
+              { id: "jobs" },
+              () => {},
+            );
+        }
+        return { data: { state: stored } };
+      }
+      return send(message);
+    };
+    const status = () =>
+      h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+    const settled = async (check) => {
+      for (let i = 0; i < 200 && !check(); i++) await tick();
+      assert(check());
+    };
+    const act = (action) =>
+      new Promise((resolve) => {
+        for (const fn of [...listeners])
+          fn(
+            { type: "jobs:status-command", id: status().id, action },
+            { id: "jobs" },
+            resolve,
+          );
+      });
+    h.w.watchPage();
+    await settled(() => status()?.phase === "ready-to-start");
+    assert.equal(status().run, "ready");
+    assert.equal(status().canFill, false, "nothing to prepare before 开始");
+    assert.equal(h.runs.length, 0);
+    assert.match((await act("pause")).error, /不可用/);
+    assert.equal((await act("start")).ok, true);
+    await settled(() => h.runs.length === 1 && status()?.run === "started");
+    assert.equal(stored, "started");
+    assert.equal((await act("pause")).ok, true);
+    await settled(() => status()?.phase === "paused");
+    assert.equal(h.runs[0].ctx.isInvalid, true, "the paused run stops");
+    assert.equal(status().run, "paused");
+    assert.equal(h.runs.length, 1);
+    assert.equal((await act("resume")).ok, true);
+    await settled(() => h.runs.length === 2);
+    assert.equal(h.runs[1].ctx.isInvalid, false);
+    assert.equal(h.runs[1].jobsRecovery, false, "continue runs the adapter");
+    assert.deepEqual(
+      h.sent
+        .filter((m) => m.type === "jobs:application-run")
+        .map((m) => m.action),
+      ["read", "start", "read", "pause", "read", "resume", "read"],
+    );
   } finally {
     h.close();
   }

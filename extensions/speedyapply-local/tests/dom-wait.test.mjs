@@ -1,4 +1,4 @@
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
+import { readModule } from "./helpers/module-source.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -33,7 +33,6 @@ const helperNames = [
   "jobsWaitForXPathNodesWithRetry",
   "jobsWaitForXPathRemoval",
 ];
-const actualFunction = (name) => functionBlock(contentSource, name);
 function fixture(t) {
   const dom = new JSDOM("<!doctype html><body></body>", {
     url: "https://jobs.ashbyhq.com/test",
@@ -79,12 +78,9 @@ function fixture(t) {
   };
   w.eval(waitSource);
   w.eval(fieldsSource);
-  w.eval(
-    helperNames.map(actualFunction).join("\n") +
-      "\nwindow.helpers = {" +
-      helperNames.join(",") +
-      "};",
-  );
+  // The real module, with its page-session binding; no copied bodies.
+  w.eval(contentSource);
+  w.eval("window.helpers = {" + helperNames.join(",") + "};");
   w.eval(ashbySource);
   w.eval(pipelineSource);
   return {
@@ -170,7 +166,7 @@ test(
   async (t) => {
     const f = fixture(t),
       { h } = f;
-    assert.equal(await h.jobsWaitForXPathRemoval("//nosuchtag"), undefined);
+    assert.equal(await h.jobsWaitForXPathRemoval("//nosuchtag"), true);
     f.clean();
   },
 );

@@ -59,7 +59,7 @@ for (const modern of [true, false])
       assert.equal(h.value("#email"), profile.contactData.email);
       assert.equal(h.value("#phone"), profile.contactData.phoneNumber);
       assert.equal(h.value("#last_name"), "Existing");
-      assert.equal(h.phases.at(-1), "page-complete");
+      assert.equal(h.phases.at(-1), "ready-submit");
       assert.equal(
         h.notes.filter((note) => note.type === "auto_step_started").length,
         1,

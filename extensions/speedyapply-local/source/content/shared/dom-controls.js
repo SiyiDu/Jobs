@@ -5,17 +5,54 @@ import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 
+// Waits and watchers belong to the page lifecycle that created them. Pausing
+// or restarting an application ends that lifecycle: its pending waits never
+// resolve and its watchers stop, so nothing the previous adapter scheduled
+// acts on the page afterwards.
+let pageLifecycle = null;
+function jobsBindLifecycle(signal) {
+  pageLifecycle = signal || null;
+}
+function owned(promise) {
+  const signal = pageLifecycle;
+  if (!signal) return promise;
+  return new Promise((resolve, reject) =>
+    promise.then(
+      (value) => signal.aborted || resolve(value),
+      (error) => signal.aborted || reject(error),
+    ),
+  );
+}
+function until(read, options = {}) {
+  return owned(
+    JobsDOMWait.until(read, {
+      ...(pageLifecycle ? { signal: pageLifecycle } : {}),
+      ...options,
+    }),
+  );
+}
+function watch(check, target, options) {
+  const signal = pageLifecycle;
+  if (signal?.aborted) return;
+  const observer = new MutationObserver(() => signal?.aborted || check());
+  observer.observe(target, options);
+  signal?.addEventListener("abort", () => observer.disconnect(), {
+    once: true,
+  });
+  check();
+}
+
 // A hidden success template is not an ATS receipt. Keep waiting for the
 // platform's explicit success marker to become visible.
 export function jobsWaitForConfirmation(platform, options = {}) {
-  return JobsDOMWait.until(
+  return until(
     () => JobsPlatformConfig.confirmation(document, platform),
     options,
   );
 }
 
 function jobsWaitForCssNodes(selector, root = document) {
-  return JobsDOMWait.until(
+  return until(
     () => {
       const nodes = Array.from(root.querySelectorAll(selector));
       return nodes.length ? nodes : null;
@@ -23,12 +60,23 @@ function jobsWaitForCssNodes(selector, root = document) {
     { root: root },
   );
 }
-// Sign-in and registration pages take the saved account settings. They are
-// not application answers: no run, rules or AI, and nothing is pressed.
+// Sign-in and registration are steps of the application whose values come
+// only from the local account settings: no run, rules, AI or saved answers.
 // Each field is a CSS selector, an XPath (starting with / or () or a
 // function, with a text value, a check, or a spec chosen from its options.
-async function jobsFillAccount(fields) {
+// A credential the person or the browser's password manager already entered
+// stays theirs. The result tells an account step whether this fill entered
+// every credential itself, which it needs before pressing the step's button.
+async function jobsFillAccount(
+  fields,
+  { canProceed = /** @type {() => boolean} */ (() => true) } = {},
+) {
+  const signal = pageLifecycle;
+  const live = JobsPageActions.guard(() => !signal?.aborted && canProceed());
+  let entered = 0,
+    kept = 0;
   for (const { find, value, checked, spec, topic } of fields) {
+    if (!live()) break;
     const node =
       typeof find === `function`
         ? find()
@@ -54,25 +102,51 @@ async function jobsFillAccount(fields) {
       await JobsControlFields.chooseSpec(
         node,
         JobsProfileAnswers.answerSpec(answer),
-        { source: "rule" },
+        { source: "rule", canProceed: live },
       );
     } else if (checked !== undefined)
-      await JobsControlFields.writeChecked(node, checked);
+      await JobsControlFields.writeChecked(node, checked, { canProceed: live });
     else if (spec)
-      await JobsControlFields.chooseSpec(node, spec, { source: `account` });
-    else if (value)
-      await JobsControlFields.writeText(node, value, {
+      await JobsControlFields.chooseSpec(node, spec, {
+        source: `account`,
+        canProceed: live,
+      });
+    else if (value) {
+      if (/** @type {HTMLInputElement} */ (node).value || autofilled(node)) {
+        kept++;
+        continue;
+      }
+      const written = await JobsControlFields.writeText(node, value, {
         keyboard: true,
         click: true,
+        canProceed: live,
       });
+      if (written) entered++;
+    }
   }
+  return { entered, kept };
+}
+function autofilled(node) {
+  for (const selector of [":autofill", ":-webkit-autofill"])
+    try {
+      return node.matches(selector);
+    } catch {}
+  return false;
 }
 // A step's navigation for its run: its Next button when the step has one,
 // otherwise the final submit; each only when the person's settings allow it.
 function jobsStepNavigation(settings, next, submit) {
   return document.querySelector(next)
-    ? { action: settings?.autoClickNextPage ? `next` : `fill`, selector: next }
-    : { action: settings?.autoSubmit ? `submit` : `fill`, selector: submit };
+    ? {
+        action: settings?.autoClickNextPage ? `next` : `fill`,
+        stopBefore: `next`,
+        selector: next,
+      }
+    : {
+        action: settings?.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
+        selector: submit,
+      };
 }
 function jobsWatchCssPresence(selector, onPresent, excludedIds, onAbsent) {
   let present = !1,
@@ -85,16 +159,14 @@ function jobsWatchCssPresence(selector, onPresent, excludedIds, onAbsent) {
         ? ((present = !0), onPresent(o))
         : o.length === 0 && present && ((present = !1), onAbsent?.());
     };
-  (checkPresence(),
-    new MutationObserver((e) => {
-      checkPresence();
-    }).observe(document.body, { childList: !0, subtree: !0 }));
+  watch(checkPresence, document.body, { childList: !0, subtree: !0 });
 }
-async function jobsWaitForXPathRemoval(xpath) {
-  await JobsDOMWait.until(() => !jobsFindXPath(xpath));
+/** @returns {Promise<true|null>} null once the timeout passes first */
+function jobsWaitForXPathRemoval(xpath, timeout = null) {
+  return until(() => !jobsFindXPath(xpath), { timeout });
 }
 function jobsWaitForXPathNodes(xpath) {
-  return JobsDOMWait.until(() => {
+  return until(() => {
     const nodes = jobsFindAllXPath(xpath);
     return nodes.length ? nodes : null;
   });
@@ -106,7 +178,7 @@ async function jobsWaitForXPathNodesWithRetry(
   onRetry,
 ) {
   for (let attempt = 1; ; attempt++) {
-    const nodes = await JobsDOMWait.until(
+    const nodes = await until(
       () => {
         const found = jobsFindAllXPath(xpath);
         return found.length ? found : null;
@@ -151,11 +223,10 @@ function jobsWatchXPathPresence(xpath, onPresent, onAbsent) {
         ? ((present = !0), onPresent(i))
         : !i && present && ((present = !1), onAbsent && onAbsent());
     };
-  (checkPresence(),
-    new MutationObserver(checkPresence).observe(document.documentElement, {
-      childList: !0,
-      subtree: !0,
-    }));
+  watch(checkPresence, document.documentElement, {
+    childList: !0,
+    subtree: !0,
+  });
 }
 function jobsClick(selector, useXPath = false, root = document) {
   const run = () => jobsClickValue(selector, useXPath, root);
@@ -256,7 +327,7 @@ function jobsUploadResumeValue(
   }
 }
 function jobsDelay(milliseconds) {
-  return new Promise((t) => setTimeout(t, milliseconds));
+  return owned(new Promise((t) => setTimeout(t, milliseconds)));
 }
 function jobsWatchAttribute(selector, attributeName, onChange, useXPath = !1) {
   let previousValue = null,
@@ -268,13 +339,12 @@ function jobsWatchAttribute(selector, attributeName, onChange, useXPath = !1) {
         )?.getAttribute(attributeName) ?? null;
       a !== previousValue && ((previousValue = a), onChange(a));
     };
-  (checkAttribute(),
-    new MutationObserver(checkAttribute).observe(document.documentElement, {
-      childList: !0,
-      subtree: !0,
-      attributes: !0,
-      attributeFilter: [attributeName],
-    }));
+  watch(checkAttribute, document.documentElement, {
+    childList: !0,
+    subtree: !0,
+    attributes: !0,
+    attributeFilter: [attributeName],
+  });
 }
 function jobsIsDocumentNode(value) {
   return (
@@ -286,6 +356,7 @@ function jobsIsDocumentNode(value) {
 }
 
 export {
+  jobsBindLifecycle,
   jobsWaitForCssNodes,
   jobsFillAccount,
   jobsStepNavigation,

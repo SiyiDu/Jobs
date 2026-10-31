@@ -39,6 +39,7 @@ async function doverRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.dover.submit,
         fill: () => doverFillApplication(profile),
       });

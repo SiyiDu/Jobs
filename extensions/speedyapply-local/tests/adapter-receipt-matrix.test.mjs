@@ -44,7 +44,7 @@ const domReceipts = [
     "<p>Your application has been submitted.</p>",
     "https://fixture.bamboohr.com/careers/123",
     "run",
-    '<button type="button"><span>View Job Description</span></button>',
+    '<form id="job-application-form"></form>',
   ],
   [
     "comeet",

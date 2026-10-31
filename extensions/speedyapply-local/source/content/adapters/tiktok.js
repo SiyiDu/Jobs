@@ -1,5 +1,6 @@
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { jobsAccountStep } from "../shared/application-steps.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -32,14 +33,25 @@ async function tiktokRunApplication({
   accountSettings: accountSettings,
   ctx: context,
 }) {
-  if (accountSettings.accountPassword)
-    for (const form of [`.emailLogin-formWrap form`, `.signUp-formWrap form`])
-      jobsWatchCssPresence(
-        form,
-        () => tiktokFillAccount(accountSettings),
-        void 0,
-        () => setMessage(null),
-      );
+  if (accountSettings.accountEmail || accountSettings.accountPassword)
+    jobsWatchCssPresence(
+      "form:has(input#email):has(input#password)",
+      () =>
+        jobsAccountStep({
+          kind: /\/create-?account/i.test(location.pathname)
+            ? "create-account"
+            : /\/reset-?password/i.test(location.pathname)
+              ? "reset"
+              : "sign-in",
+          button: 'button[data-test="signInBtn"]',
+          fill: (canProceed) => tiktokFillAccount(accountSettings, canProceed),
+          settings: autofillSettings,
+          report: setMessage,
+          ctx: context,
+        }),
+      void 0,
+      () => setMessage(null),
+    );
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.tiktok.rootXPath).then(
     async ([form]) => {
       const profile = await getProfile();
@@ -52,18 +64,22 @@ async function tiktokRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.tiktok.submit,
         fill: (current) => tiktokFillApplication(profile, current),
       });
     },
   );
 }
-async function tiktokFillAccount(accountSettings) {
-  await jobsFillAccount([
-    { find: `input#email`, value: accountSettings.accountEmail },
-    { find: `input#password`, value: accountSettings.accountPassword },
-    { find: `input.atsx-checkbox-input`, topic: "consent" },
-  ]);
+async function tiktokFillAccount(accountSettings, canProceed = () => true) {
+  return jobsFillAccount(
+    [
+      { find: `input#email`, value: accountSettings.accountEmail },
+      { find: `input#password`, value: accountSettings.accountPassword },
+      { find: `input.atsx-checkbox-input`, topic: "consent" },
+    ],
+    { canProceed },
+  );
 }
 async function tiktokFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
@@ -296,7 +312,7 @@ function tiktokTrackApplication(
           receiptRecorded = true;
           setMessage(null);
         })
-        .catch(() => setMessage("complete-manually"))
+        .catch(() => setMessage("receipt-unsaved"))
         .finally(() => {
           receiptSave = undefined;
         });

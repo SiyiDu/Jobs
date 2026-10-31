@@ -38,6 +38,8 @@ import {
   answerNeedsReview,
   reviewFailure,
   failurePhase,
+  readyPhase,
+  canRetryRun,
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
 let initialized = false;
@@ -59,7 +61,11 @@ export function initializeAutomaticFill() {
       "human-verification",
       "complete-required",
       "complete-manually",
+      "unsupported-fields",
+      "plugin-error",
       "page-complete",
+      "ready-submit",
+      "ready-next",
       "autofill-complete",
     ]);
     const transitionPhases = new Set(["submitting", "awaiting-transition"]);
@@ -250,8 +256,8 @@ export function initializeAutomaticFill() {
               ? state.rows.length || lastRun?.review
                 ? page.phase === "autofill-complete"
                   ? page.phase
-                  : "page-complete"
-                : "complete-manually"
+                  : readyPhase(lastRun)
+                : "unsupported-fields"
               : state.phase;
           const nextKey = stableStringify(
             completionIssues(state.rows, JobsControlFields.blocksCompletion),
@@ -349,7 +355,7 @@ export function initializeAutomaticFill() {
         options = { ...options, resolveAnswers: JobsAnswerResolver?.resolve };
       if (owner && !owner.current()) return Promise.resolve(false);
       if (!root) {
-        options.setMessage?.("complete-manually");
+        options.setMessage?.("plugin-error");
         note("auto_blocked", null, "Missing or ambiguous application form");
         return Promise.resolve(false);
       }
@@ -381,16 +387,7 @@ export function initializeAutomaticFill() {
       }
       if (old?.current() && old.key === key && needsReview())
         return adoptNavigation(old, options, note);
-      const retry =
-        options.retry === true &&
-        old &&
-        !needsReview() &&
-        ((!old.flow.snapshot().navigation &&
-          ["cancelled", "blocked", "complete"].includes(old.flow.state)) ||
-          (options.retryAfterValidation === true &&
-            old.action === "next" &&
-            options.action === "next" &&
-            !old.submitted));
+      const retry = canRetryRun(old, options, needsReview());
       if (
         old &&
         !old.superseded &&
@@ -423,6 +420,7 @@ export function initializeAutomaticFill() {
         fill: !!options.fill,
         review: options.review === true,
         action: options.action || "submit",
+        stopBefore: options.stopBefore,
         submitted: false,
         requestFailed: false,
         hasIncompleteReview: /** @type {(() => boolean) | null} */ (null),
@@ -519,6 +517,8 @@ export function initializeAutomaticFill() {
       selector,
       target,
       action = "submit",
+      // With action "fill": the click ("submit" or "next") the settings held.
+      stopBefore,
       canProceed = () => true,
       setMessage = (_message) => {},
       review = false,
@@ -689,13 +689,13 @@ export function initializeAutomaticFill() {
         if (hold || book.handedOver()) {
           flow.block();
           note("auto_navigation_held", null, hold || "operator_took_field");
-          setMessage("complete-manually");
+          setMessage(hold ? "plugin-error" : "complete-manually");
           return false;
         }
         captureCorpusPage();
         if (action === "fill") {
           flow.move("complete");
-          setMessage("page-complete");
+          setMessage(readyPhase({ action, stopBefore }));
           return true;
         }
         const buttons = (

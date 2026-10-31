@@ -519,6 +519,12 @@ export function initializePlatformConfig() {
     };
     const breezy = {
       selectors: ".questionnaire-section .multiplechoice",
+      // The built-in amount is a text input whose change handler strips prose.
+      // Declare its schema without changing the site's control or answer rules.
+      inputType: (node) =>
+        node.matches('input[ng-model="candidate.salary.salary"]')
+          ? "number"
+          : undefined,
       // Honeypot inputs are not questions.
       skip: (node) =>
         /^candidate\.hp_/.test(node.getAttribute("ng-model") || "") ||
@@ -531,6 +537,10 @@ export function initializePlatformConfig() {
           );
       },
       question(node, grouped, ctx) {
+        if (node.matches('select[ng-model="candidate.salary.period"]'))
+          return "Salary period";
+        if (node.matches('select[ng-model="candidate.salary.currency"]'))
+          return "Salary currency";
         const heading = node
           .closest(".questionnaire-section .question")
           ?.querySelector("h3");
@@ -550,14 +560,17 @@ export function initializePlatformConfig() {
       errorSelector: ".error-container .error",
     };
     const lever = {
-      // One question owns the same-named choices; a lone acknowledgment stays
-      // boolean. Keep unrelated permissions separate even in the same wrapper.
+      // An explicit multi-select question can include unnamed auxiliary options.
+      // Otherwise require same-named choices; independent permissions stay boolean.
       choiceGroup(node) {
         if (!node.matches(".application-field")) return null;
         const options = [...node.querySelectorAll('input[type="checkbox"]')];
         return options.length > 1 &&
-          options[0].name &&
-          options.every((option) => option.name === options[0].name)
+          (node.previousElementSibling?.matches(
+            ".application-label.multiple-select",
+          ) ||
+            (options[0].name &&
+              options.every((option) => option.name === options[0].name)))
           ? { multiple: true, requiredAsGroup: true }
           : null;
       },

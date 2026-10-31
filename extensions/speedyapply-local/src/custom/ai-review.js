@@ -9,6 +9,7 @@ import { captureCorpusPage } from "./corpus-content.js";
 import { JobsOperator } from "./operator-state.js";
 import { completionIssues } from "./completion-issues.js";
 import { reviewShape } from "./automatic-field-policy.js";
+import { locateField } from "./field-location.js";
 export var JobsAIReview;
 // The page keeps each card field's state, so a restarted script (extension
 // reload) restores which answers awaited the person and which were settled.
@@ -389,18 +390,18 @@ export function initializeAiReview() {
         own.refresh();
       };
       own.locate = (id) => {
+        if (!root.isConnected || location.href !== own.url)
+          return { error: "这份补答已过期，请检查当前页面。" };
         const rows = own.rows();
         const node = [...own.items].find(([, item]) => item.id === id)?.[0];
-        const row = rows.find((row) => row.node === node);
-        const target =
-          row?.group.find(
-            (node) =>
-              node.checked || node.getAttribute("aria-checked") === "true",
-          ) ||
-          row?.group[0] ||
-          node;
-        target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-        target?.focus?.({ preventScroll: true });
+        const outside = own.presentation?.blockers?.some(
+          (issue) => issue.fieldId === id,
+        );
+        return locateField(
+          rows.find(
+            (row) => row.node === node || (outside && row.public.id === id),
+          ),
+        );
       };
       let queued = false;
       const affected = (target) => {
@@ -701,8 +702,7 @@ export function initializeAiReview() {
         return;
       }
       if (message.action === "locate") {
-        active.locate(message.itemId);
-        reply({ ok: true });
+        reply(active.locate(message.itemId));
         return;
       }
       if (message.action === "confirm") {

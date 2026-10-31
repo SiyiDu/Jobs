@@ -9,8 +9,8 @@ const code = await readWithDependencies(
 );
 const choices = (name, labels, required = false) =>
   `<ul>${labels.map((label, i) => `<li><label><input type="checkbox" name="${name}" value="${i}" ${required ? "required" : ""}><span>${label}</span></label></li>`).join("")}</ul>`;
-const question = (id, title, content, required = false) =>
-  `<li class="application-question"><div class="application-label full-width"><div class="text">${title}${required ? "✱" : ""}</div></div><div id="${id}" class="application-field full-width${required ? " required-field" : ""}">${content}</div></li>`;
+const question = (id, title, content, required = false, multiple = false) =>
+  `<li class="application-question"><div class="application-label full-width${multiple ? " multiple-select" : ""}"><div class="text">${title}${required ? "✱" : ""}</div></div><div id="${id}" class="application-field full-width${required ? " required-field" : ""}">${content}</div></li>`;
 function fixture(t, html) {
   const dom = new JSDOM(`<form><ul>${html}</ul></form>`, {
     url: "https://jobs.lever.co/fixture/role/apply",
@@ -148,4 +148,114 @@ test("Lever does not merge unrelated checkbox names within one field", (t) => {
   const rows = h.reader.scan();
   assert.equal(rows.length, 2);
   assert(rows.every((row) => row.public.type === "checkbox"));
+});
+
+test("Lever declared multi-selects keep unnamed auxiliary choices in one question", async (t) => {
+  const h = fixture(
+    t,
+    question(
+      "areas",
+      "Preferred areas",
+      choices("areas", ["Area A", "Area B"]) +
+        choices("", ["Custom"]) +
+        '<input name="areas" aria-label="Custom area" hidden>',
+      false,
+      true,
+    ) + question("consent", "Please confirm", choices("consent", ["I agree"])),
+  );
+  const rows = h.reader.scan();
+  assert.equal(rows.length, 2);
+  const row = rows.find((row) => row.node.id === "areas");
+  assert.equal(row.public.type, "select-multiple");
+  assert.equal(row.public.question, "Preferred areas");
+  assert.equal(row.public.required, false);
+  assert.deepEqual(
+    Array.from(row.public.options, (option) => option.label),
+    ["Area A", "Area B", "Custom"],
+  );
+  const checks = [...h.doc.querySelectorAll("#areas input[type=checkbox]")];
+  checks[1].checked = true;
+  const current = h.reader.scan().find((row) => row.node.id === "areas");
+  assert.equal(current.public.filled, true);
+  assert.equal(h.reader.response(current).response, "Area B");
+  assert.equal(
+    await h.w.JobsControlFields.chooseSpec(
+      row.node,
+      h.w.JobsControlFields.literalSpec(row.node, ["Area A"], row),
+      { replace: true, source: "ai:profile" },
+    ),
+    row.node,
+  );
+  assert.deepEqual(
+    checks.map((node) => node.checked),
+    [true, false, false],
+  );
+  assert.equal(h.doc.querySelector("#consent input").checked, false);
+
+  await h.reader.apply(
+    h.reader.scan()[0],
+    [row.public.options[0].value, row.public.options[2].value],
+    () => true,
+    { replace: true },
+  );
+  assert.deepEqual(
+    checks.map((node) => node.checked),
+    [true, false, true],
+  );
+  const described = h.w.JobsControlFields.describeQuestions(
+    [{ node: checks[2], question: "Custom" }],
+    { root: h.doc.querySelector("form") },
+  )[0];
+  assert.equal(described.fieldId, row.public.id);
+  assert.equal(described.type, "select-multiple");
+  assert.equal(described.options.length, 3);
+});
+
+test("Lever explicit multi-selects group distinct names but keep lone acknowledgments boolean", (t) => {
+  const h = fixture(
+    t,
+    question(
+      "topics",
+      "Topics",
+      choices("first", ["Topic A"]) + choices("second", ["Topic B"]),
+      true,
+      true,
+    ) + question("ack", "Acknowledgment", choices("", ["I agree"]), true, true),
+  );
+  const rows = h.reader.scan();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].public.type, "select-multiple");
+  assert.equal(rows[0].public.required, true);
+  assert.equal(rows[1].public.type, "checkbox");
+});
+
+test("Lever pronoun groups use the existing Profile rule and leave unchecked alternatives complete", async (t) => {
+  const h = fixture(
+    t,
+    question(
+      "pronouns",
+      "Pronouns",
+      choices("pronouns", ["He/him", "She/her", "They/them"]) +
+        choices("", ["Custom"]),
+      false,
+      true,
+    ),
+  );
+  const [row] = h.reader.scan();
+  assert.equal(h.reader.scan().length, 1);
+  const rules = h.w.JobsProfileAnswers;
+  assert.equal(rules.resolve(row.public.question, {})?.answer ?? null, null);
+  const answer = rules.resolve(row.public.question, {
+    applicationData: { pronouns: "They/them" },
+  });
+  assert.equal(answer.field, "applicationData.pronouns");
+  assert.equal(
+    await h.w.JobsControlFields.chooseSpec(row.node, rules.answerSpec(answer)),
+    row.node,
+  );
+  const [filled] = h.reader.scan();
+  assert.equal(h.reader.response(filled).response, "They/them");
+  assert.equal(filled.public.completion, "filled");
+  assert.equal(h.reader.state().ready, true);
+  assert.equal(h.doc.querySelectorAll("input:checked").length, 1);
 });

@@ -34,6 +34,11 @@ const content = await fs.readFile(
   new URL("../source/content/routing.js", import.meta.url),
   "utf8",
 );
+// The adapter runner binds the page session for the real shared waits.
+const controls = await readModule(
+  new URL("../source/content/shared/dom-controls.js", import.meta.url),
+  "utf8",
+);
 const copy = (value) => JSON.parse(JSON.stringify(value));
 function harness(
   html,
@@ -473,6 +478,7 @@ test("renamed Workday and Greenhouse entry points retain protocol IDs, form root
         phase() {},
         stop() {},
       };
+      h.w.eval(controls);
       h.w.eval(functionBlock(content, "jobsRunAdapter"));
       assert.equal(
         await h.w.jobsRunAdapter(
@@ -671,6 +677,7 @@ test("disabled remote control preserves the page session and refuses commands", 
     assert.equal(h.sent.length, 0);
     assert.equal(typeof h.w.JobsControlFields.create, "function");
     assert.equal(typeof h.w.JobsPageSession.run, "function");
+    h.w.eval(controls);
     h.w.eval(
       functionBlock(content, "jobsRunAdapter") +
         ";window.testRun=jobsRunAdapter;",

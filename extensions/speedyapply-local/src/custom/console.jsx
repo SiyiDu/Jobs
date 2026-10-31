@@ -686,7 +686,7 @@ function PageCard({
           <Card.Title>{pageTitle(row)}</Card.Title>
           <Card.Description>
             {jobLabel(row).company || pageHost(row.url)}
-            {row.profileName ? ` · 档案：${row.profileName}` : ""}
+            {row.profileName ? ` · Profile：${row.profileName}` : ""}
             {row.operator && row.operator !== "person" ? " · AI 正在操作" : ""}
           </Card.Description>
         </div>
@@ -740,7 +740,14 @@ function PageCard({
             <ul className="console-web" aria-label="待完成项">
               {outside.map((issue) => (
                 <li key={issue.fieldId}>
-                  <span>{issueQuestion(issue)}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="web-question"
+                    onPress={() => locate(issue.fieldId)}
+                  >
+                    {issueQuestion(issue)}
+                  </Button>
                   <span className="console-hint">
                     {completionIssueLabels[issue.reason]}
                   </span>
@@ -943,10 +950,18 @@ export function ConsoleApp() {
         </div>
         <div className="console-summary" aria-live="polite">
           <Chip
-            color={summary.pages + summary.attention ? "warning" : "default"}
+            color={
+              summary.error
+                ? "danger"
+                : summary.pages + summary.attention
+                  ? "warning"
+                  : summary.ready
+                    ? "accent"
+                    : "default"
+            }
             variant="soft"
           >
-            需要你处理 {summary.pages + summary.attention} 页
+            {`等你处理 ${summary.pages + summary.error + summary.attention + summary.ready} 页`}
             {summary.questions ? ` · 待答 ${summary.questions} 题` : ""}
           </Chip>
         </div>

@@ -29,6 +29,18 @@ export function createReviewView({
   theme = "",
 } = {}) {
   let slot, view, last;
+  async function locate(id, error) {
+    const owner = view;
+    error.textContent = "";
+    try {
+      const result = await owner.act("locate", id);
+      if (result?.error) throw Error(result.error);
+    } catch (failure) {
+      if (view === owner && error.isConnected)
+        error.textContent =
+          failure.message || "无法定位这个字段，请检查当前页面。";
+    }
+  }
   function removeView() {
     if (!view) return;
     for (const [node, display] of view.hidden) node.style.display = display;
@@ -225,6 +237,10 @@ export function createReviewView({
                 )
               );
           control.setAttribute("aria-label", row.question);
+          control.setAttribute(
+            "aria-describedby",
+            `review-hint-${row.id} review-error-${row.id}`,
+          );
           control.classList.add("answer-input");
           if (control instanceof HTMLSelectElement) {
             control.multiple = editor.kind === "multiple";
@@ -389,18 +405,26 @@ export function createReviewView({
     if (confirm.textContent !== label) confirm.textContent = label;
     // Fields outside the card still hold the page; name them once, here.
     const outside = outsideIssues(data.blockers, data.items);
+    releaseReviewControls(shadow.querySelector(".web-items"));
     shadow.querySelector(".web-items").replaceChildren(
       ...outside.map((issue) => {
         const entry = document.createElement("li");
+        const button = createReviewControl(entry, "button", {
+          variant: "ghost",
+        });
+        button.type = "button";
+        button.classList.add("web-question");
+        button.textContent = issueQuestion(issue);
+        const error = document.createElement("span");
+        error.className = "error";
+        error.setAttribute("role", "alert");
+        button.onclick = () => void locate(issue.fieldId, error);
         entry.append(
-          Object.assign(document.createElement("span"), {
-            className: "web-question",
-            textContent: issueQuestion(issue),
-          }),
           Object.assign(document.createElement("span"), {
             className: "web-reason",
             textContent: completionIssueLabels[issue.reason],
           }),
+          error,
         );
         return entry;
       }),
@@ -423,12 +447,15 @@ export function createReviewView({
         button.innerHTML =
           '<span class="question"></span><span class="answer"></span><span class="source"></span>' +
           (showReasons ? '<span class="evidence"></span>' : "");
-        button.onclick = () => void view.act("locate", row.id);
-
         const error = document.createElement("span");
         error.className = "error";
+        error.id = `review-error-${row.id}`;
         error.setAttribute("role", "alert");
-        wrapper.append(error);
+        const hint = document.createElement("span");
+        hint.className = "web-reason input-hint";
+        hint.id = `review-hint-${row.id}`;
+        button.onclick = () => void locate(row.id, error);
+        wrapper.append(hint, error);
         items.set(row.id, (item = wrapper));
       }
       item.querySelector(".question").textContent = row.question;
@@ -460,6 +487,10 @@ export function createReviewView({
         evidence.hidden = !evidence.textContent;
       }
       item.querySelector(".error").textContent = row.error || "";
+      item.querySelector(".input-hint").textContent =
+        row.editor?.inputType === "number"
+          ? "请填写具体数字；这个字段不接受文字说明。"
+          : "";
       editorFor(item, row);
     }
     for (const row of data.items) {

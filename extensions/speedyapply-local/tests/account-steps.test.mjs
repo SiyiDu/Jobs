@@ -1,0 +1,323 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { adapterPage, profile } from "./helpers/adapter-run.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+
+async function until(check) {
+  const deadline = Date.now() + 3000;
+  while (!check() && Date.now() < deadline) await delay(20);
+  return check();
+}
+
+const account = {
+  accountEmail: "applicant@example.test",
+  accountPassword: "synthetic-only",
+};
+const cases = [
+  [
+    "workday",
+    "https://example.wd5.myworkdayjobs.com/en-US/careers/login",
+    '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><button data-automation-id="signInSubmitButton">Sign In</button></form>',
+    2,
+    true,
+  ],
+  [
+    "tiktok",
+    "https://lifeattiktok.com/login",
+    '<form><input id="email"><input type="password" id="password"><button data-test="signInBtn">Sign In</button></form>',
+    2,
+    true,
+  ],
+  [
+    "successfactors",
+    "https://career5.successfactors.eu/career",
+    '<form><input id="username"><input type="password" id="password"><button>Sign In</button></form>',
+    2,
+    true,
+  ],
+  [
+    "icims",
+    "https://example.icims.com/jobs/123/engineer/login",
+    '<div class="iCIMS_LoginPage"><form><input id="email" name="css_loginName"><input id="enterEmailSubmitButton" type="submit" value="Next"></form></div>',
+    1,
+    true,
+  ],
+  [
+    "dayforce",
+    "https://dfid.dayforcehcm.com/globalidentity/account/login",
+    '<form id="loginForm"><input id="email"><input type="password" id="password"><button>Sign In</button></form>',
+    2,
+    false,
+  ],
+  [
+    "ultipro",
+    "https://example.ultipro.com/login",
+    '<form class="auth-form"><div class="username"><input></div><div class="passphrase"><input type="password"></div><button>Sign In</button></form>',
+    2,
+    false,
+  ],
+];
+
+for (const [site, url, html, count, automatic] of cases) {
+  test(`${site}: account step fills locally and only an observed login/Next button advances`, async (t) => {
+    const p = await adapterPage(t, { site, url, html });
+    const controller = new p.w.AbortController();
+    const ctx = {
+      signal: controller.signal,
+      get isInvalid() {
+        return controller.signal.aborted;
+      },
+      onInvalidated: (fn) => controller.signal.addEventListener("abort", fn),
+    };
+    p.w.addEventListener("pagehide", () => controller.abort());
+    p.w.jobsBindLifecycle(controller.signal);
+    let clicks = 0;
+    const attempts = [];
+    let typed = [];
+    const button = p.doc.querySelector('button,input[type="submit"]');
+    button.onclick = (event) => {
+      event.preventDefault();
+      clicks++;
+      typed = Array.from(
+        p.doc.querySelectorAll('input:not([type="submit"])'),
+        (node) => node.value,
+      );
+      // Signed in: the site leaves the form for the application's address.
+      p.doc.querySelector("form").remove();
+      p.w.history.pushState({}, "", "/apply");
+    };
+    p.w.chrome.runtime.sendMessage = async (message) => {
+      assert.equal(
+        message.type,
+        "jobs:sign-in-attempt",
+        "credentials never use the answer service",
+      );
+      attempts.push([message.action, message.kind]);
+      return {
+        data: message.action === "check" ? { attempted: false } : { ok: true },
+      };
+    };
+    await p.w[site + "RunApplication"]({
+      ctx,
+      accountSettings: account,
+      autofillSettings: { autoClickNextPage: true },
+      setMessage: (phase) => p.phases.push(phase),
+      getProfile: () => assert.fail("sign-in must not fetch a Profile"),
+    });
+    assert(
+      await until(() =>
+        automatic
+          ? attempts.some(([action]) => action === "succeeded")
+          : p.phases.includes("ready-account"),
+      ),
+    );
+    assert.equal(clicks, automatic ? 1 : 0);
+    const values = automatic
+      ? typed
+      : Array.from(
+          p.doc.querySelectorAll('input:not([type="submit"])'),
+          (node) => node.value,
+        );
+    assert.deepEqual(
+      values,
+      count === 1
+        ? [account.accountEmail]
+        : [account.accountEmail, account.accountPassword],
+    );
+    assert.deepEqual(
+      attempts,
+      automatic
+        ? ["check", "begin", "succeeded"].map((action) => [
+            action,
+            site === "icims" ? "identify" : "sign-in",
+          ])
+        : [],
+    );
+  });
+}
+
+for (const [site, url, html] of [
+  [
+    "tiktok",
+    "https://lifeattiktok.com/create-account",
+    '<form><input id="email"><input id="password" type="password"><button>Create</button></form>',
+  ],
+  [
+    "successfactors",
+    "https://career5.successfactors.eu/register",
+    '<form><input id="fbclc_userName"><input id="fbclc_emailConf"><input type="password" id="fbclc_pwd"><input type="password" id="fbclc_pwdConf"><button id="fbclc_createAccountButton">Create Account</button></form>',
+  ],
+  [
+    "dayforce",
+    "https://dfid.dayforcehcm.com/globalidentity/account/register",
+    '<form id="registrationForm"><input id="firstName"><input id="lastName"><input id="emailAddress"><input id="confirmEmailAddress"><input id="password" type="password"><input id="confirmPassword" type="password"><button>Create Account</button></form>',
+  ],
+  [
+    "ultipro",
+    "https://example.ultipro.com/register",
+    '<form id="register_form"><input id="FirstName"><input id="FamilyName"><input id="Email"><input id="Password" type="password"><input id="ConfirmPassword" type="password"><input id="PhoneNumber"><button>Create Account</button></form>',
+  ],
+]) {
+  test(`${site}: registration stays with the person even when every automatic setting is enabled`, async (t) => {
+    const p = await adapterPage(t, { site, url, html });
+    const controller = new p.w.AbortController();
+    p.w.addEventListener("pagehide", () => controller.abort());
+    p.w.jobsBindLifecycle(controller.signal);
+    const ctx = {
+      signal: controller.signal,
+      get isInvalid() {
+        return controller.signal.aborted;
+      },
+      onInvalidated: (fn) => controller.signal.addEventListener("abort", fn),
+    };
+    let clicks = 0;
+    p.doc.querySelector("button").onclick = () => clicks++;
+    p.w.chrome.runtime.sendMessage = async () =>
+      assert.fail("registration cannot request an automatic sign-in attempt");
+    await p.w[site + "RunApplication"]({
+      ctx,
+      accountSettings: account,
+      autofillSettings: {
+        autoStart: true,
+        autoClickNextPage: true,
+        autoSubmit: true,
+      },
+      setMessage: (phase) => p.phases.push(phase),
+      getProfile: async () => profile,
+    });
+    assert(
+      await p.w.JobsDOMWait.until(() => p.phases.includes("create-account"), {
+        timeout: 3000,
+      }),
+    );
+    assert.equal(clicks, 0);
+    assert.equal(
+      p.doc.querySelector('input[type="password"]').value,
+      account.accountPassword,
+    );
+  });
+}
+
+test("a password reset never presses Continue, and pausing during account fill stops the next field", async (t) => {
+  const p = await adapterPage(t, {
+    site: "tiktok",
+    url: "https://lifeattiktok.com/reset-password",
+    html: '<form><input id="email"><input id="password" type="password"><button>Continue</button></form>',
+  });
+  let clicks = 0;
+  p.doc.querySelector("button").onclick = () => clicks++;
+  const initial = new p.w.AbortController();
+  p.w.addEventListener("pagehide", () => initial.abort());
+  p.w.jobsBindLifecycle(initial.signal);
+  await p.w.tiktokRunApplication({
+    accountSettings: account,
+    autofillSettings: { autoClickNextPage: true },
+    setMessage: (phase) => p.phases.push(phase),
+    ctx: { isInvalid: false },
+    getProfile: () => assert.fail("reset does not fetch a Profile"),
+  });
+  assert(
+    await p.w.JobsDOMWait.until(() => p.phases.includes("reset-account"), {
+      timeout: 3000,
+    }),
+  );
+  assert.equal(clicks, 0);
+  const controller = new p.w.AbortController();
+  p.w.jobsBindLifecycle(controller.signal);
+  p.doc.querySelector("#email").value = "";
+  p.doc.querySelector("#password").value = "";
+  p.doc
+    .querySelector("#email")
+    .addEventListener("input", () => controller.abort(), { once: true });
+  await p.w.tiktokFillAccount(account);
+  assert.equal(p.doc.querySelector("#password").value, "");
+});
+
+test("iCIMS candidate registration fills its credential fields but never automatically advances creation", async (t) => {
+  const p = await adapterPage(t, {
+    site: "icims",
+    url: "https://example.icims.com/jobs/123/engineer/candidate",
+    html: '<form><div class="iCIMS_CandidatePage"><input id="PersonProfileFields.Login"><input id="PersonProfileFields.Password" type="password"><input id="PersonProfileFields.Password_Confirm" type="password"><button>Next</button></div></form>',
+  });
+  const navigation = [];
+  const controller = new p.w.AbortController();
+  p.w.addEventListener("pagehide", () => controller.abort());
+  p.w.jobsBindLifecycle(controller.signal);
+  p.w.JobsAutomatic = {
+    advance: async (options) => navigation.push(options.action),
+  };
+  await p.w.icimsRunApplication({
+    accountSettings: account,
+    autofillSettings: { autoClickNextPage: true },
+    ctx: { isInvalid: false },
+    setMessage: (phase) => p.phases.push(phase),
+    getProfile: async () => profile,
+  });
+  assert(
+    await p.w.JobsDOMWait.until(() => p.phases.includes("create-account"), {
+      timeout: 3000,
+    }),
+  );
+  assert.deepEqual(navigation, ["fill"]);
+  assert.equal(
+    p.doc.getElementById("PersonProfileFields.Password_Confirm").value,
+    account.accountPassword,
+  );
+});
+
+test("a sign-in form re-rendered at the same address after the press is a failure, never a second press", async (t) => {
+  const form =
+    '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><button data-automation-id="signInSubmitButton">Sign In</button></form>';
+  const p = await adapterPage(t, {
+    site: "workday",
+    url: "https://example.wd5.myworkdayjobs.com/en-US/careers/login",
+    html: "<main>" + form + "</main>",
+  });
+  const controller = new p.w.AbortController();
+  p.w.addEventListener("pagehide", () => controller.abort());
+  p.w.jobsBindLifecycle(controller.signal);
+  const ctx = {
+    signal: controller.signal,
+    get isInvalid() {
+      return controller.signal.aborted;
+    },
+    onInvalidated: (fn) => controller.signal.addEventListener("abort", fn),
+  };
+  let clicks = 0,
+    attempted = false;
+  const actions = [];
+  // The site unmounts the form while it checks the password, then shows it
+  // again (new nodes, same address) with its error.
+  const press = (event) => {
+    event.preventDefault();
+    clicks++;
+    p.doc.querySelector("form").remove();
+    setTimeout(() => {
+      p.doc.querySelector("main").innerHTML = form;
+      p.doc.querySelector("button").onclick = press;
+    }, 50);
+  };
+  p.doc.querySelector("button").onclick = press;
+  p.w.chrome.runtime.sendMessage = async (message) => {
+    actions.push(message.action);
+    if (message.action === "check") return { data: { attempted } };
+    if (message.action === "begin") attempted = true;
+    if (message.action === "succeeded") attempted = false;
+    return { data: { ok: true } };
+  };
+  await p.w.workdayRunApplication({
+    ctx,
+    accountSettings: account,
+    autofillSettings: { autoClickNextPage: true },
+    setMessage: (phase) => p.phases.push(phase),
+    getProfile: () => assert.fail("sign-in must not fetch a Profile"),
+  });
+  assert(await until(() => p.phases.includes("sign-in-failed")));
+  await delay(300);
+  assert.equal(clicks, 1);
+  assert.equal(actions.includes("succeeded"), false);
+  assert.equal(attempted, true, "the unaccepted attempt stays recorded");
+  // End the page session before the window closes.
+  controller.abort();
+  await delay(50);
+});

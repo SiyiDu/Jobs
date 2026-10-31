@@ -224,8 +224,8 @@ test("Greenhouse job boards fill in one pipeline run: bindings, history rows, ru
   const f = fixture(t);
   await f.run(false);
   await f.until(
-    () => f.phases.includes("page-complete"),
-    "the single run reaches page-complete",
+    () => f.phases.includes("ready-submit"),
+    "the single run reaches ready-submit",
   );
   assert.equal(f.value("first_name"), "Ada");
   assert.equal(f.value("last_name"), "Lovelace");
@@ -312,7 +312,7 @@ test("an upload that is never confirmed holds the step: rules and AI still run, 
   const f = fixture(t, { resume, uploadConfirms: false });
   await f.run(true);
   await f.until(
-    () => f.phases.includes("complete-manually"),
+    () => f.phases.includes("plugin-error"),
     "the step ends for manual handling",
   );
   assert.deepEqual(JSON.parse(JSON.stringify(f.uploads)), ["#resume"]);
@@ -336,7 +336,7 @@ test("a confirmed upload continues to one submit; a Profile without a resume ski
   assert.deepEqual(JSON.parse(JSON.stringify(f.uploads)), ["#resume"]);
   const g = fixture(t, { resume: {} });
   await g.run(false);
-  await g.until(() => g.phases.includes("page-complete"), "no resume, no hold");
+  await g.until(() => g.phases.includes("ready-submit"), "no resume, no hold");
   assert.equal(g.uploads.length, 0);
   assert(g.notes.some((note) => note.type === "auto_upload_skipped"));
 });
@@ -366,7 +366,7 @@ test("the legacy boards form runs as the same single pipeline", async (t) => {
   try {
     await f.run(false);
     await f.until(
-      () => f.phases.includes("page-complete"),
+      () => f.phases.includes("ready-submit"),
       "the legacy run completes",
     );
     assert.equal(f.value("first_name"), "Ada");
@@ -414,7 +414,7 @@ for (const old of [false, true])
         '<div class="field"><label id="question_manual-label" for="question_manual">Office preference (optional)</label><input id="question_manual"></div>',
       );
       await f.run(false, true);
-      await f.until(() => f.phases.includes("page-complete"), "fill completes");
+      await f.until(() => f.phases.includes("ready-submit"), "fill completes");
       f.answerers.check(f.doc.querySelector("form"));
       const handlers = {},
         captured = [];
@@ -462,7 +462,7 @@ test("legacy demographic bindings use the shared unique-option rules once", asyn
   try {
     await f.run(false);
     await f.until(
-      () => f.phases.includes("page-complete"),
+      () => f.phases.includes("ready-submit"),
       "demographics completes",
     );
     assert.deepEqual(

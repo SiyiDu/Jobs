@@ -158,7 +158,7 @@ test("IForm respects automatic-next off even when its Submit is available", asyn
   );
   await f.run();
   assert.equal(f.submits(), 0);
-  assert.equal(f.phases.includes("page-complete"), true);
+  assert.equal(f.phases.includes("ready-next"), true);
 });
 
 test("IForm clicks only the bottom Submit and leaves Save & Return Later alone", async (t) => {

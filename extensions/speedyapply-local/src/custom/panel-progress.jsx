@@ -14,11 +14,13 @@ import { jobLabel } from "./console-model.js";
 // What the plugin does once the page is filled, from the person's settings.
 function nextStep(settings) {
   if (!settings) return "";
-  if (!settings.autoClickNextPage) return "填好本页后停下，由你在网页继续";
+  if (!settings.autoClickNextPage) return "填好本页后停下，等你点下一步";
   return settings.autoSubmit
     ? "填好后自动翻页，最后一页自动提交"
     : "填好后自动翻页，最后一页停下等你提交";
 }
+
+const runLabels = { start: "开始", pause: "暂停", resume: "继续" };
 
 // One task card: what is happening, what is left, and the next action.
 // A live review owns its questions and the page's remaining items.
@@ -39,6 +41,14 @@ export function PanelProgress({
     : 0;
   const blockers = review ? [] : readCompletionIssues(state.status?.blockers);
   const agent = state.operator && state.operator.mode !== "person";
+  // One button follows the application: 开始 before it starts, 暂停 while it
+  // runs, 继续 once paused. A submitted application has nothing to control.
+  const runAction =
+    group === "submitted"
+      ? ""
+      : { ready: "start", started: "pause", paused: "resume" }[
+          state.status?.run
+        ] || "";
   const job = jobLabel({
     jobTitle: state.job?.title,
     company: state.job?.company,
@@ -60,9 +70,9 @@ export function PanelProgress({
     };
   }, []);
   useEffect(() => onState?.(state), [state]);
-  async function act(action) {
+  async function act(action, fieldId = undefined) {
     try {
-      await state.statusAction?.(action);
+      await state.statusAction?.(action, fieldId);
     } catch (error) {
       setError(error.message);
     }
@@ -123,7 +133,14 @@ export function PanelProgress({
             <ul aria-label="待完成项">
               {blockers.map((item) => (
                 <li key={item.fieldId}>
-                  <span>{issueQuestion(item)}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="web-question"
+                    onPress={() => void act("locate", item.fieldId)}
+                  >
+                    {issueQuestion(item)}
+                  </Button>
                   <span className="popup-hint">
                     {completionIssueLabels[item.reason]}
                   </span>
@@ -132,17 +149,30 @@ export function PanelProgress({
             </ul>
           </div>
         )}
-        {state.status?.canFill &&
-          !review &&
-          !["working", "submitted"].includes(group) && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => void act("draft")}
-            >
-              准备本页回答
-            </Button>
-          )}
+        {(runAction || state.status?.canFill) && (
+          <div className="panel-actions">
+            {runAction && (
+              <Button
+                size="sm"
+                variant={runAction === "pause" ? "ghost" : "primary"}
+                onPress={() => void act(runAction)}
+              >
+                {runLabels[runAction]}
+              </Button>
+            )}
+            {state.status?.canFill &&
+              !review &&
+              !["working", "submitted"].includes(group) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => void act("draft")}
+                >
+                  准备本页回答
+                </Button>
+              )}
+          </div>
+        )}
         {state.status?.dismissible && (
           <div className="panel-actions">
             {state.status.canRestore && (

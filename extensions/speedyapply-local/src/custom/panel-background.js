@@ -65,6 +65,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (tabUpdates.get(tabId) === update) tabUpdates.delete(tabId);
   });
 });
+// Commands the page's own operator (the side panel, or an AI page tool) may
+// give: prepare this page's answers, and start, pause or continue applying.
+const pageActions = ["draft", "refill", "start", "pause", "resume"];
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === "jobs:panel-open") {
     if (sender.id !== chrome.runtime.id || !sender.tab?.windowId) return;
@@ -123,6 +126,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             ? message.phase
             : "",
         canFill: message.canFill === true,
+        run: ["ready", "started", "paused"].includes(message.run)
+          ? message.run
+          : "",
         canRestore: message.canRestore === true,
         dismissible: message.dismissible === true,
       });
@@ -183,15 +189,26 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         !status ||
         status.url !== tab.url ||
         status.id !== message.id ||
-        !["restore", "dismiss", "draft", "refill"].includes(message.action) ||
+        ![...pageActions, "restore", "dismiss", "locate"].includes(
+          message.action,
+        ) ||
+        (message.action === "locate" &&
+          !status.blockers?.some(
+            (issue) => issue.fieldId === message.fieldId,
+          )) ||
         (pageAction &&
-          (!["draft", "refill"].includes(message.action) ||
+          (!pageActions.includes(message.action) ||
             status.documentId !== message.documentId))
       )
         throw Error("页面已变化，请检查当前岗位。");
       return chrome.tabs.sendMessage(
         tab.id,
-        { type: "jobs:status-command", id: status.id, action: message.action },
+        {
+          type: "jobs:status-command",
+          id: status.id,
+          action: message.action,
+          ...(message.action === "locate" ? { fieldId: message.fieldId } : {}),
+        },
         { documentId: status.documentId },
       );
     }

@@ -7,6 +7,7 @@ import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsWorkdayControls } from "../../../src/custom/workday-controls.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { jobsAccountStep } from "../shared/application-steps.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -20,22 +21,52 @@ import {
   jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
+  jobsWaitForXPathRemoval,
   jobsWatchXPathPresence,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatFullName,
   jobsProfileWebsiteEntries,
 } from "../shared/profile-format.js";
-async function workdayFillAccount(email, password) {
-  await jobsFillAccount([
-    { find: `input[data-automation-id='email']`, value: email },
-    { find: `input[data-automation-id='password']`, value: password },
-    { find: `input[data-automation-id='verifyPassword']`, value: password },
-    {
-      find: `input[data-automation-id='createAccountCheckbox']`,
-      topic: "consent",
-    },
-  ]);
+function workdayFillAccount(email, password, canProceed = () => true) {
+  return jobsFillAccount(
+    [
+      { find: `input[data-automation-id='email']`, value: email },
+      { find: `input[data-automation-id='password']`, value: password },
+      { find: `input[data-automation-id='verifyPassword']`, value: password },
+      {
+        find: `input[data-automation-id='createAccountCheckbox']`,
+        topic: "consent",
+      },
+    ],
+    { canProceed },
+  );
+}
+// Sign-in is a step of the application. The person's 自动下一页 setting
+// presses Sign In, once per site and browser session; a sign-in the person or
+// the browser's password manager filled stays theirs. Registration and reset
+// are filled and left for the person to press.
+async function workdayAccountStep(
+  kind,
+  button,
+  account,
+  settings,
+  report,
+  ctx,
+) {
+  return jobsAccountStep({
+    kind,
+    button,
+    settings,
+    report,
+    ctx,
+    fill: (canProceed) =>
+      workdayFillAccount(
+        account?.accountEmail,
+        account?.accountPassword,
+        canProceed,
+      ),
+  });
 }
 async function workdayAddRepeatedSection(addButtonXPath, sectionXPath) {
   const reader = JobsControlFields.create(document),
@@ -661,13 +692,19 @@ async function workdayFillQuestionnaire(
 async function workdayReadUnresolvedResponses(pageXPath, answered) {
   return JobsFormPipeline.unresolved(jobsFindXPath(pageXPath), answered);
 }
+// A failed step names its cause: the site, the Profile, or the plugin itself.
+function workdayFailurePhase(error) {
+  if (JobsControlFields.create(document).pageFailure()) return "site-error";
+  return /Profile/.test(error?.message || "")
+    ? "profile-unavailable"
+    : "plugin-error";
+}
 async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
   JobsDiagnostics?.note(
     "review_submit_policy",
     null,
     settings.autoSubmit ? "auto_submit_enabled" : "auto_submit_disabled",
   );
-  if (!settings.autoSubmit) setMessage("ready-submit");
   (await workdayTrackReviewSubmitClick(Boolean(settings.saveApplications)),
     await JobsAutomatic.advance({
       root: document.querySelector(
@@ -676,6 +713,7 @@ async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
       profile: jobsProfile,
       review: true,
       action: settings.autoSubmit ? "submit" : "fill",
+      stopBefore: "submit",
       selector: JobsPlatformConfig.structure.workday.next,
       setMessage,
     }));
@@ -794,6 +832,7 @@ async function workdayRunApplication({
           autofillSettings && autofillSettings.autoClickNextPage
             ? "next"
             : "fill",
+        stopBefore: "next",
         selector: next,
         fill: (current) => r(a, current),
       });
@@ -803,52 +842,31 @@ async function workdayRunApplication({
         null,
         error.message || String(error),
       );
-      setMessage(
-        JobsControlFields.create(document).pageFailure()
-          ? "site-error"
-          : "complete-manually",
-      );
+      setMessage(workdayFailurePhase(error));
     }
   }
-  if (accountSettings.accountEmail || accountSettings.accountPassword) {
-    let e = `//*[@data-automation-id='signInSubmitButton']`;
-    jobsWatchXPathPresence(e, () =>
-      a(
-        () =>
-          workdayFillAccount(
-            accountSettings.accountEmail,
-            accountSettings.accountPassword,
-          ),
-        e,
-      ),
-    );
-    let t = `//*[@data-automation-id='createAccountSubmitButton']`;
-    jobsWatchXPathPresence(t, () =>
-      a(
-        () =>
-          workdayFillAccount(
-            accountSettings.accountEmail,
-            accountSettings.accountPassword,
-          ),
-        t,
-      ),
-    );
-    let n = `//*[@data-automation-id='resetPasswordButton']`;
-    jobsWatchXPathPresence(n, () =>
-      a(
-        () =>
-          workdayFillAccount(
-            accountSettings.accountEmail,
-            accountSettings.accountPassword,
-          ),
-        n,
-      ),
-    );
-  }
-  jobsWaitForXPathNodes(`//*[@data-automation-id='applyManually']`).then(() => {
-    autofillSettings.autoClickNextPage &&
-      jobsClick(`//*[@data-automation-id='applyManually']`, !0);
-  });
+  if (accountSettings.accountEmail || accountSettings.accountPassword)
+    for (const [kind, id] of [
+      ["sign-in", "signInSubmitButton"],
+      ["create-account", "createAccountSubmitButton"],
+      ["reset", "resetPasswordButton"],
+    ]) {
+      const button = `//*[@data-automation-id='${id}']`;
+      jobsWatchXPathPresence(button, () =>
+        a(
+          () =>
+            workdayAccountStep(
+              kind,
+              button,
+              accountSettings,
+              autofillSettings,
+              setMessage,
+              context,
+            ),
+          button,
+        ),
+      );
+    }
   let s = JobsPlatformConfig.structure.workday.resumeRootXPath;
   jobsWaitForXPathNodes(s).then(() =>
     o(
@@ -937,7 +955,7 @@ async function workdayRunApplication({
           null,
           error.message || String(error),
         );
-        setMessage("complete-manually");
+        setMessage(workdayFailurePhase(error));
       }
     }));
 }

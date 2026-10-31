@@ -3,6 +3,9 @@ export function effectiveAutofillSettings(data) {
   return {
     enabled: data.autofillEnabled !== false,
     autofillSettings: {
+      // Applications start as soon as their page is recognized unless the
+      // person chose to start each one from the side panel.
+      autoStart: true,
       autoClickNextPage: false,
       autoSubmit: false,
       ...data.settings?.autofillSettings,

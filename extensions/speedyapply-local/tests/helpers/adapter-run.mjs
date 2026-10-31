@@ -44,6 +44,7 @@ const shared = await Promise.all(
   [
     "profile-format",
     "dom-controls",
+    "application-steps",
     "step-watcher",
     "answer-helpers",
     "response-capture",

@@ -1,17 +1,24 @@
 // Ordering and progress for the answer console. Pure functions over the
 // worker's tab snapshot; the page documents stay the only source of answers.
-import { statusGroup, statusLabels } from "./status-catalog.js";
+import { statusGroup, statusLabels, waitingGroups } from "./status-catalog.js";
 
 // A page with answers to confirm here leads the "needs you" group.
 export const hasReview = (row) => !!(row.review?.data || row.reviewPending);
 
-/** @returns {"attention"|"working"|"submitted"|"idle"} */
+/** @returns {"error"|"attention"|"ready"|"working"|"submitted"|"idle"} */
 export function pageGroup(row) {
   return hasReview(row) ? "attention" : statusGroup(row.status?.phase || "");
 }
 
 export const groupLabels = statusLabels;
-const rank = { attention: 1, working: 2, idle: 3, submitted: 4 };
+const rank = {
+  error: 1,
+  attention: 2,
+  ready: 3,
+  working: 4,
+  idle: 5,
+  submitted: 6,
+};
 const pageRank = (row) => (hasReview(row) ? 0 : rank[pageGroup(row)]);
 
 export function orderPages(rows) {
@@ -41,7 +48,9 @@ export function consoleSummary(rows) {
   const counts = {
     pages: 0,
     questions: 0,
+    error: 0,
     attention: 0,
+    ready: 0,
     submitted: 0,
     working: 0,
     total: rows.length,
@@ -108,7 +117,8 @@ export function filterOptions(options, query) {
 export function choosePage(rows, selected) {
   const ordered = orderPages(rows);
   const current = ordered.find((row) => row.tabId === selected);
-  if (current && pageGroup(current) === "attention") return current.tabId;
+  if (current && waitingGroups.includes(pageGroup(current)))
+    return current.tabId;
   const next = ordered.find(hasReview);
   return next?.tabId ?? current?.tabId ?? ordered[0]?.tabId ?? null;
 }

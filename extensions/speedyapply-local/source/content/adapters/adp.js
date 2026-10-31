@@ -35,11 +35,13 @@ async function adpRunApplication({
         ...(navigation === `next`
           ? {
               action: autofillSettings.autoClickNextPage ? `next` : `fill`,
+              stopBefore: `next`,
               selector: JobsPlatformConfig.structure.adp.next,
             }
           : navigation === `submit`
             ? {
                 action: autofillSettings.autoSubmit ? `submit` : `fill`,
+                stopBefore: `submit`,
                 selector: JobsPlatformConfig.structure.adp.submit,
               }
             : { action: `fill` }),

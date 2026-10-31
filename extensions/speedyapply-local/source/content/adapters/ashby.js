@@ -65,6 +65,7 @@ async function ashbyRunApplication({
         canProceed: () => jobsLife.current(),
         setMessage: setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.ashby.submit,
         fill: (current) => ashbyFillApplication(i, jobsLife, current),
       });

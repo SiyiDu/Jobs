@@ -131,15 +131,15 @@ test("a submitted page keeps its outcome when the adapter closes its status", as
     statuses().map((message) => [message.text, message.phase]),
     [
       ["正在填写", "in-progress"],
-      ["已尝试提交，等待网站确认", "submitting"],
-      ["已尝试提交，等待网站确认", "submitting"],
-      ["已尝试提交，等待网站确认", "submitting"],
+      ["已点提交，等待网站确认", "submitting"],
+      ["已点提交，等待网站确认", "submitting"],
+      ["已点提交，等待网站确认", "submitting"],
     ],
   );
   present("confirmed");
   present(null);
   await tick();
-  assert.equal(statuses().at(-1).text, "网站已确认，投递完成");
+  assert.equal(statuses().at(-1).text, "投递成功");
   assert.equal(statuses().at(-1).phase, "confirmed");
   // A late run notification cannot erase an observed receipt.
   present("in-progress");
@@ -181,9 +181,9 @@ test("an unsubmitted page reports idle and labels every adapter phase", async (t
   assert.deepEqual(
     statuses().map((message) => [message.text, message.phase]),
     [
-      ["已识别页面，等待申请表单", "idle"],
-      ["已填好，请检查后提交", "ready-submit"],
-      ["填写已停止：检测到手动操作", "stopped-user_input"],
+      ["等待申请表单出现", "idle"],
+      ["请检查后点「提交」（未开自动提交）", "ready-submit"],
+      ["已停下：检测到你在网页操作", "stopped-user_input"],
       ["自定义提示", "message"],
     ],
   );
@@ -197,7 +197,7 @@ test("an SPA URL change re-announces the current status for the new URL", async 
   w.dispatchEvent(new w.Event("jobs:locationchange"));
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(statuses().length, before + 1);
-  assert.equal(statuses().at(-1).text, "已尝试提交，等待网站确认");
+  assert.equal(statuses().at(-1).text, "已点提交，等待网站确认");
 });
 
 test("an unconfirmed click does not mask returned-step filling, review or validation", async (t) => {
@@ -216,7 +216,7 @@ test("an unconfirmed click does not mask returned-step filling, review or valida
     assert.equal(statuses().at(-1).phase, phase);
   }
   await present("submission-unconfirmed");
-  assert.match(statuses().at(-1).text, /此前/);
+  assert.match(statuses().at(-1).text, /上次提交未确认/);
   await present("in-progress");
   assert.equal(statuses().at(-1).phase, "in-progress");
 });

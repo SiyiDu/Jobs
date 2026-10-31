@@ -38,6 +38,7 @@ async function comeetRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         target:
           jobsFindXPath(JobsPlatformConfig.structure.comeet.submitXPath) ||
           void 0,

@@ -1,4 +1,6 @@
 import { JobsPageSession } from "../../src/custom/control-content.js";
+import { jobsBindLifecycle } from "./shared/dom-controls.js";
+import { jobsOpenApplication } from "./shared/application-steps.js";
 import { adpRunApplication } from "./adapters/adp.js";
 import { ashbyRunApplication } from "./adapters/ashby.js";
 import { bamboohrRunApplication } from "./adapters/bamboohr.js";
@@ -33,7 +35,11 @@ import { tiktokRunApplication } from "./adapters/tiktok.js";
 import { ultiproRunApplication } from "./adapters/ultipro.js";
 import { workableRunApplication } from "./adapters/workable.js";
 import { workdayRunApplication } from "./adapters/workday.js";
-function jobsRunAdapter({ id, script }, options) {
+function jobsRunAdapter({ id, script, entry = undefined }, options) {
+  // Waits and watchers the adapter starts end with its page session, so a
+  // paused or restarted application leaves nothing behind that writes later.
+  jobsBindLifecycle(options.ctx?.signal);
+  if (options.entering) return jobsOpenApplication(entry, options);
   // The route owns its protocol identity; JavaScript names are only for debugging.
   return JobsPageSession.run(script, { ...options, jobsAdapterId: id });
 }
@@ -41,6 +47,14 @@ var jobsAdapterRoutes = [
   {
     id: "workday",
     script: workdayRunApplication,
+    entry: {
+      page: /^https?:\/\/[^/?#]+\.(?:myworkdayjobs|myworkdaysite)\.com\/(?![^?#]*\/apply(?:[/?#]|$))[^?#]*\/job\/[^?#]+(?:[?#].*)?$/,
+      form: '[data-automation-id="applyFlowPage"],[data-automation-id="ApplyFlowPage"]',
+      steps: [
+        'a[data-automation-id="adventureButton"]',
+        'a[data-automation-id="applyManually"]',
+      ],
+    },
     pattern: RegExp(`^https?://[^/?#]*\\.(myworkdayjobs|myworkdaysite)\\.com/`),
   },
   {
@@ -55,7 +69,13 @@ var jobsAdapterRoutes = [
   {
     id: "lever",
     script: leverRunApplication,
-    pattern: RegExp(`^https?://jobs(?:\\.[a-z]+)?\\.lever\\.co/[^/]+/[^/]+/.*`),
+    entry: {
+      page: /^https?:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/[^/?#]+\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: "#application-form",
+      steps: ['a[data-qa="show-page-apply"]'],
+    },
+    pattern:
+      /^https?:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/[^/?#]+\/[^/?#]+(?:[/?#].*)?$/,
   },
   {
     id: "successfactors",
@@ -67,16 +87,32 @@ var jobsAdapterRoutes = [
   {
     id: "icims",
     script: icimsRunApplication,
+    entry: {
+      page: /^https?:\/\/[^/?#]+\.icims\.(?:com|eu)\/jobs\/\d+\/(?:[^/?#]+\/)?job\/?(?:[?#].*)?$/,
+      form: ".iCIMS_LoginPage,.iCIMS_CandidatePage",
+      frame: "iframe#icims_content_iframe",
+      steps: [{ find: "a", name: "Apply for this job online" }],
+    },
     pattern: RegExp(`^https?://[^/?#]+\\.icims\\.(com|eu)/.*`),
   },
   {
     id: "workable",
     script: workableRunApplication,
+    entry: {
+      page: /^https:\/\/apply\.workable\.com\/[^/?#]+\/j\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: 'form[data-ui="application-form"]',
+      steps: ['a[data-ui="apply-button"]'],
+    },
     pattern: RegExp(`^https://apply\\.workable\\.com/`),
   },
   {
     id: "rippling",
     script: ripplingRunApplication,
+    entry: {
+      page: /^https:\/\/ats\.rippling\.com\/[^/?#]+\/jobs\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: "main#main-content form,form#job-application-form",
+      steps: ['button[data-testid="Apply now"]'],
+    },
     pattern: RegExp(
       `^https?://(?:ats\\.rippling\\.com/[^/]+/jobs(?:/.*|\\?.*|$)|[^/]*\\.rippling-ats\\.com/job/[^/]+(?:/.*)?)`,
     ),
@@ -84,6 +120,11 @@ var jobsAdapterRoutes = [
   {
     id: "breezy",
     script: breezyRunApplication,
+    entry: {
+      page: /^https:\/\/[^/?#]+\.breezy\.hr\/p\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: ".application-container",
+      steps: ['a[href$="/apply"]'],
+    },
     pattern: RegExp(`^https://[^/]*\\.breezy\\.hr/p/[a-z0-9-]+`),
   },
   {
@@ -96,6 +137,11 @@ var jobsAdapterRoutes = [
   {
     id: "ashby",
     script: ashbyRunApplication,
+    entry: {
+      page: /^https:\/\/jobs\.ashbyhq\.com\/[^/?#]+\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: '[aria-labelledby="job-application-form"]',
+      steps: [{ find: 'button,[role="button"]', name: "Apply for this Job" }],
+    },
     pattern: RegExp(`^https://jobs\\.ashbyhq\\.com/.*`),
   },
   {
@@ -108,6 +154,11 @@ var jobsAdapterRoutes = [
   {
     id: "paylocity",
     script: paylocityRunApplication,
+    entry: {
+      page: /^https:\/\/recruiting\.paylocity\.com\/Recruiting\/Jobs\/Details\/\d+\/?(?:[?#].*)?$/i,
+      form: "#pcty-wr-apply-info",
+      steps: ['a[href*="/Recruiting/Jobs/Apply/"]'],
+    },
     pattern: RegExp(
       `^https://recruiting\\.paylocity\\.com/Recruiting/Jobs/.*`,
       `i`,
@@ -126,12 +177,24 @@ var jobsAdapterRoutes = [
   {
     id: "pinpoint",
     script: pinpointRunApplication,
+    entry: {
+      page: /^https:\/\/[^/?#]+\/(?:[a-z]{2}\/)?postings\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: "form#application-form",
+      steps: ['a[href$="/applications/new"]'],
+    },
+    selector:
+      'a[href*="/postings/"][href$="/applications/new"],a[href^="https://app.pinpointhq.com/auth/"]',
     pattern: RegExp(`^https://[^/]+\\.pinpointhq\\.com/.*`),
   },
   {
     id: "comeet",
     script: comeetRunApplication,
-    pattern: RegExp(`^https://www\\.comeet\\.co/jobs/.*/apply.*`),
+    entry: {
+      page: /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/(?![^?#]*\/apply(?:[/?#]|$))[^?#]+(?:[?#].*)?$/,
+      form: 'form#applyForm,iframe[title="Job Application form"]',
+      steps: ['button#showApplyForm[data-qa="applyButton"]'],
+    },
+    pattern: /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/.+/,
   },
   {
     id: "gusto",
@@ -148,6 +211,11 @@ var jobsAdapterRoutes = [
   {
     id: "adp",
     script: adpRunApplication,
+    entry: {
+      page: /^https:\/\/workforcenow\.adp\.com\/mascsr\//,
+      form: '#guestFirstName,[name="loginView"],.personal-step-container,#resumeUploadContainer,.questions-main-container,.applicationvsid-main-container,.self-attestation-container',
+      steps: ["button#recruitment_jobDescription_candidateApply"],
+    },
     pattern: RegExp(
       `^https://workforcenow\\.adp\\.com/mascsr/.*(\\?.*jobId=\\d+)?`,
     ),
@@ -155,8 +223,13 @@ var jobsAdapterRoutes = [
   {
     id: "jobvite",
     script: jobviteRunApplication,
+    entry: {
+      page: /^https:\/\/jobs\.jobvite\.com\/[^/?#]+\/(?:[^/?#]+\/)?job\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: 'form[name="scopeData.applyForm"]',
+      steps: ['a[href$="/apply"]'],
+    },
     pattern: RegExp(
-      `^https://jobs\\.jobvite\\.com/[^/]+(?:/[^/]+)?/job/[^/]+/(apply|applyConfirmation)(\\?.*)?$`,
+      `^https://jobs\\.jobvite\\.com/[^/]+(?:/[^/]+)?/job/[^/?#]+(?:/(apply|applyConfirmation))?/?(?:[?#].*)?$`,
     ),
   },
   {
@@ -174,6 +247,11 @@ var jobsAdapterRoutes = [
   {
     id: "tiktok",
     script: tiktokRunApplication,
+    entry: {
+      page: /^https:\/\/(?:careers\.tiktok\.com|lifeattiktok\.com)\/search\/\d+\/?(?:[?#].*)?$/,
+      form: ".emailLogin-formWrap form,.signUp-formWrap form",
+      steps: ['button[data-tracking="job-apply-button"]'],
+    },
     pattern: RegExp(
       `^https://(careers\\.tiktok\\.com|lifeattiktok\\.com)(/.*)?$`,
     ),
@@ -194,12 +272,30 @@ var jobsAdapterRoutes = [
   {
     id: "bamboohr",
     script: bamboohrRunApplication,
+    entry: {
+      page: /^https?:\/\/[^/?#]+\.bamboohr\.com\/careers\/\d+\/?(?:[?#].*)?$/,
+      form: "form#job-application-form",
+      steps: ['button[data-bi-id="careers-site-apply-button"]'],
+    },
     pattern: RegExp(`^https?://[^/]*\\.bamboohr\\.com/careers(/.*)?$`),
   },
-  { id: "phenom", script: phenomRunApplication, selector: `head[data-ph-id]` },
+  {
+    id: "phenom",
+    script: phenomRunApplication,
+    selector: `head[data-ph-id]`,
+    entry: {
+      page: /^https:\/\/[^/?#]+\/[^?#]*\/job\/[^?#]+(?:[?#].*)?$/,
+      steps: ['a[data-ph-at-id="apply-link"]'],
+    },
+  },
   {
     id: "dayforce",
     script: dayforceRunApplication,
+    entry: {
+      page: /^https?:\/\/[^/?#]+\.dayforcehcm\.com\/[^?#]*\/jobs\/\d+\/?(?:[?#].*)?$/,
+      form: '[test-id="manual-application-dayforce-jobs"],#loginForm',
+      steps: ['button[test-id="apply-button"]'],
+    },
     pattern: RegExp(`^https?://[^/]*\\.dayforcehcm\\.com(/.*)?$`),
   },
   {
@@ -210,8 +306,13 @@ var jobsAdapterRoutes = [
   {
     id: "oracle",
     script: oracleRunApplication,
+    entry: {
+      page: /^https:\/\/[^/?#]+\.oraclecloud\.com\/hcmUI\/CandidateExperience\/[^/]+\/sites\/[^/]+\/job\/[^/?#]+\/?(?:[?#].*)?$/i,
+      form: 'input[name="primary-email"]',
+      steps: [{ find: 'button,[role="button"]', name: "APPLY NOW" }],
+    },
     pattern: RegExp(
-      `^https://[^/]+\\.oraclecloud\\.com/hcmUI/CandidateExperience/[^/]+/sites/[^/]+/job/[^/]+/apply(?:/|$)`,
+      `^https://[^/]+\\.oraclecloud\\.com/hcmUI/CandidateExperience/[^/]+/sites/[^/]+/job/[^/?#]+(?:/apply(?:/.*)?)?/?(?:[?#].*)?$`,
       "i",
     ),
   },

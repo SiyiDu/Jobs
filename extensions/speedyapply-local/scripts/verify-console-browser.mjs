@@ -128,7 +128,7 @@ try {
         index: 3,
         title: "Example · Completed application",
         url: "https://example.invalid/job/3",
-        status: { phase: "confirmed", text: "网站已确认，投递完成" },
+        status: { phase: "confirmed", text: "投递成功" },
         review: null,
       },
     ];
@@ -229,7 +229,10 @@ try {
             } else if (message.action === "confirm") {
               row.review = null;
               row.reviewPending = false;
-              row.status = { phase: "page-complete", text: "本页已填好" };
+              row.status = {
+                phase: "page-complete",
+                text: "请检查后点下一步或提交",
+              };
             }
             notify(row.tabId);
             return { ok: true };

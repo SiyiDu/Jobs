@@ -40,6 +40,7 @@ async function workableRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.workable.submit,
         fill: (current) => workableFillApplication(profile, current),
       });

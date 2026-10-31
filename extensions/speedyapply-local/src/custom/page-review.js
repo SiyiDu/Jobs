@@ -13,7 +13,9 @@ button:focus-visible{outline:2px solid #0485f7;outline-offset:2px}
 button:disabled{opacity:.5;cursor:default}
 .chip{font-size:12px;padding:1px 8px;border-radius:999px;background:#f4f4f5;color:#52525b}
 .chip[data-tone="ai"]{background:#e0f2fe;color:#075985}
+.chip[data-tone="error"]{background:#fee2e2;color:#991b1b}
 .chip[data-tone="attention"]{background:#fef3c7;color:#92400e}
+.chip[data-tone="ready"]{background:#dbeafe;color:#1e40af}
 .chip[data-tone="submitted"]{background:#dcfce7;color:#166534}
 p{margin:0;color:#3f3f46}
 .review{max-height:60vh;overflow:auto}

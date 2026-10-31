@@ -9,9 +9,9 @@ const source = await readWithDependencies(
   new URL("../src/custom/control-fields.js", import.meta.url),
   "utf8",
 );
-function fixture(t, html) {
+function fixture(t, html, url = "https://jobs.example.test/apply") {
   const w = new JSDOM(`<form>${html}</form>`, {
-    url: "https://jobs.example.test/apply",
+    url,
     runScripts: "outside-only",
   }).window;
   t.after(() => w.close());
@@ -69,6 +69,77 @@ test("numeric amount stays numeric through scan, first-pass rules and supplement
   assert.equal(submitted.field.type, "number");
   assert.equal(row.node.value, "");
   assert.equal(events, 0);
+});
+
+test("Breezy's text amount carries numeric semantics while period and prose questions stay distinct", async (t) => {
+  const h = fixture(
+    t,
+    `
+    <input name="cSalary" ng-model="candidate.salary.salary" type="text" ng-change="stripNonNumeric()" placeholder="期望薪资" required>
+    <select ng-model="candidate.salary.period" required><option value="yearly">Yearly</option></select>
+    <label>What is your salary expectation?<input id="prose" required></label>`,
+    "https://fixture.breezy.hr/p/role/apply",
+  );
+  const rows = h.reader.scan(),
+    amount = rows.find((r) => r.node.name === "cSalary"),
+    period = rows.find((r) => r.node.tagName === "SELECT");
+  assert.equal(amount.public.type, "number");
+  assert.equal(amount.node.type, "text", "the website input stays untouched");
+  assert.equal(period.public.question, "Salary period");
+  assert.equal(period.public.completion, "filled");
+  assert.equal(h.w.JobsControlFields.blocksCompletion(period.public), false);
+  assert.equal(rows.find((r) => r.node.id === "prose").public.type, "text");
+  const [question] = h.w.JobsControlFields.describeQuestions(
+    [{ node: amount.node, question: "Salary expectations", type: "text" }],
+    { root: h.root },
+  );
+  const p = { applicationData: { salaryPreference: "posted_range" } };
+  assert.equal((await h.w.JobsAnswerResolver.resolve([question], p)).length, 0);
+  assert.ok(
+    h.w.JobsProfileAnswers.resolve("What is your salary expectation?", p)
+      ?.answer,
+  );
+  const [submitted] = await prepareAnswerBatch([amount], {
+    book: { entry: () => ({}), peek: () => ({ state: "open" }) },
+    reader: h.reader,
+    binding: async () => {},
+    operation: {},
+    current: () => true,
+    assertCurrent() {},
+    isChoice: () => false,
+    leave() {
+      assert.fail("amount must reach the chooser");
+    },
+    note() {},
+  });
+  assert.equal(submitted.field.type, "number");
+  assert.equal(
+    amount.node.value,
+    "",
+    "a preference must not become an invented amount",
+  );
+});
+
+test("unlabelled native selections remain readable without becoming answerable", (t) => {
+  const h = fixture(
+    t,
+    '<select required><option value="">Choose</option><option value="night" selected>Night</option></select><input required value="fixture">',
+  );
+  let rows = h.reader.scan();
+  for (const row of rows) {
+    assert.equal(row.public.question, "Unlabelled control");
+    assert.equal(row.public.supported, false);
+    assert.equal(row.public.capabilities.read, true);
+    assert.equal(row.public.completion, "filled");
+    assert.equal(h.w.JobsControlFields.blocksCompletion(row.public), false);
+  }
+  rows[0].node.value = "";
+  rows[1].node.setCustomValidity("Rejected by site");
+  rows = h.reader.scan();
+  assert.ok(
+    rows.every((row) => h.w.JobsControlFields.blocksCompletion(row.public)),
+    "blank or invalid required fields still block",
+  );
 });
 
 test("numeric semantics use only the field's own help and numeric widget attributes", (t) => {

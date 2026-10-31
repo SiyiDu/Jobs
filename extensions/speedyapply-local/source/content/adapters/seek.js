@@ -38,11 +38,13 @@ async function seekRunApplication({
         ...(last
           ? {
               action: autofillSettings.autoSubmit ? `submit` : `fill`,
+              stopBefore: `submit`,
               selector: JobsPlatformConfig.structure.seek.submit,
               review: true,
             }
           : {
               action: autofillSettings.autoClickNextPage ? `next` : `fill`,
+              stopBefore: `next`,
               selector: JobsPlatformConfig.structure.seek.next,
             }),
         fill: fill && ((canProceed) => fill(profile, canProceed)),

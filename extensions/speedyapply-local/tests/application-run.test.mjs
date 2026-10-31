@@ -1,0 +1,392 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { readModule, functionBlock } from "./helpers/module-source.mjs";
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
+import { initializeJobMatch } from "../src/custom/job-match.js";
+import {
+  applicationRun,
+  initializeApplicationRuns,
+  signInAttempt,
+} from "../src/custom/application-run.js";
+import { JobsBrand } from "../src/custom/brand.js";
+initializeJobMatchRules();
+initializeJobMatch();
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const posting =
+  "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Boston/Intern_R1/apply/applyManually";
+const login = "https://acme.wd5.myworkdayjobs.com/en-US/careers/login";
+const other =
+  "https://other.wd1.myworkdayjobs.com/en-US/ext/job/Remote/Analyst_R2/apply";
+
+function sessionStorage() {
+  const values = new Map();
+  const messages = [];
+  let removed, created;
+  const tabs = new Map();
+  globalThis.chrome = {
+    storage: {
+      session: {
+        get: async (key) =>
+          values.has(key) ? { [key]: structuredClone(values.get(key)) } : {},
+        set: async (entries) => {
+          for (const [key, value] of Object.entries(entries))
+            values.set(key, structuredClone(value));
+        },
+        remove: async (key) => void values.delete(key),
+      },
+    },
+    tabs: {
+      onCreated: { addListener: (fn) => (created = fn) },
+      onRemoved: { addListener: (fn) => (removed = fn) },
+      sendMessage: async (tabId, message) => messages.push({ tabId, message }),
+      get: async (tabId) => tabs.get(tabId) || {},
+    },
+  };
+  return {
+    values,
+    messages,
+    tabs,
+    opened: (tab) => created(tab),
+    close: (tabId) => removed(tabId),
+  };
+}
+
+test("Jobs opener is remembered before the first read; Apply children inherit started and paused applications", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.opened({ id: 2, openerTabId: 1 });
+  assert.deepEqual(await applicationRun(2, posting, "read"), {
+    state: "",
+    fromJobs: true,
+    entered: false,
+  });
+  await applicationRun(2, posting, "start");
+  assert.deepEqual(await applicationRun(2, posting, "enter"), { ok: true });
+  store.tabs.set(2, { url: posting });
+  for (const [id, state] of [
+    [3, "started"],
+    [4, "paused"],
+  ]) {
+    if (state === "paused") await applicationRun(2, posting, "pause");
+    store.opened({ id, openerTabId: 2 });
+    assert.deepEqual(await applicationRun(id, posting, "read"), {
+      state,
+      fromJobs: true,
+      entered: true,
+    });
+  }
+  assert.deepEqual(
+    await applicationRun(5, posting, "read"),
+    { state: "", fromJobs: false, entered: false },
+    "a known posting alone is not a Jobs opener",
+  );
+});
+
+test("Apply and sign-in claims are atomic across frames and tabs, and identification has its own attempt", async () => {
+  sessionStorage();
+  await applicationRun(7, posting, "start");
+  const claims = await Promise.all([
+    applicationRun(7, posting, "enter"),
+    applicationRun(7, posting, "enter"),
+  ]);
+  assert.equal(claims.filter((result) => result.ok).length, 1);
+  await applicationRun(7, login, "read");
+  assert.deepEqual(
+    await applicationRun(7, posting, "enter"),
+    { ok: false },
+    "returning to the posting cannot press Apply again",
+  );
+  const attempts = await Promise.all([
+    signInAttempt(login, "begin"),
+    signInAttempt(login, "begin"),
+  ]);
+  assert.equal(attempts.filter((result) => result.ok).length, 1);
+  assert.deepEqual(await signInAttempt(login, "begin", "identify"), {
+    ok: true,
+  });
+  await signInAttempt(login, "succeeded", "identify");
+  assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
+});
+
+test("a tab's application keeps its started or paused state through the employer's sign-in pages and ends at another employer", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  const reading = (state) => ({ state, fromJobs: false, entered: false });
+  assert.deepEqual(await applicationRun(7, posting, "read"), reading(""));
+  assert.deepEqual(await applicationRun(7, posting, "start"), {
+    state: "started",
+  });
+  assert.deepEqual(await applicationRun(7, login, "read"), reading("started"));
+  assert.deepEqual(await applicationRun(7, login, "pause"), {
+    state: "paused",
+  });
+  assert.deepEqual(await applicationRun(7, posting, "read"), reading("paused"));
+  assert.deepEqual(await applicationRun(8, posting, "read"), reading(""));
+  await applicationRun(7, posting, "resume");
+  assert.deepEqual(
+    store.messages,
+    ["started", "paused", "started"].map((state) => ({
+      tabId: 7,
+      message: { type: "jobs:application-run-changed", state },
+    })),
+    "each run change is broadcast to every frame of its tab",
+  );
+  assert.deepEqual(await applicationRun(7, other, "read"), reading(""));
+  assert.equal(store.values.size, 0, "another employer is a new application");
+  await assert.rejects(applicationRun(7, posting, "submit"), /Unknown/);
+  await applicationRun(9, posting, "start");
+  store.close(9);
+  await delay(0);
+  assert.equal(store.values.size, 0, "closing the tab ends its application");
+});
+
+test("automatic sign-in is attempted once per site until the sign-in form is left", async () => {
+  sessionStorage();
+  assert.deepEqual(await signInAttempt(login, "check"), { attempted: false });
+  await signInAttempt(login, "begin");
+  assert.deepEqual(await signInAttempt(posting, "check"), { attempted: true });
+  assert.deepEqual(await signInAttempt(other, "check"), { attempted: false });
+  await signInAttempt(login, "succeeded");
+  assert.deepEqual(await signInAttempt(login, "check"), { attempted: false });
+  await assert.rejects(signInAttempt(login, "retry"), /Unknown/);
+});
+
+test("Dayforce identity redirects keep the pause, while another tenant starts a new application", async () => {
+  sessionStorage();
+  const page =
+    "https://jobs.dayforcehcm.com/en-US/example/candidateportal/jobs/123";
+  const identity = "https://dfid.dayforcehcm.com/globalidentity/account/login";
+  await applicationRun(20, page, "start");
+  await applicationRun(20, page, "pause");
+  assert.equal((await applicationRun(20, identity, "read")).state, "paused");
+  assert.equal((await applicationRun(20, page, "read")).state, "paused");
+  assert.equal(
+    (await applicationRun(20, page.replace("/example/", "/another/"), "read"))
+      .state,
+    "",
+  );
+});
+
+const runtime = await Promise.all(
+  [
+    "option-match",
+    "profile-answers",
+    "dom-wait",
+    "control-fields",
+    "form-pipeline",
+  ].map((name) =>
+    readWithDependencies(
+      new URL("../src/custom/" + name + ".js", import.meta.url),
+      "utf8",
+    ),
+  ),
+);
+const controls = await readModule(
+  new URL("../source/content/shared/dom-controls.js", import.meta.url),
+  "utf8",
+);
+const steps = await readModule(
+  new URL("../source/content/shared/application-steps.js", import.meta.url),
+  "utf8",
+);
+const workday = await readModule(
+  new URL("../source/content/adapters/workday.js", import.meta.url),
+  "utf8",
+);
+function page(html, url = login) {
+  const w = new JSDOM("<!doctype html><body>" + html + "</body>", {
+    url,
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  }).window;
+  const attempts = [];
+  w.chrome = {
+    runtime: {
+      sendMessage: async (message) => {
+        attempts.push(message.action);
+        return {
+          data:
+            message.action === "check"
+              ? { attempted: w.attempted === true }
+              : { ok: true },
+        };
+      },
+    },
+  };
+  runtime.forEach((code) => w.eval(code));
+  w.eval(controls);
+  w.eval(steps);
+  w.eval(functionBlock(workday, "workdayFillAccount"));
+  w.eval(functionBlock(workday, "workdayAccountStep"));
+  return { w, attempts, value: (id) => w.document.getElementById(id).value };
+}
+
+test("waits and watchers an adapter started end with its page session", async () => {
+  const { w } = page("<main></main>");
+  try {
+    const session = new w.AbortController();
+    w.jobsBindLifecycle(session.signal);
+    let settled = false,
+      seen = 0;
+    w.jobsWaitForXPathNodes("//*[@id='late']").then(() => (settled = true));
+    w.jobsWatchXPathPresence("//*[@id='late']", () => seen++);
+    const slept = w.jobsDelay(20).then(() => (settled = true));
+    session.abort("application-run");
+    w.document.querySelector("main").innerHTML = '<p id="late"></p>';
+    await delay(60);
+    assert.equal(settled, false, "a paused application writes nothing later");
+    assert.equal(seen, 0);
+    void slept;
+    const next = new w.AbortController();
+    w.jobsBindLifecycle(next.signal);
+    assert.equal((await w.jobsWaitForXPathNodes("//*[@id='late']")).length, 1);
+    assert.equal(await w.jobsWaitForXPathRemoval("//*[@id='late']", 30), null);
+  } finally {
+    w.close();
+  }
+});
+
+const signIn = `<form>
+  <input data-automation-id="email" id="email">
+  <input type="password" data-automation-id="password" id="password">
+  <button type="button" data-automation-id="signInSubmitButton" id="go">Sign In</button>
+</form>`;
+const account = {
+  accountEmail: "applicant@example.test",
+  accountPassword: "synthetic-only",
+};
+const button = "//*[@data-automation-id='signInSubmitButton']";
+
+test("Workday Sign In is pressed once when the person's settings allow it and the form is left after it", async () => {
+  const { w, attempts, value } = page(signIn);
+  try {
+    const reports = [];
+    let presses = 0,
+      submitted;
+    w.document.getElementById("go").onclick = () => {
+      presses++;
+      submitted = [value("email"), value("password")];
+      setTimeout(() => w.document.querySelector("form").remove(), 20);
+    };
+    await w.workdayAccountStep(
+      "sign-in",
+      button,
+      account,
+      { autoClickNextPage: true },
+      (phase) => reports.push(phase),
+    );
+    assert.deepEqual(submitted, [
+      account.accountEmail,
+      account.accountPassword,
+    ]);
+    assert.equal(presses, 1);
+    assert.deepEqual(reports, ["signing-in"]);
+    assert.deepEqual(attempts, ["check", "begin", "succeeded"]);
+  } finally {
+    w.close();
+  }
+});
+
+test("Workday sign-in leaves the click to the person when their settings, their own entry or an earlier attempt says so", async () => {
+  for (const scenario of [
+    { settings: {}, expected: "ready-sign-in", attempts: [] },
+    {
+      settings: { autoClickNextPage: true },
+      prefilled: true,
+      expected: "sign-in-yours",
+      attempts: [],
+    },
+    {
+      settings: { autoClickNextPage: true },
+      account: { accountEmail: account.accountEmail },
+      expected: "sign-in-yours",
+      attempts: [],
+    },
+    {
+      settings: { autoClickNextPage: true },
+      attempted: true,
+      expected: "sign-in-attempted",
+      attempts: ["check"],
+    },
+  ]) {
+    const { w, attempts, value } = page(signIn);
+    try {
+      if (scenario.prefilled)
+        w.document.getElementById("password").value = "typed-by-person";
+      w.attempted = scenario.attempted;
+      const reports = [];
+      let presses = 0;
+      w.document.getElementById("go").onclick = () => presses++;
+      await w.workdayAccountStep(
+        "sign-in",
+        button,
+        scenario.account || account,
+        scenario.settings,
+        (phase) => reports.push(phase),
+      );
+      assert.equal(presses, 0, scenario.expected);
+      assert.deepEqual(reports, [scenario.expected]);
+      assert.deepEqual(attempts, scenario.attempts);
+      assert.equal(value("email"), account.accountEmail);
+      if (scenario.prefilled)
+        assert.equal(value("password"), "typed-by-person");
+    } finally {
+      w.close();
+    }
+  }
+});
+
+test("a Sign In that does not leave the form is reported once and never pressed again", async () => {
+  const { w, attempts } = page(signIn);
+  try {
+    const reports = [];
+    // The site keeps its form after a rejected password; shorten the wait.
+    const until = w.JobsDOMWait.until;
+    w.JobsDOMWait = {
+      ...w.JobsDOMWait,
+      until: (read, options) => until(read, { ...options, timeout: 30 }),
+    };
+    await w.workdayAccountStep(
+      "sign-in",
+      button,
+      account,
+      { autoClickNextPage: true },
+      (phase) => reports.push(phase),
+    );
+    assert.deepEqual(reports, ["signing-in", "sign-in-failed"]);
+    assert.deepEqual(attempts, ["check", "begin"]);
+  } finally {
+    w.close();
+  }
+});
+
+test("Workday registration is filled and left for the person to press Create Account", async () => {
+  const { w, value, attempts } = page(`<form>
+    <input data-automation-id="email" id="email">
+    <input type="password" data-automation-id="password" id="password">
+    <input type="password" data-automation-id="verifyPassword" id="verify">
+    <button type="button" data-automation-id="createAccountSubmitButton" id="go">Create Account</button>
+  </form>`);
+  try {
+    const reports = [];
+    let presses = 0;
+    w.document.getElementById("go").onclick = () => presses++;
+    await w.workdayAccountStep(
+      "create-account",
+      "//*[@data-automation-id='createAccountSubmitButton']",
+      account,
+      { autoClickNextPage: true, autoSubmit: true },
+      (phase) => reports.push(phase),
+    );
+    assert.equal(value("verify"), account.accountPassword);
+    assert.equal(presses, 0);
+    assert.deepEqual(reports, ["create-account"]);
+    assert.deepEqual(attempts, []);
+  } finally {
+    w.close();
+  }
+});

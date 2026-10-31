@@ -1,86 +1,118 @@
 // One status vocabulary for the side panel, the page card and the answer
-// console. Pages report a phase key; every surface shows the same three
-// states (working, needs you, submitted) plus a quiet idle line.
+// console. Pages report a phase key; every surface groups it by whose turn it
+// is and whether something went wrong: working (the plugin acts), ready (the
+// page is filled; the person's settings leave the next click to them),
+// attention (a normal step only the person can take), error (the site or the
+// plugin failed), submitted, and a quiet idle line.
+// The badge names the group; the text says in one short sentence what to do,
+// naming the button. A filled page and a stopped page never share wording.
 const phases = {
-  idle: ["idle", "已识别页面，等待申请表单"],
+  idle: ["idle", "等待申请表单出现"],
   "autofill-off": ["idle", "自动填写已关闭"],
-  preparing: ["working", "正在准备本页（读取设置和档案）…"],
-  "in-progress": ["working", "正在填写"],
-  "ai-thinking": ["working", "正在准备回答"],
-  "ai-filling": ["working", "正在填写回答"],
-  checking: ["working", "正在检查答案"],
-  "awaiting-transition": ["working", "等待下一页"],
-  "uploading-resume": ["working", "正在上传简历"],
-  "restoring-previous": ["working", "正在返回上一页恢复申请资料"],
-  // An attempt is not a receipt: it stays "working" until the site answers.
-  submitting: ["working", "已尝试提交，等待网站确认"],
-  "ai-review": ["attention", "请确认答案"],
-  "complete-required": ["attention", "请检查必填或校验提示"],
-  "complete-manually": ["attention", "请在网页继续"],
-  "human-verification": ["attention", "等待你完成人机验证，请在网页操作"],
-  "profile-unavailable": ["attention", "请选择或检查本页 Profile"],
-  "page-complete": ["attention", "本页已填好，请在网页继续"],
-  "autofill-complete": ["attention", "本页已填好，请在网页继续"],
-  "ready-submit": ["attention", "已填好，请检查后提交"],
-  "submission-error": ["attention", "网站未接受提交，请检查校验提示"],
-  "submission-unconfirmed": [
+  "ready-to-start": ["idle", "已识别，点「开始」后自动投递"],
+  // The person paused this application; nothing is written or clicked.
+  paused: ["attention", "已暂停，点「继续」接着投"],
+  "signing-in": ["working", "正在登录"],
+  "opening-application": ["working", "正在打开申请表"],
+  "entry-opened": ["attention", "已点 Apply，请继续新打开的申请页面"],
+  "entry-unavailable": [
     "attention",
-    "此前提交结果待核实，不会自动重复提交",
+    "未找到可用的 Apply 入口，请在网页打开申请",
   ],
-  "site-error": ["attention", "网站返回错误"],
-  "resume-upload-failed": ["attention", "简历上传失败，请在网页手动上传"],
-  "resume-upload-timeout": ["attention", "简历上传超时，请在网页检查"],
-  "restore-previous": ["attention", "请返回上一页恢复申请资料，再继续填写"],
-  confirmed: ["submitted", "网站已确认，投递完成"],
-  "already-applied": ["submitted", "网站显示已申请，无需再次提交"],
-  "applied-record-closed": ["submitted", "网站显示已申请；投递记录已关闭"],
-  "applied-unmatched": ["submitted", "网站显示已申请；未匹配到岗位记录"],
-  "applied-synced": ["submitted", "网站显示已申请，后台已同步"],
-  "applied-recorded": ["submitted", "网站显示已申请，已记录并等待同步"],
-  "applied-sync-failed": [
-    "submitted",
-    "网站显示已申请；回填尚未确认，联网或返回页面时重试",
+  "identifying-account": ["working", "正在进入账号下一步"],
+  "ready-identify": ["ready", "已填好邮箱，请点「Next」（未开自动下一页）"],
+  "ready-account": ["ready", "已填好账号，请在网页继续"],
+  "reset-account": ["attention", "已填好，请在网页确认密码重置"],
+  "sign-in-attempted": ["attention", "本次已自动尝试过登录，请在网页自己登录"],
+  "ready-sign-in": ["ready", "已填好账号，请点「Sign In」（未开自动下一页）"],
+  "sign-in-yours": ["attention", "请在网页登录，登录后会自动继续"],
+  "sign-in-failed": ["attention", "自动登录没成功，请在网页自己登录"],
+  "create-account": [
+    "attention",
+    "已填好注册信息，请检查后点「Create Account」",
   ],
+  preparing: ["working", "正在读取 Profile 和设置"],
+  "in-progress": ["working", "正在填写"],
+  "ai-thinking": ["working", "AI 正在生成回答"],
+  "ai-filling": ["working", "正在填入 AI 回答"],
+  checking: ["working", "正在检查本页"],
+  "awaiting-transition": ["working", "已点下一步，等待新页面"],
+  "uploading-resume": ["working", "正在上传简历"],
+  "restoring-previous": ["working", "正在回上一页恢复已填内容"],
+  // An attempt is not a receipt: it stays "working" until the site answers.
+  submitting: ["working", "已点提交，等待网站确认"],
+  "ready-submit": ["ready", "请检查后点「提交」（未开自动提交）"],
+  "ready-next": ["ready", "请检查后点「下一步」（未开自动翻页）"],
+  "page-complete": ["ready", "请检查后点下一步或提交"],
+  "autofill-complete": ["ready", "请检查后点下一步或提交"],
+  "ai-review": ["attention", "有答案待你确认"],
+  "complete-required": ["attention", "有必填未答或校验未通过，请在网页补全"],
+  // The person or agent took over a field; Next/Submit is theirs as well.
+  "complete-manually": ["attention", "你已接手本页，请继续填写"],
+  "unsupported-fields": ["attention", "有插件填不了的题，请手动填写"],
+  "human-verification": ["attention", "请在网页完成人机验证"],
+  "profile-unavailable": ["attention", "Profile 不可用，请重新选择"],
+  "submission-unconfirmed": ["attention", "上次提交未确认，请先在网页核实"],
+  "restore-previous": ["attention", "请回上一页恢复已填内容"],
+  "plugin-error": ["error", "插件没能完成本页，请手动完成"],
+  "site-error": ["error", "网站报错，请看网页提示"],
+  "submission-error": ["error", "网站拒绝了提交，请看网页提示"],
+  "resume-upload-failed": ["error", "简历上传失败，请在网页手动上传"],
+  "resume-upload-timeout": ["error", "简历上传超时，请确认是否已上传"],
+  confirmed: ["submitted", "投递成功"],
+  "receipt-unsaved": ["submitted", "网站显示已投递，记录尚未保存"],
+  "already-applied": ["submitted", "网站显示已申请过"],
+  "applied-record-closed": ["submitted", "网站显示已申请过"],
+  "applied-unmatched": ["submitted", "网站显示已申请过"],
+  "applied-synced": ["submitted", "网站显示已申请过"],
+  "applied-recorded": ["submitted", "网站显示已申请过"],
+  "applied-sync-failed": ["submitted", "网站显示已申请过，记录稍后同步"],
 };
 const stopReasons = {
-  user_input: "检测到手动操作",
-  profile_changed: "本页资料已改变",
-  form_hidden: "原表单已隐藏或移除",
-  detached: "原表单已移除",
+  user_input: "检测到你在网页操作",
+  profile_changed: "Profile 已更换",
+  form_hidden: "表单已隐藏",
+  detached: "表单已移除",
   root_changed: "表单已更换",
-  url_changed: "页面地址已改变",
+  url_changed: "页面已跳转",
   page_left: "已离开页面",
-  owner_changed: "页面操作权已改变",
-  caller_invalid: "本次操作已失效",
-  expired: "本次操作已过期",
+  owner_changed: "操作者已切换",
+  caller_invalid: "操作已过期",
+  expired: "操作已过期",
 };
 
 export const statusLabels = Object.freeze({
+  error: "出错了",
   attention: "需要你处理",
+  ready: "已填好",
   working: "处理中",
   submitted: "已提交",
   idle: "未开始",
 });
 export const statusColors = Object.freeze({
+  error: "danger",
   attention: "warning",
+  ready: "accent",
   working: "default",
   submitted: "success",
   idle: "default",
 });
+// Groups in which the page waits for the person.
+export const waitingGroups = Object.freeze(["error", "attention", "ready"]);
 
 export const isPhase = (phase) =>
   Object.hasOwn(phases, phase) || /^stopped-/.test(phase || "");
 
 export function stoppedMessage(phase) {
   if (!phase?.startsWith("stopped-")) return "";
-  return "填写已停止：" + (stopReasons[phase.slice(8)] || "本次操作已取消");
+  return "已停下：" + (stopReasons[phase.slice(8)] || "操作已取消");
 }
 
 export function statusText(phase) {
   return stoppedMessage(phase) || phases[phase]?.[1] || "";
 }
 
-/** @returns {"attention"|"working"|"submitted"|"idle"} */
+/** @returns {"error"|"attention"|"ready"|"working"|"submitted"|"idle"} */
 export function statusGroup(phase) {
   if (!phase) return "idle";
   if (phase.startsWith("stopped-")) return "attention";

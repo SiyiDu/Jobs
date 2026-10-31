@@ -93,3 +93,38 @@ test("HeroUI popup reflects tab Profile changes and manual selection", async () 
     h.close();
   }
 });
+
+test("the popup names the three automation switches the page runs with", async () => {
+  const h = popupPage(async (msg) =>
+    msg.type === "jobs:popup-profile"
+      ? {
+          data: {
+            available: true,
+            bound: true,
+            kind: "intern",
+            profileName: "Intern",
+            choices: { intern: true, newgrad: true },
+            settings: {
+              enabled: true,
+              autofillSettings: {
+                autoStart: false,
+                autoClickNextPage: true,
+                autoSubmit: false,
+              },
+            },
+          },
+        }
+      : { error: "当前页面无法识别岗位" },
+  );
+  try {
+    await until(() => h.w.document.querySelector('[aria-label="更多操作"]'));
+    h.w.document.querySelector('[aria-label="更多操作"]').click();
+    await until(() =>
+      [...h.w.document.querySelectorAll('[role="menuitem"]')].some(
+        (n) => n.textContent === "自动开始关 · 自动下一页开 · 自动提交关",
+      ),
+    );
+  } finally {
+    h.close();
+  }
+});

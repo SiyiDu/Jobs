@@ -37,10 +37,26 @@ async function ultiproRunApplication({
   ctx: context,
 }) {
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
-    ultiproFillRegistration(accountSettings, await getProfile()),
+    jobsAccountStep({
+      kind: "create-account",
+      fill: async (canProceed) =>
+        ultiproFillRegistration(
+          accountSettings,
+          await getProfile(),
+          canProceed,
+        ),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
   );
   jobsWaitForXPathNodes(`//form[contains(@class, 'auth-form')]`).then(() =>
-    ultiproFillLogin(accountSettings),
+    jobsAccountStep({
+      fill: (canProceed) => ultiproFillLogin(accountSettings, canProceed),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
   );
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.ultipro.rootXPath).then(
     async ([root]) => {
@@ -57,6 +73,7 @@ async function ultiproRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit && submit ? `submit` : `fill`,
+        stopBefore: submit ? `submit` : void 0,
         target: submit || void 0,
         fill: (current) => ultiproFillApplication(profile, current),
       });
@@ -97,27 +114,37 @@ async function ultiproRecordApplication(record = true) {
     companyLink: r,
   });
 }
-async function ultiproFillRegistration(accountSettings, profile) {
-  await jobsFillAccount([
-    { find: `#FirstName`, value: profile.nameData.firstName },
-    { find: `#FamilyName`, value: profile.nameData.lastName },
-    { find: `#Email`, value: accountSettings.accountEmail },
-    { find: `#Password`, value: accountSettings.accountPassword },
-    { find: `#ConfirmPassword`, value: accountSettings.accountPassword },
-    { find: `#PhoneNumber`, value: profile.contactData.phoneNumber },
-  ]);
+async function ultiproFillRegistration(
+  accountSettings,
+  profile,
+  canProceed = () => true,
+) {
+  await jobsFillAccount(
+    [
+      { find: `#FirstName`, value: profile.nameData.firstName },
+      { find: `#FamilyName`, value: profile.nameData.lastName },
+      { find: `#Email`, value: accountSettings.accountEmail },
+      { find: `#Password`, value: accountSettings.accountPassword },
+      { find: `#ConfirmPassword`, value: accountSettings.accountPassword },
+      { find: `#PhoneNumber`, value: profile.contactData.phoneNumber },
+    ],
+    { canProceed },
+  );
 }
-async function ultiproFillLogin(accountSettings) {
-  await jobsFillAccount([
-    {
-      find: `//*[contains(@class, 'username')]//input`,
-      value: accountSettings.accountEmail,
-    },
-    {
-      find: `//*[contains(@class, 'passphrase')]//input`,
-      value: accountSettings.accountPassword,
-    },
-  ]);
+async function ultiproFillLogin(accountSettings, canProceed = () => true) {
+  return jobsFillAccount(
+    [
+      {
+        find: `//*[contains(@class, 'username')]//input`,
+        value: accountSettings.accountEmail,
+      },
+      {
+        find: `//*[contains(@class, 'passphrase')]//input`,
+        value: accountSettings.accountPassword,
+      },
+    ],
+    { canProceed },
+  );
 }
 async function ultiproFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
@@ -450,3 +477,4 @@ export {
   ultiproFillSkills,
   ultiproAddEntries,
 };
+import { jobsAccountStep } from "../shared/application-steps.js";

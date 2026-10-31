@@ -196,7 +196,7 @@ test("an in-place resume with an empty hidden filename proceeds once without upl
     f.writes.filter((id) => id === "PersonProfileFields.AddressCity").length,
     1,
   );
-  assert.equal(f.phases.at(-1), "page-complete");
+  assert.equal(f.phases.at(-1), "ready-next");
   assert.equal(f.submits(), 0);
 });
 
@@ -219,7 +219,7 @@ test("a fresh upload targets the resume even when an optional attachment comes f
     f.doc.getElementById("PersonProfileFields.AddressCity").value,
     "Boston",
   );
-  assert.equal(f.phases.at(-1), "page-complete");
+  assert.equal(f.phases.at(-1), "ready-next");
 });
 
 test("an existing pending upload is awaited without dispatching it again", async (t) => {
@@ -234,7 +234,7 @@ test("an existing pending upload is awaited without dispatching it again", async
   f.ready();
   await running;
   assert.deepEqual(f.uploads, []);
-  assert.equal(f.phases.at(-1), "page-complete");
+  assert.equal(f.phases.at(-1), "ready-next");
 });
 
 test("an unconfirmed upload returns a hold and cannot navigate", async (t) => {
@@ -249,7 +249,7 @@ test("an unconfirmed upload returns a hold and cannot navigate", async (t) => {
     ),
   );
   assert.notEqual(f.phases.at(-1), "in-progress");
-  assert.notEqual(f.phases.at(-1), "page-complete");
+  assert.notEqual(f.phases.at(-1), "ready-next");
 });
 
 test("a document leaving during upload cannot fill or navigate on its old pipeline", async (t) => {
@@ -268,5 +268,5 @@ test("upload errors exit the working state without navigating", async (t) => {
   await f.run(true);
   assert.equal(f.submits(), 0);
   assert.notEqual(f.phases.at(-1), "in-progress");
-  assert.notEqual(f.phases.at(-1), "page-complete");
+  assert.notEqual(f.phases.at(-1), "ready-next");
 });

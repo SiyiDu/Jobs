@@ -130,7 +130,7 @@ export function fieldSemantics(
     section,
     inputType: controlInputType(
       node,
-      type,
+      platform.inputType?.(node) || type,
       question,
       description.description,
       scope,

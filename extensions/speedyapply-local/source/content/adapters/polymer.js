@@ -36,6 +36,7 @@ async function polymerRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.polymer.submit,
         fill: () => polymerFillApplication(profile),
       });

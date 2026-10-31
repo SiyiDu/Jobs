@@ -43,19 +43,23 @@ test("a step navigates to Next, or submits on the last step, only when the perso
     plain(p.w.jobsStepNavigation(settings, "#next", "#submit"));
   assert.deepEqual(step({ autoClickNextPage: true }), {
     action: "next",
+    stopBefore: "next",
     selector: "#next",
   });
   assert.deepEqual(step({ autoClickNextPage: false, autoSubmit: true }), {
     action: "fill",
+    stopBefore: "next",
     selector: "#next",
   });
   p.doc.getElementById("next").remove();
   assert.deepEqual(step({ autoSubmit: true }), {
     action: "submit",
+    stopBefore: "submit",
     selector: "#submit",
   });
   assert.deepEqual(step({ autoSubmit: false, autoClickNextPage: true }), {
     action: "fill",
+    stopBefore: "submit",
     selector: "#submit",
   });
 });

@@ -894,7 +894,7 @@ export function initializeControlFields() {
             !invalid;
           const readable = details
             ? completionReadable
-            : completionReadable || supported || !!owner;
+            : completionReadable || writable || !!owner;
           const optionalSurvey = !!platform.optionalSurvey?.(node, ctx);
           // Which education entry a field belongs to is page structure (its
           // section); the rule layer uses it to pick that entry's facts.
@@ -1523,7 +1523,7 @@ export function initializeControlFields() {
               : errors.length || invalid.length
                 ? "complete-required"
                 : unsupported
-                  ? "complete-manually"
+                  ? "unsupported-fields"
                   : "page-complete",
         };
       }

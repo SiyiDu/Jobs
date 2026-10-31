@@ -4,6 +4,7 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { jobsAccountStep } from "../shared/application-steps.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -23,46 +24,59 @@ import {
   jobsFormatFullName,
   jobsFormatProfileMonth,
 } from "../shared/profile-format.js";
-async function successfactorsFillLogin(accountSettings) {
-  await jobsFillAccount([
-    { find: `#username`, value: accountSettings.accountEmail },
-    { find: `#password`, value: accountSettings.accountPassword },
-  ]);
+async function successfactorsFillLogin(
+  accountSettings,
+  canProceed = () => true,
+) {
+  return jobsFillAccount(
+    [
+      { find: `#username`, value: accountSettings.accountEmail },
+      { find: `#password`, value: accountSettings.accountPassword },
+    ],
+    { canProceed },
+  );
 }
-async function successfactorsFillRegistration(profile, accountSettings) {
+async function successfactorsFillRegistration(
+  profile,
+  accountSettings,
+  canProceed = () => true,
+) {
   const country = JobsProfileAnswers.countrySpec(profile.addressData.country);
-  await jobsFillAccount([
-    {
-      find: `//input[contains(@id,'userName')]`,
-      value: accountSettings.accountEmail,
-    },
-    {
-      find: `//input[contains(@id,'emailConf')]`,
-      value: accountSettings.accountEmail,
-    },
-    {
-      find: `//input[contains(@id,'pwd')]`,
-      value: accountSettings.accountPassword,
-    },
-    {
-      find: `//input[contains(@id,'pwdConf')]`,
-      value: accountSettings.accountPassword,
-    },
-    {
-      find: `//input[contains(@id,'fName')]`,
-      value: profile.nameData.firstName,
-    },
-    {
-      find: `//input[contains(@id,'lName')]`,
-      value: profile.nameData.lastName,
-    },
-    {
-      find: `//input[contains(@id,'phoneNumber')]`,
-      value: profile.contactData.phoneNumber,
-    },
-    { find: `//select[contains(@id,'ituCode')]`, spec: country },
-    { find: `//select[contains(@id,'country')]`, spec: country },
-  ]);
+  await jobsFillAccount(
+    [
+      {
+        find: `//input[contains(@id,'userName')]`,
+        value: accountSettings.accountEmail,
+      },
+      {
+        find: `//input[contains(@id,'emailConf')]`,
+        value: accountSettings.accountEmail,
+      },
+      {
+        find: `//input[contains(@id,'pwd')]`,
+        value: accountSettings.accountPassword,
+      },
+      {
+        find: `//input[contains(@id,'pwdConf')]`,
+        value: accountSettings.accountPassword,
+      },
+      {
+        find: `//input[contains(@id,'fName')]`,
+        value: profile.nameData.firstName,
+      },
+      {
+        find: `//input[contains(@id,'lName')]`,
+        value: profile.nameData.lastName,
+      },
+      {
+        find: `//input[contains(@id,'phoneNumber')]`,
+        value: profile.contactData.phoneNumber,
+      },
+      { find: `//select[contains(@id,'ituCode')]`, spec: country },
+      { find: `//select[contains(@id,'country')]`, spec: country },
+    ],
+    { canProceed },
+  );
 }
 // A field's input: the paged list inside its container, or its text box.
 function successfactorsList(container) {
@@ -442,12 +456,35 @@ async function successfactorsRunApplication({
   getProfile: getProfile,
   autofillSettings: autofillSettings,
   accountSettings: accountSettings,
+  ctx: context,
 }) {
   jobsWaitForXPathNodes(`//input[@id='username']`).then(() =>
-    successfactorsFillLogin(accountSettings),
+    jobsAccountStep({
+      kind: document.querySelector("#password") ? "sign-in" : "reset",
+      button: {
+        find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
+        name: "Sign In",
+      },
+      fill: (canProceed) =>
+        successfactorsFillLogin(accountSettings, canProceed),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
   );
   jobsWaitForXPathNodes(`//input[contains(@id,'userName')]`).then(async () =>
-    successfactorsFillRegistration(await getProfile(), accountSettings),
+    jobsAccountStep({
+      kind: "create-account",
+      fill: async (canProceed) =>
+        successfactorsFillRegistration(
+          await getProfile(),
+          accountSettings,
+          canProceed,
+        ),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
   );
   // The application's sections are expanded before filling.
   jobsWaitAndClick(`//a[contains(@class, "expandCollapseTxt")]`, !0).then(
@@ -465,6 +502,7 @@ async function successfactorsRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit && submit ? `submit` : `fill`,
+        stopBefore: submit ? `submit` : void 0,
         target: submit || void 0,
         fill: (current) => successfactorsFillApplication(profile, current),
       });

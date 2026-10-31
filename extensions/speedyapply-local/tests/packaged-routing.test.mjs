@@ -68,6 +68,9 @@ async function fixture(
     enabled = true,
     saveApplications = false,
     applied = false,
+    autoStart = true,
+    fromJobs = false,
+    setup = () => {},
   } = {},
 ) {
   const directory =
@@ -108,6 +111,8 @@ async function fixture(
   const w = embedded ? dom.window.frames[0] : dom.window,
     listeners = [],
     sent = [];
+  let runState = "",
+    entered = false;
   t.after(async () => {
     w.dispatchEvent(new w.Event("pagehide"));
     w.packagedJobs?.JobsDiagnostics.stop();
@@ -142,6 +147,7 @@ async function fixture(
             data: {
               enabled,
               autofillSettings: {
+                autoStart,
                 autoClickNextPage: false,
                 autoSubmit: false,
                 saveApplications,
@@ -152,6 +158,25 @@ async function fixture(
           };
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture-profile", profile } };
+        if (message.type === "jobs:application-run") {
+          if (message.action === "read")
+            return { data: { state: runState, fromJobs, entered } };
+          if (message.action === "enter") {
+            const ok = !entered;
+            entered = true;
+            return { data: { ok } };
+          }
+          runState = { start: "started", pause: "paused", resume: "started" }[
+            message.action
+          ];
+          for (const listener of [...listeners])
+            listener(
+              { type: "jobs:application-run-changed", state: runState },
+              { id: "fixture-extension" },
+              () => {},
+            );
+          return { data: { state: runState } };
+        }
         if (message.type === "jobs:application-status")
           return { data: { applied, confirmed: false } };
         if (message.type === "saveApplication") return { ok: true };
@@ -170,6 +195,7 @@ async function fixture(
       },
     },
   };
+  setup(w);
   w.eval(instrumented);
   const inspect = () => {
     let reply;
@@ -184,8 +210,134 @@ async function fixture(
     assert(!reply?.error, reply?.error);
     return reply.data;
   };
-  return { w, api: w.packagedJobs, inspect, sent };
+  const command = (action) =>
+    new Promise((resolve) => {
+      const id = sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.id;
+      for (const listener of [...listeners])
+        listener(
+          { type: "jobs:status-command", id, action },
+          { id: "fixture-extension" },
+          resolve,
+        );
+    });
+  return { w, api: w.packagedJobs, inspect, sent, command };
 }
+
+for (const [fromJobs, autoStart, automatic] of [
+  [false, true, false],
+  [true, true, true],
+  [true, false, false],
+]) {
+  test(`packaged entry respects Jobs opener=${fromJobs} and autoStart=${autoStart}`, async (t) => {
+    let clicks = 0;
+    const h = await fixture(t, {
+      url: "https://jobs.lever.co/fixture/123",
+      fromJobs,
+      autoStart,
+      html: '<a data-qa="show-page-apply" href="/fixture/123/apply">Apply</a>',
+      setup: (w) =>
+        (w.document.querySelector("a").onclick = (event) => {
+          event.preventDefault();
+          clicks++;
+        }),
+    });
+    const until = (check) => h.api.JobsDOMWait.until(check, { timeout: 3000 });
+    assert(
+      await until(() =>
+        h.sent.some(
+          (m) =>
+            m.type === "jobs:panel-status" &&
+            m.phase === (automatic ? "entry-opened" : "ready-to-start"),
+        ),
+      ),
+    );
+    assert.equal(clicks, automatic ? 1 : 0);
+    assert.equal(
+      h.sent.some((m) => m.type === "jobs:tab-profile"),
+      false,
+      "entry has no Profile/form run",
+    );
+    assert.equal(
+      h.sent.filter((m) => m.type === "jobs:panel-status").at(-1).canFill,
+      false,
+    );
+    if (!automatic) {
+      assert.equal((await h.command("start")).ok, true);
+      assert(await until(() => clicks === 1));
+    }
+    assert.equal((await h.command("pause")).ok, true);
+    assert(
+      await until(
+        () =>
+          h.sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.phase ===
+          "paused",
+      ),
+    );
+    assert.equal((await h.command("resume")).ok, true);
+    assert(
+      await until(
+        () =>
+          h.sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.phase ===
+          "entry-opened",
+      ),
+    );
+    assert.equal(clicks, 1, "resume cannot repeat Apply");
+  });
+}
+
+test("packaged same-URL entry expansion starts the form after the one Apply click", async (t) => {
+  let clicks = 0;
+  const h = await fixture(t, {
+    url: "https://fixture.bamboohr.com/careers/123",
+    fromJobs: true,
+    html: '<button data-bi-id="careers-site-apply-button">Apply</button>',
+    setup: (w) =>
+      (w.document.querySelector("button").onclick = () => {
+        clicks++;
+        w.document.body.innerHTML =
+          '<button data-bi-id="careers-site-view-description-button">查看职位描述</button><form id="job-application-form"><label>First Name<input id="firstName"></label></form>';
+      }),
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => h.sent.some((m) => m.type === "jobs:tab-profile"),
+      { timeout: 3000 },
+    ),
+    JSON.stringify({
+      clicks,
+      statuses: h.sent.filter((m) => m.type === "jobs:panel-status"),
+    }),
+  );
+  assert.equal(clicks, 1);
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.sent.some(
+          (m) => m.type === "jobs:panel-status" && m.phase === "ready-submit",
+        ),
+      { timeout: 4000 },
+    ),
+    JSON.stringify(h.sent.filter((m) => m.type === "jobs:panel-status")),
+  );
+  assert.equal(h.w.document.querySelector("#firstName").value, "Example");
+});
+
+test("packaged iCIMS iframe can open its entry without the top document holding the button", async (t) => {
+  let clicks = 0;
+  const h = await fixture(t, {
+    url: "https://example.icims.com/jobs/123/engineer/job?in_iframe=1",
+    fromJobs: true,
+    embedded: true,
+    html: '<a href="/jobs/123/engineer/login">Apply for this job online</a>',
+    setup: (w) =>
+      (w.document.querySelector("a").onclick = (event) => {
+        event.preventDefault();
+        clicks++;
+      }),
+  });
+  assert(await h.api.JobsDOMWait.until(() => clicks === 1, { timeout: 3000 }));
+  assert.notEqual(h.w, h.w.top);
+});
 
 for (const recovery of [false, true]) {
   for (const enabled of [false, true]) {
@@ -222,7 +374,7 @@ for (const recovery of [false, true]) {
       const status = h.sent
         .filter((m) => m.type === "jobs:panel-status")
         .at(-1);
-      assert.equal(status.text, "网站已确认，投递完成");
+      assert.equal(status.text, "投递成功");
       assert.equal(status.documentUrl, url);
       assert.equal(status.canFill, false);
       assert.equal(
@@ -258,7 +410,7 @@ test("packaged JazzHR confirmation reports the receipt without starting the fill
       ),
     );
     const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
-    assert.equal(status.text, "网站已确认，投递完成");
+    assert.equal(status.text, "投递成功");
     assert.equal(status.canFill, false);
     assert.equal(
       h.sent.filter((m) => m.type === "jobs:submitted-notice-observed").length,
@@ -309,13 +461,13 @@ test("packaged SmartRecruiters success startup confirms independently of the fil
       () =>
         h.sent.some(
           (m) =>
-            m.type === "jobs:panel-status" && /已申请|投递完成/.test(m.text),
+            m.type === "jobs:panel-status" && /已申请|投递成功/.test(m.text),
         ),
       { timeout: 3000 },
     ),
   );
   const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
-  assert.match(status.text, /已申请|投递完成/);
+  assert.match(status.text, /已申请|投递成功/);
   assert.equal(status.phase, "confirmed");
   assert.equal(status.documentUrl, url);
   assert.equal(status.canFill, false);
@@ -349,7 +501,7 @@ test("packaged Amazon receipt-only startup reports confirmation to the side pane
     )
       await new Promise((resolve) => setTimeout(resolve, 10));
     const statuses = h.sent.filter((m) => m.type === "jobs:panel-status");
-    assert.equal(statuses.at(-1)?.text, "网站已确认，投递完成");
+    assert.equal(statuses.at(-1)?.text, "投递成功");
     assert.equal(statuses.at(-1)?.phase, "confirmed");
     assert.equal(statuses.at(-1).canFill, false);
     assert.equal(
@@ -404,7 +556,7 @@ test("receipt-only platforms start independently, publish confirmation, and neve
     )
       await new Promise((r) => setTimeout(r, 10));
     const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
-    assert.match(status?.text || "", /已申请|投递完成/, url);
+    assert.match(status?.text || "", /已申请|投递成功/, url);
     assert.equal(status.canFill, false, url);
     assert(
       !h.sent.some((m) =>
@@ -529,7 +681,7 @@ test("packaged SmartRecruiters startup fills its custom root without a manual co
       () =>
         h.w.document.querySelector("#first-name-input").value === "Example" &&
         h.w.document.querySelector("#last-name-input").value === "Applicant" &&
-        h.inspect().phase === "page-complete",
+        h.inspect().phase === "ready-submit",
       { timeout: 5000 },
     ),
   );

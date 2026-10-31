@@ -164,8 +164,12 @@ export function Popup() {
                     textValue="自动化设置"
                   >
                     <Label>
-                      {profile.settings.enabled ? "自动填写开" : "自动填写关"}
-                      {" · 自动继续"}
+                      {"自动开始"}
+                      {profile.settings.enabled &&
+                      profile.settings.autofillSettings.autoStart !== false
+                        ? "开"
+                        : "关"}
+                      {" · 自动下一页"}
                       {profile.settings.autofillSettings.autoClickNextPage
                         ? "开"
                         : "关"}

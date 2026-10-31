@@ -25,10 +25,12 @@ import { initializeRemovalBackground } from "../../src/custom/removal-background
 import { initializeSubmissionBackground } from "../../src/custom/submission-background.js";
 import { initializeConsoleBackground } from "../../src/custom/console-background.js";
 import "../../source/background-api.js";
+import { initializeApplicationRuns } from "../../src/custom/application-run.js";
 import { initializeOperatorBackground } from "../../src/custom/operator-background.js";
 import "../../source/runtime-registration.js";
 import "../../src/custom/runtime-version.js";
 initializeOperatorBackground();
+initializeApplicationRuns();
 initializeOptionMatch();
 initializeProfileAnswers();
 

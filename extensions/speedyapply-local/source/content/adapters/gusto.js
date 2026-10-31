@@ -40,6 +40,7 @@ async function gustoRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.gusto.submit,
         fill: () => gustoFillApplication(profile),
       });

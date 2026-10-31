@@ -81,7 +81,7 @@ test("AI progress remains visible after a same-document move from posting to app
   const waiting = await h.read();
   assert.equal(waiting.review, null, "no AI answers have arrived yet");
   assert.equal(waiting.status?.phase, "ai-thinking");
-  assert.equal(waiting.status?.text, "正在准备回答");
+  assert.equal(waiting.status?.text, "AI 正在生成回答");
   assert.equal(waiting.status?.url, h.w.location.href);
   delete h.storage["jobsPanel:1:status"];
   assert.equal((await h.read()).status?.phase, "ai-thinking");
@@ -160,7 +160,7 @@ test("a missing side-panel status is restored from the current document without 
   await h.present("awaiting-transition");
   delete h.storage["jobsPanel:1:status"];
   const { status } = await h.read();
-  assert.equal(status.text, "等待下一页");
+  assert.equal(status.text, "已点下一步，等待新页面");
   assert.equal(status.phase, "awaiting-transition");
   assert.equal(status.url, url);
   assert(
@@ -223,9 +223,33 @@ test("sidebar status carries named completion blockers without copying answers a
     },
   ]);
   assert.equal(JSON.stringify(status).includes("never transport this"), false);
+  const located = [];
+  h.w.JobsPageSession.locate = (fieldId) => {
+    located.push(fieldId);
+    return { ok: true };
+  };
+  const locate = (fieldId) =>
+    h.call({
+      type: "jobs:panel-status-action",
+      tabId: 1,
+      id: status.id,
+      action: "locate",
+      fieldId,
+    });
+  assert.equal((await locate("field-1")).ok, true);
+  assert.deepEqual(located, ["field-1"]);
+  assert.ok(
+    (await locate("other-field")).error,
+    "only the displayed blockers are accepted",
+  );
+  assert.deepEqual(located, ["field-1"]);
   blockers = [];
   await h.present("page-complete");
   assert.deepEqual((await h.read()).status.blockers, []);
+  assert.ok(
+    (await locate("field-1")).error,
+    "resolved blockers cannot dispatch stale actions",
+  );
 });
 
 test("status refresh replies only after the republished record has reached storage", async (t) => {
@@ -272,7 +296,7 @@ test("the sidebar recovers after a login route report races the browser URL and 
   h.tabs.get(1).status = "complete";
   h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
   await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
-  assert.equal((await h.read()).status.text, "等待下一页");
+  assert.equal((await h.read()).status.text, "已点下一步，等待新页面");
 });
 
 test("a stale document route falls back to the new top document's current progress", async (t) => {
@@ -308,7 +332,7 @@ test("SmartRecruiters confirmation survives success-route status recovery withou
   await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
   const { status } = await h.read();
   assert.equal(status.phase, "confirmed");
-  assert.equal(status.text, "网站已确认，投递完成");
+  assert.equal(status.text, "投递成功");
   assert.equal(status.canFill, false);
 
   h.w.history.replaceState({}, "", posting.replace("11111111", "22222222"));
@@ -324,6 +348,33 @@ test("human verification progress survives panel recovery and offers no fill act
   delete h.storage["jobsPanel:1:status"];
   const { status } = await h.read();
   assert.equal(status.phase, "human-verification");
-  assert.match(status.text, /等待你完成人机验证/);
+  assert.match(status.text, /完成人机验证/);
   assert.equal(status.canFill, false);
+});
+
+test("the panel carries the application's run state and sends start, pause and continue to its page", async (t) => {
+  const h = fixture(t);
+  const actions = [];
+  h.present.run("ready", async (action) => {
+    actions.push(action);
+  });
+  await h.present("ready-to-start");
+  const { status } = await h.read();
+  assert.equal(status.run, "ready");
+  assert.equal(status.canFill, false);
+  const act = (action) =>
+    h.call({
+      type: "jobs:panel-status-action",
+      tabId: 1,
+      id: status.id,
+      action,
+    });
+  for (const action of ["start", "pause", "resume"])
+    assert.equal((await act(action)).ok, true, action);
+  assert.deepEqual(actions, ["start", "pause", "resume"]);
+  assert.ok((await act("submit")).error, "only known actions reach the page");
+  assert.deepEqual(actions, ["start", "pause", "resume"]);
+  h.present.run("bogus", null);
+  await h.present("idle");
+  assert.equal((await h.read()).status.run, "");
 });

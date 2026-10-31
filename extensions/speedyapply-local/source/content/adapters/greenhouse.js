@@ -783,7 +783,7 @@ async function greenhouseObserveConfirmation(context, setMessage, record) {
           setMessage("confirmed");
       } catch {
         if (!context.isInvalid && location.href === url)
-          setMessage("complete-manually");
+          setMessage("receipt-unsaved");
       }
     })();
     try {
@@ -855,6 +855,7 @@ async function greenhouseRunApplication({
         profile: i,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.greenhouse.olderSubmit,
         fill: (current) =>
           greenhouseLegacyFillApplication(
@@ -896,6 +897,7 @@ async function greenhouseRunApplication({
           profile: i,
           setMessage,
           action: autofillSettings.autoSubmit ? `submit` : `fill`,
+          stopBefore: `submit`,
           selector: JobsPlatformConfig.structure.greenhouse.submit,
           fill: (current) =>
             greenhouseFillApplication(

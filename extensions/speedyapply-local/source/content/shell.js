@@ -3,6 +3,7 @@ import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
 import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
+import { jobsEntryPage } from "./shared/application-steps.js";
 import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
@@ -37,6 +38,8 @@ export function lifecycle() {
       }),
     onInvalidated: (callback) =>
       controller.signal.addEventListener("abort", callback, { once: true }),
+    /** @type {string|undefined} the application's run state at its gate */
+    run: undefined,
   };
   window.addEventListener("pagehide", () => controller.abort("pagehide"), {
     once: true,
@@ -50,12 +53,17 @@ export function statusPresenter(context, { canFill = true } = {}) {
     terminal = "",
     outcomeUrl = location.href,
     last = null,
+    run = "",
+    onRun = null,
     transport = Promise.resolve();
   const perform = async (action) => {
     if (!active || !canFill || !["draft", "refill"].includes(action))
       throw Error("当前操作不可用");
     return JobsPageSession[action]();
   };
+  // Only a started application has a filling session to prepare answers in.
+  const fillable = () =>
+    canFill && !!JobsPageSession && !terminal && run === "started";
   const publish = (text, extra = {}) => {
     last = { text, extra };
     const documentUrl = location.href;
@@ -63,7 +71,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
       {
         id,
         text,
-        canFill: canFill && !!JobsPageSession && !terminal,
+        canFill: fillable(),
+        run,
         ...extra,
       },
       perform,
@@ -77,7 +86,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
             id,
             text,
             documentUrl,
-            canFill: canFill && !!JobsPageSession && !terminal,
+            canFill: fillable(),
+            run,
             ...extra,
           });
       })
@@ -112,6 +122,25 @@ export function statusPresenter(context, { canFill = true } = {}) {
         reply({ error: error.message }),
       );
       return true;
+    }
+    if (["start", "pause", "resume"].includes(message.action)) {
+      if (!onRun) {
+        reply({ error: "当前操作不可用" });
+        return;
+      }
+      onRun(message.action).then(
+        () => reply({ ok: true }),
+        (error) => reply({ error: error.message }),
+      );
+      return true;
+    }
+    if (message.action === "locate") {
+      reply(
+        JobsPageSession?.locate(message.fieldId) || {
+          error: "当前没有可定位的表单。",
+        },
+      );
+      return;
     }
     if (!available) {
       reply({ error: "当前操作不可用" });
@@ -177,22 +206,35 @@ export function statusPresenter(context, { canFill = true } = {}) {
     if (terminal) value = terminal;
     current = value || "";
     const known = isPhase(value);
-    return publish(known ? statusText(value) : value || statusText("idle"), {
+    const blockers = [
+      "ai-review",
+      "complete-required",
+      "complete-manually",
+      "unsupported-fields",
+      "plugin-error",
+      "site-error",
+      "submission-error",
+    ].includes(value)
+      ? JobsPageSession?.blockers?.() || []
+      : [];
+    const text = !known
+      ? value || statusText("idle")
+      : value === "complete-required" && blockers.length
+        ? `还有 ${blockers.length} 项要在网页补填`
+        : statusText(value);
+    return publish(text, {
       // The phase key lets every surface group pages; text stays display-only.
       phase: known ? value : value ? "message" : "idle",
-      blockers: [
-        "ai-review",
-        "complete-required",
-        "complete-manually",
-        "site-error",
-        "submission-error",
-      ].includes(value)
-        ? JobsPageSession?.blockers?.() || []
-        : [],
+      blockers,
       ...(value === "human-verification" ? { canFill: false } : {}),
     });
   };
   present.phase = () => current;
+  // ready: recognized and waiting for 开始; started; paused: waiting for 继续.
+  present.run = (state, handler) => {
+    run = state;
+    onRun = handler;
+  };
   present.availability = (data) => {
     available = data;
     publish(data.message, { canRestore: data.canRestore, dismissible: true });
@@ -273,12 +315,32 @@ async function send(message) {
   if (result?.error) throw Error(result.error);
   return result?.data ?? result;
 }
-export async function startPage(existingContext, recovery = false) {
-  const route = jobsAdapterRoutes.find(
-    (row) =>
-      row.pattern?.test(location.href) ||
-      (row.selector && document.querySelector(row.selector)),
-  );
+// The tab's application has started, is paused, or waits to be started. A new
+// one starts by itself unless the person chose to start each from the panel;
+// pressing Apply on a posting the person opened themselves also stays theirs.
+async function applicationState(config, entering) {
+  const message = { type: "jobs:application-run" };
+  const read = await send({ ...message, action: "read" }).catch(() => null);
+  if (read?.state) return read.state;
+  if (config?.autofillSettings?.autoStart === false) return "ready";
+  if (entering && !read?.fromJobs) return "ready";
+  const started = await send({ ...message, action: "start" }).catch(() => null);
+  return started?.state || "started";
+}
+const runActions = { start: "ready", resume: "paused", pause: "started" };
+export async function startPage(
+  existingContext,
+  recovery = false,
+  restart = undefined,
+) {
+  const formRoute = (row) =>
+    !!(
+      row?.pattern?.test(location.href) ||
+      (row?.selector && document.querySelector(row.selector))
+    );
+  // A posting whose Apply leads to the form is the application's entry step.
+  const route = jobsAdapterRoutes.find(formRoute);
+  const entering = !!route?.entry && jobsEntryPage(route.entry);
   const linkedIn =
     /(^|\.)linkedin\.com$/.test(location.hostname) &&
     location.pathname.startsWith("/jobs/");
@@ -306,15 +368,25 @@ export async function startPage(existingContext, recovery = false) {
     // Keep watching for a late adapter marker; metadata does not start a form.
     return false;
   }
-  const present = statusPresenter(context);
-  JobsAvailability?.attach(
-    present.availability,
-    () =>
-      !!(
-        route?.pattern?.test(location.href) ||
-        (route?.selector && document.querySelector(route.selector))
-      ),
-  );
+  const present = statusPresenter(context, {
+    canFill: formRoute(route) && !entering,
+  });
+  if (route?.entry && restart) {
+    const changed = () => {
+      if (!context.isInvalid && jobsEntryPage(route.entry) !== entering)
+        void restart();
+    };
+    const observer = new MutationObserver(changed);
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden", "aria-hidden"],
+    });
+    context.addEventListener(window, "jobs:locationchange", changed);
+    context.onInvalidated(() => observer.disconnect());
+  }
+  JobsAvailability?.attach(present.availability, () => formRoute(route));
   JobsAppliedStatus?.attach(present);
   JobsPageSession?.attachStatus?.(present);
   try {
@@ -360,6 +432,23 @@ export async function startPage(existingContext, recovery = false) {
       void present("idle");
       return true;
     }
+    const run = await applicationState(config, entering);
+    if (context.isInvalid) return true;
+    context.run = run;
+    // Every frame of the tab follows the change (watchPage restarts it):
+    // pausing ends this lifecycle with its runs, waits and watchers; starting
+    // or continuing begins a new one that reads the page as it now stands. As
+    // in any run, only replace bindings overwrite a value.
+    present.run(run, async (action) => {
+      if (runActions[action] !== run || !restart) throw Error("当前操作不可用");
+      await send({ type: "jobs:application-run", action });
+    });
+    if (run !== "started") {
+      // A posting the person opened waits for 开始 or their own Apply; once
+      // the tab reaches the form, the application starts as usual.
+      void present(run === "paused" ? "paused" : "ready-to-start");
+      return true;
+    }
     const options = {
       ctx: context,
       setMessage: present,
@@ -367,6 +456,9 @@ export async function startPage(existingContext, recovery = false) {
       accountSettings: config.accountSettings,
       getProfile: jobsGetProfile,
       jobsRecovery: recovery,
+      entering,
+      formPage: formRoute(route) && !entering,
+      restart,
     };
     await jobsRunAdapter(route, options);
     // An adapter waiting for its form reports nothing; leave "preparing".
@@ -402,6 +494,7 @@ export function watchPage() {
       started = await startPage(
         context,
         globalThis.__jobsRecoveryStart === true,
+        restart,
       );
     } finally {
       starting = false;
@@ -409,12 +502,12 @@ export function watchPage() {
     }
   };
   let reconnecting;
-  const reconnect = () => {
+  const reconnect = (recovery = true) => {
     if (!context.isInvalid) return Promise.resolve();
     if (!reconnecting) {
       context = lifecycle();
       attach();
-      reconnecting = startPage(context, true)
+      reconnecting = startPage(context, recovery, restart)
         .then((value) => {
           started = value;
         })
@@ -424,6 +517,23 @@ export function watchPage() {
     }
     return reconnecting;
   };
+  // A start, pause or continue replaces the page's lifecycle in place.
+  const restart = () => {
+    context.abort("application-run");
+    return reconnect(false);
+  };
+  // The tab's application started, paused or continued, here or in another
+  // of its frames: a frame that reached the run gate restarts to follow it.
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (
+      message?.type === "jobs:application-run-changed" &&
+      sender.id === chrome.runtime.id &&
+      !sender.tab &&
+      context.run !== undefined &&
+      message.state !== context.run
+    )
+      void restart();
+  });
   globalThis.__jobsReconnectPage = reconnect;
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (

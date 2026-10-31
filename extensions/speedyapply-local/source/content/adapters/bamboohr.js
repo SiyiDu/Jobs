@@ -13,7 +13,7 @@ import {
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
-  jobsWatchXPathPresence,
+  jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatStreetAddress } from "../shared/profile-format.js";
 // The BambooHR form runs as one page pipeline: declared Profile facts and
@@ -25,8 +25,8 @@ async function bamboohrRunApplication({
   autofillSettings: autofillSettings,
   ctx: context,
 }) {
-  jobsWatchXPathPresence(
-    `//button//span[contains(., "View Job Description")]`,
+  jobsWatchCssPresence(
+    JobsPlatformConfig.structure.bamboohr.root,
     async () => {
       void jobsReportJobTitle(bamboohrReadApplication().jobTitle);
       const profile = await getProfile(),
@@ -46,12 +46,14 @@ async function bamboohrRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         target:
           jobsFindXPath(JobsPlatformConfig.structure.bamboohr.submitXPath) ||
           void 0,
         fill: (current) => bamboohrFillApplication(profile, current),
       });
     },
+    void 0,
     () => setMessage(null),
   );
 }

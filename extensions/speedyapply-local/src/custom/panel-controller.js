@@ -59,13 +59,15 @@ export function createPanelController(api, changed) {
             payload,
           });
         },
-        statusAction: async (action) => {
-          if (disposed || tab !== owner || !result.status) return;
+        statusAction: async (action, fieldId) => {
+          if (disposed || tab !== owner || !result.status)
+            throw Error("页面已切换，请检查当前岗位。");
           const reply = await api.runtime.sendMessage({
             type: "jobs:panel-status-action",
             tabId: owner.id,
             id: result.status.id,
             action,
+            ...(fieldId ? { fieldId } : {}),
           });
           if (tab !== owner || disposed) return;
           if (reply?.error) throw Error(reply.error);

@@ -257,7 +257,7 @@ test("Oracle never duplicates existing history or takes over an open editor", as
     );
   }
 });
-test("Oracle routes are application-only and appended without moving existing protocol indexes", async () => {
+test("Oracle routes cover job details and applications without moving existing protocol indexes", async () => {
   const source = await readModule(
     new URL("../source/content/routing.js", import.meta.url),
     "utf8",
@@ -269,7 +269,7 @@ test("Oracle routes are application-only and appended without moving existing pr
   dom.window.dayforceRunApplication = dayforce;
   dom.window.eval(source);
   const routes = dom.window.jobsAdapterRoutes;
-  const pattern = routes.find((route) => route.script === oracle).pattern;
+  const { pattern, entry } = routes.find((route) => route.script === oracle);
   assert(
     routes.findIndex((route) => route.script === oracle) >
       routes.findIndex((route) => route.script === dayforce),
@@ -280,8 +280,13 @@ test("Oracle routes are application-only and appended without moving existing pr
       "https://icbpjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/LazardStudentCareers/job/6603/apply/section/1",
     ),
   );
+  const detail =
+    "https://x.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1";
+  assert(pattern.test(detail));
+  assert(entry.page.test(detail));
+  assert(!entry.page.test(detail + "/apply/section/1"));
   for (const url of [
-    "https://x.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1",
+    "https://x.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/jobs",
     "https://x.taleo.net/job/1/apply",
     "https://oraclecloud.com.evil.test/hcmUI/CandidateExperience/en/sites/Test/job/1/apply",
   ])

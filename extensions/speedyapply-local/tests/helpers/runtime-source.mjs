@@ -119,6 +119,7 @@ const dependencies = {
     "form-pipeline.js",
   ],
   "ai-review.js": [
+    "field-location.js",
     "automatic-field-policy.js",
     "operator-state.js",
     "page-actions.js",
@@ -126,6 +127,7 @@ const dependencies = {
     "review-options.js",
   ],
   "control-content.js": [
+    "field-location.js",
     "automatic-field-policy.js",
     "recover-review.js",
     "page-actions.js",

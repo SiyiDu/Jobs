@@ -140,7 +140,7 @@ test("Greenhouse embedded receipt requires an attempt and retries a missing ackn
   h.w.chrome.runtime.sendMessage = async () => ({ data: { applied: true } });
   h.w.jobsSaveApplicationRecord = async () => ({ ok: ++attempts > 1 });
   await h.events.get("focus")();
-  assert.equal(h.phases.at(-1), "complete-manually");
+  assert.equal(h.phases.at(-1), "receipt-unsaved");
   await h.events.get("online")();
   assert.equal(h.phases.at(-1), "confirmed");
   await h.events.get("focus")();
@@ -215,7 +215,7 @@ for (const mode of ["rejected", "missing-ack"])
       return { ok: true };
     };
     await h.run();
-    assert.equal(h.phases.at(-1), "complete-manually");
+    assert.equal(h.phases.at(-1), "receipt-unsaved");
     await h.events.get("online")();
     assert.equal(h.phases.at(-1), "confirmed");
     await h.events.get("focus")();

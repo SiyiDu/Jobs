@@ -69,6 +69,12 @@ async function breezyRunApplication({
           root,
           profile,
           action,
+          stopBefore:
+            next.length === 1
+              ? "next"
+              : submit.length === 1
+                ? "submit"
+                : undefined,
           target,
           setMessage,
           canProceed: () => !context?.isInvalid,
@@ -81,7 +87,7 @@ async function breezyRunApplication({
           { root, timeout: 5000 },
         );
         if (!changed) {
-          setMessage("complete-manually");
+          setMessage("plugin-error");
           return;
         }
       }

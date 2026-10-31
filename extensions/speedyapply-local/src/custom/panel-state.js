@@ -1,7 +1,7 @@
 // Only routing metadata and progress are retained. Answers stay in their source
 // document and are read on demand, including after a service-worker restart.
 export const panelKey = (tabId, kind) => `jobsPanel:${tabId}:${kind}`;
-/** @returns {Promise<{id:string,documentId:string,url:string,text?:string,canRestore?:boolean,dismissible?:boolean}|null>} */
+/** @returns {Promise<{id:string,documentId:string,url:string,text?:string,canRestore?:boolean,dismissible?:boolean,blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
 export async function readPanelRecord(tabId, kind) {
   const key = panelKey(tabId, kind);
   return (

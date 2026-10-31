@@ -1,6 +1,7 @@
 import { stableStringify } from "./stable-value.js";
 import { publicPageUrl } from "./public-job-url.js";
 import { completionIssues } from "./completion-issues.js";
+import { locateField } from "./field-location.js";
 import { JobsControlConfig } from "./control-config.js";
 import { JobsAutomatic } from "./automatic-fill.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -764,7 +765,7 @@ export function initializeControlContent() {
           target,
           "Application scope or bound Profile unavailable",
         );
-        pipelineOptions?.setMessage("complete-manually");
+        pipelineOptions?.setMessage("plugin-error");
         return false;
       }
       return JobsAutomatic.advance({
@@ -813,6 +814,8 @@ export function initializeControlContent() {
       root,
       blockers: () =>
         completionIssues(fields.scan(), JobsControlFields.blocksCompletion),
+      locate: (fieldId) =>
+        locateField(fields.scan().find((row) => row.public.id === fieldId)),
       advance,
       profile: () => profile,
       setAutofill: (callback) => {

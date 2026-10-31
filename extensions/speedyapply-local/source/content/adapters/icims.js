@@ -396,6 +396,7 @@ async function icimsRunApplication({
   };
   const next = () => ({
     action: autofillSettings.autoClickNextPage ? `next` : `fill`,
+    stopBefore: `next`,
     target:
       jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || void 0,
   });
@@ -411,6 +412,7 @@ async function icimsRunApplication({
           run(null, {
             root,
             action: autofillSettings.autoClickNextPage ? "next" : "fill",
+            stopBefore: "next",
             target:
               jobsFindXPath(
                 JobsPlatformConfig.structure.icims.iformNextXPath,
@@ -424,17 +426,38 @@ async function icimsRunApplication({
   jobsWaitForXPathNodes(
     `//main[@class= '_widget login-id' or @class= '_widget login']`,
   ).then(() =>
-    jobsFillAccount([
-      { find: `#username`, value: accountSettings.accountEmail },
-      { find: `#password`, value: accountSettings.accountPassword },
-    ]),
+    jobsAccountStep({
+      fill: (canProceed) =>
+        jobsFillAccount(
+          [
+            { find: `#username`, value: accountSettings.accountEmail },
+            { find: `#password`, value: accountSettings.accountPassword },
+          ],
+          { canProceed },
+        ),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_LoginPage')]`).then(() =>
-    jobsFillAccount([
-      { find: `#email`, value: accountSettings.accountEmail },
-      { find: `#accept_privacy`, topic: "consent" },
-      { find: `#accept_gdpr`, topic: "consent" },
-    ]),
+    jobsAccountStep({
+      kind: "identify",
+      button: 'input#enterEmailSubmitButton[type="submit"]',
+      fill: (canProceed) =>
+        jobsFillAccount(
+          [
+            { find: `#email`, value: accountSettings.accountEmail },
+            { find: `#accept_privacy`, topic: "consent" },
+            { find: `#accept_gdpr`, topic: "consent" },
+            { find: `#gdpr_consent_type`, topic: "consent" },
+          ],
+          { canProceed },
+        ),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_CandidatePage')]`).then(
     async () => {
@@ -453,7 +476,14 @@ async function icimsRunApplication({
           value: accountSettings.accountPassword,
         },
       ]);
-      await run(icimsFillCandidateProfile, next());
+      const registering = !!document.querySelector(
+        "#PersonProfileFields\\.Password_Confirm",
+      );
+      await run(
+        icimsFillCandidateProfile,
+        registering ? { action: "fill" } : next(),
+      );
+      if (registering && !context?.isInvalid) setMessage("create-account");
     },
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_QuestionsPage')]`).then(
@@ -464,6 +494,7 @@ async function icimsRunApplication({
             document.getElementById("quesp_form_submit_i")
           )?.form || void 0,
         action: autofillSettings.autoClickNextPage ? "next" : "fill",
+        stopBefore: "next",
         selector: JobsPlatformConfig.structure.icims.questionsNext,
       }),
   );
@@ -527,3 +558,4 @@ export {
   icimsRunApplication,
   icimsRecordApplication,
 };
+import { jobsAccountStep } from "../shared/application-steps.js";

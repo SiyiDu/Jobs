@@ -176,8 +176,8 @@ test("an Ashby form fills in one pipeline run: bindings, rule answers with the Y
   ]);
   await f.run(false);
   await f.until(
-    () => f.phases.includes("page-complete"),
-    "the single run reaches page-complete",
+    () => f.phases.includes("ready-submit"),
+    "the single run reaches ready-submit",
   );
   assert.equal(f.value("_systemfield_name"), "Ada Lovelace");
   assert.equal(f.value("_systemfield_email"), "ada@example.test");
@@ -258,7 +258,7 @@ test("Ashby optional keyword memory stays blank while the exact saved question f
         entry("team", "Preferred team", '<input id="team">'),
     );
   await f.run(false);
-  await f.until(() => f.phases.includes("page-complete"), "form completes");
+  await f.until(() => f.phases.includes("ready-submit"), "form completes");
   assert.equal(f.value("favorite"), "");
   assert.equal(f.value("team"), "Platform");
   assert(
@@ -289,7 +289,7 @@ test("manual Ashby refill uses the same single run without submitting", async (t
   };
   await f.run(false);
   await f.until(
-    () => f.phases.includes("page-complete"),
+    () => f.phases.includes("ready-submit"),
     "initial form completes",
   );
   f.doc.querySelector("#why").value = "";

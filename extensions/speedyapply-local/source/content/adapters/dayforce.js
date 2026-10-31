@@ -25,33 +25,46 @@ import {
   jobsIsProfileMonthInPast,
   jobsFormatHistoryDate,
 } from "../shared/profile-format.js";
-async function dayforceFillLogin(accountSettings) {
-  await jobsFillAccount([
-    { find: `#loginForm #email`, value: accountSettings.accountEmail },
-    { find: `#loginForm #password`, value: accountSettings.accountPassword },
-  ]);
+async function dayforceFillLogin(accountSettings, canProceed = () => true) {
+  return jobsFillAccount(
+    [
+      { find: `#loginForm #email`, value: accountSettings.accountEmail },
+      { find: `#loginForm #password`, value: accountSettings.accountPassword },
+    ],
+    { canProceed },
+  );
 }
-async function dayforceFillRegistration(profile, accountSettings) {
-  await jobsFillAccount([
-    { find: `#registrationForm #firstName`, value: profile.nameData.firstName },
-    { find: `#registrationForm #lastName`, value: profile.nameData.lastName },
-    {
-      find: `#registrationForm #emailAddress`,
-      value: profile.contactData.email,
-    },
-    {
-      find: `#registrationForm #confirmEmailAddress`,
-      value: profile.contactData.email,
-    },
-    {
-      find: `#registrationForm #password`,
-      value: accountSettings.accountPassword,
-    },
-    {
-      find: `#registrationForm #confirmPassword`,
-      value: accountSettings.accountPassword,
-    },
-  ]);
+async function dayforceFillRegistration(
+  profile,
+  accountSettings,
+  canProceed = () => true,
+) {
+  await jobsFillAccount(
+    [
+      {
+        find: `#registrationForm #firstName`,
+        value: profile.nameData.firstName,
+      },
+      { find: `#registrationForm #lastName`, value: profile.nameData.lastName },
+      {
+        find: `#registrationForm #emailAddress`,
+        value: profile.contactData.email,
+      },
+      {
+        find: `#registrationForm #confirmEmailAddress`,
+        value: profile.contactData.email,
+      },
+      {
+        find: `#registrationForm #password`,
+        value: accountSettings.accountPassword,
+      },
+      {
+        find: `#registrationForm #confirmPassword`,
+        value: accountSettings.accountPassword,
+      },
+    ],
+    { canProceed },
+  );
 }
 async function dayforceFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
@@ -312,6 +325,7 @@ async function dayforceRunApplication({
   getProfile: getProfile,
   autofillSettings: autofillSettings,
   accountSettings: accountSettings,
+  ctx: context,
 }) {
   const run = async (fill) => {
     void jobsReportJobTitle(dayforceReadApplication().jobTitle);
@@ -331,17 +345,53 @@ async function dayforceRunApplication({
   if (accountSettings.accountPassword) {
     jobsWatchCssPresence(
       `#loginForm`,
-      () => dayforceFillLogin(accountSettings),
+      () =>
+        jobsAccountStep({
+          fill: (canProceed) => dayforceFillLogin(accountSettings, canProceed),
+          settings: autofillSettings,
+          report: setMessage,
+          ctx: context,
+        }),
       void 0,
       () => setMessage(null),
     );
     jobsWatchCssPresence(
       `#registrationForm`,
-      async () => dayforceFillRegistration(await getProfile(), accountSettings),
+      () =>
+        jobsAccountStep({
+          kind: "create-account",
+          fill: async (canProceed) =>
+            dayforceFillRegistration(
+              await getProfile(),
+              accountSettings,
+              canProceed,
+            ),
+          settings: autofillSettings,
+          report: setMessage,
+          ctx: context,
+        }),
       void 0,
       () => setMessage(null),
     );
   }
+  jobsWatchCssPresence("#verifyEmailForm", () =>
+    jobsAccountStep({
+      kind: "reset",
+      fill: (canProceed) =>
+        jobsFillAccount(
+          [
+            {
+              find: "#verifyEmailForm #emailAddress",
+              value: accountSettings.accountEmail,
+            },
+          ],
+          { canProceed },
+        ),
+      settings: autofillSettings,
+      report: setMessage,
+      ctx: context,
+    }),
+  );
   autofillSettings.saveApplications &&
     jobsWaitForConfirmation("dayforce").then(() => {
       (setMessage(null), dayforceRecordApplication());
@@ -404,3 +454,4 @@ export {
   dayforceRunApplication,
   dayforceRecordApplication,
 };
+import { jobsAccountStep } from "../shared/application-steps.js";

@@ -59,6 +59,8 @@ function setup({
       "\n" +
       block("workdayHandleReviewPage") +
       "\n" +
+      block("workdayFailurePhase") +
+      "\n" +
       block("workdayRunApplication"),
   );
   w.jobsWaitForXPathNodes = (selector) =>
@@ -144,7 +146,7 @@ test("Review validation and Profile failures report a stopped state and do not s
       await h.run();
       await settle(h, () =>
         h.messages.some((m) =>
-          ["complete-required", "complete-manually"].includes(m),
+          ["complete-required", "profile-unavailable"].includes(m),
         ),
       );
       assert.equal(h.clicks(), 0);

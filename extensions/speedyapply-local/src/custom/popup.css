@@ -316,6 +316,11 @@ select[multiple].answer-input {
 }
 .web-question {
   font-weight: 600;
+  justify-content: flex-start;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  text-align: start;
 }
 .web-reason {
   font-size: 12px;

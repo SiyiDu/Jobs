@@ -50,6 +50,7 @@ async function leverRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.lever.submit,
         fill: (current) => leverFillApplication(profile, current),
       });

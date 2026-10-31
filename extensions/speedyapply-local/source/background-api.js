@@ -21,6 +21,10 @@ import {
 import { canReadAccount } from "./account-access.js";
 import { observeReceiptContext } from "./receipt-context-background.js";
 import { sameReceiptPosting } from "../src/custom/receipt-sites.js";
+import {
+  applicationRun,
+  signInAttempt,
+} from "../src/custom/application-run.js";
 export async function handle(message, sender) {
   if (
     sender.id !== chrome.runtime.id ||
@@ -37,6 +41,14 @@ export async function handle(message, sender) {
     ].includes(message.type)
   )
     return observeReceiptContext(message, sender);
+  if (message.type === "jobs:application-run")
+    return applicationRun(id, sender.url, message.action);
+  if (message.type === "jobs:sign-in-attempt")
+    return signInAttempt(
+      sender.url,
+      message.action,
+      message.kind === "identify" ? "identify" : "sign-in",
+    );
   if (message.type === "jobs:applied-status-observed")
     return recordAppliedStatus(message, sender);
   if (message.type === "jobs:submitted-notice-observed")
@@ -51,7 +63,7 @@ export async function handle(message, sender) {
       "autofillEnabled",
     ]);
     const data =
-      /** @type {{settings?:{autofillSettings?:{autoClickNextPage?:boolean,autoSubmit?:boolean}},autofillAccount?:{accountEmail?:string,accountPassword?:string,useProfileEmail?:boolean},autofillEnabled?:boolean}} */ (
+      /** @type {{settings?:{autofillSettings?:{autoStart?:boolean,autoClickNextPage?:boolean,autoSubmit?:boolean}},autofillAccount?:{accountEmail?:string,accountPassword?:string,useProfileEmail?:boolean},autofillEnabled?:boolean}} */ (
         stored
       );
     const account = {
@@ -222,6 +234,8 @@ const types = new Set([
   "saveApplication",
   "saveResponses",
   "jobs:application-status",
+  "jobs:application-run",
+  "jobs:sign-in-attempt",
 ]);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!types.has(message?.type)) return;

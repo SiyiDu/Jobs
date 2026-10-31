@@ -280,6 +280,7 @@ async function eightfoldRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.eightfold.submit,
         fill: () => eightfoldFillApplication(profile),
       });
@@ -313,6 +314,7 @@ async function eightfoldRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.eightfold.formSubmit,
         fill: () => eightfoldFillAlternateApplication(profile),
       });

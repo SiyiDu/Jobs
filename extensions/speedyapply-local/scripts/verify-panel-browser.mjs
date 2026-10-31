@@ -98,9 +98,9 @@ try {
                   status: {
                     phase,
                     text: {
-                      "ai-review": "请确认答案",
-                      "ai-filling": "正在填写回答",
-                      confirmed: "网站已确认，投递完成",
+                      "ai-review": "有答案待你确认",
+                      "ai-filling": "正在填入 AI 回答",
+                      confirmed: "投递成功",
                     }[phase],
                   },
                 })),
@@ -110,9 +110,9 @@ try {
             return current === 12
               ? {
                   status: review
-                    ? { text: "请确认答案", phase: "ai-review" }
+                    ? { text: "有答案待你确认", phase: "ai-review" }
                     : {
-                        text: "本页已填好，请在网页继续",
+                        text: "请检查后点下一步或提交",
                         phase: "page-complete",
                       },
                   review: review
@@ -199,7 +199,7 @@ try {
     .getByRole("textbox", { name: "你希望参与哪类项目？" })
     .fill("I would like to work on developer tools.");
   await page.getByRole("button", { name: "确认并进入下一页" }).click();
-  await page.getByText("本页已填好，请在网页继续", { exact: true }).waitFor();
+  await page.getByText("请检查后点下一步或提交", { exact: true }).waitFor();
   const commands = await page.evaluate(() => fixture.commands);
   assert.deepEqual(
     commands.map((item) => item.action),

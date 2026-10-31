@@ -40,6 +40,7 @@ async function ripplingRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.rippling.submit,
         fill: (current) => ripplingLegacyFillApplication(profile, current),
       });
@@ -92,7 +93,7 @@ async function ripplingRunApplication({
                   receiptRecorded = true;
                   setMessage(null);
                 })
-                .catch(() => setMessage("complete-manually"))
+                .catch(() => setMessage("receipt-unsaved"))
                 .finally(() => {
                   receiptSave = undefined;
                 });
@@ -104,6 +105,7 @@ async function ripplingRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.rippling.formSubmit,
         fill: (current) => ripplingFillApplication(profile, current),
       });

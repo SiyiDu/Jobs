@@ -8,11 +8,37 @@ export function failurePhase(root, error = null, review = false) {
   if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
   if (review) return "ai-review";
   const { phase } = JobsControlFields.create(document, () => root).state();
-  return ["site-error", "complete-required", "human-verification"].includes(
-    phase,
-  )
+  return [
+    "site-error",
+    "complete-required",
+    "human-verification",
+    "unsupported-fields",
+  ].includes(phase)
     ? phase
-    : "complete-manually";
+    : "plugin-error";
+}
+
+// A complete page whose click the person's settings left to them names that
+// click; otherwise (a manual fill, a failed automatic click) it names neither.
+export function readyPhase(run) {
+  if (run?.action !== "fill") return "page-complete";
+  if (run.stopBefore === "submit") return "ready-submit";
+  if (run.stopBefore === "next") return "ready-next";
+  return "page-complete";
+}
+
+export function canRetryRun(run, options, reviewPending) {
+  return (
+    options.retry === true &&
+    run &&
+    !reviewPending &&
+    ((!run.flow.snapshot().navigation &&
+      ["cancelled", "blocked", "complete"].includes(run.flow.state)) ||
+      (options.retryAfterValidation === true &&
+        run.action === "next" &&
+        options.action === "next" &&
+        !run.submitted))
+  );
 }
 
 export function reviewFailure(code) {
