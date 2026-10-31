@@ -199,9 +199,13 @@ var jobsAdapterRoutes = [
   {
     id: "gusto",
     script: gustoRunApplication,
-    pattern: RegExp(
-      `^https://jobs\\.gusto\\.com/postings/[^/]+/applicants(/new)?$`,
-    ),
+    entry: {
+      page: /^https:\/\/jobs\.gusto\.com\/postings\/[^/?#]+\/?(?:[?#].*)?$/,
+      form: "form#job-applicant-form",
+      steps: ['a[href$="/applicants/new"]'],
+    },
+    pattern:
+      /^https:\/\/jobs\.gusto\.com\/postings\/[^/?#]+(?:\/applicants(?:\/new)?)?\/?(?:[?#].*)?$/,
   },
   {
     id: "polymer",
@@ -240,9 +244,13 @@ var jobsAdapterRoutes = [
   {
     id: "tesla",
     script: teslaRunApplication,
-    pattern: RegExp(
-      `^https://www\\.tesla\\.com/careers/search/job/apply/\\d+$`,
-    ),
+    // Apply opens the form in a new tab, which continues this application.
+    entry: {
+      page: /^https:\/\/www\.tesla\.com\/careers\/search\/job\/(?!apply\/)[^/?#]+\/?(?:[?#].*)?$/,
+      steps: ['a[href*="/careers/search/job/apply/"]'],
+    },
+    pattern:
+      /^https:\/\/www\.tesla\.com\/careers\/search\/job\/(?:apply\/\d+|(?!apply\/)[^/?#]+\/?(?:[?#].*)?)$/,
   },
   {
     id: "tiktok",
@@ -259,10 +267,18 @@ var jobsAdapterRoutes = [
   {
     id: "eightfold",
     script: eightfoldRunApplication,
+    // The current career site serves /careers/job/<id> and /careers/apply on
+    // eightfold.ai and on a company's own domain; the page structure is the
+    // same, so a company domain is recognized by it.
+    entry: {
+      page: /^https:\/\/[^/?#]+\/careers\/job\/\d+\/?(?:[?#].*)?$/,
+      form: "#apply-form-container form",
+      steps: ['a[href*="/careers/apply?pid="]'],
+    },
     pattern: RegExp(
-      `^https://[a-zA-Z0-9-]+\\.eightfold\\.ai/careers(\\?.*)?(#.*)?$`,
+      `^https://[a-zA-Z0-9-]+\\.eightfold\\.ai/careers(?:/(?:job/\\d+|apply))?/?(\\?.*)?(#.*)?$`,
     ),
-    selector: `#EFSmartApplyContainer`,
+    selector: `#EFSmartApplyContainer,#pcsx a[href*="/careers/apply?pid="],#pcsx #apply-form-container,#pcsx #candidate-auth-v2-modal`,
   },
   {
     id: "seek",

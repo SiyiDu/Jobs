@@ -215,3 +215,22 @@ test("a rule answer is written as the native option whose label it names", async
   await h.fill(() => null);
   assert.equal(h.value("#eligibility"), "Y");
 });
+
+test("a Paylocity application page without a form uses its single content area as the root", async (t) => {
+  const question = "Can you attend the program's complete schedule?";
+  const h = await adapterPage(t, {
+    site: "paylocity",
+    url: "https://recruiting.paylocity.com/Recruiting/Jobs/Apply/123",
+    html: `<div id="app"><div class="pcty-content-area pcty-wr-container"><div id="appDetailDiv"><span><span id="pcty-wr-apply-info"><label for="eligibility">${question}</label><select id="eligibility"><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></span></span></div><div id="appFooterDiv"><button type="button" data-automation-id="btnNext">Next</button></div></div></div>`,
+    replies: [{ question, response: "Yes" }],
+  });
+  const container = h.doc.querySelector(".pcty-wr-container");
+  assert.equal(h.w.JobsPlatformConfig.root(h.doc, "paylocity"), container);
+  assert.equal(
+    h.w.JobsPlatformConfig.navigation(h.doc, "paylocity", "next"),
+    h.doc.querySelector("button"),
+  );
+  await h.fill(() => null);
+  assert.equal(h.value("#eligibility"), "Y");
+  assert(!h.notes.some((note) => note.type === "auto_blocked"));
+});

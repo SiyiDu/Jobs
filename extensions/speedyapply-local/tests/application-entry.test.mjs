@@ -78,6 +78,11 @@ const entries = [
     '<button id="showApplyForm" data-qa="applyButton">Apply for this job</button>',
   ],
   [
+    "gusto",
+    "https://jobs.gusto.com/postings/example-engineer-11111111-1111-4111-8111-111111111111",
+    '<a href="/postings/example-engineer-11111111-1111-4111-8111-111111111111/applicants/new">Apply for Engineer</a>',
+  ],
+  [
     "adp",
     "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?jobId=123",
     '<button id="recruitment_jobDescription_candidateApply">Apply</button>',
@@ -88,9 +93,19 @@ const entries = [
     '<a href="/example/job/123/apply">Apply</a>',
   ],
   [
+    "tesla",
+    "https://www.tesla.com/careers/search/job/123",
+    '<a class="tds-btn" href="/careers/search/job/apply/123" target="_blank">Apply</a>',
+  ],
+  [
     "tiktok",
     "https://lifeattiktok.com/search/123",
     '<a href="/resume/123/apply" target="_blank"><button data-tracking="job-apply-button">Apply to this job</button></a>',
+  ],
+  [
+    "eightfold",
+    "https://example.eightfold.ai/careers/job/123",
+    '<a href="/careers/apply?pid=123">Apply now</a>',
   ],
   [
     "bamboohr",
@@ -244,11 +259,8 @@ test("all 30 routes retain their adapter; no unobserved entry is guessed for the
     "smartrecruiters",
     "freshteam",
     "dover",
-    "gusto",
     "polymer",
     "ultipro",
-    "tesla",
-    "eightfold",
     "seek",
     "indeed",
   ])
@@ -257,4 +269,74 @@ test("all 30 routes retain their adapter; no unobserved entry is guessed for the
       undefined,
       id,
     );
+});
+
+test("Gusto, Tesla and Eightfold application pages stay form pages of the same route", async (t) => {
+  for (const [site, url, html] of [
+    [
+      "gusto",
+      "https://jobs.gusto.com/postings/example-engineer-11111111-1111-4111-8111-111111111111/applicants/new",
+      '<form id="job-applicant-form"><input></form>',
+    ],
+    [
+      "tesla",
+      "https://www.tesla.com/careers/search/job/apply/123",
+      '<form><div id="step--personal"></div></form>',
+    ],
+    [
+      "eightfold",
+      "https://example.eightfold.ai/careers/apply?pid=123",
+      '<div id="pcsx"><div id="apply-form-container"><div class="applyFormContainer-x"><form><input></form></div></div></div>',
+    ],
+  ]) {
+    const p = await adapterPage(t, { url, html });
+    p.w.eval(routing);
+    const route = p.w.jobsAdapterRoutes.find((row) => row.pattern?.test(url));
+    assert.equal(route?.id, site);
+    assert.equal(p.w.jobsEntryPage(route.entry), false, site);
+  }
+});
+
+test("a company-domain Eightfold career site is recognized by its page, for the posting, sign-in and form", async (t) => {
+  for (const [url, html, entering] of [
+    [
+      "https://careers.example.test/careers/job/123",
+      '<div id="pcsx"><a href="/careers/apply?pid=123">Apply now</a></div>',
+      true,
+    ],
+    [
+      "https://careers.example.test/careers/apply?pid=123",
+      '<div id="pcsx"><div id="candidate-auth-v2-modal"><input id="auth-entry-email-input"></div></div>',
+      false,
+    ],
+    [
+      "https://careers.example.test/careers/apply?pid=123",
+      '<div id="pcsx"><div id="apply-form-container"><form><input></form></div></div>',
+      false,
+    ],
+  ]) {
+    const p = await adapterPage(t, { url, html });
+    p.w.eval(routing);
+    const route = p.w.jobsAdapterRoutes.find(
+      (row) =>
+        row.pattern?.test(url) ||
+        (row.selector && p.doc.querySelector(row.selector)),
+    );
+    assert.equal(route?.id, "eightfold", url);
+    assert.equal(p.w.jobsEntryPage(route.entry), entering, html);
+  }
+  // A page that only shares the path shape is not an Eightfold site.
+  const p = await adapterPage(t, {
+    url: "https://careers.example.test/careers/job/123",
+    html: '<a href="/careers/apply?pid=123">Apply now</a>',
+  });
+  p.w.eval(routing);
+  assert.equal(
+    p.w.jobsAdapterRoutes.find(
+      (row) =>
+        row.pattern?.test("https://careers.example.test/careers/job/123") ||
+        (row.selector && p.doc.querySelector(row.selector)),
+    ),
+    undefined,
+  );
 });

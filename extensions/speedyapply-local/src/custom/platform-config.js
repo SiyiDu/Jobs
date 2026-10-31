@@ -737,6 +737,9 @@ export function initializePlatformConfig() {
         confirmationText:
           /\b(?:application (?:has been |was )?(?:successfully (?:submitted|received)|(?:submitted|received) successfully)|thank you for (?:applying|your application))\b/i,
         root: "form",
+        // The current application page has no form; one content area holds
+        // every step's sections and the footer navigation.
+        container: "div.pcty-wr-container",
         infoRoot: "#pcty-wr-apply-info",
         eeoRoot: "#pcty-wr-eeopage",
         reviewRoot: "#pcty-wr-preview-jobapplication",
@@ -916,6 +919,7 @@ export function initializePlatformConfig() {
     const rootKeys = {
       greenhouse: ["root", "olderForm", "olderRoot"],
       eightfold: ["rootXPath", "formXPath"],
+      paylocity: ["root", "container"],
       smartrecruiters: ["root", "questionsRoot"],
     };
     function visible(node) {

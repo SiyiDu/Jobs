@@ -16,11 +16,14 @@ import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsWaitForConfirmation,
   jobsClick,
+  jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitAndClick,
   jobsWaitForXPathNodes,
+  jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
+import { jobsAccountStep } from "../shared/application-steps.js";
 import { jobsFormatFullName } from "../shared/profile-format.js";
 // A question's text box, found by its label's keywords.
 function eightfoldTextByLabel(keywords, ignore = []) {
@@ -234,8 +237,35 @@ async function eightfoldRunApplication({
   setMessage: setMessage,
   getProfile: getProfile,
   autofillSettings: autofillSettings,
+  accountSettings: accountSettings,
   ctx: context,
 }) {
+  // The career site's own sign-in asks for the email first. What follows it
+  // (a password, or a new account's consent) is not declared, so the person
+  // presses Continue.
+  if (accountSettings?.accountEmail)
+    jobsWatchCssPresence(
+      "#candidate-auth-v2-modal #auth-entry-email-input",
+      () =>
+        jobsAccountStep({
+          kind: "identify",
+          fill: (canProceed) =>
+            jobsFillAccount(
+              [
+                {
+                  find: "#auth-entry-email-input",
+                  value: accountSettings.accountEmail,
+                },
+              ],
+              { canProceed },
+            ),
+          settings: autofillSettings,
+          report: setMessage,
+          ctx: context,
+        }),
+      void 0,
+      () => setMessage(null),
+    );
   const dropzone = `//div[contains(@class,'upload-resume-modal')]//div[@data-test-id='upload-resume-component-dropzone']`;
   jobsWaitForXPathNodes(dropzone).then(async () => {
     const profile = await getProfile();

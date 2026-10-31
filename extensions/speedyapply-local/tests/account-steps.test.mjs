@@ -56,6 +56,13 @@ const cases = [
     2,
     false,
   ],
+  [
+    "eightfold",
+    "https://careers.example.test/careers/apply?pid=123",
+    '<form><div id="candidate-auth-v2-modal"><div data-testid="auth-entry-container"><input id="auth-entry-email-input" type="email" name="email"><button class="password-login-button">Continue</button></div></div></form>',
+    1,
+    false,
+  ],
 ];
 
 for (const [site, url, html, count, automatic] of cases) {
