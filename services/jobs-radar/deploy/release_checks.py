@@ -83,7 +83,7 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
     local_python = root / INPUTS[0] / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     python = os.environ.get('JOBS_BUILD_PYTHON') or (str(local_python) if local_python.is_file() else sys.executable)
     run([python, '-m', 'ruff', 'check', '.'], service, 'service-lint')
-    run([python, '-m', 'pytest', '-q'], service, 'service-tests', timeout=1200)
+    run([python, '-m', 'pytest', '-q', '-n', 'auto'], service, 'service-tests', timeout=1200)
     if any(not path.is_file() or path.is_symlink() or checksum(path) != expected
            for path, expected in original.items()):
         raise ValueError('Release-test source changed during validation')

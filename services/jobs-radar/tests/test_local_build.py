@@ -62,6 +62,21 @@ def test_first_build_creates_its_private_artifact_directory(tmp_path, monkeypatc
     assert (folder.stat().st_mode & 0o777) == 0o700
 
 
+def test_unavailable_engine_stops_before_release_checks(tmp_path, monkeypatch):
+    local = module('local_build')
+    monkeypatch.setattr(local, 'desktop_target', lambda: None)
+    monkeypatch.setattr(local, 'committed_source', lambda: (tmp_path, 'b' * 40, 'b' * 12))
+    monkeypatch.setattr(local, 'archive_source', lambda root, commit, dest: dest.write_bytes(tar_bytes()))
+    checked = []
+    monkeypatch.setattr(local, 'run_checks', lambda *_: checked.append(True))
+    def unavailable(folder):
+        raise RuntimeError('Local release command failed: Cannot connect to the Docker daemon')
+    monkeypatch.setattr(local, 'DesktopBuild', unavailable)
+    with pytest.raises(RuntimeError, match='Docker daemon'):
+        local.build()
+    assert not checked
+
+
 @pytest.mark.parametrize('fault', [None, 'changed', 'missing', 'link', 'unpinned', 'redirect'])
 def test_local_licensed_dependency_requires_exact_committed_integrity(tmp_path, fault):
     local = module('local_build')

@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = ["mcp==2.2.0", "httpx>=0.28,<1", "jsonschema>=4.26,<5"]
 
 [project.optional-dependencies]
-dev = ["ruff==0.17.1"]
+dev = ["ruff==0.17.1", "pytest-xdist==3.8.0", "execnet==2.1.2"]
 
 [project.scripts]
 jobs-radar = "jobs_radar.cli:main"

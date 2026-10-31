@@ -11,7 +11,8 @@ import {
 
 // Publish a verified package at the one path Chrome already knows. All build
 // work happens elsewhere; a failed directory switch restores the previous one.
-export async function publishPackage(root, staging, io = fs) {
+// `source` is the checked tree: the working tree, or the update's snapshot.
+export async function publishPackage(root, staging, io = fs, source = root) {
   root = await io.realpath(root);
   staging = await io.realpath(staging);
   if (
@@ -70,7 +71,7 @@ export async function publishPackage(root, staging, io = fs) {
       throw Error("Unverified candidate; use npm run update");
     if ((await packageFingerprint(staging, io)) !== receipt.packageHash)
       throw Error("Candidate changed after checks; rerun npm run update");
-    if ((await sourceFingerprint(root, io)) !== receipt.sourceHash)
+    if ((await sourceFingerprint(source, io)) !== receipt.sourceHash)
       throw Error("Stale candidate: source changed; rerun npm run update");
     if ((await installedFingerprint(root, io)) !== receipt.baseHash)
       throw Error(
@@ -94,7 +95,7 @@ export async function publishPackage(root, staging, io = fs) {
     }
     // Recheck after backup preparation, immediately before replacing dist.
     if (
-      (await sourceFingerprint(root, io)) !== receipt.sourceHash ||
+      (await sourceFingerprint(source, io)) !== receipt.sourceHash ||
       (await installedFingerprint(root, io)) !== receipt.baseHash
     )
       throw Error(

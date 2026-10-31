@@ -422,13 +422,15 @@ def build():
         source_archive = folder / 'source.tar'
         archive_source(root, commit, source_archive)
         source_hash = digest(source_archive)
+        # Verify the Docker engine before minutes of checks, not after them.
+        desktop = DesktopBuild(folder)
         tests = run_checks(root, commit, source_hash, folder, stage_locked_vendor)
         with tempfile.TemporaryDirectory(prefix='context-', dir=folder) as temporary:
             source = Path(temporary)
             with tarfile.open(source_archive) as archive:
                 archive.extractall(source, filter='data')
             local_dependencies = stage_locked_vendor(root, source)
-            image_id = DesktopBuild(folder).build(source, commit, short, source_hash, tests)
+            image_id = desktop.build(source, commit, short, source_hash, tests)
         write_json(folder / 'manifest.json', dict(version=1, commit=commit, release=short,
             imageId=image_id, sourceSha256=source_hash, imageSha256=digest(folder / 'image.tar'),
             builder='local-docker-desktop', cpuLimit=2, memoryBytes=MEMORY,

@@ -2,9 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { spawn } from "node:child_process";
-import { updateInstalled } from "../scripts/update-package.mjs";
-import { requiredChecks, receiptName } from "../scripts/package-state.mjs";
+import os from "node:os";
+import { spawn, execFileSync } from "node:child_process";
+import { updateInstalled, snapshotSource } from "../scripts/update-package.mjs";
+import {
+  requiredChecks,
+  receiptName,
+  sourceFingerprint,
+  installedFingerprint,
+  packageFingerprint,
+} from "../scripts/package-state.mjs";
 import { packageFixture } from "./helpers/package-fixture.mjs";
 
 function options(f, extra = {}) {
@@ -12,6 +19,7 @@ function options(f, extra = {}) {
     root: f.root,
     assertPrimary: async () => {},
     generate: async () => {},
+    snapshot: async (root) => ({ root, close: async () => {} }),
     build: f.build,
     check: async () => {},
     ...extra,
@@ -182,5 +190,147 @@ test("a vocabulary edit during validation prevents publishing stale generated po
     assert.equal(await f.code("dist"), "old");
   } finally {
     await f.close();
+  }
+});
+
+test("edits after the snapshot wait for the next update instead of cancelling this one", async () => {
+  const f = await packageFixture();
+  const repo = path.resolve(f.root, "../..");
+  const copy = repo + "-snapshot";
+  const source = path.join(copy, path.relative(repo, f.root));
+  let closed = false;
+  try {
+    const result = await updateInstalled(
+      options(f, {
+        snapshot: async () => {
+          await fs.cp(repo, copy, { recursive: true });
+          return { root: source, close: async () => (closed = true) };
+        },
+        check: async () =>
+          fs.writeFile(path.join(f.root, "src/fixture.js"), "in-progress"),
+        build: async ({ root }) => {
+          const stage = path.join(root, ".build-snapshot");
+          await fs.mkdir(stage);
+          const sourceHash = await sourceFingerprint(root);
+          await fs.writeFile(
+            path.join(stage, "manifest.json"),
+            JSON.stringify({
+              manifest_version: 3,
+              key: "same-extension",
+              version_name: sourceHash.slice(0, 16),
+            }),
+          );
+          await fs.writeFile(path.join(stage, "code.js"), "snapshot");
+          const receipt = {
+            version: 1,
+            root: await fs.realpath(root),
+            sourceHash,
+            buildId: sourceHash.slice(0, 16),
+            baseHash: await installedFingerprint(root),
+            packageHash: await packageFingerprint(stage),
+            personal: true,
+            checks: [],
+          };
+          await fs.writeFile(
+            path.join(stage, receiptName),
+            JSON.stringify(receipt),
+          );
+          return { stage, ...receipt };
+        },
+      }),
+    );
+    assert.equal(result.published, true);
+    assert.equal(await f.code("dist"), "snapshot");
+    assert.equal(
+      await fs.readFile(path.join(f.root, "src/fixture.js"), "utf8"),
+      "in-progress",
+    );
+    const receipt = JSON.parse(
+      await fs.readFile(path.join(f.root, "dist", receiptName), "utf8"),
+    );
+    assert.equal(receipt.root, await fs.realpath(f.root));
+    assert(closed);
+    assert.deepEqual(
+      (await fs.readdir(f.root)).filter((name) => name.startsWith(".build-")),
+      [".build-next"],
+    );
+  } finally {
+    await fs.rm(copy, { recursive: true, force: true });
+    await f.close();
+  }
+});
+
+test("a snapshot holds tracked and new files, links dependencies and omits ignored files", async () => {
+  const repo = await fs.mkdtemp(
+    path.join(await fs.realpath(os.tmpdir()), "jobs-snapshot-test-"),
+  );
+  const write = async (file, text) => {
+    await fs.mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+    await fs.writeFile(path.join(repo, file), text);
+  };
+  const extension = "extensions/speedyapply-local";
+  try {
+    await write(".gitignore", "node_modules/\ndist/\n.qa/\n*.secret\n");
+    await write(`${extension}/src/tracked.js`, "tracked");
+    await write("services/jobs-radar/config/brand.json", "{}");
+    await write("unrelated/outside.txt", "outside");
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+    git("init", "-q");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-qm",
+      "fixture",
+    );
+    await write(`${extension}/src/tracked.js`, "edited");
+    await write(`${extension}/src/new.js`, "new");
+    await write(`${extension}/local.secret`, "private");
+    await write(`${extension}/node_modules/dep/index.js`, "dependency");
+    await write(`${extension}/dist/code.js`, "installed");
+    await write(`${extension}/.qa/corpus/pages.json`, "corpus");
+    await write(`${extension}/.qa/scratch.json`, "scratch");
+    // A linked virtualenv is listed as an untracked file, not ignored.
+    await write("environment/bin/python", "interpreter");
+    await fs.symlink(
+      path.join(repo, "environment"),
+      path.join(repo, "services/jobs-radar/.venv"),
+    );
+    const copy = await snapshotSource(path.join(repo, extension));
+    try {
+      const read = (file) => fs.readFile(path.join(copy.root, file), "utf8");
+      assert.equal(await read("src/tracked.js"), "edited");
+      assert.equal(await read("src/new.js"), "new");
+      assert.equal(await read("dist/code.js"), "installed");
+      assert.equal(
+        await read("../../services/jobs-radar/config/brand.json"),
+        "{}",
+      );
+      await assert.rejects(read("local.secret"), { code: "ENOENT" });
+      await assert.rejects(read("../../unrelated/outside.txt"), {
+        code: "ENOENT",
+      });
+      assert(
+        (await fs.lstat(path.join(copy.root, "node_modules"))).isSymbolicLink(),
+      );
+      assert.equal(
+        await read("../../services/jobs-radar/.venv/bin/python"),
+        "interpreter",
+      );
+      assert.equal(await read(".qa/corpus/pages.json"), "corpus");
+      assert(!(await fs.lstat(path.join(copy.root, ".qa"))).isSymbolicLink());
+      await assert.rejects(read(".qa/scratch.json"), { code: "ENOENT" });
+      await fs.writeFile(path.join(repo, extension, "src/new.js"), "later");
+      assert.equal(await read("src/new.js"), "new");
+    } finally {
+      await copy.close();
+    }
+    await assert.rejects(fs.access(copy.root), { code: "ENOENT" });
+  } finally {
+    await fs.rm(repo, { recursive: true, force: true });
   }
 });
