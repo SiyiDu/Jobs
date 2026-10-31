@@ -23,7 +23,7 @@ const phases = {
   "ready-identify": ["ready", "已填好邮箱，请点「Next」（未开自动下一页）"],
   "ready-account": ["ready", "已填好账号，请在网页继续"],
   "reset-account": ["attention", "已填好，请在网页确认密码重置"],
-  "sign-in-blocked": ["attention", "这家不再自动登录，请在网页登录"],
+  "own-credentials": ["attention", "这家用你自己的账号，请在网页登录"],
   "sign-in-tried": ["ready", "已自动尝试登录"],
   "sign-in-attempted": ["attention", "本次已自动尝试过登录，请在网页自己登录"],
   "ready-sign-in": ["ready", "已填好账号，请点「Sign In」（未开自动下一页）"],

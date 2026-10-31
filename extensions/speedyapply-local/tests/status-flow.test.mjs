@@ -46,6 +46,7 @@ function setup(html = "<label>Answer<input required></label>", resolveAnswers) {
     phases = [],
     requests = [],
     learned = [],
+    metadata = [],
     storage = new Set();
   let invalidate,
     clicks = 0;
@@ -74,7 +75,10 @@ function setup(html = "<label>Answer<input required></label>", resolveAnswers) {
   w.document.querySelector("#next").onclick = () => clicks++;
   const wrapped = w.JobsAutomatic.observe({
     getProfile: async () => profile,
-    setMessage: (phase) => phases.push(phase),
+    setMessage: (phase, extra) => {
+      phases.push(phase);
+      metadata.push(extra);
+    },
     ctx: { onInvalidated: (fn) => (invalidate = fn) },
   });
   const run = (options = {}) =>
@@ -110,6 +114,7 @@ function setup(html = "<label>Answer<input required></label>", resolveAnswers) {
     requests,
     learned,
     wrapped,
+    metadata,
     run,
     reply,
     clicks: () => clicks,
@@ -813,5 +818,18 @@ test("a challenge outside the form takes over progress and clears without replay
     assert.equal(h.clicks(), 0);
   } finally {
     h.close();
+  }
+});
+
+test("account ownership metadata reaches the shell through automatic observation", () => {
+  const h = setup();
+  try {
+    h.wrapped.setMessage("own-credentials", { ownCredentials: true });
+    assert.equal(h.phases.at(-1), "own-credentials");
+    assert.equal(h.metadata.at(-1).ownCredentials, true);
+    h.wrapped.setMessage("own-credentials", { ownCredentials: false });
+    assert.equal(h.metadata.at(-1).ownCredentials, false);
+  } finally {
+    h.w.close();
   }
 });

@@ -216,9 +216,12 @@ function page(html, url = login) {
             message.action === "read"
               ? {
                   remembered: true,
-                  state: w.attempted === true ? "blocked" : "unknown",
+                  registered: !!w.attempted,
+                  ownCredentials: false,
                 }
-              : { ok: true },
+              : message.action === "check"
+                ? { attempted: !!w.attempted }
+                : { ok: true },
         };
       },
     },
@@ -291,7 +294,7 @@ test("Workday Sign In is pressed once when the person's settings allow it and th
     ]);
     assert.equal(presses, 1);
     assert.deepEqual(reports, ["sign-in-tried"]);
-    assert.deepEqual(attempts, ["read", "begin"]);
+    assert.deepEqual(attempts, ["read", "check", "begin", "registered"]);
   } finally {
     w.close();
   }
@@ -315,8 +318,8 @@ test("Workday sign-in leaves the click to the person when their settings, their 
     {
       settings: { autoClickNextPage: true },
       attempted: true,
-      expected: "sign-in-blocked",
-      attempts: ["read"],
+      expected: "sign-in-attempted",
+      attempts: ["read", "check"],
     },
   ]) {
     const { w, attempts, value } = page(signIn);
@@ -364,7 +367,7 @@ test("a Sign In that does not leave the form is reported once and never pressed 
       (phase) => reports.push(phase),
     );
     assert.deepEqual(reports, ["sign-in-tried"]);
-    assert.deepEqual(attempts, ["read", "begin"]);
+    assert.deepEqual(attempts, ["read", "check", "begin", "registered"]);
   } finally {
     w.close();
   }

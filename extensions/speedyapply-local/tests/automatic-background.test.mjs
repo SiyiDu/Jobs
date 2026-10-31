@@ -1,3 +1,4 @@
+import { canReadAccount } from "../source/account-access.js";
 import { readModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -547,4 +548,89 @@ test("a single-page ATS that moved from Overview to Application keeps its docume
       assert.equal(calls, 1);
     }
   }
+});
+
+test("account consent uses the bound Profile answer path with checkbox metadata only", async () => {
+  const url = "https://fixture.wd5.myworkdayjobs.com/en-US/careers/login";
+  const bound = {
+    id: "bound-profile",
+    lastSync: "v3",
+    profile: { profileName: "Fixture" },
+  };
+  let listener, payload;
+  const chrome = {
+    runtime: {
+      id: "jobs",
+      onMessage: { addListener: (fn) => (listener = fn) },
+    },
+    tabs: {
+      get: async () => ({ id: 1, url }),
+      sendMessage: async () => ({ active: true, url }),
+    },
+    storage: { session: { get: async () => ({}) } },
+  };
+  const ctx = vm.createContext({
+    chrome,
+    URL,
+    setTimeout,
+    clearTimeout,
+    canReadAccount,
+    JobsProfileAnswers: { today: () => "2030-05-19" },
+    JobsTabProfiles: { verify: async () => bound },
+    JobsSync: {
+      generateAnswer: async (data) => {
+        payload = data;
+        return {
+          answers: [{ fieldId: "consent", kind: "answer", value: true }],
+        };
+      },
+    },
+  });
+  vm.runInContext(matchCode + "\n" + source, ctx);
+  const sender = {
+    id: "jobs",
+    tab: { id: 1, url },
+    url,
+    frameId: 0,
+    documentId: "doc",
+  };
+  const request = (message, from = sender) =>
+    new Promise((resolve) =>
+      listener({ type: "jobs:account-consents", ...message }, from, resolve),
+    );
+  const field = {
+    fieldId: "consent",
+    question: "Candidate privacy notice",
+    type: "checkbox",
+    required: true,
+    description: "Privacy policy",
+    options: [],
+  };
+  const result = await request({
+    fields: [{ ...field, value: "must-not-forward" }],
+    formDocument: { text: "must-not-forward" },
+    formContext: ["must-not-forward"],
+    jobTitle: "must-not-forward",
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(payload.profileId, bound.id);
+  assert.equal(payload.profileVersion, bound.lastSync);
+  assert.deepEqual(JSON.parse(JSON.stringify(payload.fields)), [field]);
+  assert.equal(payload.formDocument, undefined);
+  assert.equal(payload.formContext, undefined);
+  assert(!JSON.stringify(payload).includes("must-not-forward"));
+  assert.equal(result.data.answers[0].value, true);
+  assert.equal(
+    (await request({ fields: [{ ...field, type: "password" }] })).data,
+    undefined,
+  );
+  assert.equal(
+    (
+      await request(
+        { fields: [field] },
+        { ...sender, url: "https://unrelated.test/login" },
+      )
+    ).data,
+    undefined,
+  );
 });

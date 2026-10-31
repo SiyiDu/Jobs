@@ -610,14 +610,14 @@ export function initializeControlContent() {
         if (adapter === owner) return register();
       }, 10000);
       window.addEventListener("pagehide", onPageHide, { once: true });
-      const setMessage = (message) => {
+      const setMessage = (message, metadata = undefined) => {
         if (JobsPlatformConfig.appliedStatus(document)) {
           phase = "confirmed";
           options.setMessage("already-applied");
           return;
         }
         phase = message || (submitted ? phase : "idle");
-        options.setMessage(message);
+        options.setMessage(message, metadata);
         JobsDiagnostics?.phase(phase);
       };
       const getProfile = async () => {

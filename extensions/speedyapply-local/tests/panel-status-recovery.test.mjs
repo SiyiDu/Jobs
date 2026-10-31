@@ -75,15 +75,15 @@ function fixture(t, initialUrl = url) {
   return { ...h, w, present, requests, read };
 }
 
-test("login retry requires a blocked remembered login, and disappears after another tab clears or credits it", async (t) => {
+test("login retry requires a own-credential login, and disappears after another tab clears it", async (t) => {
   const h = fixture(t);
   let login = true,
-    state = "blocked";
+    ownCredentials = true;
   h.w.isSignInPage = () => login;
   const send = h.w.chrome.runtime.sendMessage;
   h.w.chrome.runtime.sendMessage = (message) =>
     message.type === "jobs:sign-in-memory"
-      ? Promise.resolve({ data: { state } })
+      ? Promise.resolve({ data: { ownCredentials } })
       : send(message);
   h.present.run("started", async () => {});
   await h.present("sign-in-tried");
@@ -92,9 +92,9 @@ test("login retry requires a blocked remembered login, and disappears after anot
     false,
     "fallback attempt has no persistent record",
   );
-  await h.present("sign-in-tried", { signInBlocked: true });
+  await h.present("own-credentials", { ownCredentials: true });
   assert.equal((await h.read()).status.canRetrySignIn, true);
-  state = "allowed";
+  ownCredentials = false;
   h.w.chrome.storage.onChanged.emit(
     { "jobsSignInMemory:fixture": {} },
     "local",
@@ -103,11 +103,11 @@ test("login retry requires a blocked remembered login, and disappears after anot
   await tick();
   assert.equal((await h.read()).status.canRetrySignIn, false);
   login = false;
-  await h.present("sign-in-blocked", { signInBlocked: true });
+  await h.present("own-credentials", { ownCredentials: true });
   assert.equal((await h.read()).status.canRetrySignIn, false);
   login = true;
   h.present.run("paused", async () => {});
-  await h.present("sign-in-blocked", { signInBlocked: true });
+  await h.present("own-credentials", { ownCredentials: true });
   assert.equal((await h.read()).status.canRetrySignIn, false);
 });
 

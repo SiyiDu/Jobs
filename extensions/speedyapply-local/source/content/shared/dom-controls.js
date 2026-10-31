@@ -1,3 +1,4 @@
+import { fillAccountConsent } from "../../../src/custom/account-consent.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
@@ -64,8 +65,8 @@ function jobsWaitForCssNodes(selector, root = document) {
     { root: root },
   );
 }
-// Sign-in and registration are steps of the application whose values come
-// only from the local account settings: no run, rules, AI or saved answers.
+// Credential values come only from local account settings. Declared consent
+// checkboxes use the ordinary answer service, without sending account fields.
 // Each field is a CSS selector, an XPath (starting with / or () or a
 // function, with a text value, a check, or a spec chosen from its options.
 // A credential the person or the browser's password manager already entered
@@ -73,42 +74,39 @@ function jobsWaitForCssNodes(selector, root = document) {
 // every credential itself, which it needs before pressing the step's button.
 async function jobsFillAccount(
   fields,
-  { canProceed = /** @type {() => boolean} */ (() => true) } = {},
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    onFields = (_nodes) => {},
+  } = {},
 ) {
   const signal = pageLifecycle;
   const live = JobsPageActions.guard(() => !signal?.aborted && canProceed());
   let entered = 0,
     kept = 0;
   const credentialNodes = [];
-  for (const { find, value, checked, spec, topic } of fields) {
-    if (!live()) break;
+  const located = fields.map((field) => {
+    const { find } = field;
     const node =
       typeof find === `function`
         ? find()
         : /^\(*\.?\//.test(find)
           ? jobsFindXPath(find)
           : document.querySelector(find);
+    return { ...field, node };
+  });
+  onFields(
+    located
+      .filter(
+        (field) => field.node && "value" in field && field.credential !== false,
+      )
+      .map((field) => field.node),
+  );
+  for (const { node, value, checked, spec, topic } of located) {
+    if (!live()) break;
     if (!node) continue;
     if (topic === "consent") {
       node.dataset.jobsTopic = topic;
-      const row = JobsControlFields.create(
-        node.ownerDocument,
-        () => node.closest("form") || node.ownerDocument,
-      )
-        .scan()
-        .find((item) => item.node === node);
-      if (!row) continue;
-      const answer = JobsProfileAnswers.resolve(
-        row.public.question,
-        {},
-        { ...row.public, topicHint: topic },
-      );
-      if (answer?.reason !== "authorized_consent") continue;
-      await JobsControlFields.chooseSpec(
-        node,
-        JobsProfileAnswers.answerSpec(answer),
-        { source: "rule", canProceed: live },
-      );
+      await fillAccountConsent(node, live);
     } else if (checked !== undefined)
       await JobsControlFields.writeChecked(node, checked, { canProceed: live });
     else if (spec)

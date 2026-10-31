@@ -1,13 +1,12 @@
 import { signInScope } from "./sign-in-scope.js";
+import { signInAttempt, clearSignInAttempts } from "./application-run.js";
 
 const prefix = "jobsSignInMemory:";
-const pendingKey = (id) => "jobsSignInPending:" + id;
-const claimsKey = (id) => "jobsSignInClaims:" + id;
-const keyFor = (profileId, scope) =>
-  prefix + JSON.stringify([profileId, scope]);
+const keys = async (storage) =>
+  storage.getKeys ? storage.getKeys() : Object.keys(await storage.get(null));
+const empty = () => ({ registered: false, ownCredentials: false });
 
-// The worker serializes all transitions, including clearing while a form starts.
-// No method accepts a password; values contain status, email and time only.
+// Observed actions only. Passwords and login outcomes never enter this store.
 export function createSignInMemory({ local, session, context }) {
   let queue = Promise.resolve();
   const serial = (run) => {
@@ -15,111 +14,80 @@ export function createSignInMemory({ local, session, context }) {
     queue = result;
     return result;
   };
-  const read = async (storage, key) => (await storage.get(key))[key];
-  const drop = async (tabId) =>
-    session.remove([pendingKey(tabId), claimsKey(tabId)]);
-  async function act(sender, action, { email = undefined, pageId = "" } = {}) {
-    const tabId = sender.tab.id,
-      scope = signInScope(sender.url);
-    const current = await context(sender);
-    const recordKey =
+  const migrate = async () => {
+    await session.remove(
+      (await keys(session)).filter((key) =>
+        /^jobsSignIn(?:Pending|Claims):/.test(key),
+      ),
+    );
+    const names = (await keys(local)).filter((key) => key.startsWith(prefix));
+    for (const key of names) {
+      const record = (await local.get(key))[key];
+      if (["allowed", "blocked"].includes(record?.state))
+        await local.set({
+          [key]: {
+            registered: true,
+            ownCredentials: false,
+            email: record.email,
+            at: record.at,
+          },
+        });
+    }
+  };
+  async function act(sender, action, { email = undefined } = {}) {
+    await migrate();
+    const scope = signInScope(sender.url),
+      current = await context(sender);
+    const key =
       scope && current.profileId && current.email
-        ? keyFor(current.profileId, scope)
+        ? prefix + JSON.stringify([current.profileId, scope])
         : null;
-    const pending = await read(session, pendingKey(tabId));
-    if (
-      pending &&
-      (pending.scope !== scope ||
-        pending.profileId !== current.profileId ||
-        pending.email !== current.email)
-    )
-      await session.remove(pendingKey(tabId));
-    if (action === "abandon") {
-      if (pending?.documentId === sender.documentId)
-        await session.remove(pendingKey(tabId));
-      return { ok: true };
-    }
-    const record = recordKey && (await read(local, recordKey));
-    const state = record?.email === current.email ? record.state : "unknown";
-    if (action === "read") return { remembered: !!recordKey, state };
-    if (action === "reset") {
-      if (state !== "blocked" || !current.active) return { ok: false };
-      if (recordKey) await local.remove(recordKey);
-      await drop(tabId);
-      return { ok: true };
-    }
-    if (!["begin", "manual", "credit"].includes(action))
+    const saved = key && (await local.get(key))[key];
+    const record =
+      saved?.email === current.email
+        ? {
+            registered: saved.registered === true,
+            ownCredentials: saved.ownCredentials === true,
+          }
+        : empty();
+    if (action === "read") return { remembered: !!key, ...record };
+    if (!["registered", "own", "reset"].includes(action))
       throw Error("Unknown sign-in action");
     if (
-      !recordKey ||
+      !key ||
       !current.active ||
       (email !== undefined && email !== current.email)
     )
       return { ok: false };
-    if (action === "credit") {
-      if (
-        !pending ||
-        pending.scope !== scope ||
-        pending.profileId !== current.profileId ||
-        pending.email !== current.email
-      )
-        return { ok: false };
-      await local.set({
-        [recordKey]: { state: "allowed", email: current.email, at: Date.now() },
-      });
-      await session.remove(pendingKey(tabId));
-      return { ok: true };
-    }
-    if (!pageId || !sender.documentId) return { ok: false };
-    if (action === "begin") {
-      const claim = JSON.stringify([
-        sender.documentId,
-        pageId,
-        scope,
-        current.profileId,
-        current.email,
-      ]);
-      const claims = (await read(session, claimsKey(tabId))) || [];
-      if (state === "blocked" || claims.includes(claim)) return { ok: false };
-      await local.set({
-        [recordKey]: { state: "blocked", email: current.email, at: Date.now() },
-      });
-      await session.set({ [claimsKey(tabId)]: [...claims, claim] });
-    }
-    await session.set({
-      [pendingKey(tabId)]: {
-        scope,
-        profileId: current.profileId,
-        email: current.email,
-        documentId: sender.documentId,
-        at: Date.now(),
-      },
-    });
+    if (action === "reset" && !record.ownCredentials) return { ok: false };
+    const next = {
+      ...record,
+      ...(action === "registered"
+        ? { registered: true }
+        : { ownCredentials: action === "own" }),
+      email: current.email,
+      at: Date.now(),
+    };
+    await local.set({ [key]: next });
+    if (action === "reset")
+      await signInAttempt(sender.url, "reset", "sign-in", session);
     return { ok: true };
   }
   return {
     act: (sender, action, options = {}) =>
       serial(() => act(sender, action, options)),
-    forget: (tabId) => serial(() => drop(tabId)),
-    navigate: (tabId, url) =>
-      serial(async () => {
-        const pending = await read(session, pendingKey(tabId));
-        if (pending && pending.scope !== signInScope(url)) await drop(tabId);
-      }),
+    migrate: () => serial(migrate),
     clear: () =>
       serial(async () => {
-        const keys = async (storage) =>
-          storage.getKeys
-            ? storage.getKeys()
-            : Object.keys(await storage.get(null));
         await local.remove(
           (await keys(local)).filter((key) => key.startsWith(prefix)),
         );
         await session.remove(
           (await keys(session)).filter((key) =>
-            /^jobsSignIn(?:Pending:|Claims:|:)/.test(key),
+            /^jobsSignIn(?:Pending|Claims):/.test(key),
           ),
         );
+        await clearSignInAttempts(session);
         return { ok: true };
       }),
   };

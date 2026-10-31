@@ -106,7 +106,7 @@ for (const [site, url, html, count, automatic] of cases) {
       return {
         data:
           message.action === "read"
-            ? { remembered: true, state: "unknown" }
+            ? { remembered: true, registered: false, ownCredentials: false }
             : message.action === "check"
               ? { attempted: false }
               : { ok: true },
@@ -149,7 +149,9 @@ for (const [site, url, html, count, automatic] of cases) {
           : automatic
             ? [
                 ["read", undefined],
-                ["begin", undefined],
+                ["check", "sign-in"],
+                ["begin", "sign-in"],
+                ["registered", undefined],
               ]
             : [["read", undefined]],
     );
@@ -196,7 +198,9 @@ for (const [site, url, html] of [
       assert.equal(message.type, "jobs:sign-in-memory");
       assert.equal(message.action, "read");
       assert(!JSON.stringify(message).includes(account.accountPassword));
-      return { data: { remembered: true, state: "unknown" } };
+      return {
+        data: { remembered: true, registered: false, ownCredentials: false },
+      };
     };
     await p.w[site + "RunApplication"]({
       ctx,
@@ -327,7 +331,11 @@ test("re-rendering a login form cannot grant success or another automatic press"
     actions.push(message.action);
     if (message.action === "read")
       return {
-        data: { remembered: true, state: attempted ? "blocked" : "unknown" },
+        data: {
+          remembered: true,
+          registered: attempted,
+          ownCredentials: false,
+        },
       };
     if (message.action === "begin") attempted = true;
     if (message.action === "succeeded") attempted = false;

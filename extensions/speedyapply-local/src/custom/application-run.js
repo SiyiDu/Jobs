@@ -1,3 +1,4 @@
+import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsBrand } from "./brand.js";
 
@@ -135,17 +136,41 @@ async function opened(tab) {
 
 // Identification and accounts without a known Profile/scope fall back to
 // one press per browser session. Leaving a form never clears this attempt.
-/** @param {string} url @param {"check"|"begin"} action @param {string} kind */
-export async function signInAttempt(url, action, kind = "sign-in") {
-  const key = "jobsSignIn:" + new URL(url).host + ":" + kind;
-  return serialize(key, async () => {
-    if (action === "check")
-      return { attempted: !!(await chrome.storage.session.get(key))[key] };
-    if (action === "begin") {
-      if ((await chrome.storage.session.get(key))[key]) return { ok: false };
-      await chrome.storage.session.set({ [key]: Date.now() });
-    } else throw Error("Unknown sign-in action");
+/** @param {string} url @param {"check"|"begin"|"reset"} action @param {string} kind */
+export async function signInAttempt(
+  url,
+  action,
+  kind = "sign-in",
+  storage = chrome.storage.session,
+) {
+  const host = new URL(url).host;
+  const key =
+    "jobsSignIn:" +
+    (kind === "identify" ? host : signInScope(url) || host) +
+    ":" +
+    kind;
+  const legacyKey = "jobsSignIn:" + host + ":" + kind;
+  return serialize("jobsSignIn:operations", async () => {
+    const attempted = !!(
+      (await storage.get(key))[key] || (await storage.get(legacyKey))[legacyKey]
+    );
+    if (action === "check") return { attempted };
+    if (action === "reset") {
+      await storage.remove([key, legacyKey]);
+      return { ok: true };
+    }
+    if (action !== "begin") throw Error("Unknown application action");
+    if (attempted) return { ok: false };
+    await storage.set({ [key]: Date.now() });
     return { ok: true };
+  });
+}
+export async function clearSignInAttempts(storage = chrome.storage.session) {
+  return serialize("jobsSignIn:operations", async () => {
+    const keys = storage.getKeys
+      ? await storage.getKeys()
+      : Object.keys(await storage.get(null));
+    await storage.remove(keys.filter((key) => key.startsWith("jobsSignIn:")));
   });
 }
 

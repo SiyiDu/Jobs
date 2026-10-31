@@ -57,7 +57,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     run = "",
     onRun = null,
     onSignInRetry = null,
-    signInBlocked = false,
+    ownCredentials = false,
     transport = Promise.resolve();
   const perform = async (action) => {
     if (!active || !canFill || !["draft", "refill"].includes(action))
@@ -69,8 +69,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
     canFill && !!JobsPageSession && !terminal && run === "started";
   const canRetrySignIn = () =>
     run === "started" &&
-    signInBlocked &&
-    ["sign-in-blocked", "sign-in-tried"].includes(current) &&
+    ownCredentials &&
+    current === "own-credentials" &&
     isSignInPage();
   const publish = (text, extra = {}) => {
     last = { text, extra };
@@ -204,7 +204,15 @@ export function statusPresenter(context, { canFill = true } = {}) {
     )
       return;
     const phase = current;
-    if (!["sign-in-blocked", "sign-in-tried"].includes(phase)) return;
+    if (
+      ![
+        "own-credentials",
+        "sign-in-yours",
+        "ready-account",
+        "ready-sign-in",
+      ].includes(phase)
+    )
+      return;
     try {
       const memory = await send({
         type: "jobs:sign-in-memory",
@@ -212,10 +220,17 @@ export function statusPresenter(context, { canFill = true } = {}) {
         documentUrl: location.href,
       });
       if (active && current === phase)
-        present(phase, {
-          reannounce: true,
-          signInBlocked: memory.state === "blocked",
-        });
+        present(
+          memory.ownCredentials
+            ? "own-credentials"
+            : phase === "own-credentials"
+              ? "sign-in-yours"
+              : phase,
+          {
+            reannounce: true,
+            ownCredentials: memory.ownCredentials === true,
+          },
+        );
     } catch {}
   };
   chrome.storage?.onChanged?.addListener(memoryChanged);
@@ -228,9 +243,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
   let current = "";
   const present = (
     value,
-    { reannounce = false, signInBlocked: blocked = undefined } = {},
+    { reannounce = false, ownCredentials: own = undefined } = {},
   ) => {
-    if (!reannounce || blocked !== undefined) signInBlocked = blocked === true;
+    if (!reannounce || own !== undefined) ownCredentials = own === true;
     const identity = JobsJobMatch?.key(location.href);
     if (
       identity &&

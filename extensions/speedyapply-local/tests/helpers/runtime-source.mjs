@@ -46,7 +46,12 @@ const dependencies = {
     "platform-config.js",
     "control-fields.js",
   ],
-  "dom-controls.js": ["account-observation.js"],
+  "dom-controls.js": ["account-observation.js", "account-consent.js"],
+  "account-consent.js": [
+    "request-answers.js",
+    "answer-proof.js",
+    "stable-value.js",
+  ],
   "application-steps.js": ["account-observation.js", "sign-in-scope.js"],
   "diagnostics-ui.js": ["history-event-metrics.js", "diagnostics-view.jsx"],
   "review-presenter.js": ["operator-state.js", "page-review.js"],

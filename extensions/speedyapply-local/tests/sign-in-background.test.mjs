@@ -4,103 +4,98 @@ import vm from "node:vm";
 import { readModule } from "./helpers/module-source.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { canReadAccount } from "../source/account-access.js";
-
 const code = await readModule(
   new URL("../source/sign-in-memory-background.js", import.meta.url),
   "utf8",
 );
-function storage() {
+const storage = () => {
   const values = {};
   return {
     values,
     get: async (key) => ({ [key]: values[key] }),
-    set: async (next) => Object.assign(values, next),
+    set: async (v) => Object.assign(values, v),
     remove: async (keys) => {
-      for (const key of [keys].flat()) delete values[key];
+      for (const k of [keys].flat()) delete values[k];
     },
     getKeys: async () => Object.keys(values),
   };
-}
-
-test("worker uses the bound Profile and verified SPA tenant, and rejects inactive or stale success", async () => {
+};
+test("worker resolves bound Profile and verifies document, scope, active state, without credential messages", async () => {
   const local = storage(),
     session = storage();
   local.values.autofillAccount = {
     useProfileEmail: true,
-    accountEmail: "unused@example.test",
     accountPassword: "synthetic-local-only",
   };
   const original = "https://career5.successfactors.eu/career?company=One";
-  let live = { url: original.replace("One", "Two"), active: true };
-  const urls = [],
-    checked = [];
-  const context = vm.createContext({
+  let live = { url: original.replace("One", "Two"), active: true },
+    state = "started";
+  const ctx = vm.createContext({
+    URL,
     createSignInMemory,
     canReadAccount,
     JobsTabProfiles: {
-      selected: async (id) => {
-        assert.equal(id, 7);
-        return {
-          id: "bound-profile",
-          profile: { contactData: { email: "bound@example.test" } },
-        };
-      },
+      selected: async () => ({
+        id: "bound",
+        profile: { contactData: { email: "account@example.test" } },
+      }),
     },
-    applicationRun: async (id, url) => {
-      urls.push(url);
-      return { state: "started" };
-    },
+    applicationRun: async () => ({ state }),
+    signInAttempt: async () => ({ ok: true }),
     chrome: {
       storage: { local, session },
-      tabs: {
-        onRemoved: { addListener() {} },
-        onUpdated: { addListener() {} },
-        sendMessage: async (id, message, options) => {
-          assert.equal(id, 7);
-          checked.push({ message, options });
-          return live;
-        },
-      },
+      tabs: { sendMessage: async () => live },
     },
   });
-  vm.runInContext(code, context);
+  vm.runInContext(code, ctx);
   const sender = {
     tab: { id: 7, url: live.url },
     url: original,
     frameId: 0,
-    documentId: "document",
+    documentId: "doc",
   };
-  const act = (action) =>
-    context.handleSignInMemory(
-      { action, pageId: "page", documentUrl: live.url },
-      sender,
-    );
-  assert.equal((await act("read")).state, "unknown");
-  await act("begin");
-  const key = Object.keys(local.values).find((k) =>
-    k.startsWith("jobsSignInMemory:"),
-  );
-  assert.equal(key, 'jobsSignInMemory:["bound-profile","successfactors:Two"]');
-  assert.equal(local.values[key].email, "bound@example.test");
-  live = { ...live, active: false };
-  assert.equal((await act("credit")).ok, false);
-  assert.equal(local.values[key].state, "blocked");
+  const act = (action, documentUrl = live.url) =>
+    ctx.handleSignInMemory({ action, documentUrl }, sender);
+  await act("registered");
+  assert.equal((await act("read")).registered, true);
+  await act("own");
+  assert.equal((await act("read")).ownCredentials, true);
+  // A stale document URL must never credit a different tenant.
+  await assert.rejects(act("registered", original), /document changed/);
+  // The same tenant's navigation after a press still records the action.
+  const login = live.url;
+  live.url = login + "&view=home";
+  await act("registered", login);
   await assert.rejects(
-    context.handleSignInMemory(
-      { action: "credit", documentUrl: original },
-      sender,
-    ),
+    act("registered", original.replace("One", "Three")),
     /document changed/,
   );
-  live = { ...live, active: true };
-  await act("credit");
-  assert.equal(local.values[key].state, "allowed");
-  assert(urls.every((url) => url === live.url));
-  assert(checked.every((call) => call.options.documentId === "document"));
+  await assert.rejects(
+    act("read", "https://other.test/login"),
+    /origin changed/,
+  );
+  live.active = false;
+  await assert.rejects(act("own"), /document inactive/);
+  await assert.rejects(act("registered"), /document inactive/);
+  await assert.rejects(
+    ctx.handleSignInAttempt({ action: "begin", documentUrl: live.url }, sender),
+    /document inactive/,
+  );
+  live.active = true;
+  state = "paused";
+  assert.equal((await act("reset")).ok, false);
+  assert.equal(
+    (
+      await ctx.handleSignInAttempt(
+        { action: "begin", documentUrl: live.url },
+        sender,
+      )
+    ).ok,
+    false,
+  );
   assert(
     !JSON.stringify({
-      checked,
-      record: local.values[key],
+      record: Object.values(local.values).filter((v) => v.registered),
       session: session.values,
     }).includes("synthetic-local-only"),
   );

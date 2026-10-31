@@ -21,12 +21,10 @@ import {
 import { canReadAccount } from "./account-access.js";
 import { observeReceiptContext } from "./receipt-context-background.js";
 import { sameReceiptPosting } from "../src/custom/receipt-sites.js";
-import {
-  applicationRun,
-  signInAttempt,
-} from "../src/custom/application-run.js";
+import { applicationRun } from "../src/custom/application-run.js";
 import {
   handleSignInMemory,
+  handleSignInAttempt,
   signInMemory,
 } from "./sign-in-memory-background.js";
 export async function handle(message, sender) {
@@ -56,17 +54,12 @@ export async function handle(message, sender) {
     return observeReceiptContext(message, sender);
   if (message.type === "jobs:application-run") {
     const result = await applicationRun(id, sender.url, message.action);
-    if (message.action === "pause") await signInMemory().forget(id);
     return result;
   }
   if (message.type === "jobs:sign-in-memory")
     return handleSignInMemory(message, sender);
   if (message.type === "jobs:sign-in-attempt")
-    return signInAttempt(
-      sender.url,
-      message.action,
-      message.kind === "identify" ? "identify" : "sign-in",
-    );
+    return handleSignInAttempt(message, sender);
   if (message.type === "jobs:applied-status-observed")
     return recordAppliedStatus(message, sender);
   if (message.type === "jobs:submitted-notice-observed")

@@ -45,7 +45,8 @@ async function tiktokRunApplication({
               ? "reset"
               : "sign-in",
           button: 'button[data-test="signInBtn"]',
-          fill: (canProceed) => tiktokFillAccount(accountSettings, canProceed),
+          fill: (canProceed, onFields) =>
+            tiktokFillAccount(accountSettings, canProceed, onFields),
           settings: autofillSettings,
           report: setMessage,
           ctx: context,
@@ -72,14 +73,18 @@ async function tiktokRunApplication({
     },
   );
 }
-async function tiktokFillAccount(accountSettings, canProceed = () => true) {
+async function tiktokFillAccount(
+  accountSettings,
+  canProceed = () => true,
+  onFields = undefined,
+) {
   return jobsFillAccount(
     [
       { find: `input#email`, value: accountSettings.accountEmail },
       { find: `input#password`, value: accountSettings.accountPassword },
       { find: `input.atsx-checkbox-input`, topic: "consent" },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
 async function tiktokFillApplication(profile, canProceed = () => true) {

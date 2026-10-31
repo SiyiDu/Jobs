@@ -1,6 +1,10 @@
+import { signInScope } from "../src/custom/sign-in-scope.js";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { JobsTabProfiles } from "../src/custom/tab-profiles.js";
-import { applicationRun } from "../src/custom/application-run.js";
+import {
+  applicationRun,
+  signInAttempt,
+} from "../src/custom/application-run.js";
 import { canReadAccount } from "./account-access.js";
 
 let memory;
@@ -25,40 +29,71 @@ export function signInMemory() {
     },
   }));
 }
-export async function handleSignInMemory(message, sender) {
+async function accountDocument(message, sender) {
   if (!canReadAccount(sender)) throw Error("Account page required");
   const url = message.documentUrl || sender.url;
   const current = { ...sender, url };
   if (!canReadAccount(current)) throw Error("Account origin changed");
-  // sender.url stays at the document's first URL across pushState. Resolve
-  // tenant scope from its live location. A trusted manual press may already
-  // be navigating away by the time the worker receives its observation.
-  if (!["manual", "abandon"].includes(message.action)) {
-    const live = await chrome.tabs.sendMessage(
+  let live;
+  try {
+    live = await chrome.tabs.sendMessage(
       sender.tab.id,
       { type: "jobs:document-check" },
       { documentId: sender.documentId },
     );
-    if (live?.url !== url) throw Error("Account document changed");
-    if (message.action === "credit" && !live.active) return { ok: false };
+  } catch (error) {
+    // The trusted press can remove its own document immediately. Its original
+    // sender URL is still evidence of where the press happened, never a new scope.
+    if (
+      message.action !== "registered" ||
+      !sender.documentId ||
+      url !== sender.url
+    )
+      throw error;
+    return current;
   }
-  return signInMemory().act(current, message.action, {
-    email: message.email,
-    pageId:
-      typeof message.pageId === "string" ? message.pageId.slice(0, 80) : "",
-  });
+  if (live?.active !== true) throw Error("Account document inactive");
+  if (
+    live.url !== url &&
+    !(
+      message.action === "registered" &&
+      signInScope(url) &&
+      signInScope(url) === signInScope(live.url)
+    )
+  )
+    throw Error("Account document changed");
+  return current;
+}
+export async function handleSignInMemory(message, sender) {
+  return signInMemory().act(
+    await accountDocument(message, sender),
+    message.action,
+    { email: message.email },
+  );
+}
+export async function handleSignInAttempt(message, sender) {
+  if (!["check", "begin"].includes(message.action))
+    throw Error("Unknown sign-in action");
+  const current = await accountDocument(message, sender);
+  if (
+    message.action === "begin" &&
+    (await applicationRun(sender.tab.id, current.url, "read")).state !==
+      "started"
+  )
+    return { ok: false };
+  if (
+    message.action === "begin" &&
+    (await signInMemory().act(current, "read")).ownCredentials
+  )
+    return { ok: false };
+  return signInAttempt(
+    current.url,
+    message.action,
+    message.kind === "identify" ? "identify" : "sign-in",
+  );
 }
 export function initializeSignInMemory() {
-  chrome.tabs.onRemoved.addListener(
-    (id) =>
-      void signInMemory()
-        .forget(id)
-        .catch(() => {}),
-  );
-  chrome.tabs.onUpdated.addListener((id, change) => {
-    if (change.url)
-      void signInMemory()
-        .navigate(id, change.url)
-        .catch(() => {});
-  });
+  void signInMemory()
+    .migrate()
+    .catch(() => {});
 }

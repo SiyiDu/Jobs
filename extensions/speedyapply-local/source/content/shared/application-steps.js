@@ -4,7 +4,7 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import {
   accountFieldOwned,
-  observeDefaultAccount,
+  observeAccount,
 } from "../../../src/custom/account-observation.js";
 import { signInPlatform } from "../../../src/custom/sign-in-scope.js";
 
@@ -115,10 +115,8 @@ export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
   if (live()) setMessage("entry-opened");
 }
 
-const accountPages = new WeakMap();
 const switchedAccounts = new WeakSet();
-// Account fields use only local settings. Success comes from the common form
-// run, never from elapsed time, a disappearing button, a URL or an error.
+// A page observes actions, never account outcomes or credential values.
 export async function jobsAccountStep({
   kind = "sign-in",
   fill,
@@ -138,19 +136,11 @@ export async function jobsAccountStep({
   await JobsFormPipeline.settled(document.body, { canProceed: live });
   if (!live()) return;
   const enrolled = !!signInPlatform(url) && kind !== "reset";
-  const memory = (action, extra = {}) =>
-    request("jobs:sign-in-memory", action, {
-      email,
-      documentUrl: url,
-      ...extra,
-    });
+  const memory = (action) =>
+    request("jobs:sign-in-memory", action, { email, documentUrl: url });
   const remembered = enrolled ? await memory("read") : null;
   if (!live()) return;
-  if (
-    kind === "create-account" &&
-    remembered?.state === "allowed" &&
-    switchToSignIn
-  ) {
+  if (kind === "create-account" && remembered?.registered && switchToSignIn) {
     const control = jobsStepControl(switchToSignIn);
     if (control && !switchedAccounts.has(document)) {
       switchedAccounts.add(document);
@@ -158,37 +148,35 @@ export async function jobsAccountStep({
       return;
     }
   }
-  const filled = await fill(live);
-  if (!live()) return;
-  const form = filled?.credentialNodes
-    ?.find((node) => node.matches('input[type="password"]'))
-    ?.closest("form");
-  const owner = form || document.body;
-  const pageId = accountPages.get(owner) || crypto.randomUUID();
-  accountPages.set(owner, pageId);
-  const clean = filled && !filled.kept && filled.entered >= 2;
-  // Reuse a default we wrote in this document, without reading/comparing the
-  // password. Trusted edits invalidate its provenance in jobsFillAccount.
-  if (enrolled && clean) {
-    observeDefaultAccount(filled.credentialNodes || [], {
+  let own = remembered?.ownCredentials === true;
+  const observe = (nodes) => {
+    if (!enrolled || !live()) return;
+    observeAccount(nodes, {
       live,
       signal: ctx?.signal,
       target: button ? () => jobsStepControl(button) : undefined,
       pressed: () => {
-        if (live())
-          void memory("manual", { pageId, email: filled.email || email }).catch(
-            () => {},
-          );
+        if (live()) void memory("registered").catch(() => {});
       },
       edited: () => {
-        void memory("abandon").catch(() => {});
+        own = true;
+        if (live()) {
+          report("own-credentials", { ownCredentials: true });
+          void memory("own").catch(() => {});
+        }
       },
     });
+  };
+  if (own) {
+    observe([...document.querySelectorAll('input[type="password"]')]);
+    return report("own-credentials", { ownCredentials: true });
   }
+  const canFill = () => live() && !own;
+  const filled = await fill(canFill, observe);
+  if (!live()) return;
+  if (own) return report("own-credentials", { ownCredentials: true });
   if (kind === "create-account") return report("create-account");
   if (kind === "reset") return report("reset-account");
-  if (remembered?.state === "blocked")
-    return report("sign-in-blocked", { signInBlocked: true });
   const count = kind === "identify" ? 1 : 2;
   if (!filled || filled.kept || filled.entered < count)
     return report("sign-in-yours");
@@ -198,43 +186,20 @@ export async function jobsAccountStep({
   const target = jobsStepControl(button);
   if (!target || target.closest("form")?.querySelector(":invalid"))
     return report("sign-in-yours");
-  const attempt = (action) => request("jobs:sign-in-attempt", action, { kind });
-  let result;
-  if (remembered?.remembered) result = await memory("begin", { pageId });
-  else {
-    if ((await attempt("check")).attempted) return report("sign-in-attempted");
-    if (!live()) return;
-    result = await attempt("begin");
-  }
-  if (!live()) {
-    if (enrolled) await memory("abandon");
-    return;
-  }
-  if (!result.ok)
-    return report(
-      remembered?.remembered ? "sign-in-blocked" : "sign-in-attempted",
-      { signInBlocked: remembered?.remembered === true },
-    );
-  // A person may edit while the worker claims the attempt. Never press a
-  // changed password, and revoke the pending attribution without reading it.
-  if (
-    filled.credentialNodes?.some(
-      (node) =>
-        node.matches('input[type="password"]') && !accountFieldOwned(node),
-    )
-  ) {
-    if (enrolled) await memory("abandon");
-    if (live()) report("sign-in-yours");
-    return;
-  }
-  if (!live()) return;
-  if (!JobsPageActions.click(target)) {
-    if (enrolled) await memory("abandon");
-    if (live()) report("sign-in-yours");
-    return;
-  }
+  const attempt = (action) =>
+    request("jobs:sign-in-attempt", action, { kind, documentUrl: url });
+  if ((await attempt("check")).attempted)
+    return live() && report("sign-in-attempted");
+  if (!canFill()) return;
+  const result = await attempt("begin");
+  if (!canFill()) return;
+  if (!result.ok) return report("sign-in-attempted");
+  if (filled.credentialNodes?.some((node) => !accountFieldOwned(node)))
+    return report("sign-in-yours");
+  if (!JobsPageActions.click(target)) return live() && report("sign-in-yours");
+  // The click may synchronously leave this URL. Record the action itself;
+  // worker ownership still rejects a pause or invalidated application.
+  if (enrolled && !ctx?.isInvalid) await memory("registered");
   if (live())
-    report(kind === "identify" ? "identifying-account" : "sign-in-tried", {
-      signInBlocked: remembered?.remembered === true,
-    });
+    report(kind === "identify" ? "identifying-account" : "sign-in-tried");
 }

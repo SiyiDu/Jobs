@@ -12,37 +12,33 @@ export function accountFieldWritten(node) {
   });
 }
 
-export function observeDefaultAccount(
+export function observeAccount(
   nodes,
   { live, signal, target, pressed, edited },
 ) {
-  const passwords = nodes.filter((node) =>
-    node.matches('input[type="password"]'),
+  const forms = new Set(
+    nodes.map((node) => node.closest("form")).filter(Boolean),
   );
-  if (!passwords.length) return;
-  const form = passwords[0].closest("form");
-  const clean = () => live() && passwords.every(accountFieldOwned);
   const input = (event) => {
-    if (event.isTrusted && passwords.includes(event.target)) {
-      const state = written.get(event.target);
-      if (state) state.edited = true;
-      edited();
-    }
+    if (!event.isTrusted || !live() || !nodes.includes(event.target)) return;
+    const state = written.get(event.target);
+    if (state) state.edited = true;
+    edited();
   };
   const click = (event) => {
-    if (!event.isTrusted || !clean()) return;
+    if (!event.isTrusted || !live()) return;
     const control = event.target.closest?.(
       'button,input[type="submit"],[role="button"]',
     );
+    const declared = target?.();
     if (
-      target
-        ? control === target()
-        : control?.form === form && control.type === "submit"
+      (declared && control === declared) ||
+      (control?.type === "submit" && forms.has(control.form))
     )
       pressed();
   };
   const submit = (event) => {
-    if (event.isTrusted && event.target === form && clean()) pressed();
+    if (event.isTrusted && live() && forms.has(event.target)) pressed();
   };
   document.addEventListener("input", input, true);
   document.addEventListener("click", click, true);

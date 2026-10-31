@@ -40,11 +40,12 @@ async function ultiproRunApplication({
     jobsAccountStep({
       email: accountSettings.accountEmail,
       kind: "create-account",
-      fill: async (canProceed) =>
+      fill: async (canProceed, onFields) =>
         ultiproFillRegistration(
           accountSettings,
           await getProfile(),
           canProceed,
+          onFields,
         ),
       settings: autofillSettings,
       report: setMessage,
@@ -54,7 +55,8 @@ async function ultiproRunApplication({
   jobsWaitForXPathNodes(`//form[contains(@class, 'auth-form')]`).then(() =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
-      fill: (canProceed) => ultiproFillLogin(accountSettings, canProceed),
+      fill: (canProceed, onFields) =>
+        ultiproFillLogin(accountSettings, canProceed, onFields),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
@@ -120,20 +122,37 @@ async function ultiproFillRegistration(
   accountSettings,
   profile,
   canProceed = () => true,
+  onFields = undefined,
 ) {
   return jobsFillAccount(
     [
-      { find: `#FirstName`, value: profile.nameData.firstName },
-      { find: `#FamilyName`, value: profile.nameData.lastName },
+      {
+        find: `#FirstName`,
+        value: profile.nameData.firstName,
+        credential: false,
+      },
+      {
+        find: `#FamilyName`,
+        value: profile.nameData.lastName,
+        credential: false,
+      },
       { find: `#Email`, value: accountSettings.accountEmail },
       { find: `#Password`, value: accountSettings.accountPassword },
       { find: `#ConfirmPassword`, value: accountSettings.accountPassword },
-      { find: `#PhoneNumber`, value: profile.contactData.phoneNumber },
+      {
+        find: `#PhoneNumber`,
+        value: profile.contactData.phoneNumber,
+        credential: false,
+      },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
-async function ultiproFillLogin(accountSettings, canProceed = () => true) {
+async function ultiproFillLogin(
+  accountSettings,
+  canProceed = () => true,
+  onFields = undefined,
+) {
   return jobsFillAccount(
     [
       {
@@ -145,7 +164,7 @@ async function ultiproFillLogin(accountSettings, canProceed = () => true) {
         value: accountSettings.accountPassword,
       },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
 async function ultiproFillApplication(profile, canProceed = () => true) {

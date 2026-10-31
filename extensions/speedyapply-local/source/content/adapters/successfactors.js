@@ -27,19 +27,21 @@ import {
 async function successfactorsFillLogin(
   accountSettings,
   canProceed = () => true,
+  onFields = undefined,
 ) {
   return jobsFillAccount(
     [
       { find: `#username`, value: accountSettings.accountEmail },
       { find: `#password`, value: accountSettings.accountPassword },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
 async function successfactorsFillRegistration(
   profile,
   accountSettings,
   canProceed = () => true,
+  onFields = undefined,
 ) {
   const country = JobsProfileAnswers.countrySpec(profile.addressData.country);
   return jobsFillAccount(
@@ -63,19 +65,22 @@ async function successfactorsFillRegistration(
       {
         find: `//input[contains(@id,'fName')]`,
         value: profile.nameData.firstName,
+        credential: false,
       },
       {
         find: `//input[contains(@id,'lName')]`,
         value: profile.nameData.lastName,
+        credential: false,
       },
       {
         find: `//input[contains(@id,'phoneNumber')]`,
         value: profile.contactData.phoneNumber,
+        credential: false,
       },
       { find: `//select[contains(@id,'ituCode')]`, spec: country },
       { find: `//select[contains(@id,'country')]`, spec: country },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
 // A field's input: the paged list inside its container, or its text box.
@@ -466,8 +471,8 @@ async function successfactorsRunApplication({
         find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
         name: "Sign In",
       },
-      fill: (canProceed) =>
-        successfactorsFillLogin(accountSettings, canProceed),
+      fill: (canProceed, onFields) =>
+        successfactorsFillLogin(accountSettings, canProceed, onFields),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
@@ -477,11 +482,12 @@ async function successfactorsRunApplication({
     jobsAccountStep({
       email: accountSettings.accountEmail,
       kind: "create-account",
-      fill: async (canProceed) =>
+      fill: async (canProceed, onFields) =>
         successfactorsFillRegistration(
           await getProfile(),
           accountSettings,
           canProceed,
+          onFields,
         ),
       settings: autofillSettings,
       report: setMessage,

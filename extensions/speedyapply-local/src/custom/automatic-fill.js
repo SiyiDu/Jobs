@@ -1,5 +1,4 @@
 import { requestAnswerBatch } from "./request-answers.js";
-import { noteApplicationStep } from "./sign-in-credit.js";
 import { completionIssues } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
 import { watchHumanVerification } from "./human-verification.js";
@@ -175,12 +174,12 @@ export function initializeAutomaticFill() {
       };
       options.ctx?.onInvalidated?.(stop);
       window.addEventListener("pagehide", stop, { once: true });
-      function publish(message) {
+      function publish(message, metadata = undefined) {
         if (!active || checkFailure()) return;
         stopWatching();
-        if (page.phase !== message) {
+        if (page.phase !== message || metadata) {
           page.phase = message;
-          options.setMessage(message);
+          options.setMessage(message, metadata);
         }
         if (
           !ownedRun &&
@@ -313,13 +312,12 @@ export function initializeAutomaticFill() {
           if (checkFailure()) throw Error("Workday 页面出错，停止自动填写");
           return profile;
         },
-        setMessage(message) {
+        setMessage(message, metadata = undefined) {
           if (!active || checkFailure()) return;
           // Adapters report facts; only the active pipeline owns its page.phase.
           // In particular a delayed field-error callback cannot interrupt AI.
           if (ownedRun) {
-            // Some adapters close the status surface synchronously from the
-            // successful navigation callback. Preserve that terminal signal.
+            // Preserve a terminal signal from synchronous adapter navigation.
             if (message === null && transitionPhases.has(page.phase))
               publish(null);
             return;
@@ -335,9 +333,8 @@ export function initializeAutomaticFill() {
           }
           if (transitionPhases.has(page.phase) && stoppedPhases.has(message))
             return;
-          // Every adapter starts its steps' runs itself; a status report only
-          // updates the status.
-          publish(message);
+          // Adapter reports update status; adapters start their own steps.
+          publish(message, metadata);
         },
       };
       owner.publish = publish;
@@ -450,7 +447,16 @@ export function initializeAutomaticFill() {
       };
       owner?.begin(record);
       pendingRuns.add(record);
-      noteApplicationStep(record, note);
+      note(
+        "auto_step_started",
+        null,
+        JSON.stringify({
+          step:
+            record.root.getAttribute("data-automation-id") ||
+            record.root.tagName,
+          action: record.action,
+        }),
+      );
       const task = Promise.resolve()
         .then(() =>
           run({

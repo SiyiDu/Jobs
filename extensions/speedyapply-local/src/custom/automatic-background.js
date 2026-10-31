@@ -1,3 +1,4 @@
+import { canReadAccount } from "../../source/account-access.js";
 import { stableStringify } from "./stable-value.js";
 import { ANSWER_PROTOCOL, bindAnswerEvidence } from "./answer-proof.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
@@ -91,7 +92,11 @@ export function initializeAutomaticBackground() {
     }
     JobsAnswerContext = Object.freeze({ create: context });
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
-      if (message?.type !== "jobs:auto-answers") return;
+      if (
+        !["jobs:auto-answers", "jobs:account-consents"].includes(message?.type)
+      )
+        return;
+      const accountConsent = message.type === "jobs:account-consents";
       const run = async () => {
         if (sender.id !== chrome.runtime.id || !sender.tab?.id)
           throw Error("Application tab required");
@@ -101,6 +106,17 @@ export function initializeAutomaticBackground() {
           if (!sender.documentId || new URL(sender.url).protocol !== "https:")
             throw Error("Active application frame required");
         }
+        if (
+          accountConsent &&
+          (!canReadAccount(sender) ||
+            !Array.isArray(message.fields) ||
+            !message.fields.length ||
+            message.fields.length > 16 ||
+            message.fields.some(
+              (field) => !["checkbox", "custom-checkbox"].includes(field.type),
+            ))
+        )
+          throw Error("Account consent fields required");
         if (requests.has(sender.tab.id)) throw Error("本页已有 Luna 请求");
         requests.set(sender.tab.id, true);
         try {
@@ -108,9 +124,32 @@ export function initializeAutomaticBackground() {
             { bound, job } = operation;
           if (
             !bound ||
-            JobsProfileAnswers.signature(bound.profile) !== message.profileStamp
+            (!accountConsent &&
+              JobsProfileAnswers.signature(bound.profile) !==
+                message.profileStamp)
           )
             throw Error("本页 Profile 已改变");
+          // Account consent shares the Profile/default preferences and endpoint,
+          // without sending account inputs or a Profile to the content script.
+          const fields = accountConsent
+            ? message.fields.map(
+                ({
+                  fieldId,
+                  question,
+                  type,
+                  required,
+                  description,
+                  options,
+                }) => ({
+                  fieldId,
+                  question,
+                  type,
+                  required,
+                  description,
+                  options,
+                }),
+              )
+            : message.fields;
           const result = await JobsSync.generateAnswer({
             answerProtocol: ANSWER_PROTOCOL,
             profileId: bound.id,
@@ -118,27 +157,26 @@ export function initializeAutomaticBackground() {
             jobUrl: job?.appUrl || operation.url,
             jobCountry:
               JobsProfileAnswers.scope?.([
-                ...(message.fields || []),
-                ...(message.formContext || []),
+                ...(fields || []),
+                ...(accountConsent ? [] : message.formContext || []),
               ]) || "",
-            fields: message.fields,
-            formContext: message.formContext,
-            formDocument: message.formDocument,
+            fields,
+            formContext: accountConsent ? undefined : message.formContext,
+            formDocument: accountConsent ? undefined : message.formDocument,
             // Calendar facts come from the extension, not page text or the model.
             additionalContext: JSON.stringify({
               currentLocalDate: JobsProfileAnswers.today(),
               timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
               dateAnswerFormat: "YYYY-MM-DD",
             }),
-            jobTitle: String(job?.title || message.jobTitle || "").slice(
-              0,
-              500,
-            ),
+            jobTitle: String(
+              job?.title || (accountConsent ? "" : message.jobTitle) || "",
+            ).slice(0, 500),
             jobDescription: String(job?.description || "").slice(0, 18000),
           });
           await operation.verify();
           const answers = result?.answers?.map((answer) => {
-            const field = message.fields.find(
+            const field = fields.find(
               (field) => field.fieldId === answer.fieldId,
             );
             return field

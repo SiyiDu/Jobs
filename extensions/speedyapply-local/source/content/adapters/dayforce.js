@@ -25,27 +25,37 @@ import {
   jobsIsProfileMonthInPast,
   jobsFormatHistoryDate,
 } from "../shared/profile-format.js";
-async function dayforceFillLogin(accountSettings, canProceed = () => true) {
+async function dayforceFillLogin(
+  accountSettings,
+  canProceed = () => true,
+  onFields = undefined,
+) {
   return jobsFillAccount(
     [
       { find: `#loginForm #email`, value: accountSettings.accountEmail },
       { find: `#loginForm #password`, value: accountSettings.accountPassword },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
 async function dayforceFillRegistration(
   profile,
   accountSettings,
   canProceed = () => true,
+  onFields = undefined,
 ) {
   const result = await jobsFillAccount(
     [
       {
         find: `#registrationForm #firstName`,
         value: profile.nameData.firstName,
+        credential: false,
       },
-      { find: `#registrationForm #lastName`, value: profile.nameData.lastName },
+      {
+        find: `#registrationForm #lastName`,
+        value: profile.nameData.lastName,
+        credential: false,
+      },
       {
         find: `#registrationForm #emailAddress`,
         value: profile.contactData.email,
@@ -63,7 +73,7 @@ async function dayforceFillRegistration(
         value: accountSettings.accountPassword,
       },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
   return { ...result, email: profile.contactData.email };
 }
@@ -349,7 +359,8 @@ async function dayforceRunApplication({
       () =>
         jobsAccountStep({
           email: accountSettings.accountEmail,
-          fill: (canProceed) => dayforceFillLogin(accountSettings, canProceed),
+          fill: (canProceed, onFields) =>
+            dayforceFillLogin(accountSettings, canProceed, onFields),
           settings: autofillSettings,
           report: setMessage,
           ctx: context,
@@ -363,11 +374,12 @@ async function dayforceRunApplication({
         jobsAccountStep({
           email: accountSettings.accountEmail,
           kind: "create-account",
-          fill: async (canProceed) =>
+          fill: async (canProceed, onFields) =>
             dayforceFillRegistration(
               await getProfile(),
               accountSettings,
               canProceed,
+              onFields,
             ),
           settings: autofillSettings,
           report: setMessage,
@@ -381,7 +393,7 @@ async function dayforceRunApplication({
     jobsAccountStep({
       email: accountSettings.accountEmail,
       kind: "reset",
-      fill: (canProceed) =>
+      fill: (canProceed, onFields) =>
         jobsFillAccount(
           [
             {

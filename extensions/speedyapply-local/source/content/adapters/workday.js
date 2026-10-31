@@ -28,7 +28,12 @@ import {
   jobsFormatFullName,
   jobsProfileWebsiteEntries,
 } from "../shared/profile-format.js";
-function workdayFillAccount(email, password, canProceed = () => true) {
+function workdayFillAccount(
+  email,
+  password,
+  canProceed = () => true,
+  onFields = undefined,
+) {
   return jobsFillAccount(
     [
       { find: `input[data-automation-id='email']`, value: email },
@@ -39,7 +44,7 @@ function workdayFillAccount(email, password, canProceed = () => true) {
         topic: "consent",
       },
     ],
-    { canProceed },
+    { canProceed, onFields },
   );
 }
 // Sign-in is a step of the application. The person's 自动下一页 setting
@@ -66,11 +71,12 @@ async function workdayAccountStep(
     settings,
     report,
     ctx,
-    fill: (canProceed) =>
+    fill: (canProceed, onFields) =>
       workdayFillAccount(
         account?.accountEmail,
         account?.accountPassword,
         canProceed,
+        onFields,
       ),
   });
 }
