@@ -158,6 +158,7 @@ export const defaultSettings = {
   configName: "Default",
   autofillSettings: {
     saveApplications: true,
+    autoStart: true,
     autoClickNextPage: false,
     autoSubmit: false,
     saveResponses: true,

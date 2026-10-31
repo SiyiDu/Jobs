@@ -45,6 +45,12 @@ export function Settings({ route }: { route?: string }) {
       <Card>
         <Card.Content className="gap-5">
           <Toggle
+            label="自动开始"
+            description="从 Jobs 打开的岗位一识别就开始投递；关掉后在插件侧栏点「开始」。"
+            value={flags.autoStart !== false}
+            onChange={(v) => update("autoStart", v)}
+          />
+          <Toggle
             label="自动下一页"
             description="当前页全部完成后继续。"
             value={flags.autoClickNextPage === true}
