@@ -4,12 +4,14 @@ import re
 import time
 from datetime import datetime, timezone, timedelta
 import httpx
+import pytest
 from jobs_radar.answers import Answers
 from jobs_radar.ai_answers import INSTRUCTIONS, checked
 from jobs_radar.profile_text import render_profile
 from jobs_radar.saved_answers import request_context
 from jobs_radar.management import Management
 from test_answers import setup, field, save
+from test_answer_memory import OTHER, record, before, elsewhere, moved
 
 class Client:
     def __init__(self, rows, fail=False): self.rows,self.calls,self.fail=rows,[],fail
@@ -24,10 +26,18 @@ def answer(fid='eligible', **patch):
 def run(a,p,client=None,fields=None,**patch):
     return asyncio.run(Answers(a.store,flow='simple').generate(dict(**p,answerProtocol=3,fields=fields or [field()],**patch),client))
 
-def document(a,p,rows):
+def document(a,p,rows,revision=1):
     Management(a.store)
     with a.store.connect(True) as c:
-        c.execute('INSERT OR REPLACE INTO management_documents VALUES(?,?,?)',('jobsResponses:'+p['profileId'],json.dumps(rows),1))
+        c.execute('INSERT OR REPLACE INTO management_documents VALUES(?,?,?)',('jobsResponses:'+p['profileId'],json.dumps(rows),revision))
+
+class Saving(Client):
+    """Another tab saves answers while this batch is with the model."""
+    def __init__(self, rows, a, p, after):
+        super().__init__(rows); self.a, self.p, self.after = a, p, after
+    async def post(self,url,json):
+        document(self.a,self.p,self.after(),revision=2)
+        return await super().post(url,json)
 
 def test_readable_profile_has_no_enums_and_keeps_false(tmp_path):
     from jobs_radar.profiles import Profiles
@@ -105,22 +115,37 @@ def test_legacy_returns_same_wire_contract(tmp_path):
     assert not any(k in row for k in ['proof','decision','verification'])
 
 
-def test_all_saved_context_changes_retire_inflight_answers_without_keyword_guessing(tmp_path):
-    a,p=setup(tmp_path)
-    class Updating(Client):
-        async def post(self,url,json):
-            document(a,p,[{'question':'Favorite office snack','response':'Fruit','origin':'person'}])
-            return await super().post(url,json)
-    result=run(a,p,Updating([answer('one'),answer('two')]),[field('one'),field('two')])
+def test_applicable_saved_answers_retire_inflight_answers_without_keyword_guessing(tmp_path):
+    a,p=setup(tmp_path);p.update(jobUrl=OTHER,jobCountry='US');document(a,p,before())
+    after=lambda: before()+[record(key='new',question='Favorite office snack',response='Fruit')]
+    result=run(a,p,Saving([answer('one'),answer('two')],a,p,after),[field('one'),field('two')])
     assert all(row['kind']=='unknown' and row['interruptionReason']=='saved_answer_changed' for row in result['answers'])
+
+
+# Parallel tabs save answers for other jobs while a batch is with the model.
+# Regression: simple retired every such batch and missed its cache.
+@pytest.mark.parametrize('after',[
+    lambda: before()[::-1],
+    lambda: before()+[elsewhere()],
+    lambda: before()+[elsewhere(question=field()['question'],response='No')],
+    lambda: before()+[record(key='job-only',scope='job',question='A different question')],
+    lambda: [before()[1],moved()],
+])
+def test_unrelated_reordered_or_reconfirmed_saved_answers_keep_the_batch_and_cache(tmp_path,after):
+    a,p=setup(tmp_path);p.update(jobUrl=OTHER,jobCountry='US');document(a,p,before())
+    row=run(a,p,Saving([answer()],a,p,after))['answers'][0]
+    assert row['kind']=='answer' and row['value']=='y'
+    document(a,p,after()+[elsewhere(key='later')],revision=3)
+    assert run(a,p,None)['answerUsage']['modelCalls']==0
 
 
 def test_changed_saved_context_invalidates_the_batch_that_read_it(tmp_path):
     a,p=setup(tmp_path)
     class Updating(Client):
         async def post(self,url,json):
-            document(a,p,[{'question':field()['question'],'response':'No','origin':'person'}])
+            document(a,p,[record(response='No')])
             return await super().post(url,json)
+    p.update(jobUrl=OTHER,jobCountry='US')
     fields=[field('one'),field('two',question='Do you prefer remote meetings?')]
     rows=run(a,p,Updating([answer('one'),answer('two')]),fields)['answers']
     assert rows[0]['kind']=='unknown' and rows[0]['interruptionReason']=='saved_answer_changed'

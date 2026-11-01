@@ -29,7 +29,7 @@ export async function saveResponses(entries, sender) {
     const original = current[key] ?? [],
       rows = JobsResponseContract.readList(original).data;
     for (const entry of accepted) {
-      const { question, response, jobKey } = entry;
+      const { question, response, jobKey, options } = entry;
       if (
         typeof question !== "string" ||
         typeof response !== "string" ||
@@ -44,6 +44,16 @@ export async function saveResponses(entries, sender) {
         .trim()
         .toLowerCase()
         .replace(/\s+/g, " ");
+      // A choice answer keeps the option labels it was confirmed against:
+      // direct reuse requires the same list. Oversized lists are not stored.
+      const labels =
+        Array.isArray(options) &&
+        options.length <= 300 &&
+        options.every(
+          (label) => typeof label === "string" && label.length <= 500,
+        )
+          ? options
+          : undefined;
       const context =
         typeof jobKey === "string" && jobKey.length <= 3000 ? jobKey : "";
       const companyKey = context ? JobsJobMatch.companyFromKey(context) : null;
@@ -83,10 +93,13 @@ export async function saveResponses(entries, sender) {
       if (old) {
         if (
           old.response !== response ||
-          JSON.stringify(old.context) !== JSON.stringify(metadata.context)
+          JSON.stringify(old.context) !== JSON.stringify(metadata.context) ||
+          JSON.stringify(old.options) !== JSON.stringify(labels)
         ) {
           old.response = response;
           Object.assign(old, metadata);
+          if (labels) old.options = labels;
+          else delete old.options;
           // The matcher prefers the last exact answer. Preserve historical rows
           // but keep this newly confirmed company answer ahead of older copies.
           if (companyKey) {
@@ -112,6 +125,7 @@ export async function saveResponses(entries, sender) {
           ...metadata,
           question,
           response,
+          ...(labels ? { options: labels } : {}),
           key: recordKey,
           fromAutofill: true,
         });

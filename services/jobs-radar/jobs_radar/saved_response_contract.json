@@ -39,6 +39,9 @@
     "question": {
       "type": "string"
     },
+    "options": {
+      "type": "strings"
+    },
     "id": {
       "type": "string"
     },

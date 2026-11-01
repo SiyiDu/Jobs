@@ -72,7 +72,7 @@ function setup(local = {}, session = {}) {
     session,
     bound,
     scope: c.JobsResponseScope,
-    save: (response, tab = 1) =>
+    save: (response, tab = 1, extra = {}) =>
       c.saveResponses(
         [
           {
@@ -81,6 +81,7 @@ function setup(local = {}, session = {}) {
             jobKey: "fixture-job",
             origin: "person",
             operatorEpoch: "fixture",
+            ...extra,
           },
         ],
         { id: "extension", tab: { id: tab } },
@@ -156,4 +157,22 @@ test("operator changes while a save waits for its Profile cannot promote stale i
   const result = await pending;
   assert.equal(result.saved, 0);
   assert.equal(h.session["jobsResponses:" + A], undefined);
+});
+
+// Direct reuse of a choice answer requires the option labels it was confirmed
+// against; the capture sends them, so the background save must keep them.
+test("a confirmed choice keeps the option labels it was answered against", async () => {
+  const h = setup(),
+    stored = () => h.session["jobsResponses:" + A][0];
+  await h.save("Yes", 1, { options: ["No", "Yes"] });
+  assert.deepEqual([...stored().options], ["No", "Yes"]);
+  assert.equal(stored().scope, "company");
+  await h.save("Yes", 1, { options: ["Yes", "No", "Prefer not to say"] });
+  assert.deepEqual([...stored().options], ["Yes", "No", "Prefer not to say"]);
+  await h.save("Yes", 1, { options: Array.from({ length: 301 }, String) });
+  assert.equal(stored().options, undefined);
+  await h.save("No", 1, { options: ["No", "Yes"] });
+  await h.save("Written answer", 1);
+  assert.equal(stored().response, "Written answer");
+  assert.equal(stored().options, undefined);
 });

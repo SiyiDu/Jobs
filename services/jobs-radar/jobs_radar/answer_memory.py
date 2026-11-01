@@ -116,6 +116,15 @@ def context_records(rows, key, context):
     return result
 
 
+def applicable_content(records):
+    """What each applicable answer says, independent of order and of where or
+    when it was last confirmed: re-confirming an unchanged answer on another
+    job rewrites its context and moves it to the end. Both engines retire an
+    in-flight batch only when this changes."""
+    return sorted(json.dumps([normalized(r['question']), r['response'], r['scope'], r['origin'], r['newerThanProfile']],
+                             ensure_ascii=False) for r in records if r['applicable'])
+
+
 class AnswerMemory:
     def __init__(self, store, profile_id, fields, context):
         self.store, self.key = store, 'jobsResponses:' + profile_id
@@ -142,20 +151,12 @@ class AnswerMemory:
             row = c.execute('SELECT value,revision FROM management_documents WHERE key=?', (self.key,)).fetchone()
         return (row['revision'], json.loads(row['value'])) if row else (0, [])
 
-    @staticmethod
-    def applicable(records):
-        # What each applicable answer says, independent of order and of where or
-        # when it was last confirmed: re-confirming an unchanged answer on
-        # another job rewrites its context and moves it to the end.
-        return sorted(json.dumps([normalized(r['question']), r['response'], r['scope'], r['origin'], r['newerThanProfile']],
-                                 ensure_ascii=False) for r in records if r['applicable'])
-
     def current(self):
         revision, rows = self.read()
         # Every tab saves into one document. Only answers that apply to this
         # job (job, company or global scope) can change this batch; saves for
         # other jobs or companies must not retire it.
-        return revision == self.revision or self.applicable(self.context_records(rows)) == self.applicable(self.records)
+        return revision == self.revision or applicable_content(self.context_records(rows)) == applicable_content(self.records)
 
     def prompt(self):
         return self.records

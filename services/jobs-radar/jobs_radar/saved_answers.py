@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timezone
 from .answer_cache import digest
-from .answer_memory import context_records, applies, normalized, request_context as request_context
+from .answer_memory import context_records, applicable_content, applies, normalized, request_context as request_context
 from .answer_memory import company_key as company_key  # Retained flow-comparison interface.
 
 def timestamp(value):
@@ -24,7 +24,10 @@ class SavedAnswers:
         return (row['revision'], json.loads(row['value'])) if row else (0, [])
 
     def fingerprint(self, field):
-        return digest([self.candidates(field), self.exact(field)])
+        # The model sees every saved answer, but only applicable content and the
+        # exact match can decide this field. Saves for other jobs or companies,
+        # reordering and re-confirmation keep both in-flight batches and the cache.
+        return digest([applicable_content(context_records(self.rows, self.key, self.context)), self.exact(field)])
 
     def current(self, field):
         revision, rows = self.read()
