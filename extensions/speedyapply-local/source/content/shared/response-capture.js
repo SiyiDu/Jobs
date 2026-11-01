@@ -11,8 +11,8 @@ function jobsTrackApplicationOnUnload(
   jobLink,
   companyLink,
   companyName = ``,
-  useXPath = !1,
-  timeout = 5e3,
+  useXPath = false,
+  timeout = 5000,
   onRecorded,
   record = true,
 ) {

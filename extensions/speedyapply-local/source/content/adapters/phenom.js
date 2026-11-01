@@ -122,7 +122,7 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
     jobsUploadResume(
       profile.resumeData,
       `.//body[not(descendant::a[contains(@class, "downloadFile") or @id="deleteResume"])]//input[@type="file" and parent::*[contains(., "Upload Resume") or contains(@*, "resume") or descendant::label[@title="Upload Resume" or @for="resumefiles"]]]`,
-      !0,
+      true,
     );
     // The resume is parsed into the form once its stored ID is set.
     await JobsDOMWait.until(() => jobsFindXPath(uploaded), { timeout: 30000 });
@@ -434,7 +434,7 @@ async function phenomAddEntries(
   ) {
     const item = `${section}//fieldset[contains(@id, '${name}') and contains(@id, '[${index}]')]`;
     if (!jobsFindXPath(item)) {
-      if (!jobsClick(add, !0)) break;
+      if (!jobsClick(add, true)) break;
       if (
         !(await JobsDOMWait.until(() => jobsFindXPath(item), { timeout: 5000 }))
       )
@@ -513,25 +513,21 @@ async function phenomFillDisclosuresAndAgreements(profile) {
   ]);
 }
 async function phenomTrackApplication(record = true) {
-  let e = /** @type {HTMLAnchorElement} */ (
+  const description = /** @type {HTMLAnchorElement} */ (
       document.querySelector(`#job-description-url`)
     ),
-    t = ``,
-    n = ``,
-    r = ``;
-  (e && e.textContent && (t = e.textContent.trim()),
-    e && e.href && ((n = e.href), (r = new URL(n).origin)),
-    jobsTrackApplicationOnUnload(
-      JobsPlatformConfig.structure.phenom.submit,
-      t,
-      n,
-      r,
-      ``,
-      !1,
-      3e4,
-      undefined,
-      record,
-    ));
+    jobLink = description?.href || ``;
+  jobsTrackApplicationOnUnload(
+    JobsPlatformConfig.structure.phenom.submit,
+    description?.textContent?.trim() || ``,
+    jobLink,
+    jobLink ? new URL(jobLink).origin : ``,
+    ``,
+    false,
+    30000,
+    undefined,
+    record,
+  );
 }
 
 export {

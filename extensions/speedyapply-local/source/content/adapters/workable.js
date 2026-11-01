@@ -196,37 +196,34 @@ function workableFormatMonth(monthValue) {
   return monthValue;
 }
 async function workableTrackApplication(record = true) {
-  let e = document.querySelector(`h1[data-ui='job-title']`),
-    t = /** @type {HTMLAnchorElement} */ (
-      document.querySelector(`[data-ui='company-url']`)
-    ),
-    n = /** @type {HTMLImageElement} */ (
-      document.querySelector(`[data-ui='header-logo'] img`)
-    ),
-    r = ``,
-    i = ``,
-    a = ``;
-  (e && e.textContent && (r = e.textContent),
-    t && t.href && (i = t.href),
-    (a = n && n.alt ? n.alt : document.title.split(` - `).pop()?.trim() || ``));
-  let o = window.location.href,
-    s = o.match(/(https:\/\/apply\.workable\.com\/[^/]+\/j\/[^/]+\/)/),
-    c = s ? s[1] : ``;
-  if (!i) {
-    let e = o.match(/(https:\/\/apply\.workable\.com\/[^/]+)/);
-    i = e ? e[1] : ``;
-  }
-  void jobsReportJobTitle(r);
+  const url = window.location.href,
+    jobTitle =
+      document.querySelector(`h1[data-ui='job-title']`)?.textContent || ``,
+    companyLink =
+      /** @type {HTMLAnchorElement} */ (
+        document.querySelector(`[data-ui='company-url']`)
+      )?.href ||
+      url.match(/(https:\/\/apply\.workable\.com\/[^/]+)/)?.[1] ||
+      ``,
+    companyName =
+      /** @type {HTMLImageElement} */ (
+        document.querySelector(`[data-ui='header-logo'] img`)
+      )?.alt ||
+      document.title.split(` - `).pop()?.trim() ||
+      ``,
+    jobLink =
+      url.match(/(https:\/\/apply\.workable\.com\/[^/]+\/j\/[^/]+\/)/)?.[1] ||
+      ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("workable").then(
-    async () =>
-      await jobsSaveApplicationRecord({
-        jobsSyncProof: "ats_confirmation",
-        jobTitle: r,
-        jobLink: c,
-        companyLink: i,
-        companyName: a,
-      }),
+  jobsWaitForConfirmation("workable").then(() =>
+    jobsSaveApplicationRecord({
+      jobsSyncProof: "ats_confirmation",
+      jobTitle,
+      jobLink,
+      companyLink,
+      companyName,
+    }),
   );
 }
 export {

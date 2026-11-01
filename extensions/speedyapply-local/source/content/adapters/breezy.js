@@ -221,14 +221,11 @@ async function breezyUploadResume(
   return false;
 }
 function breezyFormatAddress(address) {
-  let t = address.line1;
-  return (
-    address.line2 && (t += `, ${address.line2}`),
-    (t += `, ${address.city}`),
-    address.state && (t += `, ${address.state}`),
-    (t += `, ${address.postalCode}, ${address.country}`),
-    t
-  );
+  let text = address.line1;
+  if (address.line2) text += `, ${address.line2}`;
+  text += `, ${address.city}`;
+  if (address.state) text += `, ${address.state}`;
+  return `${text}, ${address.postalCode}, ${address.country}`;
 }
 async function breezyFillEmploymentHistory(employmentEntries) {
   await breezyFillHistory(
@@ -331,21 +328,20 @@ async function breezyFillDisclosures(employment) {
   ]);
 }
 async function breezyTrackApplication(record = true) {
-  let e = document.querySelector(`#heroBackgroundColor h1`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href,
-    r = n.match(/^(https:\/\/[^\s]+\.breezy\.hr\/p\/[a-z0-9]+-[^/]+)/),
-    i = r ? r[1] : ``,
-    a = n.match(/^(https:\/\/[^\s]+\.breezy\.hr)/),
-    o = a ? a[1] : ``;
+  const jobTitle =
+      document.querySelector(`#heroBackgroundColor h1`)?.textContent || ``,
+    url = window.location.href,
+    jobLink =
+      url.match(/^(https:\/\/[^\s]+\.breezy\.hr\/p\/[a-z0-9]+-[^/]+)/)?.[1] ||
+      ``,
+    companyLink = url.match(/^(https:\/\/[^\s]+\.breezy\.hr)/)?.[1] || ``;
   jobsTrackApplicationOnUnload(
     `//button[@ng-click='apply()']`,
-    t,
-    i,
-    o,
+    jobTitle,
+    jobLink,
+    companyLink,
     ``,
-    !0,
+    true,
     undefined,
     undefined,
     record,

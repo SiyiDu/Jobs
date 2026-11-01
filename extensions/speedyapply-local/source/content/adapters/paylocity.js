@@ -344,27 +344,21 @@ async function paylocityRunApplication({
     });
 }
 function paylocityReadApplication() {
-  let e = jobsFindXPath(`//span[contains(@class,'job-apply-title')]/span`),
-    t = /** @type {Element} */ (
+  const allJobs = /** @type {Element} */ (
       jobsFindXPath(`//a[contains(text(),'View All Jobs')]`)
-    ),
-    n = ``,
-    r = ``;
-  (e && e.textContent && (n = e.textContent),
-    t &&
-      t.getAttribute(`href`) &&
-      (r = `https://recruiting.paylocity.com` + t.getAttribute(`href`) || ``));
-  let i = window.location.href.match(
+    )?.getAttribute(`href`),
+    jobId = window.location.href.match(
       /^https:\/\/recruiting\.paylocity\.com\/Recruiting\/Jobs\/([^/]+)\/([^/]+)/,
-    ),
-    a = i
-      ? `https://recruiting.paylocity.com/Recruiting/Jobs/Details/${i[2]}`
-      : ``;
+    )?.[2];
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: n,
-    jobLink: a,
-    companyLink: r,
+    jobTitle:
+      jobsFindXPath(`//span[contains(@class,'job-apply-title')]/span`)
+        ?.textContent || ``,
+    jobLink: jobId
+      ? `https://recruiting.paylocity.com/Recruiting/Jobs/Details/${jobId}`
+      : ``,
+    companyLink: allJobs ? `https://recruiting.paylocity.com${allJobs}` : ``,
   };
 }
 async function paylocityRecordApplication() {

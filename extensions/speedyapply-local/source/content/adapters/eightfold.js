@@ -120,32 +120,35 @@ async function eightfoldFillAlternateApplication(profile) {
   ]);
 }
 async function eightfoldTrackAlternateApplication(setMessage, record = true) {
-  let t = jobsFindXPath(`//div[contains(@class, 'jobCartPositionName')]`),
-    n = /** @type {HTMLMetaElement} */ (
-      document.querySelector(`meta[name="description"]`)
-    ),
-    r = document.querySelector(`link[rel="canonical"]`),
-    i = ``,
-    a = ``;
-  (t && t.textContent && (i = t.textContent),
-    /** @type {HTMLMetaElement} */ (n)?.content &&
-      /^careers at /i.test(n.content) &&
-      (a = n.content.replace(/^careers at /i, ``)));
-  let o = /** @type {HTMLAnchorElement} */ (r)?.href || window.location.href,
-    s = o.match(/^(https?:\/\/[^/]+\/careers)/),
-    c = o.match(/^https?:\/\/[^/]+/),
-    l = s ? s[1] : c?.[0] || ``;
-  void jobsReportJobTitle(i);
+  const jobTitle =
+    jobsFindXPath(`//div[contains(@class, 'jobCartPositionName')]`)
+      ?.textContent || ``;
+  const description = /** @type {HTMLMetaElement} */ (
+    document.querySelector(`meta[name="description"]`)
+  )?.content;
+  const companyName =
+    description && /^careers at /i.test(description)
+      ? description.replace(/^careers at /i, ``)
+      : ``;
+  const jobLink =
+    /** @type {HTMLAnchorElement} */ (
+      document.querySelector(`link[rel="canonical"]`)
+    )?.href || window.location.href;
+  const careers = jobLink.match(/^(https?:\/\/[^/]+\/careers)/);
+  const companyLink = careers
+    ? careers[1]
+    : jobLink.match(/^https?:\/\/[^/]+/)?.[0] || ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   jobsWaitForConfirmation("eightfold").then(() => {
-    (setMessage(null),
-      jobsSaveApplicationRecord({
-        jobsSyncProof: "ats_confirmation",
-        jobTitle: i,
-        jobLink: o,
-        companyLink: l,
-        companyName: a,
-      }));
+    setMessage(null);
+    jobsSaveApplicationRecord({
+      jobsSyncProof: "ats_confirmation",
+      jobTitle,
+      jobLink,
+      companyLink,
+      companyName,
+    });
   });
 }
 async function eightfoldFillApplication(profile) {
@@ -210,24 +213,23 @@ async function eightfoldFillApplication(profile) {
   ]);
 }
 async function eightfoldTrackApplication(setMessage, record = true) {
-  let t = document.querySelector(`.apply-position-title`),
-    n = ``;
-  t && t.textContent && (n = t.textContent);
-  let r = new URL(window.location.href),
-    i = `${r.protocol}//${r.hostname}${r.pathname}`,
-    a = r.searchParams.has(`pid`)
-      ? `${i}?pid=${r.searchParams.get(`pid`)}`
+  const jobTitle =
+    document.querySelector(`.apply-position-title`)?.textContent || ``;
+  const page = new URL(window.location.href),
+    companyLink = `${page.protocol}//${page.hostname}${page.pathname}`,
+    jobLink = page.searchParams.has(`pid`)
+      ? `${companyLink}?pid=${page.searchParams.get(`pid`)}`
       : ``;
-  void jobsReportJobTitle(n);
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   jobsWaitForConfirmation("eightfold").then(() => {
-    (setMessage(null),
-      jobsSaveApplicationRecord({
-        jobsSyncProof: "ats_confirmation",
-        jobTitle: n,
-        jobLink: a,
-        companyLink: i,
-      }));
+    setMessage(null);
+    jobsSaveApplicationRecord({
+      jobsSyncProof: "ats_confirmation",
+      jobTitle,
+      jobLink,
+      companyLink,
+    });
   });
 }
 // Each Eightfold form runs as one page pipeline: the resume first, declared
@@ -263,7 +265,7 @@ async function eightfoldRunApplication({
           report: setMessage,
           ctx: context,
         }),
-      void 0,
+      undefined,
       () => setMessage(null),
     );
   const dropzone = `//div[contains(@class,'upload-resume-modal')]//div[@data-test-id='upload-resume-component-dropzone']`;
@@ -273,7 +275,7 @@ async function eightfoldRunApplication({
     jobsUploadResume(
       profile.resumeData,
       `//div[@data-test-id='upload-resume-component-dropzone']//input`,
-      !0,
+      true,
     );
     await jobsWaitAndClick(`button[data-test-id='confirm-upload-resume']`);
   });
@@ -285,7 +287,7 @@ async function eightfoldRunApplication({
         !jobsFindXPath(
           `//button[@id='resume-upload']//p[@class='resume-name']`,
         ) &&
-        jobsClick(`//button[@id='resume-upload']`, !0)
+        jobsClick(`//button[@id='resume-upload']`, true)
       ) {
         await jobsWaitForXPathNodes(dropzone);
         await JobsDOMWait.until(
@@ -323,7 +325,7 @@ async function eightfoldRunApplication({
         jobsUploadResume(
           profile.resumeData,
           `//span[contains(@class, 'upload-resume-dropzone')]//input`,
-          !0,
+          true,
         );
         // The resume is parsed while its progress bar shows.
         const progress = `//span[contains(@class, 'upload-resume-dropzone')]//div[contains(@class, 'upload-module_upload-list-item-progress')]`;

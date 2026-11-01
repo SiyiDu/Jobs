@@ -224,27 +224,22 @@ async function leverFillAdditionalDisclosures(profile) {
   ]);
 }
 function leverReadApplication() {
-  let e = document.querySelector(`h2`),
-    t = /** @type {HTMLAnchorElement} */ (
+  const url = window.location.href,
+    footer = /** @type {HTMLAnchorElement} */ (
       document.querySelector(`.main-footer-text p:first-child a`)
-    ),
-    n = document.title.split(` - `)[0].trim(),
-    r = ``,
-    i = ``;
-  (e && e.textContent && (r = e.textContent), t && t.href && (i = t.href));
-  let a = window.location.href,
-    o = a.match(/(https:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/.+?\/thanks)/),
-    s = o ? o[1] : ``;
-  if (((s = s.replace(`/thanks`, ``)), !i)) {
-    let e = a.match(/(https:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/[^/]+)\//);
-    i = e ? e[1] : ``;
-  }
+    );
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: r,
-    jobLink: s,
-    companyLink: i,
-    companyName: n,
+    jobTitle: document.querySelector(`h2`)?.textContent || ``,
+    jobLink: (
+      url.match(/(https:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/.+?\/thanks)/)?.[1] ||
+      ``
+    ).replace(`/thanks`, ``),
+    companyLink:
+      footer?.href ||
+      url.match(/(https:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/[^/]+)\//)?.[1] ||
+      ``,
+    companyName: document.title.split(` - `)[0].trim(),
   };
 }
 async function leverRecordApplication() {

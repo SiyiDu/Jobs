@@ -41,7 +41,7 @@ async function comeetRunApplication({
         stopBefore: `submit`,
         target:
           jobsFindXPath(JobsPlatformConfig.structure.comeet.submitXPath) ||
-          void 0,
+          undefined,
         fill: () => comeetFillApplication(profile),
       });
     },
@@ -99,47 +99,57 @@ async function comeetFillDisclosures(employment) {
   ]);
 }
 async function comeetTrackApplication(setMessage, record = true) {
-  let t =
-      [...document.querySelectorAll(`script`)].find((e) =>
-        /POSITION_DATA/.test(e.textContent || ``),
+  const source =
+      [...document.querySelectorAll(`script`)].find((script) =>
+        /POSITION_DATA/.test(script.textContent || ``),
       )?.textContent ?? ``,
-    n = t.indexOf(`"position_uid"`),
-    r = [],
-    i = !1,
-    a = !1,
-    o = null;
-  for (let e = 0; n >= 0 && e < t.length && !o; e++) {
-    let s = t[e];
-    if (i) a ? (a = !1) : s === `\\` ? (a = !0) : s === `"` && (i = !1);
-    else if (s === `"`) i = !0;
-    else if (s === `{`) r.push(e);
-    else if (s === `}`) {
-      let i = r.pop();
-      i !== void 0 && i <= n && e >= n && (o = t.slice(i, e + 1));
+    anchor = source.indexOf(`"position_uid"`),
+    openBraces = [];
+  let inString = false,
+    escaped = false,
+    position = null;
+  // The innermost object around "position_uid"; braces inside strings do not count.
+  for (
+    let index = 0;
+    anchor >= 0 && index < source.length && !position;
+    index++
+  ) {
+    const char = source[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === `\\`) escaped = true;
+      else if (char === `"`) inString = false;
+    } else if (char === `"`) inString = true;
+    else if (char === `{`) openBraces.push(index);
+    else if (char === `}`) {
+      const start = openBraces.pop();
+      if (start !== undefined && start <= anchor && index >= anchor)
+        position = source.slice(start, index + 1);
     }
   }
-  let s = (e) => {
-      if (!o) return null;
-      let t = RegExp(`"${e}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(o);
-      return t ? JSON.parse(`"` + t[1] + `"`) : null;
-    },
-    c = s(`name`),
-    l = s(`company_name`),
-    u = s(`careers_page_url`);
-  if (!c || !u) return;
-  let d = u,
-    f = d.split(`/`).slice(0, -2).join(`/`);
-  void jobsReportJobTitle(c);
+  const field = (name) => {
+    if (!position) return null;
+    const match = RegExp(`"${name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(
+      position,
+    );
+    return match ? JSON.parse(`"` + match[1] + `"`) : null;
+  };
+  const jobTitle = field(`name`),
+    companyName = field(`company_name`),
+    jobLink = field(`careers_page_url`);
+  if (!jobTitle || !jobLink) return;
+  const companyLink = jobLink.split(`/`).slice(0, -2).join(`/`);
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   jobsWaitForConfirmation("comeet").then(() => {
-    (jobsSaveApplicationRecord({
+    jobsSaveApplicationRecord({
       jobsSyncProof: "ats_confirmation",
-      jobTitle: c,
-      jobLink: d,
-      companyName: l || void 0,
-      companyLink: f,
-    }),
-      setMessage(null));
+      jobTitle,
+      jobLink,
+      companyName: companyName || undefined,
+      companyLink,
+    });
+    setMessage(null);
   });
 }
 

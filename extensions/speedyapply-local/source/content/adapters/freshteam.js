@@ -239,7 +239,7 @@ async function freshteamAddEntries(
   ) {
     const node = `(//div[contains(@class,'${group}')])[${index + 1}]`;
     if (!jobsFindXPath(node)) {
-      jobsClick(add, !0);
+      jobsClick(add, true);
       if (
         !(await JobsDOMWait.until(() => jobsFindXPath(node), { timeout: 5000 }))
       )
@@ -249,22 +249,20 @@ async function freshteamAddEntries(
   }
 }
 async function freshteamTrackApplication(setMessage, record = true) {
-  let t = document.querySelector(`h1.brand-color`),
-    n = ``;
-  t && t.textContent && (n = t.textContent);
-  let r = window.location.href,
-    i = r.match(/(https:\/\/[^.]+\.freshteam\.com\/jobs)/),
-    a = i ? i[1] : ``;
-  void jobsReportJobTitle(n);
+  const jobTitle = document.querySelector(`h1.brand-color`)?.textContent || ``,
+    jobLink = window.location.href,
+    companyLink =
+      jobLink.match(/(https:\/\/[^.]+\.freshteam\.com\/jobs)/)?.[1] || ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   jobsWaitForConfirmation("freshteam").then(() => {
-    (jobsSaveApplicationRecord({
+    jobsSaveApplicationRecord({
       jobsSyncProof: "ats_confirmation",
-      jobTitle: n,
-      jobLink: r,
-      companyLink: a,
-    }),
-      setMessage(null));
+      jobTitle,
+      jobLink,
+      companyLink,
+    });
+    setMessage(null);
   });
 }
 export {

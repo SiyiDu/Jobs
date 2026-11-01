@@ -86,7 +86,7 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
     jobsUploadResume(
       profile.resumeData,
       `//input[@id='jobPostingApplication_files_resume']`,
-      !0,
+      true,
     );
     await JobsDOMWait.until(() => jobsFindXPath(done), { timeout: 30000 });
   });
@@ -281,7 +281,7 @@ async function dayforceReplaceRecords(
     jobsClick(`#${existing.id} [test-id="${form}-delete-button"]`);
     await jobsWaitAndClick(
       `//div[@role='dialog']//button[contains(@class, 'ant-btn-primary') and not(contains(@class, 'ant-btn-background-ghost'))]`,
-      !0,
+      true,
     );
   }
   for (
@@ -365,7 +365,7 @@ async function dayforceRunApplication({
           report: setMessage,
           ctx: context,
         }),
-      void 0,
+      undefined,
       () => setMessage(null),
     );
     jobsWatchCssPresence(
@@ -385,7 +385,7 @@ async function dayforceRunApplication({
           report: setMessage,
           ctx: context,
         }),
-      void 0,
+      undefined,
       () => setMessage(null),
     );
   }
@@ -426,7 +426,7 @@ async function dayforceRunApplication({
     (step) => {
       step && run(steps.get(step) || null);
     },
-    !0,
+    true,
   );
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.dayforce.reviewXPath).then(
     () =>
@@ -442,17 +442,13 @@ async function dayforceRunApplication({
   );
 }
 function dayforceReadApplication() {
-  let e = jobsFindXPath(`//h1[@test-id='job-detail-title']`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href,
-    r = n.split(`/apply`)[0],
-    i = n.split(`/jobs/`)[0];
+  const url = window.location.href;
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: t,
-    jobLink: r,
-    companyLink: i,
+    jobTitle:
+      jobsFindXPath(`//h1[@test-id='job-detail-title']`)?.textContent || ``,
+    jobLink: url.split(`/apply`)[0],
+    companyLink: url.split(`/jobs/`)[0],
   };
 }
 async function dayforceRecordApplication() {

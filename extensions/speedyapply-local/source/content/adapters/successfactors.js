@@ -248,16 +248,16 @@ async function successfactorsUploadResume(resume) {
   if (
     jobsClick(
       `//label[contains(., 'Resume')]/following-sibling::div//span[@role='button' and contains(@class,'removeAttachments')]`,
-      !0,
+      true,
     )
   )
     await jobsWaitAndClick(
       `//button[@type='button' and contains(., 'OK')]`,
-      !0,
+      true,
     );
   await jobsWaitAndClick(
     `//label[contains(${jobsLowercaseXPath(`.`)}, 'resume') or contains(${jobsLowercaseXPath(`.`)}, 'cv')]/following-sibling::div//span[@role='button' and contains(@class,'addAttachments')]`,
-    !0,
+    true,
   );
   if (
     !(await JobsDOMWait.until(
@@ -266,7 +266,7 @@ async function successfactorsUploadResume(resume) {
     ))
   )
     return;
-  jobsUploadResume(resume, `//input[contains(@class, "fileUpload")]`, !0);
+  jobsUploadResume(resume, `//input[contains(@class, "fileUpload")]`, true);
   await JobsDOMWait.until(
     () => jobsFindXPath(`//div[contains(@class,'successBG')]`),
     { timeout: 30000 },
@@ -372,7 +372,7 @@ async function successfactorsAddRows(
     if (!jobsFindXPath(row)) {
       jobsClick(
         `${section}//div[@role='button' and contains(@title, 'Add new')]`,
-        !0,
+        true,
       );
       if (
         !(await JobsDOMWait.until(() => jobsFindXPath(row), { timeout: 5000 }))
@@ -432,24 +432,23 @@ async function successfactorsFillJobQuestions(profile) {
   ]);
 }
 async function successfactorsTrackApplication(record = true) {
-  let e =
+  const jobTitle =
       jobsFindXPath(`//div[contains(@id, 'pageTitle')]//h1`)?.textContent || ``,
-    t =
+    companyLink =
       /** @type {HTMLAnchorElement} */ (
         jobsFindXPath(
           `//div[@class='customheaderimagecontainer']//a | //img[contains(@class, 'logo')]/..`,
         )
       )?.href || ``;
-  void jobsReportJobTitle(e);
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("successfactors").then(
-    async () =>
-      await jobsSaveApplicationRecord({
-        jobsSyncProof: "ats_confirmation",
-        jobTitle: e,
-        jobLink: ``,
-        companyLink: t,
-      }),
+  jobsWaitForConfirmation("successfactors").then(() =>
+    jobsSaveApplicationRecord({
+      jobsSyncProof: "ats_confirmation",
+      jobTitle,
+      jobLink: ``,
+      companyLink,
+    }),
   );
 }
 // The SuccessFactors application runs as one page pipeline: declared
@@ -495,7 +494,7 @@ async function successfactorsRunApplication({
     }),
   );
   // The application's sections are expanded before filling.
-  jobsWaitAndClick(`//a[contains(@class, "expandCollapseTxt")]`, !0).then(
+  jobsWaitAndClick(`//a[contains(@class, "expandCollapseTxt")]`, true).then(
     async () => {
       const profile = await getProfile();
       await successfactorsTrackApplication(
@@ -510,8 +509,8 @@ async function successfactorsRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit && submit ? `submit` : `fill`,
-        stopBefore: submit ? `submit` : void 0,
-        target: submit || void 0,
+        stopBefore: submit ? `submit` : undefined,
+        target: submit || undefined,
         fill: (current) => successfactorsFillApplication(profile, current),
       });
     },

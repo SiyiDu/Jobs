@@ -161,7 +161,7 @@ async function seekFillEmploymentHistory(
       row = `(//div[@data-automation='career-history-section']//ul//li//div[@data-automation='read-role'])[${index + 1}]`;
     await seekEditInDrawer(
       jobsFindXPath(row)
-        ? [`${row}//button`, !0]
+        ? [`${row}//button`, true]
         : [`[data-automation='add-role']`],
       `[data-automation='career-history-form-drawer']`,
       `[data-automation='career-history-save-button']`,
@@ -232,7 +232,7 @@ async function seekFillEducationHistory(
     const attending = entry.currentlyAttending === true;
     await seekEditInDrawer(
       jobsFindXPath(row)
-        ? [`${row}//button`, !0]
+        ? [`${row}//button`, true]
         : [`[data-automation='add-education']`],
       `[data-automation='education-form-drawer']`,
       `[data-automation='education-save-button']`,
@@ -296,20 +296,18 @@ async function seekFillSkills(skills) {
   await JobsDOMWait.until(() => !drawer.isConnected, { timeout: 5000 });
 }
 async function seekTrackApplication(record = true) {
-  let e = document.querySelector(`h1`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href.match(
-      /^(https:\/\/www\.seek\.com\.au\/job\/\d+)(?:\/apply.*)?$/,
-    ),
-    r = n ? n[1] : ``;
-  void jobsReportJobTitle(t);
+  const jobTitle = document.querySelector(`h1`)?.textContent || ``,
+    jobLink =
+      window.location.href.match(
+        /^(https:\/\/www\.seek\.com\.au\/job\/\d+)(?:\/apply.*)?$/,
+      )?.[1] || ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   jobsWaitForConfirmation("seek").then(() =>
     jobsSaveApplicationRecord({
       jobsSyncProof: "ats_confirmation",
-      jobTitle: t,
-      jobLink: r,
+      jobTitle,
+      jobLink,
     }),
   );
 }

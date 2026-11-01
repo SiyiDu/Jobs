@@ -51,7 +51,7 @@ async function tiktokRunApplication({
           report: setMessage,
           ctx: context,
         }),
-      void 0,
+      undefined,
       () => setMessage(null),
     );
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.tiktok.rootXPath).then(
@@ -249,7 +249,7 @@ async function tiktokAddEntries(
   ) {
     const item = `${section}//div[contains(@class, 'resumeEditForm-item')][${index + 1}]`;
     if (!jobsFindXPath(item)) {
-      jobsClick(`${section}//i[contains(@class, 'addMore-plus')]`, !0);
+      jobsClick(`${section}//i[contains(@class, 'addMore-plus')]`, true);
       if (
         !(await JobsDOMWait.until(() => jobsFindXPath(item), { timeout: 5000 }))
       )
@@ -291,27 +291,27 @@ function tiktokTrackApplication(
   { ctx: context, setMessage: setMessage },
   record = true,
 ) {
-  let n = jobsFindXPath(`//div[contains(@class, 'resumeEditForm-headerText')]`),
-    r = ``;
-  n && n.textContent && (r = n.textContent);
-  let i = window.location.href.match(
+  const jobTitle =
+      jobsFindXPath(`//div[contains(@class, 'resumeEditForm-headerText')]`)
+        ?.textContent || ``,
+    match = window.location.href.match(
       /^(https:\/\/(careers\.tiktok\.com|lifeattiktok\.com)\/resume\/)(\d+)\/apply$/,
     ),
-    a = i ? i[1].split(`/resume/`)[0] : ``,
-    o = i ? i[3] : ``,
-    s = o ? `${a}/position/${o}/detail` : ``;
-  void jobsReportJobTitle(r);
+    origin = match ? match[1].split(`/resume/`)[0] : ``,
+    jobId = match ? match[3] : ``,
+    jobLink = jobId ? `${origin}/position/${jobId}/detail` : ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   let receiptSave,
     receiptRecorded = false;
-  context.addEventListener(window, `jobs:locationchange`, ({ newUrl: e }) => {
-    if (e.href !== `${a}/resume/applied` || receiptRecorded) return;
+  context.addEventListener(window, `jobs:locationchange`, ({ newUrl }) => {
+    if (newUrl.href !== `${origin}/resume/applied` || receiptRecorded) return;
     if (!receiptSave)
       receiptSave = jobsSaveApplicationRecord({
         jobsSyncProof: "ats_confirmation",
-        jobTitle: r,
-        jobLink: s,
-        companyLink: `${a}/`,
+        jobTitle,
+        jobLink,
+        companyLink: `${origin}/`,
       })
         .then((reply) => {
           if (reply?.ok !== true) throw Error("Receipt was not acknowledged");

@@ -5,7 +5,7 @@ import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { format as $j, parse as dN } from "date-fns";
+import { format, parse } from "date-fns";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -22,8 +22,8 @@ import {
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 function ultiproMonthYearParts(monthValue) {
-  let t = dN(monthValue, `yyyy-MM`, new Date());
-  return { month: $j(t, `MMM`), year: $j(t, `yyyy`) };
+  const date = parse(monthValue, `yyyy-MM`, new Date());
+  return { month: format(date, `MMM`), year: format(date, `yyyy`) };
 }
 // The UltiPro application runs as one page pipeline: declared Profile facts,
 // history, skills, links and disclosures, then the rules (referral, veteran
@@ -77,8 +77,8 @@ async function ultiproRunApplication({
         profile,
         setMessage,
         action: autofillSettings.autoSubmit && submit ? `submit` : `fill`,
-        stopBefore: submit ? `submit` : void 0,
-        target: submit || void 0,
+        stopBefore: submit ? `submit` : undefined,
+        target: submit || undefined,
         fill: (current) => ultiproFillApplication(profile, current),
       });
       // Submitting asks whether to continue without further attachments.
@@ -91,31 +91,24 @@ async function ultiproRunApplication({
   );
 }
 async function ultiproRecordApplication(record = true) {
-  let e = document.querySelector(`h1`),
-    t = /** @type {HTMLAnchorElement} */ (
-      document.querySelector(`a.navbar-brand`)
-    ),
-    n = ``,
-    r = ``;
-  if (
-    (e &&
-      e.textContent?.includes(`You applied for`) &&
-      (n = e.textContent.replace(/^You applied for /, ``)),
-    t && t.href && (r = t.href),
-    !r)
-  ) {
-    let e = window.location.href.match(
+  const heading = document.querySelector(`h1`)?.textContent;
+  const jobTitle = heading?.includes(`You applied for`)
+    ? heading.replace(/^You applied for /, ``)
+    : ``;
+  const companyLink =
+    /** @type {HTMLAnchorElement} */ (document.querySelector(`a.navbar-brand`))
+      ?.href ||
+    window.location.href.match(
       /^https:\/\/[^/]+\.ultipro\.(com|ca)\/[^/]+\/JobBoard\/[^/]+/,
-    );
-    r = e ? e[0] : ``;
-  }
-  void jobsReportJobTitle(n);
+    )?.[0] ||
+    ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   await jobsSaveApplicationRecord({
     jobsSyncProof: "ats_confirmation",
-    jobTitle: n,
+    jobTitle,
     jobLink: ``,
-    companyLink: r,
+    companyLink,
   });
 }
 async function ultiproFillRegistration(
@@ -273,7 +266,7 @@ async function ultiproFillApplication(profile, canProceed = () => true) {
       jobsUploadResume(
         profile.resumeData,
         `//h2[contains(text(),'Documents')]/../../following-sibling::div//input[@data-automation='upload-file-input']`,
-        !0,
+        true,
       ),
   );
   await section(`source`, () => ultiproFillApplicationSource(profile));
@@ -377,7 +370,7 @@ async function ultiproFillWebsites(websites) {
     ) !== null
   )
     return;
-  jobsClick(`${header}//button[@aria-label='Edit Links']`, !0);
+  jobsClick(`${header}//button[@aria-label='Edit Links']`, true);
   if (
     !(await JobsDOMWait.until(
       () =>
@@ -403,7 +396,7 @@ async function ultiproFillWebsites(websites) {
     ]);
     if (index < links.length - 1) {
       const previous = row(`url-textbox`);
-      jobsClick(`${header}//button[@aria-label='Add Link']`, !0);
+      jobsClick(`${header}//button[@aria-label='Add Link']`, true);
       if (
         !(await JobsDOMWait.until(() => row(`url-textbox`) !== previous, {
           timeout: 5000,
@@ -412,7 +405,7 @@ async function ultiproFillWebsites(websites) {
         break;
     }
   }
-  jobsClick(`${region}//button[@data-automation='save-button']`, !0);
+  jobsClick(`${region}//button[@data-automation='save-button']`, true);
 }
 // Skills are free-text tags added in the Skills editor.
 async function ultiproFillSkills(skills) {
@@ -426,7 +419,7 @@ async function ultiproFillSkills(skills) {
     )
   )
     return;
-  jobsClick(edit, !0);
+  jobsClick(edit, true);
   const editor = await JobsDOMWait.until(
     () => jobsFindXPath(`${region}[@aria-expanded='true']`),
     { timeout: 5000 },
@@ -463,7 +456,7 @@ async function ultiproAddEntries(
     index < entries.length && JobsPageActions.live(canProceed);
     index++
   ) {
-    jobsClick(add, !0);
+    jobsClick(add, true);
     if (
       !(await JobsDOMWait.until(
         () => jobsFindXPath(`${list}[count(li)=${index + 1}]`),
@@ -473,7 +466,7 @@ async function ultiproAddEntries(
       break;
     const item = `${list}//li[1]`;
     await JobsFormPipeline.bind(bindings(entries[index], item));
-    jobsClick(`${item}//button[@data-automation='save-button']`, !0);
+    jobsClick(`${item}//button[@data-automation='save-button']`, true);
     await JobsDOMWait.until(
       () =>
         jobsFindXPath(

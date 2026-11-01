@@ -262,17 +262,15 @@ async function adpFillAttestation(profile) {
   ]);
 }
 async function adpRecordApplication() {
-  let e = new URL(window.location.href),
-    t = new URLSearchParams(e.search),
-    n = t.get(`cid`),
-    r = t.get(`jobId`),
-    i = `https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html`,
-    a = `${i}?cid=${n}`;
+  const params = new URL(window.location.href).searchParams,
+    companyId = params.get(`cid`),
+    jobId = params.get(`jobId`),
+    board = `https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html`;
   await jobsSaveApplicationRecord({
     jobsSyncProof: "ats_confirmation",
     jobTitle: ``,
-    jobLink: `${i}?cid=${n}&jobId=${r}`,
-    companyLink: a,
+    jobLink: `${board}?cid=${companyId}&jobId=${jobId}`,
+    companyLink: `${board}?cid=${companyId}`,
   });
 }
 

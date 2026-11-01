@@ -176,7 +176,7 @@ async function workdayAddRepeatedSection(addButtonXPath, sectionXPath) {
       '[data-automation-id="myExperiencePage"],[data-automation-id="applyFlowMyExpPage"]',
     ) || button.closest("main,form");
   JobsDiagnostics?.note("auto_repeat_section_add", null, sectionXPath);
-  jobsClick(addButtonXPath, !0);
+  jobsClick(addButtonXPath, true);
   const result = await JobsDOMWait.until(
     () => (failed() ? { cancelled: true } : jobsFindXPath(sectionXPath)),
     { timeout: 5000 },
@@ -894,18 +894,18 @@ async function workdayRunApplication({
   // Status belongs to the step's run and, after it, to the status watcher
   // (field errors are declared in platform-config). This adapter reports
   // only facts no run knows: a step that could not start, a review policy.
-  async function o(r, i) {
+  async function runStep(fill, stepXPath) {
     try {
-      await loaded(i);
-      await JobsFormPipeline.settled(jobsFindXPath(i));
+      await loaded(stepXPath);
+      await JobsFormPipeline.settled(jobsFindXPath(stepXPath));
       // The step may already be gone (Apply Manually, a quick continue); a
       // missing step is not a manual-completion status for the next one.
-      if (!jobsFindXPath(i)) return;
-      let a = await getProfile();
-      JobsDiagnostics?.note("auto_adapter_preparing", null, i);
+      if (!jobsFindXPath(stepXPath)) return;
+      const profile = await getProfile();
+      JobsDiagnostics?.note("auto_adapter_preparing", null, stepXPath);
       await JobsAutomatic.advance({
-        root: jobsFindXPath(i),
-        profile: a,
+        root: jobsFindXPath(stepXPath),
+        profile,
         setMessage: setMessage,
         action:
           autofillSettings && autofillSettings.autoClickNextPage
@@ -913,7 +913,7 @@ async function workdayRunApplication({
             : "fill",
         stopBefore: "next",
         selector: next,
-        fill: (current) => r(a, current),
+        fill: (current) => fill(profile, current),
       });
     } catch (error) {
       JobsDiagnostics?.note(
@@ -930,97 +930,80 @@ async function workdayRunApplication({
     setMessage,
     context,
   );
-  let s = JobsPlatformConfig.structure.workday.resumeRootXPath;
-  jobsWaitForXPathNodes(s).then(() =>
-    o(
-      (e, c) =>
+  const structure = JobsPlatformConfig.structure.workday;
+  const questionnaire = (stepXPath) => (profile, canProceed) =>
+    workdayFillQuestionnaire(
+      profile,
+      stepXPath,
+      autofillSettings.saveResponses,
+      context,
+      canProceed,
+    );
+  const steps = [
+    [
+      structure.resumeRootXPath,
+      (profile, canProceed) =>
         JobsFormPipeline.section(
           `resume`,
           () =>
-            e.resumeData?.resumeBase64 && workdayUploadResume(e.resumeData, c),
-          { canProceed: c },
+            profile.resumeData?.resumeBase64 &&
+            workdayUploadResume(profile.resumeData, canProceed),
+          { canProceed },
         ),
-      s,
-    ),
-  );
-  let c = JobsPlatformConfig.structure.workday.infoRootXPath;
-  jobsWaitForXPathNodes(c).then(() =>
-    o((e, n) => workdayFillInformationPage(e, n), c),
-  );
-  let l = JobsPlatformConfig.structure.workday.experienceRootXPath;
-  jobsWaitForXPathNodes(l).then(() =>
-    o((e, n) => workdayFillExperiencePage(e, n), l),
-  );
-  let u = JobsPlatformConfig.structure.workday.firstQuestionsRootXPath;
-  jobsWaitForXPathNodes(u).then(() =>
-    o(
-      (e, n) =>
-        workdayFillQuestionnaire(
-          e,
-          u,
-          autofillSettings.saveResponses,
-          context,
-          n,
-        ),
-      u,
-    ),
-  );
-  let d = JobsPlatformConfig.structure.workday.secondQuestionsRootXPath;
-  jobsWaitForXPathNodes(d).then(() =>
-    o(
-      (e, n) =>
-        workdayFillQuestionnaire(
-          e,
-          d,
-          autofillSettings.saveResponses,
-          context,
-          n,
-        ),
-      d,
-    ),
-  );
-  let f = JobsPlatformConfig.structure.workday.disclosuresRootXPath;
-  jobsWaitForXPathNodes(f).then(() =>
-    o(
-      (e, n) =>
+    ],
+    [
+      structure.infoRootXPath,
+      (profile, canProceed) => workdayFillInformationPage(profile, canProceed),
+    ],
+    [
+      structure.experienceRootXPath,
+      (profile, canProceed) => workdayFillExperiencePage(profile, canProceed),
+    ],
+    [
+      structure.firstQuestionsRootXPath,
+      questionnaire(structure.firstQuestionsRootXPath),
+    ],
+    [
+      structure.secondQuestionsRootXPath,
+      questionnaire(structure.secondQuestionsRootXPath),
+    ],
+    [
+      structure.disclosuresRootXPath,
+      (profile, canProceed) =>
         JobsFormPipeline.section(
           `disclosures`,
-          () => workdayFillVoluntaryDisclosures(e),
-          { canProceed: n },
+          () => workdayFillVoluntaryDisclosures(profile),
+          { canProceed },
         ),
-      f,
-    ),
-  );
-  let p = JobsPlatformConfig.structure.workday.identityRootXPath;
-  (jobsWaitForXPathNodes(p).then(() =>
-    o(
-      (e, n) =>
+    ],
+    [
+      structure.identityRootXPath,
+      (profile, canProceed) =>
         JobsFormPipeline.section(
           `self-identification`,
-          () => workdayFillSelfIdentification(e),
-          { canProceed: n },
+          () => workdayFillSelfIdentification(profile),
+          { canProceed },
         ),
-      p,
-    ),
-  ),
-    jobsWaitForXPathNodes(
-      JobsPlatformConfig.structure.workday.reviewRootXPath,
-    ).then(async () => {
-      try {
-        await workdayHandleReviewPage(
-          autofillSettings,
-          await getProfile(),
-          setMessage,
-        );
-      } catch (error) {
-        JobsDiagnostics?.note(
-          "auto_blocked",
-          null,
-          error.message || String(error),
-        );
-        setMessage(workdayFailurePhase(error));
-      }
-    }));
+    ],
+  ];
+  for (const [stepXPath, fill] of steps)
+    jobsWaitForXPathNodes(stepXPath).then(() => runStep(fill, stepXPath));
+  jobsWaitForXPathNodes(structure.reviewRootXPath).then(async () => {
+    try {
+      await workdayHandleReviewPage(
+        autofillSettings,
+        await getProfile(),
+        setMessage,
+      );
+    } catch (error) {
+      JobsDiagnostics?.note(
+        "auto_blocked",
+        null,
+        error.message || String(error),
+      );
+      setMessage(workdayFailurePhase(error));
+    }
+  });
 }
 
 export {

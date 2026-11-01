@@ -312,7 +312,7 @@ async function icimsAddEntries(
     if (!jobsFindXPath(group(index + 1))) {
       jobsClick(
         `${group(index)}//a[contains(@id, 'Button') and contains(text(), 'Add More')]`,
-        !0,
+        true,
       );
       if (
         !(await JobsDOMWait.until(() => jobsFindXPath(group(index + 1)), {
@@ -398,7 +398,7 @@ async function icimsRunApplication({
     action: autofillSettings.autoClickNextPage ? `next` : `fill`,
     stopBefore: `next`,
     target:
-      jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || void 0,
+      jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || undefined,
   });
   // Cross-origin IForms receive their own content script. Run their fields
   // in that document; the portal wrapper cannot own the inner form's answers.
@@ -416,7 +416,7 @@ async function icimsRunApplication({
             target:
               jobsFindXPath(
                 JobsPlatformConfig.structure.icims.iformNextXPath,
-              ) || void 0,
+              ) || undefined,
           })
         );
       },
@@ -492,7 +492,7 @@ async function icimsRunApplication({
         root:
           /** @type {HTMLInputElement} */ (
             document.getElementById("quesp_form_submit_i")
-          )?.form || void 0,
+          )?.form || undefined,
         action: autofillSettings.autoClickNextPage ? "next" : "fill",
         stopBefore: "next",
         selector: JobsPlatformConfig.structure.icims.questionsNext,
@@ -512,32 +512,31 @@ function icimsReadApplication() {
   // iCIMS reuses its header on login, profile and confirmation steps. Only
   // pair it with actual posting content; an empty receipt title preserves the
   // server's existing role instead of promoting a step heading.
-  let e = document.querySelector(".iCIMS_JobContent")?.textContent?.trim()
+  const heading = document
+      .querySelector(".iCIMS_JobContent")
+      ?.textContent?.trim()
       ? jobsFindXPath(`//h1[contains(@class, 'iCIMS_Header')]`)
       : null,
-    t = document.querySelector(`link[rel='canonical']`),
-    n = ``,
-    r = ``;
-  if (
-    (e && e.textContent && (n = e.textContent), t && t.getAttribute(`href`))
-  ) {
-    let e = t.getAttribute(`href`) || ``;
+    canonical = document
+      .querySelector(`link[rel='canonical']`)
+      ?.getAttribute(`href`);
+  let companyLink = ``;
+  if (canonical) {
     try {
-      r = new URL(e).origin;
-    } catch {
-      r = ``;
-    }
+      companyLink = new URL(canonical).origin;
+    } catch {}
   }
-  let i = window.location.href,
-    a = i.match(/(https:\/\/[^/]+\.icims\.com\/jobs\/\d+(?:\/[^/]+)?\/job)/),
-    o = a ? a[1] : ``,
-    s = i.match(/(https:\/\/[^/]+\.icims\.com\/jobs)/);
-  r ||= s ? s[1] + `/dashboard` : ``;
+  const url = window.location.href,
+    board = url.match(/(https:\/\/[^/]+\.icims\.com\/jobs)/)?.[1];
+  companyLink ||= board ? `${board}/dashboard` : ``;
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: n,
-    jobLink: o,
-    companyLink: r,
+    jobTitle: heading?.textContent || ``,
+    jobLink:
+      url.match(
+        /(https:\/\/[^/]+\.icims\.com\/jobs\/\d+(?:\/[^/]+)?\/job)/,
+      )?.[1] || ``,
+    companyLink,
   };
 }
 async function icimsRecordApplication() {

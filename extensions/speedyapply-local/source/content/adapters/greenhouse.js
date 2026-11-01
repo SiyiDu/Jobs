@@ -308,46 +308,40 @@ async function greenhouseFillStandardDisclosures(
   );
 }
 async function greenhouseTrackApplication(onRecorded, record = true) {
-  let t = document.querySelector(`.job__title h1`),
-    n = document.querySelector(`a.logo`),
-    r = ``,
-    i = ``;
-  if (
-    (t && t.textContent && (r = t.textContent), n && n.getAttribute(`href`))
-  ) {
-    let e = n.getAttribute(`href`) || ``;
+  let jobTitle = document.querySelector(`.job__title h1`)?.textContent || ``,
+    companyLink = ``;
+  const logoHref = document.querySelector(`a.logo`)?.getAttribute(`href`);
+  if (logoHref) {
     try {
-      i = new URL(e).origin;
+      companyLink = new URL(logoHref).origin;
     } catch {
-      i = ``;
+      companyLink = ``;
     }
   }
-  let a = window.location.href,
-    o = document.title.split(` at `),
-    s = o[1]?.trim() || ``;
-  !r &&
-    o.length > 0 &&
-    (r = o[0]?.replace(`Job Application for `, ``).trim() || ``);
-  let c = /https:\/\/job-boards(\.eu)?\.greenhouse\.io\/embed\/job_app/,
-    l;
-  if (c.test(a)) {
-    let e = new URL(a);
-    ((i ||= `${e.origin}/${e.searchParams.get(`for`)}`),
-      (l = `${e.origin}/${e.searchParams.get(`for`)}/jobs/${e.searchParams.get(`token`)}`));
+  const url = window.location.href,
+    titleParts = document.title.split(` at `),
+    companyName = titleParts[1]?.trim() || ``;
+  if (!jobTitle)
+    jobTitle = titleParts[0]?.replace(`Job Application for `, ``).trim() || ``;
+  let jobLink;
+  if (/https:\/\/job-boards(\.eu)?\.greenhouse\.io\/embed\/job_app/.test(url)) {
+    const embed = new URL(url);
+    const board = `${embed.origin}/${embed.searchParams.get(`for`)}`;
+    companyLink ||= board;
+    jobLink = `${board}/jobs/${embed.searchParams.get(`token`)}`;
   } else {
-    let e = a.match(/(https:\/\/.+?\/jobs\/\d+)/);
-    l = e ? e[1] : ``;
-    let t = a.match(/(https?:\/\/[^/]+\/[^/]+)/);
-    if (((i ||= t ? t[1] : ``), !l)) return;
+    jobLink = url.match(/(https:\/\/.+?\/jobs\/\d+)/)?.[1] || ``;
+    companyLink ||= url.match(/(https?:\/\/[^/]+\/[^/]+)/)?.[1] || ``;
+    if (!jobLink) return;
   }
   jobsTrackApplicationOnUnload(
     JobsPlatformConfig.structure.greenhouse.submit,
-    r,
-    l,
-    i,
-    s,
-    !1,
-    5e3,
+    jobTitle,
+    jobLink,
+    companyLink,
+    companyName,
+    false,
+    5000,
     onRecorded,
     record,
   );
@@ -647,33 +641,28 @@ async function greenhouseLegacyFillStandardDisclosures(
   );
 }
 async function greenhouseLegacyTrackApplication(record = true) {
-  let e = document.querySelector(`h1.app-title`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href;
-  t ||= n;
-  let r = /https:\/\/boards(\.eu)?\.greenhouse\.io\/embed\/job_app/,
-    i,
-    a;
-  if (r.test(n)) {
-    let e = decodeURIComponent(n.split(`b=`)[1]);
-    ((i = `${e}?gh_jid=${new URL(n).searchParams.get(`token`)}`),
-      (a = new URL(e).origin),
-      (t =
-        /** @type {HTMLMetaElement} */ (
-          document.querySelector(`meta[property="og:title"]`)
-        )?.content ?? t));
+  const url = window.location.href;
+  let jobTitle = document.querySelector(`h1.app-title`)?.textContent || url,
+    jobLink,
+    companyLink;
+  if (/https:\/\/boards(\.eu)?\.greenhouse\.io\/embed\/job_app/.test(url)) {
+    const board = decodeURIComponent(url.split(`b=`)[1]);
+    jobLink = `${board}?gh_jid=${new URL(url).searchParams.get(`token`)}`;
+    companyLink = new URL(board).origin;
+    jobTitle =
+      /** @type {HTMLMetaElement} */ (
+        document.querySelector(`meta[property="og:title"]`)
+      )?.content ?? jobTitle;
   } else {
-    let e = n.match(/(https:\/\/.+?\/jobs\/\d+)/);
-    i = e ? e[1] : ``;
-    let t = n.match(/(https?:\/\/[^/]+\/[^/]+)/);
-    if (((a = t ? t[1] : ``), !i)) return;
+    jobLink = url.match(/(https:\/\/.+?\/jobs\/\d+)/)?.[1] || ``;
+    companyLink = url.match(/(https?:\/\/[^/]+\/[^/]+)/)?.[1] || ``;
+    if (!jobLink) return;
   }
   jobsTrackApplicationOnUnload(
     JobsPlatformConfig.structure.greenhouse.olderSubmitAny,
-    t,
-    i,
-    a,
+    jobTitle,
+    jobLink,
+    companyLink,
     undefined,
     undefined,
     undefined,
@@ -831,7 +820,7 @@ async function greenhouseRunApplication({
           JobsPlatformConfig.structure.greenhouse.olderRoot,
         );
       await ready(form());
-      let i = await getProfile();
+      const profile = await getProfile();
       await jobsMountManualAnswerControls(context, [
         [`//div[@id='custom_fields']//textarea`, `parent::label`],
       ]);
@@ -852,14 +841,14 @@ async function greenhouseRunApplication({
         // Read the live root after the async startup work. Hydration can replace
         // the original form while the Profile is being fetched.
         root: form(),
-        profile: i,
+        profile,
         setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.greenhouse.olderSubmit,
         fill: (current) =>
           greenhouseLegacyFillApplication(
-            i,
+            profile,
             autofillSettings.saveResponses,
             current,
           ),
@@ -871,7 +860,7 @@ async function greenhouseRunApplication({
         const form = () =>
           document.querySelector(JobsPlatformConfig.structure.greenhouse.root);
         await ready(form());
-        let i = await getProfile();
+        const profile = await getProfile();
         await jobsMountManualAnswerControls(context, [
           [
             `//div[contains(@class, 'application--questions')]//textarea`,
@@ -894,14 +883,14 @@ async function greenhouseRunApplication({
         );
         await JobsAutomatic.advance({
           root: form(),
-          profile: i,
+          profile,
           setMessage,
           action: autofillSettings.autoSubmit ? `submit` : `fill`,
           stopBefore: `submit`,
           selector: JobsPlatformConfig.structure.greenhouse.submit,
           fill: (current) =>
             greenhouseFillApplication(
-              i,
+              profile,
               autofillSettings.saveResponses,
               current,
             ),

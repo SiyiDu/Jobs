@@ -29,7 +29,7 @@ async function indeedRunApplication({
           ...attempt,
           jobsSyncProof: "ats_confirmation",
         });
-      attempt = void 0;
+      attempt = undefined;
       return;
     }
     if (url.pathname.includes(`/form/review`)) {
@@ -48,7 +48,7 @@ async function indeedRunApplication({
       root =
         item.closest(JobsPlatformConfig.structure.indeed.root) ||
         item.closest(JobsPlatformConfig.structure.indeed.main) ||
-        void 0;
+        undefined;
     await JobsFormPipeline.settled(root || document.body);
     await JobsAutomatic.advance({
       root,
@@ -83,7 +83,7 @@ function indeedReadAttempt(site) {
   const key = [...document.querySelectorAll(`script:not([src])`)]
     .map((script) => script.textContent?.match(/"jk"\s*:\s*"([^"]+)"/)?.[1])
     .find(Boolean);
-  if (!key || !title || !company) return void 0;
+  if (!key || !title || !company) return;
   return {
     jobTitle: title,
     jobLink: `${site}/viewjob?jk=${key}`,

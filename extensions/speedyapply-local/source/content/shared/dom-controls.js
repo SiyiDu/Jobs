@@ -159,17 +159,20 @@ function jobsStepNavigation(settings, next, submit) {
       };
 }
 function jobsWatchCssPresence(selector, onPresent, excludedIds, onAbsent) {
-  let present = !1,
-    checkPresence = () => {
-      let a = document.querySelectorAll(selector),
-        o = Array.from(a).filter(
-          (e) => !excludedIds || !excludedIds.includes(e.id),
-        );
-      o.length > 0 && !present
-        ? ((present = !0), onPresent(o))
-        : o.length === 0 && present && ((present = !1), onAbsent?.());
-    };
-  watch(checkPresence, document.body, { childList: !0, subtree: !0 });
+  let present = false;
+  const checkPresence = () => {
+    const nodes = Array.from(document.querySelectorAll(selector)).filter(
+      (node) => !excludedIds || !excludedIds.includes(node.id),
+    );
+    if (nodes.length > 0 && !present) {
+      present = true;
+      onPresent(nodes);
+    } else if (nodes.length === 0 && present) {
+      present = false;
+      onAbsent?.();
+    }
+  };
+  watch(checkPresence, document.body, { childList: true, subtree: true });
 }
 /** @returns {Promise<true|null>} null once the timeout passes first */
 function jobsWaitForXPathRemoval(xpath, timeout = null) {
@@ -183,7 +186,7 @@ function jobsWaitForXPathNodes(xpath) {
 }
 async function jobsWaitForXPathNodesWithRetry(
   xpath,
-  timeout = 5e3,
+  timeout = 5000,
   maxAttempts = 1,
   onRetry,
 ) {
@@ -193,7 +196,7 @@ async function jobsWaitForXPathNodesWithRetry(
         const found = jobsFindAllXPath(xpath);
         return found.length ? found : null;
       },
-      { timeout: timeout },
+      { timeout },
     );
     if (nodes) return nodes;
     if (attempt >= maxAttempts) return [];
@@ -201,7 +204,7 @@ async function jobsWaitForXPathNodesWithRetry(
   }
 }
 function jobsFindXPath(xpath, root) {
-  let snapshot = document.evaluate(
+  const snapshot = document.evaluate(
     xpath,
     root ?? document,
     null,
@@ -211,7 +214,7 @@ function jobsFindXPath(xpath, root) {
   return snapshot.snapshotLength > 0 ? snapshot.snapshotItem(0) : null;
 }
 function jobsFindAllXPath(xpath, root) {
-  let nodes = [],
+  const nodes = [],
     snapshot = document.evaluate(
       xpath,
       root || document,
@@ -219,23 +222,27 @@ function jobsFindAllXPath(xpath, root) {
       XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
       null,
     );
-  for (let e = 0; e < snapshot.snapshotLength; e++) {
-    let t = snapshot.snapshotItem(e);
-    t && nodes.push(t);
+  for (let index = 0; index < snapshot.snapshotLength; index++) {
+    const node = snapshot.snapshotItem(index);
+    if (node) nodes.push(node);
   }
   return nodes;
 }
 function jobsWatchXPathPresence(xpath, onPresent, onAbsent) {
-  let present = !1,
-    checkPresence = () => {
-      let i = jobsFindXPath(xpath);
-      i && !present
-        ? ((present = !0), onPresent(i))
-        : !i && present && ((present = !1), onAbsent && onAbsent());
-    };
+  let present = false;
+  const checkPresence = () => {
+    const node = jobsFindXPath(xpath);
+    if (node && !present) {
+      present = true;
+      onPresent(node);
+    } else if (!node && present) {
+      present = false;
+      onAbsent?.();
+    }
+  };
   watch(checkPresence, document.documentElement, {
-    childList: !0,
-    subtree: !0,
+    childList: true,
+    subtree: true,
   });
 }
 function jobsClick(selector, useXPath = false, root = document) {
@@ -245,29 +252,32 @@ function jobsClick(selector, useXPath = false, root = document) {
         "click",
         () =>
           useXPath
-            ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : void 0)
+            ? jobsFindXPath(
+                selector,
+                jobsIsDocumentNode(root) ? root : undefined,
+              )
             : root.querySelector(selector),
         run,
       )
     : run();
 }
-function jobsClickValue(selector, useXPath = !1, root = document) {
-  let element = useXPath
-    ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : void 0)
+function jobsClickValue(selector, useXPath = false, root = document) {
+  const element = useXPath
+    ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : undefined)
     : root.querySelector(selector);
   return element && JobsPageActions.click(element) ? element : null;
 }
 async function jobsClickAllXPath(xpath) {
-  let t = document.evaluate(
+  const snapshot = document.evaluate(
     xpath,
     document,
     null,
     XPathResult.UNORDERED_NODE_SNAPSHOT_TYPE,
     null,
   );
-  for (let e = 0; e < t.snapshotLength; e++) {
-    let n = t.snapshotItem(e);
-    if (n && !JobsPageActions.click(n)) return null;
+  for (let index = 0; index < snapshot.snapshotLength; index++) {
+    const node = snapshot.snapshotItem(index);
+    if (node && !JobsPageActions.click(node)) return null;
   }
 }
 function jobsWaitAndClick(selector, useXPath = false) {
@@ -281,20 +291,18 @@ function jobsWaitAndClick(selector, useXPath = false) {
       )
     : run();
 }
-async function jobsWaitAndClickValue(selector, useXPath = !1) {
-  return useXPath
-    ? jobsWaitForXPathNodes(selector).then((e) =>
-        e.length > 0 && JobsPageActions.click(e[0]) ? e[0] : null,
-      )
-    : jobsWaitForCssNodes(selector).then((e) =>
-        e.length > 0 && JobsPageActions.click(e[0]) ? e[0] : null,
-      );
+async function jobsWaitAndClickValue(selector, useXPath = false) {
+  const nodes = await (useXPath
+    ? jobsWaitForXPathNodes(selector)
+    : jobsWaitForCssNodes(selector));
+  return nodes.length > 0 && JobsPageActions.click(nodes[0]) ? nodes[0] : null;
 }
 function jobsPdfFileFromBase64(base64, fileName) {
-  let decoded = atob(base64),
+  const decoded = atob(base64),
     bytes = Array(decoded.length);
-  for (let e = 0; e < decoded.length; e++) bytes[e] = decoded.charCodeAt(e);
-  let blob = new Blob([new Uint8Array(bytes)], { type: `application/pdf` });
+  for (let index = 0; index < decoded.length; index++)
+    bytes[index] = decoded.charCodeAt(index);
+  const blob = new Blob([new Uint8Array(bytes)], { type: `application/pdf` });
   return new File([blob], fileName, { type: `application/pdf` });
 }
 /** @param {Document|Element|ShadowRoot} [root] */
@@ -305,7 +313,10 @@ function jobsUploadResume(resume, selector, useXPath = false, root = document) {
         "upload",
         () =>
           useXPath
-            ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : void 0)
+            ? jobsFindXPath(
+                selector,
+                jobsIsDocumentNode(root) ? root : undefined,
+              )
             : root.querySelector(selector),
         run,
       )
@@ -315,21 +326,22 @@ function jobsUploadResume(resume, selector, useXPath = false, root = document) {
 function jobsUploadResumeValue(
   resume,
   selector,
-  useXPath = !1,
+  useXPath = false,
   root = document,
 ) {
   if (!JobsPageActions.allowed()) return null;
-  let input = useXPath
-    ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : void 0)
+  const input = useXPath
+    ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : undefined)
     : root.querySelector(selector);
   if (input) {
     const run = () => {
-      let t = jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
-        n = new DataTransfer();
-      (n.items.add(t),
-        (input.files = n.files),
-        JobsPageActions.dispatch(input, new Event(`input`, { bubbles: !0 })),
-        JobsPageActions.dispatch(input, new Event(`change`, { bubbles: !0 })));
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
+      );
+      input.files = transfer.files;
+      JobsPageActions.dispatch(input, new Event(`input`, { bubbles: true }));
+      JobsPageActions.dispatch(input, new Event(`change`, { bubbles: true }));
       return input;
     };
     const upload = JobsPlatformConfig.detect(input.ownerDocument).upload;
@@ -337,22 +349,29 @@ function jobsUploadResumeValue(
   }
 }
 function jobsDelay(milliseconds) {
-  return owned(new Promise((t) => setTimeout(t, milliseconds)));
+  return owned(new Promise((resolve) => setTimeout(resolve, milliseconds)));
 }
-function jobsWatchAttribute(selector, attributeName, onChange, useXPath = !1) {
-  let previousValue = null,
-    checkAttribute = () => {
-      let a =
-        (useXPath
-          ? jobsFindXPath(selector)
-          : document.querySelector(selector)
-        )?.getAttribute(attributeName) ?? null;
-      a !== previousValue && ((previousValue = a), onChange(a));
-    };
+function jobsWatchAttribute(
+  selector,
+  attributeName,
+  onChange,
+  useXPath = false,
+) {
+  let previousValue = null;
+  const checkAttribute = () => {
+    const value =
+      (useXPath
+        ? jobsFindXPath(selector)
+        : document.querySelector(selector)
+      )?.getAttribute(attributeName) ?? null;
+    if (value === previousValue) return;
+    previousValue = value;
+    onChange(value);
+  };
   watch(checkAttribute, document.documentElement, {
-    childList: !0,
-    subtree: !0,
-    attributes: !0,
+    childList: true,
+    subtree: true,
+    attributes: true,
     attributeFilter: [attributeName],
   });
 }

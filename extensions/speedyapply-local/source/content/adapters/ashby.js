@@ -46,7 +46,7 @@ async function ashbyRunApplication({
       await JobsFormPipeline.settled(jobsLife.root, {
         canProceed: () => jobsLife.current(),
       });
-      let i = await getProfile();
+      const profile = await getProfile();
       jobsLife.assertCurrent();
       await jobsMountManualAnswerControls(context, [
         [
@@ -61,13 +61,13 @@ async function ashbyRunApplication({
       );
       await JobsAutomatic.advance({
         root: jobsLife.root,
-        profile: i,
+        profile,
         canProceed: () => jobsLife.current(),
         setMessage: setMessage,
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.ashby.submit,
-        fill: (current) => ashbyFillApplication(i, jobsLife, current),
+        fill: (current) => ashbyFillApplication(profile, jobsLife, current),
       });
     },
     () => setMessage(null),
@@ -164,40 +164,39 @@ async function ashbyFillDisclosures(profile, canProceed = () => true) {
 }
 async function ashbyTrackApplication(setMessage, lifecycle, record = true) {
   const jobsUrl = location.href;
-  let t = document.querySelector(`h1`),
-    n = /** @type {HTMLAnchorElement} */ (
-      jobsFindXPath(`//a[contains(@class, 'navLogoLink')]`)
-    ),
-    r = /** @type {HTMLImageElement} */ (document.querySelector(`a img`)),
-    i = ``,
-    a = ``,
-    o = ``;
-  (t && t.textContent && (i = t.textContent),
-    n && n.href && (a = n.href),
-    (o = r && r.alt ? r.alt : document.title.split(` @ `).pop()?.trim() || ``));
-  let s = window.location.href,
-    c =
-      s.match(/^(https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[a-f0-9-]+)/)?.[1] ?? ``;
-  void jobsReportJobTitle(i, jobsUrl);
+  const jobTitle = document.querySelector(`h1`)?.textContent || ``;
+  const logo = /** @type {HTMLImageElement} */ (
+    document.querySelector(`a img`)
+  );
+  const companyName =
+    logo?.alt || document.title.split(` @ `).pop()?.trim() || ``;
+  const jobLink =
+    jobsUrl.match(/^(https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[a-f0-9-]+)/)?.[1] ??
+    ``;
+  void jobsReportJobTitle(jobTitle, jobsUrl);
   if (!record) return;
-  ((a ||= s.match(/^(https:\/\/jobs\.ashbyhq\.com\/[^/]+)/)?.[1] ?? ``),
-    jobsWaitForConfirmation("ashby", { signal: lifecycle?.signal }).then(
-      (found) => {
-        if (
-          location.href !== jobsUrl ||
-          (lifecycle && (!found || !lifecycle.canConfirm()))
-        )
-          return;
-        (setMessage(null),
-          jobsSaveApplicationRecord({
-            jobsSyncProof: "ats_confirmation",
-            jobTitle: i,
-            jobLink: c,
-            companyLink: a,
-            companyName: o,
-          }));
-      },
-    ));
+  const companyLink =
+    /** @type {HTMLAnchorElement} */ (
+      jobsFindXPath(`//a[contains(@class, 'navLogoLink')]`)
+    )?.href ||
+    (jobsUrl.match(/^(https:\/\/jobs\.ashbyhq\.com\/[^/]+)/)?.[1] ?? ``);
+  jobsWaitForConfirmation("ashby", { signal: lifecycle?.signal }).then(
+    (found) => {
+      if (
+        location.href !== jobsUrl ||
+        (lifecycle && (!found || !lifecycle.canConfirm()))
+      )
+        return;
+      setMessage(null);
+      jobsSaveApplicationRecord({
+        jobsSyncProof: "ats_confirmation",
+        jobTitle,
+        jobLink,
+        companyLink,
+        companyName,
+      });
+    },
+  );
 }
 async function ashbySelectLocation(address, lifecycle) {
   return JobsFormPipeline.bind([

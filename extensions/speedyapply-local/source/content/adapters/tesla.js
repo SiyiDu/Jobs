@@ -121,7 +121,7 @@ async function teslaFillPersonalInformation(profile, canProceed = () => true) {
       if (
         !jobsClick(
           `//div[contains(@class,'ProfileLink')]//span[contains(@class,'Add')]/..`,
-          !0,
+          true,
         )
       )
         break;
@@ -202,17 +202,14 @@ async function teslaFillDisclosures(profile) {
   ]);
 }
 function teslaReadApplication() {
-  let e = jobsFindXPath(`//p[contains(@class,'JobTitle_')]`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href.match(
-      /^(https:\/\/www\.tesla\.com\/careers\/search\/job\/)apply\/(\d+)$/,
-    ),
-    r = n ? `${n[1]}${n[2]}` : ``;
+  const match = window.location.href.match(
+    /^(https:\/\/www\.tesla\.com\/careers\/search\/job\/)apply\/(\d+)$/,
+  );
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: t,
-    jobLink: r,
+    jobTitle:
+      jobsFindXPath(`//p[contains(@class,'JobTitle_')]`)?.textContent || ``,
+    jobLink: match ? `${match[1]}${match[2]}` : ``,
     companyLink: `https://www.tesla.com/`,
   };
 }

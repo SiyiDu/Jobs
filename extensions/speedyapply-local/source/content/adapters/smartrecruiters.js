@@ -314,30 +314,30 @@ async function smartrecruitersRunApplication({
     });
 }
 function smartrecruitersReadApplication() {
-  let e = document.querySelector(`p[data-test='topbar-job-title']`),
-    t = /** @type {HTMLImageElement} */ (
+  const logo = /** @type {HTMLImageElement} */ (
       document.querySelector(`img[data-test='topbar-logo']`)
     ),
-    n = e && e.textContent ? e.textContent : ``,
-    r;
-  r =
-    t && t.alt
-      ? t.alt.replace(/\s*Logo\s*$/i, ``).trim()
-      : document.title.split(` - `).pop()?.trim() || ``;
-  let i = window.location.href,
-    a = i.match(
+    url = window.location.href,
+    posting = url.match(
       /^https:\/\/jobs\.smartrecruiters\.com\/oneclick-ui\/company\/([^/]+)\/(?:job|publication)\/([^/]+)/,
     ),
-    o = a ? `https://jobs.smartrecruiters.com/${a[1]}/${a[2]}` : ``,
-    s = i.match(
+    company = url.match(
       /^https:\/\/jobs\.smartrecruiters\.com\/oneclick-ui\/company\/([^/]+)/,
     );
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: n,
-    jobLink: o,
-    companyLink: s ? `https://careers.smartrecruiters.com/${s[1]}` : ``,
-    companyName: r,
+    jobTitle:
+      document.querySelector(`p[data-test='topbar-job-title']`)?.textContent ||
+      ``,
+    jobLink: posting
+      ? `https://jobs.smartrecruiters.com/${posting[1]}/${posting[2]}`
+      : ``,
+    companyLink: company
+      ? `https://careers.smartrecruiters.com/${company[1]}`
+      : ``,
+    companyName: logo?.alt
+      ? logo.alt.replace(/\s*Logo\s*$/i, ``).trim()
+      : document.title.split(` - `).pop()?.trim() || ``,
   };
 }
 async function smartrecruitersRecordApplication() {

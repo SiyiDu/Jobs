@@ -141,39 +141,39 @@ async function jazzhrFillDisclosures(employment) {
   ]);
 }
 async function jazzhrTrackApplication(record = true) {
-  let e = document.querySelector(`.job_title, .job-header h1`),
-    t = /** @type {HTMLAnchorElement} */ (
+  const jobTitle =
+      document.querySelector(`.job_title, .job-header h1`)?.textContent || ``,
+    website = /** @type {HTMLAnchorElement} */ (
       jobsFindXPath(`//span[@id='resumator-view-our-website-text']/..`)
     ),
-    n = document.querySelector(`script[type='application/ld+json']`),
-    r = ``,
-    i = ``,
-    a = ``;
-  if (
-    (e && e.textContent && (r = e.textContent),
-    t && t.href && (i = t.href),
-    n && n.textContent)
-  ) {
+    structured = document.querySelector(
+      `script[type='application/ld+json']`,
+    )?.textContent;
+  let companyName = ``;
+  if (structured) {
     try {
-      let t = JSON.parse(n.textContent ?? `{}`);
-      if (t["@type"] === "Organization" && typeof t.name === "string")
-        a = t.name;
+      const data = JSON.parse(structured);
+      if (data["@type"] === "Organization" && typeof data.name === "string")
+        companyName = data.name;
     } catch {}
-  } else {
-    let e = document.title.match(/-\s*([^-\n]+?)(?:\s*-\s*Career Page)?$/);
-    a = e ? e[1].trim() : ``;
-  }
-  let o = window.location.href;
-  if (!i) {
-    let e = o.match(/(https:\/\/[^/]*\.(applytojob|theresumator)\.com\/apply)/);
-    i = e ? e[1] : ``;
-  }
+  } else
+    companyName =
+      document.title
+        .match(/-\s*([^-\n]+?)(?:\s*-\s*Career Page)?$/)?.[1]
+        .trim() || ``;
+  const jobLink = window.location.href,
+    companyLink =
+      website?.href ||
+      jobLink.match(
+        /(https:\/\/[^/]*\.(applytojob|theresumator)\.com\/apply)/,
+      )?.[1] ||
+      ``;
   jobsTrackApplicationOnUnload(
     JobsPlatformConfig.structure.jazzhr.submit,
-    r,
-    o,
-    i,
-    a,
+    jobTitle,
+    jobLink,
+    companyLink,
+    companyName,
     undefined,
     undefined,
     undefined,

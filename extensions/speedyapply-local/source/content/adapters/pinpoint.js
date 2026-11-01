@@ -159,20 +159,15 @@ async function pinpointFillDisclosures(employment) {
   ]);
 }
 function pinpointReadApplication() {
-  let e = jobsFindXPath(`//a/span`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href,
-    r = new URL(n),
-    i = n.match(
-      /^(https:\/\/[^/]+\.pinpointhq\.com\/[^/]+\/postings\/[a-f0-9-]+)(\/applications\/thanks)?/,
-    ),
-    a = i ? i[1] : ``;
+  const url = window.location.href;
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: t,
-    jobLink: a,
-    companyLink: `https://${r.hostname}`,
+    jobTitle: jobsFindXPath(`//a/span`)?.textContent || ``,
+    jobLink:
+      url.match(
+        /^(https:\/\/[^/]+\.pinpointhq\.com\/[^/]+\/postings\/[a-f0-9-]+)(\/applications\/thanks)?/,
+      )?.[1] || ``,
+    companyLink: `https://${new URL(url).hostname}`,
   };
 }
 async function pinpointRecordApplication() {

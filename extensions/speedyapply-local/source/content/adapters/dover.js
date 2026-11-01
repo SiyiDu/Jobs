@@ -78,16 +78,16 @@ async function doverFillApplication(profile) {
     jobsUploadResume(
       profile.resumeData,
       `//div[contains(text(),'Resume')]/following-sibling::div//input[@type='file']`,
-      !0,
+      true,
     );
 }
 async function doverTrackApplication(setMessage, record = true) {
   const titleUrl = location.href;
-  let t = jobsFindXPath(
+  const heading = jobsFindXPath(
       `//a[img]/../following-sibling::div[1]/div | //img/../following-sibling::div[1]/div`,
     ),
-    n = /** @type {HTMLAnchorElement} */ (jobsFindXPath(`//a[img]`)),
-    r = /** @type {HTMLAnchorElement} */ (
+    logo = /** @type {HTMLAnchorElement} */ (jobsFindXPath(`//a[img]`)),
+    board = /** @type {HTMLAnchorElement} */ (
       jobsFindXPath(`//a[@href='https://dover.com']/following::a[1]`)
     );
   // The receipt names the job in its title once the page has rendered.
@@ -95,30 +95,29 @@ async function doverTrackApplication(setMessage, record = true) {
     await JobsDOMWait.until(() => document.title.includes(` at `), {
       timeout: 2000,
     });
-  let i = document.title.split(` at `).pop()?.trim(),
-    a = ``,
-    o = ``;
-  (t && t.textContent && (a = t.textContent),
-    n && n.href
-      ? (o = n.href)
-      : r &&
-        r.href &&
-        (o = r.href.endsWith(`/audit`) ? r.href.slice(0, -6) : r.href));
-  let s = window.location.href.match(
+  const companyName = document.title.split(` at `).pop()?.trim(),
+    jobTitle = heading?.textContent || ``;
+  let companyLink = ``;
+  if (logo?.href) companyLink = logo.href;
+  else if (board?.href)
+    companyLink = board.href.endsWith(`/audit`)
+      ? board.href.slice(0, -6)
+      : board.href;
+  const jobLink =
+    window.location.href.match(
       /(https:\/\/app\.dover\.(io|com)\/apply\/[^/]+\/[a-f0-9-]+)/,
-    ),
-    c = s ? s[1] : ``;
-  void jobsReportJobTitle(a, titleUrl);
+    )?.[1] || ``;
+  void jobsReportJobTitle(jobTitle, titleUrl);
   if (!record) return;
   jobsWaitForConfirmation("dover").then(() => {
-    (jobsSaveApplicationRecord({
+    jobsSaveApplicationRecord({
       jobsSyncProof: "ats_confirmation",
-      jobTitle: a,
-      jobLink: c,
-      companyLink: o,
-      companyName: i,
-    }),
-      setMessage(null));
+      jobTitle,
+      jobLink,
+      companyLink,
+      companyName,
+    });
+    setMessage(null);
   });
 }
 export { doverRunApplication, doverFillApplication, doverTrackApplication };

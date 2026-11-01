@@ -49,11 +49,11 @@ async function bamboohrRunApplication({
         stopBefore: `submit`,
         target:
           jobsFindXPath(JobsPlatformConfig.structure.bamboohr.submitXPath) ||
-          void 0,
+          undefined,
         fill: (current) => bamboohrFillApplication(profile, current),
       });
     },
-    void 0,
+    undefined,
     () => setMessage(null),
   );
 }
@@ -139,7 +139,7 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
       jobsUploadResume(
         profile.resumeData,
         `//input[@name='resumeFileId']/preceding-sibling::div[1]//input[@type='file']`,
-        !0,
+        true,
       ),
   );
   await section(`disclosures`, () =>
@@ -147,19 +147,15 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
   );
 }
 function bamboohrReadApplication() {
-  let e = document.querySelector(`h3`),
-    t = ``;
-  e && e.textContent && (t = e.textContent);
-  let n = window.location.href.match(
-      /^(https:\/\/[^/]+\.bamboohr\.com\/careers)(?:\/(\d+))?/,
-    ),
-    r = n ? n[1] : ``,
-    i = n && n[2] ? `${n[1]}/${n[2]}` : ``;
+  const jobTitle = document.querySelector(`h3`)?.textContent || ``;
+  const match = window.location.href.match(
+    /^(https:\/\/[^/]+\.bamboohr\.com\/careers)(?:\/(\d+))?/,
+  );
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: t,
-    jobLink: i,
-    companyLink: r,
+    jobTitle,
+    jobLink: match && match[2] ? `${match[1]}/${match[2]}` : ``,
+    companyLink: match ? match[1] : ``,
   };
 }
 async function bamboohrRecordApplication() {

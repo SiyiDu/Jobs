@@ -79,9 +79,9 @@ async function ripplingRunApplication({
         context.addEventListener(
           window,
           `jobs:locationchange`,
-          ({ newUrl: t }) => {
+          ({ newUrl }) => {
             if (
-              t.searchParams.get(`step`) !== `confirmation` ||
+              newUrl.searchParams.get(`step`) !== `confirmation` ||
               receiptRecorded
             )
               return;
@@ -183,18 +183,18 @@ async function ripplingFillDisclosures(employment) {
   ]);
 }
 function ripplingReadApplication() {
-  let e =
-      document.querySelector(`title`)?.textContent?.replace(`Apply - `, ``) ??
-      ``,
-    t = window.location.href,
-    n = t.match(/^(https:\/\/ats\.rippling\.com\/[^/]+\/jobs\/[^/]+)(\/.*)?/),
-    r = n ? n[1] : ``,
-    i = t.match(/^(https:\/\/ats\.rippling\.com\/[^/]+\/jobs)\/.*/);
+  const url = window.location.href;
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: e,
-    jobLink: r,
-    companyLink: i ? i[1] : ``,
+    jobTitle:
+      document.querySelector(`title`)?.textContent?.replace(`Apply - `, ``) ??
+      ``,
+    jobLink:
+      url.match(
+        /^(https:\/\/ats\.rippling\.com\/[^/]+\/jobs\/[^/]+)(\/.*)?/,
+      )?.[1] || ``,
+    companyLink:
+      url.match(/^(https:\/\/ats\.rippling\.com\/[^/]+\/jobs)\/.*/)?.[1] || ``,
   };
 }
 async function ripplingRecordApplication() {
@@ -263,23 +263,17 @@ async function ripplingLegacyFillApplication(profile, canProceed = () => true) {
   ]);
 }
 async function ripplingLegacyTrackApplication(record = true) {
-  let e = document.querySelector(`.job-title-container h2`),
-    t = /** @type {HTMLAnchorElement} */ (
+  const jobLink = window.location.href,
+    logo = /** @type {HTMLAnchorElement} */ (
       document.querySelector(`.company-logo a`)
-    ),
-    n = ``,
-    r = ``;
-  (e && e.textContent && (n = e.textContent), t && t.href && (r = t.href));
-  let i = window.location.href;
-  if (!r) {
-    let e = i.match(/(https:\/\/[^/]*\.rippling-ats\.com)/);
-    r = e ? e[1] : ``;
-  }
+    );
   jobsTrackApplicationOnUnload(
     JobsPlatformConfig.structure.rippling.submit,
-    n,
-    i,
-    r,
+    document.querySelector(`.job-title-container h2`)?.textContent || ``,
+    jobLink,
+    logo?.href ||
+      jobLink.match(/(https:\/\/[^/]*\.rippling-ats\.com)/)?.[1] ||
+      ``,
     undefined,
     undefined,
     undefined,

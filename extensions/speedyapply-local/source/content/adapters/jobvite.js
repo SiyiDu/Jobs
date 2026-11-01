@@ -81,7 +81,7 @@ async function jobviteSelectConsentCountry(profile) {
 }
 async function jobviteFillPersonalInformation(profile) {
   if (profile.resumeData?.resumeBase64) {
-    jobsUploadResume(profile.resumeData, `(//input[@type='file'])[1]`, !0);
+    jobsUploadResume(profile.resumeData, `(//input[@type='file'])[1]`, true);
     // The resume parser prefills the form; its spinner hides when it is done.
     await JobsDOMWait.until(
       () =>
@@ -203,24 +203,23 @@ async function jobviteFillDisclosures(profile) {
   ]);
 }
 async function jobviteRecordApplication() {
-  let e = jobsFindXPath(
-      `//script[@type='text/javascript' and contains(., 'function getCompanyName()')]`,
-    ),
-    t;
-  if (e && e.textContent) {
-    let n = e.textContent.match(/return\s+['"](.+?)['"]/);
-    t = n ? n[1] : ``;
-  } else t = document.title.replace(/\s*Careers\s*$/i, ``).trim();
-  let n = window.location.href,
-    r = n.match(/^(https:\/\/jobs\.jobvite\.com\/[^/]+\/job\/[^/]+)(\/.*)?/),
-    i = r ? r[1] : ``,
-    a = n.match(/^(https:\/\/jobs\.jobvite\.com\/[^/]+)\/.*/);
+  const script = jobsFindXPath(
+    `//script[@type='text/javascript' and contains(., 'function getCompanyName()')]`,
+  )?.textContent;
+  const companyName = script
+    ? script.match(/return\s+['"](.+?)['"]/)?.[1] || ``
+    : document.title.replace(/\s*Careers\s*$/i, ``).trim();
+  const url = window.location.href;
   jobsSaveApplicationRecord({
     jobsSyncProof: "ats_confirmation",
     jobTitle: ``,
-    jobLink: i,
-    companyLink: a ? a[1] : ``,
-    companyName: t,
+    jobLink:
+      url.match(
+        /^(https:\/\/jobs\.jobvite\.com\/[^/]+\/job\/[^/]+)(\/.*)?/,
+      )?.[1] || ``,
+    companyLink:
+      url.match(/^(https:\/\/jobs\.jobvite\.com\/[^/]+)\/.*/)?.[1] || ``,
+    companyName,
   });
 }
 

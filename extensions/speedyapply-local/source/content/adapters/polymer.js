@@ -86,33 +86,28 @@ async function polymerFillApplication(profile) {
     jobsUploadResume(profile.resumeData, `#file`);
 }
 async function polymerTrackApplication(setMessage, record = true) {
-  let t = document.querySelector(`.title`),
-    n = /** @type {HTMLAnchorElement} */ (
+  const jobTitle = document.querySelector(`.title`)?.textContent || ``,
+    website = /** @type {HTMLAnchorElement} */ (
       document.querySelector(`.header__website`)
-    ),
-    r = ``,
-    i = ``;
-  if ((t && t.textContent && (r = t.textContent), n && n.href)) {
-    let e = new URL(n.href);
-    i = e.origin + e.pathname;
-  }
-  let a = window.location.href,
-    o = a.match(/(https:\/\/jobs\.polymer\.co\/[^/]+\/\d+)/),
-    s = o ? o[1] : ``;
-  if (!i) {
-    let e = a.match(/(https:\/\/jobs\.polymer\.co\/[^/]+)/);
-    i = e ? e[1] : ``;
-  }
-  void jobsReportJobTitle(r);
+    )?.href,
+    url = window.location.href,
+    jobLink = url.match(/(https:\/\/jobs\.polymer\.co\/[^/]+\/\d+)/)?.[1] || ``;
+  let companyLink = ``;
+  if (website) {
+    const site = new URL(website);
+    companyLink = site.origin + site.pathname;
+  } else
+    companyLink = url.match(/(https:\/\/jobs\.polymer\.co\/[^/]+)/)?.[1] || ``;
+  void jobsReportJobTitle(jobTitle);
   if (!record) return;
   jobsWaitForConfirmation("polymer").then(() => {
-    (jobsSaveApplicationRecord({
+    jobsSaveApplicationRecord({
       jobsSyncProof: "ats_confirmation",
-      jobTitle: r,
-      jobLink: s,
-      companyLink: i,
-    }),
-      setMessage(null));
+      jobTitle,
+      jobLink,
+      companyLink,
+    });
+    setMessage(null);
   });
 }
 export {

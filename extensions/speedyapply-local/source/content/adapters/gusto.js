@@ -76,24 +76,20 @@ async function gustoFillApplication(profile) {
     jobsUploadResume(profile.resumeData, `#job_applicant_resume`);
 }
 function gustoReadApplication() {
-  let e = /** @type {HTMLAnchorElement} */ (jobsFindXPath(`//li[2]//a`)),
-    t = /** @type {HTMLAnchorElement} */ (jobsFindXPath(`//li[1]//a`)),
-    n = ``,
-    r = ``,
-    i = ``;
-  (e && e.textContent && (n = e.textContent),
-    e && e.href && (r = e.href),
-    t && t.href && (i = t.href));
-  let a = window.location.href;
-  if (!r) {
-    let e = a.match(/(https:\/\/jobs\.gusto\.com\/postings\/[^/]+-[a-f0-9-]+)/);
-    r = e ? e[1] : ``;
-  }
+  const posting = /** @type {HTMLAnchorElement} */ (
+      jobsFindXPath(`//li[2]//a`)
+    ),
+    company = /** @type {HTMLAnchorElement} */ (jobsFindXPath(`//li[1]//a`));
   return {
     jobsSyncProof: "ats_confirmation",
-    jobTitle: n,
-    jobLink: r,
-    companyLink: i,
+    jobTitle: posting?.textContent || ``,
+    jobLink:
+      posting?.href ||
+      window.location.href.match(
+        /(https:\/\/jobs\.gusto\.com\/postings\/[^/]+-[a-f0-9-]+)/,
+      )?.[1] ||
+      ``,
+    companyLink: company?.href || ``,
   };
 }
 async function gustoRecordApplication() {
