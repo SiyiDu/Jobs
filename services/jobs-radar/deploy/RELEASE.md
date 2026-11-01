@@ -241,6 +241,9 @@ container ID remains pending in the durable cleanup ledger. An empty container
 list cannot prove that the daemon will not finish that create later. Pending
 receipts block another release and background writer resumption; later cleanup
 retries the exact name and ownership label, then records the full verified ID.
+Full database backup verification and recovery retain their row fingerprints,
+integrity and attachment checks with a 15-minute execution deadline; other
+auxiliary jobs keep the 5-minute default. CPU and memory limits are unchanged.
 
 ## Release retention
 

@@ -240,11 +240,19 @@ class Containers:
             self.remove(path)
             raise
 
-    def start(self, image, args, *, mounts=(), environment=(), memory=512, name=None, detached=False, timeout=300, user='10001:10001', image_id=None):
+    def start(self, image, args, *, mounts=(), environment=(), memory=512, name=None, detached=False, timeout=None, user='10001:10001', image_id=None):
         if memory not in {512, 768} or user not in {'10001:10001', '0:0'} or not image.startswith(self.namespace + ':'):
             raise ValueError('Invalid helper image/resource budget')
         if image_id is not None and not re.fullmatch('sha256:[a-f0-9]{64}', image_id):
             raise ValueError('Invalid immutable helper image ID')
+        # Full backup/recovery fingerprints scan every row twice under the same
+        # half-CPU budget. Large databases need a longer, still bounded window.
+        if timeout is None:
+            timeout = 900 if args and args[0] in {
+                '/app/deploy/verify_restore.py', '/app/deploy/restore_release.py'
+            } else 300
+        if not 0 < timeout <= 900:
+            raise ValueError('Invalid helper execution deadline')
         operation = uuid.uuid4().hex
         name = name or self.namespace + '-release-helper-' + operation
         if not re.fullmatch(re.escape(self.namespace) + r'-[a-zA-Z0-9-]+', name):
@@ -253,7 +261,7 @@ class Containers:
         phase = ('backup' if any(value.endswith('/verify_restore.py') for value in args)
                  else ('apply' if '--apply' in args else 'dry_run')
                  if any(value.endswith('/migrate_release.py') for value in args) else 'other')
-        plan = dict(operation=operation, namespace=self.namespace, name=name,
+        plan = dict(operation=operation, namespace=self.namespace, name=name, timeout=timeout,
                     cidfile=str(self.state / (operation + '.cid')), phase=phase, creation='pending', removed=False)
         if image_id:
             plan['image'] = image_id

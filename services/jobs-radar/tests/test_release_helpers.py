@@ -81,6 +81,39 @@ def test_detached_probe_is_persisted_and_later_cleanup_cannot_delete_changed_own
     assert len(engine.containers) == 1
 
 
+@pytest.mark.parametrize('script', ['verify_restore.py', 'restore_release.py'])
+@pytest.mark.parametrize('fault', [None, 'start_timeout'])
+def test_large_database_verification_has_a_bounded_window_and_still_cleans_up(tmp_path, script, fault):
+    helper = module('release_helpers')
+    engine = Engine(fault)
+    containers = helper.Containers(tmp_path, 'jobs-radar', invoke=engine)
+    if fault:
+        with pytest.raises(subprocess.TimeoutExpired):
+            containers.start('jobs-radar:candidate', ['/app/deploy/' + script, '/data/test.sqlite'])
+    else:
+        containers.start('jobs-radar:candidate', ['/app/deploy/' + script, '/data/test.sqlite'])
+    start, = [options for args, options in engine.calls if args[1] == 'start']
+    assert start['timeout'] == 900
+    assert all(options['timeout'] <= 30 for args, options in engine.calls if args[1] != 'start')
+    assert engine.containers == {}
+    plan = json.loads(next(tmp_path.glob('*.json')).read_text())
+    assert plan['removed'] and plan['timeout'] == 900
+    creation = engine.calls[0][0]
+    assert creation[creation.index('--cpus') + 1] == '0.5'
+    assert creation[creation.index('--memory') + 1] == '512m'
+
+
+def test_verification_explicit_deadline_is_honored_and_unbounded_deadlines_are_rejected(tmp_path):
+    helper = module('release_helpers')
+    engine = Engine()
+    containers = helper.Containers(tmp_path, 'jobs-radar', invoke=engine)
+    containers.start('jobs-radar:candidate', ['/app/deploy/verify_restore.py'], timeout=60)
+    assert next(options['timeout'] for args, options in engine.calls if args[1] == 'start') == 60
+    for timeout in (0, -1, 901, float('inf'), float('nan')):
+        with pytest.raises(ValueError, match='deadline'):
+            containers.start('jobs-radar:candidate', ['-c', 'pass'], timeout=timeout)
+
+
 def test_recorded_old_id_does_not_remove_a_new_container_reusing_its_name(tmp_path):
     helper = module('release_helpers')
     engine = Engine()
