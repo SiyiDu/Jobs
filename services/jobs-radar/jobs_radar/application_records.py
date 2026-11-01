@@ -233,8 +233,11 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
 def reconcile(c,job_ids=None):
     """Attach external records when a known posting is collected, preserving IDs."""
     changed=0
+    # Reattaching rewrites applications only, so one index of jobs serves every
+    # record; rebuilding it per record held the collector's write lock for minutes.
+    index=job_index(c)
     for external in c.execute("SELECT * FROM applications WHERE job_id LIKE 'external:%' OR job_id LIKE 'historical:%'").fetchall():
-        ids=job_index(c).get(canonical_key(external['job_key'], c),set())
+        ids=set(index.get(canonical_key(external['job_key'], c),()))
         if job_ids is not None: ids &= set(job_ids)
         if len(ids)!=1: continue
         jid=next(iter(ids));target=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()

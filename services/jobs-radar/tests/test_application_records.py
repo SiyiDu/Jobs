@@ -42,6 +42,21 @@ def test_external_record_then_later_ingestion_and_duplicate_preserves_progress(t
     assert result['appliedList']['value'][0]['status']=='interview'
 
 
+def test_ingest_builds_one_job_index_for_all_external_records(tmp_path, monkeypatch):
+    import jobs_radar.application_records as records
+    s=Store(tmp_path/'r.db')
+    others=[record(ALIAS.replace('hpe.wd5',f'other{n}.wd5')) for n in range(3)]
+    ApplicationRecords(s).mutate([dict(action='create',value=v) for v in [*others,record(status='interview')]],'external-create')
+    calls=[]
+    original=records.job_index
+    monkeypatch.setattr(records,'job_index',lambda c:calls.append(1) or original(c))
+    s.ingest('speedyapply:newgrad:swe',[observation('speedyapply',url=URL)],'test')
+    assert len(calls)==1
+    with s.connect() as c:
+        assert c.execute("SELECT status FROM applications WHERE job_id NOT LIKE 'external:%'").fetchall()[0][0]=='submitted_unconfirmed'
+        assert c.execute("SELECT count(*) FROM applications WHERE job_id LIKE 'external:%'").fetchone()[0]==3
+
+
 def test_manual_confirmation_adds_record_and_undo_stays_undone(tmp_path):
     s=Store(tmp_path/'r.db');s.ingest('speedyapply:newgrad:swe',[observation('speedyapply',url=URL)],'test')
     with s.connect() as c:jid=c.execute('SELECT id FROM jobs').fetchone()[0]
