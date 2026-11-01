@@ -194,6 +194,11 @@ class ExtensionSync:
             from .comeet_identity import observe
             with self.store.connect(True) as c:
                 observe(c, url, payload['embedded_source_url'])
+        from .comeet_identity import source_parts, remember_source_variant
+        from .job_match import job_key
+        if source_parts(job_key(url)):
+            with self.store.connect(True) as c:
+                remember_source_variant(c, url)
         with self.store.connect() as c:
             ids, method = resolve(c, url, hint)
             if not ids:

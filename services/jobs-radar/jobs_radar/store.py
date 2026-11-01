@@ -76,6 +76,9 @@ class Store:
             initialize_posting_aliases(c)
         from .application_schema import initialize
         initialize(self)
+        from .comeet_identity import migrate_source_variants
+        with self.connect(True) as c:
+            migrate_source_variants(c)
         if new_database:
             from .release_compatibility import SUBMISSIONS, DIAGNOSTICS
             with self.connect(True) as c:
@@ -173,6 +176,10 @@ class Store:
                     continue
                 accepted += 1
                 accepted_sources.add(observation['source_id'])
+                from .comeet_identity import remember_source_variant
+                if previous:
+                    remember_source_variant(c, json.loads(previous['payload']).get('apply_url'))
+                remember_source_variant(c, observation.get('apply_url'))
                 key = identity(observation["apply_url"]) if observation.get("apply_url") else f"{observation['source']}:{observation['source_id']}"
                 jid = stable_id(key)
                 match_key = posting_key(observation.get("apply_url"), c)

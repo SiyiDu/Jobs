@@ -92,7 +92,7 @@ def identity_job_keys(c, ids, url):
     # field for that hint rather than expand the reviewed group.
     if canonical_key(current, c) != group:
         return None
-    values = equivalent_keys(group, c)
+    values = equivalent_keys(current, c)
     if any(not isinstance(key, str) or not 1 <= len(key) <= 4096 for key in values):
         raise ValueError('Invalid posting identity key length')
     keys = sorted(set(values))

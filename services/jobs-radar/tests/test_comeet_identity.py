@@ -176,3 +176,104 @@ def test_changed_embedding_cannot_reassign_a_registered_source(tmp_path):
     with pytest.raises(ValueError, match='conflicts'):
         sync.resolve({'url':FORM.replace('12.DEF','99.AAA'), 'embedded_source_url':SOURCE})
     assert sync.resolve({'url':FORM})['job_id'] == jid
+
+
+SINGLE_SOURCE = 'https://example.com/open-position?software-engineer&uid=12.DEF'
+
+
+def test_known_source_variants_reuse_receipt_without_creating_another_application(tmp_path):
+    from jobs_radar.board import Board
+    store, sync, device, jid = setup(tmp_path)
+    sync.receive(device, receipt(embedded_source_url=SOURCE))
+    before = ApplicationRecords(store).list()['applications']
+    seen = set()
+    for page in ('', '&page=2', '&page=3'):
+        url = SINGLE_SOURCE + page
+        # A newly encountered variant is already blocked before collection.
+        resolved = sync.resolve({'url':url})
+        assert resolved['job_id'] == jid
+        assert resolved['application']['confirmed'] and not resolved['queue']['allowed']
+        assert job_key(url) in resolved['identity_job_keys']
+        seen.add(job_key(url))
+        assert seen <= set(resolved['identity_job_keys'])
+        store.ingest('speedyapply:SWE:newgrad', [observation('speedyapply', url=url)], 'variant')
+        assert store.search(statuses=['not_started'])['jobs'] == []
+        assert Board(store).list()['total'] == 0
+        assert len(store.get_jobs([jid])[0]['all_sources']) == 2
+        after, = ApplicationRecords(store).list()['applications']
+        assert {k: v for k, v in after.items() if k != 'job'} == {k: v for k, v in before[0].items() if k != 'job'}
+    assert seen <= set(sync.resolve({'url':FORM})['identity_job_keys'])
+
+
+def test_upgrade_consolidates_untouched_variants_and_preserves_receipt_history(tmp_path):
+    from jobs_radar.board import Board
+    store, sync, device, jid = setup(tmp_path)
+    store.ingest('speedyapply:SWE:newgrad', [observation('speedyapply', url=SINGLE_SOURCE + '&page=2')], 'variant')
+    alias = next(j['id'] for j in store.search()['jobs'] if j['id'] != jid)
+    # Legacy state: an external receipt was attached only to the exact source.
+    sync.receive(device, receipt())
+    sync.resolve({'url':FORM, 'embedded_source_url':SOURCE})
+    assert store.get_jobs([alias])[0]['status'] == 'not_started'
+    with store.connect(True) as c:
+        before = {table: [dict(r) for r in c.execute(f'SELECT * FROM {table} ORDER BY 1')]
+                  for table in ('applications', 'application_events')}
+        c.execute("DELETE FROM schema_migrations WHERE name='comeet-verified-source-variants-v1'")
+    upgraded = Store(store.path)
+    assert upgraded.get_jobs([alias])[0]['id'] == jid
+    assert Board(upgraded).list()['total'] == 0
+    assert len(upgraded.search()['jobs']) == 1
+    with upgraded.connect() as c:
+        for table, rows in before.items():
+            assert rows == [dict(r) for r in c.execute(f'SELECT * FROM {table} ORDER BY 1')]
+        report = json.loads(c.execute("SELECT report FROM schema_migrations WHERE name='comeet-verified-source-variants-v1'").fetchone()[0])
+        assert report['mergeable'] == 1 and report['held'] == 0
+        assert c.execute("SELECT count(*) FROM audit WHERE event='source_alias_consolidation'").fetchone()[0] == 1
+    Store(store.path)
+    with upgraded.connect() as c:
+        assert c.execute("SELECT count(*) FROM audit WHERE event='source_alias_consolidation'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('url', [
+    SINGLE_SOURCE.replace('12.DEF', '99.AAA'),
+    SINGLE_SOURCE + '&uid=99.AAA',
+    SINGLE_SOURCE.replace('example.com', 'other.example.com'),
+    SINGLE_SOURCE.replace('open-position', 'other-position'),
+    SINGLE_SOURCE + '&tenant=another',
+    SINGLE_SOURCE + '&page=application',
+    SINGLE_SOURCE + '#another',
+    SINGLE_SOURCE.replace('software-engineer', 'other-role'),
+])
+def test_source_variants_do_not_cross_unverified_identity_boundaries(tmp_path, url):
+    store, sync, device, _ = setup(tmp_path)
+    sync.receive(device, receipt(embedded_source_url=SOURCE))
+    store.ingest('speedyapply:SWE:newgrad', [observation('speedyapply', url=url)], 'distinct')
+    job, = store.search(statuses=['not_started'])['jobs']
+    resolved = sync.resolve({'url':url})
+    assert resolved['job_id'] == job['id']
+    assert not resolved['application']['submitted']
+
+
+def test_same_uid_with_two_verified_tenants_does_not_infer_a_variant(tmp_path):
+    store, sync, _, _ = setup(tmp_path)
+    other = SOURCE + '&other-role'
+    store.ingest('speedyapply:SWE:newgrad', [observation('speedyapply', url=other)], 'other-tenant')
+    sync.resolve({'url':FORM, 'embedded_source_url':SOURCE})
+    sync.resolve({'url':FORM.replace('01.ABC', '02.ABC'), 'embedded_source_url':other})
+    assert sync.resolve({'url':SINGLE_SOURCE})['state'] == 'unmatched'
+
+
+def test_upgrade_leaves_owner_reset_and_its_history_intact(tmp_path):
+    store, sync, device, jid = setup(tmp_path)
+    store.ingest('speedyapply:SWE:newgrad', [observation('speedyapply', url=SINGLE_SOURCE)], 'variant')
+    alias = next(j['id'] for j in store.search()['jobs'] if j['id'] != jid)
+    sync.receive(device, receipt())
+    sync.resolve({'url':FORM, 'embedded_source_url':SOURCE})
+    with store.connect(True) as c:
+        c.execute('UPDATE applications SET version=2 WHERE job_id=?', (alias,))
+        c.execute("DELETE FROM schema_migrations WHERE name='comeet-verified-source-variants-v1'")
+    upgraded = Store(store.path)
+    assert upgraded.get_jobs([alias])[0]['id'] == alias
+    assert upgraded.get_jobs([alias])[0]['version'] == 2
+    with upgraded.connect() as c:
+        report = json.loads(c.execute("SELECT report FROM schema_migrations WHERE name='comeet-verified-source-variants-v1'").fetchone()[0])
+        assert report['held'] == 1 and report['details'][0]['reason'] == 'owner_reset_conflict'
