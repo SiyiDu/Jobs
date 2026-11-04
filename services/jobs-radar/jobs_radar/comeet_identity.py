@@ -78,26 +78,27 @@ def source_variant(key, bindings):
     return next(iter(candidates)) if len(candidates) == 1 else key
 
 
-def source_variants(c, bindings=None, *, observed=True):
+def source_variants(c, bindings=None):
+    """Every stored variant, for the one-time consolidation migration only."""
     from .job_match import job_key
     bindings = source_bindings(c) if bindings is None else bindings
     if not bindings:
         return {}
     keys = {r[0] for r in c.execute('SELECT job_key FROM jobs')}
     # A new observation may already reuse a canonical job ID. Its raw source
-    # still belongs in removal/submission identity checks. Reading every
-    # observation payload takes seconds, so a job index that only maps stored
-    # job keys skips it.
-    if observed:
-        keys.update(job_key(r[0]) for r in c.execute(
-            "SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations"))
+    # still belongs in removal/submission identity checks.
+    keys.update(job_key(r[0]) for r in c.execute(
+        "SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations"))
     return {key: canonical for key in keys if key and (canonical := source_variant(key, bindings)) != key}
 
 
 def remember_source_variant(c, url):
     """Retain encountered keys so a previous tab's submit guard stays related."""
     from .job_match import job_key
-    raw = job_key(url)
+    remember_source_key(c, job_key(url))
+
+
+def remember_source_key(c, raw):
     if not source_parts(raw) or c.execute('SELECT 1 FROM official_posting_aliases WHERE raw_key=?', (raw,)).fetchone():
         return
     canonical = source_variant(raw, source_bindings(c))
@@ -118,7 +119,12 @@ def migrate_source_variants(c):
     if c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (migration,)).fetchone():
         return
     from .job_duplicates import consolidate
-    report = consolidate(c, False, keys=set(source_variants(c).values()))
+    variants = source_variants(c)
+    # Record legacy variants like newly encountered ones, so the job index
+    # groups them from the alias table.
+    for raw in variants:
+        remember_source_key(c, raw)
+    report = consolidate(c, False, keys=set(variants.values()))
     c.execute('INSERT INTO schema_migrations VALUES(?,?,?)', (migration, time.time(), json.dumps(report)))
 
 
