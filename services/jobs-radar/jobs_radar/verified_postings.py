@@ -83,7 +83,8 @@ def canonical_map(c):
     from .comeet_identity import legacy_map, source_variants
     result = {**_CANONICAL, **legacy_map(c), **dynamic}
     if c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
-        result.update(source_variants(c))
+        # The index looks up only stored job keys, never raw observation URLs.
+        result.update(source_variants(c, observed=False))
         result.update(dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases')))
     for old, root in _CANONICAL.items():
         official = {dynamic[member] for member, canonical in _CANONICAL.items()

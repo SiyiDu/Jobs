@@ -205,6 +205,27 @@ def test_known_source_variants_reuse_receipt_without_creating_another_applicatio
     assert seen <= set(sync.resolve({'url':FORM})['identity_job_keys'])
 
 
+def test_job_index_maps_stored_keys_without_reading_observation_payloads(tmp_path):
+    from jobs_radar.comeet_identity import source_bindings, source_variants
+    from jobs_radar.job_match import job_index
+    store, sync, device, jid = setup(tmp_path)
+    sync.receive(device, receipt(embedded_source_url=SOURCE))
+    store.ingest('speedyapply:SWE:newgrad', [observation('speedyapply', url=SINGLE_SOURCE + '&page=2')], 'variant')
+    with store.connect() as c:
+        assert source_bindings(c)
+        statements = []
+        c.set_trace_callback(statements.append)
+        index = job_index(c)
+        c.set_trace_callback(None)
+        assert not [s for s in statements if 'observations' in s]
+        full = source_variants(c)
+        expected = {}
+        for row in c.execute("SELECT id,job_key FROM jobs WHERE job_key IS NOT NULL AND id NOT IN (SELECT alias_id FROM job_aliases)"):
+            key = dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases')).get(row[1], full.get(row[1], row[1]))
+            expected.setdefault(key, set()).add(row[0])
+        assert index == expected
+
+
 def test_upgrade_consolidates_untouched_variants_and_preserves_receipt_history(tmp_path):
     from jobs_radar.board import Board
     store, sync, device, jid = setup(tmp_path)

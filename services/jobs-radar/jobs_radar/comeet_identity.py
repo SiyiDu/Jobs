@@ -78,16 +78,19 @@ def source_variant(key, bindings):
     return next(iter(candidates)) if len(candidates) == 1 else key
 
 
-def source_variants(c, bindings=None):
+def source_variants(c, bindings=None, *, observed=True):
     from .job_match import job_key
     bindings = source_bindings(c) if bindings is None else bindings
     if not bindings:
         return {}
     keys = {r[0] for r in c.execute('SELECT job_key FROM jobs')}
     # A new observation may already reuse a canonical job ID. Its raw source
-    # still belongs in removal/submission identity checks.
-    keys.update(job_key(r[0]) for r in c.execute(
-        "SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations"))
+    # still belongs in removal/submission identity checks. Reading every
+    # observation payload takes seconds, so a job index that only maps stored
+    # job keys skips it.
+    if observed:
+        keys.update(job_key(r[0]) for r in c.execute(
+            "SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations"))
     return {key: canonical for key in keys if key and (canonical := source_variant(key, bindings)) != key}
 
 
