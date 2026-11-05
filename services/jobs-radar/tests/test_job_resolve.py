@@ -89,6 +89,15 @@ def test_tracking_and_trailing_slash_do_not_change_identity():
         job_key('https://textron.taleo.net/careersection/application.jss?lang=en&job=341975')
 
 
+def test_taleo_business_requisitions_are_identified_by_organization_and_requisition():
+    base = 'https://phf.tbe.taleo.net/phf02/ats/careers/v2/viewRequisition'
+    key = job_key(base + '?org=EXAMPLE&cws=41&rid=10998')
+    assert key and key == job_key(base + '?org=example&cws=1&rid=10998')
+    assert key != job_key(base + '?org=EXAMPLE&cws=41&rid=10999')
+    assert key != job_key(base + '?org=OTHER&cws=41&rid=10998')
+    assert job_key(base + '?org=EXAMPLE&cws=41') is None
+
+
 def test_ashby_company_case_is_normalized_without_cross_company_or_generic_path_merges():
     url = 'https://jobs.ashbyhq.com/Example/00cd591f-6894-4259-83b6-36c999351dde/application'
     assert job_key(url) == job_key(url.replace('/Example/', '/example/').removesuffix('/application'))

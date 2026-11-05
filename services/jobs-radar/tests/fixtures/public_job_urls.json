@@ -20,6 +20,11 @@
     "jobKey": "[\"company.taleo.net\",\"taleo\",\"REQ123\"]"
   },
   {
+    "url": "https://phf.tbe.taleo.net/phf02/ats/careers/v2/viewRequisition?org=EXAMPLE&cws=41&rid=12345&session=private",
+    "publicUrl": "https://phf.tbe.taleo.net/phf02/ats/careers/v2/viewRequisition?org=EXAMPLE&rid=12345",
+    "jobKey": "[\"phf.tbe.taleo.net\",\"taleo_business\",\"example\",\"12345\"]"
+  },
+  {
     "url": "https://apply.careers.microsoft.com/careers?pid=12345&domain=microsoft.com&token=private",
     "publicUrl": "https://apply.careers.microsoft.com/careers?pid=12345",
     "jobKey": "[\"apply.careers.microsoft.com\",\"microsoft\",\"12345\"]"

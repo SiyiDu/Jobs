@@ -20,6 +20,7 @@
   {"host":"(^|\\.)oraclecloud\\.com$","pattern":"/job/(\\d+)(?:/|$)","name":"oracle"},
   {"host":"^jobs\\.smartrecruiters\\.com$","pattern":"^/oneclick-ui/company/([^/]+)/(?:job|publication)/(\\d{6,}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/|$)","name":"smartrecruiters","fallthrough":true},
   {"host":"^jobs\\.smartrecruiters\\.com$","pattern":"^/([^/]+)/(\\d{6,}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:-|/|$)","name":"smartrecruiters"},
+  {"host":"(^|\\.)tbe\\.taleo\\.net$","query":[["org"],["rid"]],"name":"taleo_business","lowercaseParts":true},
   {"host":"(^|\\.)taleo\\.net$","query":[["job"]],"name":"taleo"},
   {"host":"^amazon\\.jobs$","pattern":"/jobs/(\\d+)(?:/|$)","name":"amazon"},
   {"host":"^google\\.com$","pattern":"/careers/applications/(?:[^/]+/)*(?:results|apply)/(\\d{8,})","name":"google"},
