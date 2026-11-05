@@ -4,6 +4,7 @@ import json
 import re
 import time
 from datetime import datetime
+from urllib.parse import urlsplit, parse_qs
 
 from .board import fingerprint, safe_url
 from .job_match import resolve, job_key
@@ -14,14 +15,31 @@ APOLOGY = r"(?:(?:we(?:'re| are) )?sorry[.!…,: -]*\s*)?"
 SUBJECT = r"(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: requested|(?: are|'re) (?:trying to apply for|applying for|looking for|interested in)))?"
 MESSAGES = {
     "page_missing": r"the page you are looking for (?:doesn't|does not) exist[.!]?",
-    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?",
+    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?|Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\.",
     "applications_closed": APOLOGY + SUBJECT + r" is no longer accepting applications[.!]?",
+    "greenhouse_job_missing": r"Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200\.",
 }
 
 
 def valid_evidence(code, quote):
     return isinstance(quote, str) and len(quote) <= 250 and code in MESSAGES and bool(
         re.fullmatch(MESSAGES[code], ' '.join(quote.replace('’', "'").split()), re.I))
+
+
+def valid_posting_target(page_url, posting_url, code):
+    """Corroborate an observed redirect/API target; never use a result-list job."""
+    try:
+        page, target = urlsplit(page_url), urlsplit(posting_url)
+        if page.scheme != 'https' or target.scheme != 'https' or target.username or target.password or target.query or target.fragment:
+            return False
+        if code == 'greenhouse_job_missing':
+            match = re.fullmatch(r'/([A-Za-z0-9_-]+)/jobs/(\d+)', target.path)
+            return target.netloc == 'job-boards.greenhouse.io' and bool(match) and parse_qs(page.query).get('gh_jid') == [match[2]]
+        return (code == 'job_missing' and bool(re.search(r'(^|\.)icims\.com$', page.hostname or ''))
+                and page.path == '/jobs/search' and parse_qs(page.query).get('notFound') == ['1']
+                and page.netloc == target.netloc and bool(re.fullmatch(r'/jobs/\d+/job', target.path)))
+    except (ValueError, TypeError):
+        return False
 
 
 class JobAvailability:
@@ -34,7 +52,7 @@ class JobAvailability:
 
     def receive(self, device, p):
         if not isinstance(p, dict): raise ValueError('Invalid availability receipt')
-        allowed = {'event_id','proof','job_url','observed_at','code','quote','website_job_id','removal_event','detail'}
+        allowed = {'event_id','proof','job_url','observed_at','code','quote','website_job_id','removal_event','detail','posting_url'}
         if set(p) - allowed or any(not isinstance(v,str) for v in p.values()):
             raise ValueError('Invalid availability fields')
         if not re.fullmatch(r'[a-zA-Z0-9-]{20,80}', p.get('event_id','')):
@@ -49,6 +67,9 @@ class JobAvailability:
         if not restoring and (not safe_url(p.get('job_url')) or len(p['job_url']) > 2000 or
                               not valid_reason):
             raise ValueError('Invalid terminal-page evidence')
+        if ('posting_url' in p and (manual or restoring or not valid_posting_target(p.get('job_url'), p['posting_url'], p.get('code')))
+                or p.get('code') == 'greenhouse_job_missing' and not p.get('posting_url')):
+            raise ValueError('Invalid terminal posting identity')
         if restoring and not re.fullmatch(r'[a-zA-Z0-9-]{20,80}',p.get('removal_event','')):
             raise ValueError('Invalid removal event')
         raw = json.dumps(p,sort_keys=True,separators=(',',':'))
@@ -74,11 +95,17 @@ class JobAvailability:
         except (ValueError,TypeError): raise ValueError('Invalid observation timestamp')
         if not -300 <= age <= 86400: return {'state':'expired'}
         hinted = p.get('website_job_id')
-        candidates, method = resolve(c, p['job_url'], hinted)
+        identities = [p['job_url']] + ([p['posting_url']] if p.get('posting_url') else [])
+        candidates = set()
+        methods = set()
+        for identity in identities:
+            matched, method = resolve(c, identity, hinted)
+            candidates.update(matched)
+            if method: methods.add(method)
         if not candidates: return {'state':'unmatched'}
         # An external application can share this posting before reconciliation.
         from .application_records import matching_applications
-        if any(not can_remove_unsubmitted(row) for row in matching_applications(c, job_key(p['job_url']))):
+        if any(not can_remove_unsubmitted(row) for identity in identities for row in matching_applications(c, job_key(identity))):
             return {'state':'protected','reason':'application_history','job_id':sorted(candidates)[0]}
         # All IDs indexed by the same scoped requisition key are source aliases.
         # Remove the complete group atomically, never just the hinted source row.
@@ -93,7 +120,7 @@ class JobAvailability:
         c.execute('RELEASE remove_aliases')
         removed = [{**item,'job_id':jid} for jid,r in zip(ordered,results) for item in r.get('removed',[])]
         result = next((r for r in results if r['state']=='removed'), results[0])
-        return {**result, 'job_ids':ordered, 'matched_by':method, **({'removed':removed} if removed else {})}
+        return {**result, 'job_ids':ordered, 'matched_by':'url' if 'url' in methods else 'hint', **({'removed':removed} if removed else {})}
 
     def _remove_one(self,c,p,now,jid):
         manual = p['proof'] == 'manual_remove'
@@ -107,7 +134,8 @@ class JobAvailability:
         if not manual and any(row['manual_keep'] for row in previous.values()):
             return {**result,'reason':'manually_kept'}
         evidence = [{'url':p['job_url'],'quote':p['quote'],'observed_at':p['observed_at'],'event_id':p['event_id']}]
-        reason = 'manual' if manual else 'DNE' if p['code']=='page_missing' or re.search(r'does not exist|not found',p['quote'],re.I) else 'applications_closed' if p['code']=='applications_closed' else 'job_closed'
+        if p.get('posting_url'): evidence[0]['posting_url'] = p['posting_url']
+        reason = 'manual' if manual else 'DNE' if p['code'] in {'page_missing','greenhouse_job_missing'} or re.search(r'does not exist|not found|could not be found',p['quote'],re.I) else 'applications_closed' if p['code']=='applications_closed' else 'job_closed'
         detail = p.get('detail',p['quote']).strip() if manual else p['quote']
         removed = []
         for kind in sorted({s.get('kind') for s in sources} & {'newgrad','internship'}):

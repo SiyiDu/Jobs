@@ -24,5 +24,10 @@
   ["Example: The job you are trying to apply for has been filled.", null],
   ["Sorry, something went wrong.", null],
   ["No jobs match your search.", null],
-  ["Your session has expired.", null]
+  ["Your session has expired.", null],
+  ["Error: The requested job could not be found.", "job_missing"],
+  ["Error: The job that you were looking for either does not exist or is no longer open.", "job_missing"],
+  ["Example: Error: The requested job could not be found.", null],
+  ["Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200.", "greenhouse_job_missing"],
+  ["Greenhouse job endpoint returned HTTP 403; its board endpoint returned HTTP 200.", null]
 ]

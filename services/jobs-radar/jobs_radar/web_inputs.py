@@ -59,6 +59,7 @@ class ReceiptRequest(RequestModel):
     embedded_source_url: str | None = None
     event_id: str
     job_url: str | None = None
+    posting_url: str | None = None
     observed_at: str | None = None
     proof: Literal['ats_confirmation', 'tracker_record', 'submit_attempt', 'submit_validation_error',
                    'ats_unavailable', 'manual_remove', 'undo_unavailable']
