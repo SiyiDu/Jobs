@@ -418,6 +418,10 @@ export async function startPage(
   recovery = false,
   restart = undefined,
 ) {
+  // Embedded sharing and other declared auxiliary documents are not an
+  // application surface, even when their URL carries the posting identity.
+  if (jobsAdapterRoutes.some((row) => row.auxiliary?.test(location.href)))
+    return true;
   const formRoute = (row) =>
     !!(
       row?.pattern?.test(location.href) ||

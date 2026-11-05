@@ -189,12 +189,17 @@ var jobsAdapterRoutes = [
   {
     id: "comeet",
     script: comeetRunApplication,
+    auxiliary:
+      /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/[^?#]+\/social\/?(?:[?#].*)?$/,
     entry: {
-      page: /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/(?![^?#]*\/apply(?:[/?#]|$))[^?#]+(?:[?#].*)?$/,
+      page: /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/[^/?#]+\/[^/?#]+\/[^/?#]+\/[^/?#]+\/?(?:[?#].*)?$/,
       form: 'form#applyForm,iframe[title="Job Application form"]',
       steps: ['button#showApplyForm[data-qa="applyButton"]'],
     },
-    pattern: /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/.+/,
+    // Only a hosted posting or its embedded application owns a form flow.
+    // Auxiliary endpoints (such as the social widget) cannot publish progress.
+    pattern:
+      /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/(?:[^/?#]+\/[^/?#]+\/apply|[^/?#]+\/[^/?#]+\/[^/?#]+\/[^/?#]+)\/?(?:[?#].*)?$/,
   },
   {
     id: "gusto",

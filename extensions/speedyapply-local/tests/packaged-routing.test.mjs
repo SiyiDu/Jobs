@@ -588,6 +588,39 @@ test("receipt-only platforms start independently, publish confirmation, and neve
     assert(script.matches.includes(pattern), pattern);
 });
 
+test("Comeet sharing frames never enter the application flow or publish competing progress", async (t) => {
+  for (const host of ["www.comeet.co", "www.comeet.com"]) {
+    const h = await fixture(t, {
+      embedded: true,
+      applied: true,
+      fromJobs: true,
+      url: `https://${host}/jobs/01.ABC/12.DEF/social?ref=fixture`,
+      html: "<button>Employee at Example?</button><a>Share on LinkedIn</a><a>Share on Facebook</a>",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert(
+      !h.sent.some((m) =>
+        [
+          "getAutofillConfig",
+          "jobs:application-run",
+          "jobs:tab-profile",
+          "jobs:panel-status",
+        ].includes(m.type),
+      ),
+      "a social widget cannot claim the application, read its Profile or replace the form status",
+    );
+    const route = h.api.jobsAdapterRoutes.find((row) => row.id === "comeet");
+    assert(!route.pattern.test(h.w.location.href));
+    assert(!route.entry.page.test(h.w.location.href));
+    assert(route.pattern.test(`https://${host}/jobs/01.ABC/12.DEF/apply`));
+    assert(
+      route.entry.page.test(
+        `https://${host}/jobs/example/01.ABC/software-engineer/12.DEF`,
+      ),
+    );
+  }
+});
+
 test("all 30 packaged routes preserve names and dispatch fixed IDs even after function renaming", async (t) => {
   const h = await fixture(t),
     { jobsAdapterRoutes: routes, JobsPageSession: session } = h.api;
