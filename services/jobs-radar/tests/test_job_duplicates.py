@@ -72,12 +72,15 @@ def test_expired_deleted_alias_stays_deleted_after_consolidation(tmp_path):
     assert store.search()['jobs'] == []
 
 
-def test_collection_does_not_silently_merge_conflicts_and_claim_blocks_applied_alias(tmp_path):
+@pytest.mark.parametrize('reset', [False, True])
+def test_collection_inherits_existing_outcome_but_preserves_explicit_reset(tmp_path, reset):
     store=Store(tmp_path/'jobs.db');first,second=legacy_pair(store)
-    with store.connect(True) as c:c.execute("UPDATE applications SET status='submitted' WHERE job_id=?",(first,))
+    with store.connect(True) as c:
+        c.execute("UPDATE applications SET status='submitted' WHERE job_id=?",(first,))
+        if reset:c.execute('UPDATE applications SET version=2 WHERE job_id=?',(second,))
     store.ingest('speedyapply:SWE:newgrad',[{**observation('speedyapply',url=ALIAS),'source_id':'legacy'}],'refresh')
     with store.connect() as c:
-        assert c.execute("SELECT job_id FROM observations WHERE source_id='legacy'").fetchone()[0]==second
+        assert c.execute("SELECT job_id FROM observations WHERE source_id='legacy'").fetchone()[0]==(second if reset else first)
     from jobs_radar.extension_sync import ExtensionSync
     assert not ExtensionSync(store).resolve({'url':ALIAS})['queue']['allowed']
 

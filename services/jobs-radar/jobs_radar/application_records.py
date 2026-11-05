@@ -231,7 +231,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
 
 
 def reconcile(c,job_ids=None):
-    """Attach external records when a known posting is collected, preserving IDs."""
+    """Attach records and reuse their outcome across verified source identities."""
     changed=0
     # Reattaching rewrites applications only, so one index of jobs serves every
     # record; rebuilding it per record held the collector's write lock for minutes.
@@ -246,6 +246,14 @@ def reconcile(c,job_ids=None):
         c.execute('UPDATE applications SET job_id=?,job_key=? WHERE job_id=?',(jid,canonical_key(external['job_key'], c),external['job_id']))
         c.execute('UPDATE application_events SET job_id=? WHERE job_id=?',(jid,external['job_id']))
         changed+=1
+    # A newly verified source can join a posting whose record already belongs
+    # to another job row. Moving discovery sources to that owner preserves its
+    # receipt/timeline instead of manufacturing another submission. The shared
+    # consolidator retains explicit resets, conflicting records and undo holds.
+    from .job_duplicates import consolidate
+    selected = set(job_ids) if job_ids is not None else None
+    keys = {key for key, ids in index.items() if selected is None or ids & selected}
+    consolidate(c, False, keys=keys)
     return changed
 
 

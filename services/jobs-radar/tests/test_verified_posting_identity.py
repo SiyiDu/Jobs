@@ -158,15 +158,20 @@ def test_true_submission_facts_protect_both_entries_even_with_legacy_status(tmp_
         assert c.execute('SELECT count(*) FROM job_screening').fetchone()[0] == 0
 
 
-def test_existing_members_are_not_silently_consolidated_by_collection(tmp_path):
-    store = Store(tmp_path / 'no-auto-merge.sqlite')
+def test_collection_reconciles_verified_members_and_preserves_old_ids(tmp_path):
+    store = Store(tmp_path / 'reconcile.sqlite')
     ids = legacy_pair(store)
+    with store.connect() as c:
+        before = [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
     ingest(store, SOURCED)
     store.ingest('speedyapply:SWE:newgrad', [{**observation('speedyapply', url=SNAP), 'source_id': 'legacy'}], 'refresh')
     with store.connect() as c:
         assert c.execute('SELECT count(*) FROM jobs').fetchone()[0] == 2
-        assert c.execute('SELECT count(*) FROM job_aliases').fetchone()[0] == 0
-        assert {r[0] for r in c.execute('SELECT job_id FROM observations')} == set(ids)
+        assert c.execute('SELECT count(*) FROM job_aliases').fetchone()[0] == 1
+        assert len({r[0] for r in c.execute('SELECT job_id FROM observations')}) == 1
+        assert [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')] == before
+        assert c.execute("SELECT count(*) FROM audit WHERE event='source_alias_consolidation'").fetchone()[0] == 1
+    assert len(store.get_jobs(ids)) == 1
 
 
 def test_explicit_source_merge_preserves_receipt_and_owner_record(tmp_path):

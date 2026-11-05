@@ -1,4 +1,4 @@
-"""Explicit, reversible consolidation of source aliases; never merge by title.
+"""Audited, reversible consolidation of source aliases; never merge by title.
 
 Old job/application/audit rows remain intact. Only discovery observations move;
 job_aliases records the redirect and removes archived aliases from counts.
@@ -9,6 +9,15 @@ import json
 import time
 
 from .job_match import job_index, posting_key
+
+
+def migrate_verified_sources(c):
+    """Repair already bound source rows once; normal reconciliation keeps up."""
+    migration = 'verified-posting-source-reconciliation-v1'
+    if c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (migration,)).fetchone():
+        return
+    report = consolidate(c, False)
+    c.execute('INSERT INTO schema_migrations VALUES(?,?,?)', (migration, time.time(), json.dumps(report)))
 
 
 def preferred_job(c, ids):

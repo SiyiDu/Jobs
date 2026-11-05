@@ -77,8 +77,10 @@ class Store:
         from .application_schema import initialize
         initialize(self)
         from .comeet_identity import migrate_source_variants
+        from .job_duplicates import migrate_verified_sources
         with self.connect(True) as c:
             migrate_source_variants(c)
+            migrate_verified_sources(c)
         if new_database:
             from .release_compatibility import SUBMISSIONS, DIAGNOSTICS
             with self.connect(True) as c:
@@ -185,8 +187,8 @@ class Store:
                 match_key = posting_key(observation.get("apply_url"), c)
                 candidates = matches.get(match_key, set())
                 if candidates:
-                    # Existing duplicates are consolidated only by the explicit
-                    # migration, never silently by an ordinary collector refresh.
+                    # Keep this source stable until reconciliation checks the
+                    # whole identity group's history/reset/undo constraints.
                     jid = previous['job_id'] if previous and previous['job_id'] in candidates else preferred_job(c, candidates)
                     key = c.execute('SELECT identity FROM jobs WHERE id=?', (jid,)).fetchone()[0]
                 else:
