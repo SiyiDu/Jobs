@@ -1,3 +1,4 @@
+import { greenhouseMissingQuote } from "./availability-context.js";
 export var JobsAvailabilityRules;
 let initialized = false;
 export function initializeAvailabilityRules() {
@@ -16,7 +17,7 @@ export function initializeAvailabilityRules() {
         "^" +
           apology +
           subject +
-          " (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?$|^(?:job(?: posting| requisition)?|position) not found[.!]?$",
+          " (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?$|^(?:job(?: posting| requisition)?|position) not found[.!]?$|^Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\\.$",
         "i",
       ),
       applications_closed: new RegExp(
@@ -30,7 +31,11 @@ export function initializeAvailabilityRules() {
         .replace(/\s+/g, " ")
         .trim();
     const code = (quote) =>
-      Object.keys(messages).find((key) => messages[key].test(normalize(quote)));
+      normalize(quote) === greenhouseMissingQuote
+        ? "greenhouse_job_missing"
+        : Object.keys(messages).find((key) =>
+            messages[key].test(normalize(quote)),
+          );
     JobsAvailabilityRules = Object.freeze({ code, normalize });
   })();
 }

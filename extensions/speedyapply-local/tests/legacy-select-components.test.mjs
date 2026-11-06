@@ -20,7 +20,7 @@ test("Lever reads the website's retained location without fabricated ARIA select
   const f = fixture("lever", { initial: "Example City, CA, USA" });
   try {
     const backing = f.doc.querySelector('[name="selectedLocation"]');
-    backing.value = "fixture-location-id";
+    backing.value = JSON.stringify({ name: "Example City, CA, USA" });
     const row = f.reader.scan()[0];
     assert.equal(row.public.question, "Current location");
     assert.equal(row.public.filled, true);
@@ -32,7 +32,7 @@ test("Lever reads the website's retained location without fabricated ARIA select
     f.input.value = "Different City";
     f.input.dispatchEvent(new f.window.Event("input", { bubbles: true }));
     assert.equal(f.reader.scan()[0].public.filled, false);
-    backing.value = "different-fixture-id";
+    backing.value = JSON.stringify({ name: "Different City" });
     assert.equal(f.reader.scan()[0].public.filled, true);
     backing.value = "";
     assert.equal(f.reader.scan()[0].public.filled, false);
@@ -188,7 +188,15 @@ test("common reader sees every family once and strict writer selects exact uniqu
         false,
         kind + " query is not selection",
       );
+      const searches = f.events.filter((event) =>
+        event.endsWith(":input"),
+      ).length;
       await f.reader.apply(rows[0], "California");
+      assert.equal(
+        f.events.filter((event) => event.endsWith(":input")).length,
+        searches,
+        kind + " selects the observed candidate without searching again",
+      );
       assert.equal(f.input.value, "California", kind);
       assert.equal(f.reader.scan()[0].public.filled, true, kind);
       assert.equal(f.reader.state().ready, true, kind);

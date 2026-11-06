@@ -29,13 +29,14 @@ async function dayforceFillLogin(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   return jobsFillAccount(
     [
       { find: `#loginForm #email`, value: accountSettings.accountEmail },
       { find: `#loginForm #password`, value: accountSettings.accountPassword },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 async function dayforceFillRegistration(
@@ -43,6 +44,7 @@ async function dayforceFillRegistration(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   const result = await jobsFillAccount(
     [
@@ -58,11 +60,11 @@ async function dayforceFillRegistration(
       },
       {
         find: `#registrationForm #emailAddress`,
-        value: profile.contactData.email,
+        value: accountSettings.accountEmail,
       },
       {
         find: `#registrationForm #confirmEmailAddress`,
-        value: profile.contactData.email,
+        value: accountSettings.accountEmail,
       },
       {
         find: `#registrationForm #password`,
@@ -73,9 +75,9 @@ async function dayforceFillRegistration(
         value: accountSettings.accountPassword,
       },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
-  return { ...result, email: profile.contactData.email };
+  return result;
 }
 async function dayforceFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
@@ -359,8 +361,17 @@ async function dayforceRunApplication({
       () =>
         jobsAccountStep({
           email: accountSettings.accountEmail,
-          fill: (canProceed, onFields) =>
-            dayforceFillLogin(accountSettings, canProceed, onFields),
+          password: accountSettings.accountPassword,
+          credentialFields:
+            "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword",
+          version: accountSettings.accountVersion || 0,
+          fill: (canProceed, onFields, writeOptions) =>
+            dayforceFillLogin(
+              accountSettings,
+              canProceed,
+              onFields,
+              writeOptions,
+            ),
           settings: autofillSettings,
           report: setMessage,
           ctx: context,
@@ -373,13 +384,18 @@ async function dayforceRunApplication({
       () =>
         jobsAccountStep({
           email: accountSettings.accountEmail,
+          password: accountSettings.accountPassword,
+          credentialFields:
+            "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword",
+          version: accountSettings.accountVersion || 0,
           kind: "create-account",
-          fill: async (canProceed, onFields) =>
+          fill: async (canProceed, onFields, writeOptions) =>
             dayforceFillRegistration(
               await getProfile(),
               accountSettings,
               canProceed,
               onFields,
+              writeOptions,
             ),
           settings: autofillSettings,
           report: setMessage,
@@ -392,8 +408,12 @@ async function dayforceRunApplication({
   jobsWatchCssPresence("#verifyEmailForm", () =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
+      password: accountSettings.accountPassword,
+      credentialFields:
+        "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword",
+      version: accountSettings.accountVersion || 0,
       kind: "reset",
-      fill: (canProceed, onFields) =>
+      fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
             {
@@ -401,7 +421,7 @@ async function dayforceRunApplication({
               value: accountSettings.accountEmail,
             },
           ],
-          { canProceed },
+          { canProceed, onFields, ...writeOptions },
         ),
       settings: autofillSettings,
       report: setMessage,

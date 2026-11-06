@@ -62,7 +62,8 @@ function background(attempt = { jobUrl: posting, at: Date.now() }) {
     JobsJobMatch,
     chrome: {
       storage: {
-        session: {
+        session: { get: async () => ({}), remove: async () => {} },
+        local: {
           get: async (key) => ({ [key]: session[key] }),
           set: async (data) => Object.assign(session, data),
         },
@@ -137,7 +138,8 @@ test("JazzHR success metadata preserves its pending attempt; a new posting clear
         onConnect: { addListener() {} },
       },
       storage: {
-        session: {
+        session: { get: async () => ({}), remove: async () => {} },
+        local: {
           get: async (key) => ({ [key]: session[key] }),
           remove: async (key) => delete session[key],
         },

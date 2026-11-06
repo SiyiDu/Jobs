@@ -228,9 +228,11 @@ async function paylocityFillPersonalInformation(profile) {
       answer: answers.countrySpec(address.country),
     },
     {
+      // A street search: choosing the Profile's suggestion also fills the
+      // city, region and postal code the page derives from it.
       name: "address1",
       find: `[data-automation-id='public-site-address-address-1']`,
-      answer: address.line1,
+      answer: answers.streetAddressSpec(address),
     },
     {
       name: "address2",
@@ -258,9 +260,13 @@ async function paylocityFillPersonalInformation(profile) {
       answer: profile.websiteData.linkedin,
     },
     {
+      // Each skill is its own tag; Enter turns the typed text into one.
       name: "skills",
-      find: `#info\\.skills`,
-      answer: profile.skillsData?.join(`, `),
+      find: () =>
+        document.getElementById(`info.skills`)?.closest(`.react-tagsinput`),
+      answers: (profile.skillsData || [])
+        .map(JobsProfileAnswers.skillSpec)
+        .filter(Boolean),
     },
   ]);
 }

@@ -178,3 +178,24 @@ test("TikTok month accepts only real month precision and preserves independent s
     h.close();
   }
 });
+
+test("Paylocity input-select reads its displayed selection and treats its placeholder as empty", async () => {
+  const h = await fixture("paylocity-search");
+  try {
+    const display = h.control.querySelector(".selected-value");
+    display.className = "input-select-input-single-value css-rve0pv";
+    display.textContent = "Daytime";
+    assert.equal(h.api.value(h.control), "Daytime");
+    // An already selected answer is kept without searching the list again.
+    assert.equal(await chooseAnswer(h.control, "Daytime"), h.control);
+    assert.equal(h.doc.getElementById("search").value, "");
+    display.textContent = "Select a state";
+    assert.equal(h.api.value(h.control), "");
+    // The display echoes a leftover search query; that is not a selection.
+    h.doc.getElementById("search").value = "cal";
+    display.textContent = "cal";
+    assert.equal(h.api.value(h.control), "");
+  } finally {
+    h.close();
+  }
+});

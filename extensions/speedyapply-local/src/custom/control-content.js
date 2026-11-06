@@ -123,7 +123,7 @@ export function initializeControlContent() {
           nextWasRejected =
             rows.some((row) => row.public.invalid) || state.errors.length > 0;
           transition = null;
-          phase = "complete-required";
+          phase = state.errors.length ? state.phase : "complete-required";
         }
       }
       const reportedPhase = fields.pageFailure()
@@ -679,32 +679,8 @@ export function initializeControlContent() {
       pipelineOptions = JobsAutomatic
         ? JobsAutomatic.observe(wrapped)
         : wrapped;
-      if (options.jobsRecovery) {
-        return (async () => {
-          const current = await getProfile();
-          const scope = root();
-          if (!scope || stopped) return;
-          const next = options.autofillSettings?.autoClickNextPage
-              ? button("next")
-              : null,
-            submit = options.autofillSettings?.autoSubmit
-              ? button("submit")
-              : null;
-          return JobsAutomatic.advance({
-            root: scope,
-            profile: current,
-            recover: true,
-            retry: true,
-            autoConfirm: false,
-            action: next ? "next" : submit ? "submit" : "fill",
-            target: next || submit,
-            canProceed: live,
-            // Recovery owns a run too, so its stopped state must keep observing
-            // later edits and validation changes without restarting autofill.
-            setMessage: pipelineOptions.setMessage,
-          });
-        })();
-      }
+      // Reattach the adapter's step/receipt observers in both modes. The first
+      // recovered run preserves the current form instead of replaying its fill.
       return script(pipelineOptions);
     }
     chrome.runtime.onMessage.addListener((message, sender, reply) => {

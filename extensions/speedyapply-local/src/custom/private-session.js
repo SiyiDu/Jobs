@@ -190,6 +190,10 @@ export const JobsPrivateSession = Object.freeze({
             (key) => privateKey(key) && !Object.hasOwn(retained, key),
           ),
         );
+        const reviewKeys = (
+          (await chrome.storage.local?.getKeys?.()) || []
+        ).filter((key) => key.startsWith("jobsReviewRecovery:"));
+        if (reviewKeys.length) await chrome.storage.local.remove(reviewKeys);
       } finally {
         // Reads begun while pages were stopping still belonged to the old
         // connection, even if they observed the first epoch change.

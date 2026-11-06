@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
+import { memoryFixture } from "./helpers/account-flow.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 async function until(check) {
@@ -30,7 +31,7 @@ const cases = [
   ],
   [
     "successfactors",
-    "https://career5.successfactors.eu/career",
+    "https://career5.successfactors.eu/career?company=Fixture",
     '<form><input id="username"><input type="password" id="password"><button>Sign In</button></form>',
     2,
     true,
@@ -40,7 +41,7 @@ const cases = [
     "https://example.icims.com/jobs/123/engineer/login",
     '<div class="iCIMS_LoginPage"><form><input id="email" name="css_loginName"><input id="enterEmailSubmitButton" type="submit" value="Next"></form></div>',
     1,
-    true,
+    false,
   ],
   [
     "dayforce",
@@ -66,7 +67,7 @@ const cases = [
 ];
 
 for (const [site, url, html, count, automatic] of cases) {
-  test(`${site}: account step fills locally and only an observed login/Next button advances`, async (t) => {
+  test(`${site}: remembered default fills locally; only a declared password login advances`, async (t) => {
     const p = await adapterPage(t, { site, url, html });
     const controller = new p.w.AbortController();
     const ctx = {
@@ -95,21 +96,17 @@ for (const [site, url, html, count, automatic] of cases) {
       p.doc.querySelector("form").remove();
       p.w.history.pushState({}, "", "/apply");
     };
+    const backend = memoryFixture();
+    backend.current.email = account.accountEmail;
+    backend.sender.url = url;
+    if (!["icims", "eightfold"].includes(site))
+      await backend.act("submitted", { mode: "default" });
     p.w.chrome.runtime.sendMessage = async (message) => {
-      assert.equal(
-        ["jobs:sign-in-attempt", "jobs:sign-in-memory"].includes(message.type),
-        true,
-        "credentials never use the answer service",
-      );
+      assert.equal(message.type, "jobs:sign-in-memory");
       assert(!JSON.stringify(message).includes(account.accountPassword));
       attempts.push([message.action, message.kind]);
       return {
-        data:
-          message.action === "read"
-            ? { remembered: true, registered: false, ownCredentials: false }
-            : message.action === "check"
-              ? { attempted: false }
-              : { ok: true },
+        data: await backend.api.act(backend.sender, message.action, message),
       };
     };
     await p.w[site + "RunApplication"]({
@@ -137,24 +134,13 @@ for (const [site, url, html, count, automatic] of cases) {
         ? [account.accountEmail]
         : [account.accountEmail, account.accountPassword],
     );
-    assert.deepEqual(
-      attempts,
-      site === "eightfold"
-        ? []
-        : site === "icims"
-          ? [
-              ["check", "identify"],
-              ["begin", "identify"],
-            ]
-          : automatic
-            ? [
-                ["read", undefined],
-                ["check", "sign-in"],
-                ["begin", "sign-in"],
-                ["registered", undefined],
-              ]
-            : [["read", undefined]],
+    assert(
+      !attempts.some(([action]) =>
+        ["registered", "submitted"].includes(action),
+      ),
     );
+    if (["icims", "eightfold"].includes(site)) assert.deepEqual(attempts, []);
+    else assert.equal((await backend.read()).flow.login, automatic);
   });
 }
 
@@ -240,11 +226,7 @@ test("a password reset never presses Continue, and pausing during account fill s
     ctx: { isInvalid: false },
     getProfile: () => assert.fail("reset does not fetch a Profile"),
   });
-  assert(
-    await p.w.JobsDOMWait.until(() => p.phases.includes("reset-account"), {
-      timeout: 3000,
-    }),
-  );
+  assert(await until(() => p.phases.includes("reset-account")));
   assert.equal(clicks, 0);
   const controller = new p.w.AbortController();
   p.w.jobsBindLifecycle(controller.signal);
@@ -323,20 +305,15 @@ test("re-rendering a login form cannot grant success or another automatic press"
     }, 50);
   };
   p.doc.querySelector('[data-automation-id="click_filter"]').onclick = press;
+  const backend = memoryFixture();
+  backend.current.email = account.accountEmail;
+  backend.sender.url = p.w.location.href;
+  await backend.act("submitted", { mode: "default" });
   p.w.chrome.runtime.sendMessage = async (message) => {
     actions.push(message.action);
-    if (message.action === "read")
-      return {
-        data: {
-          remembered: true,
-          registered: attempted,
-          ownCredentials: false,
-        },
-      };
-    if (message.action === "check") return { data: { attempted } };
-    if (message.action === "begin") attempted = true;
-    if (message.action === "succeeded") attempted = false;
-    return { data: { ok: true } };
+    const data = await backend.api.act(backend.sender, message.action, message);
+    attempted = (await backend.read()).flow.login;
+    return { data };
   };
   await p.w.workdayRunApplication({
     ctx,

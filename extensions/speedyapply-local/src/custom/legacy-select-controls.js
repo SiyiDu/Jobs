@@ -2,6 +2,7 @@ import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
+import { ripplingFieldLabel } from "./rippling-fields.js";
 
 export var JobsLegacySelectControls;
 let initialized = false;
@@ -66,6 +67,9 @@ export function initializeLegacySelectControls() {
       )
         return { kind: "greenhouse-location", box: node, input: node };
       if (host === "ats.rippling.com") {
+        // Current Pebble searchable selects expose standard expanded/value
+        // semantics. The ARIA owner reads their preexisting selection too.
+        if (node.matches('[data-pebble-searchable-select="true"]')) return null;
         const box = node.closest(
           '[data-testid="location"],[data-testid^="eeoc."],[data-testid="field"]',
         );
@@ -148,6 +152,8 @@ export function initializeLegacySelectControls() {
       return states.get(node);
     }
     function label(node, info = details(node)) {
+      const declared = ripplingFieldLabel(node);
+      if (declared) return declared;
       const doc = node.ownerDocument;
       const ids = text(node.getAttribute("aria-labelledby"));
       const direct = text(
@@ -156,10 +162,7 @@ export function initializeLegacySelectControls() {
               .split(" ")
               .map((id) => doc.getElementById(id)?.textContent || "")
               .join(" ")
-          : node.getAttribute("aria-label") ||
-              [...(node.labels || [])]
-                .map((item) => item.textContent)
-                .join(" "),
+          : node.getAttribute("aria-label"),
       );
       if (direct) return direct;
       if (info?.kind === "lever-location") {
@@ -167,6 +170,10 @@ export function initializeLegacySelectControls() {
         if (heading?.matches(".application-label"))
           return text(heading.textContent);
       }
+      const nativeLabel = text(
+        [...(node.labels || [])].map((item) => item.textContent).join(" "),
+      );
+      if (nativeLabel) return nativeLabel;
       if (info?.kind === "rippling-legacy")
         return text(doc.getElementById(node.id + "_label")?.textContent);
       const field = info?.box?.closest(
@@ -248,17 +255,15 @@ export function initializeLegacySelectControls() {
     }
     function explicitValue(node, info) {
       if (info.backing) {
-        // Lever stores the selected location ID outside its search textbox and
-        // does not mark results with aria-selected. Preserve the ID/label pair
-        // so later typing cannot turn an unchanged old ID into a new selection.
-        const entry = record(node),
-          id = info.backing.value,
-          label = text(info.input.value);
-        if (!id || !label) return "";
-        if (entry.backing?.id === id && entry.backing.label !== label)
+        // Lever stores a JSON location, initially {"name":""}. A nonempty
+        // hidden string or search query alone is not a selected location.
+        const label = text(info.input.value);
+        try {
+          const selected = text(JSON.parse(info.backing.value)?.name);
+          return selected && normal(selected) === normal(label) ? label : "";
+        } catch {
           return "";
-        entry.backing = { id, label };
-        return label;
+        }
       }
       const marker =
         info.kind === "pinpoint"
@@ -283,7 +288,19 @@ export function initializeLegacySelectControls() {
       if (!info) return "";
       const entry = record(node),
         explicit = explicitValue(node, info);
-      if (explicit || info.backing) return explicit;
+      if (info.backing) return explicit;
+      if (explicit) {
+        // A real selected option can disappear when its popup closes. Retain
+        // that observation for this exact control/value, until another input.
+        entry.committed = {
+          box: info.box,
+          question: label(node, info),
+          url: node.ownerDocument.location.href,
+          raw: info.input?.value,
+          label: explicit,
+        };
+        return explicit;
+      }
       return entry.committed &&
         entry.committed.url === node.ownerDocument.location.href &&
         entry.committed.box === info.box &&
@@ -305,25 +322,36 @@ export function initializeLegacySelectControls() {
       const info = details(node);
       if (!info) return null;
       const question = label(node, info),
-        evidence = [node, info.input, info.box].filter(Boolean);
+        evidence = [node, info.input, info.box].filter(Boolean),
+        leverTitle =
+          info.kind === "lever-location" &&
+          info.box.previousElementSibling?.matches(".application-label")
+            ? info.box.previousElementSibling
+            : null;
       const required =
         evidence.some(
           (item) =>
             item.hasAttribute("required") ||
             item.getAttribute("aria-required") === "true",
-        ) || /\*\s*$/.test(question);
+        ) ||
+        /\*\s*$/.test(question) ||
+        !!leverTitle?.querySelector(".required") ||
+        (!!leverTitle && /[✱＊]\s*$/.test(question));
       const requiredKnown =
         required ||
         evidence.some(
           (item) => item.getAttribute("aria-required") === "false",
         ) ||
-        /\(optional\)\s*$/i.test(question);
+        /\(optional\)\s*$/i.test(question) ||
+        // Lever marks required titles; an unmarked declared title is optional.
+        !!leverTitle;
       const extras =
         info.kind === "greenhouse-legacy"
           ? [node.ownerDocument.getElementById(node.id + "_search")]
           : [];
       const group = [
         node,
+        popup(node, info),
         ...info.box.querySelectorAll('input,button,[role="combobox"]'),
         ...extras,
       ].filter(
@@ -525,6 +553,10 @@ export function initializeLegacySelectControls() {
     async function observe(op, answer) {
       const { node, info, doc } = op;
       if (!op.current()) return [];
+      const previous =
+        info.kind === "lever-location"
+          ? new Set(choices(popup(node, info), info.kind))
+          : null;
       if (info.kind === "pinpoint") {
         await mouse(
           node.querySelector(
@@ -571,8 +603,18 @@ export function initializeLegacySelectControls() {
           `//input[@name='location']/following-sibling::div/div[contains(@class, 'dropdown-results')]`,
         );
         if (!root) return [];
-        await wait(op, () => root.childElementCount > 0);
-        return choices(root, info.kind);
+        // Keydown debounces the search; old result nodes remain until it runs.
+        // Only the replacement results belong to this query.
+        return (
+          (await wait(op, () => {
+            const options = choices(root, info.kind);
+            return options.length &&
+              visible(root) &&
+              options.every((option) => !previous.has(option))
+              ? options
+              : null;
+          })) || []
+        );
       }
       if (info.kind === "ashby-location")
         return (
@@ -629,7 +671,8 @@ export function initializeLegacySelectControls() {
           info.box.getAttribute("aria-invalid") === "true"
         )
           return false;
-        if (normal(explicitValue(node, info)) === normal(chosen)) return true;
+        const selected = normal(explicitValue(node, info)) === normal(chosen);
+        if (selected || info.backing) return selected;
         const root = popup(node, info),
           closed =
             (wasExpanded && node.getAttribute("aria-expanded") === "false") ||
@@ -664,7 +707,7 @@ export function initializeLegacySelectControls() {
         timeout = 3000,
         readOnly = false,
         pick,
-      } = /** @type {{info?: ReturnType<typeof details>, canProceed?: () => boolean, replace?: boolean, timeout?: number, readOnly?: boolean, pick?: (labels: string[]) => string | null}} */ ({}),
+      } = /** @type {{info?: ReturnType<typeof details>, canProceed?: () => boolean, replace?: boolean, timeout?: number, readOnly?: boolean, pick?: (labels: string[], observation?: {query: string}) => string | null}} */ ({}),
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       if (!node || !info || typeof answer !== "string") return null;
@@ -681,29 +724,50 @@ export function initializeLegacySelectControls() {
           return node;
         if (!replace) return null;
       }
+      function offered(options, query) {
+        const available = options.filter(
+            (option) => enabled(option) && visible(option),
+          ),
+          labels = available.map((option) => text(option.textContent));
+        const unambiguous =
+          labels.every(Boolean) &&
+          new Set(labels.map(normal)).size === labels.length;
+        Object.assign(op.entry, {
+          options: unambiguous
+            ? labels.map((label) => ({ value: label, label }))
+            : [],
+          box: info.box,
+          question: op.question,
+          url: op.url,
+        });
+        const chosen = readOnly
+          ? null
+          : pick
+            ? pick(labels, { query })
+            : answer;
+        const matches = available.filter(
+          (option) => normal(option.textContent) === normal(chosen),
+        );
+        return matches.length === 1 ? matches[0] : null;
+      }
+      // The chooser already saw this control's list. Use its live option before
+      // typing the selected label as a new query, which can change the results.
+      if (
+        !readOnly &&
+        cachedOptions(node)?.length &&
+        (!info.input || info.input.value === op.entry.query)
+      ) {
+        const selected = offered(
+          choices(popup(node, info), info.kind),
+          op.entry.query || "",
+        );
+        if (selected) return select(op, selected);
+      }
       const options = await observe(op, answer);
       if (!op.current()) return null;
-      const available = options.filter(
-          (option) => enabled(option) && visible(option),
-        ),
-        labels = available.map((option) => text(option.textContent));
-      const unambiguous =
-        labels.every(Boolean) &&
-        new Set(labels.map(normal)).size === labels.length;
-      Object.assign(op.entry, {
-        options: unambiguous
-          ? labels.map((label) => ({ value: label, label }))
-          : [],
-        box: info.box,
-        question: op.question,
-        url: op.url,
-      });
+      const selected = offered(options, answer);
       if (readOnly) return op.entry.options;
-      const chosen = pick ? pick(labels) : answer;
-      const matches = available.filter(
-        (option) => normal(option.textContent) === normal(chosen),
-      );
-      return matches.length === 1 ? select(op, matches[0]) : null;
+      return selected ? select(op, selected) : null;
     }
 
     async function chooseOptions(node, pick, { query = "", ...options } = {}) {

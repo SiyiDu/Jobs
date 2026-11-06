@@ -1,62 +1,84 @@
-// One active application per employer, across tabs and frames. Durable rows
-// survive worker suspension; only the in-flight storage transaction is in memory.
+import { applicationStorage } from "./application-storage.js";
+// One active application per employer, across tabs and frames. An application
+// can span tabs (Apply's new tab, an account or verification page): the tab
+// that joined it last acts and its other tabs wait, so closing that tab hands
+// back to the previous one. A receipt ends the application in all its tabs.
+// Durable rows survive worker suspension; only the in-flight storage
+// transaction is in memory.
 const key = "jobsCompanyApplicationsV1";
 /** @type {Promise<unknown>} */
 let pending = Promise.resolve();
+/** @typedef {{scope:string,app:string,order:number,seq:number,paused:boolean}} Row */
+/** @typedef {{rows:Record<string,Row>,owners:Record<string,string>,finished:Record<string,boolean>,sequence:number}} Queue */
+/** @param {Queue} data @param {string} tab */
 const phase = (data, tab) => {
   const row = data.rows[tab];
   if (!row) return "";
-  if (row.handedOff) return "handed-off";
+  if (data.finished[row.app]) return "finished";
   if (row.paused) return "paused";
-  return data.owners[row.scope] === Number(tab) ? "started" : "queued";
+  if (data.owners[row.scope] !== row.app) return "queued";
+  const latest = Object.values(data.rows).every(
+    (other) => other.app !== row.app || other.seq <= row.seq,
+  );
+  return latest ? "started" : "handed-off";
 };
+/** @param {Queue} data */
 function promote(data) {
+  const live = Object.values(data.rows).filter(
+    (row) => !data.finished[row.app],
+  );
   for (const scope of new Set([
     ...Object.keys(data.owners),
-    ...Object.values(data.rows).map((row) => row.scope),
+    ...live.map((row) => row.scope),
   ])) {
-    const owner = data.rows[data.owners[scope]];
     // Pausing or awaiting a person retains the active application's position.
-    if (owner?.scope === scope && !owner.handedOff) continue;
+    if (
+      live.some((row) => row.scope === scope && row.app === data.owners[scope])
+    )
+      continue;
     delete data.owners[scope];
-    const next = Object.entries(data.rows)
-      .filter(([, row]) => row.scope === scope && !row.paused && !row.handedOff)
-      .sort((a, b) => a[1].order - b[1].order)[0];
-    if (next) data.owners[scope] = Number(next[0]);
+    const next = live
+      .filter((row) => row.scope === scope && !row.paused)
+      .sort((a, b) => a.order - b.order)[0];
+    if (next) data.owners[scope] = next.app;
   }
 }
 export function companyApplication(tabId, scope, action, options = {}) {
   const work = async () => {
-    const storage = chrome.storage.session;
-    const data =
-      /** @type {{rows:Record<string,{scope:string,order:number,paused:boolean,handedOff?:number}>,owners:Record<string,number>,sequence:number}} */ (
-        (await storage.get(key))[key]
-      ) || { rows: {}, owners: {}, sequence: 0 };
+    const storage = applicationStorage;
+    /** @type {Queue} */
+    const data = {
+      rows: {},
+      owners: {},
+      finished: {},
+      sequence: 0,
+      .../** @type {Partial<Queue>} */ ((await storage.get(key))[key]),
+    };
     const before = Object.fromEntries(
       Object.keys(data.rows).map((tab) => [tab, phase(data, tab)]),
     );
     const row = data.rows[tabId];
-    if (action === "release") delete data.rows[tabId];
-    else if (action === "claim") {
-      if (!row || row.scope !== scope) {
-        const parent = data.rows[options.fromTab];
-        const transfer =
-          parent?.scope === scope && data.owners[scope] === options.fromTab;
+    if (action === "release") {
+      if (options.finished && row) data.finished[row.app] = true;
+      delete data.rows[tabId];
+    } else if (action === "claim") {
+      const app = String(options.application);
+      if (!row || row.scope !== scope || row.app !== app) {
+        // A tab joining a running application keeps that application's place.
+        const joined = Object.values(data.rows).find(
+          (other) => other.app === app && other.scope === scope,
+        );
         data.rows[tabId] = {
           scope,
-          order: transfer ? parent.order : ++data.sequence,
+          app,
+          order: joined?.order ?? ++data.sequence,
+          seq: ++data.sequence,
           paused: options.paused === true,
         };
-        if (transfer) {
-          parent.handedOff = tabId;
-          data.owners[scope] = tabId;
-        }
       } else {
         row.paused = options.paused === true;
-        if (options.resume && row.handedOff) {
-          delete row.handedOff;
-          row.order = ++data.sequence;
-        }
+        // The tab where the person starts or resumes acts for its application.
+        if (options.resume) row.seq = ++data.sequence;
       }
     } else if (action === "prune") {
       const open = new Set((await chrome.tabs.query({})).map((tab) => tab.id));

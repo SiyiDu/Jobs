@@ -32,6 +32,34 @@ function parsed(value) {
     return null;
   }
 }
+// These Workday destinations omit the posting ID. They share the original
+// tab's submit attempt; the URL alone never proves successful submission.
+export const workdayReceiptPath =
+  /\/(?:userHome|jobTasks\/completed\/application)\/?$/i;
+export function isWorkdayReceipt(value) {
+  const url = parsed(value);
+  return (
+    !!url &&
+    /(^|\.)myworkday(?:jobs|site)\.com$/.test(url.hostname) &&
+    workdayReceiptPath.test(url.pathname)
+  );
+}
+export function workdayReceiptMatchesAttempt(value, jobUrl) {
+  const page = parsed(value),
+    job = parsed(jobUrl);
+  if (!isWorkdayReceipt(value) || !job || page.origin !== job.origin)
+    return false;
+  const jobStart = job.pathname.indexOf("/job/");
+  if (jobStart < 0) return false;
+  // Keep recruiting tenants and career sites separate on shared hosts. Locale
+  // changes within the same site do not change the application identity.
+  const scope = (path) =>
+    path.replace(/^\/[a-z]{2}-[a-z]{2}(?=\/)/i, "").toLowerCase();
+  return (
+    scope(page.pathname.replace(workdayReceiptPath, "")) ===
+    scope(job.pathname.slice(0, jobStart))
+  );
+}
 export function receiptSite(value) {
   const url = parsed(value);
   if (!url) return "";

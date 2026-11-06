@@ -52,6 +52,12 @@ export async function saveAccountSettings(storage, draft) {
         ? ""
         : password || previous.accountPassword || "",
     };
+    const changed =
+      account.accountEmail !== (previous.accountEmail || "") ||
+      account.useProfileEmail !== (previous.useProfileEmail === true) ||
+      !!password ||
+      (!!clearPassword && !!previous.accountPassword);
+    account.accountVersion = (previous.accountVersion || 0) + (changed ? 1 : 0);
     await storage.set({ autofillAccount: account });
     return { hasPassword: !!account.accountPassword };
   });

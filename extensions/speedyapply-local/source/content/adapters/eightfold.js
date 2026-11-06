@@ -250,8 +250,13 @@ async function eightfoldRunApplication({
       "#candidate-auth-v2-modal #auth-entry-email-input",
       () =>
         jobsAccountStep({
+          email: accountSettings.accountEmail,
+          password: accountSettings.accountPassword,
+          version: accountSettings.accountVersion || 0,
+          credentialFields:
+            "#username,#password,#email,#auth-entry-email-input",
           kind: "identify",
-          fill: (canProceed) =>
+          fill: (canProceed, onFields, writeOptions) =>
             jobsFillAccount(
               [
                 {
@@ -259,7 +264,7 @@ async function eightfoldRunApplication({
                   value: accountSettings.accountEmail,
                 },
               ],
-              { canProceed },
+              { canProceed, onFields, ...writeOptions },
             ),
           settings: autofillSettings,
           report: setMessage,

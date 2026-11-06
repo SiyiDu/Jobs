@@ -14,6 +14,15 @@ export function createDraftReview(
   };
   return {
     add: checklist.add,
+    beforeTarget(action, review, target, selector) {
+      return this.beforeFinish({
+        action,
+        review,
+        button:
+          target ||
+          (selector && (root.ownerDocument || root).querySelector(selector)),
+      });
+    },
     async beforeFinish({ action, review, button }) {
       const final =
         action === "submit" ||

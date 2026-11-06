@@ -1,10 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import vm from "node:vm";
+import { readModule } from "./helpers/module-source.mjs";
+import { storage } from "./helpers/account-flow.mjs";
+import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
+import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+initializeJobMatchRules();
+initializeJobMatch();
 import { parse } from "@babel/parser";
 import { JSDOM } from "jsdom";
 import { nativePackage } from "./helpers/native-package.mjs";
 import { receiptMatches } from "../src/custom/receipt-sites.js";
+import { updateDraftJournal } from "../src/custom/draft-journal.js";
+import { hostedForm } from "./helpers/greenhouse-hosted-fixture.mjs";
 
 const entries = [
   ["workday", "https://fixture.myworkdayjobs.com/apply"],
@@ -185,6 +194,8 @@ async function fixture(
           return { state: { mode: "person", epoch: "fixture", since: 1 } };
         if (message.type === "jobs:removal-check")
           return { data: { removed: false } };
+        if (message.type === "jobs:drafts" && message.action === "read")
+          return { data: updateDraftJournal(null, []) };
         if (
           [
             "jobs:applied-status-observed",
@@ -232,6 +243,151 @@ async function fixture(
   };
   return { w, api: w.packagedJobs, inspect, sent, command, notifyRun };
 }
+
+test("reloaded Workday preserves the current step, follows Review and records the actual final click", async (t) => {
+  const posting =
+    "https://fixture.wd1.myworkdayjobs.com/en-US/search/job/City/Engineer_R123";
+  const local = storage(),
+    session = storage(),
+    records = [];
+  let page;
+  const worker = vm.createContext({
+    URL,
+    JobsJobMatch,
+    chrome: {
+      storage: { local, session },
+      tabs: {
+        sendMessage: async () => ({
+          url: page.location.href,
+          quote: page.packagedJobs.JobsPlatformConfig.submittedNotice(
+            page.document,
+          )?.quote,
+        }),
+      },
+    },
+    JobsSync: { record: async (...args) => records.push(args) },
+  });
+  vm.runInContext(
+    await readModule(
+      new URL("../source/applied-status-background.js", import.meta.url),
+      "utf8",
+    ),
+    worker,
+  );
+  const h = await fixture(t, {
+    setup(w) {
+      page = w;
+      const send = w.chrome.runtime.sendMessage;
+      w.chrome.runtime.sendMessage = async (message) => {
+        if (message.type === "saveApplication") {
+          // Feed the adapter's actual message into the same durable attempt writer
+          // used by JobsSync, then verify the real receipt attribution below.
+          await worker.rememberSubmitAttempt(
+            7,
+            message.jobLink,
+            "actual-final-click",
+          );
+        }
+        if (message.type === "jobs:submitted-notice-observed") {
+          const data = await worker.recordSubmittedNotice(message, {
+            documentId: "same-spa-document",
+            frameId: 0,
+            tab: { id: 7 },
+          });
+          await send(message);
+          return { data };
+        }
+        return send(message);
+      };
+    },
+    url: posting + "/apply/applyManually",
+    recovery: true,
+    saveApplications: true,
+    initialRun: "started",
+    html: `<div data-automation-id="ApplyFlowPage"><h3>Engineer</h3><section data-automation-id="applyFlowVoluntaryDisclosuresPage"><label>Existing answer<input required value="Kept by the person"></label></section><button data-automation-id="pageFooterNextButton">Save and Continue</button><div hidden data-automation-id="applyFlowReviewPage">Hidden review template</div></div>`,
+  });
+  const until = (read) => h.api.JobsDOMWait.until(read, { timeout: 5000 });
+  const phase = () =>
+    h.sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.phase;
+  const attempts = () =>
+    h.sent.filter(
+      (m) =>
+        m.type === "saveApplication" && m.jobsSyncProof === "submit_attempt",
+    );
+  assert(
+    await until(() => phase() === "ready-next"),
+    JSON.stringify(h.sent.filter((m) => m.type === "jobs:panel-status")),
+  );
+  assert.equal(h.w.document.querySelector("input").value, "Kept by the person");
+  assert.equal(attempts().length, 0);
+  h.w.document.querySelector("button").click();
+  assert.equal(
+    attempts().length,
+    0,
+    "Next beside a hidden Review template is not a submission",
+  );
+  h.w.document
+    .querySelector('[data-automation-id="applyFlowVoluntaryDisclosuresPage"]')
+    .remove();
+  const review = h.w.document.querySelector(
+    '[data-automation-id="applyFlowReviewPage"]',
+  );
+  review.hidden = false;
+  review.textContent = "Review";
+  h.w.document.querySelector("button").textContent = "Submit";
+  assert(
+    await until(() => phase() === "ready-submit"),
+    "the current Review must replace the previous step's state: " +
+      JSON.stringify(h.sent.filter((m) => m.type === "jobs:panel-status")),
+  );
+  assert.equal(
+    h.sent.some(
+      (m) => m.type === "jobs:panel-status" && m.phase === "plugin-error",
+    ),
+    false,
+    "a successful step cannot pass by masking an earlier error",
+  );
+  h.w.document.querySelector("button").click();
+  assert(await until(() => attempts().length === 1));
+  assert.equal(attempts()[0].jobLink, posting);
+  assert.equal((await worker.readSubmitAttempt(7)).jobUrl, posting);
+  // Chrome clears session storage on extension reload. Attribution must survive.
+  for (const key of Object.keys(session.values)) delete session.values[key];
+  h.w.history.pushState({}, "", "/en-US/search/jobTasks/completed/application");
+  h.w.document.body.innerHTML =
+    '<div role="dialog"><h2>Application Submitted</h2><p>You have no more tasks.</p><button>Return to Home</button></div>';
+  assert(
+    await until(() =>
+      h.sent.some((m) => m.type === "jobs:submitted-notice-observed"),
+    ),
+  );
+  assert(await until(() => phase() === "confirmed"));
+  assert.equal(
+    attempts().length,
+    1,
+    "receipt handling cannot repeat submission",
+  );
+  assert.equal(records.length, 1);
+  assert.equal(records[0][0].jobLink, posting);
+  assert.equal(records[0][1].proof, "ats_confirmation");
+  assert.equal((await worker.readSubmitAttempt(7)).confirmed, true);
+});
+
+test("packaged runtime enters an employer-hosted Greenhouse form by structure", async (t) => {
+  const h = await fixture(t, {
+    url: "https://www.rubrik.com/company/careers/departments/job.123?gh_jid=123",
+    html: hostedForm,
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => h.w.document.getElementById("first_name").value === "Example",
+      { timeout: 5000 },
+    ),
+  );
+  assert.equal(h.api.JobsPlatformConfig.detect(h.w.document).id, "greenhouse");
+  assert.equal(h.w.document.querySelector("input[name=search]").value, "");
+  assert(h.sent.some((m) => m.type === "jobs:tab-profile"));
+});
 
 for (const [fromJobs, autoStart, automatic] of [
   [false, true, false],

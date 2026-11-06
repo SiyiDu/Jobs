@@ -17,6 +17,7 @@ import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFillAccount,
+  jobsFindAllXPath,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForCssNodes,
@@ -32,6 +33,7 @@ function workdayFillAccount(
   password,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   return jobsFillAccount(
     [
@@ -43,7 +45,7 @@ function workdayFillAccount(
         topic: "consent",
       },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 // Sign-in is a step of the application. The person's 自动下一页 setting
@@ -60,8 +62,15 @@ async function workdayAccountStep(
 ) {
   return jobsAccountStep({
     email: account?.accountEmail,
+    password: account?.accountPassword,
+    version: account?.accountVersion || 0,
+    credentialFields:
+      'input[data-automation-id="email"],input[data-automation-id="password"],input[data-automation-id="verifyPassword"]',
+    providers: JobsPlatformConfig.structure.workday.signInProviders,
     kind,
-    switchToSignIn: 'button[data-automation-id="signInLink"]',
+    switchToSignIn: JobsPlatformConfig.structure.workday.signInLink,
+    switchToCreateAccount:
+      JobsPlatformConfig.structure.workday.createAccountLink,
     button:
       kind === "sign-in"
         ? JobsPlatformConfig.structure.workday.signInControl
@@ -72,17 +81,18 @@ async function workdayAccountStep(
     report,
     ctx,
     canProceed,
-    fill: (canProceed, onFields) =>
+    fill: (canProceed, onFields, writeOptions) =>
       workdayFillAccount(
         account?.accountEmail,
         account?.accountPassword,
         canProceed,
         onFields,
+        writeOptions,
       ),
   });
 }
 // Returning to the chooser retires the previous account form, even at the
-// same URL. Selecting a provider belongs to the person and is never remembered.
+// same URL. Choice memory and automatic quotas live in the worker.
 function workdayWatchAccountSteps(account, settings, report, context) {
   const config = JobsPlatformConfig.structure.workday;
   const reader = JobsControlFields.create(document);
@@ -121,9 +131,6 @@ function workdayWatchAccountSteps(account, settings, report, context) {
       if (wasChoice) report("idle");
       return;
     }
-    if (next.kind === "choose-sign-in") return report(next.kind);
-    if (!account?.accountEmail && !account?.accountPassword)
-      return report("sign-in-yours");
     controller = new AbortController();
     const signal = controller.signal;
     const stepContext = {
@@ -567,23 +574,34 @@ async function workdayFillWebsites(websites) {
     )
   )
     return;
-  // Structure: one website panel per URL (at most six), added with the section's button.
-  for (const [index, url] of jobsProfileWebsiteEntries(websites)
-    .map((entry) => entry.url)
-    .slice(0, 6)
-    .entries()) {
-    const section = `//div[@data-automation-id='websitePanelSet-${index + 1}' or @aria-labelledby='Websites-${index + 1}-panel']`;
-    if (!jobsFindXPath(section))
+  // A resumed draft can restore URLs in a different order. Reuse their values;
+  // swapping filled rows by Profile position can trigger duplicate validation.
+  const panels = `//div[starts-with(@data-automation-id, 'websitePanelSet-') or (starts-with(@aria-labelledby, 'Websites-') and contains(@aria-labelledby, '-panel'))]`,
+    inputs = `${panels}//input[@data-automation-id='website' or @name='url']`,
+    links = [
+      ...new Set(
+        jobsProfileWebsiteEntries(websites).map((entry) => entry.url.trim()),
+      ),
+    ];
+  for (const [index, url] of links.slice(0, 6).entries()) {
+    const fields = jobsFindAllXPath(inputs);
+    if (fields.some((node) => node.value.trim() === url)) continue;
+    const empty = fields.findIndex((node) => !node.value.trim());
+    let target;
+    if (empty >= 0) target = `(${inputs})[${empty + 1}]`;
+    else {
+      const section = `(${panels})[${jobsFindAllXPath(panels).length + 1}]`;
       await workdayAddRepeatedSection(
         `//button[(contains(@aria-label, 'Add') or contains(@aria-label, 'Add Another')) and (contains(@aria-label, 'Website') or contains(@aria-label, 'Portfolio')) and not(@disabled)] | //div[@aria-labelledby='Websites-section']//button[@data-automation-id='add-button']`,
         section,
       );
+      target = `${section}//input[@data-automation-id='website' or @name='url']`;
+    }
     await JobsFormPipeline.bind([
       {
         name: `website-${index}`,
-        find: `${section}//input[@data-automation-id='website' or @name='url']`,
+        find: target,
         answer: url,
-        replace: true,
       },
     ]);
   }
@@ -830,7 +848,13 @@ async function workdayTrackReviewSubmitClick(record = true) {
       const button = event
         .composedPath()
         .find((node) => node instanceof Element && node.matches(nextEnabled));
-      if (!button || !document.querySelector(reviewRoot)) return;
+      const reader = JobsControlFields.create(document);
+      if (
+        !button ||
+        !reader.visible(button) ||
+        ![...document.querySelectorAll(reviewRoot)].some(reader.visible)
+      )
+        return;
       const href = location.href,
         cut = href.indexOf(`/apply`);
       void jobsSaveApplicationRecord({
@@ -886,6 +910,10 @@ async function workdayRunApplication({
   ctx: context,
 }) {
   // Every step is one pipeline run started here; status reports never start another.
+  // Observe a person's final click even while a Profile/step read is pending.
+  await workdayTrackReviewSubmitClick(
+    Boolean(autofillSettings.saveApplications),
+  );
   const next = JobsPlatformConfig.structure.workday.next;
   const loaded = (xpath) =>
     jobsWaitForXPathNodes(
@@ -990,6 +1018,15 @@ async function workdayRunApplication({
     jobsWaitForXPathNodes(stepXPath).then(() => runStep(fill, stepXPath));
   jobsWaitForXPathNodes(structure.reviewRootXPath).then(async () => {
     try {
+      const reader = JobsControlFields.create(document);
+      const review = await JobsDOMWait.until(
+        () =>
+          [...document.querySelectorAll(structure.reviewRoot)].find(
+            reader.visible,
+          ),
+        { signal: context?.signal },
+      );
+      if (!review || context?.isInvalid) return;
       await workdayHandleReviewPage(
         autofillSettings,
         await getProfile(),

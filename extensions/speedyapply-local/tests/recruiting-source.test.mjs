@@ -140,7 +140,7 @@ test("source preference is Profile owned; actual context wins and personal follo
   }
 });
 
-test('a grouped "Category - Source" label is the preferred source; ties still stop', () => {
+test('a grouped "Category - Source" label is the preferred source; only actual facts refuse ties', () => {
   const h = harness(""),
     api = h.w.JobsProfileAnswers,
     match = h.w.JobsOptionMatch;
@@ -169,8 +169,25 @@ test('a grouped "Category - Source" label is the preferred source; ties still st
       match.pick(["Company Website", "Job Board - LinkedIn"], spec).label,
       "Job Board - LinkedIn",
     );
-    // The same source offered twice is ambiguous, never a guess.
-    assert.equal(match.pick(["LinkedIn", "Job Board - LinkedIn"], spec), null);
+    // A preferred source offered under several categories is one answer: the
+    // authorized default takes the first instead of stalling the field.
+    assert.equal(
+      match.pick(["Job Board - LinkedIn", "Social Media - LinkedIn"], spec)
+        .label,
+      "Job Board - LinkedIn",
+    );
+    assert.equal(
+      match.pick(["LinkedIn", "Job Board - LinkedIn"], spec).label,
+      "LinkedIn",
+    );
+    // An actual application fact stays strict: a tie is still not guessed.
+    assert.equal(
+      match.pick(
+        ["Job Board - LinkedIn", "Social Media - LinkedIn"],
+        api.recruitingSourceSpec(profile, { recruitingSource: "LinkedIn" }),
+      ),
+      null,
+    );
     // A category name alone is not its sources, and a word inside a label is not a segment.
     assert.equal(
       match.pick(

@@ -2,7 +2,9 @@ import { JobsAnswerContext } from "./automatic-background.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsJobMatch } from "./job-match.js";
 import { updateDraftJournal, approveDraftJournal } from "./draft-journal.js";
-let serial = Promise.resolve();
+// Journals are scoped per tab. A remote check for one application must not
+// hold confirmation in another, while each journal keeps ordered writes.
+const queues = new Map();
 export async function draftRequest(message, sender) {
   if (sender.id !== chrome.runtime.id || !sender.tab?.id || !sender.documentId)
     throw Error("Application document required");
@@ -16,26 +18,33 @@ export async function draftRequest(message, sender) {
     operation.bound.id,
     operation.bound.lastSync,
   ]);
-  const run = serial.then(async () => {
-    JobsPrivateSession.assertCurrent(epoch);
-    await operation.verify();
-    const stored = /** @type {{scope?:string,state?:object}|undefined} */ (
-      (await chrome.storage.session.get(key))[key]
-    );
-    let state =
-      stored?.scope === scope ? stored.state : updateDraftJournal(null, []);
-    if (message.action === "put") {
-      if (!Array.isArray(message.items) || message.items.length > 90)
-        throw Error("Invalid drafts");
-      state = updateDraftJournal(state, message.items);
-    } else if (message.action === "approve") {
-      state = approveDraftJournal(state, message.revision);
-    } else if (message.action !== "read") throw Error("Invalid draft action");
-    await operation.verify();
-    await JobsPrivateSession.commit(epoch, { [key]: { scope, state } });
-    return state;
-  });
-  serial = run.catch(() => {});
+  const run = (queues.get(sender.tab.id) || Promise.resolve()).then(
+    async () => {
+      JobsPrivateSession.assertCurrent(epoch);
+      await operation.verify();
+      const stored = /** @type {{scope?:string,state?:object}|undefined} */ (
+        (await chrome.storage.session.get(key))[key]
+      );
+      let state =
+        stored?.scope === scope ? stored.state : updateDraftJournal(null, []);
+      if (message.action === "put") {
+        if (!Array.isArray(message.items) || message.items.length > 90)
+          throw Error("Invalid drafts");
+        state = updateDraftJournal(state, message.items);
+      } else if (message.action === "approve") {
+        state = approveDraftJournal(state, message.revision);
+      } else if (message.action !== "read") throw Error("Invalid draft action");
+      await operation.verify();
+      await JobsPrivateSession.commit(epoch, { [key]: { scope, state } });
+      return state;
+    },
+  );
+  const settled = run
+    .catch(() => {})
+    .finally(() => {
+      if (queues.get(sender.tab.id) === settled) queues.delete(sender.tab.id);
+    });
+  queues.set(sender.tab.id, settled);
   return run;
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

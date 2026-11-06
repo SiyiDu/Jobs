@@ -20,6 +20,15 @@ export function hasAdditionalDescription(question, context = {}) {
   const caption = (text) => questionText(text).replace(/[\s*✱?:.]+$/g, "");
   const description = caption(context.description);
   if (!description || description === caption(question)) return false;
+  // A date control's own state ("current value is MM/DD/YYYY / /") is a
+  // format hint or the value already entered, not an instruction.
+  if (
+    !description
+      .replace(/\bcurrent value is\b/g, " ")
+      .replace(/\b(?:mm|dd|yyyy|yy|\d{1,4})\b/g, " ")
+      .replace(/[\s/.\-:]+/g, "")
+  )
+    return false;
   const options = (context.options || []).map((option) =>
     questionText(typeof option === "string" ? option : option.label),
   );

@@ -182,7 +182,12 @@ async function smartrecruitersFillContact(profile) {
     {
       name: "location",
       find: `[data-test='personal-info-location'] spl-autocomplete`,
-      answer: JobsProfileAnswers.locationSpec(profile.addressData),
+      // Companies configure this one control as a city or a postal-code
+      // search; its label names which the catalog searches.
+      answer: (node) =>
+        /\b(?:postal|zip)\b/i.test(node.getAttribute("label") || "")
+          ? JobsProfileAnswers.postalPlaceSpec(profile.addressData)
+          : JobsProfileAnswers.locationSpec(profile.addressData),
     },
     {
       name: "phone",

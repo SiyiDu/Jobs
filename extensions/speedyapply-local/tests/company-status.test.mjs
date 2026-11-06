@@ -10,7 +10,7 @@ test("the current document's receipt releases the next application; submitting a
   const url =
     "https://fixture.wd5.myworkdayjobs.com/en-US/jobs/job/Remote/Engineer_R1/apply";
   h.tabs.get(1).url = url;
-  h.storage["jobsApplicationRun:1"] = {
+  h.local["jobsApplicationRun:1"] = {
     state: "started",
     company: "workday:fixture",
     queueScope: "workday:fixture",
@@ -18,12 +18,13 @@ test("the current document's receipt releases the next application; submitting a
     id: "first",
     job: JSON.stringify(["fixture.wd5.myworkdayjobs.com", "workday", "R1"]),
   };
-  h.storage.jobsCompanyApplicationsV1 = {
+  h.local.jobsCompanyApplicationsV1 = {
     sequence: 2,
-    owners: { "workday:fixture": 1 },
+    owners: { "workday:fixture": "first" },
+    finished: {},
     rows: {
-      1: { scope: "workday:fixture", order: 1 },
-      2: { scope: "workday:fixture", order: 2 },
+      1: { scope: "workday:fixture", app: "first", order: 1, seq: 1 },
+      2: { scope: "workday:fixture", app: "second", order: 2, seq: 2 },
     },
   };
   const sender = { ...h.page, url };
@@ -47,8 +48,8 @@ test("the current document's receipt releases the next application; submitting a
     );
     assert.equal(result?.error, undefined);
     assert.equal(
-      h.storage.jobsCompanyApplicationsV1.owners["workday:fixture"],
-      1,
+      h.local.jobsCompanyApplicationsV1.owners["workday:fixture"],
+      "first",
     );
   }
   const result = await h.call(
@@ -63,10 +64,10 @@ test("the current document's receipt releases the next application; submitting a
     sender,
   );
   assert.equal(result?.error, undefined);
-  assert.equal(h.storage["jobsApplicationRun:1"].state, "finished");
+  assert.equal(h.local["jobsApplicationRun:1"].state, "finished");
   assert.equal(
-    h.storage.jobsCompanyApplicationsV1.owners["workday:fixture"],
-    2,
+    h.local.jobsCompanyApplicationsV1.owners["workday:fixture"],
+    "second",
   );
   assert(
     sent.some((message) => message.id === 2 && message.state === "started"),

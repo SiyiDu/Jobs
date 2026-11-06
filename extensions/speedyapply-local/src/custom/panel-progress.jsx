@@ -169,7 +169,7 @@ export function PanelProgress({
                 variant="secondary"
                 onPress={() => void act("retry-sign-in")}
               >
-                重新尝试
+                改用默认账号并登录
               </Button>
             )}
             {state.status?.canFill &&

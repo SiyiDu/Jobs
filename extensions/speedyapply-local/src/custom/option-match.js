@@ -92,8 +92,15 @@ export function initializeOptionMatch() {
       const containment =
         policy.contains || (wanted.containsTier >= 0 ? "word" : false);
       const containsUpTo = policy.contains ? Infinity : wanted.containsTier;
+      // A spec whose exact matches are interchangeable (one source offered
+      // under several categories) may take the first; others refuse a tie.
+      const interchangeable = (method) =>
+        policy.firstMatch || (wanted.equivalentMatches && method === "exact");
       const resolve = (matches, method, alias, tier) => {
-        if (matches.length === 1 || (matches.length > 1 && policy.firstMatch))
+        if (
+          matches.length === 1 ||
+          (matches.length > 1 && interchangeable(method))
+        )
           return {
             ...matches[0],
             method,

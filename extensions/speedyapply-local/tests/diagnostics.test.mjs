@@ -235,6 +235,13 @@ test("unrelated DOM animation skips full scans while new fields and ancestor vis
       scans++;
       return query(...args);
     };
+    const waitForScan = async () => {
+      // The mutation observer schedules a deferred scan. Under parallel load
+      // its timer can start after a fixed wall-clock sleep has already begun.
+      for (let i = 0; i < 150 && scans === 0; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert(scans > 0);
+    };
     const noise = h.doc.createElement("div");
     h.doc.body.append(noise);
     for (let i = 0; i < 40; i++) {
@@ -249,13 +256,11 @@ test("unrelated DOM animation skips full scans while new fields and ancestor vis
         "beforeend",
         "<label>New question<input required></label>",
       );
-    await new Promise((resolve) => setTimeout(resolve, 260));
-    assert(scans > 0);
+    await waitForScan();
     assert.equal(h.w.JobsDiagnostics.snapshot().fields.length, 2);
     scans = 0;
     h.doc.body.setAttribute("aria-hidden", "true");
-    await new Promise((resolve) => setTimeout(resolve, 260));
-    assert(scans > 0);
+    await waitForScan();
   } finally {
     h.close();
   }

@@ -1,289 +1,265 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adapterPage } from "./helpers/adapter-run.mjs";
-import { functionBlock, readModule } from "./helpers/module-source.mjs";
-import { createSignInMemory } from "../src/custom/sign-in-memory.js";
-import { signInAttempt as runSignInAttempt } from "../src/custom/application-run.js";
-const signInAttempt = (
-  url,
-  action,
-  kind,
-  storage,
-  applicationId = "fixture-application",
-) => runSignInAttempt(url, action, kind, storage, applicationId);
-const step = functionBlock(
-  await readModule(
-    new URL("../source/content/adapters/workday.js", import.meta.url),
-    "utf8",
-  ),
-  "workdayAccountStep",
-);
-const account = {
-  accountEmail: "account@example.test",
-  accountPassword: "synthetic-default-only",
-};
-const base = "https://example.wd5.myworkdayjobs.com/en-US/careers";
-const registration =
-  '<form><input data-automation-id="email"><input type="password" data-automation-id="password"><input type="password" data-automation-id="verifyPassword"><div data-automation-id="click_filter" role="button" aria-label="Create Account">Create Account</div><button type="button" data-automation-id="createAccountSubmitButton" aria-hidden="true" tabindex="-2">Create Account</button><button type="button" data-automation-id="signInLink">Sign In</button></form>';
-const login = registration
-  .replaceAll("createAccountSubmitButton", "signInSubmitButton")
-  .replace('<input type="password" data-automation-id="verifyPassword">', "");
-const storage = () => {
-  const values = {};
-  return {
-    values,
-    get: async (key) => ({ [key]: values[key] }),
-    set: async (v) => Object.assign(values, v),
-    remove: async (keys) => {
-      for (const k of [keys].flat()) delete values[k];
-    },
-    getKeys: async () => Object.keys(values),
-  };
-};
-async function fixture(t, html = registration, url = base + "/login") {
-  const p = await adapterPage(t, { site: "workday", url, html });
-  p.w.eval(step);
-  const local = storage(),
-    session = storage();
-  const controller = new p.w.AbortController();
-  const ctx = {
-    signal: controller.signal,
-    get isInvalid() {
-      return controller.signal.aborted;
-    },
-  };
-  const api = createSignInMemory({
-    local,
-    session,
-    context: async () => ({
-      profileId: "profile",
-      email: account.accountEmail,
-      active: !ctx.isInvalid,
-      applicationId: "fixture-application",
-    }),
+import {
+  accountPage,
+  account,
+  login,
+  registration,
+  until,
+} from "./helpers/account-flow.mjs";
+
+test("unknown login stays filled; person opens registration and submits default; returning signs in once", async (t) => {
+  const p = await accountPage(t);
+  let presses = 0,
+    switches = 0;
+  p.doc.addEventListener("click", (e) => {
+    if (e.target === p.select("click_filter")) presses++;
+    if (e.target === p.select("createAccountLink")) {
+      e.preventDefault();
+      switches++;
+      p.show(registration);
+    }
   });
-  const sender = () => ({
-    tab: { id: 7 },
-    documentId: "doc",
-    url: p.w.location.href,
-  });
-  const listeners = new Map();
-  const add = p.doc.addEventListener.bind(p.doc);
-  p.doc.addEventListener = (type, handler, ...rest) => {
-    if (!listeners.has(type)) listeners.set(type, []);
-    listeners.get(type).push(handler);
-    return add(type, handler, ...rest);
-  };
-  const fire = (type, target, isTrusted = true) => {
-    for (const handler of listeners.get(type) || [])
-      handler({ target, isTrusted });
-  };
-  const messages = [];
-  p.w.chrome.runtime.sendMessage = async (message) => {
-    messages.push(message);
-    assert(!JSON.stringify(message).includes(account.accountPassword));
-    if (message.type === "jobs:sign-in-memory")
-      return {
-        data: await api.act(
-          { ...sender(), url: message.documentUrl },
-          message.action,
-          message,
-        ),
-      };
-    if (message.type === "jobs:sign-in-attempt")
-      return {
-        data: await signInAttempt(
-          message.documentUrl,
-          message.action,
-          message.kind,
-          session,
-        ),
-      };
-    return {};
-  };
-  const run = (kind = "create-account") =>
-    p.w.workdayAccountStep(
-      kind,
-      "unused",
-      account,
-      { autoClickNextPage: true },
-      (phase, meta) => {
-        p.phases.push(phase);
-        p.lastMeta = meta;
-      },
-      ctx,
-    );
-  const read = () => api.act(sender(), "read");
-  return {
-    ...p,
-    get lastMeta() {
-      return p.lastMeta;
-    },
-    local,
-    session,
-    api,
-    ctx,
-    controller,
-    fire,
-    messages,
-    run,
-    read,
-    sender,
-  };
-}
-test("Salesforce path: registered, application, logout, Sign In, Candidate Home, next Apply still switches", async (t) => {
-  const p = await fixture(t);
-  await p.run();
-  assert.equal((await p.read()).registered, false);
-  p.fire("click", p.doc.querySelector('[data-automation-id="click_filter"]'));
-  assert.equal((await p.read()).registered, true);
-  p.w.history.pushState({}, "", base + "/job/Role_123/apply");
-  p.doc.body.innerHTML =
-    '<main data-automation-id="applyFlowPage">Application</main>';
-  assert.equal((await p.read()).registered, true);
-  // A fresh document on the next Apply switches once, even if the link re-renders.
-  const next = await adapterPage(t, {
-    site: "workday",
-    url: base + "/job/Other_456/apply/applyManually",
-    html: registration,
-  });
-  next.w.eval(step);
-  next.w.chrome.runtime.sendMessage = p.w.chrome.runtime.sendMessage;
-  let switches = 0;
-  next.doc.querySelector('[data-automation-id="signInLink"]').onclick = () =>
-    switches++;
-  const nextStep = (kind) =>
-    next.w.workdayAccountStep(
-      kind,
-      "unused",
-      account,
-      { autoClickNextPage: true },
-      (phase) => next.phases.push(phase),
-      {},
-    );
-  await nextStep("create-account");
-  assert.equal(switches, 1);
-  next.doc.body.innerHTML = login;
-  let presses = 0;
-  next.doc.querySelector('[data-automation-id="click_filter"]').onclick =
-    () => {
-      presses++;
-    };
-  await nextStep("sign-in");
-  assert.equal(presses, 1);
-  next.w.history.pushState({}, "", base + "/userHome");
-  next.doc.body.innerHTML = "<main>Candidate Home</main>";
-  assert.equal((await p.read()).registered, true);
-  const third = await adapterPage(t, {
-    site: "workday",
-    url: base + "/job/Third_789/apply/applyManually",
-    html: registration,
-  });
-  third.w.eval(step);
-  third.w.chrome.runtime.sendMessage = p.w.chrome.runtime.sendMessage;
-  let thirdSwitch = 0;
-  third.doc.querySelector('[data-automation-id="signInLink"]').onclick = () =>
-    thirdSwitch++;
-  await third.w.workdayAccountStep(
-    "create-account",
-    "unused",
-    account,
-    { autoClickNextPage: true },
-    () => {},
-    {},
-  );
-  assert.equal(thirdSwitch, 1);
-  assert(!p.messages.some((m) => m.action === "credit"));
+  await p.start();
+  await until(() => p.phases.at(-1) === "unknown-account");
+  assert.equal(p.select("email").value, account.accountEmail);
+  assert.equal(presses, 0);
+  assert.equal(switches, 0);
+  p.humanClick("createAccountLink");
+  await until(() => p.phases.at(-1) === "create-account");
+  assert.equal((await p.read()).flow.overridden, false);
+  assert.equal((await p.read()).mode, "unknown");
+  p.humanClick("click_filter");
+  assert.equal((await p.read()).mode, "default");
+  p.show(login);
+  await until(() => p.phases.at(-1) === "sign-in-attempted");
+  assert.equal(presses, 2);
+  assert.equal((await p.read()).flow.login, true);
+  p.show(login);
+  await until(() => p.select("password").value === account.accountPassword);
+  assert.equal(presses, 2);
 });
 for (const field of ["email", "password"])
-  test(`trusted ${field} edits disable later fill and clicks; reset retains registration and restores a session attempt`, async (t) => {
-    const p = await fixture(t, login);
-    await p.run("sign-in");
-    const input = p.doc.querySelector(`[data-automation-id="${field}"]`);
-    p.fire("input", input, false);
-    assert.equal((await p.read()).ownCredentials, false);
-    p.fire("input", input);
-    assert.equal((await p.read()).ownCredentials, true);
-    assert.equal(p.phases.at(-1), "own-credentials");
-    assert.equal(p.lastMeta.ownCredentials, true);
-    p.doc.body.innerHTML = login;
-    await p.run("sign-in");
-    assert.equal(p.doc.querySelector("input").value, "");
-    assert.equal((await p.read()).registered, true);
-    await p.api.act(p.sender(), "reset");
-    await p.run("sign-in");
-    assert.equal(p.doc.querySelector("input").value, account.accountEmail);
-    assert.equal(p.phases.at(-1), "sign-in-tried");
+  test(`editing plugin ${field} cancels auto, submit teaches own; next application does not fill`, async (t) => {
+    const p = await accountPage(t, { autoNext: false });
+    await p.start();
+    await until(() => p.phases.at(-1) === "unknown-account");
+    p.select(field).value = "person-entered";
+    p.fire("input", p.select(field));
+    assert.equal((await p.read()).flow.overridden, true);
+    assert.equal(
+      (await p.read()).mode,
+      "unknown",
+      "only a submission teaches account",
+    );
+    p.humanClick("click_filter");
+    assert.equal((await p.read()).mode, "own");
+    const next = await accountPage(t, {
+      backend: p.backend,
+      applicationId: "next",
+    });
+    await next.start();
+    await until(() => next.phases.at(-1) === "own-credentials");
+    assert.equal(next.select("email").value, "");
+    assert.equal(next.select("password").value, "");
   });
-test("own credentials still allow Workday registration-to-login switch, unknown registrations never press", async (t) => {
-  const p = await fixture(t);
-  let switches = 0,
-    creates = 0;
-  p.doc.querySelector('[data-automation-id="signInLink"]').onclick = () =>
-    switches++;
-  p.doc.querySelector('[data-automation-id="click_filter"]').onclick = () =>
-    creates++;
-  await p.run();
-  assert.equal(switches, 0);
-  assert.equal(creates, 0);
-  await p.api.act(p.sender(), "registered");
-  await p.api.act(p.sender(), "own");
-  await p.run();
-  assert.equal(switches, 1);
-  await p.run();
-  assert.equal(switches, 1);
-  assert.equal(p.phases.at(-1), "own-credentials");
+for (const method of ["prefilled", "changed-without-event"])
+  test(`password manager/unknown source (${method}) teaches own only on person's press`, async (t) => {
+    const p = await accountPage(t, { autoNext: false });
+    if (method === "prefilled") p.select("password").value = "manager-filled";
+    await p.start();
+    await until(() => p.phases.at(-1) === "unknown-account");
+    if (method === "changed-without-event")
+      p.select("password").value = "manager-filled";
+    p.humanClick("click_filter");
+    assert.equal((await p.read()).mode, "own");
+  });
+for (const method of ["autofill", "re-rendered", "refilled"])
+  test(`default credentials (${method}) teach default on the person's press`, async (t) => {
+    const p = await accountPage(t, { autoNext: false });
+    await p.run("sign-in");
+    if (method === "autofill") {
+      const node = p.select("password"),
+        matches = node.matches.bind(node);
+      node.matches = (s) => s.includes("autofill") || matches(s);
+    }
+    if (method !== "autofill") {
+      // The site replaces its inputs, or a password manager types the same
+      // credentials again; ownership follows what the fields hold.
+      if (method === "re-rendered") p.show(login);
+      p.select("email").value = account.accountEmail.toUpperCase();
+      p.select("password").value = account.accountPassword;
+      p.fire("input", p.select("email"));
+      p.fire("input", p.select("password"));
+      assert.equal((await p.read()).flow.overridden, false);
+      assert(!p.phases.includes("own-credentials"));
+    }
+    p.humanClick("click_filter");
+    assert.equal((await p.read()).mode, "default");
+  });
+test("script click, requestSubmit, native trusted submit, and unrelated default-submit buttons never teach", async (t) => {
+  const p = await accountPage(t);
+  await p.start();
+  await until(() => p.phases.at(-1) === "unknown-account");
+  p.doc
+    .querySelector("form")
+    .addEventListener("submit", (e) => e.preventDefault());
+  p.select("click_filter").click();
+  p.doc.querySelector("form").requestSubmit();
+  p.fire("submit", p.doc.querySelector("form"));
+  p.fire("click", p.doc.querySelector("#unrelated"));
+  assert.equal((await p.read()).mode, "unknown");
+  p.fire("keydown", p.select("password"), { key: "Enter" });
+  assert.equal((await p.read()).mode, "default");
 });
-for (const mode of ["overlay", "submit"])
-  test(`trusted ${mode} remembers an account regardless of who filled fields`, async (t) => {
-    const p = await fixture(t);
-    p.doc.querySelector('input[type="password"]').value =
-      "person-entered-value";
-    await p.run();
-    const target =
-      mode === "submit"
-        ? p.doc.querySelector("form")
-        : p.doc.querySelector('[data-automation-id="click_filter"]');
-    const type = mode === "submit" ? "submit" : "click";
-    p.fire(type, target, false);
-    assert.equal((await p.read()).registered, false);
-    p.fire(type, target);
-    assert.equal((await p.read()).registered, true);
-    assert(!JSON.stringify(p.messages).includes("person-entered-value"));
-  });
-for (const cancelled of ["edited", "paused"])
-  test(`claim race: ${cancelled} before click writes no registration`, async (t) => {
-    const p = await fixture(t, login);
-    const send = p.w.chrome.runtime.sendMessage;
+test("declared switch button without type is a switch, never account submission", async (t) => {
+  const p = await accountPage(t);
+  await p.start();
+  await until(() => p.phases.at(-1) === "unknown-account");
+  assert.equal(p.select("createAccountLink").type, "submit");
+  p.fire("click", p.select("createAccountLink"));
+  assert.equal((await p.read()).mode, "unknown");
+  assert.equal((await p.read()).flow.overridden, false);
+});
+test("explicit default-login action actually overwrites person values and permits exactly one new press", async (t) => {
+  const p = await accountPage(t);
+  await p.backend.act("submitted", { mode: "own" });
+  p.select("email").value = "own@example.test";
+  p.select("password").value = "own-password";
+  await p.start();
+  await until(() => p.phases.at(-1) === "own-credentials");
+  assert.equal(p.select("password").value, "own-password");
+  await p.backend.act("reset");
+  await p.run("sign-in");
+  assert.equal(p.select("email").value, account.accountEmail);
+  assert.equal(p.select("password").value, account.accountPassword);
+  assert.equal((await p.read()).mode, "default");
+  assert.equal((await p.read()).flow.login, true);
+  assert.equal(p.phases.at(-1), "sign-in-attempted");
+  await p.run("sign-in");
+  assert.equal(
+    p.messages.filter((m) => m.action === "claim" && m.automatic === "login")
+      .length,
+    1,
+  );
+});
+for (const cause of ["edit", "pause", "other-tab", "default-change"])
+  test(`late claim after ${cause} cannot click or write memory`, async (t) => {
+    const p = await accountPage(t);
+    await p.backend.act("submitted", { mode: "default" });
     let clicks = 0;
-    p.doc.querySelector('[data-automation-id="click_filter"]').onclick = () =>
-      clicks++;
+    p.select("click_filter").onclick = () => clicks++;
     p.w.chrome.runtime.sendMessage = async (m) => {
-      const reply = await send(m);
-      if (m.type === "jobs:sign-in-attempt" && m.action === "begin") {
-        if (cancelled === "paused") p.controller.abort();
-        else p.fire("input", p.doc.querySelector('input[type="password"]'));
+      const reply = await p.send(m);
+      if (m.action === "claim") {
+        if (cause === "pause") p.controller.abort();
+        else if (cause === "edit") {
+          p.select("password").value = "person-edited";
+          p.fire("input", p.select("password"));
+        } else if (cause === "default-change") p.backend.current.version++;
+        else await p.backend.act("submitted", { mode: "own" });
       }
       return reply;
     };
     await p.run("sign-in");
     assert.equal(clicks, 0);
-    assert.equal((await p.read()).registered, false);
+    assert.equal(
+      (await p.read()).mode,
+      cause === "other-tab"
+        ? "own"
+        : cause === "default-change"
+          ? "unknown"
+          : "default",
+    );
   });
-test("paused observers do not record presses or edits", async (t) => {
-  const p = await fixture(t);
-  await p.run();
+test("paused and AI-owned trusted inputs cannot teach person memory", async (t) => {
+  const p = await accountPage(t);
+  await p.start();
+  await until(() => p.phases.at(-1) === "unknown-account");
+  p.w.JobsOperator.update({ mode: "agent", epoch: "agent-1" });
+  p.fire("click", p.select("click_filter"));
+  assert.equal((await p.read()).mode, "unknown");
+  p.w.JobsOperator.update({ mode: "person", epoch: "person-1" });
   p.controller.abort();
-  p.fire("input", p.doc.querySelector("input"));
-  p.fire("click", p.doc.querySelector('[data-automation-id="click_filter"]'));
-  assert.equal((await p.read()).registered, false);
-  assert.equal((await p.read()).ownCredentials, false);
+  p.fire("click", p.select("click_filter"));
+  assert.equal((await p.read()).mode, "unknown");
 });
-test("only visible login pages offer retry; registration and hidden login forms do not", async (t) => {
-  const p = await fixture(t);
-  assert.equal(p.w.isSignInPage(), false);
-  p.doc.body.innerHTML = login;
-  assert.equal(p.w.isSignInPage(), true);
-  p.doc.querySelector("form").hidden = true;
-  assert.equal(p.w.isSignInPage(), false);
+
+test("automatic attempt then manual registration never causes a second automatic login", async (t) => {
+  const p = await accountPage(t);
+  await p.backend.act("submitted", { mode: "default" });
+  await p.start();
+  await until(() => p.phases.at(-1) === "sign-in-attempted");
+  p.select("createAccountLink").onclick = (e) => {
+    e.preventDefault();
+    p.show(registration);
+  };
+  p.humanClick("createAccountLink");
+  await until(() => p.phases.at(-1) === "create-account");
+  p.humanClick("click_filter");
+  assert.equal((await p.read()).mode, "default");
+  assert.equal((await p.read()).flow.overridden, true);
+  p.show(login);
+  await until(() => p.phases.at(-1) === "manual-account");
+  assert.equal(
+    p.messages.filter((m) => m.action === "claim" && m.automatic === "login")
+      .length,
+    1,
+  );
+});
+test("changing defaults does not stop an own-account form switch or fill those credentials", async (t) => {
+  const p = await accountPage(t, { html: registration });
+  await p.backend.act("submitted", { mode: "own" });
+  p.backend.current.version++;
+  p.select("signInLink").onclick = (e) => {
+    e.preventDefault();
+    p.show(login);
+  };
+  await p.start();
+  await until(() => p.phases.at(-1) === "own-credentials");
+  assert.equal(p.select("password").value, "");
+  assert.equal((await p.read()).flow.switched, true);
+});
+
+test("a form replaced during a login claim cannot activate the detached old button", async (t) => {
+  const p = await accountPage(t);
+  await p.backend.act("submitted", { mode: "default" });
+  let clicks = 0;
+  p.select("click_filter").onclick = () => clicks++;
+  p.w.chrome.runtime.sendMessage = async (m) => {
+    const r = await p.send(m);
+    if (m.action === "claim") p.show(login);
+    return r;
+  };
+  await p.run("sign-in");
+  assert.equal(clicks, 0);
+});
+test("a reused step observes the current form's credentials, never ownership from removed nodes", async (t) => {
+  const p = await accountPage(t, { autoNext: false });
+  await p.run("sign-in");
+  p.show(login);
+  p.select("email").value = "manager@example.test";
+  p.select("password").value = "manager-password";
+  p.humanClick("click_filter");
+  assert.equal((await p.read()).mode, "own");
+});
+
+test("person editing during explicit overwrite stops replacement of the remaining own fields", async (t) => {
+  const p = await accountPage(t);
+  await p.backend.act("reset");
+  p.select("email").value = "own@example.test";
+  p.select("password").value = "keep-this-password";
+  p.select("email").addEventListener(
+    "input",
+    () => {
+      p.select("email").value = "person-new@example.test";
+      p.fire("input", p.select("email"));
+    },
+    { once: true },
+  );
+  await p.run("sign-in");
+  assert.equal(p.select("email").value, "person-new@example.test");
+  assert.equal(p.select("password").value, "keep-this-password");
+  assert.equal((await p.read()).flow.overridden, true);
+  assert.equal((await p.read()).flow.login, false);
 });

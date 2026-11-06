@@ -1,5 +1,5 @@
 // Reattach existing ATS documents after a connection reset or extension reload.
-// This entry only restores observation/review; it cannot restart autofill.
+// The current form is preserved while its normal step/receipt observers resume.
 let running;
 export async function reconnectPages() {
   if (running) return running;

@@ -62,12 +62,13 @@ async function leverRunApplication({
 async function leverFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  await section(
+  const upload = await section(
     `resume`,
     () =>
       profile.resumeData?.resumeBase64 &&
       jobsUploadResume(profile.resumeData, `#resume-upload-input`),
   );
+  if (upload?.hold) return upload;
   await section(`contact`, () => leverFillContact(profile));
   await section(`disclosures`, () =>
     leverFillStandardDisclosures(profile, canProceed),

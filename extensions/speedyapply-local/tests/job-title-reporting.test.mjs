@@ -1,3 +1,4 @@
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -369,6 +370,12 @@ test("Workday generic Review heading does not rename the job or interrupt its ex
     t,
     "https://fixture.wd1.myworkdayjobs.com/en-US/jobs/job/City/Engineer_R123/apply",
     '<section data-automation-id="applyFlowReviewPage"><h3>Review</h3></section><button data-automation-id="pageFooterNextButton">Submit</button>',
+  );
+  w.eval(
+    await readWithDependencies(
+      new URL("../src/custom/control-fields.js", import.meta.url),
+      "utf8",
+    ),
   );
   w.eval(await read("source/content/adapters/workday.js"));
   const button = w.document.querySelector("button");

@@ -2,6 +2,8 @@ import { stableStringify } from "./stable-value.js";
 import { JobsMatchRules } from "./job-match-rules.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
+import { createPostingEvidence } from "./posting-evidence.js";
+import { publicPageUrl } from "./public-job-url.js";
 export var JobsAvailability;
 let initialized = false;
 export function initializeJobAvailability() {
@@ -15,6 +17,9 @@ export function initializeJobAvailability() {
       seen,
       stable,
       timer,
+      receiptTimer,
+      receiptRevision = 0,
+      receiptReading = false,
       sending = false,
       dismissed = false;
     const labels = {
@@ -29,7 +34,45 @@ export function initializeJobAvailability() {
       restore_expired: "恢复期限已过，请到岗位列表查看",
       restore_conflict: "岗位状态已变化，请到回收站查看",
     };
-    function present(data) {
+    const currentReceipt = () => !dismissed && seen?.url === location.href;
+    function scheduleReceiptRead() {
+      if (
+        !currentReceipt() ||
+        !["pending", "restoring", "error"].includes(last?.state)
+      ) {
+        clearTimeout(receiptTimer);
+        receiptTimer = undefined;
+      } else if (!receiptTimer) receiptTimer = setTimeout(refreshReceipt, 5000);
+    }
+    async function refreshReceipt() {
+      clearTimeout(receiptTimer);
+      receiptTimer = undefined;
+      if (!currentReceipt() || receiptReading) return;
+      receiptReading = true;
+      const observation = seen,
+        revision = receiptRevision;
+      try {
+        const data = await chrome.runtime.sendMessage({
+          type: "jobs:availability-status",
+          url: observation.url,
+        });
+        if (
+          currentReceipt() &&
+          seen === observation &&
+          receiptRevision === revision &&
+          data?.state &&
+          data.state !== "ready"
+        )
+          present(data, observation.url);
+      } catch {
+        // A lost notification/read does not lose the durable worker receipt.
+      } finally {
+        receiptReading = false;
+        scheduleReceiptRead();
+      }
+    }
+    function present(data, url = seen?.url) {
+      if (url !== location.href) return;
       if (data.error) data = { state: "error", error: data.error };
       // A quick acknowledgement can arrive before the initial pending reply.
       if (
@@ -40,6 +83,8 @@ export function initializeJobAvailability() {
         return;
       if (last?.state === "restored" && data.state === "restoring") return;
       last = data;
+      receiptRevision++;
+      scheduleReceiptRead();
       if (!show || dismissed) return;
       const detail =
         data.error ||
@@ -47,6 +92,7 @@ export function initializeJobAvailability() {
           .filter(Boolean)
           .join(" · ");
       show({
+        url,
         message: [
           labels[data.state] || "岗位状态同步失败，未确认移除",
           detail,
@@ -57,25 +103,31 @@ export function initializeJobAvailability() {
         canRestore:
           data.state === "removed" && data.expires_at * 1000 > Date.now(),
         onDismiss: () => {
-          dismissed = true;
+          if (url === location.href) dismissed = true;
+          scheduleReceiptRead();
         },
         onRestore: async () => {
-          present({ ...data, state: "restoring" });
+          if (url !== location.href) return;
+          present({ ...data, state: "restoring" }, url);
           try {
             present(
               await chrome.runtime.sendMessage({
                 type: "jobs:availability-restore",
-                url: location.href,
+                url,
                 eventId: data.event_id,
               }),
+              url,
             );
           } catch {
-            present({ error: "恢复尚未确认，请稍后到回收站查看" });
+            present({ error: "恢复尚未确认，请稍后到回收站查看" }, url);
           }
         },
       });
     }
+    const postingEvidence = createPostingEvidence(document, () => void scan());
     function detect() {
+      const redirected = postingEvidence(location.href);
+      if (redirected) return redirected;
       // Reuse the active adapter's route for company-hosted ATS pages too.
       // A generic identifier (gh_jid on any site) alone is not posting proof.
       if (
@@ -89,7 +141,7 @@ export function initializeJobAvailability() {
       )
         return null;
       for (const node of [
-        ...document.querySelectorAll("h1,h2,h3,p,div,span"),
+        ...document.querySelectorAll("h1,h2,h3,h4,h5,h6,p,div,span,strong,b"),
       ].slice(0, 5000)) {
         if (
           node.closest(
@@ -143,15 +195,22 @@ export function initializeJobAvailability() {
       seen = found;
       dismissed = false;
       last = null;
+      // Local terminal evidence stops entry immediately; a slow/offline sync
+      // must not leave the page looking like an ordinary Apply search.
+      present({ state: "pending" }, found.url);
       try {
         present(
           await chrome.runtime.sendMessage({
             type: "jobs:availability-observe",
             ...found,
           }),
+          found.url,
         );
       } catch {
-        present({ error: "插件连接暂不可用，岗位未确认移除" });
+        present(
+          { error: "岗位已失效；插件连接暂不可用，未确认移除" },
+          found.url,
+        );
       } finally {
         sending = false;
       }
@@ -160,17 +219,24 @@ export function initializeJobAvailability() {
       attach(presenter, supported = () => false) {
         show = presenter;
         matchesPage = supported;
-        if (last) present(last);
+        if (last && seen?.url === location.href) present(last);
         void scan();
       },
       detect,
+      refresh: refreshReceipt,
+      // Keep a confirmed observation for this exact page even if the site
+      // later removes its error text. Undo restores the list, not the page.
+      unavailable: () => seen?.url === location.href || !!detect(),
     });
     chrome.runtime.onMessage.addListener((msg, sender) => {
       if (
         msg?.type === "jobs:availability-result" &&
+        typeof msg.url === "string" &&
         sender.id === chrome.runtime.id &&
         !sender.tab &&
-        JobsJobMatch.same(msg.url, location.href)
+        seen?.url === location.href &&
+        (JobsJobMatch.same(msg.url, location.href) ||
+          publicPageUrl(msg.url) === publicPageUrl(location.href))
       )
         present(msg.data);
     });

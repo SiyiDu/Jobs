@@ -118,6 +118,49 @@ const reply = (field, value) =>
         source: "ai",
       });
 
+for (const [code, phase] of [
+  ["submission_pending", "submission-unconfirmed"],
+  ["submission_confirmed", "previously-confirmed"],
+])
+  test(`a complete form retains the server submission stop through passive updates: ${code}`, async () => {
+    const h = setup(
+      '<label>Name<input required value="Example"></label>',
+      async () => [],
+    );
+    try {
+      const phases = [];
+      h.w.JobsSubmissionGuard = {
+        allowed: () => true,
+        guard: (fn) => fn,
+        verify: () => {},
+        beforeNavigate: async () => {
+          throw Object.assign(Error("Existing submission"), { code });
+        },
+      };
+      const wrapped = h.w.JobsAutomatic.observe({
+        setMessage: (value) => phases.push(value),
+        getProfile: async () => h.profile,
+      });
+      await h.run({ setMessage: wrapped.setMessage });
+      assert.equal(phases.at(-1), phase);
+      const stoppedAt = phases.length;
+      h.w.document
+        .querySelector("input")
+        .dispatchEvent(new h.w.Event("input", { bubbles: true }));
+      wrapped.setMessage("page-complete");
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      assert.equal(phases.at(-1), phase);
+      assert(!phases.slice(stoppedAt).includes("page-complete"));
+      assert.equal(h.clicks(), 0);
+      assert.equal(h.calls(), 0);
+      assert(!h.events.some(([type]) => type === "auto_navigation_attempt"));
+      wrapped.setMessage("confirmed");
+      assert.equal(phases.at(-1), "confirmed");
+    } finally {
+      h.close();
+    }
+  });
+
 for (const scenario of ["complete", "changed", "oversized"])
   test(`terms context reaches verification and remains current: ${scenario}`, async () => {
     const body =
@@ -1480,6 +1523,64 @@ test("optional binding failure does not create a blocking review card", async ()
   }
 });
 
+test("resuming fills an unmarked gap, preserves existing review, and runs the next step normally", async () => {
+  const h = setup(
+    '<label>Existing<input id="kept" required value="Person edited this" data-jobs-review-pending></label><label>Missing<input id="gap" required></label>',
+    async (message) =>
+      message.fields.map((field) => reply(field, "Recovered gap answer")),
+  );
+  try {
+    const phases = [];
+    const resumed = h.w.JobsAutomatic.observe({
+      jobsRecovery: true,
+      getProfile: async () => h.profile,
+      setMessage: (phase) => phases.push(phase),
+    });
+    await h.run({
+      setMessage: resumed.setMessage,
+      fill: () =>
+        assert.fail(
+          "Reload cannot replay uploads/history/bindings on the existing step",
+        ),
+    });
+    assert.equal(
+      h.w.document.querySelector("#kept").value,
+      "Person edited this",
+    );
+    assert.equal(
+      h.w.document.querySelector("#gap").value,
+      "Recovered gap answer",
+    );
+    assert.equal(
+      h.w.JobsAIReview.pending(),
+      true,
+      "the existing unconfirmed answer still needs review",
+    );
+    assert.equal(h.clicks(), 0);
+    assert.equal(h.calls(), 1);
+    h.w.JobsAIReview.release(h.w.document.querySelector("form"));
+    h.w.document.querySelector("form").innerHTML =
+      '<label>Next step<input id="next" required></label>';
+    let fills = 0;
+    await h.run({
+      action: "fill",
+      setMessage: resumed.setMessage,
+      fill: async () => {
+        fills++;
+        await h.w.JobsFormPipeline.bind([
+          { name: "next", find: "#next", answer: "Next step answer" },
+        ]);
+      },
+    });
+    assert.equal(fills, 1);
+    assert.equal(h.w.document.querySelector("#next").value, "Next step answer");
+    assert.equal(h.calls(), 1);
+  } finally {
+    h.w.dispatchEvent(new h.w.Event("pagehide"));
+    h.close();
+  }
+});
+
 test("recovery restores pending review without filling, requesting AI, or navigating", async () => {
   const h = setup(
     '<label>Answer<input required value="User kept this" data-jobs-review-pending></label><label>Missing<input required></label>',
@@ -1518,6 +1619,41 @@ test("recovery does not report a populated server-rejected form as page-complete
     assert.equal(phases.includes("page-complete"), false);
     assert.equal(h.clicks(), 0);
     assert.equal(h.calls(), 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("review distinguishes a retained form error from missing answers and releases manual continuation", async () => {
+  const h = setup(
+    '<p class="error-message">There was an error verifying your application. Please try again.</p><label>Answer<input required></label>',
+    async (message) =>
+      message.fields.map((field) => reply(field, "Synthetic answer")),
+  );
+  try {
+    const phases = [];
+    const wrapped = h.w.JobsAutomatic.observe({
+      setMessage: (phase) => phases.push(phase),
+      getProfile: async () => h.profile,
+    });
+    await h.run({ setMessage: wrapped.setMessage });
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    assert.equal(h.w.document.querySelector("input").value, "Synthetic answer");
+    await h.w.JobsAIReview.confirm();
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(phases.at(-1), "form-error");
+    assert.equal(phases.includes("complete-required"), false);
+    assert.equal(h.clicks(), 0);
+    h.w.document.querySelector("#submit").click();
+    assert.equal(
+      h.clicks(),
+      1,
+      "The person can follow the website's retry instruction",
+    );
+    h.w.document.querySelector(".error-message").hidden = true;
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    assert.equal(phases.at(-1), "page-complete");
+    assert.equal(h.clicks(), 1, "Clearing the error never repeats submission");
   } finally {
     h.close();
   }

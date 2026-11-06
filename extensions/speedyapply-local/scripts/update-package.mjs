@@ -152,8 +152,18 @@ async function check(name, cwd = root) {
     const files = (await fs.readdir(path.join(cwd, "tests")))
       .filter((file) => file.endsWith(".test.mjs"))
       .sort();
-    // Node's default concurrency uses all but one local core.
-    await run(["--test", ...files.map((file) => `tests/${file}`)], cwd);
+    // Keep Node's default unless local CPU contention requires fewer workers.
+    const concurrency = process.env.JOBS_UPDATE_TEST_CONCURRENCY;
+    if (concurrency && !/^[1-9]\d*$/.test(concurrency))
+      throw Error("JOBS_UPDATE_TEST_CONCURRENCY must be a positive integer");
+    await run(
+      [
+        "--test",
+        ...(concurrency ? [`--test-concurrency=${concurrency}`] : []),
+        ...files.map((file) => `tests/${file}`),
+      ],
+      cwd,
+    );
   } else if (name === "typecheck")
     await run(
       ["node_modules/typescript/bin/tsc", "--project", "jsconfig.json"],

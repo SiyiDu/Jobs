@@ -750,17 +750,26 @@ test("enabled script registers only after the matched upstream adapter starts an
   }
 });
 
-test("extension recovery keeps observing corrected validation without filling or navigating", async () => {
+test("extension recovery reattaches the adapter and preserves current values while observing validation", async () => {
   const h = harness(
     '<form id="application-form"><label>Required answer<input required value="Kept answer"></label><p class="error-message">Please correct this answer</p><button type="submit">Submit application</button></form>',
     { url: "https://job-boards.greenhouse.io/fixture/jobs/123" },
   );
-  let clicks = 0;
+  let clicks = 0,
+    starts = 0;
   try {
     h.doc.querySelector("button").onclick = () => clicks++;
     await h.w.JobsPageSession.run(
-      function greenhouse() {
-        assert.fail("Recovery must not restart the adapter");
+      async function greenhouse(options) {
+        starts++;
+        return h.w.JobsAutomatic.advance({
+          root: h.doc.querySelector("form"),
+          profile: await options.getProfile(),
+          action: "fill",
+          setMessage: options.setMessage,
+          fill: () =>
+            assert.fail("Recovery must not replay structural filling"),
+        });
       },
       {
         jobsAdapterId: "greenhouse",
@@ -770,7 +779,12 @@ test("extension recovery keeps observing corrected validation without filling or
         autofillSettings: { autoSubmit: true, autoClickNextPage: true },
       },
     );
-    assert.equal((await h.inspect()).phase, "complete-required");
+    assert.equal(
+      starts,
+      1,
+      "recovery must reattach subsequent steps and receipt observers",
+    );
+    assert.equal((await h.inspect()).phase, "form-error");
     h.doc.querySelector(".error-message").remove();
     await h.w.JobsDOMWait.until(() => h.messages.at(-1) === "page-complete", {
       timeout: 1000,

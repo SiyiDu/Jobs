@@ -208,6 +208,7 @@ test("a custom month picker commits a verified Profile month without a fabricate
       "review-presenter",
       "ai-review",
       "operation-context",
+      "site-error-reload",
       "automatic-fill",
     ])
       h.w.eval(

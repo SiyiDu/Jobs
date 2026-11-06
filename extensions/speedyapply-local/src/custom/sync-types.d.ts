@@ -2,6 +2,7 @@ export interface EventPayload {
   event_id: string;
   proof: string;
   job_url?: string;
+  posting_url?: string;
   job_title?: string;
   company?: string;
   observed_at?: string;

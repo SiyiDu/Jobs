@@ -33,7 +33,7 @@ export function initializeAtsChoiceControls() {
     ];
     const emptyLabel = (value) =>
       !text(value) ||
-      /^(?:select|please select|choose|start date|end date|yyyy[-/]mm|mm[-/]yyyy)(?:\s*[.…]*)?$/i.test(
+      /^(?:select|please select|choose|start date|end date|yyyy[-/]mm|mm[-/]yyyy|-+)(?:\s*[.…]*)?$|^(?:please )?(?:select|choose) (?:a|an|one|your)\b/i.test(
         text(value),
       );
     function visible(node) {
@@ -104,6 +104,9 @@ export function initializeAtsChoiceControls() {
           [...(node.labels || [])].map(labelText).join(" "),
       );
       if (explicit) return explicit;
+      // react-widgets names its field in data-for; one Paylocity dropdown has no label element.
+      if (node.matches(".rw-widget") && text(node.getAttribute("data-for")))
+        return text(node.getAttribute("data-for"));
       if (node.id) {
         const labels = [...doc.querySelectorAll("label[for]")].filter(
           (label) => label.htmlFor === node.id,
@@ -176,7 +179,8 @@ export function initializeAtsChoiceControls() {
         /^(?:info\.|acknowledgements\.|workHistory\.mayWeContactSupervisor\.|educationHistory\.(?:type|didYouGraduate|degreeId)\.)/.test(
           node.id,
         ) &&
-        node.querySelector("ul,li")
+        // react-widgets renders its list inside the control only once opened.
+        (node.querySelector("ul,li") || node.matches(".rw-dropdownlist"))
       )
         return "paylocity-dropdown";
       if (node.matches("input") && node.closest('[class*="select-module"]'))
@@ -261,10 +265,21 @@ export function initializeAtsChoiceControls() {
       );
       if (own && !emptyLabel(own)) return own;
       const selected = node.querySelector(
-        ".atsx-select-selection-item,.atsx-select-selection-selected-value,.ud__select__selection-item,.ud__select__selector-text,.selected-value,.single-value",
+        ".atsx-select-selection-item,.atsx-select-selection-selected-value,.ud__select__selection-item,.ud__select__selector-text,.selected-value,.single-value,.rw-dropdownlist > .rw-input",
       );
       if (selected && !emptyLabel(selected.textContent))
         return text(selected.textContent);
+      // Paylocity's input-select display also echoes a typed query; it names
+      // a selection only while its search box is empty.
+      const echoed = node.querySelector(
+        '[class~="input-select-input-single-value"]',
+      );
+      if (
+        echoed &&
+        !searchInput(node)?.value &&
+        !emptyLabel(echoed.textContent)
+      )
+        return text(echoed.textContent);
       const select = node.querySelector("select");
       if (select?.value && !["-1", "-999"].includes(select.value))
         return text(select.selectedOptions[0]?.textContent);
@@ -627,7 +642,11 @@ export function initializeAtsChoiceControls() {
           JobsPageActions.when(() => h.click(selector, useXPath)),
         );
         if (!trigger) return;
-        const nodes = trigger.querySelectorAll("li");
+        // A lazily rendered list appears after the opening click.
+        const nodes = trigger.querySelector("li")
+          ? trigger.querySelectorAll("li")
+          : await h.waitXPath(`${selector}//li`);
+        if (!current()) return null;
         if (intent === "options") return optionsResult(allowed(nodes));
         return chooseOption(pick(nodes));
       }

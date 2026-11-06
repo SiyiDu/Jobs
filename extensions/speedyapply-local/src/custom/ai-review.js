@@ -1,4 +1,5 @@
 import { loadReviewOptions } from "./review-options.js";
+import { createReviewRecovery, reviewRows } from "./review-recovery.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsReviewPresenter } from "./review-presenter.js";
@@ -19,6 +20,14 @@ const reviewMark = (item) =>
     : item.needsConfirmation
       ? "confirm"
       : "filled";
+// A required checkbox that no one answered is only resting unchecked; the
+// reader's "No" for it is not an answer to show or to compare against.
+const restingCheckbox = (row, item) =>
+  ["checkbox", "custom-checkbox"].includes(row.public.type) &&
+  !!row.public.required &&
+  row.raw !== true &&
+  !item.answerOrigin &&
+  !!(item.needsInput || item.failure);
 let initialized = false;
 export function initializeAiReview() {
   if (initialized) return;
@@ -58,7 +67,7 @@ export function initializeAiReview() {
           })
           .catch((error) => note("auto_review_display_failed", error.message));
     };
-    function create(root, reader) {
+    function create(root, reader, profileStamp = undefined) {
       const own = {
         id: crypto.randomUUID(),
         root,
@@ -77,6 +86,7 @@ export function initializeAiReview() {
         writes: Promise.resolve(),
         draining: false,
         presented: "",
+        recovery: createReviewRecovery(root, profileStamp),
       };
       own.signature = (row) =>
         stableStringify([
@@ -129,7 +139,7 @@ export function initializeAiReview() {
             item.id,
           );
         }
-        return rows;
+        return reviewRows(rows, own.items);
       };
       own.refresh = (expand = false, render = true) => {
         const rows = own.rows(),
@@ -139,18 +149,21 @@ export function initializeAiReview() {
           filled = 0;
         for (const [node, item] of own.items) {
           const row = rows.find((row) => row.node === node),
-            record = row && reader.response(row);
+            record =
+              row && !restingCheckbox(row, item) ? reader.response(row) : null;
           item.members = row ? [node, ...(row.group || [])] : [node];
           if ((!record && !item.omitted) || row?.public.invalid) unresolved++;
           if (!record && item.omitted) omitted++;
           if (record) filled++;
           const response = record?.response,
             unchanged = response === item.originalResponse;
+          item.responseChanged = !unchanged;
           // Read the committed website value, including widgets that signal a
           // change only by replacing a pill. Retire an error belonging to the
           // previous value without inventing a person-authored saved answer.
           const currentState =
-            row && stableStringify([row.raw, !!row.public.invalid]);
+            row &&
+            stableStringify([row.raw, !!row.public.invalid, record?.response]);
           if (
             !own.busy &&
             item.pageState !== undefined &&
@@ -160,6 +173,7 @@ export function initializeAiReview() {
           ) {
             item.error = "";
             item.needsInput = false;
+            node.setAttribute("data-jobs-ai-review", reviewMark(item));
           }
           item.pageState = currentState;
           // "待你确认" names an answer on the page that awaits a check. A
@@ -263,7 +277,15 @@ export function initializeAiReview() {
             question: item.questionZh || item.question,
             originalQuestion: item.question,
             evidence: item.evidence,
-            reason: item.reason,
+            // Only a value that was already there and then changed is news;
+            // filling a blank or answering in this card is not.
+            reason: unchanged
+              ? item.reason
+              : item.answerOrigin
+                ? ""
+                : item.originalResponse === undefined
+                  ? "已在网页填写，请核对"
+                  : "网页答案已变化，请核对当前内容",
             answer: response
               ? (unchanged && item.answerZh) ||
                 { Yes: "是", No: "否" }[response] ||
@@ -307,6 +329,7 @@ export function initializeAiReview() {
             reviewState: "pending",
             error: "",
           });
+        own.recovery.save(rows, own.items);
         // Confirmation waits for manual writes; whole-page validation still owns navigation.
         own.canConfirm = !own.confirming && !!own.onConfirm;
         if (own.hidden || !render) return rows;
@@ -361,6 +384,8 @@ export function initializeAiReview() {
           failure = false,
           failureLabel = "",
           needsConfirmation = true,
+          recoveryOptions = undefined,
+          recoveryShape = undefined,
         } = {},
       ) => {
         if ([...own.items.keys()].some((node) => !node.isConnected)) own.rows();
@@ -377,11 +402,15 @@ export function initializeAiReview() {
           reason,
           failure,
           failureLabel,
-          originalResponse: reader.response(row)?.response,
+          originalResponse: restingCheckbox(row, { needsInput, failure })
+            ? undefined
+            : reader.response(row)?.response,
           needsInput,
           omitted,
           source,
           needsConfirmation: needsConfirmation !== false,
+          recoveryOptions,
+          recoveryShape,
         });
         row.node.setAttribute(
           "data-jobs-ai-review",
@@ -474,9 +503,15 @@ export function initializeAiReview() {
         childList: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ["aria-invalid", "aria-checked", "aria-expanded"],
+        attributeFilter: [
+          "aria-invalid",
+          "aria-checked",
+          "aria-expanded",
+          "aria-selected",
+        ],
       });
       own.dispose = () => {
+        own.recovery.clear();
         observer.disconnect();
         document.removeEventListener("input", refresh, true);
         document.removeEventListener("change", refresh, true);
@@ -571,7 +606,7 @@ export function initializeAiReview() {
       own.refresh();
       try {
         await own.validate?.();
-        row = own.reader.scan().find((row) => row.node === node);
+        row = own.rows().find((row) => row.node === node);
         if (!current() || !row || own.signature(row) !== expected)
           throw Error("页面已变化，请重新选择。");
         // The card may acknowledge a manual correction without writing its old
@@ -776,7 +811,7 @@ export function initializeAiReview() {
         if (active && active.root !== root)
           throw Error("上一页的 AI 答案仍待确认");
         if (!active) {
-          active = create(root, reader);
+          active = create(root, reader, options?.profileStamp);
           active.hidden = options?.defer === true;
         }
         active.add(row, options);
@@ -813,6 +848,18 @@ export function initializeAiReview() {
         active.action = action;
         active.validate = validate;
         active.status = "";
+        // Items were recorded right after each write, before the site's own
+        // re-render settled. Take each automatic answer's baseline once, now
+        // that the run is quiet, unless an operator has touched that field.
+        const book = JobsFormPipeline.ledgerFor?.(active.root);
+        const rows = active.reader.scan();
+        for (const [node, item] of active.items) {
+          if (item.settled || item.answerOrigin || book?.taken(node)) continue;
+          item.settled = true;
+          const row = rows.find((row) => row.node === node);
+          if (row && !restingCheckbox(row, item))
+            item.originalResponse = active.reader.response(row)?.response;
+        }
         active.refresh();
       },
       confirm,

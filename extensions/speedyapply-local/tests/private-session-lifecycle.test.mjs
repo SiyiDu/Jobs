@@ -132,6 +132,10 @@ test("pending answers survive a failed retention write before migration backup, 
   assert.deepEqual(removed, ["profile_1"]);
 });
 test("connection cleanup broadcasts to every page, preserves identity-only local data, and fences reads during cleanup", async () => {
+  const local = {
+    "jobsReviewRecovery:1:0": { items: [{ questionZh: "私有审核说明" }] },
+    jobsTabProfileRecoveryV2: { 1: { id: "profile" } },
+  };
   const session = {
     profile_1: { private: "synthetic profile" },
     jobsBrowserControlV1: { private: "synthetic field" },
@@ -145,6 +149,12 @@ test("connection cleanup broadcasts to every page, preserves identity-only local
   const c = vm.createContext({
     chrome: {
       storage: {
+        local: {
+          getKeys: async () => Object.keys(local),
+          remove: async (keys) => {
+            for (const key of keys) delete local[key];
+          },
+        },
         session: {
           get: async () => structuredClone(session),
           getKeys: async () => Object.keys(session),
@@ -177,6 +187,8 @@ test("connection cleanup broadcasts to every page, preserves identity-only local
   reply.resolve();
   await cleanup;
   await rejected;
+  assert.equal(local["jobsReviewRecovery:1:0"], undefined);
+  assert(local.jobsTabProfileRecoveryV2, "identity-only recovery survives");
   assert.equal(sent.length, 2);
   assert(
     sent.every((x) => x.message.type === "jobs:private-session-invalidated"),

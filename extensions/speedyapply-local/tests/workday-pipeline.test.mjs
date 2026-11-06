@@ -27,7 +27,7 @@ const scripts = await Promise.all(
   ].map((name) => read("src/custom/" + name + ".js")),
 );
 const shared = await Promise.all(
-  ["dom-controls", "answer-helpers"].map((name) =>
+  ["runtime-messages", "dom-controls", "answer-helpers"].map((name) =>
     read("source/content/shared/" + name + ".js"),
   ),
 );

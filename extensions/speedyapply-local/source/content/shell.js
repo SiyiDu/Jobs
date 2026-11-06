@@ -1,3 +1,4 @@
+import { JobsOperator } from "../../src/custom/operator-state.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
 import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
@@ -10,7 +11,10 @@ import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import { isPhase, statusText } from "../../src/custom/status-catalog.js";
 import { receiptJobUrl } from "../../src/custom/application-receipts.js";
-import { receiptSite } from "../../src/custom/receipt-sites.js";
+import {
+  receiptSite,
+  isWorkdayReceipt,
+} from "../../src/custom/receipt-sites.js";
 
 const postingHeading =
   '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"]';
@@ -53,6 +57,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
   let available,
     active = true,
     terminal = "",
+    historicalConfirmed = false,
     outcomeUrl = location.href,
     last = null,
     run = "",
@@ -64,7 +69,10 @@ export function statusPresenter(context, { canFill = true } = {}) {
     if (
       !active ||
       !canFill ||
-      current === "choose-sign-in" ||
+      !!available ||
+      ["choose-sign-in", "choose-google", "choose-linkedin"].includes(
+        current,
+      ) ||
       !["draft", "refill"].includes(action)
     )
       throw Error("当前操作不可用");
@@ -74,10 +82,13 @@ export function statusPresenter(context, { canFill = true } = {}) {
   const fillable = () =>
     canFill &&
     !!JobsPageSession &&
+    !available &&
     !terminal &&
-    current !== "choose-sign-in" &&
+    !historicalConfirmed &&
+    !["choose-sign-in", "choose-google", "choose-linkedin"].includes(current) &&
     run === "started";
   const canRetrySignIn = () =>
+    !available &&
     run === "started" &&
     ownCredentials &&
     current === "own-credentials" &&
@@ -143,7 +154,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       return true;
     }
     if (["start", "pause", "resume"].includes(message.action)) {
-      if (!onRun) {
+      if (!onRun || available) {
         reply({ error: "当前操作不可用" });
         return;
       }
@@ -193,11 +204,10 @@ export function statusPresenter(context, { canFill = true } = {}) {
   // The worker drops a tab's status when its URL changes, including SPA steps
   // such as Workday's move to Candidate Home after Submit. Re-announce it.
   const relocated = () => {
+    if (active && available) void JobsAvailability?.refresh?.();
     if (active && last)
       return present(
-        last.extra.phase === "message"
-          ? last.text
-          : last.extra.phase || current,
+        last.extra.phase === "message" ? current : last.extra.phase || current,
         { reannounce: true },
       );
   };
@@ -255,6 +265,22 @@ export function statusPresenter(context, { canFill = true } = {}) {
     value,
     { reannounce = false, ownCredentials: own = undefined } = {},
   ) => {
+    if (available && available.url !== location.href) {
+      available = null;
+      current = "";
+      if (reannounce) value = "preparing";
+    }
+    if (available) {
+      current = "job-unavailable";
+      return publish(available.message, {
+        phase: current,
+        canFill: false,
+        canRetrySignIn: false,
+        run: "",
+        canRestore: available.canRestore,
+        dismissible: true,
+      });
+    }
     if (!reannounce || own !== undefined) ownCredentials = own === true;
     const identity = JobsJobMatch?.key(location.href);
     if (
@@ -263,8 +289,15 @@ export function statusPresenter(context, { canFill = true } = {}) {
       !JobsJobMatch.same(outcomeUrl, location.href)
     ) {
       terminal = "";
+      historicalConfirmed = false;
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
+    }
+    // A saved receipt belongs to the posting's history, not this document's
+    // current form. Keep its notice without replacing live progress/errors.
+    if (value === "previously-confirmed") {
+      historicalConfirmed = true;
+      value = current;
     }
     // An attempt is not a receipt. Actual activity or validation on a returned
     // form replaces its pending display; the durable duplicate guard stays put.
@@ -282,10 +315,24 @@ export function statusPresenter(context, { canFill = true } = {}) {
     }
     if (terminal) value = terminal;
     current = value || "";
+    const historyOnly =
+      historicalConfirmed &&
+      [
+        "",
+        "idle",
+        "preparing",
+        "ready-to-start",
+        "page-complete",
+        "autofill-complete",
+        "ready-submit",
+        "ready-next",
+      ].includes(current);
+    if (historyOnly) value = "previously-confirmed";
     const known = isPhase(value);
     const blockers = [
       "ai-review",
       "complete-required",
+      "form-error",
       "complete-manually",
       "unsupported-fields",
       "plugin-error",
@@ -294,11 +341,17 @@ export function statusPresenter(context, { canFill = true } = {}) {
     ].includes(value)
       ? JobsPageSession?.blockers?.() || []
       : [];
-    const text = !known
+    let text = !known
       ? value || statusText("idle")
       : value === "complete-required" && blockers.length
         ? `还有 ${blockers.length} 项要在网页补填`
         : statusText(value);
+    if (
+      historicalConfirmed &&
+      !historyOnly &&
+      !["confirmed", "already-applied"].includes(value)
+    )
+      text = `此前已投递成功；当前页面：${text}`;
     return publish(text, {
       // The phase key lets every surface group pages; text stays display-only.
       phase: known ? value : value ? "message" : "idle",
@@ -316,8 +369,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
     onSignInRetry = handler;
   };
   present.availability = (data) => {
-    available = data;
-    publish(data.message, { canRestore: data.canRestore, dismissible: true });
+    if (data.url && data.url !== location.href) return;
+    available = { ...data, url: data.url || location.href };
+    return present("job-unavailable");
   };
   return present;
 }
@@ -437,9 +491,11 @@ export async function startPage(
   // A job-specific receipt takes precedence over a broad filling route. The
   // receipt observer verifies acceptance; no filling session or Profile is
   // needed to publish and restore this document's confirmed outcome.
-  if (receiptJobUrl(location.href)) {
+  if (receiptJobUrl(location.href) || isWorkdayReceipt(location.href)) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
+    if (isWorkdayReceipt(location.href))
+      restoreSubmissionStatus(context, present);
     return true;
   }
   if (!route && !linkedIn) {
@@ -452,8 +508,12 @@ export async function startPage(
     // Recognized posting identities can report public metadata before an
     // application adapter exists. Generic URL fallbacks are not posting proof.
     const key = JobsJobMatch.key(location.href);
-    if (key && JSON.parse(key)[1] !== "exact")
+    if (key && JSON.parse(key)[1] !== "exact") {
+      JobsAvailability?.attach(
+        statusPresenter(context, { canFill: false }).availability,
+      );
       await syncJobDetails(context, true).catch(() => {});
+    }
     // Keep watching for a late adapter marker; metadata does not start a form.
     return false;
   }
@@ -488,20 +548,7 @@ export async function startPage(
     void present("preparing");
     // Status is advisory here. The final submission path independently checks
     // duplication; a slow status lookup must not delay sign-in or local filling.
-    const statusUrl = location.href;
-    void send({ type: "jobs:application-status", url: statusUrl })
-      .then((prior) => {
-        if (
-          !context.isInvalid &&
-          statusUrl === location.href &&
-          prior?.applied
-        ) {
-          if (prior.confirmed) present("confirmed");
-          else if (["preparing", "idle"].includes(present.phase()))
-            present("submission-unconfirmed");
-        }
-      })
-      .catch(() => {});
+    restoreSubmissionStatus(context, present);
     const config = await send({ type: "getAutofillConfig" });
     if (context.isInvalid) return true;
     // A receipt has no form to recover. Its read-only observer must also run
@@ -543,6 +590,8 @@ export async function startPage(
       const result = await send({
         type: "jobs:sign-in-memory",
         action: "reset",
+        actorEpoch: JobsOperator.read().epoch,
+        at: performance.timeOrigin + performance.now(),
         documentUrl: location.href,
       });
       if (!result.ok) throw Error("登录记录已变化，请查看当前状态");
@@ -556,11 +605,16 @@ export async function startPage(
           paused: "paused",
           queued: "company-queued",
           "handed-off": "application-handoff",
-          finished: "confirmed",
+          finished: "previously-confirmed",
         }[run] || "ready-to-start",
       );
       return true;
     }
+    const localAccount = config.accountSettings?.canReadLocal
+      ? /** @type {{autofillAccount?:{accountPassword?:string,accountVersion?:number}}} */ (
+          await chrome.storage.local.get("autofillAccount")
+        ).autofillAccount
+      : undefined;
     const options = {
       ctx: context,
       setMessage: present,
@@ -569,11 +623,8 @@ export async function startPage(
         ...config.accountSettings,
         // Never relay the password through a runtime message. The worker
         // authorizes this origin; the page reads the existing local setting.
-        accountPassword: config.accountSettings?.canReadLocal
-          ? /** @type {{autofillAccount?:{accountPassword?:string}}} */ (
-              await chrome.storage.local.get("autofillAccount")
-            ).autofillAccount?.accountPassword || ""
-          : "",
+        accountPassword: localAccount?.accountPassword || "",
+        accountVersion: localAccount?.accountVersion || 0,
       },
       getProfile: jobsGetProfile,
       jobsRecovery: recovery,
@@ -594,6 +645,21 @@ export async function startPage(
     if (recovery) context.abort("recovery unavailable");
   }
   return true;
+}
+function restoreSubmissionStatus(context, present) {
+  const statusUrl = location.href;
+  void send({ type: "jobs:application-status", url: statusUrl })
+    .then((prior) => {
+      if (!context.isInvalid && statusUrl === location.href && prior?.applied) {
+        if (prior.confirmed)
+          present(
+            isWorkdayReceipt(statusUrl) ? "confirmed" : "previously-confirmed",
+          );
+        else if (["", "preparing", "idle"].includes(present.phase()))
+          present("submission-unconfirmed");
+      }
+    })
+    .catch(() => {});
 }
 // This observer exists only in known ATS pages or explicitly registered job
 // domains. It watches late framework mounts and native SPA navigation.

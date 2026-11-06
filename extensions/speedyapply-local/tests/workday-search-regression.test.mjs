@@ -33,6 +33,7 @@ function fixture({
   responseDelay = 20,
   unmarked = false,
   commitDelay = 0,
+  minimizeOnEscape = false,
   labels = ["Python Programming", "Python Scripting"],
 } = {}) {
   const dom = new JSDOM(
@@ -116,11 +117,20 @@ function fixture({
   };
   input.onkeydown = (event) => {
     if (event.key === "Escape") {
-      host?.remove();
+      if (minimizeOnEscape && host?.isConnected) {
+        // Workday keeps a zero-height automation node while the input remains
+        // focused. Enter starts the next search; no list exists before it.
+        host.replaceChildren();
+        host.setAttribute("data-automation-mode", "reactminimized");
+        host.style.height = "0px";
+      } else host?.remove();
       return;
     }
     if (event.key !== "Enter") return;
-    if (!host?.querySelector('[role="presentation"]')) {
+    if (
+      !host?.querySelector('[role="presentation"]') &&
+      host?.getAttribute("data-automation-mode") !== "reactminimized"
+    ) {
       trace.push("early-enter");
       return;
     }
@@ -129,6 +139,8 @@ function fixture({
     const destination = host;
     w.setTimeout(() => {
       if (destination.isConnected) {
+        destination.removeAttribute("data-automation-mode");
+        destination.style.removeProperty("height");
         destination.replaceChildren(list(results, true, true));
         trace.push("results-ready");
       }
@@ -155,6 +167,53 @@ function fixture({
     close: () => w.close(),
   };
 }
+
+test("a minimized Workday prompt starts the next search without waiting for a list that Enter creates", async () => {
+  const h = fixture({
+    major: true,
+    minimizeOnEscape: true,
+    labels: (query) => (query === "Preferred" ? ["Unrelated"] : ["Available"]),
+  });
+  try {
+    assert(
+      await h.choose({
+        tiers: [["Available"]],
+        queries: ["Preferred", "Available"],
+      }),
+    );
+    assert.deepEqual(h.values(), ["Available"]);
+    assert.deepEqual(
+      h.trace.filter((item) => item.startsWith("search:")),
+      ["search:Preferred", "search:Available"],
+    );
+    assert.deepEqual(h.timeouts, []);
+  } finally {
+    h.close();
+  }
+});
+
+test("loading options from a minimized Workday prompt opens its list with one Enter", async () => {
+  const h = fixture({
+    minimizeOnEscape: true,
+    labels: (query) => (query ? ["Unrelated"] : ["First", "Second"]),
+  });
+  try {
+    assert.equal(await h.choose("Missing"), null);
+    const options = await h.w.JobsWorkdayControls.readOptions(h.input);
+    assert.deepEqual(
+      Array.from(options, (option) => option.label),
+      ["First", "Second"],
+    );
+    assert.deepEqual(
+      h.trace.filter((item) => item.startsWith("search:")),
+      ["search:Missing", "search:"],
+    );
+    assert.deepEqual(h.timeouts, []);
+    assert.deepEqual(h.values(), []);
+  } finally {
+    h.close();
+  }
+});
 
 test("the major binding waits for the inner list, not the responsive loading shell", async () => {
   {

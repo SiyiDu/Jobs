@@ -29,6 +29,33 @@ export function createReviewView({
   theme = "",
 } = {}) {
   let slot, view, last;
+  async function confirmReview(owner) {
+    owner.confirming = true;
+    owner.confirmError = "";
+    render(last.data, last.act);
+    try {
+      for (const item of owner.items.values()) {
+        const result = await item.flush?.();
+        if (view !== owner) return;
+        if (!result?.ok) throw Error(result?.error || "请检查尚未保存的答案。");
+      }
+      if (view !== owner) return;
+      const result = await owner.act("confirm");
+      if (view !== owner) return;
+      if (result?.error) throw Error(result.error);
+      owner.confirmed = result === true || result?.ok === true;
+      if (!owner.confirmed)
+        throw Error(last.data.status || "确认未完成，请检查页面提示。");
+    } catch (error) {
+      if (view === owner)
+        owner.confirmError = /[\u4e00-\u9fff]/.test(error.message || "")
+          ? error.message
+          : "确认请求失败，请检查页面连接后重试。";
+    } finally {
+      owner.confirming = false;
+      if (view === owner && last) render(last.data, last.act);
+    }
+  }
   async function locate(id, error) {
     const owner = view;
     error.textContent = "";
@@ -379,28 +406,23 @@ export function createReviewView({
           shadow.querySelector("#confirm")
         );
         if (!event.isTrusted || button.disabled) return;
-        button.disabled = true;
-        const owner = view;
-        void (async () => {
-          for (const item of owner.items.values())
-            if (!(await item.flush?.())?.ok) {
-              if (view === owner) button.disabled = false;
-              return;
-            }
-          if (view === owner) await owner.act("confirm");
-        })();
+        void confirmReview(view);
       };
     }
     view.act = act;
     const { shadow, items } = view;
     shadow.querySelector("h2").textContent = data.title;
     const status = shadow.querySelector("#status");
-    status.textContent = data.status || "";
+    status.textContent = view.confirming
+      ? "正在确认答案，请稍候…"
+      : view.confirmError ||
+        (view.confirmed ? "已确认，正在继续…" : data.status || "");
     status.hidden = !status.textContent;
     const confirm = /** @type {HTMLButtonElement} */ (
       shadow.querySelector("#confirm")
     );
-    confirm.disabled = !data.canConfirm;
+    confirm.disabled =
+      !!view.confirming || !!view.confirmed || !data.canConfirm;
     const label = confirmLabels[data.action] || "确认这些答案";
     if (confirm.textContent !== label) confirm.textContent = label;
     // Fields outside the card still hold the page; name them once, here.

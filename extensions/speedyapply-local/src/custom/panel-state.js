@@ -19,6 +19,33 @@ export async function storePanelRecord(tabId, kind, value) {
   else await chrome.storage.session.remove(key);
   await notifyPanel(tabId);
 }
+// A listing iframe can report idle after its parent has established that the
+// requested posting is gone. Serialize publications so that race stays terminal.
+const statusWrites = new Map();
+export async function storePanelStatus(tabId, value) {
+  const write = (statusWrites.get(tabId) || Promise.resolve()).then(
+    async () => {
+      const current = /** @type {any} */ (
+        await readPanelRecord(tabId, "status")
+      );
+      if (
+        current?.phase === "job-unavailable" &&
+        current.url === value.url &&
+        current.documentId !== value.documentId &&
+        value.phase !== "job-unavailable"
+      )
+        return;
+      await storePanelRecord(tabId, "status", value);
+    },
+  );
+  const settled = write.catch(() => {});
+  statusWrites.set(tabId, settled);
+  try {
+    await write;
+  } finally {
+    if (statusWrites.get(tabId) === settled) statusWrites.delete(tabId);
+  }
+}
 // The answer console is the side panel for every open application at once;
 // it uses the same versioned review and status commands.
 export const consoleUrl = () => chrome.runtime.getURL("console.html");

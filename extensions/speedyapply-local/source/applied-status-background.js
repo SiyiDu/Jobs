@@ -1,17 +1,13 @@
 import { JobsJobMatch } from "../src/custom/job-match.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 import { JobsSync } from "../src/custom/sync.js";
-import {
-  receiptJobUrl,
-  receiptMatchesAttempt,
-  receiptPosting,
-} from "../src/custom/receipt-sites.js";
+import { receiptJobUrl, receiptPosting } from "../src/custom/receipt-sites.js";
 import { receiptContext } from "../src/custom/receipt-context.js";
 import {
-  RECEIPT_WINDOW_MS,
   confirmSubmitAttempt,
   readSubmitAttempt,
   sameSubmitAttempt,
+  submitAttemptMatchesPage,
 } from "../src/custom/tab-submissions.js";
 
 // A post-submit receipt on a page without a posting identity confirms only
@@ -22,25 +18,14 @@ export async function recordSubmittedNotice(message, sender) {
     sender.frameId !== 0 ||
     !sender.tab?.id ||
     typeof message.quote !== "string" ||
-    message.url !== sender.url
+    typeof message.url !== "string"
   )
     throw Error("Receipt requires the current document");
   const attempt = await readSubmitAttempt(sender.tab.id);
-  const age = Date.now() - attempt?.at;
-  const postingKey = attempt && JobsJobMatch.key(attempt.jobUrl);
-  const receiptMatch = receiptMatchesAttempt(sender.url, attempt?.jobUrl);
-  if (
-    !attempt ||
-    !Number.isFinite(attempt.at) ||
-    age < 0 ||
-    age > RECEIPT_WINDOW_MS ||
-    !postingKey ||
-    (!receiptMatch &&
-      (JSON.parse(postingKey)[1] !== "workday" ||
-        new URL(attempt.jobUrl).origin !== new URL(sender.url).origin ||
-        !/\/userHome\/?$/i.test(new URL(sender.url).pathname)))
-  )
+  if (!submitAttemptMatchesPage(attempt, message.url))
     return { ok: true, state: "unattributed" };
+  // sender.url can still name the pre-navigation URL after pushState. Read
+  // this exact document again before attributing its current receipt URL.
   const live = await chrome.tabs.sendMessage(
     sender.tab.id,
     { type: "jobs:submitted-notice-check" },
@@ -54,7 +39,7 @@ export async function recordSubmittedNotice(message, sender) {
   await JobsSync.record(
     { status: "applied", jobLink: attempt.jobUrl, jobTitle: "" },
     {
-      url: sender.url,
+      url: live.url,
       tabId: sender.tab.id,
       proof: "ats_confirmation",
       ...(attempt.id ? { eventId: attempt.id + "-receipt" } : {}),

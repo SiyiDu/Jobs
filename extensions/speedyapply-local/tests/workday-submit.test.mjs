@@ -151,7 +151,7 @@ test("Review validation and Profile failures report a stopped state and do not s
       await h.run();
       await settle(h, () =>
         h.messages.some((m) =>
-          ["complete-required", "profile-unavailable"].includes(m),
+          ["form-error", "profile-unavailable"].includes(m),
         ),
       );
       assert.equal(h.clicks(), 0);

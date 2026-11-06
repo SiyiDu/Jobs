@@ -1,6 +1,7 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
+import { ripplingFieldLabel } from "./rippling-fields.js";
 
 export var JobsAriaControls;
 let initialized = false;
@@ -91,7 +92,20 @@ export function initializeAriaControls() {
       linked(node)?.getAttribute("aria-multiselectable") === "true";
     // The same label sources as the common scanner; no guessing from nearby
     // containers. An unlabelled control stays unsupported.
+    // A label wrapping the control may also hold its live result count and
+    // its suggestion list; neither is part of the question.
+    function labelText(label) {
+      const copy = label.cloneNode(true);
+      copy
+        .querySelectorAll(
+          'input,textarea,select,[role="listbox"],[role="status"],[aria-live]',
+        )
+        .forEach((child) => child.remove());
+      return copy.textContent;
+    }
     function question(node) {
+      const declared = ripplingFieldLabel(node);
+      if (declared) return declared;
       const doc = node.ownerDocument,
         input = textbox(node);
       const labelled = [node, input]
@@ -108,8 +122,8 @@ export function initializeAriaControls() {
         labelled ||
         node.getAttribute("aria-label") ||
         input?.getAttribute("aria-label") ||
-        [...(node.labels || []), ...(input?.labels || [])]
-          .map((label) => label.textContent)
+        [...new Set([...(node.labels || []), ...(input?.labels || [])])]
+          .map(labelText)
           .join(" ");
       return text(
         direct ||
@@ -382,10 +396,18 @@ export function initializeAriaControls() {
         }
         const expected = text(matches[0].textContent);
         life.perform(() => mouse(matches[0]));
+        // An address search keeps only the suggestion's first segment (the
+        // street) in its textbox and fills the rest into other fields.
+        const kept = () => {
+          const current = normalize(value(node)),
+            label = normalize(expected);
+          return (
+            current === label || (!!current && label.startsWith(current + ","))
+          );
+        };
         const accepted = await until(
           node,
-          () =>
-            !expanded(node) && normalize(value(node)) === normalize(expected),
+          () => !expanded(node) && kept(),
           life.current,
           1500,
         );

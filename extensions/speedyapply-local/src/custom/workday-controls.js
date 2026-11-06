@@ -247,6 +247,31 @@ export function initializeWorkdayControls() {
     async function open(node, current, activate = true) {
       if (!current()) return false;
       if (activate && !popupHosts(node).length) JobsPageActions.click(node);
+      const ready = await promptWait(
+        () => {
+          if (!current()) return { cancelled: true };
+          if (roots(node).length) return "list";
+          // Workday retains a zero-height automation node after Escape while
+          // the input stays focused. It accepts Enter now; its list only mounts
+          // after that key. A loading responsive shell still has to finish.
+          return isPrompt(node) &&
+            !loading(node) &&
+            popupHosts(node).some((host) =>
+              host.matches(
+                '[data-automation-id="responsiveMonikerPrompt"][data-automation-mode="reactminimized"]',
+              ),
+            )
+            ? "minimized"
+            : null;
+        },
+        node,
+        current,
+      );
+      if (!ready || !current()) return false;
+      // Search callers send their one Enter after checking the input value.
+      // An unqueried options request needs Enter here to open the actual list.
+      if (!activate || ready === "list") return true;
+      press(node, "Enter");
       return (
         !!(await promptWait(
           () =>

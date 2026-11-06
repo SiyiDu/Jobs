@@ -465,3 +465,83 @@ test("employment place rules expand region names but reject another city, state 
     h.close();
   }
 });
+
+test("a postal-code place search queries the code and picks the Profile's own place", () => {
+  const h = setup("auto");
+  try {
+    const pick = h.w.JobsOptionMatch.pick;
+    for (const state of ["NY", "New York"]) {
+      const spec = h.w.JobsProfileAnswers.postalPlaceSpec({
+        postalCode: "10001",
+        city: "New York",
+        state,
+        country: "United States",
+      });
+      assert.equal(spec.query, "10001");
+      assert.equal(
+        pick(
+          [
+            "10001, Example Town, Example Region, ESP",
+            "10001, New York, NY, USA",
+          ],
+          spec,
+        )?.label,
+        "10001, New York, NY, USA",
+      );
+      assert.equal(pick(["10001, Other City, NY, USA"], spec), null);
+      assert.equal(pick(["10002, New York, NY, USA"], spec), null);
+    }
+    assert.equal(
+      h.w.JobsProfileAnswers.postalPlaceSpec({ city: "New York", state: "NY" }),
+      null,
+    );
+  } finally {
+    h.close();
+  }
+});
+
+test("SPL text drops only the characters its validator names, keeping line breaks", async () => {
+  const h = setup("text", { required: true });
+  try {
+    const field = h.doc.createElement("spl-internal-form-field");
+    const area = h.doc.createElement("textarea");
+    area.required = true;
+    h.input.replaceWith(area);
+    h.shadow.append(field);
+    const check = () => {
+      const bad = [...new Set(area.value.match(/[;<>{}\\]/g) || [])];
+      if (bad.length) {
+        field.setAttribute("errorstate", "");
+        field.textContent =
+          "Fixture question This field cannot contain following characters: " +
+          bad.join(", ");
+      } else {
+        field.removeAttribute("errorstate");
+        field.textContent = "Fixture question";
+      }
+    };
+    area.addEventListener("input", check);
+    const row = h.reader.scan()[0];
+    await h.reader.apply(row, "I build tools; I test them.\n\nSecond <line>");
+    assert.equal(area.value, "I build tools, I test them.\n\nSecond line");
+    assert.equal(h.reader.scan()[0].public.invalid, false);
+  } finally {
+    h.close();
+  }
+});
+
+test("SPL phone accepts the page's own formatting of the same digits", async () => {
+  const h = setup("phone", { required: true });
+  try {
+    h.input.addEventListener("input", () => {
+      const d = h.input.value.replace(/\D/g, "");
+      if (d.length === 10)
+        h.input.value = `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+    });
+    await h.reader.apply(h.reader.scan()[0], "5307610000");
+    assert.equal(h.input.value, "530 761 0000");
+    assert.equal(h.reader.scan()[0].public.invalid, false);
+  } finally {
+    h.close();
+  }
+});

@@ -28,13 +28,14 @@ async function successfactorsFillLogin(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   return jobsFillAccount(
     [
       { find: `#username`, value: accountSettings.accountEmail },
       { find: `#password`, value: accountSettings.accountPassword },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 async function successfactorsFillRegistration(
@@ -42,6 +43,7 @@ async function successfactorsFillRegistration(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   const country = JobsProfileAnswers.countrySpec(profile.addressData.country);
   return jobsFillAccount(
@@ -80,7 +82,7 @@ async function successfactorsFillRegistration(
       { find: `//select[contains(@id,'ituCode')]`, spec: country },
       { find: `//select[contains(@id,'country')]`, spec: country },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 // A field's input: the paged list inside its container, or its text box.
@@ -465,13 +467,21 @@ async function successfactorsRunApplication({
   jobsWaitForXPathNodes(`//input[@id='username']`).then(() =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
+      password: accountSettings.accountPassword,
+      version: accountSettings.accountVersion || 0,
+      credentialFields: "#username,#password",
       kind: document.querySelector("#password") ? "sign-in" : "reset",
       button: {
         find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
         name: "Sign In",
       },
-      fill: (canProceed, onFields) =>
-        successfactorsFillLogin(accountSettings, canProceed, onFields),
+      fill: (canProceed, onFields, writeOptions) =>
+        successfactorsFillLogin(
+          accountSettings,
+          canProceed,
+          onFields,
+          writeOptions,
+        ),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
@@ -480,13 +490,19 @@ async function successfactorsRunApplication({
   jobsWaitForXPathNodes(`//input[contains(@id,'userName')]`).then(async () =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
+      password: accountSettings.accountPassword,
+      version: accountSettings.accountVersion || 0,
       kind: "create-account",
-      fill: async (canProceed, onFields) =>
+      button: "#fbclc_createAccountButton",
+      credentialFields:
+        'input[id*="userName"],input[id*="emailConf"],input[id*="pwd"]',
+      fill: async (canProceed, onFields, writeOptions) =>
         successfactorsFillRegistration(
           await getProfile(),
           accountSettings,
           canProceed,
           onFields,
+          writeOptions,
         ),
       settings: autofillSettings,
       report: setMessage,

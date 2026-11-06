@@ -211,6 +211,64 @@ test("review Yes/No buttons write the original select and only confirmation cont
   }
 });
 
+for (const observed of [false, true])
+  test(`answered review publishes progress before retiring its card: observed=${observed}`, async () => {
+    const h = setup(
+      Array.from(
+        { length: 5 },
+        (_, i) =>
+          `<label>Fixture question ${i}<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>`,
+      ).join(""),
+    );
+    let storedPhase = "",
+      confirming = false;
+    const retiredPhases = [];
+    const presenter = h.w.JobsReviewPresenter;
+    h.w.JobsReviewPresenter = {
+      ...presenter,
+      show(data, action) {
+        if (!data) retiredPhases.push(storedPhase);
+        return presenter.show(data, action);
+      },
+    };
+    const options = {
+      async setMessage(phase) {
+        // The background stores status asynchronously, separately from review.
+        if (confirming && phase === "checking") await delay(30);
+        storedPhase = phase;
+      },
+    };
+    try {
+      await h.run(observed ? h.w.JobsAutomatic.observe(options) : options);
+      assert.equal(storedPhase, "ai-review");
+      const rows = [...h.shadow().querySelectorAll(".review-row")];
+      assert.equal(rows.length, 5);
+      for (const row of rows) {
+        row.querySelectorAll(".choice")[1].onclick({ isTrusted: true });
+        await until(
+          () => row.querySelector(".source").textContent === "你的回答",
+        );
+      }
+      await delay(50);
+      assert.equal(h.clicks(), 0, "the last answer cannot confirm or continue");
+      assert.equal(h.w.JobsAIReview.pending(), true);
+      assert.equal(storedPhase, "ai-review");
+      confirming = true;
+      assert.equal(await h.w.JobsAIReview.confirm(), true);
+      assert.deepEqual(
+        retiredPhases,
+        ["checking"],
+        "retiring the card must not uncover the old review status and blockers",
+      );
+      assert.equal(h.clicks(), 1);
+      assert.equal(storedPhase, "awaiting-transition");
+      assert.equal(await h.w.JobsAIReview.confirm(), false);
+      assert.equal(h.clicks(), 1);
+    } finally {
+      h.close();
+    }
+  });
+
 test("unverified suggestions stay blank when confirmation hands the page back without navigating", async () => {
   const h = setup(
     '<label>Current clearance*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label><label>Prior government employment*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',

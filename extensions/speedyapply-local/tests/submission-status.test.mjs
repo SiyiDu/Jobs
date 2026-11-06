@@ -5,6 +5,7 @@ import { JSDOM } from "jsdom";
 import { readModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 initializeJobMatchRules();
 initializeJobMatch();
@@ -44,7 +45,7 @@ test("a new receipt document restores this tab's pending outcome without a posti
       },
       storage: {
         session: { get: async (key) => ({ [key]: session[key] }) },
-        local: { get: async () => ({}) },
+        local: { get: async (key) => ({ [key]: session[key] }) },
       },
     },
   });
@@ -221,6 +222,48 @@ test("an unconfirmed click does not mask returned-step filling, review or valida
   assert.equal(statuses().at(-1).phase, "in-progress");
 });
 
+test("historical confirmation stays advisory beside current errors and never invites resubmission", async (t) => {
+  const { w, present, statuses } = presenter(t);
+  w.JobsJobMatch = JobsJobMatch;
+  w.JobsPageSession = {
+    blockers: () => [
+      {
+        fieldId: "upload",
+        question: "Required document",
+        reason: "required-empty",
+      },
+    ],
+  };
+  present.run("started", () => {});
+  await present("previously-confirmed");
+  assert.equal(statuses().at(-1).phase, "previously-confirmed");
+  assert.match(statuses().at(-1).text, /此前已投递成功/);
+  assert.equal(statuses().at(-1).canFill, false);
+  for (const phase of [
+    "in-progress",
+    "complete-required",
+    "form-error",
+    "submission-error",
+  ]) {
+    await present(phase);
+    assert.equal(statuses().at(-1).phase, phase);
+    assert.match(statuses().at(-1).text, /此前已投递成功；当前页面：/);
+  }
+  assert.equal(statuses().at(-1).blockers[0].fieldId, "upload");
+  // A delayed lookup must not hide an error that was already visible.
+  await present("previously-confirmed");
+  assert.equal(statuses().at(-1).phase, "submission-error");
+  for (const phase of [null, "page-complete", "ready-next", "ready-submit"]) {
+    await present(phase);
+    assert.equal(statuses().at(-1).phase, "previously-confirmed");
+    assert.match(statuses().at(-1).text, /请勿重复提交/);
+  }
+  w.history.replaceState({}, "", posting.replace("R123", "R456"));
+  await present("in-progress");
+  assert.equal(statuses().at(-1).text, "正在填写");
+  assert.equal(statuses().at(-1).canFill, true);
+});
+
 function receiptPage(t, html, respond) {
   const w = new JSDOM(html, { url: home, runScripts: "outside-only" }).window;
   t.after(() => {
@@ -351,7 +394,8 @@ function background({
     publicJobUrl,
     chrome: {
       storage: {
-        session: {
+        session: { get: async () => ({}), remove: async () => {} },
+        local: {
           get: async (key) => ({ [key]: session[key] }),
           set: async (data) => Object.assign(session, data),
           remove: async (key) => delete session[key],
@@ -467,6 +511,12 @@ test("the Workday Review submit listener survives a re-rendered footer and reads
   w.jobsReportJobTitle = async () => false;
   w.jobsSaveApplicationRecord = async (value) => records.push(value);
   w.eval(config);
+  w.eval(
+    await readWithDependencies(
+      new URL("../src/custom/control-fields.js", import.meta.url),
+      "utf8",
+    ),
+  );
   w.eval(workday);
   await w.workdayTrackReviewSubmitClick();
   await w.workdayTrackReviewSubmitClick();

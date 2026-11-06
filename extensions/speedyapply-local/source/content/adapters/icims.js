@@ -427,13 +427,17 @@ async function icimsRunApplication({
     `//main[@class= '_widget login-id' or @class= '_widget login']`,
   ).then(() =>
     jobsAccountStep({
-      fill: (canProceed) =>
+      email: accountSettings.accountEmail,
+      password: accountSettings.accountPassword,
+      version: accountSettings.accountVersion || 0,
+      credentialFields: "#username,#password,#email,#auth-entry-email-input",
+      fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
             { find: `#username`, value: accountSettings.accountEmail },
             { find: `#password`, value: accountSettings.accountPassword },
           ],
-          { canProceed },
+          { canProceed, onFields, ...writeOptions },
         ),
       settings: autofillSettings,
       report: setMessage,
@@ -442,9 +446,13 @@ async function icimsRunApplication({
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_LoginPage')]`).then(() =>
     jobsAccountStep({
+      email: accountSettings.accountEmail,
+      password: accountSettings.accountPassword,
+      version: accountSettings.accountVersion || 0,
+      credentialFields: "#username,#password,#email,#auth-entry-email-input",
       kind: "identify",
       button: 'input#enterEmailSubmitButton[type="submit"]',
-      fill: (canProceed) =>
+      fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
             { find: `#email`, value: accountSettings.accountEmail },
@@ -452,7 +460,7 @@ async function icimsRunApplication({
             { find: `#accept_gdpr`, topic: "consent" },
             { find: `#gdpr_consent_type`, topic: "consent" },
           ],
-          { canProceed },
+          { canProceed, onFields, ...writeOptions },
         ),
       settings: autofillSettings,
       report: setMessage,

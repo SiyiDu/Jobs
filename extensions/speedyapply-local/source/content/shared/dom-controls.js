@@ -6,8 +6,9 @@ import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import {
-  accountFieldOwned,
-  accountFieldWritten,
+  accountFieldHolds,
+  accountFieldWriting,
+  accountFieldManaged,
 } from "../../../src/custom/account-observation.js";
 
 // Waits and watchers belong to the page lifecycle that created them. Pausing
@@ -69,14 +70,17 @@ function jobsWaitForCssNodes(selector, root = document) {
 // checkboxes use the ordinary answer service, without sending account fields.
 // Each field is a CSS selector, an XPath (starting with / or () or a
 // function, with a text value, a check, or a spec chosen from its options.
-// A credential the person or the browser's password manager already entered
-// stays theirs. The result tells an account step whether this fill entered
-// every credential itself, which it needs before pressing the step's button.
+// A field that already holds something else, from the person or a password
+// manager, stays theirs; one already holding the default credential counts
+// as entered. The result tells an account step whether every credential is
+// the default account's, which it needs before pressing the step's button.
 async function jobsFillAccount(
   fields,
   {
     canProceed = /** @type {() => boolean} */ (() => true),
     onFields = (_nodes) => {},
+    overwrite = false,
+    emailOnly = false,
   } = {},
 ) {
   const signal = pageLifecycle;
@@ -104,6 +108,11 @@ async function jobsFillAccount(
   for (const { node, value, checked, spec, topic } of located) {
     if (!live()) break;
     if (!node) continue;
+    if (
+      emailOnly &&
+      (node.type === "password" || topic || checked !== undefined || spec)
+    )
+      continue;
     if (topic === "consent") {
       node.dataset.jobsTopic = topic;
       await fillAccountConsent(node, live);
@@ -115,21 +124,24 @@ async function jobsFillAccount(
         canProceed: live,
       });
     else if (value) {
-      if (/** @type {HTMLInputElement} */ (node).value || autofilled(node)) {
-        if (accountFieldOwned(node)) {
+      if (
+        !overwrite &&
+        /** @type {HTMLInputElement} */ (node.value || autofilled(node))
+      ) {
+        if (accountFieldHolds(node, value)) {
           entered++;
           credentialNodes.push(node);
         } else kept++;
         continue;
       }
+      accountFieldWriting(node);
       const written = await JobsControlFields.writeText(node, value, {
         keyboard: true,
         click: true,
-        canProceed: live,
+        canProceed: () => live() && accountFieldManaged(node),
       });
-      if (written) {
+      if (written && accountFieldManaged(node)) {
         entered++;
-        accountFieldWritten(node);
         credentialNodes.push(node);
       }
     }

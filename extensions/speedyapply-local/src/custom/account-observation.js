@@ -1,52 +1,90 @@
-// Provenance, never credential values. Only input events from the person
-// invalidate a default value; synthetic events from our writer do not.
+import { JobsOperator } from "./operator-state.js";
+
+// The default account is in use exactly when the fields hold its credentials.
+// Sites re-render inputs and password managers refill them, so which node
+// received a value, or who typed it, proves nothing about whose account it is.
+export function accountFieldHolds(node, value) {
+  if (!value || !node.value) return false;
+  return node.type === "password"
+    ? node.value === value
+    : node.value.trim().toLowerCase() === value.trim().toLowerCase();
+}
+// Only an in-progress write follows its node: a person typing into the field
+// while it is being written stops the write.
 const written = new WeakMap();
-export function accountFieldOwned(node) {
+export function accountFieldManaged(node) {
   return written.get(node)?.edited === false;
 }
-export function accountFieldWritten(node) {
+export function accountFieldWriting(node) {
   const state = { edited: false };
   written.set(node, state);
   node.addEventListener("input", (event) => {
     if (event.isTrusted) state.edited = true;
   });
 }
-
+// Only declared controls and person-origin keyboard actions teach choices.
+// Native submit can be trusted after script click/requestSubmit: never listen
+// to it, nor infer a submit from a button's default type or userActivation.
 export function observeAccount(
   nodes,
-  { live, signal, target, pressed, edited },
+  {
+    live,
+    signal,
+    target,
+    pressed,
+    edited,
+    links = () => [],
+    providers = () => [],
+    switched = (_kind) => {},
+    chosen = (_provider) => {},
+  },
 ) {
-  const forms = new Set(
-    nodes.map((node) => node.closest("form")).filter(Boolean),
-  );
+  let enterButton = null;
+  const fields = () => (typeof nodes === "function" ? nodes() : nodes);
+  const person = (event) =>
+    event.isTrusted && live() && JobsOperator.canLearn();
   const input = (event) => {
-    if (!event.isTrusted || !live() || !nodes.includes(event.target)) return;
-    const state = written.get(event.target);
+    if (!person(event) || !fields().includes(event.target)) return;
+    const state = written.get(event.target),
+      owned = state?.edited === false;
     if (state) state.edited = true;
-    edited();
+    edited({ owned, node: event.target });
   };
   const click = (event) => {
-    if (!event.isTrusted || !live()) return;
-    const control = event.target.closest?.(
-      'button,input[type="submit"],[role="button"]',
-    );
-    const declared = target?.();
-    if (
-      (declared && control === declared) ||
-      (control?.type === "submit" && forms.has(control.form))
-    )
-      pressed();
+    if (!person(event)) return;
+    const hit = (node) =>
+      node && (node === event.target || node.contains(event.target));
+    const provider = providers().find((item) => hit(item.node));
+    if (provider) return chosen(provider.kind);
+    const link = links().find((item) => hit(item.node));
+    if (link) return switched(link.kind);
+    const button = target?.();
+    // Enter can produce a trusted implicit click in the same event turn.
+    if (event.detail === 0 && button === enterButton) return;
+    if (hit(button)) pressed();
   };
-  const submit = (event) => {
-    if (event.isTrusted && live() && forms.has(event.target)) pressed();
+  const keydown = (event) => {
+    if (
+      person(event) &&
+      event.key === "Enter" &&
+      !event.isComposing &&
+      !event.repeat &&
+      fields().includes(event.target)
+    ) {
+      enterButton = target?.();
+      setTimeout(() => {
+        enterButton = null;
+      }, 0);
+      pressed();
+    }
   };
   document.addEventListener("input", input, true);
   document.addEventListener("click", click, true);
-  document.addEventListener("submit", submit, true);
+  document.addEventListener("keydown", keydown, true);
   const stop = () => {
     document.removeEventListener("input", input, true);
     document.removeEventListener("click", click, true);
-    document.removeEventListener("submit", submit, true);
+    document.removeEventListener("keydown", keydown, true);
   };
   signal?.addEventListener("abort", stop, { once: true });
   return stop;

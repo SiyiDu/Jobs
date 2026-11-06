@@ -158,3 +158,40 @@ test("captions and option echoes add no condition; extra explanation still goes 
     );
   }
 });
+
+test("a date control's own state text does not hide the start-date fact; real instructions still do", () => {
+  const dated = {
+    ...profile,
+    applicationData: { earliestStartDate: "2027-05-17" },
+  };
+  for (const question of [
+    "When would you be available to start?*",
+    "Available Start Date*",
+    "When are you available to start?",
+  ])
+    for (const description of [
+      "current value is MM/DD/YYYY / /",
+      "MM/DD/YYYY",
+      "current value is 05/17/2027 / /",
+    ])
+      assert.equal(
+        JobsProfileAnswers.resolve(question, dated, {
+          inputType: "date",
+          description,
+        })?.answer,
+        "2027-05-17",
+        question + " | " + description,
+      );
+  assert.equal(
+    JobsProfileAnswers.resolve(
+      "When would you be available to start?*",
+      dated,
+      {
+        inputType: "date",
+        description:
+          "Enter the date you could begin a full-time position after graduation",
+      },
+    ),
+    null,
+  );
+});

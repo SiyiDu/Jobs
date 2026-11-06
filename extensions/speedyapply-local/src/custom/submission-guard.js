@@ -98,7 +98,9 @@ export function initializeSubmissionGuard() {
         url: location.href,
       });
       if (reply?.error || !reply?.data?.id)
-        throw Error(reply?.error || "无法建立提交保护");
+        throw Object.assign(Error(reply?.error || "无法建立提交保护"), {
+          code: reply?.code,
+        });
       submissionGuard = reply.data.id;
     }
     signal.throwIfAborted();

@@ -3,11 +3,13 @@ import {
   isPanel,
   panelKey,
   readPanelRecord,
-  storePanelRecord,
+  storePanelStatus,
   notifyPanel,
 } from "./panel-state.js";
 import { readOperator } from "./operator-background.js";
 import { readCompletionIssues } from "./completion-issues.js";
+import { isWorkdayReceipt } from "./receipt-sites.js";
+import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
 
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -138,7 +140,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             throw Error("Application location changed");
         }
       }
-      await storePanelRecord(sender.tab.id, "status", {
+      await storePanelStatus(sender.tab.id, {
         id: message.id,
         documentId: sender.documentId,
         url: tab.url,
@@ -280,9 +282,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       } catch {}
     }
     // The posting's own title and employer, recorded by the page; display only.
-    const job = /** @type {{title?:string,company?:string}|undefined} */ (
-      (await chrome.storage.session.get("job_" + tab.id))["job_" + tab.id]
-    );
+    let job =
+      /** @type {{title?:string,company?:string,appUrl?:string}|undefined} */ (
+        (await chrome.storage.session.get("job_" + tab.id))["job_" + tab.id]
+      );
+    if (isWorkdayReceipt(tab.url)) {
+      job = submissionJobForPage(job, await readSubmitAttempt(tab.id), tab.url);
+    }
     return {
       status: status?.url === tab.url ? status : null,
       loading: tab.status === "loading",

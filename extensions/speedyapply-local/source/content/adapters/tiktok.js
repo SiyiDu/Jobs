@@ -39,14 +39,22 @@ async function tiktokRunApplication({
       () =>
         jobsAccountStep({
           email: accountSettings.accountEmail,
+          password: accountSettings.accountPassword,
+          credentialFields: "input#email,input#password",
+          version: accountSettings.accountVersion || 0,
           kind: /\/create-?account/i.test(location.pathname)
             ? "create-account"
             : /\/reset-?password/i.test(location.pathname)
               ? "reset"
               : "sign-in",
           button: 'button[data-test="signInBtn"]',
-          fill: (canProceed, onFields) =>
-            tiktokFillAccount(accountSettings, canProceed, onFields),
+          fill: (canProceed, onFields, writeOptions) =>
+            tiktokFillAccount(
+              accountSettings,
+              canProceed,
+              onFields,
+              writeOptions,
+            ),
           settings: autofillSettings,
           report: setMessage,
           ctx: context,
@@ -77,6 +85,7 @@ async function tiktokFillAccount(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   return jobsFillAccount(
     [
@@ -84,7 +93,7 @@ async function tiktokFillAccount(
       { find: `input#password`, value: accountSettings.accountPassword },
       { find: `input.atsx-checkbox-input`, topic: "consent" },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 async function tiktokFillApplication(profile, canProceed = () => true) {

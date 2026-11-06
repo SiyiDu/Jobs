@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { memoryFixture } from "./helpers/account-flow.mjs";
 import { JSDOM } from "jsdom";
 import { readModule, functionBlock } from "./helpers/module-source.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
@@ -40,6 +41,11 @@ function sessionStorage() {
   globalThis.chrome = {
     storage: {
       session: {
+        get: async () => ({}),
+        getKeys: async () => [],
+        remove: async () => {},
+      },
+      local: {
         get: async (key) =>
           values.has(key) ? { [key]: structuredClone(values.get(key)) } : {},
         set: async (entries) => {
@@ -206,7 +212,7 @@ const controls = await readModule(
   new URL("../source/content/shared/dom-controls.js", import.meta.url),
   "utf8",
 );
-const steps = await readModule(
+const steps = await readWithDependencies(
   new URL("../source/content/shared/application-steps.js", import.meta.url),
   "utf8",
 );
@@ -221,21 +227,19 @@ function page(html, url = login) {
     pretendToBeVisual: true,
   }).window;
   const attempts = [];
+  const backend = memoryFixture();
+  backend.sender.url = url;
+  backend.current.email = "applicant@example.test";
+  const ready = backend.act("submitted", { mode: "default" });
   w.chrome = {
     runtime: {
       sendMessage: async (message) => {
         attempts.push(message.action);
+        await ready;
+        if (w.attempted && !(await backend.read()).flow.login)
+          await backend.claim("login");
         return {
-          data:
-            message.action === "read"
-              ? {
-                  remembered: true,
-                  registered: !!w.attempted,
-                  ownCredentials: false,
-                }
-              : message.action === "check"
-                ? { attempted: !!w.attempted }
-                : { ok: true },
+          data: await backend.api.act(backend.sender, message.action, message),
         };
       },
     },
@@ -307,8 +311,8 @@ test("Workday Sign In is pressed once when the person's settings allow it and th
       account.accountPassword,
     ]);
     assert.equal(presses, 1);
-    assert.deepEqual(reports, ["sign-in-tried"]);
-    assert.deepEqual(attempts, ["read", "check", "begin", "registered"]);
+    assert.deepEqual(reports, ["sign-in-attempted"]);
+    assert.deepEqual(attempts, ["read", "claim", "read"]);
   } finally {
     w.close();
   }
@@ -333,7 +337,7 @@ test("Workday sign-in leaves the click to the person when their settings, their 
       settings: { autoClickNextPage: true },
       attempted: true,
       expected: "sign-in-attempted",
-      attempts: ["read", "check"],
+      attempts: ["read"],
     },
   ]) {
     const { w, attempts, value } = page(signIn);
@@ -380,8 +384,8 @@ test("a Sign In that does not leave the form is reported once and never pressed 
       { autoClickNextPage: true },
       (phase) => reports.push(phase),
     );
-    assert.deepEqual(reports, ["sign-in-tried"]);
-    assert.deepEqual(attempts, ["read", "check", "begin", "registered"]);
+    assert.deepEqual(reports, ["sign-in-attempted"]);
+    assert.deepEqual(attempts, ["read", "claim", "read"]);
   } finally {
     w.close();
   }

@@ -18,6 +18,7 @@ import {
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
 import { jobsTrackApplicationOnUnload } from "../shared/response-capture.js";
 import { jobsSaveApplicationRecord } from "../shared/runtime-messages.js";
+import { greenhouseHostedRunApplication } from "../shared/greenhouse-hosted-form.js";
 
 var greenhouseQuestionLabelXPath = `(//div[contains(@class, "application--questions")])[2]//label[contains(@id, "question_") and contains(@id, "-label")]`;
 // Greenhouse job boards run as one page pipeline. This adapter declares where
@@ -798,6 +799,14 @@ async function greenhouseRunApplication({
     autofillSettings.saveApplications,
   );
   if (greenhouseConfirmationJobUrl()) return;
+  if (
+    document.querySelector(JobsPlatformConfig.structure.greenhouse.hostedRoot)
+  )
+    return greenhouseHostedRunApplication({
+      getProfile,
+      setMessage,
+      autofillSettings,
+    });
   // Both Greenhouse forms run as one page pipeline: declared Profile facts
   // and the question block by rule, then AI for remaining required answers,
   // review and navigation. Filling starts once the page has loaded and the

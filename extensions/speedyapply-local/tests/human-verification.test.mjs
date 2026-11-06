@@ -68,6 +68,36 @@ test("hCaptcha reads only its own response presence", (t) => {
   h.root.querySelector("textarea").value = "synthetic-response";
   assert.equal(h.state().pending, false);
 });
+test("provider containers without a visible verification frame do not request human action", (t) => {
+  const h = fixture(
+    t,
+    '<div class="g-recaptcha"></div><div class="h-captcha"></div>',
+  );
+  assert.deepEqual(h.state(), { present: false, pending: false });
+  h.root.querySelector(".g-recaptcha").innerHTML =
+    '<iframe style="display:none" src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe>';
+  h.root.querySelector(".h-captcha").innerHTML =
+    '<iframe title="Widget containing checkbox for hCaptcha security challenge" src="https://newassets.hcaptcha.com/captcha/v1/synthetic/static/hcaptcha-enclave.html" style="position:fixed;inset:0;visibility:hidden"></iframe>'.repeat(
+      2,
+    );
+  assert.deepEqual(h.state(), { present: false, pending: false });
+});
+test("a visible fixed verification frame still requires a person inside a zero-height container", (t) => {
+  const h = fixture(
+    t,
+    '<div class="h-captcha" style="height:0"><iframe title="Widget containing checkbox for hCaptcha security challenge" src="https://newassets.hcaptcha.com/captcha/v1/synthetic/static/hcaptcha-enclave.html" style="position:fixed;inset:0;visibility:visible"></iframe><textarea hidden name="h-captcha-response"></textarea></div>',
+  );
+  assert.deepEqual(h.state(), { present: true, pending: true });
+  h.root.querySelector("textarea").value = "synthetic-response";
+  assert.deepEqual(h.state(), { present: true, pending: false });
+});
+test("an invisible background frame cannot hide a visible checkbox in the same container", (t) => {
+  const h = fixture(
+    t,
+    '<div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=invisible"></iframe><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe></div>',
+  );
+  assert.deepEqual(h.state(), { present: true, pending: true });
+});
 test("programmatic response updates and expiration are observed without events or page writes", async (t) => {
   const h = fixture(t, recaptcha());
   let changed = 0;

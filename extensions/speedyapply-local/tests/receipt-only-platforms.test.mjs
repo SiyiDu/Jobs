@@ -1,3 +1,4 @@
+import { storage as memoryStorage } from "./helpers/account-flow.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -276,6 +277,7 @@ test("explicit success containers retain their own visibility scope when receipt
   );
 });
 function background() {
+  const local = memoryStorage();
   const storage = {},
     records = [];
   let live,
@@ -297,7 +299,10 @@ function background() {
       assertCurrent() {},
       commit: async (_epoch, data) => session.set(data),
     },
-    chrome: { storage: { session }, tabs: { sendMessage: async () => live } },
+    chrome: {
+      storage: { session, local },
+      tabs: { sendMessage: async () => live },
+    },
     JobsSync: {
       resolveJob: async () => {
         duringResolve();
@@ -310,6 +315,7 @@ function background() {
   return {
     ctx,
     storage,
+    local: local.values,
     records,
     setLive: (value) => {
       live = value;
@@ -347,7 +353,7 @@ test("visiting a posting and clicking submit never writes applied; a later live 
     "jobs:receipt-submit-observed",
   );
   assert.equal(h.records.length, 0);
-  assert.equal(h.storage["jobsTabSubmit:7"].jobUrl, posting);
+  assert.equal(h.local["jobsTabSubmit:7"].jobUrl, posting);
   h.setLive({ url: receipt, quote: acceptance });
   await h.ctx.recordSubmittedNotice(
     { url: receipt, quote: acceptance },
@@ -377,8 +383,7 @@ test("unattributed, old, other-tenant, other-tab and different-job notices never
     await observe(h, posting);
     if (variant !== "no-attempt")
       await observe(h, posting, "jobs:receipt-submit-observed");
-    if (variant === "expired")
-      h.storage["jobsTabSubmit:7"].at -= 31 * 60 * 1000;
+    if (variant === "expired") h.local["jobsTabSubmit:7"].at -= 31 * 60 * 1000;
     const url =
       variant === "other-tenant"
         ? receipt.replace("fixture.", "other.")
@@ -417,7 +422,7 @@ test("navigating to another posting or a listing clears the previous pending ass
     "a related-job link is not an application alias",
   );
   await observe(h, posting.replace("123", "456"));
-  assert.equal(h.storage["jobsTabSubmit:7"], undefined);
+  assert.equal(h.local["jobsTabSubmit:7"], undefined);
   assert.match(h.storage["jobsReceiptContext:7"].jobUrl, /456$/);
   await observe(h, "https://fixture.avature.net/careers/SearchJobs");
   assert.equal(h.storage["jobsReceiptContext:7"], undefined);
@@ -449,7 +454,7 @@ test("an observed Intuit apply link keeps its original board identity across the
     sender(original),
   );
   await observe(h, target, "jobs:receipt-submit-observed");
-  assert.equal(h.storage["jobsTabSubmit:7"].jobUrl, original);
+  assert.equal(h.local["jobsTabSubmit:7"].jobUrl, original);
   const live = {
     url: target,
     quote: acceptance,

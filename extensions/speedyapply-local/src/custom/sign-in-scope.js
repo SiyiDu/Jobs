@@ -9,6 +9,8 @@ export function signInPlatform(url) {
     return "tiktok";
   if (/(^|\.)dayforcehcm\.com$/.test(host)) return "dayforce";
   if (/(^|\.)ultipro\.(?:com|ca)$/.test(host)) return "ultipro";
+  if (/(^|\.)icims\.com$/.test(host)) return "icims";
+  if (/(^|\.)eightfold\.ai$/.test(host)) return "eightfold";
   return "";
 }
 

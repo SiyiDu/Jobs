@@ -8,8 +8,9 @@ let initialized = false;
 export function initializeTagControls() {
   if (initialized) return;
   initialized = true;
-  // Seek and UltiPro skill lists. Page adapters own opening/saving; adding a tag
-  // and reading its actual list entry are shared with AI and remote operations.
+  // Seek and UltiPro skill lists, and react-tagsinput boxes (Paylocity) where
+  // Enter turns the typed text into a tag. Page adapters own opening/saving;
+  // adding a tag and reading its actual entry are shared with AI and remote operations.
   (() => {
     const states = new WeakMap();
     const text = (value) =>
@@ -34,6 +35,18 @@ export function initializeTagControls() {
       if (!node?.matches) return null;
       const doc = node.ownerDocument,
         host = doc.location.hostname;
+      if (
+        node.matches(".react-tagsinput") &&
+        node.querySelector("input.react-tagsinput-input")
+      )
+        return {
+          kind: "react-tagsinput",
+          input: node.querySelector("input.react-tagsinput-input"),
+          list: node,
+          tags: ".react-tagsinput-tag",
+          enter: true,
+          editing: true,
+        };
       if (/(^|\.)seek\.com\.au$/.test(host)) {
         const drawer = doc.querySelector(
           '[data-automation="skills-form-drawer"]',
@@ -76,7 +89,7 @@ export function initializeTagControls() {
       const doc = scope.ownerDocument || scope;
       const nodes = [
         ...scope.querySelectorAll(
-          '[data-automation="skills-form-drawer"],[data-automation="skill-section"]',
+          '[data-automation="skills-form-drawer"],[data-automation="skill-section"],.react-tagsinput',
         ),
         ...allXp(doc, ultiRegion).filter(
           (node) => scope === doc || scope.contains(node),
@@ -93,7 +106,11 @@ export function initializeTagControls() {
       return text(copy.textContent);
     }
     function value(node) {
-      return [...(info(node)?.list?.querySelectorAll(":scope > li") || [])]
+      const details = info(node);
+      return [
+        ...(details?.list?.querySelectorAll(details.tags || ":scope > li") ||
+          []),
+      ]
         .map(label)
         .filter(Boolean);
     }
@@ -138,12 +155,21 @@ export function initializeTagControls() {
       return {
         type: "select-multiple",
         component: details.kind + "-skills",
-        question: "Skills",
+        question:
+          (details.kind === "react-tagsinput" &&
+            text(
+              node.parentElement?.querySelector(":scope > label")?.textContent,
+            )) ||
+          "Skills",
         value: selected,
         required,
         requiredKnown,
         readable: !!details.list,
-        supported: !!(details.editing && details.input && details.add),
+        supported: !!(
+          details.editing &&
+          details.input &&
+          (details.add || details.enter)
+        ),
         disabled,
         invalid: controls.some(
           (item) => item.getAttribute("aria-invalid") === "true",
@@ -192,12 +218,33 @@ export function initializeTagControls() {
         ? JobsDiagnostics.perform("click", () => node, run)
         : run();
     }
-    function write(input, answer, entry, current) {
+    function press(input, key) {
+      const run = () => {
+        for (const type of ["keydown", "keypress", "keyup"])
+          input.dispatchEvent(
+            new input.ownerDocument.defaultView.KeyboardEvent(type, {
+              key,
+              code: key,
+              keyCode: 13,
+              which: 13,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        return input;
+      };
+      return JobsDiagnostics?.perform
+        ? JobsDiagnostics.perform("key", () => input, run)
+        : run();
+    }
+    function write(input, answer, entry, current, blur = true) {
       entry.writing++;
       const run = () =>
         JobsControlFields.writeText(input, answer, {
           keyboard: true,
           click: true,
+          // A box that turns text into a tag on blur clears it there; Enter commits instead.
+          blur,
           canProceed: current,
         });
       const result = JobsDiagnostics?.perform
@@ -218,7 +265,12 @@ export function initializeTagControls() {
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       const details = info(node);
-      if (!details?.editing || !details.input || !details.add) return null;
+      if (
+        !details?.editing ||
+        !details.input ||
+        !(details.add || details.enter)
+      )
+        return null;
       const entry = record(node),
         doc = node.ownerDocument,
         url = doc.location.href,
@@ -231,17 +283,22 @@ export function initializeTagControls() {
         doc.location.href === url &&
         !node.closest('[hidden],[inert],[aria-hidden="true"]') &&
         !details.input.disabled &&
-        !details.add.disabled &&
         details.input.getAttribute("aria-disabled") !== "true" &&
-        details.add.getAttribute("aria-disabled") !== "true";
+        (!details.add ||
+          (!details.add.disabled &&
+            details.add.getAttribute("aria-disabled") !== "true"));
       if (!current()) return null;
       const matches = () =>
         value(node).some((label) => lower(label) === lower(answer));
-      if (!(await write(details.input, answer, entry, current)) || !current())
+      if (
+        !(await write(details.input, answer, entry, current, !details.enter)) ||
+        !current()
+      )
         return null;
       entry.writing++;
       try {
-        click(details.add);
+        if (details.add) click(details.add);
+        else press(details.input, "Enter");
       } finally {
         entry.writing--;
       }
@@ -273,7 +330,12 @@ export function initializeTagControls() {
       )
         return null;
       const details = info(node);
-      if (!details?.editing || !details.list || !details.input || !details.add)
+      if (
+        !details?.editing ||
+        !details.list ||
+        !details.input ||
+        !(details.add || details.enter)
+      )
         return null;
       const existing = value(node),
         desired = answers.map(text);

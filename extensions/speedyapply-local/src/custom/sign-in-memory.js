@@ -1,83 +1,222 @@
 import { signInScope } from "./sign-in-scope.js";
-import { signInAttempt, clearSignInAttempts } from "./application-run.js";
+import { clearSignInAttempts } from "./application-run.js";
+import {
+  accountRunKey,
+  accountRunPrefix,
+  emptyAccountRun,
+  changeAccountRun,
+} from "./account-run.js";
 
 const prefix = "jobsSignInMemory:";
 const keys = async (storage) =>
   storage.getKeys ? storage.getKeys() : Object.keys(await storage.get(null));
-const empty = () => ({ registered: false, ownCredentials: false });
-
-// Observed actions only. Passwords and login outcomes never enter this store.
+const humanActions = new Set([
+  "submitted",
+  "edit",
+  "switch",
+  "provider",
+  "reset",
+]);
+// Long-term choices are taught only by person actions. All automatic claims
+// are serialized with those choices in the application store by application/scope.
 export function createSignInMemory({ local, session, context }) {
   let queue = Promise.resolve();
+  let migrated = false;
   const serial = (run) => {
     const result = queue.catch(() => {}).then(run);
     queue = result;
     return result;
   };
   const migrate = async () => {
+    if (migrated) return;
     await session.remove(
       (await keys(session)).filter((key) =>
         /^jobsSignIn(?:(?:Pending|Claims))?:/.test(key),
       ),
     );
-    const names = (await keys(local)).filter((key) => key.startsWith(prefix));
-    for (const key of names) {
-      const record = (await local.get(key))[key];
-      if (["allowed", "blocked"].includes(record?.state))
+    for (const key of (await keys(local)).filter((key) =>
+      key.startsWith(prefix),
+    )) {
+      const old = (await local.get(key))[key];
+      if (old && !old.mode)
         await local.set({
           [key]: {
-            registered: true,
-            ownCredentials: false,
-            email: record.email,
-            at: record.at,
+            mode: old.ownCredentials
+              ? "own"
+              : old.registered || ["allowed", "blocked"].includes(old.state)
+                ? "default"
+                : "unknown",
+            email: old.email,
+            version: 0,
+            modeAt: old.at || 0,
+            revision: 0,
           },
         });
     }
+    migrated = true;
   };
-  async function act(sender, action, { email = undefined } = {}) {
+  async function act(sender, action, options = {}) {
     await migrate();
-    const scope = signInScope(sender.url),
-      current = await context(sender);
+    const current = await context(sender),
+      scope = signInScope(sender.url);
     const key =
-      scope && current.profileId && current.email
+      scope && current.profileId
         ? prefix + JSON.stringify([current.profileId, scope])
         : null;
-    const saved = key && (await local.get(key))[key];
-    const record =
-      saved?.email === current.email
-        ? {
-            registered: saved.registered === true,
-            ownCredentials: saved.ownCredentials === true,
-          }
-        : empty();
-    if (action === "read") return { remembered: !!key, ...record };
-    if (!["registered", "own", "reset"].includes(action))
+    const saved = key ? (await local.get(key))[key] || {} : {};
+    const version =
+      current.version ??
+      (await local.get("autofillAccount")).autofillAccount?.accountVersion ??
+      0;
+    const mode =
+      saved.mode === "own"
+        ? "own"
+        : saved.mode === "default" &&
+            saved.email === current.email &&
+            saved.version === version
+          ? "default"
+          : "unknown";
+    const runKey = accountRunKey(current.applicationId, sender.url);
+    let flow = {
+      ...emptyAccountRun(),
+      ...(runKey ? (await session.get(runKey))[runKey] : {}),
+    };
+    // Keep an automatic login used by a pre-upgrade document consumed.
+    const oldKey =
+      "jobsApplicationSignIn:" +
+      current.applicationId +
+      ":" +
+      (scope || new URL(sender.url).host) +
+      ":sign-in";
+    if (!flow.login && (await session.get(oldKey))[oldKey]) flow.login = true;
+    const read = () => ({
+      remembered: !!key,
+      active: current.active,
+      mode,
+      provider: saved.provider || "",
+      version,
+      defaultsCurrent:
+        options.email === undefined || options.email === current.email,
+      revision: saved.revision || 0,
+      registered: mode !== "unknown",
+      ownCredentials: mode === "own",
+      flow,
+    });
+    if (action === "read") {
+      // A remembered account establishes the login direction even when its
+      // credentials or the next click belong to the person. No action is used.
+      if (
+        current.active &&
+        runKey &&
+        ["sign-in", "create-account"].includes(options.kind) &&
+        mode !== "unknown"
+      ) {
+        flow = changeAccountRun(flow, "plan").next;
+        await session.set({ [runKey]: flow });
+      }
+      return read();
+    }
+    if (![...humanActions, "claim"].includes(action))
       throw Error("Unknown sign-in action");
+    if (!runKey || !current.active) return { ok: false };
     if (
-      !key ||
-      !current.active ||
-      (email !== undefined && email !== current.email)
+      humanActions.has(action) &&
+      current.actor &&
+      (current.actor.mode !== "person" ||
+        options.actorEpoch !== current.actor.epoch)
     )
       return { ok: false };
-    if (action === "reset" && !record.ownCredentials) return { ok: false };
-    const next = {
-      ...record,
-      ...(action === "registered"
-        ? { registered: true }
-        : { ownCredentials: action === "own" }),
-      email: current.email,
-      at: Date.now(),
+    const usesDefault =
+      action === "reset" ||
+      (action === "claim" && options.automatic === "login") ||
+      (action === "submitted" && options.mode === "default");
+    if (
+      usesDefault &&
+      options.version !== undefined &&
+      options.version !== version
+    )
+      return { ok: false };
+    if (
+      usesDefault &&
+      options.email !== undefined &&
+      options.email !== current.email
+    )
+      return { ok: false };
+    if (action === "claim") {
+      if (
+        options.revision !== (saved.revision || 0) ||
+        options.flowRevision !== flow.revision
+      )
+        return { ok: false };
+      const allowed =
+        options.automatic === "entry"
+          ? saved.provider === "email"
+          : options.automatic === "switch"
+            ? mode !== "unknown"
+            : mode === "default";
+      if (!allowed) return { ok: false };
+    }
+    const at = Number(options.at) || Date.now();
+    const change = changeAccountRun(flow, action, { ...options, at });
+    if (!change.ok) return { ok: false };
+    const next = { ...saved, mode: saved.mode || "unknown" };
+    let remember = false;
+    if (action === "submitted" || action === "reset") {
+      if (
+        !key ||
+        (action === "submitted" && !["default", "own"].includes(options.mode))
+      )
+        return { ok: false };
+      if (at < (saved.modeAt || 0)) return { ok: false };
+      Object.assign(next, {
+        mode: action === "reset" ? "default" : options.mode,
+        email: current.email,
+        version,
+        modeAt: at,
+      });
+      remember = true;
+    }
+    if (action === "provider") {
+      if (
+        !key ||
+        !["email", "google", "linkedin"].includes(options.provider) ||
+        at < (saved.providerAt || 0)
+      )
+        return { ok: false };
+      Object.assign(next, { provider: options.provider, providerAt: at });
+      remember = true;
+    }
+    // Recheck ownership after async storage reads. A pause cannot commit a
+    // late action and a changed default cannot learn an obsolete credential.
+    const latest = await context(sender);
+    if (
+      !latest.active ||
+      latest.applicationId !== current.applicationId ||
+      latest.profileId !== current.profileId ||
+      (usesDefault &&
+        (latest.email !== current.email ||
+          (latest.version ?? version) !== version))
+    )
+      return { ok: false };
+    if (
+      humanActions.has(action) &&
+      latest.actor &&
+      (latest.actor.mode !== "person" ||
+        latest.actor.epoch !== options.actorEpoch)
+    )
+      return { ok: false };
+    if (remember) {
+      next.revision = (saved.revision || 0) + 1;
+      await local.set({ [key]: next });
+    }
+    flow = change.next;
+    await session.set({ [runKey]: flow });
+    if (action === "reset") await session.remove(oldKey);
+    return {
+      ok: true,
+      flow,
+      revision: remember ? next.revision : saved.revision || 0,
     };
-    await local.set({ [key]: next });
-    if (action === "reset")
-      await signInAttempt(
-        sender.url,
-        "reset",
-        "sign-in",
-        session,
-        current.applicationId,
-      );
-    return { ok: true };
   }
   return {
     act: (sender, action, options = {}) =>
@@ -89,8 +228,10 @@ export function createSignInMemory({ local, session, context }) {
           (await keys(local)).filter((key) => key.startsWith(prefix)),
         );
         await session.remove(
-          (await keys(session)).filter((key) =>
-            /^jobsSignIn(?:(?:Pending|Claims))?:/.test(key),
+          (await keys(session)).filter(
+            (key) =>
+              key.startsWith(accountRunPrefix) ||
+              /^jobsSignIn(?:(?:Pending|Claims))?:/.test(key),
           ),
         );
         await clearSignInAttempts(session);

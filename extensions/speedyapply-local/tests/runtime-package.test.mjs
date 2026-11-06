@@ -263,25 +263,26 @@ test("metadata lookup cannot hide preparation or delay starting the current form
   gate.resolve({ ok: true });
   await task;
 });
-test("a late prior-attempt lookup cannot replace the current form's real filling progress", async (t) => {
-  const h = fixture();
-  t.after(() => h.close());
-  const gate = Promise.withResolvers();
-  const send = h.w.chrome.runtime.sendMessage;
-  h.w.chrome.runtime.sendMessage = async (message) =>
-    message.type === "jobs:application-status" ? gate.promise : send(message);
-  h.w.jobsRunAdapter = async (_route, options) => {
-    await options.setMessage("ai-filling");
-  };
-  await h.w.startPage(h.w.lifecycle());
-  gate.resolve({ data: { applied: true, confirmed: false } });
-  await tick();
-  await tick();
-  assert.equal(
-    h.sent.filter((m) => m.type === "jobs:panel-status").at(-1).phase,
-    "ai-filling",
-  );
-});
+for (const confirmed of [false, true])
+  test(`a late prior-attempt lookup cannot replace the current form's real filling progress (confirmed=${confirmed})`, async (t) => {
+    const h = fixture();
+    t.after(() => h.close());
+    const gate = Promise.withResolvers();
+    const send = h.w.chrome.runtime.sendMessage;
+    h.w.chrome.runtime.sendMessage = async (message) =>
+      message.type === "jobs:application-status" ? gate.promise : send(message);
+    h.w.jobsRunAdapter = async (_route, options) => {
+      await options.setMessage("ai-filling");
+    };
+    await h.w.startPage(h.w.lifecycle());
+    gate.resolve({ data: { applied: true, confirmed } });
+    await tick();
+    await tick();
+    assert.equal(
+      h.sent.filter((m) => m.type === "jobs:panel-status").at(-1).phase,
+      "ai-filling",
+    );
+  });
 test("Workday account startup survives standalone login while posting status checks remain enforced", async () => {
   const posting =
     "https://cae.wd3.myworkdayjobs.com/en-US/career/job/Arlington%2C-TX/Weapons-Simulation-Software-Co-Op_123873/apply/applyManually";
@@ -1087,6 +1088,7 @@ test("temporary job context retains the title through form steps and resets for 
         onConnect: { addListener() {} },
       },
       storage: {
+        local: { get: async () => ({}) },
         session: {
           get: async (key) => ({ [key]: session[key] }),
           set: async (data) => Object.assign(session, data),
@@ -1178,7 +1180,7 @@ test("local account configuration does not bind a Profile, while Profile email s
   }
 });
 
-test("slow advisory status cannot block startup and recovery recreates a read-only run", async () => {
+test("slow advisory status cannot block startup and recovery reattaches the application", async () => {
   const h = fixture();
   try {
     const send = h.w.chrome.runtime.sendMessage;

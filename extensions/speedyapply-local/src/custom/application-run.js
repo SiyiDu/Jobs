@@ -1,3 +1,7 @@
+import {
+  applicationStorage,
+  pruneApplicationStorage,
+} from "./application-storage.js";
 import { companyApplication } from "./company-applications.js";
 import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
@@ -6,12 +10,12 @@ import { JobsBrand } from "./brand.js";
 // One application per tab: whether it has started, whether the person paused
 // it, whether the Jobs website opened it, and which posting's Apply it has
 // pressed. It follows the tab through the employer's own pages (sign-in,
-// steps, a reload) and a child tab its Apply opens, and ends when the tab
-// reaches another employer or closes. A record without a state is an
-// application that has not started.
+// steps, a reload) and into the tabs it opens, which share its identity, and
+// ends when the tab reaches another employer or closes. A record without a
+// state is an application that has not started.
 const storageKey = (tabId) => "jobsApplicationRun:" + tabId;
 const states = { start: "started", resume: "started", pause: "paused" };
-// Only pending operations live here. Session storage remains the durable state.
+// Only pending operations live here; application state survives extension reloads.
 const pending = new Map();
 const opening = new Map();
 function serialize(key, operation) {
@@ -25,7 +29,7 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, fromTab?:number, queueScope?:string, fromJobs?:boolean, entered?:string}} ApplicationRecord */
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string}} ApplicationRecord */
 
 function scope(url) {
   const key = JobsJobMatch.key(url);
@@ -82,13 +86,13 @@ async function changeApplication(tabId, url, action) {
   const key = storageKey(tabId);
   const current = scope(url);
   const stored = /** @type {ApplicationRecord | undefined} */ (
-    (await chrome.storage.session.get(key))[key]
+    (await applicationStorage.get(key))[key]
   );
   const newJob = stored?.job && current.job && stored.job !== current.job;
   let record =
     stored && sameApplication(stored, current) && !newJob ? stored : null;
   if (stored && !record) {
-    await chrome.storage.session.remove(key);
+    await applicationStorage.remove(key);
     await companyApplication(tabId, "", "release");
   }
   if (record?.state && record.state !== "finished") {
@@ -98,12 +102,12 @@ async function changeApplication(tabId, url, action) {
       job: record.job || current.job,
       queueScope: record.queueScope || current.queueScope,
     };
-    await chrome.storage.session.set({ [key]: record });
+    await applicationStorage.set({ [key]: record });
   }
   const queue = () =>
     companyApplication(tabId, record.queueScope, "claim", {
       paused: record.state === "paused",
-      fromTab: record.fromTab,
+      application: record.id,
     });
   if (action === "read")
     return {
@@ -119,7 +123,7 @@ async function changeApplication(tabId, url, action) {
     if (record?.state !== "started" || (await queue()).state !== "started")
       throw Error("申请尚未开始");
     if (record.entered === posting(url)) return { ok: false };
-    await chrome.storage.session.set({
+    await applicationStorage.set({
       [key]: { ...record, entered: posting(url) },
     });
     return { ok: true };
@@ -129,27 +133,31 @@ async function changeApplication(tabId, url, action) {
   record = {
     ...record,
     ...(record?.state ? {} : current),
-    id: record?.id || crypto.randomUUID(),
+    // Starting again after a receipt is another application.
+    id:
+      record?.id && record.state !== "finished"
+        ? record.id
+        : crypto.randomUUID(),
     state,
     at: Date.now(),
   };
-  await chrome.storage.session.set({ [key]: record });
+  await applicationStorage.set({ [key]: record });
   return companyApplication(tabId, record.queueScope, "claim", {
     paused: state === "paused",
-    fromTab: record.fromTab,
+    application: record.id,
     resume: action !== "pause",
   });
 }
 
 // A tab opened from the Jobs website is an application Jobs started; a tab an
-// application's Apply opens continues that application.
+// application opens (its Apply, an account page) joins that application.
 async function opened(tab) {
   if (tab.id === undefined || tab.openerTabId === undefined) return;
   const parentKey = storageKey(tab.openerTabId);
   await pending.get("applications")?.catch(() => {});
   const [opener, saved] = await Promise.all([
     chrome.tabs.get(tab.openerTabId).catch(() => null),
-    chrome.storage.session.get(parentKey),
+    applicationStorage.get(parentKey),
   ]);
   const parent = /** @type {ApplicationRecord | undefined} */ (
     saved[parentKey]
@@ -163,11 +171,10 @@ async function opened(tab) {
   })();
   const record = website
     ? { state: "", company: "", host: "", fromJobs: true, at: Date.now() }
-    : parent?.state
-      ? { ...parent, fromTab: tab.openerTabId, at: Date.now() }
+    : parent?.state && parent.state !== "finished"
+      ? { ...parent, at: Date.now() }
       : null;
-  if (record)
-    await chrome.storage.session.set({ [storageKey(tab.id)]: record });
+  if (record) await applicationStorage.set({ [storageKey(tab.id)]: record });
 }
 
 // Re-renders and redirects of the same application cannot repeat a login.
@@ -177,7 +184,7 @@ export async function signInAttempt(
   url,
   action,
   kind = "sign-in",
-  storage = chrome.storage.session,
+  storage = applicationStorage,
   applicationId = "",
 ) {
   if (!applicationId) throw Error("Application identity required");
@@ -202,7 +209,7 @@ export async function signInAttempt(
     return { ok: true };
   });
 }
-export async function clearSignInAttempts(storage = chrome.storage.session) {
+export async function clearSignInAttempts(storage = applicationStorage) {
   return serialize("jobsSignIn:operations", async () => {
     const keys = storage.getKeys
       ? await storage.getKeys()
@@ -218,18 +225,19 @@ export async function finishApplication(tabId, url) {
   return serialize("applications", async () => {
     const key = storageKey(tabId);
     const record = /** @type {ApplicationRecord|undefined} */ (
-      (await chrome.storage.session.get(key))[key]
+      (await applicationStorage.get(key))[key]
     );
     if (!record || !sameApplication(record, scope(url))) return;
     const job = scope(url).job;
     if (job && record.job && job !== record.job) return;
-    await chrome.storage.session.set({
+    await applicationStorage.set({
       [key]: { ...record, state: "finished" },
     });
-    await companyApplication(tabId, "", "release");
+    await companyApplication(tabId, "", "release", { finished: true });
   });
 }
 export function initializeApplicationRuns() {
+  void serialize("applications", pruneApplicationStorage).catch(() => {});
   chrome.tabs.onCreated.addListener((tab) => {
     const task = opened(tab).catch(() => {});
     opening.set(tab.id, task);
@@ -239,7 +247,8 @@ export function initializeApplicationRuns() {
   });
   chrome.tabs.onRemoved.addListener((tabId) => {
     void serialize("applications", async () => {
-      await chrome.storage.session.remove(storageKey(tabId));
+      await opening.get(tabId);
+      await applicationStorage.remove(storageKey(tabId));
       await companyApplication(tabId, "", "release");
     }).catch(() => {});
   });

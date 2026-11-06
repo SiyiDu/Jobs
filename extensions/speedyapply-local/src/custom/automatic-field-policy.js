@@ -2,15 +2,62 @@ import { stableStringify } from "./stable-value.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { JobsControlFields } from "./control-fields.js";
+import { trackRetainedErrors } from "./retained-form-errors.js";
+
+export const validationPhases = new Set(["complete-required", "form-error"]);
+export const submissionStopPhases = new Set([
+  "submission-unconfirmed",
+  "previously-confirmed",
+]);
+const retainedFailurePhases = new Set(["plugin-error", "profile-unavailable"]);
+const retainFailure = (run) =>
+  submissionStopPhases.has(run?.phase) ||
+  (retainedFailurePhases.has(run?.phase) &&
+    run.controller?.signal.reason !== "manual_navigation");
+export const stoppedPhases = new Set([
+  ...submissionStopPhases,
+  "human-verification",
+  ...validationPhases,
+  "complete-manually",
+  "unsupported-fields",
+  "plugin-error",
+  "page-complete",
+  "ready-submit",
+  "ready-next",
+  "autofill-complete",
+]);
+
+export function retainRunFailure(run, message) {
+  return retainFailure(run) &&
+    [
+      "page-complete",
+      "autofill-complete",
+      "ready-next",
+      "ready-submit",
+    ].includes(message)
+    ? run.phase
+    : message;
+}
+
+export function createAttemptReader(root, signal) {
+  const doc = root.ownerDocument || root;
+  return trackRetainedErrors(
+    root,
+    JobsControlFields.create(doc, () => root, { write: true }),
+    signal,
+    JobsPlatformConfig.detect(doc).retainedErrorSelector,
+  );
+}
 
 export function failurePhase(root, error = null, review = false) {
   if (error?.code === "submission_pending") return "submission-unconfirmed";
+  if (error?.code === "submission_confirmed") return "previously-confirmed";
   if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
   if (review) return "ai-review";
   const { phase } = JobsControlFields.create(document, () => root).state();
   return [
     "site-error",
-    "complete-required",
+    ...validationPhases,
     "human-verification",
     "unsupported-fields",
   ].includes(phase)
@@ -21,6 +68,9 @@ export function failurePhase(root, error = null, review = false) {
 // A complete page whose click the person's settings left to them names that
 // click; otherwise (a manual fill, a failed automatic click) it names neither.
 export function readyPhase(run) {
+  // Complete fields cannot resolve a failed operation. A new run or an
+  // observed manual continuation owns recovery, never a passive field scan.
+  if (retainFailure(run)) return run.phase;
   if (run?.action !== "fill") return "page-complete";
   if (run.stopBefore === "submit") return "ready-submit";
   if (run.stopBefore === "next") return "ready-next";

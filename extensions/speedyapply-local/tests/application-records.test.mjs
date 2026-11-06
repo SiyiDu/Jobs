@@ -289,6 +289,35 @@ test("server-owned attempts and unavailable history both prevent a fresh local s
   );
 });
 
+for (const confirmed of [false, true])
+  test(`duplicate submission reports its receipt certainty: ${confirmed}`, async () => {
+    const h = guardFixture(
+      {},
+      {
+        prior: { matched: true, application: { submitted: true, confirmed } },
+      },
+    );
+    const reply = await h.request("jobs:submission-prepare");
+    assert.equal(
+      reply.code,
+      confirmed ? "submission_confirmed" : "submission_pending",
+    );
+    assert.equal(reply.data, undefined);
+    assert.equal(h.events.length, 0);
+    assert.equal(h.local.jobsSubmissionGuardsV1, undefined);
+  });
+
+test("a retained local guard reports an unconfirmed stop after restart", async () => {
+  const h = guardFixture();
+  await h.request("jobs:submission-prepare");
+  const restarted = guardFixture(h.local);
+  assert.equal(
+    (await restarted.request("jobs:submission-prepare")).code,
+    "submission_pending",
+  );
+  assert.equal(restarted.events.length, 0);
+});
+
 test("a manual child intent is durable before outbox failure and retains its identity on worker retry", async () => {
   const h = guardFixture(),
     rootId = (await h.request("jobs:submission-prepare")).data.id,

@@ -63,15 +63,49 @@ export async function readModule(file, encoding) {
   for (const node of ast.program.body)
     if (
       node.type === "ImportDeclaration" &&
+      node.source.value.endsWith("/rippling-fields.js")
+    )
+      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
+  for (const node of ast.program.body)
+    if (
+      node.type === "ImportDeclaration" &&
+      node.source.value.endsWith("/greenhouse-hosted-form.js")
+    )
+      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
+  for (const node of ast.program.body)
+    if (
+      node.type === "ImportDeclaration" &&
+      node.source.value.endsWith("/upload-completion.js")
+    )
+      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
+  for (const node of ast.program.body)
+    if (
+      node.type === "ImportDeclaration" &&
+      node.source.value.endsWith("/retained-form-errors.js")
+    )
+      pure.push(
+        "if (!globalThis.trackRetainedErrors) {" +
+          (await readModule(new URL(node.source.value, fileURL), "utf8")) +
+          "}",
+      );
+  for (const node of ast.program.body)
+    if (
+      node.type === "ImportDeclaration" &&
       node.source.value.endsWith("/completion-issues.js")
     )
       pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
   for (const node of ast.program.body)
     if (
       node.type === "ImportDeclaration" &&
-      /\/(account-observation|sign-in-scope|sign-in-credit|embedded-posting|human-verification|receipt-sites|receipt-evidence|receipt-observation|receipt-context|receipt-context-background|history-date|calendar-date|application-receipts|continuation|autofill-settings|stable-value|answer-policy|answer-vocabulary|answer-proof|run-state|run-stop|status-catalog|automatic-flow|field-description|field-input-type|form-context|profile-extra|profile-question-types|disclosure-question|profile-contract|signature-answer|migration-maintenance|migration-context-fields|storage-migration-policy|diagnostic-evidence|corpus-observations|corpus-case|corpus-content|field-outcome|field-outcome-vocabulary|tab-submissions)\.js$/.test(
+      /\/(availability-context|posting-evidence|account-observation|sign-in-scope|sign-in-credit|embedded-posting|human-verification|receipt-sites|receipt-evidence|receipt-observation|receipt-context|receipt-context-background|history-date|calendar-date|application-receipts|continuation|autofill-settings|stable-value|answer-policy|answer-vocabulary|answer-proof|run-state|run-stop|status-catalog|automatic-flow|field-description|field-input-type|file-field|choice-activation|form-context|profile-extra|profile-question-types|disclosure-question|profile-contract|signature-answer|migration-maintenance|migration-context-fields|storage-migration-policy|diagnostic-evidence|corpus-observations|corpus-case|corpus-content|field-outcome|field-outcome-vocabulary|tab-submissions|application-storage)\.js$/.test(
         node.source.value,
       )
+    )
+      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
+  for (const node of ast.program.body)
+    if (
+      node.type === "ImportDeclaration" &&
+      node.source.value.endsWith("/review-recovery.js")
     )
       pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
   for (const node of ast.program.body)

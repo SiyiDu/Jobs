@@ -248,10 +248,10 @@ test("one sidebar button starts, pauses and continues the page's application", a
   assert.equal(commands[1].action, "resume");
   await show(
     { phase: "own-credentials", run: "started", canRetrySignIn: true },
-    ["暂停", "重新尝试"],
+    ["暂停", "改用默认账号并登录"],
   );
   [...w.document.querySelectorAll(".panel-actions button")]
-    .find((node) => node.textContent === "重新尝试")
+    .find((node) => node.textContent === "改用默认账号并登录")
     .click();
   await until(() => commands.length === 3);
   assert.equal(commands[2].action, "retry-sign-in");

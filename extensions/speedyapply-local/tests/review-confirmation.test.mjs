@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
+
+const code = await readWithDependencies(
+  new URL("../src/custom/review-view.js", import.meta.url),
+  "utf8",
+);
+function fixture(t, act) {
+  const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
+  t.after(() => dom.window.close());
+  dom.window.chrome = { runtime: { id: "fixture" } };
+  dom.window.eval(code);
+  const view = dom.window.createReviewView();
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  view.attach(host, host, () => host.remove());
+  const data = {
+    id: "review-1",
+    title: "Review",
+    action: "submit",
+    items: [],
+    canConfirm: true,
+  };
+  view.show(data, act);
+  const shadow = () =>
+    dom.window.document.querySelector("#jobs-ai-review")?.shadowRoot;
+  return {
+    view,
+    data,
+    shadow,
+    button: () => shadow().querySelector("#confirm"),
+    status: () => shadow().querySelector("#status").textContent,
+    click: () =>
+      shadow().querySelector("#confirm").onclick({ isTrusted: true }),
+  };
+}
+
+test("a rejected confirmation response shows the error and releases the grey button", async (t) => {
+  let calls = 0;
+  const h = fixture(t, async () => {
+    calls++;
+    return { error: "申请页面未响应，请检查后重试" };
+  });
+  h.click();
+  await new Promise(setImmediate);
+  assert.equal(h.button().disabled, false);
+  assert.match(h.status(), /申请页面未响应/);
+  assert.equal(calls, 1, "an error never retries confirmation automatically");
+});
+
+for (const failure of ["rejected message", "negative acknowledgement"])
+  test(`confirmation recovers from ${failure} without a presentation update`, async (t) => {
+    let calls = 0;
+    const h = fixture(t, async () => {
+      calls++;
+      if (calls > 1) return { ok: true };
+      if (failure === "rejected message") throw Error("Message channel closed");
+      return { ok: false };
+    });
+    h.click();
+    await new Promise(setImmediate);
+    assert.equal(h.button().disabled, false);
+    assert.match(h.status(), /确认.*(?:失败|未完成)/);
+    assert.equal(calls, 1);
+    h.click();
+    await new Promise(setImmediate);
+    assert.equal(calls, 2, "only another explicit click retries");
+    assert.equal(
+      h.button().disabled,
+      true,
+      "an accepted confirmation waits for the page update",
+    );
+  });
+
+test("a pending confirmation stays locked through stale ready renders and sends only once", async (t) => {
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  const act = async () => {
+    calls++;
+    return gate.promise;
+  };
+  const h = fixture(t, act);
+  h.click();
+  assert.equal(h.button().disabled, true);
+  assert.match(h.status(), /正在确认答案/);
+  h.view.show(h.data, act);
+  h.click();
+  assert.equal(calls, 1);
+  gate.resolve({ ok: true });
+  await new Promise(setImmediate);
+  h.click();
+  assert.equal(
+    calls,
+    1,
+    "a successful acknowledgement cannot resend while the card is retiring",
+  );
+});
+
+for (const replacement of ["another review", "disposed review"])
+  test(`a late confirmation error cannot overwrite ${replacement}`, async (t) => {
+    const gate = Promise.withResolvers(),
+      h = fixture(t, () => gate.promise);
+    h.click();
+    h.view.show(
+      replacement === "another review"
+        ? { ...h.data, id: "review-2", status: "新的复查" }
+        : null,
+      async () => ({ ok: true }),
+    );
+    gate.resolve({ error: "旧请求失败" });
+    await new Promise(setImmediate);
+    if (replacement === "another review") {
+      assert.equal(h.status(), "新的复查");
+      assert.equal(h.button().disabled, false);
+    } else assert.equal(h.shadow(), undefined);
+  });
+
+test("a failed response cannot override a newer page-level confirmation hold", async (t) => {
+  const gate = Promise.withResolvers(),
+    act = () => gate.promise,
+    h = fixture(t, act);
+  h.click();
+  h.view.show({ ...h.data, canConfirm: false }, act);
+  gate.resolve({ error: "申请页面已变化，请检查" });
+  await new Promise(setImmediate);
+  assert.equal(h.button().disabled, true);
+  assert.match(h.status(), /申请页面已变化/);
+});

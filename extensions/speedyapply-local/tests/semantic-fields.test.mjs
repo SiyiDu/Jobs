@@ -60,6 +60,11 @@ test("country, region and phone rules use known equivalents and never an unrelat
       "British Columbia",
     );
     assert.equal(match(["California"], api.regionSpec("CA", "Canada")), null);
+    // A searchable list holding only codes is searched by the code after the name.
+    assert.deepEqual(
+      [...api.regionSpec("California", "USA").queries],
+      ["California", "CA"],
+    );
     // No Profile phone type: the filling default is Mobile (or its Cell wording).
     assert.equal(
       match(["Home", "Mobile"], api.phoneTypeSpec(undefined)),

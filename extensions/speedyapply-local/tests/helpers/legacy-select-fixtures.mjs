@@ -148,8 +148,9 @@ export function legacySelectFixture(
         if (!committed) return;
         input.value = label;
         if (kind === "lever") {
-          doc.querySelector('[name="selectedLocation"]').value =
-            "location-" + options.indexOf(item);
+          doc.querySelector('[name="selectedLocation"]').value = JSON.stringify(
+            { name: label, id: options.indexOf(item) },
+          );
           popup.parentElement.style.display = "none";
           return;
         }
@@ -182,7 +183,11 @@ export function legacySelectFixture(
   }
   function open() {
     if (popup) {
-      if (kind === "lever") popup.parentElement.style.display = "block";
+      if (kind === "lever") {
+        popup.parentElement.style.display = "block";
+        popup.replaceChildren();
+        addOptions();
+      }
       popup.hidden = false;
       return;
     }

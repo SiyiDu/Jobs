@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
-import { confirmedDraft } from "./helpers/verified-answer.mjs";
+import { confirmedDraft, confirmedAnswer } from "./helpers/verified-answer.mjs";
 import { createDraftReview } from "../src/custom/draft-review.js";
 import { createDraftChecklist } from "../src/custom/draft-checklist.js";
 import {
@@ -158,3 +158,88 @@ test("a person-mode draft continues an intermediate step and is reviewed once be
   assert.equal(journal.approved, journal.revision);
   assert.equal(submitted, 1);
 });
+
+for (const action of ["submit", "fill"])
+  test(`the last unanswered question and earlier drafts share one final confirmation: ${action}`, async (t) => {
+    const h = await adapterPage(t, {
+      html: '<form><fieldset><legend>Final question*</legend><label><input type="radio" name="final" value="Yes" required>Yes</label><label><input type="radio" name="final" value="No" required>No</label></fieldset><button id="submit" type="button">Submit</button></form>',
+    });
+    let journal = updateDraftJournal(null, [
+        {
+          key: JSON.stringify({ step: "earlier-step", fieldId: "interest" }),
+          question: "Why this role?",
+          answer: "A synthetic interest draft from the previous step.",
+        },
+      ]),
+      submitted = 0,
+      presentation;
+    const send = async (command, data = {}) => {
+      if (command === "put") journal = updateDraftJournal(journal, data.items);
+      if (command === "approve")
+        journal = approveDraftJournal(journal, data.revision);
+      return journal;
+    };
+    h.w.JobsOperator.update({ mode: "person", epoch: "fixture", since: 1 });
+    h.w.createDraftReview = (root, reader, surface, guard) =>
+      createDraftReview(
+        root,
+        reader,
+        surface,
+        guard,
+        createDraftChecklist(root, reader, send),
+      );
+    const transport = h.w.chrome.runtime.sendMessage;
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "jobs:review-present") presentation = message.data;
+      if (message.type === "jobs:auto-answers")
+        return {
+          data: {
+            answers: message.fields.map((field) =>
+              confirmedAnswer(field, {
+                fieldId: field.fieldId,
+                kind: "unknown",
+                state: "needs_input",
+                reasonZh: "需要本人确认",
+              }),
+            ),
+          },
+        };
+      return transport(message);
+    };
+    const root = h.doc.querySelector("form");
+    h.doc.querySelector("#submit").onclick = () => submitted++;
+    await h.w.JobsAutomatic.advance({
+      root,
+      profile,
+      action,
+      selector: "#submit",
+    });
+    // Let the serialized presentation transport publish the final card.
+    await new Promise(setImmediate);
+    assert.equal(submitted, 0);
+    assert.equal(journal.approved, -1);
+    assert.ok(
+      presentation.items.some((item) => item.id === "summary-0"),
+      "the draft must be visible before the person confirms the last question",
+    );
+    const review = h.w.JobsAIReview.remoteState(root),
+      item = review.items[0];
+    assert.equal(
+      (
+        await h.w.JobsAIReview.remoteAnswer(
+          root,
+          review.id,
+          item.itemId,
+          { value: "No", version: item.version },
+          () => true,
+        )
+      ).ok,
+      true,
+    );
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(journal.approved, journal.revision);
+    assert.equal(submitted, action === "submit" ? 1 : 0);
+    assert.equal(await h.w.JobsAIReview.confirm(), false);
+    assert.equal(submitted, action === "submit" ? 1 : 0);
+  });

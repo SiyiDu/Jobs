@@ -1,6 +1,7 @@
 import { JobsPageSession } from "../../src/custom/control-content.js";
 import { jobsBindLifecycle } from "./shared/dom-controls.js";
 import { jobsOpenApplication } from "./shared/application-steps.js";
+import { greenhouseHostedRoot } from "../../src/custom/greenhouse-hosted-form.js";
 import { adpRunApplication } from "./adapters/adp.js";
 import { ashbyRunApplication } from "./adapters/ashby.js";
 import { bamboohrRunApplication } from "./adapters/bamboohr.js";
@@ -60,6 +61,7 @@ var jobsAdapterRoutes = [
   {
     id: "greenhouse",
     script: greenhouseRunApplication,
+    selector: greenhouseHostedRoot,
     receipt: greenhouseConfirmationJobUrl,
     observeReceipt: greenhouseObserveConfirmation,
     pattern: RegExp(
@@ -91,7 +93,10 @@ var jobsAdapterRoutes = [
       page: /^https?:\/\/[^/?#]+\.icims\.(?:com|eu)\/jobs\/\d+\/(?:[^/?#]+\/)?job\/?(?:[?#].*)?$/,
       form: ".iCIMS_LoginPage,.iCIMS_CandidatePage",
       frame: "iframe#icims_content_iframe",
-      steps: [{ find: "a", name: "Apply for this job online" }],
+      // Current portals shorten the caption to Apply; the action query is stable.
+      steps: [
+        "//a[contains(concat(@href,'&'),'?mode=apply&') or contains(concat(@href,'&'),'&mode=apply&') or normalize-space(.)='Apply for this job online']",
+      ],
     },
     pattern: RegExp(`^https?://[^/?#]+\\.icims\\.(com|eu)/.*`),
   },

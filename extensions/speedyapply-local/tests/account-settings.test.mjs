@@ -43,6 +43,7 @@ test("account settings preserve a saved password during email edits and support 
     accountEmail: "new@example.test",
     useProfileEmail: true,
     accountPassword: "synthetic-old",
+    accountVersion: 1,
     extra: "retained",
   });
   await saveAccountSettings(storage, { ...draft, password: " synthetic-new " });
@@ -394,4 +395,21 @@ test("a failed initial read retries on reopen without exposing its error", async
   } finally {
     h.close();
   }
+});
+
+test("account generation advances only for changed defaults, not blank password saves", async () => {
+  const s = fixture();
+  const draft = { accountEmail: "default@example.test", password: "synthetic" };
+  await saveAccountSettings(s, draft);
+  assert.equal(s.value().accountVersion, 1);
+  await saveAccountSettings(s, { ...draft, password: "" });
+  assert.equal(s.value().accountVersion, 1);
+  await saveAccountSettings(s, { ...draft, password: "different" });
+  assert.equal(s.value().accountVersion, 2);
+  await saveAccountSettings(s, {
+    ...draft,
+    accountEmail: "other@example.test",
+    password: "",
+  });
+  assert.equal(s.value().accountVersion, 3);
 });

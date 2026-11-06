@@ -1,6 +1,53 @@
 import { JobsControlFields } from "./control-fields.js";
 import { shape } from "./automatic-field-policy.js";
 import { recordCorpusOptions } from "./corpus-observations.js";
+import { stableStringify } from "./stable-value.js";
+
+const choicesKey = (options) =>
+  stableStringify(options.map(({ label }) => label).sort());
+
+// A search can replace its candidates while writing the model's chosen label.
+// Re-answer that new list in the next batch; never replay an unchanged failed click.
+export function handleAnswerWriteFailure(
+  row,
+  field,
+  answer,
+  reason,
+  { book, note, leave },
+) {
+  const record = book.entry(row),
+    options = row.public.options || [],
+    chosen = [answer.value]
+      .flat()
+      .map(
+        (value) =>
+          field.options.find((option) => option.value === value)?.label ??
+          value,
+      );
+  if (
+    JobsControlFields.choiceTypes.includes(row.public.type) &&
+    row.public.question === field.question &&
+    (row.description || "") === (field.description || "") &&
+    !row.public.filled &&
+    row.public.commitState !== "unconfirmed" &&
+    !record.taken &&
+    options.length &&
+    chosen.some((label) => !options.some((option) => option.label === label)) &&
+    !record.choiceAttempts?.has(choicesKey(options))
+  ) {
+    record.aiTried = false;
+    record.choiceRetry = shape(row);
+    note("auto_answer_obsolete", row.node, "options_changed_during_write");
+    return;
+  }
+  note("auto_value_not_kept", row.node, reason.slice(0, 120));
+  leave(row, "AI answer not kept: " + reason, {
+    questionZh: answer.questionZh,
+    failure: true,
+    failureLabel: "填写失败",
+    reason: "答案已生成，但网页没有保留填写结果，请重试。",
+  });
+}
 // Capture a bounded batch from current controls, after reading exact choices.
 export async function prepareAnswerBatch(
   candidates,
@@ -18,7 +65,10 @@ export async function prepareAnswerBatch(
 ) {
   let submitted = [];
   for (let row of candidates) {
-    book.entry(row).aiTried = true;
+    const record = book.entry(row),
+      observedChoices = record.choiceRetry === shape(row);
+    record.aiTried = true;
+    record.choiceRetry = null;
     // A decided value that is gone again is the person's to check.
     if (book.peek(row.node).state === "decided") {
       leave(row, "Decided value missing");
@@ -27,7 +77,11 @@ export async function prepareAnswerBatch(
     let options =
       row.public.options?.filter((option) => option.value && option.label) ||
       [];
-    if (isChoice(row) && JobsControlFields.component(row.node)) {
+    if (
+      isChoice(row) &&
+      JobsControlFields.component(row.node) &&
+      !observedChoices
+    ) {
       await binding();
       options = await operation.write(() =>
         reader.readOptions(row, current, book.peek(row.node)?.hint || {}),
@@ -60,6 +114,10 @@ export async function prepareAnswerBatch(
       note("auto_unhandled_control", row.node, "No exact options");
       leave(row, "No exact options");
       continue;
+    }
+    if (isChoice(row)) {
+      record.choiceAttempts ||= new Set();
+      record.choiceAttempts.add(choicesKey(options));
     }
     submitted.push({
       row,

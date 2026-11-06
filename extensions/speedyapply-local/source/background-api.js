@@ -16,11 +16,16 @@ import {
 import {
   forgetSubmitAttempt,
   readSubmitAttempt,
-  RECEIPT_WINDOW_MS,
+  submitAttemptMatchesPage,
+  sameSubmitAttempt,
 } from "../src/custom/tab-submissions.js";
 import { canReadAccount } from "./account-access.js";
 import { observeReceiptContext } from "./receipt-context-background.js";
-import { sameReceiptPosting } from "../src/custom/receipt-sites.js";
+import {
+  sameReceiptPosting,
+  isWorkdayReceipt,
+  workdayReceiptMatchesAttempt,
+} from "../src/custom/receipt-sites.js";
 import { applicationRun } from "../src/custom/application-run.js";
 import {
   handleSignInMemory,
@@ -113,6 +118,14 @@ export async function handle(message, sender) {
       /** @type {{appUrl:string,title:string,description:string,company?:string}|undefined} */ (
         (await chrome.storage.session.get(key))[key]
       );
+    // Receipt metadata can arrive before asynchronous attempt persistence.
+    // Keep the original posting context intact; panel readers expose it only
+    // after matching this tab's recent attempt to both URLs.
+    if (
+      previous &&
+      workdayReceiptMatchesAttempt(message.appUrl, previous.appUrl)
+    )
+      return { ok: true };
     const sameJob =
       previous && JobsJobMatch.same(previous.appUrl, message.appUrl);
     // Opening another posting in this tab ends the earlier attempt's window
@@ -177,20 +190,11 @@ export async function handle(message, sender) {
   if (message.type === "jobs:application-status") {
     const key = JobsJobMatch.key(message.url);
     const attempt = await readSubmitAttempt(id);
-    const age = Date.now() - attempt?.at;
-    const attemptKey = attempt && JobsJobMatch.key(attempt.jobUrl);
     // A full navigation loses the content script's terminal phase. Restore
     // only this tab's own recent attempt, including Workday Candidate Home.
-    const localAttempt =
-      attempt &&
-      Number.isFinite(attempt.at) &&
-      age >= 0 &&
-      age <= RECEIPT_WINDOW_MS &&
-      attemptKey &&
-      (attemptKey === key ||
-        (JSON.parse(attemptKey)[1] === "workday" &&
-          new URL(attempt.jobUrl).origin === new URL(message.url).origin &&
-          /\/userHome\/?$/i.test(new URL(message.url).pathname)));
+    const localAttempt = submitAttemptMatchesPage(attempt, message.url);
+    if (localAttempt && isWorkdayReceipt(message.url))
+      void restoreReceiptJob(id, message.url, attempt).catch(() => {});
     // Login/registration pages can fill account settings without a posting.
     // No identity means unknown status, not permission to submit.
     if (!key)
@@ -234,6 +238,38 @@ export async function handle(message, sender) {
       unknown: !result,
     };
   }
+}
+// Older builds may already have replaced job_<tab> with empty receipt metadata.
+// Recover display context from the exact retained posting, without delaying the
+// local outcome or treating the service's title as receipt evidence.
+async function restoreReceiptJob(tabId, url, attempt) {
+  const epoch = JobsPrivateSession.epoch;
+  const key = "job_" + tabId;
+  const read = async () => (await chrome.storage.session.get(key))[key];
+  const usable = (job) =>
+    job?.title && JobsJobMatch.same(job.appUrl, attempt.jobUrl);
+  if (usable(await read())) return;
+  const resolved = await JobsSync.resolveJob(attempt.jobUrl);
+  if (resolved?.state !== "matched" || !resolved.title) return;
+  const current = await readSubmitAttempt(tabId);
+  if (
+    !sameSubmitAttempt(current, attempt) ||
+    !submitAttemptMatchesPage(current, url) ||
+    (await chrome.tabs.get(tabId)).url !== url ||
+    usable(await read())
+  )
+    return;
+  await JobsPrivateSession.commit(epoch, {
+    [key]: {
+      appUrl: attempt.jobUrl,
+      title: String(resolved.title).slice(0, 500),
+      company: String(resolved.company || "").slice(0, 200),
+      description: "",
+    },
+  });
+  await chrome.runtime
+    .sendMessage({ type: "jobs:panel-changed", tabId })
+    .catch(() => {});
 }
 function documentTitle(sender) {
   return sender.tab?.title || "Application";

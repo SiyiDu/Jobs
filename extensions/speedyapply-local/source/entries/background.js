@@ -6,6 +6,7 @@ import { initializeDocumentStore } from "../../src/custom/document-store.js";
 import { initializeJobMatchRules } from "../../src/custom/job-match-rules.js";
 import { initializeJobMatch } from "../../src/custom/job-match.js";
 import { initializeAvailabilityRules } from "../../src/custom/availability-rules.js";
+import "../../src/custom/posting-probe-background.js";
 import { initializeSync } from "../../src/custom/sync.js";
 
 import { initializeResponseScope } from "../../src/custom/response-scope.js";
@@ -14,6 +15,7 @@ import { initializeManagementSync } from "../../src/custom/management-sync.js";
 import { initializeTabProfiles } from "../../src/custom/tab-profiles.js";
 import { initializeAutomaticBackground } from "../../src/custom/automatic-background.js";
 import "../../src/custom/review-background.js";
+import "../../src/custom/review-recovery-background.js";
 import "../../src/custom/ashby-commit-background.js";
 import "../../src/custom/panel-background.js";
 import { initializeControlConfig } from "../../src/custom/control-config.js";

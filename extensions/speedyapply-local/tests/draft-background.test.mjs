@@ -16,14 +16,15 @@ function fixture() {
   let bound = { id: "profile", lastSync: "v1" },
     url = "job-1",
     epoch = 0;
-  let delay = async () => {};
+  let delay = async () => {},
+    verifyDelay = async (_sender) => {};
   const sender = { id: "jobs", tab: { id: 1 }, documentId: "document-1", url };
   const ctx = vm.createContext({
     updateDraftJournal,
     approveDraftJournal,
     JobsJobMatch: { key: (value) => value },
     JobsAnswerContext: {
-      create: async () => {
+      create: async (owner) => {
         const original = JSON.stringify(bound),
           currentUrl = url;
         return {
@@ -31,6 +32,7 @@ function fixture() {
           job: { appUrl: url },
           url,
           verify: async () => {
+            await verifyDelay(owner);
             if (JSON.stringify(bound) !== original || currentUrl !== url)
               throw Error("binding changed");
           },
@@ -88,6 +90,9 @@ function fixture() {
     },
     delay: (fn) => {
       delay = fn;
+    },
+    verifyDelay: (fn) => {
+      verifyDelay = fn;
     },
   };
 }
@@ -160,4 +165,59 @@ test("draft storage only accepts bound extension documents and clears when the t
   await h.call({ action: "put", items: [item] });
   h.remove();
   assert.deepEqual(h.data, {});
+});
+
+test("a slow draft verification blocks only its own tab and preserves same-tab order", async () => {
+  const h = fixture(),
+    gate = Promise.withResolvers(),
+    entered = Promise.withResolvers();
+  let paused = false;
+  h.verifyDelay(async (owner) => {
+    if (owner.tab.id === 1 && !paused) {
+      paused = true;
+      entered.resolve();
+      await gate.promise;
+    }
+  });
+  const first = h.call({ action: "put", items: [item] });
+  await entered.promise;
+  let sameTabFinished = false,
+    otherTabFinished = false;
+  const sameTab = h
+      .call({ action: "put", items: [{ ...item, key: "later" }] })
+      .then(() => {
+        sameTabFinished = true;
+      }),
+    otherTab = h
+      .call(
+        { action: "put", items: [{ ...item, key: "independent" }] },
+        { ...h.sender, tab: { id: 2 }, documentId: "document-2" },
+      )
+      .then(() => {
+        otherTabFinished = true;
+      });
+  try {
+    await new Promise(setImmediate);
+    assert.equal(
+      otherTabFinished,
+      true,
+      "another application must not wait for this tab's server check",
+    );
+    assert.equal(
+      sameTabFinished,
+      false,
+      "one tab must keep its draft writes ordered",
+    );
+  } finally {
+    gate.resolve();
+    await Promise.all([first, sameTab, otherTab]);
+  }
+  assert.deepEqual(
+    h.data["jobsDrafts:1"].state.items.map((row) => row.key).sort(),
+    ["field", "later"],
+  );
+  assert.deepEqual(
+    h.data["jobsDrafts:2"].state.items.map((row) => row.key),
+    ["independent"],
+  );
 });

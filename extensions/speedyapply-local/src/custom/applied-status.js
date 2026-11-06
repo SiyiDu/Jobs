@@ -50,7 +50,8 @@ export function initializeAppliedStatus() {
     completed = "",
     lastRequest = "",
     notice = "",
-    noticePending = false;
+    noticePending = false,
+    noticeRetryPending = false;
   function present(value) {
     message = value;
     messageUrl = location.href;
@@ -87,6 +88,10 @@ export function initializeAppliedStatus() {
       // Retried on the next page change, focus or reconnect.
     } finally {
       noticePending = false;
+      if (noticeRetryPending) {
+        noticeRetryPending = false;
+        schedule(true);
+      }
     }
   }
   async function scan() {
@@ -148,6 +153,9 @@ export function initializeAppliedStatus() {
   }
   function schedule(force = false) {
     if (scheduled || stopped) return;
+    // Attempt persistence can finish while an unattributed reply is in flight.
+    // Remember that wakeup instead of waiting for another page/focus event.
+    if (noticePending && force) noticeRetryPending = true;
     if (pending) {
       if (force) retryPending = true;
       return;
@@ -204,7 +212,7 @@ export function initializeAppliedStatus() {
   const changed = (changes, area) => {
     if (
       (area === "local" && changes.jobsSyncV1) ||
-      (area === "session" &&
+      (["local", "session"].includes(area) &&
         Object.keys(changes).some((key) => key.startsWith("jobsTabSubmit:")))
     )
       retry();

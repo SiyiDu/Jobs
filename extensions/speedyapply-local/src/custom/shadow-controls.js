@@ -547,10 +547,43 @@ export function initializeShadowControls() {
             sending = false;
           }
         } else if (p.type === "file") return null;
-        else
-          return JobsControlFields.writeText(p.input, answer, {
+        else {
+          // The SPL phone field reformats the digits it accepts.
+          const digits = (value) => String(value ?? "").replace(/\D/g, "");
+          const options = {
             canProceed: current,
-          });
+            ...(p.type === "phone"
+              ? {
+                  matchesValue: (actual, expected) =>
+                    !!digits(expected) && digits(actual) === digits(expected),
+                }
+              : {}),
+          };
+          const written = await JobsControlFields.writeText(
+            p.input,
+            answer,
+            options,
+          );
+          // SPL's validator names the characters it refuses; drop exactly those
+          // and write once more. Anything else stays for the person to read.
+          const refused = refusedCharacters(p);
+          if (!refused.length || !current()) return written;
+          const cleaned = [...String(answer)]
+            .map((character) =>
+              !refused.includes(character)
+                ? character
+                : character === ";"
+                  ? ","
+                  : " ",
+            )
+            .join("")
+            .replace(/[^\S\n]{2,}/g, " ")
+            .replace(/ +([,.!?])/g, "$1")
+            .trim();
+          return cleaned && cleaned !== answer
+            ? JobsControlFields.writeText(p.input, cleaned, options)
+            : written;
+        }
         const expected = dateValue(p, answer);
         return expected &&
           current() &&
@@ -562,6 +595,20 @@ export function initializeShadowControls() {
         p.shadow.removeEventListener("input", change, true);
         p.shadow.removeEventListener("change", change, true);
       }
+    }
+    function refusedCharacters(p) {
+      const field = p.shadow?.querySelector(
+        "spl-internal-form-field[errorstate]",
+      );
+      const listed = text(field?.textContent).match(
+        /cannot contain (?:the )?following characters:\s*(.+)$/i,
+      )?.[1];
+      return listed
+        ? listed
+            .split(/,\s*/)
+            .map((item) => item.trim())
+            .filter((item) => [...item].length === 1)
+        : [];
     }
     function mouseClick(node) {
       const view = node.ownerDocument.defaultView;

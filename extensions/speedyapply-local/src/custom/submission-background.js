@@ -39,7 +39,10 @@ export function initializeSubmissionBackground() {
       };
       if (message.type === "jobs:submission-prepare" || (observed && !old)) {
         if (!observed && root)
-          throw Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交");
+          throw Object.assign(
+            Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交"),
+            { code: "submission_pending" },
+          );
         if (observed && message.validationError)
           throw Error("No executed submission attempt");
         const live = await chrome.tabs.sendMessage(
@@ -67,9 +70,16 @@ export function initializeSubmissionBackground() {
             throw Error("岗位已停止并请求移除，暂不提交");
           const identities = application.identity_job_keys ?? [key];
           if (identities.some((identity) => state[identity]))
-            throw Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交");
+            throw Object.assign(
+              Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交"),
+              { code: "submission_pending" },
+            );
           if (application.application?.submitted)
-            throw Error("此岗位已有提交记录，不能重复自动提交");
+            throw Object.assign(Error("此岗位已有提交记录，不能重复自动提交"), {
+              code: application.application.confirmed
+                ? "submission_confirmed"
+                : "submission_pending",
+            });
         }
         JobsPrivateSession.assertCurrent(epoch);
         const row = {
@@ -146,7 +156,7 @@ export function initializeSubmissionBackground() {
       );
       task.then(
         (data) => reply({ data }),
-        (error) => reply({ error: error.message }),
+        (error) => reply({ error: error.message, code: error.code }),
       );
       return true;
     });

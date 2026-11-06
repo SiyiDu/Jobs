@@ -172,3 +172,53 @@ test("UltiPro Canada host: the adapter opens the editor and adds skills through 
     f.close();
   }
 });
+
+test("a react-tagsinput box adds each skill as its own tag with Enter", async () => {
+  const { JSDOM } = await import("jsdom");
+  const { installLegacyFixtureLibraries } =
+    await import("./helpers/legacy-select-fixtures.mjs");
+  const dom = new JSDOM(
+    '<!doctype html><form><div class="form-group"><label>Skills</label><div class="react-tagsinput"><span><input type="text" class="react-tagsinput-input" placeholder="Type a skill and press enter" id="info.skills"></span></div></div></form>',
+    {
+      url: "https://recruiting.paylocity.com/Recruiting/Jobs/Apply/1",
+      runScripts: "outside-only",
+    },
+  );
+  const { window } = dom,
+    doc = window.document,
+    input = doc.getElementById("info.skills"),
+    box = doc.querySelector(".react-tagsinput");
+  // The library turns the typed text into a tag on Enter (and on blur).
+  const commit = () => {
+    if (!input.value.trim()) return;
+    const tag = doc.createElement("span");
+    tag.className = "react-tagsinput-tag";
+    tag.append(input.value, doc.createElement("a"));
+    tag.lastChild.className = "react-tagsinput-remove";
+    input.before(tag);
+    input.value = "";
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") commit();
+  });
+  input.addEventListener("blur", commit);
+  installLegacyFixtureLibraries(window);
+  try {
+    assert.equal(await chooseAnswer(box, ["Python", "SQL"]), box);
+    assert.deepEqual(plain(window.JobsTagControls.value(box)), [
+      "Python",
+      "SQL",
+    ]);
+    const reader = window.JobsControlFields.create(
+      doc,
+      () => doc.querySelector("form"),
+      { write: true },
+    );
+    const rows = reader.scan();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].public.question, "Skills");
+    assert.equal(rows[0].public.type, "select-multiple");
+  } finally {
+    window.close();
+  }
+});

@@ -1,7 +1,12 @@
 import { JobsPrivateSession } from "./private-session.js";
 import { checkRecoveryPause } from "./recovery-pause.js";
 import { JobsBrand } from "./brand.js";
-import { publicJobUrl } from "./public-job-url.js";
+import { publicJobUrl, publicPageUrl } from "./public-job-url.js";
+import { applicationStorage } from "./application-storage.js";
+import {
+  retainedAvailabilityPosting,
+  validAvailabilityPosting,
+} from "./availability-context.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
 import { JobsManagementSync } from "./management-sync.js";
@@ -247,13 +252,41 @@ export function initializeSync() {
         sender.id !== chrome.runtime.id ||
         !sender.tab ||
         sender.frameId !== 0 ||
-        sender.url !== msg.url
+        typeof msg.url !== "string"
       )
         throw Error("Invalid page");
-      const url = cleanUrl(sender.url),
-        key = jobKey(url);
-      if (!key || new URL(url).origin === ORIGIN)
+      if (sender.url !== msg.url) {
+        // History API transitions retain sender.url. Verify the claimed live
+        // URL in the sending document, then reject a tab that navigated away.
+        if (!sender.documentId) throw Error("Invalid page");
+        const document = await chrome.tabs.sendMessage(
+          sender.tab.id,
+          { type: "jobs:document-check" },
+          { documentId: sender.documentId },
+        );
+        if (document?.url !== msg.url) throw Error("Invalid page");
+        const tab = await chrome.tabs.get(sender.tab.id);
+        if (tab.url !== msg.url) throw Error("Invalid page");
+      }
+      const url = publicPageUrl(msg.url);
+      if (!url || new URL(url).origin === ORIGIN)
         throw Error("Invalid job URL");
+      const applicationKey = "jobsApplicationRun:" + sender.tab.id;
+      const application = (await applicationStorage.get(applicationKey))[
+        applicationKey
+      ];
+      const postingUrl =
+        msg.postingUrl || retainedAvailabilityPosting(url, application);
+      if (
+        msg.type === "jobs:availability-observe" &&
+        ((postingUrl && !validAvailabilityPosting(url, postingUrl, msg.code)) ||
+          (msg.code === "greenhouse_job_missing" && !postingUrl))
+      )
+        throw Error("Invalid terminal posting identity");
+      const key =
+        JobsJobMatch.key(url) ||
+        (postingUrl && JobsJobMatch.key(postingUrl)) ||
+        JSON.stringify(["availability-page", url]);
       const result = await serial(async () => {
         const state = await read();
         if (state.disabled) throw Error("同步已关闭，岗位未移除");
@@ -332,6 +365,7 @@ export function initializeSync() {
               ? "用户在插件中手动删除岗位"
               : JobsAvailabilityRules.normalize(msg.quote),
           };
+          if (!manual && postingUrl) payload.posting_url = postingUrl;
           if (manual) payload.detail = msg.detail.trim();
           const binding = /** @type {import('./tab-profiles').TabBinding} */ (
             (
@@ -371,6 +405,7 @@ export function initializeSync() {
           }
         );
       });
+      if (msg.type === "jobs:availability-status") return result;
       if (msg.type === "jobs:availability-delete")
         await JobsRemovalBackground?.remove?.(url);
       void flush();
@@ -1087,9 +1122,11 @@ export function initializeSync() {
         return true;
       }
       if (
-        ["jobs:availability-observe", "jobs:availability-restore"].includes(
-          msg?.type,
-        )
+        [
+          "jobs:availability-observe",
+          "jobs:availability-restore",
+          "jobs:availability-status",
+        ].includes(msg?.type)
       ) {
         availability(msg, sender).then(reply, (error) =>
           reply({ error: error.message }),

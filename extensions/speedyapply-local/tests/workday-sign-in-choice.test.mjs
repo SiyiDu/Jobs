@@ -1,208 +1,319 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { adapterPage, profile } from "./helpers/adapter-run.mjs";
+import {
+  accountPage,
+  account,
+  chooser,
+  login,
+  registration,
+  until,
+} from "./helpers/account-flow.mjs";
+import { profile } from "./helpers/adapter-run.mjs";
 
-const chooser = `
-  <button data-automation-id="GoogleSignInButton">Google 登录</button>
-  <button data-automation-id="LinkedInSignInButton">LinkedIn 登录</button>
-  <button data-automation-id="SignInWithEmailButton">邮箱登录</button>`;
-const emailForm = `<form>
-  <input data-automation-id="email">
-  <input type="password" data-automation-id="password">
-  <div data-automation-id="click_filter" role="button">登录</div>
-  <button type="button" data-automation-id="signInSubmitButton" aria-hidden="true">登录</button>
-</form>`;
-const account = {
-  accountEmail: "applicant@example.test",
-  accountPassword: "synthetic-only",
-};
-const remembered = {
-  data: { remembered: true, registered: false, ownCredentials: false },
-};
-async function until(check) {
-  for (let i = 0; i < 150; i++) {
-    if (check()) return;
-    await delay(20);
-  }
-  assert(check(), "account transition did not settle");
-}
-async function fixture(t, html = chooser, options = {}) {
-  const p = await adapterPage(t, {
-    site: "workday",
-    url: "https://fixture.wd5.myworkdayjobs.com/en-US/careers/job/City/Role_R1/apply/applyManually",
-    html: `<main id="account">${html}</main>`,
-  });
-  const controller = new p.w.AbortController();
-  p.w.jobsBindLifecycle(controller.signal);
-  p.w.addEventListener("pagehide", () => controller.abort());
-  const messages = [];
-  let attempted = false;
-  p.w.chrome.runtime.sendMessage = async (message) => {
-    messages.push(message);
-    if (options.message) {
-      const result = options.message(message);
-      if (result !== undefined) return result;
-    }
-    if (message.action === "read") return remembered;
-    if (message.action === "check") return { data: { attempted } };
-    if (message.action === "begin") {
-      assert.equal(attempted, false);
-      attempted = true;
-    }
-    return { data: { ok: true } };
-  };
-  const ctx = {
-    signal: controller.signal,
-    get isInvalid() {
-      return controller.signal.aborted;
-    },
-  };
-  const start = () =>
-    p.w.workdayRunApplication({
-      ctx,
-      accountSettings: options.account ?? account,
-      autofillSettings: { autoClickNextPage: true },
-      setMessage: (phase) => p.phases.push(phase),
-      getProfile:
-        options.getProfile ?? (() => assert.fail("no Profile on login")),
+for (const configured of [true, false])
+  test(`unknown chooser waits; person's first email selection learns without overriding (${configured})`, async (t) => {
+    const p = await accountPage(t, {
+      html: chooser,
+      account: configured ? account : {},
     });
-  const show = (html) => (p.doc.querySelector("#account").innerHTML = html);
-  return { ...p, controller, messages, start, show };
-}
-
-for (const configured of [true, false]) {
-  test(`provider choice waits without filling, choosing or learning (account configured: ${configured})`, async (t) => {
-    const p = await fixture(t, chooser, { account: configured ? account : {} });
     let clicks = 0;
-    p.doc.addEventListener("click", () => clicks++);
+    p.doc.addEventListener("click", (e) => {
+      if (e.target.matches("button")) clicks++;
+    });
     await p.start();
     await until(() => p.phases.at(-1) === "choose-sign-in");
-    p.doc.querySelector("main").append(p.doc.createElement("span"));
+    assert.equal(clicks, 0);
+    p.select("SignInWithEmailButton").onclick = () => p.show(login);
+    p.humanClick("SignInWithEmailButton");
+    await until(() => p.phases.at(-1) === "unknown-account");
+    const s = await p.read();
+    assert.equal(s.provider, "email");
+    assert.equal(s.mode, "unknown");
+    assert.equal(s.flow.overridden, false);
+    assert.equal(clicks, 1);
+  });
+test("remembered email opens once per application and a return/alternate choice never loops", async (t) => {
+  const p = await accountPage(t, { html: chooser });
+  await p.backend.act("provider", { provider: "email" });
+  let entries = 0;
+  p.select("SignInWithEmailButton").onclick = () => {
+    entries++;
+    p.show(login);
+  };
+  await p.start();
+  await until(() => p.phases.at(-1) === "unknown-account");
+  assert.equal(entries, 1);
+  p.show(chooser);
+  await until(() => p.phases.at(-1) === "choose-sign-in");
+  p.humanClick("GoogleSignInButton");
+  assert.equal((await p.read()).provider, "google");
+  assert.equal((await p.read()).flow.overridden, true);
+  p.humanClick("SignInWithEmailButton");
+  assert.equal((await p.read()).provider, "email");
+  p.show(login);
+  await until(() => p.phases.at(-1) === "unknown-account");
+  assert.equal(entries, 1);
+  const refreshed = await accountPage(t, { html: chooser, backend: p.backend });
+  let refreshClicks = 0;
+  refreshed.select("SignInWithEmailButton").onclick = () => refreshClicks++;
+  await refreshed.start();
+  await until(() => refreshed.phases.at(-1) === "choose-sign-in");
+  assert.equal(refreshClicks, 0);
+  const next = await accountPage(t, {
+    html: chooser,
+    backend: p.backend,
+    applicationId: "next",
+  });
+  let nextClicks = 0;
+  next.select("SignInWithEmailButton").onclick = () => {
+    nextClicks++;
+    next.show(login);
+  };
+  await next.start();
+  await until(() => next.phases.at(-1) === "unknown-account");
+  assert.equal(nextClicks, 1);
+});
+for (const provider of ["google", "linkedin"])
+  test(`${provider} is remembered as a hint only; cancellation then email becomes the next preference`, async (t) => {
+    const p = await accountPage(t, { html: chooser });
+    await p.start();
+    await until(() => p.phases.at(-1) === "choose-sign-in");
+    p.humanClick(
+      provider === "google" ? "GoogleSignInButton" : "LinkedInSignInButton",
+    );
+    assert.equal((await p.read()).provider, provider);
+    const next = await accountPage(t, {
+      html: chooser,
+      backend: p.backend,
+      applicationId: "next",
+    });
+    let clicks = 0;
+    next.doc.addEventListener("click", () => clicks++);
+    await next.start();
+    await until(() => next.phases.at(-1) === "choose-" + provider);
+    assert.equal(clicks, 0);
+    next.humanClick("SignInWithEmailButton");
+    assert.equal((await next.read()).provider, "email");
+    assert.equal((await next.read()).flow.overridden, false);
+  });
+test("remembered missing email button waits without consuming a quota or substituting Google", async (t) => {
+  const p = await accountPage(t, {
+    html: chooser.replace(
+      /<button data-automation-id="SignInWithEmailButton">.*?<\/button>/,
+      "",
+    ),
+  });
+  await p.backend.act("provider", { provider: "email" });
+  let clicks = 0;
+  p.doc.addEventListener("click", () => clicks++);
+  await p.start();
+  await until(() => p.phases.at(-1) === "choose-sign-in");
+  assert.equal(clicks, 0);
+  assert.equal((await p.read()).flow.entry, false);
+});
+test("known default about to sign in: explicit registration choice wins through subsequent renders", async (t) => {
+  const p = await accountPage(t);
+  await p.backend.act("submitted", { mode: "default" });
+  let release;
+  p.w.chrome.runtime.sendMessage = async (m) => {
+    const response = await p.send(m);
+    if (m.action === "read" && m.kind === "sign-in")
+      return new Promise((resolve) => (release = () => resolve(response)));
+    return response;
+  };
+  await p.start();
+  await until(() => !!release);
+  p.select("createAccountLink").onclick = (e) => {
+    e.preventDefault();
+    p.show(registration);
+  };
+  p.humanClick("createAccountLink");
+  release();
+  await until(() => p.phases.at(-1) === "create-account");
+  assert.equal((await p.read()).flow.overridden, true);
+  assert.equal((await p.read()).flow.login, false);
+  assert.equal((await p.read()).flow.switched, false);
+  p.show(registration);
+  await until(
+    () => p.select("verifyPassword").value === account.accountPassword,
+  );
+  assert.equal((await p.read()).flow.switched, false);
+});
+test("known default switches from registration once, then a password edit wins before the pending login", async (t) => {
+  const p = await accountPage(t, { html: registration });
+  await p.backend.act("submitted", { mode: "default" });
+  let switches = 0,
+    release;
+  p.select("signInLink").onclick = (e) => {
+    e.preventDefault();
+    switches++;
+    p.show(login);
+  };
+  p.w.chrome.runtime.sendMessage = async (m) => {
+    const r = await p.send(m);
+    if (m.action === "claim" && m.automatic === "login")
+      return new Promise((resolve) => (release = () => resolve(r)));
+    return r;
+  };
+  await p.start();
+  await until(() => !!release);
+  assert.equal(switches, 1);
+  p.select("password").value = "different-password";
+  p.fire("input", p.select("password"));
+  release();
+  p.humanClick("click_filter");
+  assert.equal((await p.read()).mode, "own");
+  assert.equal((await p.read()).flow.overridden, true);
+  const next = await accountPage(t, {
+    html: registration,
+    backend: p.backend,
+    applicationId: "next",
+  });
+  next.select("signInLink").onclick = (e) => {
+    e.preventDefault();
+    next.show(login);
+  };
+  await next.start();
+  await until(() => next.phases.at(-1) === "own-credentials");
+  assert.equal(next.select("email").value, "");
+  assert.equal(next.select("password").value, "");
+});
+test("automatic login remaining on its form, refresh and later expiry never regrant a login", async (t) => {
+  const p = await accountPage(t);
+  await p.backend.act("submitted", { mode: "default" });
+  let clicks = 0;
+  p.select("click_filter").onclick = () => clicks++;
+  await p.start();
+  await until(() => p.phases.at(-1) === "sign-in-attempted");
+  assert.equal(clicks, 1);
+  p.show("<main>Candidate Home</main>");
+  await delay(20);
+  p.show(login);
+  await until(() => p.select("password").value === account.accountPassword);
+  assert.equal((await p.read()).flow.login, true);
+  const refreshed = await accountPage(t, { backend: p.backend });
+  refreshed.select("click_filter").onclick = () => clicks++;
+  await refreshed.start();
+  await until(() => refreshed.phases.at(-1) === "sign-in-attempted");
+  assert.equal(clicks, 1);
+  assert(
+    !p.messages.some((m) =>
+      ["registered", "credit", "succeeded"].includes(m.action),
+    ),
+  );
+});
+for (const delayed of ["read", "claim"])
+  test(`returning to chooser retires a delayed ${delayed}; pause stops the chooser watcher`, async (t) => {
+    const p = await accountPage(t);
+    await p.backend.act("submitted", { mode: "default" });
+    let release,
+      clicks = 0;
+    p.w.chrome.runtime.sendMessage = async (m) => {
+      const r = await p.send(m);
+      if (m.action === delayed && m.kind !== "choose-sign-in" && !release)
+        return new Promise((resolve) => (release = () => resolve(r)));
+      return r;
+    };
+    p.doc.addEventListener("click", (e) => {
+      if (e.target.matches('[data-automation-id="click_filter"]')) clicks++;
+    });
+    await p.start();
+    await until(() => !!release);
+    p.show(chooser);
+    await until(() => p.phases.at(-1) === "choose-sign-in");
+    release();
     await delay(30);
     assert.equal(clicks, 0);
-    assert.deepEqual(p.messages, []);
-    assert.deepEqual(p.phases, ["choose-sign-in"]);
+    p.controller.abort();
+    const count = p.messages.length;
+    p.show(login);
+    await delay(30);
+    assert.equal(p.messages.length, count);
   });
-}
-
-test("email selection reaches existing login once; returning allows another provider without remembered selection", async (t) => {
-  const p = await fixture(t);
-  let logins = 0;
-  p.doc.addEventListener("click", (event) => {
-    if (event.target.matches('[data-automation-id="click_filter"]')) logins++;
-  });
-  await p.start();
-  p.doc.querySelector('[data-automation-id="SignInWithEmailButton"]').onclick =
-    () => p.show(emailForm);
-  p.doc.querySelector('[data-automation-id="SignInWithEmailButton"]').click();
-  await until(() => p.phases.includes("sign-in-tried"));
-  assert.equal(logins, 1);
-  assert.equal(p.value('[data-automation-id="email"]'), account.accountEmail);
-  p.show(chooser);
-  await until(() => p.phases.at(-1) === "choose-sign-in");
-  const count = p.messages.length;
-  p.doc.querySelector('[data-automation-id="GoogleSignInButton"]').click();
-  await delay(30);
-  assert.equal(
-    p.messages.length,
-    count,
-    "provider choice stores no preference",
-  );
-  p.show(emailForm);
-  await until(() => p.phases.at(-1) === "sign-in-attempted");
-  assert.equal(logins, 1, "returning cannot reset the automatic login quota");
-});
-
-test("returning to the chooser cancels a delayed account read, including a later reuse of the old form", async (t) => {
-  let release;
-  const p = await fixture(t, emailForm, {
-    message: (message) =>
-      message.action === "read" && !release
-        ? new Promise((resolve) => (release = resolve))
-        : undefined,
+test("hidden provider buttons do not mask email login; application filling resumes after chooser", async (t) => {
+  const p = await accountPage(t, {
+    html: `<div hidden>${chooser}</div>${login}`,
   });
   await p.start();
-  await until(() => !!release);
-  const oldForm = p.doc.querySelector("form");
-  oldForm.hidden = true;
-  p.doc.querySelector("main").insertAdjacentHTML("beforeend", chooser);
-  await until(() => p.phases.at(-1) === "choose-sign-in");
-  release(remembered);
-  await delay(40);
-  assert.equal(oldForm.querySelector("input").value, "");
-  assert.equal(
-    p.messages.some((m) => m.action === "begin"),
-    false,
-  );
-  for (const node of p.doc.querySelectorAll("main > button")) node.remove();
-  oldForm.hidden = false;
-  await until(() => p.phases.at(-1) === "sign-in-tried");
-  assert.equal(p.messages.filter((m) => m.action === "begin").length, 1);
-});
-
-test("a late login claim cannot click after returning to the provider choice", async (t) => {
-  let release;
-  const p = await fixture(t, emailForm, {
-    message: (message) =>
-      message.action === "begin"
-        ? new Promise((resolve) => (release = resolve))
-        : undefined,
-  });
-  let clicks = 0;
-  p.doc.addEventListener("click", (event) => {
-    if (event.target.matches('[data-automation-id="click_filter"]')) clicks++;
-  });
-  await p.start();
-  await until(() => !!release);
-  p.show(chooser);
-  await until(() => p.phases.at(-1) === "choose-sign-in");
-  release({ data: { ok: true } });
-  await delay(40);
-  assert.equal(clicks, 0);
-  assert.equal(
-    p.messages.some((m) => m.action === "registered"),
-    false,
-  );
-  assert.equal(p.phases.at(-1), "choose-sign-in");
-});
-
-test("hidden provider buttons do not mask email login, and pausing ends the observer", async (t) => {
-  const p = await fixture(t, `<div hidden>${chooser}</div>${emailForm}`);
-  await p.start();
-  await until(() => p.phases.at(-1) === "sign-in-tried");
+  await until(() => p.phases.at(-1) === "unknown-account");
   assert(!p.phases.includes("choose-sign-in"));
-  p.controller.abort();
-  const count = p.phases.length;
-  p.show(chooser);
-  await delay(40);
-  assert.equal(p.phases.length, count);
-});
-
-test("the application form starts after leaving the choice without any provider automation", async (t) => {
   let profiles = 0,
     runs = 0;
-  const p = await fixture(t, chooser, {
+  const next = await accountPage(t, {
+    html: chooser,
     getProfile: async () => {
       profiles++;
       return profile;
     },
   });
-  p.w.JobsAutomatic = {
-    ...p.w.JobsAutomatic,
-    advance: async ({ root }) => {
-      assert.equal(
-        root.getAttribute("data-automation-id"),
-        "applyFlowMyInfoPage",
-      );
-      runs++;
-    },
+  next.w.JobsAutomatic = {
+    ...next.w.JobsAutomatic,
+    advance: async () => runs++,
   };
-  await p.start();
-  assert.equal(profiles, 0);
-  p.show('<form data-automation-id="applyFlowMyInfoPage"></form>');
+  await next.start();
+  await until(() => next.phases.at(-1) === "choose-sign-in");
+  next.show('<form data-automation-id="applyFlowMyInfoPage"></form>');
   await until(() => runs === 1);
   assert.equal(profiles, 1);
-  assert.notEqual(p.phases.at(-1), "choose-sign-in");
-  assert.deepEqual(p.messages, []);
 });
+
+for (const [mode, autoNext] of [
+  ["default", false],
+  ["own", false],
+  ["own", true],
+])
+  test(`manual registration wins for remembered ${mode} with auto-next ${autoNext}`, async (t) => {
+    const p = await accountPage(t, { autoNext });
+    await p.backend.act("submitted", { mode });
+    let bounces = 0;
+    p.doc.addEventListener("click", (event) => {
+      if (event.target === p.select("signInLink")) {
+        event.preventDefault();
+        bounces++;
+        p.show(chooser);
+      }
+    });
+    await p.start();
+    await until(
+      () =>
+        p.phases.at(-1) ===
+        (mode === "own" ? "own-credentials" : "ready-sign-in"),
+    );
+    p.select("createAccountLink").onclick = (event) => {
+      event.preventDefault();
+      p.show(registration);
+    };
+    p.humanClick("createAccountLink");
+    await until(() =>
+      ["create-account", "choose-sign-in"].includes(p.phases.at(-1)),
+    );
+    assert.equal(
+      bounces,
+      0,
+      "manual Create Account must not be sent back to the provider chooser",
+    );
+    const state = await p.read();
+    assert.equal(
+      state.mode,
+      mode,
+      "switching forms does not teach an account mode",
+    );
+    assert.equal(state.flow.overridden, true);
+    assert.equal(state.flow.switched, false);
+    assert.equal(state.flow.login, false);
+    p.show(registration);
+    await until(
+      () => p.select("verifyPassword")?.value === account.accountPassword,
+    );
+    assert.equal(bounces, 0, "re-rendering must preserve the person's choice");
+    const refreshed = await accountPage(t, {
+      html: registration,
+      backend: p.backend,
+      autoNext,
+    });
+    refreshed.select("signInLink").onclick = () => bounces++;
+    await refreshed.start();
+    await until(() => refreshed.phases.at(-1) === "create-account");
+    assert.equal(bounces, 0, "refresh must preserve the person's choice");
+  });

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readModule } from "./helpers/module-source.mjs";
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { installPageLifecycle } from "./helpers/page-lifecycle.mjs";
 
 // The fixture loads complete maintained adapter functions and the actual DOM
@@ -20,6 +21,10 @@ const common = await Promise.all(
     "source/content/shared/response-capture.js",
     "source/content/shared/runtime-messages.js",
   ].map(read),
+);
+const controlFields = await readWithDependencies(
+  new URL("../src/custom/control-fields.js", import.meta.url),
+  "utf8",
 );
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 async function flush() {
@@ -214,6 +219,7 @@ function page(t, site, url, html = "") {
     JobsDiagnostics: { note() {}, perform: (_kind, _target, run) => run() },
   });
   common.forEach((code) => w.eval(code));
+  if (site === "workday") w.eval(controlFields);
   w.eval(source.get(site));
   const input = {
     setMessage() {},

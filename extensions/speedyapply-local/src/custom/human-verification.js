@@ -40,6 +40,18 @@ function widgets(scope, provider) {
     ),
   ];
 }
+function visibleWidget(widget, provider) {
+  if (widget.matches('[data-size="invisible"]')) return false;
+  // Containers establish response ownership, not a visible human check.
+  // Providers can preload hidden frames inside an otherwise visible wrapper.
+  const frames = widget.matches(provider.frame)
+    ? [widget]
+    : [...widget.querySelectorAll(provider.frame)];
+  return frames.some(
+    (frame) =>
+      visible(frame) && !frame.matches('iframe[src*="size=invisible"]'),
+  );
+}
 function answered(widget, scope, provider) {
   // Explicit renderers may put the response beside the iframe. Only borrow
   // that response when its ancestor contains exactly this one provider widget.
@@ -61,13 +73,7 @@ export function humanVerification(scope) {
   let pending = present;
   for (const provider of providers) {
     for (const widget of widgets(scope, provider)) {
-      if (
-        !visible(widget) ||
-        widget.matches('[data-size="invisible"]') ||
-        widget.querySelector('iframe[src*="size=invisible"]') ||
-        widget.matches('iframe[src*="size=invisible"]')
-      )
-        continue;
+      if (!visibleWidget(widget, provider)) continue;
       present = true;
       if (!answered(widget, scope, provider)) pending = true;
     }

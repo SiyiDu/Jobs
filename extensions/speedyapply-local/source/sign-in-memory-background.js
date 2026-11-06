@@ -1,3 +1,4 @@
+import { applicationStorage } from "../src/custom/application-storage.js";
 import { signInScope } from "../src/custom/sign-in-scope.js";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { JobsTabProfiles } from "../src/custom/tab-profiles.js";
@@ -5,22 +6,25 @@ import {
   applicationRun,
   signInAttempt,
 } from "../src/custom/application-run.js";
+import { readOperator } from "../src/custom/operator-background.js";
 import { canReadAccount } from "./account-access.js";
 
 let memory;
 export function signInMemory() {
   return (memory ||= createSignInMemory({
     local: chrome.storage.local,
-    session: chrome.storage.session,
+    session: applicationStorage,
     context: async (sender) => {
       const bound = await JobsTabProfiles.selected(sender.tab.id);
       const { autofillAccount: account = {} } =
-        /** @type {{autofillAccount?: {accountEmail?:string,useProfileEmail?:boolean}}} */ (
+        /** @type {{autofillAccount?: {accountEmail?:string,useProfileEmail?:boolean,accountVersion?:number}}} */ (
           await chrome.storage.local.get("autofillAccount")
         );
       const run = await applicationRun(sender.tab.id, sender.url, "read");
       return {
         profileId: bound?.id,
+        version: account.accountVersion || 0,
+        actor: await readOperator(sender.tab.id),
         email: account.useProfileEmail
           ? bound?.profile?.contactData?.email || ""
           : account.accountEmail || "",
@@ -46,7 +50,7 @@ async function accountDocument(message, sender) {
     // The trusted press can remove its own document immediately. Its original
     // sender URL is still evidence of where the press happened, never a new scope.
     if (
-      message.action !== "registered" ||
+      !["submitted", "provider", "switch", "edit"].includes(message.action) ||
       !sender.documentId ||
       url !== sender.url
     )
@@ -57,7 +61,7 @@ async function accountDocument(message, sender) {
   if (
     live.url !== url &&
     !(
-      message.action === "registered" &&
+      ["submitted", "provider", "switch", "edit"].includes(message.action) &&
       signInScope(url) &&
       signInScope(url) === signInScope(live.url)
     )
@@ -69,7 +73,7 @@ export async function handleSignInMemory(message, sender) {
   return signInMemory().act(
     await accountDocument(message, sender),
     message.action,
-    { email: message.email },
+    message,
   );
 }
 export async function handleSignInAttempt(message, sender) {
@@ -87,7 +91,7 @@ export async function handleSignInAttempt(message, sender) {
     current.url,
     message.action,
     message.kind === "identify" ? "identify" : "sign-in",
-    chrome.storage.session,
+    applicationStorage,
     run.id,
   );
 }

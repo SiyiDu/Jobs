@@ -8,6 +8,7 @@ import {
 import { readOperator } from "./operator-background.js";
 import { JobsBrand } from "./brand.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
+import { submitAttemptKey, submissionJobForPage } from "./tab-submissions.js";
 
 // The answer console reads every open application tab through the same
 // per-tab status and review records as the side panel. Answers stay in their
@@ -34,6 +35,7 @@ export async function consoleSnapshot({
     panelKey(tab.id, "review"),
     panelKey(tab.id, "status"),
     "job_" + tab.id,
+    submitAttemptKey(tab.id),
   ]);
   const stored = /** @type {Record<string, any>} */ (
     keys.length ? await chrome.storage.session.get(keys) : {}
@@ -70,6 +72,11 @@ export async function consoleSnapshot({
             data: result.data,
           };
       } catch {}
+    const job = submissionJobForPage(
+      stored["job_" + tab.id],
+      stored[submitAttemptKey(tab.id)],
+      tab.url,
+    );
     return {
       tabId: tab.id,
       windowId: tab.windowId,
@@ -78,8 +85,8 @@ export async function consoleSnapshot({
       title: String(tab.title || "").slice(0, 300),
       url: tab.url,
       favIconUrl: /^https:/.test(tab.favIconUrl || "") ? tab.favIconUrl : "",
-      jobTitle: String(stored["job_" + tab.id]?.title || "").slice(0, 300),
-      company: String(stored["job_" + tab.id]?.company || "").slice(0, 200),
+      jobTitle: String(job?.title || "").slice(0, 300),
+      company: String(job?.company || "").slice(0, 200),
       status: pickStatus(liveStatus),
       review,
       reviewPending: !!liveRoute,

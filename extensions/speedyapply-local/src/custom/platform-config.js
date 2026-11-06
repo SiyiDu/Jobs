@@ -1,5 +1,13 @@
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
+import { workdayReceiptPath } from "./receipt-sites.js";
+import { awaitUpload } from "./upload-completion.js";
+import { ripplingFieldLabel } from "./rippling-fields.js";
+import {
+  greenhouseHostedRoot,
+  greenhouseHostedSubmit,
+  greenhouseHostedFeatures,
+} from "./greenhouse-hosted-form.js";
 export var JobsPlatformConfig;
 let initialized = false;
 export function initializePlatformConfig() {
@@ -51,6 +59,37 @@ export function initializePlatformConfig() {
     };
     const workday = {
       descriptionBox: '[data-automation-id^="formField-"]',
+      // Calypso questionnaires render integer questions as standalone text
+      // inputs whose onChange strips non-digits; prose questions use textarea.
+      // Match the field's own form-kit identity, never its question wording.
+      inputType(node) {
+        if (!node.matches('input[type="text"]')) return;
+        const [section, key, extra] = node.id.split("--");
+        const page = {
+          primaryQuestionnaire: "applyFlowPrimaryQuestionsPage",
+          secondaryQuestionnaire: "applyFlowSecondaryQuestionsPage",
+          supplementaryQuestionnaire: "applyFlowSupplementaryQuestionsPage",
+        }[section];
+        const field = node.closest('[data-automation-id^="formField-"]');
+        if (
+          !page ||
+          !key ||
+          extra !== undefined ||
+          field?.getAttribute("data-fkit-id") !== node.id ||
+          field.getAttribute("data-automation-id") !== `formField-${key}` ||
+          !field.closest(`[data-automation-id="${page}"]`)
+        )
+          return;
+        const controls = field.querySelectorAll(
+          'input:not([type="hidden"]),textarea,select,[role="combobox"]',
+        );
+        if (
+          controls.length === 1 &&
+          controls[0] === node &&
+          !node.matches('[role="combobox"],[aria-autocomplete],[aria-haspopup]')
+        )
+          return "number";
+      },
       requiredOnlyAutofill:
         '[data-automation-id="formField-skillsPrompt"],[data-automation-id="formField-skills"]',
       vpsFailure: true,
@@ -560,6 +599,15 @@ export function initializePlatformConfig() {
       errorSelector: ".error-container .error",
     };
     const lever = {
+      upload: (node, run) =>
+        awaitUpload(node, run, {
+          working: ".resume-upload-working",
+          success: ".resume-upload-success",
+          failure: ".resume-upload-failure,.resume-upload-oversize",
+        }),
+      // This server response survives field edits until the next native submit.
+      // Field-local errors and newly emitted banners remain current errors.
+      retainedErrorSelector: ".application-form > .error-message",
       // An explicit multi-select question can include unnamed auxiliary options.
       // Otherwise require same-named choices; independent permissions stay boolean.
       choiceGroup(node) {
@@ -679,6 +727,8 @@ export function initializePlatformConfig() {
         root: "#application-form",
         olderForm: "#application_form",
         olderRoot: "#application",
+        hostedRoot: greenhouseHostedRoot,
+        formSubmit: greenhouseHostedSubmit,
         submit: ".application--submit button[type='submit']",
         olderSubmit: "#submit_app:not([disabled])",
         olderSubmitAny: "#submit_app",
@@ -820,6 +870,11 @@ export function initializePlatformConfig() {
       workday: {
         // Workday's provider chooser precedes the email account form. These
         // controls are observed entry points, never application questions.
+        signInProviders: {
+          email: 'button[data-automation-id="SignInWithEmailButton"]',
+          google: 'button[data-automation-id="GoogleSignInButton"]',
+          linkedin: 'button[data-automation-id="LinkedInSignInButton"]',
+        },
         signInChoices:
           'button[data-automation-id="SignInWithEmailButton"],button[data-automation-id="GoogleSignInButton"],button[data-automation-id="LinkedInSignInButton"]',
         // Observed public account forms: the visible click_filter precedes an
@@ -828,11 +883,13 @@ export function initializePlatformConfig() {
           '[data-automation-id="click_filter"]:has(~ [data-automation-id="signInSubmitButton"]),button[data-automation-id="signInSubmitButton"]',
         createAccountControl:
           '[data-automation-id="click_filter"]:has(~ [data-automation-id="createAccountSubmitButton"]),button[data-automation-id="createAccountSubmitButton"]',
+        signInLink: 'button[data-automation-id="signInLink"]',
+        createAccountLink: 'button[data-automation-id="createAccountLink"]',
         // The official receipt after Submit: an "Application Submitted" dialog
         // over Candidate Home, whose URL no longer names the posting. The
         // worker attributes it only to this tab's own recent submit attempt.
         submittedNotice: {
-          url: /\/userHome\/?$/i,
+          url: workdayReceiptPath,
           marker: /submitted|applying|successfully applied|received/i,
           candidates:
             '[role="dialog"] :is(h1,h2,h3,h4,[role="heading"],[data-automation-id]),[aria-modal="true"] :is(h1,h2,h3,h4,[role="heading"],[data-automation-id])',
@@ -889,6 +946,7 @@ export function initializePlatformConfig() {
       ["jazzhr", /(^|\.)(applytojob|theresumator)\.com$/, jazzhr],
       ["greenhouse", /(^|\.)greenhouse\.io$/, greenhouse],
       ["ashby", /^jobs\.ashbyhq\.com$/, ashby],
+      ["rippling", /^ats\.rippling\.com$/, { label: ripplingFieldLabel }],
       [
         "smartrecruiters",
         /(^|\.)smartrecruiters\.com$/,
@@ -906,6 +964,14 @@ export function initializePlatformConfig() {
         "workable",
         /^apply\.workable\.com$/,
         {
+          // Each visible option's accessible name includes the question too.
+          // Its nested label holds just the actual answer caption.
+          label(node, ctx) {
+            if (node.matches('[role="radio"][data-ui="option"]')) {
+              const label = node.querySelector("label");
+              if (label) return ctx.textOnly(label);
+            }
+          },
           textDate: {
             selector: 'input[name="start_date"],input[name="end_date"]',
             type: "month",
@@ -919,7 +985,13 @@ export function initializePlatformConfig() {
       Object.freeze({ id, host, features: Object.freeze({ id, ...features }) }),
     );
     const generic = Object.freeze({ id: "generic" });
+    const hostedGreenhouse = Object.freeze({
+      id: "greenhouse",
+      ...greenhouse,
+      ...greenhouseHostedFeatures,
+    });
     function detect(doc) {
+      if (doc?.querySelector(greenhouseHostedRoot)) return hostedGreenhouse;
       const hostname = doc?.location?.hostname || "";
       return (
         entries.find((entry) => entry.host.test(hostname))?.features || generic
@@ -927,7 +999,7 @@ export function initializePlatformConfig() {
     }
     const fallbackRoots = 'form,[role="form"]';
     const rootKeys = {
-      greenhouse: ["root", "olderForm", "olderRoot"],
+      greenhouse: ["hostedRoot", "root", "olderForm", "olderRoot"],
       eightfold: ["rootXPath", "formXPath"],
       paylocity: ["root", "container"],
       smartrecruiters: ["root", "questionsRoot"],

@@ -232,7 +232,12 @@ test("Workday missing committed source and real validation errors still block Ne
         h.calls(),
         body.includes("Please verify your address") ? 0 : 1,
       );
-      assert.equal(h.phases.at(-1), "complete-required");
+      assert.equal(
+        h.phases.at(-1),
+        body.includes("Please verify your address")
+          ? "form-error"
+          : "complete-required",
+      );
     } finally {
       h.close();
     }

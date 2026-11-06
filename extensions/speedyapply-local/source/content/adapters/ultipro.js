@@ -39,13 +39,18 @@ async function ultiproRunApplication({
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
+      password: accountSettings.accountPassword,
+      credentialFields:
+        "#Email,#Password,#ConfirmPassword,.username input,.passphrase input",
+      version: accountSettings.accountVersion || 0,
       kind: "create-account",
-      fill: async (canProceed, onFields) =>
+      fill: async (canProceed, onFields, writeOptions) =>
         ultiproFillRegistration(
           accountSettings,
           await getProfile(),
           canProceed,
           onFields,
+          writeOptions,
         ),
       settings: autofillSettings,
       report: setMessage,
@@ -55,8 +60,12 @@ async function ultiproRunApplication({
   jobsWaitForXPathNodes(`//form[contains(@class, 'auth-form')]`).then(() =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
-      fill: (canProceed, onFields) =>
-        ultiproFillLogin(accountSettings, canProceed, onFields),
+      password: accountSettings.accountPassword,
+      credentialFields:
+        "#Email,#Password,#ConfirmPassword,.username input,.passphrase input",
+      version: accountSettings.accountVersion || 0,
+      fill: (canProceed, onFields, writeOptions) =>
+        ultiproFillLogin(accountSettings, canProceed, onFields, writeOptions),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
@@ -116,6 +125,7 @@ async function ultiproFillRegistration(
   profile,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   return jobsFillAccount(
     [
@@ -138,13 +148,14 @@ async function ultiproFillRegistration(
         credential: false,
       },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 async function ultiproFillLogin(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
+  writeOptions = {},
 ) {
   return jobsFillAccount(
     [
@@ -157,7 +168,7 @@ async function ultiproFillLogin(
         value: accountSettings.accountPassword,
       },
     ],
-    { canProceed, onFields },
+    { canProceed, onFields, ...writeOptions },
   );
 }
 async function ultiproFillApplication(profile, canProceed = () => true) {

@@ -1,12 +1,8 @@
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
-import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import {
-  accountFieldOwned,
-  observeAccount,
-} from "../../../src/custom/account-observation.js";
-import { signInPlatform } from "../../../src/custom/sign-in-scope.js";
+import { JobsAvailability } from "../../../src/custom/job-availability.js";
+import { runAccountStep } from "./account-step.js";
 
 // A declaration names a platform control, never an inferred Apply/Submit.
 // Pick the visible copy: career sites often keep a second mobile header hidden.
@@ -66,7 +62,9 @@ async function request(type, action, extra = {}) {
 // Entry is part of the tab's application, before a Profile or form run exists.
 // The worker claims it before clicking, including simultaneous iframe callers.
 export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
-  const live = JobsPageActions.guard(() => !ctx?.isInvalid);
+  const live = JobsPageActions.guard(
+    () => !ctx?.isInvalid && !JobsAvailability?.unavailable(),
+  );
   const here = location.href;
   const active = () => live() && location.href === here && jobsEntryPage(entry);
   const steps = entry.steps;
@@ -115,92 +113,7 @@ export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
   if (live()) setMessage("entry-opened");
 }
 
-const switchedAccounts = new WeakSet();
-// A page observes actions, never account outcomes or credential values.
-export async function jobsAccountStep({
-  kind = "sign-in",
-  fill,
-  button = undefined,
-  settings,
-  report,
-  email = undefined,
-  switchToSignIn = undefined,
-  ctx = undefined,
-  canProceed = () => true,
-}) {
-  if (ctx?.isInvalid) return;
-  const url = location.href;
-  const live = JobsPageActions.guard(
-    () => !ctx?.isInvalid && canProceed() && location.href === url,
-  );
-  if (!live()) return;
-  await JobsFormPipeline.settled(document.body, { canProceed: live });
-  if (!live()) return;
-  const enrolled = !!signInPlatform(url) && kind !== "reset";
-  const memory = (action) =>
-    request("jobs:sign-in-memory", action, { email, documentUrl: url });
-  const remembered = enrolled ? await memory("read") : null;
-  if (!live()) return;
-  if (kind === "create-account" && remembered?.registered && switchToSignIn) {
-    const control = jobsStepControl(switchToSignIn);
-    if (control && !switchedAccounts.has(document)) {
-      switchedAccounts.add(document);
-      if (live()) JobsPageActions.click(control);
-      return;
-    }
-  }
-  let own = remembered?.ownCredentials === true;
-  const observe = (nodes) => {
-    if (!enrolled || !live()) return;
-    observeAccount(nodes, {
-      live,
-      signal: ctx?.signal,
-      target: button ? () => jobsStepControl(button) : undefined,
-      pressed: () => {
-        if (live()) void memory("registered").catch(() => {});
-      },
-      edited: () => {
-        own = true;
-        if (live()) {
-          report("own-credentials", { ownCredentials: true });
-          void memory("own").catch(() => {});
-        }
-      },
-    });
-  };
-  if (own) {
-    observe([...document.querySelectorAll('input[type="password"]')]);
-    return report("own-credentials", { ownCredentials: true });
-  }
-  const canFill = () => live() && !own;
-  const filled = await fill(canFill, observe);
-  if (!live()) return;
-  if (own) return report("own-credentials", { ownCredentials: true });
-  if (kind === "create-account") return report("create-account");
-  if (kind === "reset") return report("reset-account");
-  const count = kind === "identify" ? 1 : 2;
-  if (!filled || filled.kept || filled.entered < count)
-    return report("sign-in-yours");
-  if (!button) return report("ready-account");
-  if (!settings?.autoClickNextPage)
-    return report(kind === "identify" ? "ready-identify" : "ready-sign-in");
-  const target = jobsStepControl(button);
-  if (!target || target.closest("form")?.querySelector(":invalid"))
-    return report("sign-in-yours");
-  const attempt = (action) =>
-    request("jobs:sign-in-attempt", action, { kind, documentUrl: url });
-  if ((await attempt("check")).attempted)
-    return live() && report("sign-in-attempted");
-  if (!canFill()) return;
-  const result = await attempt("begin");
-  if (!canFill()) return;
-  if (!result.ok) return report("sign-in-attempted");
-  if (filled.credentialNodes?.some((node) => !accountFieldOwned(node)))
-    return report("sign-in-yours");
-  if (!JobsPageActions.click(target)) return live() && report("sign-in-yours");
-  // The click may synchronously leave this URL. Record the action itself;
-  // worker ownership still rejects a pause or invalidated application.
-  if (enrolled && !ctx?.isInvalid) await memory("registered");
-  if (live())
-    report(kind === "identify" ? "identifying-account" : "sign-in-tried");
+// The entry and account steps share the same declared control resolver.
+export async function jobsAccountStep(options) {
+  return runAccountStep(options);
 }

@@ -20,6 +20,11 @@ function fixture() {
   globalThis.chrome = {
     storage: {
       session: {
+        get: async () => ({}),
+        getKeys: async () => [],
+        remove: async () => {},
+      },
+      local: {
         get: async (key) =>
           structuredClone(key === null ? values : { [key]: values[key] }),
         getKeys: async () => Object.keys(values),
@@ -103,7 +108,7 @@ test("new application gets a fresh login without closing the browser; retries wi
   const first = await f.read(1);
   const login = "https://walmart.wd504.myworkdayjobs.com/en-US/jobs/login";
   const once = (app) =>
-    signInAttempt(login, "begin", "sign-in", chrome.storage.session, app.id);
+    signInAttempt(login, "begin", "sign-in", chrome.storage.local, app.id);
   assert.equal((await once(first)).ok, true);
   assert.equal((await once(await applicationRun(1, login, "read"))).ok, false);
   await f.finish(1);
@@ -152,8 +157,13 @@ test("queue survives worker module restart and prunes a closed owner before admi
   await f.start(2, "walmart");
   const restarted =
     await import("../src/custom/company-applications.js?restart-fixture");
+  const { id } = await f.read(2);
   assert.equal(
-    (await restarted.companyApplication(2, "workday:walmart", "claim")).state,
+    (
+      await restarted.companyApplication(2, "workday:walmart", "claim", {
+        application: id,
+      })
+    ).state,
     "queued",
   );
   f.tabs.delete(1);

@@ -52,7 +52,9 @@ const dependencies = {
     "answer-proof.js",
     "stable-value.js",
   ],
-  "application-steps.js": ["account-observation.js", "sign-in-scope.js"],
+  "account-observation.js": ["operator-state.js"],
+  "account-step.js": ["account-observation.js", "sign-in-scope.js"],
+  "application-steps.js": ["../../source/content/shared/account-step.js"],
   "diagnostics-ui.js": ["history-event-metrics.js", "diagnostics-view.jsx"],
   "review-presenter.js": ["operator-state.js", "page-review.js"],
   "page-review.js": ["review-view.js", "deferred-review-view.js"],
@@ -120,6 +122,7 @@ const dependencies = {
   ],
   "automatic-background.js": ["answer-proof.js"],
   "automatic-fill.js": [
+    "site-error-reload.js",
     "sign-in-credit.js",
     "prepare-answers.js",
     "request-answers.js",

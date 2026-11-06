@@ -40,6 +40,7 @@ test("worker resolves bound Profile and verifies document, scope, active state, 
         profile: { contactData: { email: "account@example.test" } },
       }),
     },
+    readOperator: async () => ({ mode: "person", epoch: "person-1" }),
     applicationRun: async () => ({ state, id: "fixture-application" }),
     signInAttempt: async () => ({ ok: true }),
     chrome: {
@@ -55,7 +56,16 @@ test("worker resolves bound Profile and verifies document, scope, active state, 
     documentId: "doc",
   };
   const act = (action, documentUrl = live.url) =>
-    ctx.handleSignInMemory({ action, documentUrl }, sender);
+    ctx.handleSignInMemory(
+      {
+        action:
+          action === "registered" || action === "own" ? "submitted" : action,
+        mode: action === "registered" ? "default" : "own",
+        actorEpoch: "person-1",
+        documentUrl,
+      },
+      sender,
+    );
   await act("registered");
   assert.equal((await act("read")).registered, true);
   await act("own");

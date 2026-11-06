@@ -73,7 +73,12 @@ export function panelWorker({
     scripting: { executeScript: inject },
     storage: {
       local: {
-        get: async (key) => ({ [key]: structuredClone(local[key]) }),
+        get: async (key) =>
+          structuredClone(key === null ? local : { [key]: local[key] }),
+        getKeys: async () => Object.keys(local),
+        remove: async (keys) => {
+          for (const key of [keys].flat()) delete local[key];
+        },
         set: async (value) => Object.assign(local, structuredClone(value)),
       },
       session: {

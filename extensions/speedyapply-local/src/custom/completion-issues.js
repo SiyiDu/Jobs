@@ -6,6 +6,13 @@ export const completionIssueLabels = Object.freeze({
   "unknown-requiredness": "无法确认是否必填",
 });
 
+// A form-wide server error does not identify a missing or rejected field.
+export function completionPhase(invalid, errors, unsupported) {
+  if (invalid.length) return "complete-required";
+  if (errors.length) return "form-error";
+  return unsupported ? "unsupported-fields" : "page-complete";
+}
+
 // Display the scanner's completion decisions without carrying answer values.
 // The scanner names a field without a label "Unlabelled control".
 export const issueQuestion = (issue) =>

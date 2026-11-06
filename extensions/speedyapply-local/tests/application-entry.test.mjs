@@ -15,15 +15,62 @@ test("the iCIMS wrapper delegates to its content frame without claiming or timin
   });
   p.w.chrome.runtime.sendMessage = async () =>
     assert.fail("the wrapper cannot claim Apply");
+  p.w.eval(routing);
   await p.w.jobsOpenApplication(
-    {
-      page: /\/job$/,
-      frame: "iframe#icims_content_iframe",
-      steps: [{ find: "a", name: "Apply for this job online" }],
-    },
+    p.w.jobsAdapterRoutes.find((row) => row.id === "icims").entry,
     { ctx: { isInvalid: false }, setMessage: (phase) => p.phases.push(phase) },
   );
   assert.deepEqual(p.phases, ["opening-application"]);
+});
+
+test("iCIMS: a short Apply link uses the platform action query, excluding referrals and hidden or disabled copies", async (t) => {
+  for (const query of [
+    "mode=apply&apply=yes&in_iframe=1",
+    "in_iframe=1&mode=apply&apply=yes",
+    "in_iframe=1&mode=apply",
+    "mode=apply",
+  ]) {
+    const p = await adapterPage(t, {
+      url: "https://jobs-example.icims.com/jobs/123/engineer/job?in_iframe=1",
+      html: `<a href="/jobs/123/engineer/referral?in_iframe=1">Submit a Referral</a>
+        <a href="/jobs/123/engineer/job?mode=applyLater">Apply</a>
+        <a hidden href="/jobs/123/engineer/job?${query}">Apply</a>
+        <a aria-disabled="true" href="/jobs/123/engineer/job?${query}">Apply</a>
+        <a id="entry" href="/jobs/123/engineer/job?${query}">Apply</a>`,
+    });
+    p.w.eval(routing);
+    const route = p.w.jobsAdapterRoutes.find((row) => row.id === "icims");
+    assert.equal(
+      p.w.jobsStepControl(route.entry.steps[0]),
+      p.doc.querySelector("#entry"),
+      query,
+    );
+    let claims = 0;
+    const clicked = [];
+    p.w.chrome.runtime.sendMessage = async () => ({
+      data: { ok: ++claims === 1 },
+    });
+    for (const link of p.doc.querySelectorAll("a"))
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        clicked.push(link.id);
+      });
+    const options = {
+      entering: true,
+      ctx: { isInvalid: false },
+      setMessage: (phase) => p.phases.push(phase),
+    };
+    await p.w.jobsRunAdapter(route, options);
+    assert.equal(claims, 1);
+    assert.deepEqual(clicked, ["entry"]);
+    await p.w.jobsRunAdapter(route, options);
+    assert.deepEqual(
+      clicked,
+      ["entry"],
+      "the entry claim prevents a second click",
+    );
+    assert(!p.phases.includes("entry-unavailable"));
+  }
 });
 // Synthetic controls reproduce the observed public selectors in the survey.
 const entries = [

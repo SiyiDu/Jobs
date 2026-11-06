@@ -1,5 +1,35 @@
+import { createReviewRecovery } from "./review-recovery.js";
+
+export async function restoreReview(
+  root,
+  operation,
+  reader,
+  add,
+  resume = false,
+) {
+  const context = await createReviewRecovery(
+    root,
+    operation.reviewScope(),
+  ).read(reader);
+  operation.assertCurrent();
+  // A resumed application can answer unmarked gaps through its normal pipeline.
+  // Existing review cards still require their original person confirmation.
+  recoverReview(
+    reader,
+    (row, options) => {
+      if (
+        !resume ||
+        row.public.filled ||
+        row.node.matches("[data-jobs-ai-review],[data-jobs-review-pending]")
+      )
+        add(row, options);
+    },
+    context,
+  );
+}
+
 // Recovery reads the website's current values. It never fills or navigates.
-export function recoverReview(reader, add) {
+export function recoverReview(reader, add, context = new Map()) {
   for (const row of reader.scan()) {
     if (
       row.node.matches("[data-jobs-ai-review],[data-jobs-review-pending]") ||
@@ -9,9 +39,11 @@ export function recoverReview(reader, add) {
       // anything else are checked again.
       add(row, {
         source: "unknown",
+        reason: "已恢复网页内容，原中文解读未保留，请核对题目。",
         needsConfirmation:
           row.node.getAttribute("data-jobs-ai-review") !== "filled",
         needsInput: !row.public.filled,
+        ...context.get(row.node),
       });
       row.node.removeAttribute("data-jobs-review-pending");
     }

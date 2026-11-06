@@ -1,207 +1,254 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { memoryFixture, account, url } from "./helpers/account-flow.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
-import { signInAttempt as runSignInAttempt } from "../src/custom/application-run.js";
+import { signInAttempt } from "../src/custom/application-run.js";
 import { signInScope } from "../src/custom/sign-in-scope.js";
-import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
-import { initializeJobMatch } from "../src/custom/job-match.js";
-initializeJobMatchRules();
-initializeJobMatch();
-const signInAttempt = (
-  url,
-  action,
-  kind,
-  storage,
-  applicationId = "fixture-application",
-) => runSignInAttempt(url, action, kind, storage, applicationId);
-export function storage() {
-  const values = {};
-  return {
-    values,
-    get: async (key) =>
-      structuredClone(key === null ? values : { [key]: values[key] }),
-    set: async (next) => Object.assign(values, structuredClone(next)),
-    remove: async (keys) => {
-      for (const key of [keys].flat()) delete values[key];
-    },
-    getKeys: async () => Object.keys(values),
-  };
-}
-const login = "https://example.wd5.myworkdayjobs.com/en-US/careers/login";
-function fixture() {
-  const local = storage(),
-    session = storage();
-  const current = {
-    profileId: "one",
-    email: "account@example.test",
-    active: true,
-    applicationId: "fixture-application",
-  };
-  const api = createSignInMemory({
-    local,
-    session,
-    context: async () => current,
-  });
-  const sender = { tab: { id: 1 }, url: login, documentId: "doc" };
-  const act = (action, other = sender, extra = {}) =>
-    api.act(other, action, extra);
-  return { local, session, current, api, sender, act, read: () => act("read") };
-}
-test("records actions without outcome, isolates profiles/default emails, reset preserves registered", async () => {
-  const f = fixture();
-  assert.equal((await f.read()).registered, false);
-  await f.act("registered");
-  assert.equal((await f.read()).registered, true);
-  await f.act("own");
-  assert.equal((await f.read()).ownCredentials, true);
-  await signInAttempt(login, "begin", "sign-in", f.session);
+
+test("person actions teach account and provider independently; no outcome is needed", async () => {
+  const f = memoryFixture();
+  assert.equal((await f.read()).mode, "unknown");
+  await f.act("submitted", { mode: "default" });
+  await f.act("provider", { provider: "email" });
+  assert.equal((await f.read()).mode, "default");
+  f.current.email = "new@example.test";
+  assert.equal((await f.read()).mode, "unknown");
+  assert.equal((await f.read()).provider, "email");
+  await f.act("submitted", { mode: "own" });
+  f.current.version++;
+  f.current.email = account.accountEmail;
+  assert.equal((await f.read()).mode, "own");
+  assert.equal((await f.read()).provider, "email");
   await f.act("reset");
-  assert.equal((await f.read()).registered, true);
-  assert.equal((await f.read()).ownCredentials, false);
-  assert.equal(
-    (await signInAttempt(login, "begin", "sign-in", f.session)).ok,
-    true,
-  );
-  f.current.profileId = "two";
-  assert.equal((await f.read()).registered, false);
-  f.current.profileId = "one";
-  f.current.email = "changed@example.test";
-  assert.equal((await f.read()).registered, false);
-  await f.act("own");
-  assert.equal((await f.read()).registered, false);
-  assert.deepEqual(Object.keys(Object.values(f.local.values)[0]).sort(), [
-    "at",
-    "email",
-    "ownCredentials",
-    "registered",
-  ]);
-  for (const action of ["credit", "manual", "abandon", "begin"])
+  assert.equal((await f.read()).mode, "default");
+  f.current.version++;
+  assert.equal((await f.read()).mode, "unknown");
+  assert.equal((await f.read()).provider, "email");
+  for (const action of ["registered", "own", "credit", "succeeded"])
     await assert.rejects(f.act(action), /Unknown/);
 });
-test("unknown scope, unbound profile, paused page and mismatched email never write actions", async () => {
-  const f = fixture();
-  const other = { ...f.sender, url: "https://jobs.example.test/login" };
-  assert.equal((await f.act("registered", other)).ok, false);
-  for (const action of ["registered", "own"]) {
-    f.current.active = false;
-    assert.equal((await f.act(action)).ok, false);
-  }
-  f.current.active = true;
-  f.current.profileId = null;
-  assert.equal((await f.act("own")).ok, false);
-  f.current.profileId = "one";
+test("default version changing away and back cannot revive a previous default record", async () => {
+  const f = memoryFixture();
+  await f.act("submitted", { mode: "default", version: 0 });
+  f.current.version = 2;
+  assert.equal((await f.read()).mode, "unknown");
   assert.equal(
-    (await f.act("own", f.sender, { email: "other@example.test" })).ok,
+    (await f.act("submitted", { mode: "default", version: 0 })).ok,
     false,
   );
-  assert.deepEqual(f.local.values, {});
+  await f.act("provider", { provider: "google", version: 0 });
+  assert.equal((await f.read()).provider, "google");
 });
-test("both legacy states migrate, old pending/claims disappear, clear removes all guards but preserves account", async () => {
-  const f = fixture();
-  f.local.values.autofillAccount = { accountPassword: "synthetic-local-only" };
-  for (const [id, state] of [
-    ["one", "allowed"],
-    ["two", "blocked"],
-  ])
-    f.local.values[
-      "jobsSignInMemory:" + JSON.stringify([id, "workday:example"])
-    ] = { state, email: f.current.email, at: 12 };
-  f.session.values["jobsSignInPending:1"] = {};
-  f.session.values["jobsSignInClaims:1"] = [];
-  await f.api.migrate();
-  for (const id of ["one", "two"]) {
-    f.current.profileId = id;
-    assert.equal((await f.read()).registered, true);
-    assert.equal((await f.read()).ownCredentials, false);
-  }
-  assert.deepEqual(f.session.values, {});
-  await signInAttempt(login, "begin", "sign-in", f.session);
-  await signInAttempt(login, "begin", "identify", f.session);
+test("migration retains registered/own choices and imports used login quota", async () => {
+  const f = memoryFixture(),
+    key = "jobsSignInMemory:" + JSON.stringify(["profile", "workday:fixture"]);
+  f.local.values[key] = {
+    registered: true,
+    email: account.accountEmail,
+    at: 1,
+  };
+  f.session.values["jobsSignInPending:old"] = {};
+  await signInAttempt(
+    url,
+    "begin",
+    "sign-in",
+    f.session,
+    f.current.applicationId,
+  );
+  assert.equal((await f.read()).mode, "default");
+  assert.equal((await f.read()).flow.login, true);
+  assert.equal((await f.claim("login")).ok, false);
+  f.local.values[key] = {
+    registered: true,
+    ownCredentials: true,
+    email: "old@example.test",
+  };
+  const restarted = createSignInMemory({
+    local: f.local,
+    session: f.session,
+    context: f.context,
+  });
+  assert.equal((await restarted.act(f.sender, "read")).mode, "own");
+  f.local.values.autofillAccount = { accountVersion: 1 };
   await f.api.clear();
   assert.deepEqual(Object.keys(f.local.values), ["autofillAccount"]);
   assert.deepEqual(f.session.values, {});
 });
-test("application/scope limits concurrent auto presses, independent of document and new worker", async () => {
-  const session = storage();
-  const attempts = await Promise.all(
-    Array.from({ length: 8 }, () =>
-      signInAttempt(login, "begin", "sign-in", session),
-    ),
-  );
-  assert.equal(attempts.filter((r) => r.ok).length, 1);
-  assert.equal(
-    (
-      await signInAttempt(
-        login.replace("wd5", "wd12"),
-        "begin",
-        "sign-in",
-        session,
-      )
-    ).ok,
-    false,
-  );
-  assert.equal(
-    (await signInAttempt(login, "begin", "identify", session)).ok,
-    true,
-  );
-  assert.equal(
-    (await signInAttempt(login, "begin", "sign-in", storage())).ok,
-    true,
-  );
-});
-test("tenant scopes isolate Workday and SuccessFactors while TikTok/Dayforce share their platforms", async () => {
-  const session = storage();
-  for (const pair of [
-    [login, "https://example.wd12.myworkdayjobs.com/en-US/site/userHome"],
-    [login, "https://wd1.myworkdaysite.com/recruiting/example/site/login"],
-    ["https://lifeattiktok.com/login", "https://careers.tiktok.com/login"],
-    [
-      "https://dfid.dayforcehcm.com/login",
-      "https://jobs.dayforcehcm.com/en-US/other/CANDIDATEPORTAL/login",
-    ],
-  ]) {
-    await signInAttempt(pair[0], "begin", "sign-in", session);
-    assert.equal(
-      (await signInAttempt(pair[1], "check", "sign-in", session)).attempted,
-      true,
+test("all three quotas survive documents, reloads, concurrent claims and worker restart", async () => {
+  const f = memoryFixture();
+  await f.act("submitted", { mode: "default" });
+  await f.act("provider", { provider: "email" });
+  for (const action of ["entry", "switch", "login"]) {
+    const snapshot = await f.read();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => f.claim(action, snapshot)),
     );
-  }
-  assert.notEqual(
-    signInScope(login),
-    signInScope(login.replace("example.wd", "another.wd")),
-  );
-  for (const company of ["One", "Two"])
+    assert.equal(results.filter((r) => r.ok).length, 1);
+    f.sender.documentId += "-reload";
+    f.sender.url = url.replace("wd5", "wd12");
+    const fresh = createSignInMemory({
+      local: f.local,
+      session: f.session,
+      context: f.context,
+    });
+    const state = await fresh.act(f.sender, "read");
     assert.equal(
       (
-        await signInAttempt(
-          "https://career5.successfactors.eu/career?company=" + company,
-          "begin",
-          "sign-in",
-          session,
-        )
+        await fresh.act(f.sender, "claim", {
+          automatic: action,
+          revision: state.revision,
+          flowRevision: state.flow.revision,
+        })
       ).ok,
-      true,
+      false,
     );
+  }
+  const before = await f.read();
+  assert.equal(before.mode, "default");
+  assert.equal(before.revision, 2, "automatic claims never teach");
+  await f.act("reset");
+  assert.equal((await f.claim("login")).ok, true);
+  assert.equal((await f.claim("switch")).ok, false);
+  assert.equal((await f.claim("entry")).ok, false);
+  f.current.applicationId = "new-application";
+  assert.equal((await f.claim("login")).ok, true);
+});
+test("only explicit overrides stop automatic actions; registration DOM changes and first choices do not", async () => {
+  const f = memoryFixture();
+  await f.act("switch", { kind: "create-account" });
+  await f.act("provider", { provider: "email" });
+  assert.equal((await f.read()).flow.overridden, false);
+  await f.act("submitted", { mode: "default" });
+  await f.act("read", { kind: "sign-in" });
+  await f.act("switch", { kind: "create-account" });
+  assert.equal((await f.read()).flow.overridden, true);
+  assert.equal((await f.claim("login")).ok, false);
+  f.current.applicationId = "second";
+  await f.act("edit", { owned: false });
+  assert.equal((await f.read()).flow.overridden, false);
+  await f.act("edit", { owned: true });
+  assert.equal((await f.read()).flow.overridden, true);
+  f.current.applicationId = "third";
+  await f.claim("entry");
+  await f.act("provider", { provider: "google" });
+  assert.equal((await f.read()).flow.overridden, true);
+  assert.equal((await f.read()).provider, "google");
+});
+test("pause, operator ownership and changed defaults reject stale actions", async () => {
+  const f = memoryFixture();
+  f.current.active = false;
+  assert.equal((await f.act("submitted", { mode: "default" })).ok, false);
+  f.current.active = true;
+  f.current.actor = { mode: "agent", epoch: "agent-1" };
+  assert.equal((await f.act("submitted", { mode: "default" })).ok, false);
+  f.current.actor = { mode: "person", epoch: "person-2" };
   assert.equal(
-    (
-      await signInAttempt(
-        "https://unknown.example.test/a",
-        "begin",
-        "sign-in",
-        session,
-      )
-    ).ok,
-    true,
-  );
-  assert.equal(
-    (
-      await signInAttempt(
-        "https://unknown.example.test/b",
-        "begin",
-        "sign-in",
-        session,
-      )
-    ).ok,
+    (await f.act("submitted", { mode: "default", actorEpoch: "person-1" })).ok,
     false,
   );
+  assert.equal(
+    (await f.act("submitted", { mode: "default", email: "stale@example.test" }))
+      .ok,
+    false,
+  );
+  f.current.profileId = null;
+  assert.equal((await f.act("submitted", { mode: "own" })).ok, false);
+  assert.deepEqual(f.local.values, {});
+});
+test("late actions from another tab cannot replace newer account or provider choices", async () => {
+  const f = memoryFixture();
+  await f.act("submitted", { mode: "default", at: 10 });
+  const old = await f.read();
+  await f.act("submitted", { mode: "own", at: 30 });
+  await f.act(
+    "submitted",
+    { mode: "default", at: 20 },
+    { ...f.sender, tab: { id: 2 } },
+  );
+  await f.act("provider", { provider: "email", at: 30 });
+  await f.act("provider", { provider: "google", at: 20 });
+  assert.equal((await f.read()).mode, "own");
+  assert.equal((await f.read()).provider, "email");
+  assert.equal((await f.claim("login", old)).ok, false);
+});
+test("different tenants and profiles retain independent choices", async () => {
+  const f = memoryFixture();
+  await f.act("submitted", { mode: "default" });
+  f.current.profileId = "other";
+  assert.equal((await f.read()).mode, "unknown");
+  assert.equal(
+    signInScope(url),
+    signInScope("https://wd1.myworkdaysite.com/recruiting/fixture/site/login"),
+  );
+  assert.notEqual(
+    signInScope(url),
+    signInScope(url.replace("fixture.wd", "other.wd")),
+  );
+});
+
+test("an edit message delayed past explicit default retry cannot revoke that newer choice", async () => {
+  const f = memoryFixture();
+  await f.act("edit", { owned: true, at: 10 });
+  await f.act("reset", { at: 30 });
+  await f.act("edit", { owned: true, at: 20 });
+  assert.equal((await f.read()).flow.overridden, false);
+  assert.equal((await f.claim("login")).ok, true);
+});
+test("legacy default records cannot acquire the version of a newly changed default", async () => {
+  const f = memoryFixture();
+  f.current.version = 2;
+  f.local.values[
+    "jobsSignInMemory:" + JSON.stringify(["profile", "workday:fixture"])
+  ] = { registered: true, email: account.accountEmail };
+  assert.equal((await f.read()).mode, "unknown");
+});
+
+for (const mode of ["default", "own"])
+  test(`remembered ${mode} direction is independent of automatic login and credential freshness`, async () => {
+    const f = memoryFixture();
+    await f.act("submitted", { mode });
+    const revision = (await f.read()).revision;
+    if (mode === "own") f.current.version++;
+    await f.act("read", { kind: "choose-sign-in" });
+    assert.equal((await f.read()).flow.direction, "");
+    const planned = await f.act("read", { kind: "sign-in", version: 0 });
+    assert.equal(planned.flow.direction, "sign-in");
+    assert.equal(planned.flow.switched, false);
+    assert.equal(planned.flow.entry, false);
+    assert.equal(planned.flow.login, false);
+    assert.equal(
+      planned.revision,
+      revision,
+      "direction is not long-term account memory",
+    );
+    await f.act("switch", { kind: "create-account" });
+    await f.act("read", { kind: "create-account" });
+    assert.equal((await f.claim("switch")).ok, false);
+  });
+test("unknown, invalidated default and paused forms do not establish an account direction", async () => {
+  const f = memoryFixture();
+  await f.act("read", { kind: "sign-in" });
+  assert.equal((await f.read()).flow.direction, "");
+  await f.act("submitted", { mode: "default" });
+  f.current.version++;
+  await f.act("read", { kind: "create-account" });
+  assert.equal((await f.read()).flow.direction, "");
+  await f.act("submitted", { mode: "own" });
+  f.current.active = false;
+  await f.act("read", { kind: "sign-in" });
+  assert.equal((await f.read()).flow.direction, "");
+});
+test("legacy used login claims still protect a subsequent manual registration choice", async () => {
+  const f = memoryFixture();
+  await f.act("submitted", { mode: "default" });
+  await signInAttempt(
+    url,
+    "begin",
+    "sign-in",
+    f.session,
+    f.current.applicationId,
+  );
+  await f.act("read", { kind: "sign-in" });
+  await f.act("switch", { kind: "create-account" });
+  assert.equal((await f.claim("switch")).ok, false);
 });

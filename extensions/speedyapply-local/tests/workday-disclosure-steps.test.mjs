@@ -12,11 +12,12 @@ const current = await readModule(
   "utf8",
 );
 const shared = await Promise.all(
-  ["dom-controls", "answer-helpers", "profile-format"].map((name) =>
-    readModule(
-      new URL("../source/content/shared/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
+  ["runtime-messages", "dom-controls", "answer-helpers", "profile-format"].map(
+    (name) =>
+      readModule(
+        new URL("../source/content/shared/" + name + ".js", import.meta.url),
+        "utf8",
+      ),
   ),
 );
 const codes = await Promise.all(
@@ -116,6 +117,7 @@ async function run(kind, legacy, patched) {
       "workdayFillSelfIdentification",
       "workdayWatchAccountSteps",
       "workdayRunApplication",
+      "workdayTrackReviewSubmitClick",
     ]
       .map((name) => block(current, name))
       .join("\n"),

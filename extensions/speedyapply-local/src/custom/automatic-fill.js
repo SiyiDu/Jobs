@@ -4,13 +4,17 @@ import { stableStringify } from "./stable-value.js";
 import { watchHumanVerification } from "./human-verification.js";
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
 import { searchAnswerSpec } from "./search-answer.js";
-import { prepareAnswerBatch } from "./prepare-answers.js";
+import {
+  prepareAnswerBatch,
+  handleAnswerWriteFailure,
+} from "./prepare-answers.js";
 import { captureFormDocument } from "./form-context.js";
 import { createDraftReview } from "./draft-review.js";
 import { JobsOperator } from "./operator-state.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { createRunState } from "./run-state.js";
 import { createFlow, adoptNavigation } from "./automatic-flow.js";
+import { reloadOnce, touchPage } from "./site-error-reload.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import {
   canReportProfileFailure,
@@ -30,7 +34,7 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
-import { recoverReview, finishRecovery } from "./recover-review.js";
+import { restoreReview, finishRecovery } from "./recover-review.js";
 import {
   automaticFillPolicy,
   shape,
@@ -40,6 +44,10 @@ import {
   failurePhase,
   readyPhase,
   canRetryRun,
+  validationPhases,
+  stoppedPhases,
+  retainRunFailure,
+  createAttemptReader,
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
 let initialized = false;
@@ -57,17 +65,6 @@ export function initializeAutomaticFill() {
       JobsDiagnostics?.note(type, node, detail);
     const isChoice = (row) =>
       JobsControlFields.choiceTypes.includes(row.public.type);
-    const stoppedPhases = new Set([
-      "human-verification",
-      "complete-required",
-      "complete-manually",
-      "unsupported-fields",
-      "plugin-error",
-      "page-complete",
-      "ready-submit",
-      "ready-next",
-      "autofill-complete",
-    ]);
     const transitionPhases = new Set(["submitting", "awaiting-transition"]);
     const needsReview = () => JobsAIReview.pending();
     const supplement = (row) =>
@@ -83,6 +80,7 @@ export function initializeAutomaticFill() {
     function observe(options) {
       let active = true,
         failed = false,
+        resume = options.jobsRecovery === true,
         stopWatching = () => {},
         ownedRun = null,
         lastRun = null;
@@ -98,6 +96,7 @@ export function initializeAutomaticFill() {
         page.phase = "site-error";
         note("auto_site_error", null, failure.code);
         options.setMessage(page.phase);
+        reloadOnce(failure, () => active && failureReader.pageFailure());
         return true;
       }
       // A fatal page may replace the entire form while its adapter is waiting.
@@ -119,6 +118,8 @@ export function initializeAutomaticFill() {
             : null;
         },
         begin(record) {
+          record.resume = resume;
+          resume = false;
           ownedRun = lastRun = record;
           stopWatching();
         },
@@ -177,15 +178,17 @@ export function initializeAutomaticFill() {
       function publish(message, metadata = undefined) {
         if (!active || checkFailure()) return;
         stopWatching();
+        let publication;
         if (page.phase !== message || metadata) {
           page.phase = message;
-          options.setMessage(message, metadata);
+          publication = options.setMessage(message, metadata);
         }
         if (
           !ownedRun &&
           (stoppedPhases.has(message) || transitionPhases.has(message))
         )
           watch();
+        return publication;
       }
       function watch() {
         stopWatching();
@@ -215,7 +218,7 @@ export function initializeAutomaticFill() {
             transitionPhases.has(page.phase) &&
             state.phase !== "human-verification"
           ) {
-            if (state.phase !== "complete-required") {
+            if (!validationPhases.has(state.phase)) {
               clearTimeout(errorTimer);
               errorTimer = null;
               return;
@@ -232,9 +235,9 @@ export function initializeAutomaticFill() {
                   reader.visible(root) &&
                   location.href === url &&
                   !currentState.busy &&
-                  currentState.phase === "complete-required"
+                  validationPhases.has(currentState.phase)
                 ) {
-                  publish("complete-required");
+                  publish(currentState.phase);
                 }
               }, 350);
             return;
@@ -334,7 +337,7 @@ export function initializeAutomaticFill() {
           if (transitionPhases.has(page.phase) && stoppedPhases.has(message))
             return;
           // Adapter reports update status; adapters start their own steps.
-          publish(message, metadata);
+          publish(retainRunFailure(lastRun, message), metadata);
         },
       };
       owner.publish = publish;
@@ -442,7 +445,7 @@ export function initializeAutomaticFill() {
           (message === "profile-unavailable" && canReportProfileFailure(record))
         ) {
           record.phase = message;
-          (owner ? owner.publish : options.setMessage)?.(message);
+          return (owner ? owner.publish : options.setMessage)?.(message);
         }
       };
       owner?.begin(record);
@@ -461,6 +464,7 @@ export function initializeAutomaticFill() {
         .then(() =>
           run({
             ...options,
+            resume: record.resume,
             root,
             flow,
             controller,
@@ -527,13 +531,11 @@ export function initializeAutomaticFill() {
       onNavigate = () => {},
       fill,
       recover = false,
+      resume = false,
       navigation,
       onReviewCheck = (_check) => {},
     }) {
-      const reader = JobsControlFields.create(document, () => root, {
-        write: true,
-      });
-      // Every field's progress lives in this one ledger (JobsFormPipeline.ledger).
+      const reader = createAttemptReader(root, controller.signal);
       const book = JobsFormPipeline.ledger(root);
       const canFill = automaticFillPolicy(root, reader, book);
       const operation = JobsOperationContext.create({
@@ -566,11 +568,11 @@ export function initializeAutomaticFill() {
       // A fill step can report what it could not complete (an upload never
       // confirmed). Rules, AI and review still run; the step never navigates.
       let hold = null;
-      // The review card shows AI answers to confirm and fields left to the person.
       function toCard(row, options = {}) {
         book.entry(row).card = {
           shape: reviewShape(row),
         };
+        options.profileStamp = operation.reviewScope();
         JobsAIReview.add(root, reader, row, { ...options, defer: autoConfirm });
       }
       const leave = (row, reason, options = {}) => {
@@ -652,19 +654,12 @@ export function initializeAutomaticFill() {
           review = next.review;
           prepared = null;
         }
-        if (
-          await drafts?.beforeFinish({
-            action,
-            review,
-            button: target || (selector && document.querySelector(selector)),
-          })
-        ) {
+        if (await drafts?.beforeTarget(action, review, target, selector)) {
           flow.move("review");
           setMessage("ai-review");
           return false;
         }
-        // Every step uses the same readiness barrier, including Review and a
-        // fill-only step. Wait for stable committed values, never retry a click.
+        // Wait for stable committed values on every step; never retry a click.
         if (review)
           note(
             "auto_review_waiting",
@@ -805,6 +800,8 @@ export function initializeAutomaticFill() {
           if (automatic) JobsAnswerMemory?.discardReview?.(nodes);
           else JobsAnswerMemory?.confirmReview(accepted);
           await drafts?.confirm();
+          // Publish progress before retiring the separately delivered card.
+          await setMessage("checking");
           release();
           note("auto_review_confirmed", null, String(nodes.length));
           try {
@@ -842,15 +839,18 @@ export function initializeAutomaticFill() {
         flow.move("verifying");
         await binding();
         flow.move("filling");
+        touchPage();
         setMessage("in-progress");
-        if (recover) {
+        if (recover || resume) {
           await reader.verify(current);
           assertCurrent();
-          recoverReview(reader, toCard);
+          await restoreReview(root, operation, reader, toCard, resume);
+        }
+        if (recover) {
           finishRecovery(reader, review, flow, needsReview, setMessage);
           return false;
         }
-        if (fill) {
+        if (fill && !resume) {
           note(
             "auto_adapter_fill_started",
             null,
@@ -1131,19 +1131,15 @@ export function initializeAutomaticFill() {
             assertCurrent();
             const after =
               reader.scan().find((item) => item.node === row.node) || row;
-            // The AI answer is on the card either way; one field never stops the others.
+            // Changed candidates get a fresh answer; one field never stops the others.
             if (!outcome.ok) {
-              note(
-                "auto_value_not_kept",
-                row.node,
-                outcome.reason.slice(0, 120),
+              handleAnswerWriteFailure(
+                after,
+                previous.field,
+                answer,
+                outcome.reason,
+                { book, note, leave },
               );
-              leave(after, "AI answer not kept: " + outcome.reason, {
-                questionZh: answer.questionZh,
-                failure: true,
-                failureLabel: "填写失败",
-                reason: "答案已生成，但网页没有保留填写结果，请重试。",
-              });
               continue;
             }
             note("auto_field_applied", row.node, answer.kind);
@@ -1252,6 +1248,8 @@ export function initializeAutomaticFill() {
             await applySupplement(submitted);
           }
           if (needsReview()) {
+            // Review earlier drafts together with this step's unanswered questions.
+            await drafts?.beforeTarget(action, review, target, selector);
             flow.move("review");
             if (autoConfirm && ready() && JobsAIReview.canAutoConfirm(root)) {
               setMessage("checking");

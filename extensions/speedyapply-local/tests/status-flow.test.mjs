@@ -636,6 +636,68 @@ test("actual submit has a submission phase; delayed completion cannot turn it in
   }
 });
 
+for (const reviewed of [false, true])
+  test(`a failed continuation remains an error after passive completion (reviewed: ${reviewed})`, async () => {
+    const h = setup(
+      `<label>Answer<input required value="${reviewed ? "" : "Ready"}"></label>`,
+    );
+    let checks = 0,
+      rejectCheck = true;
+    h.w.JobsSubmissionGuard = {
+      guard: (fn) => fn,
+      allowed: () => true,
+      verify: async () => {},
+      beforeNavigate: async () => {
+        checks++;
+        if (rejectCheck) throw Error("Submission status service unavailable");
+      },
+      clickNavigate: (_action, button) => h.w.JobsPageActions.click(button),
+    };
+    try {
+      const task = h.run({ action: "submit", autoConfirm: false });
+      if (reviewed) {
+        await until(() => h.requests.length === 1);
+        h.reply();
+        assert.equal(await task, false);
+        assert.equal(h.phases.at(-1), "ai-review");
+        await h.w.JobsAIReview.confirm();
+        assert(h.phases.includes("checking"));
+      } else assert.equal(await task, false);
+      assert.equal(h.phases.at(-1), "plugin-error");
+      assert.equal(checks, 1);
+      assert.equal(h.clicks(), 0);
+
+      // Adapter completion and a later required-field correction cannot erase
+      // the separate failed continuation or silently repeat that operation.
+      for (const phase of [
+        "page-complete",
+        "autofill-complete",
+        "ready-submit",
+      ])
+        h.wrapped.setMessage(phase);
+      assert.equal(h.phases.at(-1), "plugin-error");
+      const input = h.w.document.querySelector("input");
+      input.setAttribute("aria-invalid", "true");
+      await until(() => h.phases.at(-1) === "complete-required");
+      input.removeAttribute("aria-invalid");
+      await until(() => h.phases.at(-1) !== "complete-required");
+      assert.equal(h.phases.at(-1), "plugin-error");
+      assert.equal(checks, 1);
+      assert.equal(h.clicks(), 0);
+
+      // Only an explicit new run performs another check. Its success owns the
+      // status, and a subsequent official receipt can still end the page.
+      rejectCheck = false;
+      assert.equal(await h.run({ action: "submit", retry: true }), true);
+      assert.equal(h.phases.at(-1), "submitting");
+      assert.equal(h.clicks(), 1);
+      h.wrapped.setMessage("confirmed");
+      assert.equal(h.phases.at(-1), "confirmed");
+    } finally {
+      h.close();
+    }
+  });
+
 test("a real ATS validation error after navigation exits the pending phase without retrying", async () => {
   const h = setup('<label>Answer<input required value="Ready"></label>');
   try {
@@ -648,6 +710,36 @@ test("a real ATS validation error after navigation exits the pending phase witho
     await until(() => h.phases.at(-1) === "page-complete");
     assert.equal(h.clicks(), 1);
     assert.equal(h.requests.length, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("a required upload group blocks automatic submission and manual attachment only updates readiness", async () => {
+  const h = setup(
+    '<div role="group" aria-labelledby="document-title"><div id="document-title">Supporting document *</div><label>Attach<input type="file"></label></div>',
+  );
+  try {
+    await h.wrapped.getProfile();
+    await h.run({ action: "submit" });
+    assert.equal(h.phases.at(-1), "complete-required");
+    assert.equal(h.clicks(), 0);
+    assert.equal(
+      h.requests.length,
+      0,
+      "file bytes are not an AI answer request",
+    );
+    const file = h.w.document.querySelector('input[type="file"]');
+    Object.defineProperty(file, "files", {
+      value: [new h.w.File(["fixture"], "document.pdf")],
+    });
+    file.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    await until(() => h.phases.at(-1) === "page-complete");
+    assert.equal(
+      h.clicks(),
+      0,
+      "completion observation does not replay submission",
+    );
   } finally {
     h.close();
   }
@@ -797,6 +889,30 @@ test("human verification completion and expiration refresh status without contin
     response.value = "synthetic-response";
     h.w.document.querySelector("input").setAttribute("aria-invalid", "true");
     await until(() => h.phases.at(-1) === "complete-required");
+    assert.equal(h.clicks(), 0);
+    assert.equal(h.requests.length, 0);
+  } finally {
+    h.close();
+  }
+});
+test("hidden verification frames do not hold readiness and visibility changes never replay navigation", async () => {
+  const h = setup(
+    '<label>Answer<input required value="Ready"></label><div class="h-captcha" style="height:0"><iframe title="Widget containing checkbox for hCaptcha security challenge" src="https://newassets.hcaptcha.com/captcha/v1/synthetic/static/hcaptcha-enclave.html" style="position:fixed;inset:0;visibility:hidden"></iframe><textarea hidden name="h-captcha-response"></textarea></div>',
+  );
+  try {
+    await h.wrapped.getProfile();
+    await h.run({ action: "fill" });
+    assert.equal(h.phases.at(-1), "page-complete");
+    const frame = h.w.document.querySelector("iframe");
+    frame.style.visibility = "visible";
+    await until(() => h.phases.at(-1) === "human-verification");
+    assert.equal(h.clicks(), 0);
+    frame.style.visibility = "hidden";
+    await until(() => h.phases.at(-1) === "page-complete");
+    frame.style.visibility = "visible";
+    await until(() => h.phases.at(-1) === "human-verification");
+    h.w.document.querySelector("textarea").value = "synthetic-response";
+    await until(() => h.phases.at(-1) === "page-complete");
     assert.equal(h.clicks(), 0);
     assert.equal(h.requests.length, 0);
   } finally {

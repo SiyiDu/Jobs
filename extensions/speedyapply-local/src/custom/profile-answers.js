@@ -591,6 +591,73 @@ export function initializeProfileAnswers() {
         },
       };
     }
+    // A postal-code place search: the code is the query, and a result such as
+    // "Postal, City, Region[, Country]" must name the Profile's own place.
+    function postalPlaceSpec(address = {}) {
+      const postal = String(address.postalCode || "").trim(),
+        spec = literalSpec("location", postal);
+      if (
+        !spec ||
+        ![address.city, address.state].every(
+          (value) => typeof value === "string" && value.trim(),
+        )
+      )
+        return null;
+      const region = regionSpec(address.state, address.country),
+        nation = address.country ? countrySpec(address.country) : null;
+      return {
+        ...spec,
+        query: postal,
+        queries: [postal],
+        tiers: [[postal]],
+        equals: (label) => {
+          const parts = String(label)
+            .split(",")
+            .map((part) => part.trim());
+          return (
+            parts.length >= 3 &&
+            normalize(parts[0]) === normalize(postal) &&
+            normalize(parts[1]) === normalize(address.city) &&
+            !!JobsOptionMatch.pick([parts[2]], region) &&
+            (parts.length === 3 ||
+              !nation ||
+              !!JobsOptionMatch.pick([parts.slice(3).join(", ")], nation))
+          );
+        },
+      };
+    }
+    // A street-address search suggests "line 1, city, region postal"; it is the
+    // Profile's address only when the street and every known part agree.
+    function streetAddressSpec(address = {}) {
+      const line = String(address.line1 || "").trim(),
+        spec = literalSpec("known-answer", line);
+      if (!spec) return null;
+      const region = address.state
+          ? regionSpec(address.state, address.country)
+          : null,
+        postal = String(address.postalCode || "").trim();
+      return {
+        ...spec,
+        query: line,
+        queries: [line],
+        tiers: [[line]],
+        equals: (label) => {
+          const parts = String(label)
+            .split(",")
+            .map((part) => part.trim());
+          if (normalize(parts[0]) !== normalize(line)) return false;
+          if (parts.length === 1) return true;
+          const [place, ...tokens] = (parts[2] || "").split(/\s+/),
+            code = tokens.join(" ");
+          return (
+            (!address.city ||
+              normalize(parts[1]) === normalize(address.city)) &&
+            (!region || !place || !!JobsOptionMatch.pick([place], region)) &&
+            (!postal || !code || normalize(code).startsWith(normalize(postal)))
+          );
+        },
+      };
+    }
     function datePartSpec(value, part) {
       if (part === "day") value = historyDate(value);
       const match = String(value || "").match(
@@ -663,7 +730,10 @@ export function initializeProfileAnswers() {
       );
       if (pair) {
         result.tiers = [[value.trim(), ...pair]];
+        // Some searchable lists hold only the code ("CA" finds it, "California"
+        // finds nothing); search the name first, then the code.
         result.query = pair[1];
+        result.queries = [pair[1], pair[0]];
       }
       return result;
     }
@@ -897,6 +967,9 @@ export function initializeProfileAnswers() {
         // already kept by the site. Explicit application facts stay strict.
         preferenceOnly: true,
         equals: sourceEquals,
+        // The preference authorizes an automatic default: one preferred source
+        // offered under several categories is the same answer, so take either.
+        equivalentMatches: true,
         ...(allowFirst
           ? { fallback: "first-authorized", acceptFallback: ordinary }
           : {}),
@@ -3008,6 +3081,8 @@ export function initializeProfileAnswers() {
       websiteTypeSpec,
       schoolSpec,
       locationSpec,
+      postalPlaceSpec,
+      streetAddressSpec,
       historyLocation,
       datePartSpec,
       countrySpec,

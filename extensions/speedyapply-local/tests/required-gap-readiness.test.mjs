@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
+import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 
 const codes = await Promise.all(
   [
@@ -280,6 +281,76 @@ test("an unready form in a throttled tab still times out after a bounded number 
     assert.equal(wakes, 2);
     assert.equal(h.clicks(), 0);
     assert(h.events.some(([type]) => type === "auto_readiness_timeout"));
+  } finally {
+    h.close();
+  }
+});
+
+test("an unanswered required consent box is a gap, not the answer No, and a later page answer is not a change", async () => {
+  const h = setup(`<div data-automation-id="formField-terms">
+    <input type="checkbox" id="terms" aria-required="true">
+    <label for="terms">Terms and Conditions — Yes, I have read and consent to the terms and conditions*</label>
+  </div>`);
+  try {
+    assert.equal(await h.run(), false);
+    assert.equal(h.requests.length, 1);
+    const card = h.w.document.getElementById("jobs-ai-review").shadowRoot;
+    assert.notEqual(card.querySelector(".answer").textContent, "否");
+    const box = h.root.querySelector("#terms");
+    box.click();
+    h.w.JobsAIReview.remoteState(h.root);
+    await new Promise((resolve) => h.w.setTimeout(resolve, 0));
+    const item = h.w.JobsAIReview.remoteState(h.root).items[0];
+    assert.notEqual(item.reason, "网页答案已变化，请核对当前内容");
+    assert.equal(card.querySelector(".answer").textContent, "是");
+  } finally {
+    h.close();
+  }
+});
+
+test("an automatic answer the site re-renders after the write is not reported as a changed page answer", async () => {
+  const h = setup(`<div data-automation-id="formField-team">
+    <label for="team">Which team are you most interested in?*</label>
+    <input type="text" id="team" aria-required="true">
+  </div>`);
+  try {
+    const input = h.root.querySelector("#team");
+    // The site re-renders the committed text a moment after the write, after
+    // the review card already read it.
+    input.addEventListener("blur", () =>
+      h.w.setTimeout(() => {
+        input.value = input.value.toUpperCase();
+        input.setAttribute("data-normalized", "");
+      }, 50),
+    );
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "jobs:tab-profile")
+        return { data: { id: "fixture", profile: { profileName: "Fixture" } } };
+      return {
+        data: {
+          answers: message.fields.map((field) =>
+            confirmedAnswer(field, {
+              fieldId: field.fieldId,
+              state: "answer",
+              value: "Platform",
+              source: "ai",
+              questionZh: "最感兴趣的团队",
+              answerZh: "平台团队",
+              reason: "依据资料",
+              needsConfirmation: true,
+            }),
+          ),
+        },
+      };
+    };
+    await h.run({ autoConfirm: false });
+    await new Promise((resolve) => h.w.setTimeout(resolve, 0));
+    h.w.JobsAIReview.remoteState(h.root);
+    const card = h.w.document.getElementById("jobs-ai-review").shadowRoot;
+    assert.equal(input.value, "PLATFORM");
+    assert.doesNotMatch(card.textContent, /网页答案已变化|已手动修改/);
+    assert.equal(card.querySelector(".answer").textContent, "平台团队");
+    assert.match(card.textContent, /待核对/);
   } finally {
     h.close();
   }

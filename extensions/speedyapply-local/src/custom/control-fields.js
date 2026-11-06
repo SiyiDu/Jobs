@@ -1,8 +1,12 @@
 import { continuation } from "./continuation.js";
+import { completionPhase } from "./completion-issues.js";
+import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldSemantics } from "./field-input-type.js";
+import { activateChoice } from "./choice-activation.js";
+import { fileField } from "./file-field.js";
 import { JobsSelectState } from "./select-state.js";
 import { JobsWorkdayControls } from "./workday-controls.js";
 import { JobsOracleControls } from "./oracle-controls.js";
@@ -223,7 +227,8 @@ export function initializeControlFields() {
     }
     // Some ATSs mark a required question only with a class on its title
     // (Ashby `_required_…`), without aria-required on the control itself.
-    function markedRequired(node, platform) {
+    function markedRequired(node, platform, label, caption) {
+      if (/\*\s*$/.test(label) || /\*\s*$/.test(caption)) return true;
       const doc = node.ownerDocument;
       const titles = [
         ...(node.labels || []),
@@ -542,6 +547,8 @@ export function initializeControlFields() {
         return rows;
       }
       let scannedNodes;
+      const visibleChildren = (node, selector) =>
+        Array.from(node.querySelectorAll(selector)).filter(visible);
       function scan(only = null) {
         if (!only) scanned++;
         const rows = [],
@@ -557,7 +564,9 @@ export function initializeControlFields() {
           if (only && !only.has(node)) continue;
           const owner = component(node);
           const details = owner?.api.describe?.(node);
-          const facts = details ? null : owner?.api.facts?.(node, ctx) || null;
+          const facts = details
+            ? null
+            : owner?.api.facts?.(node, ctx) || fileField(node, ctx);
           if (details?.disabled)
             for (const member of details.group || [])
               if (!canonical.has(member) || member === node) seen.add(member);
@@ -625,8 +634,10 @@ export function initializeControlFields() {
           if (
             !details &&
             kind === "custom-radio" &&
-            node.querySelector('input[type="radio"]')
+            visibleChildren(node, 'input[type="radio"]').length
           )
+            // Visible native inputs own the question. Hidden backing inputs
+            // leave the visible ARIA group as its scanner/writer surface.
             continue;
           let group = [node],
             options,
@@ -787,7 +798,7 @@ export function initializeControlFields() {
               backed.seen.forEach((item) => seen.add(item));
             }
           } else if (kind === "custom-radio") {
-            group = Array.from(node.querySelectorAll('[role="radio"]'));
+            group = visibleChildren(node, '[role="radio"]');
             options = group.map((other) => ({
               value: id(other),
               label: labelled(other) || text(other.textContent),
@@ -838,11 +849,6 @@ export function initializeControlFields() {
             ? (details.writable ?? details.supported) === true
             : supported;
           if (!label) supported = false;
-          // Required markers can occur beyond the shortened question text.
-          const labelRequired =
-            /\*\s*$/.test(label) ||
-            /\*\s*$/.test(labelled(node)) ||
-            markedRequired(node, platform);
           const required =
             details?.requiredKnown === true
               ? details.required === true
@@ -857,7 +863,7 @@ export function initializeControlFields() {
                     other.required ||
                     other.getAttribute("aria-required") === "true",
                 ) ||
-                labelRequired ||
+                markedRequired(node, platform, label, labelled(node)) ||
                 !!platform.required?.(node, ctx);
           const conflictingYesNo =
             choice?.singleYesNo &&
@@ -1466,17 +1472,12 @@ export function initializeControlFields() {
           rows = scan();
         const failure = pageFailure(),
           verification = humanVerification(scope);
-        // Live regions also announce successful uploads and ordinary progress.
-        // Only actual field validation / ATS error surfaces block navigation.
-        const errors = [
-          ...(scope?.querySelectorAll(
-            [".error-message", platform.errorSelector]
-              .filter(Boolean)
-              .join(","),
-          ) || []),
-        ].filter((node) => visible(node) && text(node.textContent));
-        errors.push(
-          ...errorSummary().nodes.filter((node) => !errors.includes(node)),
+        const errors = readFormErrors(
+          scope,
+          platform,
+          visible,
+          errorSummary().nodes,
+          rows,
         );
         const invalid = rows.filter(
           (row) =>
@@ -1520,11 +1521,7 @@ export function initializeControlFields() {
             ? "site-error"
             : verification.pending
               ? "human-verification"
-              : errors.length || invalid.length
-                ? "complete-required"
-                : unsupported
-                  ? "unsupported-fields"
-                  : "page-complete",
+              : completionPhase(invalid, errors, unsupported),
         };
       }
       async function settle(
@@ -1936,8 +1933,8 @@ export function initializeControlFields() {
           committed = await chooseComponent(
             node,
             api,
-            (found) => {
-              recordCorpusOptions(node, found, term);
+            (found, observation) => {
+              recordCorpusOptions(node, found, observation?.query ?? term);
               labels = found;
               const selected = pickLabels(found);
               picked =
@@ -2349,7 +2346,7 @@ export function initializeControlFields() {
         JobsPageActions.live(canProceed) &&
         node.isConnected &&
         (attribute ? node.getAttribute(attribute) === "true" : node.checked);
-      if (!accepted()) JobsPageActions.click(node);
+      if (!accepted() && !activateChoice(node)) return null;
       return accepted() ||
         (await JobsDOMWait.until(accepted, {
           root: node.ownerDocument,

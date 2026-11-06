@@ -3,7 +3,7 @@ import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { JSDOM } from "jsdom";
+import { JSDOM, VirtualConsole } from "jsdom";
 const names = [
   "option-match",
   "profile-answers",
@@ -317,6 +317,91 @@ test("all text paths use a focus and settled-input cycle before blur validation"
   }
 });
 
+test("a VPS failure before any fill reloads once; a continued page or a second failure does not", async () => {
+  const failurePage =
+    "<div><h2>Something went wrong</h2><p>Error Code: VPS|abe3be1e-c8f2-41ec-b14e-ff7b5bc12c08</p></div>";
+  const open = (storage) => {
+    const virtualConsole = new VirtualConsole(),
+      reloads = [];
+    virtualConsole.on("jsdomError", (error) => {
+      if (/navigation/i.test(error.message)) reloads.push(error.message);
+    });
+    const dom = new JSDOM(
+        "<main><button>Apply Manually</button><button>Save and Continue</button></main>",
+        {
+          url: "https://fixture.myworkdayjobs.com/en-US/job/apply/applyManually",
+          runScripts: "outside-only",
+          virtualConsole,
+        },
+      ),
+      w = dom.window;
+    for (const [key, value] of Object.entries(storage))
+      w.sessionStorage.setItem(key, value);
+    w.JobsAIReview = { pending: () => false };
+    w.chrome ||= { runtime: {} };
+    // Capture click listeners, including those registered while loading code.
+    const clicks = [];
+    const add = w.document.addEventListener.bind(w.document);
+    w.document.addEventListener = (type, handler, ...rest) => {
+      if (type === "click") clicks.push(handler);
+      return add(type, handler, ...rest);
+    };
+    codes.forEach((code) => w.eval(code));
+    const messages = [];
+    w.JobsAutomatic.observe({
+      getProfile: async () => ({}),
+      setMessage: (value) => messages.push(value),
+    });
+    // A trusted click reaches every registered document listener.
+    const press = (text) => {
+      const target = [...w.document.querySelectorAll("button")].find(
+        (button) => button.textContent === text,
+      );
+      for (const handler of clicks) handler({ isTrusted: true, target });
+    };
+    const fail = async () => {
+      w.document.querySelector("main").innerHTML = failurePage;
+      await delay(1200);
+    };
+    return { w, reloads, messages, press, fail };
+  };
+  const key = "jobs-site-error-reload:/en-US/job/apply/applyManually";
+  // Opening the application is not form work: the failure reloads once.
+  const first = open({});
+  try {
+    first.press("Apply Manually");
+    await first.fail();
+    assert.equal(first.messages.at(-1), "site-error");
+    assert.equal(first.reloads.length, 1);
+    assert.match(first.w.sessionStorage.getItem(key), /^VPS\|/);
+  } finally {
+    first.w.dispatchEvent(new first.w.Event("pagehide"));
+    first.w.close();
+  }
+  // The same tab after that reload: a second failure stays on the page.
+  const second = open({ [key]: "VPS|previous" });
+  try {
+    await second.fail();
+    assert.equal(second.messages.at(-1), "site-error");
+    assert.equal(second.reloads.length, 0);
+  } finally {
+    second.w.dispatchEvent(new second.w.Event("pagehide"));
+    second.w.close();
+  }
+  // A continued step may hold unsaved work: never reload it.
+  const continued = open({});
+  try {
+    continued.press("Save and Continue");
+    await continued.fail();
+    assert.equal(continued.messages.at(-1), "site-error");
+    assert.equal(continued.reloads.length, 0);
+    assert.equal(continued.w.sessionStorage.getItem(key), null);
+  } finally {
+    continued.w.dispatchEvent(new continued.w.Event("pagehide"));
+    continued.w.close();
+  }
+});
+
 test("manual continuation is a transition; a transient required error must not flash a stopped status or click again", async () => {
   const dom = new JSDOM(
       '<main><label>Name<input required value="Fixture"></label><button>Save and Continue</button></main>',
@@ -383,7 +468,7 @@ test("field state treats informational live regions separately from actual valid
       '<p data-automation-id="inputAlert">Missing answer</p>',
     );
     assert.equal(reader.state({ review: true }).ready, false);
-    assert.equal(reader.state().phase, "complete-required");
+    assert.equal(reader.state().phase, "form-error");
   } finally {
     dom.window.close();
   }

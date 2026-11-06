@@ -56,6 +56,32 @@ function fixture(respond) {
   };
 }
 
+for (const code of ["submission_pending", "submission_confirmed"])
+  test(`worker duplicate stop reaches the page without an attempt: ${code}`, async () => {
+    const h = fixture((message) =>
+      message.type === "jobs:submission-prepare"
+        ? { error: "Existing submission record", code }
+        : undefined,
+    );
+    try {
+      await assert.rejects(
+        h.api.beforeNavigate(
+          "submit",
+          h.w.document.querySelector("form"),
+          h.button,
+        ),
+        { code },
+      );
+      assert(
+        !h.messages.some(
+          (message) => message.type === "jobs:submission-attempted",
+        ),
+      );
+    } finally {
+      h.w.close();
+    }
+  });
+
 test("initialization makes no request and deletion invalidates every previously captured write guard", () => {
   const h = fixture();
   try {
