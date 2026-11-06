@@ -200,3 +200,27 @@ def test_provider_schema_constrains_each_control_before_generation():
     assert valid(answer('toggle',value=False))
     assert not valid(answer('toggle',value='No'))
     assert all(valid(answer(f['fieldId'],kind='unknown',value=None)) for f in fields)
+
+
+class Omitting(Client):
+    """The first response leaves a requested field out; the retry supplies it."""
+    def __init__(self, batches): super().__init__([]); self.batches=batches
+    async def post(self,url,json):
+        self.rows=self.batches[min(len(self.calls),len(self.batches)-1)]
+        return await super().post(url,json)
+
+
+def test_omitted_field_is_asked_again_once(tmp_path):
+    a,p=setup(tmp_path)
+    client=Omitting([[answer('one')],[answer('two')]])
+    result=run(a,p,client,[field(x) for x in ['one','two']])
+    assert [r['kind'] for r in result['answers']]==['answer','answer']
+    assert len(client.calls)==2 and result['answerUsage']['modelCalls']==2
+    assert [f['fieldId'] for f in json.loads(client.calls[1]['input'])['fields']]==['two']
+
+
+def test_still_omitted_field_reports_missing_after_one_retry(tmp_path):
+    a,p=setup(tmp_path)
+    client=Omitting([[answer('one')]])
+    rows=run(a,p,client,[field(x) for x in ['one','two']])['answers']
+    assert len(client.calls)==2 and rows[1]['interruptionReason']=='answer_missing'
