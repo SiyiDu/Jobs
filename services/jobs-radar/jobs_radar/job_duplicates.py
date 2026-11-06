@@ -47,7 +47,11 @@ def consolidate(c, dry_run=True, *, keys=None):
         # outcome. Conflicting processed states or an explicit reset stay held.
         if len(states - {'not_started'}) > 1: reason = 'application_state_conflict'
         if len(states)>1 and any(r['status']=='not_started' and r['version']>0 for r in apps): reason = 'owner_reset_conflict'
-        if c.execute(f'SELECT 1 FROM owner_submission_undo WHERE job_id IN ({marks}) AND expires>?', [*ids, now]).fetchone(): reason = 'active_submission_undo'
+        # The owner's undo restores the canonical record and its screening rows.
+        # An untouched source may join it meanwhile, so a submitted posting is
+        # not listed again as new; the canonical's screening is left as is.
+        undo = {r[0] for r in c.execute(f'SELECT job_id FROM owner_submission_undo WHERE job_id IN ({marks}) AND expires>?', [*ids, now])}
+        if undo - {canonical}: reason = 'active_submission_undo'
         if c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='trash' AND expires_at>?", [*ids, now]).fetchone(): reason = 'active_removal_undo'
         # An old job ID must not connect two different requisitions transitively.
         source_keys = {posting_key(r[0], c) for r in c.execute(f"SELECT json_extract(payload,'$.apply_url') FROM observations WHERE job_id IN ({marks})", ids)}
@@ -84,6 +88,7 @@ def consolidate(c, dry_run=True, *, keys=None):
         # Preserve explicit restores; otherwise a deleted alias stays suppressed.
         for kind in {r['kind'] for r in reviews}:
             options = [r for r in reviews if r['kind'] == kind]
+            if undo and any(r['job_id'] == canonical for r in options): continue
             chosen = max(options, key=lambda r: (bool(r['manual_keep']), r['state'] == 'trash', r['reviewed_at']))
             version = max(r['version'] for r in options) + 1
             c.execute('INSERT OR REPLACE INTO job_screening VALUES(?,?,?,?,?,?,?,?,?,?,?)',

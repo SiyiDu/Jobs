@@ -304,7 +304,9 @@ def test_verified_mapping_does_not_bypass_existing_consolidation_holds(tmp_path,
             c.execute("UPDATE applications SET status='submitted' WHERE job_id=?", (second,))
             c.execute('UPDATE applications SET version=2 WHERE job_id=?', (first,))
         elif protection == 'submission_undo':
-            c.execute("INSERT INTO owner_submission_undo VALUES(?,1,?,'{}','[]')", (first, time.time()+86400))
+            # An undo window on a source other than the canonical owner holds.
+            alias, = consolidate(c)['details'][0]['aliases']
+            c.execute("INSERT INTO owner_submission_undo VALUES(?,1,?,'{}','[]')", (alias, time.time()+86400))
         else:
             c.execute("INSERT INTO job_screening VALUES(?,'newgrad','trash','manual','test','[]','fp',?,?,1,0)", (second, time.time(), time.time()+86400))
         assert consolidate(c, False)['held'] == 1

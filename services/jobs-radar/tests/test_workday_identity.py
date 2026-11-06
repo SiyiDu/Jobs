@@ -180,16 +180,15 @@ def test_collection_automatically_verifies_new_company_and_collapses_listing(tmp
     assert len(store.search()['jobs']) == 1
 
 
-def test_active_undo_blocks_merge_until_expiry(tmp_path):
+def test_untouched_variant_joins_submitted_posting_during_its_undo_window(tmp_path):
     store = Store(tmp_path / 'jobs.sqlite')
     add(store, [url(), url(req='Q426SWEI2-2')])
     sync, device = ExtensionSync(store), str(uuid.uuid4())
     sync.pair(device, EXTENSION_ID)
     sync.receive(device, {**receipt('ats_confirmation'), 'job_url': url()})
-    assert run(store)['held'] == 1
-    with store.connect(True) as c:
-        c.execute('UPDATE owner_submission_undo SET expires=0')
+    # The submitted posting is not listed again as new while undo is open.
     assert run(store)['merged'] == 1
+    assert store.search(statuses=['not_started'])['jobs'] == []
 
 
 def test_external_application_is_resolved_through_fetched_alias(tmp_path):

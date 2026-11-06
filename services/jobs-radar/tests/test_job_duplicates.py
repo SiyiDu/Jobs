@@ -59,7 +59,10 @@ def test_consolidation_holds_uncertain_or_in_flight_groups(tmp_path,protection):
             c.execute("UPDATE applications SET status='submitted_unconfirmed' WHERE job_id=?", (second,))
             c.execute("UPDATE applications SET status='needs_input' WHERE job_id=?", (first,))
         if protection == 'removal': c.execute("INSERT INTO job_screening VALUES(?,'newgrad','trash','manual','test','[]','fp',?, ?,1,0)", (first,time.time(),time.time()+86400))
-        if protection == 'undo': c.execute("INSERT INTO owner_submission_undo VALUES(?,1,?,'{}','[]')", (first,time.time()+86400))
+        if protection == 'undo':
+            # An undo window on a source other than the canonical owner holds.
+            alias, = consolidate(c)['details'][0]['aliases']
+            c.execute("INSERT INTO owner_submission_undo VALUES(?,1,?,'{}','[]')", (alias,time.time()+86400))
         assert consolidate(c, dry_run=False)['held'] == 1
         assert c.execute('SELECT count(*) FROM job_aliases').fetchone()[0] == 0
 
@@ -131,3 +134,22 @@ def test_observed_redirects_match_only_the_same_requisition(source,page):
     assert job_key(source) != job_key(page.replace('1211885','1211886').replace('1970393556998613','1970393556998614').replace('8203191','8203192').replace('/123/','/124/').replace('90950','90951'))
     assert job_key(source) != job_key('https://unrelated.example'+page.split('.com',1)[-1])
 
+
+
+def test_untouched_alias_joins_during_owner_undo_without_breaking_undo(tmp_path):
+    store = Store(tmp_path/'jobs.db'); first, second = legacy_pair(store)
+    board = Board(store)
+    with store.connect(True) as c:
+        c.execute("INSERT INTO job_screening VALUES(?,'newgrad','trash','manual','test','[]','fp',?,?,1,0)", (first,time.time(),time.time()+86400))
+        version = c.execute('SELECT version FROM applications WHERE job_id=?', (first,)).fetchone()[0]
+    submitted = board.mark_submitted(first, version, key='owner-submit')
+    with store.connect(True) as c:
+        c.execute("INSERT INTO job_screening VALUES(?,'newgrad','keep','title','test','[]','fp',?,NULL,1,0)", (second,time.time()))
+        report = consolidate(c, dry_run=False)
+        assert report['mergeable'] == 1 and report['details'][0]['canonical_id'] == first
+        assert tuple(c.execute("SELECT state,manual_keep FROM job_screening WHERE job_id=?", (first,)).fetchone()) == ('keep', 1)
+    assert store.search(statuses=['not_started'])['jobs'] == []
+    restored = board.undo_submitted(first, submitted['version'], key='owner-undo')
+    assert restored['status'] == 'not_started'
+    with store.connect() as c:
+        assert c.execute("SELECT state FROM job_screening WHERE job_id=?", (first,)).fetchone()[0] == 'trash'

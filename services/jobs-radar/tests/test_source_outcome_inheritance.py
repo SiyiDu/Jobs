@@ -78,16 +78,20 @@ def test_binding_does_not_overwrite_processed_or_reset_sources(tmp_path, protect
     assert store.get_jobs([jid])[0]['status'] == 'submitted'
 
 
-def test_undo_hold_is_preserved_then_next_collection_reconciles(tmp_path):
+def test_untouched_source_joins_during_undo_window_and_undo_still_restores(tmp_path):
     store, sync, jid = existing_receipt(tmp_path, undo=True)
     row, alias = collect_variant(store)
     sync.resolve({'url': FORM, 'embedded_source_url': VARIANT})
-    assert store.get_jobs([alias])[0]['id'] == alias
-    with store.connect(True) as c:
-        c.execute('UPDATE owner_submission_undo SET expires=0')
-    store.ingest('speedyapply:AI:newgrad', [row], 'after-hold')
+    # A submitted posting is not listed again as new during its undo window.
     assert store.get_jobs([alias])[0]['id'] == jid
+    assert store.search(statuses=['not_started'])['jobs'] == []
     assert Board(store).list()['total'] == 0
+    with store.connect() as c:
+        version = c.execute('SELECT version FROM applications WHERE job_id=?', (jid,)).fetchone()[0]
+    restored = Board(store).undo_submitted(jid, version, 'undo-after-join')
+    assert restored['status'] == 'not_started'
+    jobs = store.search(statuses=['not_started'])['jobs']
+    assert [j['id'] for j in jobs] == [jid]
 
 
 @pytest.mark.parametrize('form', [FORM.replace('01.ABC', '02.ABC'), FORM.replace('12.DEF', '77.BBB')])
