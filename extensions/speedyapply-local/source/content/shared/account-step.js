@@ -140,7 +140,11 @@ export async function runAccountStep({
       latest.flow.overridden
     )
       return false;
-    return JobsPageActions.click(target);
+    // A person's Sign In works where a bare click() on the same control was
+    // observed to leave the form untouched; press it as a person does.
+    return name === "login"
+      ? JobsPageActions.press(target)
+      : JobsPageActions.click(target);
   };
   if (kind === "choose-sign-in") {
     const provider = state?.provider;

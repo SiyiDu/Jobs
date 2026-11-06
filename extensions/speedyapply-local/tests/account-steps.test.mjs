@@ -85,9 +85,15 @@ for (const [site, url, html, count, automatic] of cases) {
     const button = p.doc.querySelector(
       '[data-automation-id="click_filter"],button,input[type="submit"]',
     );
+    const pressed = [];
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+      button.addEventListener(type, () => pressed.push(type));
+    let focusedAtClick = null;
     button.onclick = (event) => {
       event.preventDefault();
       clicks++;
+      pressed.push("click");
+      focusedAtClick = p.doc.activeElement;
       typed = Array.from(
         p.doc.querySelectorAll('input:not([type="submit"])'),
         (node) => node.value,
@@ -122,6 +128,17 @@ for (const [site, url, html, count, automatic] of cases) {
       ),
     );
     assert.equal(clicks, automatic ? 1 : 0);
+    if (automatic) {
+      // A person's press: focused fields commit first; one click follows.
+      assert.deepEqual(pressed, [
+        "pointerdown",
+        "mousedown",
+        "pointerup",
+        "mouseup",
+        "click",
+      ]);
+      assert(!focusedAtClick?.matches?.("input,textarea"));
+    }
     const values = automatic
       ? typed
       : Array.from(
