@@ -50,6 +50,6 @@ def render_profile(profile, today=None):
     lines.extend(['', 'Filling preferences (Profile facts and explicit preferences take precedence):', *filling_defaults().values()])
     dates = history_form_dates(profile)
     if dates:
-        lines.extend(['', 'History date values for full-date controls under the authorized filling preference (not new historical facts):',
+        lines.extend(['', 'History date values for full-date controls (filling preference):',
                       *[f'{path}: {value}' for path, value in dates.items()]])
     return '\n'.join(lines)

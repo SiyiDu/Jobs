@@ -99,10 +99,10 @@ def test_both_engines_receive_the_same_process_acknowledgement_scope():
     description = default_categories(profile)['terms']
     assert description in render_profile(profile)
     assert 'routine notice or procedural acknowledgements' in description
-    assert 'independent completed activities' in description
+    assert 'Payments remain my own decision' in description
     # The legacy prompt restates the scope; the simple prompt applies the declaration text itself.
     assert 'routine notice or procedural acknowledgements' in INSTRUCTIONS
     assert 'independent completed activities' in INSTRUCTIONS.lower()
-    assert 'never establish facts outside their class' in ai_answers.INSTRUCTIONS
+    assert 'apply them directly as answers' in ai_answers.INSTRUCTIONS
     for instructions in (INSTRUCTIONS, ai_answers.INSTRUCTIONS):
         assert len(instructions.splitlines()) < 30

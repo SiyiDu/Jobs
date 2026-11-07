@@ -109,7 +109,7 @@ def profile(**application):
 
 def test_work_authorization_settings_follow_status_and_sponsorship():
     student = answering_settings(profile(visaStatus='F-1', sponsorshipNow=True, sponsorshipFuture=True))['workAuthorization']
-    assert 'legally authorized' in student and 'never claim unrestricted authorization' in student
+    assert 'I am authorized to work in the US now' in student and 'never' not in student
     assert 'valid F-1 status lets me lawfully reside in the US' in student and 'not a US citizen or permanent resident' in student
     assert 'choose the one requiring sponsorship' in student and 'H-1B' in student
     intern = answering_settings(profile(visaStatus='F-1', sponsorshipNow=False, sponsorshipFuture=False))['workAuthorization']
@@ -125,7 +125,7 @@ def test_answering_settings_render_fixed_text_for_each_choice():
         experienceAnswers='positive', marketingConsent='no', contactMethod='text', preferredLocations=['Example City', 'Other City'],
         certificationStatus='none', salaryPreference='custom', salaryCurrency='USD', salaryBaseRange='140000-160000',
         salaryTotalRange='300000+', salaryHourlyRange='50-70'), date(2026, 11, 6))
-    assert 'answer affirmatively' in settings['experienceAnswers'] and 'years or counts' in settings['experienceAnswers']
+    assert 'answer affirmatively' in settings['experienceAnswers'] and 'years of experience come from my recorded facts' in settings['experienceAnswers']
     assert 'decline' in settings['marketingConsent'] and 'future positions is recruiting contact, not marketing' in settings['marketingConsent']
     assert settings['contactMethod'] == 'Preferred contact method: text message.'
     assert 'Example City; Other City' in settings['preferredLocations']

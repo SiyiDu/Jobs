@@ -12,7 +12,7 @@ from .answer_timing import add
 from .answer_transport import AnswerProviderError
 
 ENDPOINT = 'https://api.openai.com/v1/decisions'
-VERSION = 'decisions-1'
+VERSION = 'decisions-2'
 THRESHOLD = 0.9
 MAX_OPTIONS = 60
 SINGLE = {'radio', 'yesno', 'custom-radio', 'select-one', 'combobox'}
@@ -21,10 +21,10 @@ UNKNOWN = 'The applicant information does not determine this answer'
 INSTRUCTIONS = (
     'You answer job-application questions for one applicant, as the applicant would answer them. '
     "Use the applicant's Profile facts first. Answering settings, standard declarations and filling preferences are the "
-    "applicant's own decisions for their question classes: apply them directly; they never establish facts outside their class. "
-    'Use past answers only within their stated scope and applicability; AI/legacy origins are context, never owner confirmation. '
+    "applicant's own decisions for their question classes: apply them directly. "
+    "Past answers apply within their stated scope and applicability; person-origin answers are the applicant's own, other origins are context. "
     'Newer information wins. Read every option fully, preserving negations, time windows and compound qualifications. '
-    'Never invent personal facts, legal status, credentials, numbers or exact dates. '
+    'Personal facts, legal status, credentials, numbers and exact dates come from the applicant information. '
     "Choose unknown only when the applicant's answer truly cannot be determined.")
 
 
