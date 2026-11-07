@@ -9,6 +9,8 @@ import {
 import { signInPlatform } from "../../../src/custom/sign-in-scope.js";
 import { jobsStepControl } from "./application-steps.js";
 
+const LOGIN_PRESS_AFTER_MS = 1200;
+
 export async function runAccountStep({
   kind = "sign-in",
   fill,
@@ -26,6 +28,9 @@ export async function runAccountStep({
   canProceed = () => true,
 }) {
   const url = location.href;
+  // Login forms may drop a submit made sooner after they appear than a
+  // person could press (Workday: 500 ms, silently). Never press before this.
+  const shownAt = Date.now();
   const live = JobsPageActions.guard(
     () => !ctx?.isInvalid && canProceed() && location.href === url,
   );
@@ -196,6 +201,9 @@ export async function runAccountStep({
   const target = jobsStepControl(button);
   if (!target || target.closest("form")?.querySelector(":invalid"))
     return report("sign-in-yours");
+  const early = LOGIN_PRESS_AFTER_MS - (Date.now() - shownAt);
+  if (early > 0) await new Promise((done) => setTimeout(done, early));
+  if (!live()) return;
   if (await automatic("login", button)) {
     // An attempt is a fact, not authentication success. No long-term write.
     if (live()) report("sign-in-attempted");

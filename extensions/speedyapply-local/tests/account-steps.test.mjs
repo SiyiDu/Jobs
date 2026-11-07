@@ -89,8 +89,13 @@ for (const [site, url, html, count, automatic] of cases) {
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
       button.addEventListener(type, () => pressed.push(type));
     let focusedAtClick = null;
+    // Like Workday's no-captcha timer, a press sooner than a person could
+    // make one after the form appears is silently dropped.
+    const shown = Date.now();
+    let early = 0;
     button.onclick = (event) => {
       event.preventDefault();
+      if (Date.now() - shown < 500) return void early++;
       clicks++;
       pressed.push("click");
       focusedAtClick = p.doc.activeElement;
@@ -128,6 +133,7 @@ for (const [site, url, html, count, automatic] of cases) {
       ),
     );
     assert.equal(clicks, automatic ? 1 : 0);
+    assert.equal(early, 0);
     if (automatic) {
       // A person's press: focused fields commit first; one click follows.
       assert.deepEqual(pressed, [
