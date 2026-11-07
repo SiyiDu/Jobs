@@ -115,3 +115,40 @@ test("clearing field validation does not invalidate stable form instructions", (
   f.root.querySelector("#help").textContent = "A new condition.";
   assert.notEqual(captureFormDocument(f.root, f.reader).text, before);
 });
+
+test("untouched checkbox defaults are not negative answers in model context", (t) => {
+  const f = fixture(
+    t,
+    '<label>Required acknowledgement<input id="required" type="checkbox" required></label><label>Optional preference<input id="optional" type="checkbox"></label><label>Selected preference<input type="checkbox" checked></label><label>Custom preference<span role="checkbox" aria-checked="false" tabindex="0"></span></label><label>Explicit choice<select><option value="no" selected>No</option></select></label>',
+  );
+  const fields = captureFormDocument(f.root, f.reader).fields;
+  assert.deepEqual(
+    fields
+      .filter((field) => /checkbox/.test(field.type))
+      .map((field) => field.answer),
+    ["", "", "Yes", ""],
+  );
+  assert.equal(
+    fields.find((field) => field.type === "select-one").answer,
+    "No",
+  );
+  const optional = f.root.querySelector("#optional");
+  const ledger = {
+    outcome: (node) => ({ state: node === optional ? "decided" : "open" }),
+  };
+  const explicit = captureFormDocument(f.root, f.reader, [], ledger);
+  const negative = explicit.fields.find(
+    (field) => field.question === "Optional preference",
+  );
+  assert.equal(negative.answer, "No", "a recorded negative remains context");
+  assert.equal(
+    captureFormDocument(
+      f.root,
+      f.reader,
+      [{ field: negative }],
+      ledger,
+    ).fields.find((field) => field.fieldId === negative.fieldId).answer,
+    "",
+    "a field being asked again cannot supply its own old answer as evidence",
+  );
+});

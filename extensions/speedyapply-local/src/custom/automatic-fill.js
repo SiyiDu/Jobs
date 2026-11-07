@@ -987,10 +987,11 @@ export function initializeAutomaticFill() {
         // Request one bounded batch and commit each answer through the shared ledger.
         async function applySupplement(submitted) {
           // Shared page text is model input; freshness is checked per field below.
-          const formDocument = captureFormDocument(root, reader, submitted);
-          const formContext = formDocument.fields.map(
-            ({ question, answer }) => ({ question, answer }),
-          );
+          const form = captureFormDocument(root, reader, submitted, book);
+          const formContext = form.fields.map(({ question, answer }) => ({
+            question,
+            answer,
+          }));
           const initial = new Map(
             submitted.map((item) => [item.field.fieldId, item]),
           );
@@ -1004,7 +1005,7 @@ export function initializeAutomaticFill() {
               profileStamp: stamp,
               fields: submitted.map((item) => item.field),
               formContext,
-              formDocument,
+              formDocument: form,
               jobTitle: (
                 document.querySelector(
                   'h1,[data-automation-id="jobTitleHeading"]',
@@ -1136,7 +1137,7 @@ export function initializeAutomaticFill() {
               handleAnswerWriteFailure(
                 after,
                 previous.field,
-                answer,
+                { ...answer, needsConfirmation },
                 outcome.reason,
                 { book, note, leave },
               );

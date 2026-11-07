@@ -355,3 +355,53 @@ test("an automatic answer the site re-renders after the write is not reported as
     h.close();
   }
 });
+
+test("an AI choice judged lost that later lands on the page is settled, not asked again", async () => {
+  const h = setup(`<div>
+    <label for="shift">Which shift do you prefer?*</label>
+    <select id="shift" required><option value="">Select</option><option value="day">Day</option><option value="night">Night</option></select>
+  </div>`);
+  try {
+    const select = h.root.querySelector("#shift");
+    // A slow page drops the first write and commits it after the check.
+    let dropped = false;
+    select.addEventListener("change", () => {
+      if (dropped || select.value !== "night") return;
+      dropped = true;
+      select.value = "";
+      h.w.setTimeout(() => {
+        select.value = "night";
+        select.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+      }, 2600);
+    });
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "jobs:tab-profile")
+        return { data: { id: "fixture", profile: { profileName: "Fixture" } } };
+      return {
+        data: {
+          answers: message.fields.map((field) =>
+            confirmedAnswer(field, {
+              fieldId: field.fieldId,
+              state: "answer",
+              value: "night",
+              source: "ai",
+              questionZh: "偏好班次",
+              answerZh: "夜班",
+              reason: "依据资料",
+              needsConfirmation: false,
+            }),
+          ),
+        },
+      };
+    };
+    await h.run({ autoConfirm: false });
+    const card = () => h.w.document.getElementById("jobs-ai-review").shadowRoot;
+    assert.match(card().textContent, /填写失败/);
+    await new Promise((resolve) => h.w.setTimeout(resolve, 2800));
+    h.w.JobsAIReview.remoteState(h.root);
+    assert.equal(select.value, "night");
+    assert.doesNotMatch(card().textContent, /填写失败|在这里回答 · 1/);
+  } finally {
+    h.close();
+  }
+});

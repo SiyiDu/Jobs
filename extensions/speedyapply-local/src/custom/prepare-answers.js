@@ -43,6 +43,9 @@ export function handleAnswerWriteFailure(
   note("auto_value_not_kept", row.node, reason.slice(0, 120));
   leave(row, "AI answer not kept: " + reason, {
     questionZh: answer.questionZh,
+    answerZh: answer.answerZh,
+    intended: chosen,
+    intendedConfirmation: answer.needsConfirmation !== false,
     failure: true,
     failureLabel: "填写失败",
     reason: "答案已生成，但网页没有保留填写结果，请重试。",

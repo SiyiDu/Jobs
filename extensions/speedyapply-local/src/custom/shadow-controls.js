@@ -79,6 +79,25 @@ export function initializeShadowControls() {
         (node) => isControl(node) && visible(node),
       );
     }
+    function uploadTitle(node) {
+      const section = node.closest(".form-section");
+      if (!section) return "";
+      const controls = section.querySelectorAll(
+        selector +
+          ',input,textarea,select,[contenteditable="true"],[role="combobox"]',
+      );
+      return controls.length === 1 && controls[0] === node
+        ? text(
+            section.querySelector(':scope > [data-test="section-title"]')
+              ?.textContent,
+          )
+        : "";
+    }
+    function outerField(node) {
+      const field = node.closest("spl-form-field");
+      const controls = field?.querySelectorAll(selector);
+      return controls?.length === 1 && controls[0] === node ? field : null;
+    }
     function label(control) {
       const { node, input } = control;
       const refs = text(
@@ -101,6 +120,7 @@ export function initializeShadowControls() {
             (child) => child.getAttribute("slot") === "label-content",
           )?.textContent ||
           node.getAttribute("aria-label") ||
+          (control.type === "file" && uploadTitle(node)) ||
           input?.getAttribute("aria-label") ||
           control.shadow?.querySelector('label,[slot="label"]')?.textContent ||
           node.closest("[data-test]")?.querySelector(":scope > label")
@@ -207,14 +227,17 @@ export function initializeShadowControls() {
       const p = parts(node);
       if (!p) return null;
       const question = label(p),
+        field = outerField(node),
         group = [node, p.inner, p.input].filter(Boolean);
       const required =
-        group.some(
-          (item) =>
-            item.required ||
-            item.hasAttribute("required") ||
-            item.getAttribute("aria-required") === "true",
-        ) || /\*\s*$/.test(question);
+        [...group, field]
+          .filter(Boolean)
+          .some(
+            (item) =>
+              item.required ||
+              item.hasAttribute("required") ||
+              item.getAttribute("aria-required") === "true",
+          ) || /\*\s*$/.test(question);
       const raw = value(node),
         pending = attempts.get(node);
       if (pending && (hasValue(raw) || p.input?.value !== pending.search))
@@ -244,6 +267,8 @@ export function initializeShadowControls() {
           required || !!p.input || node.hasAttribute("aria-required"),
         invalid:
           !!(p.type.includes("date") && raw && !dateValue(p, raw)) ||
+          !!field?.hasAttribute("errorstate") ||
+          field?.getAttribute("aria-invalid") === "true" ||
           !!p.shadow?.querySelector("spl-internal-form-field[errorstate]") ||
           group.some(
             (item) =>

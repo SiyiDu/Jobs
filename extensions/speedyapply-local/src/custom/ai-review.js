@@ -8,7 +8,10 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { captureCorpusPage } from "./corpus-content.js";
 import { JobsOperator } from "./operator-state.js";
-import { completionIssues } from "./completion-issues.js";
+import {
+  completionIssues,
+  completionIssueLabels,
+} from "./completion-issues.js";
 import { reviewShape } from "./automatic-field-policy.js";
 import { locateField } from "./field-location.js";
 export var JobsAIReview;
@@ -20,6 +23,20 @@ const reviewMark = (item) =>
     : item.needsConfirmation
       ? "confirm"
       : "filled";
+// The page shows exactly the answer chosen for a field (order-insensitive).
+const sameAnswer = (response, intended) => {
+  const key = (value) =>
+    String(value ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  const actual = [response].flat().map(key).sort(),
+    wanted = intended.map(key).sort();
+  return (
+    actual.length === wanted.length &&
+    actual.every((value, index) => value === wanted[index])
+  );
+};
 // A required checkbox that no one answered is only resting unchecked; the
 // reader's "No" for it is not an answer to show or to compare against.
 const restingCheckbox = (row, item) =>
@@ -150,11 +167,34 @@ export function initializeAiReview() {
         for (const [node, item] of own.items) {
           const row = rows.find((row) => row.node === node),
             record =
-              row && !restingCheckbox(row, item) ? reader.response(row) : null;
+              row && !restingCheckbox(row, item) ? reader.response(row) : null,
+            incomplete = row && JobsControlFields.blocksCompletion(row.public);
           item.members = row ? [node, ...(row.group || [])] : [node];
-          if ((!record && !item.omitted) || row?.public.invalid) unresolved++;
+          if ((!record && !item.omitted) || incomplete) unresolved++;
           if (!record && item.omitted) omitted++;
-          if (record) filled++;
+          // A write judged lost (a slow or background page) that later shows
+          // exactly the answer chosen for it landed after all; it is not the
+          // person's to supply.
+          if (
+            item.failure &&
+            item.intended?.length &&
+            record &&
+            row &&
+            !row.public.invalid &&
+            !item.userAnswered &&
+            !JobsFormPipeline.ledgerFor?.(root)?.taken(node) &&
+            sameAnswer(record.response, item.intended)
+          ) {
+            item.failure = false;
+            item.failureLabel = "";
+            item.needsInput = false;
+            item.error = "";
+            item.reason = "";
+            item.originalResponse = record.response;
+            item.needsConfirmation = item.intendedConfirmation !== false;
+            node.setAttribute("data-jobs-ai-review", reviewMark(item));
+          }
+          if (record && !incomplete) filled++;
           const response = record?.response,
             unchanged = response === item.originalResponse;
           item.responseChanged = !unchanged;
@@ -307,7 +347,7 @@ export function initializeAiReview() {
                     : basis,
             reviewState:
               !row ||
-              row.public.invalid ||
+              incomplete ||
               item.error ||
               (!record && !(item.omitted && !row.public.required)) ||
               (!(item.reviewed || item.userAnswered) &&
@@ -315,7 +355,12 @@ export function initializeAiReview() {
                 ? "pending"
                 : "ready",
             editor,
-            error: item.error || "",
+            error:
+              item.error ||
+              (incomplete &&
+                !row.public.invalid &&
+                completionIssueLabels[row.public.completion]) ||
+              "",
           });
         }
         for (const [index, item] of own.summary.entries())
@@ -386,6 +431,8 @@ export function initializeAiReview() {
           needsConfirmation = true,
           recoveryOptions = undefined,
           recoveryShape = undefined,
+          intended = undefined,
+          intendedConfirmation = true,
         } = {},
       ) => {
         if ([...own.items.keys()].some((node) => !node.isConnected)) own.rows();
@@ -398,6 +445,8 @@ export function initializeAiReview() {
           question: row.public.question,
           questionZh,
           answerZh,
+          intended,
+          intendedConfirmation,
           evidence,
           reason,
           failure,
@@ -830,7 +879,7 @@ export function initializeAiReview() {
           const row = rows.find((row) => row.node === node);
           return (
             row &&
-            !row.public.invalid &&
+            !JobsControlFields.blocksCompletion(row.public) &&
             !item.needsInput &&
             !item.needsConfirmation &&
             (!!active.reader.response(row) ||

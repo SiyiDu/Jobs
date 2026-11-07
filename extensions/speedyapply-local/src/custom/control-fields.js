@@ -1483,7 +1483,7 @@ export function initializeControlFields() {
           (row) =>
             row.public.invalid ||
             (completion(row.public) === "required-empty" &&
-              (!next || row.public.supported)),
+              (!next || row.public.supported || row.public.type === "file")),
         );
         const busy = [
           ...(scope?.querySelectorAll(

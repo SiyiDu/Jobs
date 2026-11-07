@@ -14,7 +14,12 @@ const PRIVATE =
 const BLOCK =
   /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|DIV|FIELDSET|H[1-6]|HR|LI|P|SECTION|TABLE|TR)$/;
 
-export function captureFormDocument(root, reader, submitted = []) {
+export function captureFormDocument(
+  root,
+  reader,
+  submitted = [],
+  ledger = null,
+) {
   const scope = root.body || root;
   const doc = scope.ownerDocument;
   // Validation feedback changes as this batch writes. It is field state, not
@@ -49,7 +54,17 @@ export function captureFormDocument(root, reader, submitted = []) {
         value: bounded(option.value, 2000),
         label: bounded(option.label, 500),
       })),
-      answer: bounded(reader.response(row)?.response, 4000),
+      // An unchecked box is also the untouched default. Only an existing
+      // decision can turn that state into a negative answer in model context.
+      answer: bounded(
+        ["checkbox", "custom-checkbox"].includes(row.public.type) &&
+          !row.public.filled &&
+          (pending.has(row.public.id) ||
+            ledger?.outcome(row.node)?.state !== "decided")
+          ? ""
+          : reader.response(row)?.response,
+        4000,
+      ),
     };
     const size = JSON.stringify(entry).length;
     if (fields.length >= 150 || fieldSize + size > 100000) {
