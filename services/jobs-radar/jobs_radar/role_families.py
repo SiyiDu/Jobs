@@ -5,7 +5,7 @@ FAMILIES = {'software', 'ai_ml', 'quant', 'data_engineering', 'qa_ops_support', 
 
 
 def title_family(title):
-    """A provisional hint only. Verified duties override this via screen_job."""
+    """A provisional hint only. Verified duties override this through a screening review."""
     def has(pattern):
         return bool(re.search(pattern, title, re.I))
     if has(r'\b(?:sales|marketing|merchandise|business analyst|data analyst|data scien(?:ce|tist))\b'):

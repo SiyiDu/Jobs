@@ -135,21 +135,12 @@ def test_oauth_and_live_mcp_flow(tmp_path):
         assert len(tools) == len({t['name'] for t in tools})
         assert {'list_application_states','update_application_progress','record_unmatched_recruiting_email',
                 'get_profiles','change_application_record','get_service_status'} <= {t['name'] for t in tools}
-        import time
-        from jobs_radar.screening_progress import ScreeningProgress
-        ScreeningProgress(store).initialize(time.time()-86400)
-        begun = rpc(client, access, 'tools/call', {'name':'manage_screening_run','arguments':{'action':'begin'}}).json()['result']
-        assert not begun.get('isError'), begun
-        run_id = begun['structuredContent']['id']
-        queued = rpc(client, access, 'tools/call', {'name':'get_screening_queue','arguments':{'kind':'newgrad','run_id':run_id}}).json()['result']
-        assert len(queued['structuredContent']['jobs'])==1
-        unfinished = rpc(client, access, 'tools/call', {'name':'manage_screening_run','arguments':{'action':'complete','run_id':run_id}}).json()['result']
-        assert unfinished['structuredContent']['completed'] is False
         assert next(t for t in tools if t["name"] == "change_application_record")["annotations"]["readOnlyHint"] is False
         search = rpc(client, access, "tools/call", {"name": "search_jobs", "arguments": {"location": "CA"}}).json()["result"]
         assert not search.get("isError"), search
         assert search["structuredContent"]["jobs"][0]["id"]
-        assert not {'claim_jobs', 'record_application_result', 'manage_job_lease', 'reconcile_application', 'record_recruiting_email'} & {t['name'] for t in tools}
+        assert not {'claim_jobs', 'record_application_result', 'manage_job_lease', 'reconcile_application', 'record_recruiting_email',
+                    'get_screening_queue', 'manage_screening_run', 'screen_job', 'get_recycle_bin'} & {t['name'] for t in tools}
         profiles = rpc(client, access, 'tools/call', {'name': 'get_profiles', 'arguments': {}}).json()['result']
         assert not profiles.get('isError'), profiles
         refresh_args = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": token["refresh_token"], "resource": ORIGIN + "/mcp"}
@@ -175,7 +166,7 @@ def test_readonly_scope_rejects_write(tmp_path):
         result = rpc(client, token["access_token"], "tools/call", {"name": "change_application_record", "arguments": {"change": {"action": "delete", "application_id": "x", "expected_version": 0}, "idempotency_key": "test-change"}}).json()["result"]
         assert result["isError"] is True
         assert "required scope" in str(result)
-        denied = rpc(client, token['access_token'], 'tools/call', {'name':'manage_screening_run','arguments':{'action':'begin'}}).json()['result']
+        denied = rpc(client, token['access_token'], 'tools/call', {'name':'set_company_preference','arguments':{'company':'Example','selected':True,'expected_version':0}}).json()['result']
         assert denied['isError'] is True
 
 
