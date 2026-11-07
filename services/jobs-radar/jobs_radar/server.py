@@ -307,22 +307,15 @@ def create_server(store, origin=None):
         return {"jobs": store.get_jobs(job_ids, include_raw)}
 
     @server.tool(annotations=read)
-    def get_filter_options() -> dict[str, Any]:
-        """Discover the two job types, current categories and supported application statuses. GitHub tracks use Software, Quant and AI/ML/Data. Categories do not imply degree or graduation eligibility."""
+    def get_status() -> dict[str, Any]:
+        """Read one overview. service: collection counts, source failures and freshness for the configured streams.
+        applications: application counts, separating submission attempts from confirmed receipts, plus the season.
+        filters: the two job types, current categories and supported application statuses for search_jobs.
+        GitHub tracks use Software, Quant and AI/ML/Data; categories do not imply degree or graduation eligibility."""
         require("jobs:read")
-        return store.filter_options()
-
-    @server.tool(annotations=read)
-    def get_service_status() -> dict[str, Any]:
-        """Read collection counts, source failures and freshness for the configured collection streams."""
-        require("jobs:read")
-        return store.health()
-
-    @server.tool(annotations=read)
-    def get_application_progress() -> dict[str, Any]:
-        """Read application counts, separating submission attempts from confirmed receipts."""
-        require("jobs:read")
-        return {**store.progress(), 'season':recruiting.overview()}
+        return {'service': store.health(),
+                'applications': {**store.progress(), 'season': recruiting.overview()},
+                'filters': store.filter_options()}
 
     @server.custom_route("/consent", methods=["GET", "POST"])
     async def consent(request):

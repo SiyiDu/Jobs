@@ -134,13 +134,18 @@ def test_oauth_and_live_mcp_flow(tmp_path):
         assert 'approve_browser_login' not in {t['name'] for t in tools}
         assert len(tools) == len({t['name'] for t in tools})
         assert {'list_application_states','update_application_progress','record_unmatched_recruiting_email',
-                'get_profiles','change_application_record','get_service_status'} <= {t['name'] for t in tools}
+                'get_profiles','change_application_record','get_status'} <= {t['name'] for t in tools}
         assert next(t for t in tools if t["name"] == "change_application_record")["annotations"]["readOnlyHint"] is False
         search = rpc(client, access, "tools/call", {"name": "search_jobs", "arguments": {"location": "CA"}}).json()["result"]
         assert not search.get("isError"), search
         assert search["structuredContent"]["jobs"][0]["id"]
         assert not {'claim_jobs', 'record_application_result', 'manage_job_lease', 'reconcile_application', 'record_recruiting_email',
-                    'get_screening_queue', 'manage_screening_run', 'screen_job', 'get_recycle_bin'} & {t['name'] for t in tools}
+                    'get_screening_queue', 'manage_screening_run', 'screen_job', 'get_recycle_bin',
+                    'get_filter_options', 'get_service_status', 'get_application_progress'} & {t['name'] for t in tools}
+        status = rpc(client, access, 'tools/call', {'name': 'get_status', 'arguments': {}}).json()['result']
+        assert not status.get('isError'), status
+        assert {'service', 'applications', 'filters'} <= set(status['structuredContent'])
+        assert 'sources' in status['structuredContent']['service'] and 'counts' in status['structuredContent']['applications']
         profiles = rpc(client, access, 'tools/call', {'name': 'get_profiles', 'arguments': {}}).json()['result']
         assert not profiles.get('isError'), profiles
         refresh_args = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": token["refresh_token"], "resource": ORIGIN + "/mcp"}

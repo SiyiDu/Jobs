@@ -71,7 +71,7 @@ with httpx.Client(timeout=30, follow_redirects=False) as client:
         names = {tool["name"] for tool in tools}
         assert {"get_profiles", "change_application_record", "list_application_states"} <= names
         assert not {"claim_jobs", "manage_job_lease", "record_application_result", "reconcile_application"} & names
-        status = rpc("tools/call", {"name": "get_service_status", "arguments": {}})["structuredContent"]
+        status = rpc("tools/call", {"name": "get_status", "arguments": {}})["structuredContent"]["service"]
         search = rpc("tools/call", {"name": "search_jobs", "arguments": {"location": "CA", "posted_within_hours": 24, "limit": 3}})["structuredContent"]
         listed = rpc("tools/call", {"name": "get_profiles", "arguments": {}})["structuredContent"]
         checked_profiles = 0
