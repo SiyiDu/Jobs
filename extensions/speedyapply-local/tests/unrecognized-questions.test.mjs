@@ -19,7 +19,6 @@ const diagnostics = await Promise.all(
   [
     "job-match-rules",
     "job-match",
-    "repro-case",
     "diagnostics",
     "control-fields",
     "operation-context",

@@ -9,8 +9,8 @@
 | 安装、开发和更新浏览器插件 | [插件说明](extensions/speedyapply-local/README.md) |
 | 服务、数据与接口 | [Jobs](services/jobs-radar/README.md) |
 | 服务发布和回滚 | [发布契约](services/jobs-radar/deploy/RELEASE.md) |
-| 修改代码、保存故障证据的约定 | [AGENTS.md](AGENTS.md) |
-| 当前故障与复验范围 | [平台问题索引](notes/ats-platform-status.md) |
+| 修改代码、修复故障的约定 | [AGENTS.md](AGENTS.md) |
+| 还没修的问题 | [未完成事项](notes/open-items.md) |
 | 原生工具与实际投递流程 | [接口说明](notes/jobs-radar.md)；实际投递使用已安装的 `jobs-apply` 技能 |
 
 `notes/` 是本机工程证据，不进入 Git；在新的 checkout 中可能不存在。个人资料和附件从服务器 Profile 读取，工程记录不充当第二份个人档案或投递台账。
@@ -20,7 +20,7 @@
 - `extensions/speedyapply-local/`：共享控件、答案规则、30 个 ATS 适配器和本地安装流程。修复后运行 `npm run update`；浏览器重载与真实页面验证另行确认。
 - `services/jobs-radar/`：采集、网站、MCP、Profile 和权威投递记录。服务部署只走提交后的发布流程。
 - `scripts/`：仍在使用的管理和诊断工具。旧本地领岗/记账以及一次性改简历脚本已经退出运行入口。
-- `notes/ats-bugs/`：按故障机制保存案例；`notes/archive/` 和 `services/jobs-radar/docs/archive/` 保存历史证据，不能当作当前操作说明。
+- `notes/ats-bugs/` 和平台索引是旧案例流程的冻结历史，不再更新；`notes/archive/` 和 `services/jobs-radar/docs/archive/` 保存历史证据，不能当作当前操作说明。
 
 开发扩展使用独立浏览器 profile；日常安装保留固定 `dist`。私人配置、数据库、附件、现有回滚包和未解决故障证据不按缓存处理。换机器时先拉取 `main`，另行恢复不进 Git 的 `.env`、私钥、数据库和网站的 `services/jobs-radar/web/vendor`（私有 HeroUI Pro 包），再按锁文件安装依赖；路径与密钥位置见 [AGENTS.md](AGENTS.md)。
 

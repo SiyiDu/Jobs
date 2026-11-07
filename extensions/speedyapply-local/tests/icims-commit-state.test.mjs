@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { icimsFixture } from "./helpers/icims-fixture.mjs";
-import { replayCase } from "../scripts/repro-runner.mjs";
 
 // This reproduces the observed iCIMS split state: a populated native select,
 // a visible placeholder and no State options. No applicant data is retained.
@@ -96,7 +95,6 @@ const sources = await Promise.all(
     "control-fields",
     "icims-controls",
     "form-pipeline",
-    "repro-case",
   ].map((name) =>
     readWithDependencies(
       new URL("../src/custom/" + name + ".js", import.meta.url),
@@ -142,25 +140,6 @@ test("actual address adapter commits Country before State; the same fault export
       "search text is never a committed answer",
     );
     assert.equal(search.value, "");
-    const report = {
-      ats: "icims",
-      startedAt: 1,
-      events: [],
-      fields: rows.map((r) => ({
-        id: r.public.id,
-        kind: r.public.type,
-        component: r.public.component,
-        required: r.public.required,
-        hasValue: r.public.filled,
-        invalid: r.public.invalid,
-        completion: r.public.completion,
-      })),
-    };
-    const value = w.JobsReproCase.capture({ report, rows, document: doc });
-    assert.equal(value.fields.length, 2);
-    for (const result of replayCase(value))
-      assert.deepEqual(result.actual, result.expected);
-    assert(!JSON.stringify(value).includes("12781"));
     w.jobsFindXPath = (path) =>
       doc.evaluate(path, doc, null, w.XPathResult.FIRST_ORDERED_NODE_TYPE, null)
         .singleNodeValue;

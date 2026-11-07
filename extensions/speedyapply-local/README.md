@@ -51,6 +51,6 @@ Workday 技能按页面是否必填处理：选填跳过搜索和补答，保留
 
 浏览器脚本使用合成资料和独立实例，不访问日常扩展或真实申请。合成速度和本地检查不能替代雇主页面验收。旧 `verify-popup-browser.mjs` 保留包内设置界面验证，原生侧边栏以 panel 脚本为入口。
 
-填表职责见[页面结构](source/content/README.md)，故障捕获与脱敏重放见[复现流程](source/REPRODUCTION.md)。未解决问题集中在[平台索引](../../notes/ats-platform-status.md)。本地合成测试通过后仍需分别记录浏览器重载与真实页面验收。
+填表职责见[页面结构](source/content/README.md)，事件日志与题库回放见[复现流程](source/REPRODUCTION.md)。故障在活页面上定位、修复并配回归测试，还没修的问题记在[未完成事项](../../notes/open-items.md)。本地合成测试通过后仍需分别记录浏览器重载与真实页面验收。
 
 保存回答由服务端从绑定的 Profile 读取，全部作为答题依据，并保留来源、岗位/公司/通用范围和国家；本人在适用范围内答过的同一道题直接沿用。Profile 里的答题设置（经历题、薪资区间、工作许可等）会转成固定说明交给 AI。自动写入不会被学成本人回答。详见[答题流程](../../services/jobs-radar/ANSWER-DECISIONS.md)。

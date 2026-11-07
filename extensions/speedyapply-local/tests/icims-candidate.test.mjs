@@ -4,7 +4,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { replayCase } from "../scripts/repro-runner.mjs";
 
 const codes = await Promise.all(
   [
@@ -17,7 +16,6 @@ const codes = await Promise.all(
     "ai-review",
     "operation-context",
     "automatic-fill",
-    "repro-case",
   ].map((name) =>
     readWithDependencies(
       new URL("../src/custom/" + name + ".js", import.meta.url),
@@ -229,37 +227,6 @@ test("date uses a complete profile date; rejects a name, incomplete date and imp
     assert.equal(h.reader.state().ready, true);
   } finally {
     h.close();
-  }
-});
-
-test("empty and invalid iCIMS date cases export and replay without applicant values", () => {
-  for (const invalid of [false, true]) {
-    const h = setup(date(true));
-    try {
-      if (invalid) h.doc.querySelector("input").value = "Private Person";
-      const rows = h.reader.scan(),
-        report = {
-          ats: "icims",
-          startedAt: 1,
-          events: [],
-          fields: rows.map((r) => ({
-            id: r.public.id,
-            kind: r.public.type,
-            component: r.public.component,
-            required: r.public.required,
-            hasValue: r.public.filled,
-            invalid: r.public.invalid,
-            completion: r.public.completion,
-          })),
-        };
-      const data = h.w.JobsReproCase.capture({ report, rows, document: h.doc });
-      assert.equal(data.fields.length, 1);
-      assert(!JSON.stringify(data).includes("Private Person"));
-      for (const result of replayCase(data))
-        assert.deepEqual(result.actual, result.expected);
-    } finally {
-      h.close();
-    }
   }
 });
 

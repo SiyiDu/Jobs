@@ -4,7 +4,6 @@ const directory = new URL("../src/custom/", import.meta.url);
 // Only inert readers/components are loaded. No ATS route, network bridge,
 // submission flow, AI request or page runtime is executed offline.
 export const readerModules = [
-  "repro-case",
   "page-actions",
   "aria-controls",
   "oracle-controls",
@@ -40,7 +39,7 @@ const entry =
         `for(const [name,initialize] of Object.entries(reader${index}))if(name.startsWith('initialize'))initialize();`,
     )
     .join("\n") +
-  "\nglobalThis.JobsReproCase=reader0.JobsReproCase;\n" +
+  "\n" +
   `globalThis.JobsControlFields=reader${readerModules.indexOf("control-fields")}.JobsControlFields;` +
   `globalThis.JobsPlatformConfig=reader${readerModules.indexOf("platform-config")}.JobsPlatformConfig;` +
   `globalThis.JobsProfileAnswers=reader${readerModules.indexOf("profile-answers")}.JobsProfileAnswers;`;

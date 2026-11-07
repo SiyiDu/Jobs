@@ -18,7 +18,6 @@ const custom = Object.fromEntries(
       "job-match",
       "option-match",
       "profile-answers",
-      "repro-case",
       "diagnostics",
       "dom-wait",
       "control-fields",

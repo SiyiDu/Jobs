@@ -8,7 +8,6 @@ const modules = Object.fromEntries(
     [
       "job-match-rules",
       "job-match",
-      "repro-case",
       "diagnostics",
       "control-fields",
       "workday-controls",
@@ -59,7 +58,6 @@ function harness(
   for (const name of [
     "job-match-rules",
     "job-match",
-    "repro-case",
     "diagnostics",
     "control-fields",
     "workday-controls",

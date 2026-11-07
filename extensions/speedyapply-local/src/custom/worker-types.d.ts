@@ -131,35 +131,3 @@ export interface DiagnosticArchiveState {
     }
   >;
 }
-/** Validated synthetic structure is stored intact and never interpreted by this worker. */
-export interface ReproductionCase {
-  schemaVersion: number;
-  origin: string;
-  ats: string;
-  build: string;
-  fields: unknown[];
-  timeline: {
-    ms: number;
-    type: string;
-    field?: string;
-    decision?: Record<string, string>;
-    state?: Record<string, Record<string, boolean | number>>;
-  }[];
-}
-export interface ReproductionArchiveState {
-  applications: Record<
-    string,
-    {
-      at?: number;
-      fingerprint?: string;
-      url?: string;
-      cases: {
-        id: string;
-        at: number;
-        value: ReproductionCase;
-        runId?: string;
-        resolvedAt?: number;
-      }[];
-    }
-  >;
-}
