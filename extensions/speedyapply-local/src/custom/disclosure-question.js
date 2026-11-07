@@ -1,5 +1,6 @@
-// Self-identification grammar is shared across sites. A definitions link or
-// inclusive history qualifier does not introduce a second personal fact.
+// Self-identification grammar is shared across sites. A definitions note or
+// link, a list of the protected categories, a "describes your status" clause
+// or an inclusive history qualifier does not introduce a second personal fact.
 export function disclosureQuestion(question) {
   let text = String(question || "")
     .normalize("NFKC")
@@ -8,7 +9,12 @@ export function disclosureQuestion(question) {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/[\s*✱]+$/g, "")
-    .replace(/\s*\((?:see )?definitions?\)[?.:]*$/, "")
+    .replace(/\s*\((?:optional|required)\)([?.:]*)$/, "$1")
+    .replace(/\s*\([^()]*\bdefinitions?\b[^()]*\)[?.:]*$/, "")
+    .replace(
+      /[.?]\s+[^.?]*\b(?:link|definitions?|instructions)\b[^.?]*[.?]?$/,
+      "",
+    )
     .replace(/[?.:]+$/, "");
   text = text
     .replace(/\(([^()]*)\)/g, (whole, words) => {
@@ -27,15 +33,26 @@ export function disclosureQuestion(question) {
     .trim();
   const subject = text
     .replace(
-      /^(?:what (?:is|are) your|please (?:select|indicate|confirm)(?: (?:the|your))?) /,
+      / (?:which|that) (?:most accurately|best) describes your status$/,
       "",
     )
-    .replace(/^(?:are you|do you identify as|do you (?:have|claim)) /, "")
+    .replace(
+      /^(?:what (?:is|are) your|please (?:select|indicate|confirm)(?: from)?(?: (?:the|your))?) /,
+      "",
+    )
+    .replace(
+      /^(?:are you|do you identify as(?: one of the following)?|do you (?:have|claim)) /,
+      "",
+    )
     .replace(/^(?:having )?(?:a |an )/, "")
-    .replace(/ status$/, "");
-  const veteran = /^(?:military )?(protected )?veteran(?:s'?|'s)?$/.exec(
-    subject,
-  );
+    .replace(/ \([^()]*\bveterans?\b[^()]*\)$/, "")
+    .replace(/(?: ?\/ ?military)? ?status(?:es)?(?: below)?$/, "");
+  // Military service alone is not the recorded EEO veteran status; only the
+  // protected status may name the U.S. military.
+  const veteran =
+    /^(?:military )?(?:(protected )(?:u\.?\s?s\.? )?(?:military )?)?veteran(?:s'?|'s)?$/.exec(
+      subject,
+    );
   const topic = veteran
     ? veteran[1]
       ? "protected_veteran"

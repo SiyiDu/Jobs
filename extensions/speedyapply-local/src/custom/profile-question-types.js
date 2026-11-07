@@ -1,6 +1,7 @@
-// Shared question types restored from the last pre-regression resolver.
-// Recognition only: Profile facts, country/precision checks and actual option
-// selection remain in profile-answers. No website, company or saved-value lookup.
+// Shared question types. Recognition only: Profile facts, country/precision
+// checks and actual option selection remain in profile-answers. No website,
+// company or saved-value lookup. Each field has one question grammar; a new
+// phrasing extends that grammar.
 import { disclosureQuestion } from "./disclosure-question.js";
 const normalize = (value) =>
   String(value ?? "")
@@ -101,8 +102,7 @@ function classifyWorkFact(q) {
     /\bplease indicate if you have (?:relatives|significant relationships)/.test(
       q,
     ) ||
-    /我有(?:一位)?近亲|是否.*(?:亲属|家庭成员)/.test(q) ||
-    /\bare you a relative of a current public official[?.:*]?$/.test(q);
+    /我有(?:一位)?近亲|是否.*(?:亲属|家庭成员)/.test(q);
   // A blanket absence is useful across companies. A positive relationship
   // needs the specific person/company, and applicant history is a separate fact.
   if (
@@ -153,6 +153,48 @@ function classifyWorkFact(q) {
     return rule("willingToWorkOnsite", "onsite");
   return null;
 }
+// Each table lists question grammars, not single sentences; the first row whose
+// pattern matches decides, and a row's result may read the match.
+function rows(list) {
+  return (question) => {
+    const q = questionText(question);
+    for (const [pattern, result] of list) {
+      const match = q.match(pattern);
+      if (match)
+        return typeof result === "function" ? result(match, q) : { ...result };
+    }
+    return null;
+  };
+}
+const personal = (topic, field) => ({
+  topic,
+  field,
+  kind: "text",
+  personal: true,
+});
+const education = (key) => ({
+  topic: "education_" + key,
+  field: "educationData." + key,
+  educationField: key,
+  kind: key === "gpa" ? "gpa" : "text",
+});
+const dateKind = (q) =>
+  /\bday\b|\bdd\b/.test(q)
+    ? "exact-date"
+    : /\bmonth\b/.test(q) && !/\byear\b/.test(q)
+      ? "month"
+      : /\byear\b/.test(q) && !/\bmonth\b/.test(q)
+        ? "year"
+        : "month-year";
+const startDate = {
+  topic: "start_date",
+  field: "applicationData.earliestStartDate",
+  kind: "exact-date",
+  personal: true,
+};
+// Base entries own their Profile fact: a missing fact is reported as a Profile
+// gap. Additional entries leave a missing fact to saved answers and the answer
+// service.
 const topics = {
   consent: [{ priority: -20, match: consentMatch }],
   legal_history: [
@@ -175,49 +217,49 @@ const topics = {
     {
       priority: 0,
       additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        if (/^(?:school|education|institution) type[?:.]?$/.test(q))
-          return {
+      match: rows([
+        [
+          /^(?:school|education|institution) type[?:.]?$/,
+          {
             topic: "education_type",
             field: "educationData.schoolType",
             kind: "education-type",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 6,
-      additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        if (/^(?:graduated|have you graduated)[?.]?$/.test(q))
-          return {
+          },
+        ],
+        [
+          /^(?:graduated|have you graduated)[?.]?$/,
+          {
             topic: "graduated",
             field: "educationData.endDate",
             kind: "graduated",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 7,
-      additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        if (
-          /^(?:what term did you \(or will you\) graduate in|what is your expected graduation timeline)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+          },
+        ],
+        [
+          /^(?:(?:what|which) term (?:did|will|do) you(?: \(or (?:will|did) you\))? graduate(?: in)?|what is your (?:expected|anticipated) graduation (?:term|timeline))[?.:]?$/,
+          {
             topic: "graduation",
             field: "educationData.endDate",
             kind: "month-year",
             termOptionsOnly: true,
-          };
-        return null;
-      },
+          },
+        ],
+        [
+          /^(?:please select your (?:school|college|university)(?: from the list)?|name of (?:your )?(?:school|college|university)|(?:school|college|university|school \/ university)(?: name)?|(?:what|which) (?:school|college|university) (?:(?:do|did) you (?:currently )?attend|are you (?:currently )?attending)|what is the name of the (?:school|college|university|institution)(?: or (?:school|college|university|institution))? you (?:currently )?attend(?: or (?:most recently )?attended)?)[?:.]?$/,
+          education("school"),
+        ],
+        [
+          /^(?:undergrad(?:uate)? disciplines?(?:\(s\))?|please select your major(?: from the list)?|(?:school |college |university )?major(?:\(s\))?|(?:primary )?field of study|major \/ field of study|what is(?:\/was)? your (?:major(?: or field of study)?|field of study)|please indicate your (?:program )?major|what major(?: \/ area of study)? are you pursuing)[?:.]?$/,
+          education("fieldOfStudy"),
+        ],
+        [
+          /^(?:education level|degree(?: type)?|current or most recent degree|what degree are you (?:currently )?pursuing|what is your current degree program)[?:.]?$/,
+          education("degree"),
+        ],
+        [
+          /^(?:what is(?:\/was)? |please (?:indicate|provide|enter|share) |(?:similarly, )?we (?:also )?invite you to provide )?(?:your )?(?:(?:cumulative|undergraduate|most recent) )?gpa(?: and the scale your school uses \([^)]*\))?(?:, this (?:can|will) help us [^?]*)?[?:.]?$/,
+          education("gpa"),
+        ],
+      ]),
     },
     {
       priority: 8,
@@ -225,7 +267,7 @@ const topics = {
       match(question, context) {
         const q = normalize(question).replace(/[\s*✱]+$/g, "");
         if (
-          /\bgraduat(?:e|ed|ing|ion)\b|degree completion|^when do you expect to complete your degree program[?.:]?$/.test(
+          /\bgraduat(?:e|ed|ing|ion)\b|degree completion|^when do you expect to (?:complete|finish) your (?:degree(?: program)?|studies)[?.:]?$/.test(
             q,
           )
         ) {
@@ -270,305 +312,73 @@ const topics = {
       },
     },
     {
-      priority: 9,
-      additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        const education = /** @type {Array<[string,RegExp]>} */ ([
-          [
-            "school",
-            /^(?:please select your school from the list|name of (?:your )?(?:school|college|university)|(?:school|college|university|school \/ university)(?: name)?|(?:what|which) (?:school|college|university) (?:(?:do|did) you (?:currently )?attend|are you (?:currently )?attending)|what is the name of the school or institution you currently attend or most recently attended)[?:.]?$/,
-          ],
-          [
-            "fieldOfStudy",
-            /^(?:undergrad(?:uate)? disciplines?(?:\(s\))?|please select your major from the list|(?:school |college |university )?major|(?:primary )?field of study|major \/ field of study|what is(?:\/was)? your (?:major(?: or field of study)?|field of study)|please indicate your program major|what major \/ area of study are you pursuing)[?:.]?$/,
-          ],
-          [
-            "degree",
-            /^(?:education level|degree(?: type)?|what degree are you (?:currently )?pursuing|what is your current degree program)[?:.]?$/,
-          ],
-          [
-            "gpa",
-            /^(?:cumulative gpa|undergraduate gpa|gpa|what is(?:\/was)? your (?:cumulative )?gpa|please indicate your most recent gpa|similarly, we also invite you to provide your gpa, this can help us further understand your academic experience)(?: and the scale your school uses \([^)]*\))?[?:.]?$/,
-          ],
-        ]).find(([, pattern]) => pattern.test(q));
-        if (education)
-          return {
-            topic: "education_" + education[0],
-            field: "educationData." + education[0],
-            educationField: education[0],
-            kind: education[0] === "gpa" ? "gpa" : "text",
-          };
-        return null;
-      },
-    },
-    {
       priority: 16,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what|which) (?:degree|degree program) are you (?:currently )?enrolled in[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "education_degree",
-            field: "educationData.degree",
-            educationField: "degree",
-            kind: "text",
-            currentEducationOnly: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 18,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:are you in school|are you currently enrolled in a degree[- ]seeking program)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+      match: rows([
+        [
+          /^(?:what|which) (?:degree|degree program) are you (?:currently )?enrolled in[?.:]?$/,
+          { ...education("degree"), currentEducationOnly: true },
+        ],
+        [
+          /^(?:are you (?:currently )?(?:in school|(?:enrolled|attending|studying)(?: (?:in|at) (?:a |an )?(?:college|university|school|degree(?:[- ]seeking)? program)| and actively pursuing a degree)?|a student)|current(?:ly)? student|still student)[?.:]?$/,
+          {
             topic: "education_attending",
             field: "educationData.currentlyAttending",
             educationField: "currentlyAttending",
             kind: "education-boolean",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 19,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (/^start date at (?:your )?current school[?.:]?$/.test(q))
-          return {
-            topic: "education_start",
-            field: "educationData.startDate",
-            kind: "month-year",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 20,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^please re[- ]confirm the university you currently attend[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "education_school",
-            field: "educationData.school",
-            educationField: "school",
-            kind: "text",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 21,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what is the highest level of education you are pursuing or have completed|what degree level are you currently pursuing, or have you most recently completed|please confirm your highest level of study\. \(this should be either your current study level or the most recently completed one, if you recently completed\.\))[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "education_degree",
-            field: "educationData.degree",
-            educationField: "degree",
-            kind: "text",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 22,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^for your current \/ most recent education please provide result scale[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+          },
+        ],
+        [
+          /^(?:current (?:school|college|university|school \/ university)(?: name)?|(?:please (?:re-?\s?)?confirm )?the (?:school|college|university) you (?:currently )?attend)[?:.]?$/,
+          education("school"),
+        ],
+        // A degree question that covers the current and the completed degree.
+        [
+          /^(?=.*\b(?:pursuing|current)\b)(?=.*\bcompleted\b)(?:what (?:is )?|please (?:confirm|indicate|select) )?(?:the |your )?(?:highest (?:level of )?(?:education|study)|degree level)\b/,
+          education("degree"),
+        ],
+        [
+          /^(?:what(?: is|'s) (?:your |the )?|please (?:confirm|provide|select|indicate) (?:your |the )?)?(?:highest (?:level of )?(?:completed|attained) (?:education|degree)|highest (?:degree|level of education|education level) (?:that )?(?:you have )?(?:completed|attained|earned|achieved)|highest educational qualification)[?.:]?$/,
+          {
+            topic: "completed_education",
+            field: "applicationData.highestCompletedEducation",
+            kind: "degree",
+            personal: true,
+          },
+        ],
+        [
+          /^(?:for your (?:current|most recent|current \/ most recent) education,? )?(?:please (?:provide|indicate|enter|select) )?(?:the |your )?(?:gpa|result) scale[?.:]?$/,
+          {
             topic: "education_gpa_scale",
             field: "educationData.gpa",
             kind: "gpa-scale",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 23,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^what is your current overall gpa \(please convert to 4\.0 scale\)\s*[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "education_gpa",
-            field: "educationData.gpa",
-            educationField: "gpa",
-            kind: "gpa",
-            requiredScale: 4,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 24,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^if you are currently enrolled in a degree program \(bs, ms or phd\) or have just completed one, please indicate your gpa[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "education_gpa",
-            field: "educationData.gpa",
-            educationField: "gpa",
-            kind: "gpa",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 31,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:please confirm the highest level of education that you have completed|please indicate the highest level of education you have completed|what is your highest level of education achieved)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "completed_education",
-            field: "applicationData.highestCompletedEducation",
-            kind: "degree",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 36,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what(?: is|'s) (?:your |the )?|please (?:provide|select|indicate) your )?(?:highest (?:level of )?(?:completed|attained) (?:education|degree)|highest (?:degree|level of education|education level) (?:(?:you have )?(?:completed|attained|earned))|highest educational qualification)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "completed_education",
-            field: "applicationData.highestCompletedEducation",
-            kind: "degree",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 50,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:are you (?:currently )?(?:enrolled|attending|studying)(?: (?:in|at) (?:a |an )?(?:college|university|school|degree program)| and actively pursuing a degree)?|are you (?:currently )?a student|current(?:ly)? student|still student)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "education_attending",
-            field: "educationData.currentlyAttending",
-            educationField: "currentlyAttending",
-            kind: "education-boolean",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 58,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (/^education end (?:month|year)[?.:]?$/.test(q))
-          return {
+          },
+        ],
+        [
+          /^(?:what is )?your (?:current )?(?:overall |cumulative )?gpa \((?:please )?convert(?:ed)? to (?:a )?(\d+(?:\.\d+)?) scale\)\s*[?.:]?$/,
+          (match) => ({ ...education("gpa"), requiredScale: Number(match[1]) }),
+        ],
+        [
+          /^if you are (?:currently )?enrolled in .+? or have (?:just|recently) completed (?:one|it|a degree(?: program)?), please (?:indicate|provide|enter|share) your (?:cumulative |overall )?gpa[?.:]?$/,
+          education("gpa"),
+        ],
+        [
+          /^education end (month|year)[?.:]?$/,
+          (match) => ({
             topic: "graduation",
             field: "educationData.endDate",
-            kind: /\bmonth\b/.test(q) ? "month" : "year",
-          };
-        if (
-          /^(?:(?:education|school|college|university) (?:start|starting|enrollment) (?:date|month|year)|(?:what (?:is|was) your |please (?:provide|indicate) your )?(?:enrollment|matriculation) (?:date|month|year)|when did you (?:start|begin) (?:college|university|school))(?:\s*\([^)]*\))?[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+            kind: match[1],
+          }),
+        ],
+        [
+          /^(?:(?:education|school|college|university) (?:start|starting|enrollment) (?:date|month|year)|(?:what (?:is|was) your |please (?:provide|indicate) your )?(?:enrollment|matriculation) (?:date|month|year)|when did you (?:start|begin) (?:college|university|school)|start date at (?:your )?current (?:school|college|university))(?:\s*\([^)]*\))?[?.:]?$/,
+          (match, q) => ({
             topic: "education_start",
             field: "educationData.startDate",
-            kind: /\bday\b|\bdd\b/.test(q)
-              ? "exact-date"
-              : /\bmonth\b/.test(q) && !/\byear\b/.test(q)
-                ? "month"
-                : /\byear\b/.test(q) && !/\bmonth\b/.test(q)
-                  ? "year"
-                  : "month-year",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 59,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        const education = /** @type {Array<[string,RegExp]>} */ ([
-          [
-            "school",
-            /^(?:please select your school from the list|name of (?:your )?(?:school|college|university)|(?:current )?(?:school|college|university|school \/ university)(?: name)?|(?:what|which) (?:school|college|university) (?:(?:do|did) you (?:currently )?attend|are you (?:currently )?attending)|what is the name of the school or institution you currently attend or most recently attended)[?:.]?$/,
-          ],
-          [
-            "fieldOfStudy",
-            /^(?:undergrad(?:uate)? disciplines?(?:\(s\))?|please select your major from the list|(?:school |college |university )?major(?:\(s\))?|(?:primary )?field of study|major \/ field of study|what is(?:\/was)? your (?:major(?: or field of study)?|field of study)|please indicate your program major|what major \/ area of study are you pursuing)[?:.]?$/,
-          ],
-          [
-            "degree",
-            /^(?:education level|degree(?: type)?|current or most recent degree|what degree are you (?:currently )?pursuing|what is your current degree program)[?:.]?$/,
-          ],
-          [
-            "gpa",
-            /^(?:cumulative gpa|undergraduate gpa|gpa|what is(?:\/was)? your (?:cumulative )?gpa|please indicate your most recent gpa|similarly, we also invite you to provide your gpa, this can help us further understand your academic experience)(?: and the scale your school uses \([^)]*\))?[?:.]?$/,
-          ],
-        ]).find(([, pattern]) => pattern.test(q));
-        if (education)
-          return {
-            topic: "education_" + education[0],
-            field: "educationData." + education[0],
-            educationField: education[0],
-            kind: education[0] === "gpa" ? "gpa" : "text",
-          };
-        return null;
-      },
+            kind: dateKind(q),
+          }),
+        ],
+      ]),
     },
   ],
   recruiting_source: [
@@ -595,318 +405,162 @@ const topics = {
     {
       priority: 2,
       additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        if (
-          /^(?:street )?address\s*(?:line\s*)?(?:2|two)(?:\s*\(optional\))?[?:.]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "address",
-            field: "addressData.line2",
-            kind: "text",
-            personal: true,
+      match: rows([
+        [
+          /^(?:street )?address\s*(?:line\s*)?(?:2|two)[?:.]?$/,
+          {
+            ...personal("address", "addressData.line2"),
             profileOnly: true,
-          };
-        return null;
-      },
+          },
+        ],
+      ]),
     },
     {
       priority: 5,
       additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        const personal = /** @type {Array<[string,string,RegExp]>} */ ([
-          [
-            "name",
-            "nameData.fullName",
-            /^(?:legal name|full (?:legal )?name|your full name|what is your (?:full |legal )?name)[?:.]?$/,
-          ],
-          [
-            "contact",
-            "contactData.email",
-            /^(?:e-?mail(?: address)?|what is your email address)[?:.]?$/,
-          ],
-          [
-            "contact",
-            "contactData.phoneNumber",
-            /^(?:phone(?: number)?|mobile(?: phone)? number)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.line1",
-            /^(?:street address|address line ?1)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.city",
-            /^(?:city|current city|city of residence)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.postalCode",
-            /^(?:(?:zip|postal)(?: code)?(?: ?\/ ?(?:zip|postal)(?: code)?)?|what is the zip code of your primary residence)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.country",
-            /^(?:what country do you currently reside in|country of residence)[?:.]?$/,
-          ],
-          [
-            "links",
-            "websiteData.github",
-            /^(?:github(?: (?:url|link|profile))?|if applicable, please provide a link to relevant work samples \(e\.g\. github, codepen, dribbble, behance, etc\.\))[?:.]?$/,
-          ],
-          [
-            "links",
-            "websiteData.linkedin",
-            /^(?:linkedin(?: (?:url|link|profile))?)[?:.]?$/,
-          ],
-        ]).find(([, , pattern]) => pattern.test(q));
-        if (personal)
-          return {
-            topic: personal[0],
-            field: personal[1],
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
+      match: rows([
+        [
+          /^(?:legal name|full (?:legal )?name|your full name|what is your (?:full |legal )?name)[?:.]?$/,
+          personal("name", "nameData.fullName"),
+        ],
+        [
+          /^(?:e-?mail(?: address)?|what is your email address)[?:.]?$/,
+          personal("contact", "contactData.email"),
+        ],
+        [
+          /^(?:phone(?: number)?|mobile(?: phone)? number)[?:.]?$/,
+          personal("contact", "contactData.phoneNumber"),
+        ],
+        [
+          /^(?:street address|address line ?1)[?:.]?$/,
+          personal("address", "addressData.line1"),
+        ],
+        [
+          /^(?:city|current city|city of residence)[?:.]?$/,
+          personal("address", "addressData.city"),
+        ],
+        [
+          /^(?:(?:zip|postal)(?: code)?(?: ?\/ ?(?:zip|postal)(?: code)?)?|(?:what is )?the (?:zip|postal) code of your (?:primary |current )?(?:residence|home|address))[?:.]?$/,
+          personal("address", "addressData.postalCode"),
+        ],
+        [
+          /^(?:(?:what|which) country do you (?:currently )?(?:reside|live) in|country of residence)[?:.]?$/,
+          personal("address", "addressData.country"),
+        ],
+        [
+          /^(?:github(?: (?:url|link|profile))?|(?:if applicable, )?please provide a link to (?:your )?(?:relevant )?work samples \(e\.g\.?,? github\b[^)]*\))[?:.]?$/,
+          personal("links", "websiteData.github"),
+        ],
+        [
+          /^linkedin(?: (?:url|link|profile))?[?:.]?$/,
+          personal("links", "websiteData.linkedin"),
+        ],
+      ]),
     },
     {
+      // A request for the city, state and postal code a move would start from.
       priority: 12,
       additional: false,
-      match(question, context) {
+      match(question) {
         const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        if (
-          /^relocation assistance may be available for this role\. if you would need to relocate, please tell us the city, state, and zip code you'd be moving from[?.:]?$/.test(
-            q,
-          )
+        return /\b(?:tell us|provide|share|enter|list)\b[^?]*\bcity, state,? and (?:zip|postal)(?: code)?\b[^?]*\b(?:moving|relocating) from\b/.test(
+          q,
         )
-          return {
-            topic: "address",
-            field: "addressData.location",
-            kind: "text",
-            personal: true,
-            includePostalCode: true,
-            additional: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 17,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what is your current location|where are you based)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "address",
-            field: "addressData.location",
-            kind: "text",
-            personal: true,
-          };
-        return null;
+          ? {
+              ...personal("address", "addressData.location"),
+              includePostalCode: true,
+              additional: true,
+            }
+          : null;
       },
     },
     {
       priority: 30,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:please confirm your visa type|please indicate your current us employment visa status)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "visa_status",
-            field: "applicationData.visaStatus",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 34,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:(?:what (?:is|are)|please (?:provide|specify|share|select|indicate)) (?:your )?)?(?:preferred |personal )?(?:gender )?pronouns(?: do you use)?[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "pronouns",
-            field: "applicationData.pronouns",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 37,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what is your |please (?:specify|provide|select) your )?(?:current )?(?:visa(?: \/ immigration)? (?:type|status)|immigration status|immigration \/ visa status)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "visa_status",
-            field: "applicationData.visaStatus",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
+      match: rows([
+        [
+          /^(?:what is your |please (?:specify|provide|select|confirm|indicate) your )?(?:current )?(?:us |u\.s\. )?(?:employment )?(?:visa(?: \/ immigration)? (?:type|status)|immigration status|immigration \/ visa status)[?.:]?$/,
+          personal("visa_status", "applicationData.visaStatus"),
+        ],
+        [
+          /^(?:(?:what (?:is|are)|please (?:provide|specify|share|select|indicate)) (?:your )?)?(?:preferred |personal )?(?:gender )?pronouns(?: do you use)?[?.:]?$/,
+          personal("pronouns", "applicationData.pronouns"),
+        ],
+      ]),
     },
     {
       priority: 45,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        const personal = /** @type {Array<[string,string,RegExp]>} */ ([
-          [
-            "name",
-            "nameData.fullName",
-            /^(?:legal name|full (?:legal )?name|your full name|what is your (?:full |legal )?name|please (?:enter|provide|state) your full (?:legal )?name(?:,? as (?:it )?appears (?:on|in) [^?]{1,80})?)[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.fullName",
-            /^(?:signature|electronic signature|type (?:your )?full name (?:to sign|as (?:your )?(?:electronic )?signature))[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.firstName",
-            /^(?:first name|given name|legal first name|first \(given\) name)[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.middleName",
-            /^(?:middle name|legal middle name)[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.lastName",
-            /^(?:last name|family name|surname|legal last name|last \(family\) name)[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.preferredFirstName",
-            /^(?:preferred first name|preferred given name)[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.preferredLastName",
-            /^(?:preferred last name|preferred family name)[?:.]?$/,
-          ],
-          [
-            "name",
-            "nameData.preferredFullName",
-            /^(?:preferred name|preferred full name|what is your preferred name)[?:.]?$/,
-          ],
-          [
-            "contact",
-            "contactData.email",
-            /^(?:e-?mail(?: address)?|what is your email address)[?:.]?$/,
-          ],
-          [
-            "contact",
-            "contactData.phoneNumber",
-            /^(?:phone(?: number)?|mobile(?: phone)? number)[?:.]?$/,
-          ],
-          [
-            "contact",
-            "contactData.phoneDeviceType",
-            /^(?:phone (?:device )?type|telephone type)[?:.]?$/,
-          ],
-          [
-            "contact",
-            "contactData.phoneCountryCode",
-            /^(?:phone country code|telephone country code|dial(?:ing)? code)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.line1",
-            /^(?:street address|address line ?1)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.fullAddress",
-            /^(?:current |your |full |current full )?(?:mailing |home |residential )?address[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.city",
-            /^(?:city|current city|city of residence)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.state",
-            /^(?:state|province|state\s*\/\s*province|state or province|state of residence|which u\.s\. state or canadian province do you reside in)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.location",
-            /^(?:current location|your location|location \(city\)|where are you (?:currently )?located|where do you (?:currently )?(?:live|reside)|current city and state|city(?:,| and) state(?: and country)?)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.postalCode",
-            /^(?:(?:zip|postal)(?: code)?(?: ?\/ ?(?:zip|postal)(?: code)?)?|what is the zip code of your primary residence)[?:.]?$/,
-          ],
-          [
-            "address",
-            "addressData.country",
-            /^(?:what country do you currently reside in|country of residence|current country|country)[?:.]?$/,
-          ],
-          [
-            "links",
-            "websiteData.github",
-            /^(?:(?:please (?:enter|provide|share) (?:a link to )?(?:your )?)?github(?: (?:url|link|profile)(?: url)?)?|if applicable, please provide a link to relevant work samples \(e\.g\. github, codepen, dribbble, behance, etc\.\))[?:.]?$/,
-          ],
-          [
-            "links",
-            "websiteData.linkedin",
-            /^(?:please (?:enter|provide|share) (?:a link to )?(?:your )?)?linkedin(?: (?:url|link|profile)(?: url)?)?[?:.]?$/,
-          ],
-          [
-            "links",
-            "websiteData.personal",
-            /^(?:please (?:enter|provide|share) (?:a link to )?(?:your )?)?(?:personal (?:website|portfolio)(?: url)?|portfolio(?: (?:url|link))?|website(?: url)?)[?:.]?$/,
-          ],
-          [
-            "demographic",
-            "employmentData.gender",
-            /^(?:gender|what is your gender|please (?:select|specify|indicate) your gender)[?:.]?$/,
-          ],
-          [
-            "demographic",
-            "employmentData.ethnicity",
-            /^(?:ethnicity|race(?: \/ ethnicity| and ethnicity)?|what is your ethnicity|please (?:select|specify|indicate) your (?:race|ethnicity))[?:.]?$/,
-          ],
-        ]).find(([, , pattern]) => pattern.test(q));
-        if (personal)
-          return {
-            topic: personal[0],
-            field: personal[1],
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
+      match: rows([
+        [
+          /^please (?:enter|provide|state) your full (?:legal )?name(?:,? as (?:it )?appears (?:on|in) [^?]{1,80})?[?:.]?$/,
+          personal("name", "nameData.fullName"),
+        ],
+        [
+          /^(?:signature|electronic signature|type (?:your )?full name (?:to sign|as (?:your )?(?:electronic )?signature))[?:.]?$/,
+          personal("name", "nameData.fullName"),
+        ],
+        [
+          /^(?:first name|given name|legal first name|first \(given\) name)[?:.]?$/,
+          personal("name", "nameData.firstName"),
+        ],
+        [
+          /^(?:middle name|legal middle name)[?:.]?$/,
+          personal("name", "nameData.middleName"),
+        ],
+        [
+          /^(?:last name|family name|surname|legal last name|last \(family\) name)[?:.]?$/,
+          personal("name", "nameData.lastName"),
+        ],
+        [
+          /^(?:preferred first name|preferred given name)[?:.]?$/,
+          personal("name", "nameData.preferredFirstName"),
+        ],
+        [
+          /^(?:preferred last name|preferred family name)[?:.]?$/,
+          personal("name", "nameData.preferredLastName"),
+        ],
+        [
+          /^(?:preferred name|preferred full name|what is your preferred name)[?:.]?$/,
+          personal("name", "nameData.preferredFullName"),
+        ],
+        [
+          /^(?:phone (?:device )?type|telephone type)[?:.]?$/,
+          personal("contact", "contactData.phoneDeviceType"),
+        ],
+        [
+          /^(?:phone country code|telephone country code|dial(?:ing)? code)[?:.]?$/,
+          personal("contact", "contactData.phoneCountryCode"),
+        ],
+        [
+          /^(?:current |your |full |current full )?(?:mailing |home |residential )?address[?:.]?$/,
+          personal("address", "addressData.fullAddress"),
+        ],
+        [
+          /^(?:state|province|state\s*\/\s*province|state or province|state of residence|(?:which|what) (?:u\.s\. )?state(?: or (?:canadian )?province)? do you (?:currently )?(?:reside|live) in)[?:.]?$/,
+          personal("address", "addressData.state"),
+        ],
+        [
+          /^(?:(?:what is )?your current location|current location|your location|location \(city\)|where are you (?:currently )?(?:located|based)|where do you (?:currently )?(?:live|reside)|current city and state|city(?:,| and) state(?: and country)?)[?:.]?$/,
+          personal("address", "addressData.location"),
+        ],
+        [
+          /^(?:current country|country)[?:.]?$/,
+          personal("address", "addressData.country"),
+        ],
+        [
+          /^(?:please (?:enter|provide|share) (?:a link to )?(?:your )?github(?: (?:url|link|profile)(?: url)?)?|github (?:url|link|profile) url)[?:.]?$/,
+          personal("links", "websiteData.github"),
+        ],
+        [
+          /^(?:please (?:enter|provide|share) (?:a link to )?(?:your )?linkedin(?: (?:url|link|profile)(?: url)?)?|linkedin (?:url|link|profile) url)[?:.]?$/,
+          personal("links", "websiteData.linkedin"),
+        ],
+        [
+          /^(?:please (?:enter|provide|share) (?:a link to )?(?:your )?)?(?:personal (?:website|portfolio)(?: url)?|portfolio(?: (?:url|link))?|website(?: url)?)[?:.]?$/,
+          personal("links", "websiteData.personal"),
+        ],
+      ]),
     },
   ],
   sponsorship: [
@@ -942,22 +596,19 @@ const topics = {
   ],
   work_authorization: [
     {
+      // The direct United States question owns the recorded fact.
       priority: 4,
       additional: false,
-      match(question, context) {
-        const q = normalize(question).replace(/[\s*✱]+$/g, "");
-        if (
-          /^are you (?:legally )?authori[sz]ed to work in (?:the )?(?:united states(?: of america)?|usa|u\.s\.)[?.]?$/.test(
-            q,
-          )
-        )
-          return {
+      match: rows([
+        [
+          /^are you (?:legally )?authori[sz]ed to work in (?:the )?(?:united states(?: of america)?|usa|u\.s\.)[?.]?$/,
+          {
             topic: "work_authorization",
             field: "employmentData.eligibilityUS",
             kind: "boolean",
-          };
-        return null;
-      },
+          },
+        ],
+      ]),
     },
     {
       priority: 41,
@@ -1035,257 +686,98 @@ const topics = {
     {
       priority: 14,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:how many (?:working )?hours (?:per|a|each) week (?:are you (?:available|able) to work|can you (?:work|commit(?: to working)?)|would you be available to work)|how many hours (?:are you (?:available|able) to work|can you work) (?:per|a|each) week|(?:available )?(?:working )?hours per week|weekly (?:work )?availability \(hours\)|每周(?:可以|可|能)?工作(?:多少小时|时长))[?.:？：]?$/.test(
-            q,
-          )
-        )
-          return {
+      match: rows([
+        [
+          /^(?:how many (?:working )?hours (?:per|a|each) week (?:are you (?:available|able) to work|can you (?:work|commit(?: to working)?)|would you be available to work)|how many hours (?:are you (?:available|able) to work|can you work) (?:per|a|each) week|(?:available )?(?:working )?hours per week|weekly (?:work )?availability \(hours\)|每周(?:可以|可|能)?工作(?:多少小时|时长))[?.:？：]?$/,
+          {
             topic: "weekly_hours",
             field: "applicationData.weeklyHours",
             kind: "weekly-hours",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 15,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        const hours = q.match(
+          },
+        ],
+        [
           /^(?:are you (?:available|able) to work|can you (?:work|commit to(?: working)?)) (?:at least )?(\d+(?:\.\d+)?) hours (?:per|a|each) week[?.:]?$/,
-        );
-        if (hours && Number(hours[1]) > 0 && Number(hours[1]) <= 168)
-          return {
-            topic: "weekly_hours",
-            field: "applicationData.weeklyHours",
-            kind: "weekly-hours-boolean",
-            requiredHours: Number(hours[1]),
-          };
-        return null;
-      },
+          (match) =>
+            Number(match[1]) > 0 && Number(match[1]) <= 168
+              ? {
+                  topic: "weekly_hours",
+                  field: "applicationData.weeklyHours",
+                  kind: "weekly-hours-boolean",
+                  requiredHours: Number(match[1]),
+                }
+              : null,
+        ],
+      ]),
     },
     {
       priority: 32,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:when can you start a new job|what's your earliest start date|(?:when|what date) are you available to begin employment(?: \(month and year\))?|if offered (?:a position, when would you be available to start|employment, how soon could you start work)|when would you be available (?:to start(?: work)?|if an offer was accepted)|please indicate the specific date you anticipate you'd be available to start a fulltime internship)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "start_date",
-            field: "applicationData.earliestStartDate",
-            kind: "exact-date",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 38,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:when (?:can|could|would) you (?:start(?: working)?|begin(?: work)?)|(?:what is |please (?:provide|indicate) )?your (?:earliest |anticipated |available |availability )?(?:available )?(?:start|starting) date|(?:earliest |available |availability )?(?:start|starting) date|when (?:are|will) you (?:be )?available to (?:start|begin)(?: (?:work|working|employment|an internship))?)(?:\s*\([^)]*\))?[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "start_date",
-            field: "applicationData.earliestStartDate",
-            kind: "exact-date",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 39,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (/^availability(?:\s*\(month \/ day \/ year\))?[?.:]?$/.test(q))
-          return {
-            topic: "start_date",
-            field: "applicationData.earliestStartDate",
-            kind: "exact-date",
-            personal: true,
-            dateControlOnly: true,
-          };
-        return null;
-      },
+      match: rows([
+        [
+          /^(?:when (?:can|could|would|will) you (?:start(?: (?:a new job|working|work))?|begin(?: work)?)|when (?:are|will|would) you (?:be )?available (?:to (?:start|begin)(?: (?:work|working|employment|an internship))?|if an offer (?:was|is) accepted)|what date are you available to begin employment|if offered (?:a position|employment),? (?:when would you be available to start|how soon could you start(?: work)?)|(?:what(?: is|'s) |please (?:provide|indicate) )?your (?:earliest |anticipated |available |availability )?(?:available )?(?:start|starting) date|(?:earliest |available |availability )?(?:start|starting) date|please indicate the (?:specific )?date you anticipate you(?:'d| would) be available to start(?: a (?:full[- ]?time |part[- ]?time )?(?:internship|job|position|role))?)(?:\s*\([^)]*\))?[?.:]?$/,
+          startDate,
+        ],
+        [
+          /^availability(?:\s*\(month \/ day \/ year\))?[?.:]?$/,
+          { ...startDate, dateControlOnly: true },
+        ],
+      ]),
     },
   ],
   disclosures: [
     {
       priority: 25,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what is your race\s*\/\s*ethnicity|please select race\s*\/\s*ethnicity|which ethnicity\(ies\) do you identify with\? please select all that apply|race \(\*?please select one option that best describes how you identify\*?\))[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "demographic",
-            field: "employmentData.ethnicity",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 26,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^what is your gender\? please note, you will be able to select your gender identity in the next question[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "demographic",
-            field: "employmentData.gender",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
+      match: rows([
+        [
+          /^(?:gender|(?:what is your|please (?:select|specify|indicate) your) gender)(?:\? (?:please )?note,? [^?]*)?[?:.]?$/,
+          personal("demographic", "employmentData.gender"),
+        ],
+        [
+          /^(?:(?:what is your|please (?:select|specify|indicate)(?: your)?) )?(?:race(?: ?\/ ?ethnicity| and ethnicity)?|ethnicity)(?: \(\*?please select [^)]*\))?[?:.]?$/,
+          personal("demographic", "employmentData.ethnicity"),
+        ],
+        [
+          /^which ethnicit(?:y|ies|y\(ies\)) do you identify with(?:\? please select all that apply)?[?:.]?$/,
+          personal("demographic", "employmentData.ethnicity"),
+        ],
+      ]),
     },
     {
       priority: 42,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^are you (?:(?:at least|over the age of) (\d{1,2})(?: years old| years of age)?|(?:(\d{1,2})(?: years old| years of age)? (?:or (?:older|above)|and over)))[?.]?$/.test(
-            q,
-          )
-        )
-          return {
+      match: rows([
+        [
+          /^are you (?:(?:at least|over the age of) (\d{1,2})(?: years old| years of age)?|(?:(\d{1,2})(?: years old| years of age)? (?:or (?:older|above)|and over)))[?.]?$/,
+          (match, q) => ({
             topic: "age_threshold",
             field: "employmentData.age",
             kind: "age",
             minimum: Number(q.match(/\d+/)[0]),
-          };
-        return null;
-      },
-    },
-    {
-      priority: 43,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^are you (?:under (?:the age of )?|younger than )(\d{1,2})(?: years old| years of age)?[?.]?$/.test(
-            q,
-          )
-        )
-          return {
+          }),
+        ],
+        [
+          /^are you (?:under (?:the age of )?|younger than )(\d{1,2})(?: years old| years of age)?[?.]?$/,
+          (match) => ({
             topic: "age_threshold",
             field: "employmentData.age",
             kind: "age",
-            maximumExclusive: Number(q.match(/\d+/)[0]),
-          };
-        return null;
-      },
-    },
-    {
-      priority: 44,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (/^(?:age|what is your age|how old are you)[?.:]?$/.test(q))
-          return {
-            topic: "age",
-            field: "employmentData.age",
-            kind: "age",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 46,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:(?:are you|do you identify as) hispanic(?: or |\s*\/\s*)latin[ox]|hispanic(?: or |\s*\/\s*)latin[ox])[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+            maximumExclusive: Number(match[1]),
+          }),
+        ],
+        [
+          /^(?:age|what is your age|how old are you)[?.:]?$/,
+          { topic: "age", field: "employmentData.age", kind: "age" },
+        ],
+        [
+          /^(?:(?:are you|do you identify as) hispanic(?: or |\s*\/\s*)latin[ox]|hispanic(?: or |\s*\/\s*)latin[ox])[?.:]?$/,
+          {
             topic: "hispanic",
             field: "employmentData.hispanicOrLatino",
             kind: "demographic-boolean",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 47,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:are you a veteran|veterans?\s*(?:\/\s*military\s*)?status|veteran|please select from the veteran statuses below|please (?:select|indicate) (?:the |your )?veteran status(?:(?: which| that) most accurately describes your status|\. to see if you classify as a protected veteran, please click on the link provided above)?)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "veteran",
-            field: "employmentData.veteran",
-            kind: "demographic-boolean",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 48,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:protected veteran status|are you (?:a |an? )?protected (?:u\.?\s?s\.? )?(?:military )?veteran(?:\? \(veteran status definitions can be found in the instructions above\))?|do you identify as (?:a )?protected veteran|do you identify as one of the following protected veterans \(disabled veteran, recently separated veteran, active duty wartime or campaign badge veteran, armed forces service medal veteran\))[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "protected_veteran",
-            field: "employmentData.veteran",
-            kind: "demographic-boolean",
-            profileOnly: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 49,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:do you have a disability|disability status|disability)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "disability",
-            field: "employmentData.disability",
-            kind: "demographic-boolean",
-          };
-        return null;
-      },
+          },
+        ],
+      ]),
     },
     {
       priority: 61,
@@ -1305,222 +797,98 @@ const topics = {
     {
       priority: 27,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (/^indicate your proficiency of the english language[?.:]?$/.test(q))
-          return {
+      match: rows([
+        [
+          /^(?:english(?: language)? proficiency|what is your level of english(?: proficiency)?|(?:please )?indicate your proficiency (?:of|in) (?:the )?english(?: language)?)[?.:]?$/,
+          {
             topic: "english_proficiency",
             field: "languageData.proficiency",
             kind: "language",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 33,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^preferred programming language\(s\)[?.:]?$/.test(q) ||
-          /^if you were to join us for a technical interview, what is your preferred coding language when answering general coding questions\? you may interview in (?:any coding language of your preference\.|any of the 7 coding language options listed below:)$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "interview_language",
-            field: "applicationData.interviewLanguage",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 35,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:what is your |please (?:select|specify|provide) your )?(?:preferred|primary|first.choice) (?:interview |coding interview )?(?:programming|coding) language(?: for (?:the |your )?(?:technical |coding )?interview)?[?.:]?$/.test(
-            q,
-          ) ||
-          /^which (?:programming|coding) language (?:would you (?:prefer|like) to use|do you prefer)(?: (?:in|for) (?:the |your )?(?:technical |coding )?interview)?[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "interview_language",
-            field: "applicationData.interviewLanguage",
-            kind: "text",
-            personal: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 56,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:english proficiency|english language proficiency|what is your level of english(?: proficiency)?)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "english_proficiency",
-            field: "languageData.proficiency",
-            kind: "language",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 57,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:are you fluent in english|do you speak english fluently)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+          },
+        ],
+        [
+          /^(?:are you fluent in english|do you speak english fluently)[?.:]?$/,
+          {
             topic: "english_fluent",
             field: "languageData.fluent",
             kind: "language",
-          };
-        return null;
-      },
+          },
+        ],
+        [
+          /^(?:if you were to join us for an? (?:technical |coding )?interview, )?(?:what is your |please (?:select|specify|provide) your )?(?:preferred|primary|first.choice) (?:interview |coding interview )?(?:programming|coding) language(?:\(s\))?(?: for (?:the |your )?(?:technical |coding )?interview| when answering [^?]* questions)?(?:\? you may interview in [^?]*)?[?.:]?$/,
+          personal("interview_language", "applicationData.interviewLanguage"),
+        ],
+        [
+          /^which (?:programming|coding) language (?:would you (?:prefer|like) to use|do you prefer)(?: (?:in|for) (?:the |your )?(?:technical |coding )?interview)?[?.:]?$/,
+          personal("interview_language", "applicationData.interviewLanguage"),
+        ],
+      ]),
     },
   ],
   employment: [
     {
       priority: 28,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:have you previously completed at least (?:1|one) internship or have relevant full-time experience|did you previously work or are you currently working as an intern or a co-op)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+      match: rows([
+        [
+          /^(?:have you (?:previously )?(?:completed|had|done) (?:at least )?(?:one |1 |an |a )?(?:prior |previous )?internships?(?: or have relevant full-time experience)?|do you have (?:any )?(?:prior |previous )?internship experience|did you previously work or are you currently working as an intern(?: or (?:a )?co-?op)?)[?.:]?$/,
+          {
             topic: "internship_experience",
             field: "jobData.jobTitle",
             kind: "internship",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 51,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:current or (?:most )?recent employer|(?:most )?recent employer|name of (?:your )?(?:current or (?:most )?recent|(?:most )?recent) employer)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+          },
+        ],
+        [
+          /^(?:current or (?:most )?recent employer|(?:most )?recent employer|name of (?:your )?(?:current or (?:most )?recent|(?:most )?recent) employer)[?.:]?$/,
+          {
             topic: "employment_recent",
             field: "jobData.company",
             jobField: "company",
             kind: "job",
-          };
-        return null;
-      },
-    },
-    {
-      priority: 52,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:current employer|current company|name of (?:your )?current employer)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+          },
+        ],
+        [
+          /^(?:current employer|current company|name of (?:your )?current employer)[?.:]?$/,
+          {
             topic: "employment_current",
             field: "jobData.company",
             jobField: "company",
             kind: "job",
             currentOnly: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 53,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (/^(?:current job title|current position title)[?.:]?$/.test(q))
-          return {
+          },
+        ],
+        [
+          /^(?:current job title|current position title)[?.:]?$/,
+          {
             topic: "employment_current",
             field: "jobData.jobTitle",
             jobField: "jobTitle",
             kind: "job",
             currentOnly: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 54,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:have you (?:previously )?(?:completed|had|done) (?:at least )?(?:one |an |a )?(?:prior |previous )?internship|do you have (?:any )?(?:prior |previous )?internship experience)[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
-            topic: "internship_experience",
-            field: "jobData.jobTitle",
-            kind: "internship",
-          };
-        return null;
-      },
+          },
+        ],
+      ]),
     },
   ],
   skills: [
     {
       priority: 29,
       additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^which scripting\s*\/\s*programming languages do you have experience with[?.:]?$/.test(
-            q,
-          )
-        )
-          return {
+      match: rows([
+        [
+          /^(?:which|what) (?:scripting|programming|coding)(?:\s*\/\s*(?:scripting|programming|coding))? languages (?:do you have experience (?:with|in)|are you (?:proficient|experienced) (?:in|with))[?.:]?$/,
+          {
             topic: "programming_languages",
             field: "skillsData",
             kind: "skills",
             languagesOnly: true,
-          };
-        return null;
-      },
-    },
-    {
-      priority: 55,
-      additional: true,
-      match(question, context) {
-        const q = questionText(question);
-        if (
-          /^(?:skills|technical skills|list (?:your )?(?:technical )?skills)[?.:]?$/.test(
-            q,
-          )
-        )
-          return { topic: "skills", field: "skillsData", kind: "skills" };
-        return null;
-      },
+          },
+        ],
+        [
+          /^(?:skills|technical skills|list (?:your )?(?:technical )?skills)[?.:]?$/,
+          { topic: "skills", field: "skillsData", kind: "skills" },
+        ],
+      ]),
     },
   ],
   salary: [
