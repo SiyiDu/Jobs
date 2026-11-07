@@ -19,7 +19,7 @@ Enabled process permissions cover their routine notice or procedural acknowledge
 Use only applicable past answers within their stated scope. AI/legacy origins are context, never owner confirmation. Keep subjects, requested types and in-progress/completed qualifications distinct; previously applied is not previously employed. Use the form language for answers.
 Read every option fully, preserving negations, time windows and all compound qualifications.
 Read formDocument as shared form instructions and independent field states; use its ordered text and field markers to resolve short or missing captions.
-Answer only the requested fields, once per fieldId. Shared instructions do not merge separate questions or make a signature another radio option. Current page answers provide context, not proof of unknown personal facts; truncated context may be incomplete.
+Answer every requested field under its fieldId. Shared instructions do not merge separate questions or make a signature another radio option. Current page answers provide context, not proof of unknown personal facts; truncated context may be incomplete.
 Never invent personal facts, legal status, credentials, numbers or exact dates.
 A month does not establish a factual day; use the supplied history-date filling values only within the authorized history preference. Today is allowed only for a current signing date.
 Ordinary employment/contracting history is complete: unlisted employers mean never employed.
@@ -32,11 +32,12 @@ Set jobSpecific true when the answer depends on the company, role, job descripti
 Set signingDate true only for entering today's date when signing the current form.
 Use exact option values, arrays for multi-select, booleans for checkboxes, strings otherwise.
 For search-choice return a factual search phrase; the browser matches actual search results.'''
-PROMPT_VERSION = 'simple-7'
+PROMPT_VERSION = 'simple-8'
 
 
 def schema(fields):
-    variants = []
+    # One required property per fieldId: the provider cannot omit a field.
+    answers = {}
     for field in fields:
         value = {'type':'string'}
         if not field['options'] and field['type'] in {'checkbox','custom-checkbox'}: value = {'type':'boolean'}
@@ -44,14 +45,21 @@ def schema(fields):
         elif field['type']=='month': value['pattern'] = r'^\d{4}-(?:0[1-9]|1[0-2])$'
         elif field['type']=='date': value['pattern'] = r'^\d{4}-\d{2}-\d{2}$'
         elif field['type']=='number': value['pattern'] = r'^-?\d+(?:\.\d+)?$'
-        props = {'fieldId': {'type':'string', 'enum':[field['fieldId']]},
-                 'kind': {'type':'string', 'enum':['answer','draft','unknown']},
+        props = {'kind': {'type':'string', 'enum':['answer','draft','unknown']},
                  'value': {'anyOf':[value, {'type':'null'}]},
                  **{k:{'type':'string'} for k in ('questionZh','answerZh','reasonZh')},
                  **{k:{'type':'boolean'} for k in ('jobSpecific','signingDate')}}
-        variants.append({'type':'object','properties':props,'required':list(props),'additionalProperties':False})
-    return {'type':'object','properties':{'answers':{'type':'array','items':{'anyOf':variants}}},
+        answers[field['fieldId']] = {'type':'object','properties':props,'required':list(props),'additionalProperties':False}
+    return {'type':'object','properties':{'answers':{'type':'object','properties':answers,
+            'required':list(answers),'additionalProperties':False}},
             'required':['answers'],'additionalProperties':False}
+
+
+def model_rows(body, fields):
+    """The provider's answer for each requested field, keyed by its fieldId."""
+    rows = body.get('answers') if isinstance(body, dict) else None
+    if not isinstance(rows, dict): return {}
+    return {f['fieldId']: rows[f['fieldId']] for f in fields if isinstance(rows.get(f['fieldId']), dict)}
 
 
 def checked(raw, field, pid, version, date_sources, today):

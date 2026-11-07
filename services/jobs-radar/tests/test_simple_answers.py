@@ -18,7 +18,11 @@ class Client:
     async def post(self,url,json):
         self.calls.append(json)
         if self.fail: raise httpx.ReadTimeout('fixture')
-        return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':__import__('json').dumps({'answers':self.rows})}]}]})
+        return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':__import__('json').dumps({'answers':keyed(self.rows)})}]}]})
+
+def keyed(rows):
+    # The provider returns one object per requested fieldId (see schema()).
+    return {r['fieldId']:{k:v for k,v in r.items() if k!='fieldId'} for r in rows}
 
 def answer(fid='eligible', **patch):
     return dict(fieldId=fid,kind='answer',value='y',questionZh='是否有工作许可',answerZh='是',reasonZh='根据当前资料',jobSpecific=False,signingDate=False)|patch
@@ -192,7 +196,7 @@ def test_provider_schema_constrains_each_control_before_generation():
     from jobs_radar.ai_answers import schema
     fields = [field('month',type='month',options=[]),field('query',type='search-choice',options=[]),field('toggle',type='checkbox',options=[])]
     validator = Draft202012Validator(schema(fields))
-    def valid(row): return not list(validator.iter_errors({'answers':[row]}))
+    def valid(row): return not list(validator.iter_errors({'answers':{**keyed([answer(f['fieldId'],kind='unknown',value=None) for f in fields]), **keyed([row])}}))
     assert valid(answer('month',value='2025-10'))
     assert not valid(answer('month',value='10/2025'))
     assert not valid(answer('query',value=['Python','Java']))
@@ -202,25 +206,19 @@ def test_provider_schema_constrains_each_control_before_generation():
     assert all(valid(answer(f['fieldId'],kind='unknown',value=None)) for f in fields)
 
 
-class Omitting(Client):
-    """The first response leaves a requested field out; the retry supplies it."""
-    def __init__(self, batches): super().__init__([]); self.batches=batches
-    async def post(self,url,json):
-        self.rows=self.batches[min(len(self.calls),len(self.batches)-1)]
-        return await super().post(url,json)
+def test_provider_schema_requires_every_requested_field():
+    from jsonschema import Draft202012Validator
+    from jobs_radar.ai_answers import schema
+    fields=[field(x) for x in ['one','two']]
+    validator=Draft202012Validator(schema(fields))
+    keyed_rows=lambda *ids: {'answers':keyed([answer(x) for x in ids])}
+    assert not list(validator.iter_errors(keyed_rows('one','two')))
+    assert list(validator.iter_errors(keyed_rows('one')))
+    assert list(validator.iter_errors(keyed_rows('one','two','three')))
 
 
-def test_omitted_field_is_asked_again_once(tmp_path):
+def test_a_field_missing_from_the_reply_reports_missing_without_another_call(tmp_path):
     a,p=setup(tmp_path)
-    client=Omitting([[answer('one')],[answer('two')]])
-    result=run(a,p,client,[field(x) for x in ['one','two']])
-    assert [r['kind'] for r in result['answers']]==['answer','answer']
-    assert len(client.calls)==2 and result['answerUsage']['modelCalls']==2
-    assert [f['fieldId'] for f in json.loads(client.calls[1]['input'])['fields']]==['two']
-
-
-def test_still_omitted_field_reports_missing_after_one_retry(tmp_path):
-    a,p=setup(tmp_path)
-    client=Omitting([[answer('one')]])
+    client=Client([answer('one')])
     rows=run(a,p,client,[field(x) for x in ['one','two']])['answers']
-    assert len(client.calls)==2 and rows[1]['interruptionReason']=='answer_missing'
+    assert len(client.calls)==1 and rows[0]['kind']=='answer' and rows[1]['interruptionReason']=='answer_missing'

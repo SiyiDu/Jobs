@@ -143,6 +143,9 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
                             'basis':'suggestion','intent':'motivation','evidencePaths':[],'noteQuote':'','savedResponse':'','defaultCategory':'',
                             'questionZh':'为什么对这个机会感兴趣？','answerZh':'我喜欢构建可靠的服务。','reason':'开放式动机草稿。','optionLabelsZh':[],
                             'kind':'draft','reasonZh':'开放式动机草稿。','jobSpecific':True,'signingDate':False} for f in data['fields']]}
+            if json['text']['format']['name'] == 'job_answers':
+                # The simple provider replies with one object per requested fieldId.
+                result['answers'] = {r.pop('fieldId'): r for r in result['answers']}
             class Response:
                 status_code = 200
                 headers = {}

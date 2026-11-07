@@ -83,22 +83,11 @@ class SimpleAnswers:
                 if active:
                     usage.update(modelCalls=1,modelFields=len(pending))
                     try:
-                        # The response schema cannot require every fieldId; ask
-                        # once more for exactly the fields the model left out.
-                        asked = pending
-                        for attempt in range(2):
-                            if attempt: usage['modelCalls'] += 1
-                            body = await ai_answers.generate(active,MODEL,asked,{
-                                'profile':readable,'pastAnswers':memory.candidates(),
-                                'job':context,'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today,'fields':asked})
-                            rows = body.get('answers',[]) if isinstance(body,dict) else []
-                            if isinstance(rows,list):
-                                for field in asked:
-                                    matches = [r for r in rows if isinstance(r,dict) and r.get('fieldId')==field['fieldId']]
-                                    if len(matches)==1: generated[field['fieldId']]=matches[0]
-                            failure = 'answer_missing'
-                            asked = [f for f in pending if f['fieldId'] not in generated]
-                            if not asked: break
+                        body = await ai_answers.generate(active,MODEL,pending,{
+                            'profile':readable,'pastAnswers':memory.candidates(),
+                            'job':context,'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today,'fields':pending})
+                        generated = ai_answers.model_rows(body,pending)
+                        failure = 'answer_missing'
                     except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
                         failures.append(record_failure(error,rid,'simple'))
                 for field in pending:

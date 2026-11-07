@@ -26,7 +26,7 @@ class Client:
  async def post(self,url,json):
   field=payload['fields'][0]
   if payload['flow']=='simple':
-   body={'answers':[dict(fieldId=field['fieldId'],kind='answer',value='yes',questionZh='是否有美国工作许可',answerZh='是',reasonZh='资料明确记录有工作许可',jobSpecific=False,signingDate=False)]}
+   body={'answers':{field['fieldId']:dict(kind='answer',value='yes',questionZh='是否有美国工作许可',answerZh='是',reasonZh='资料明确记录有工作许可',jobSpecific=False,signingDate=False)}}
   else:
    body={'mappings':[dict(fieldId=field['fieldId'],binding=dict(predicate='us_work_eligible',options=['true','false'],argument='',polarity=True))],'answers':[]}
   return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':__import__('json').dumps(body)}]}]})
