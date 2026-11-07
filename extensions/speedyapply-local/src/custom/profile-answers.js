@@ -614,6 +614,9 @@ export function initializeProfileAnswers() {
           const parts = String(label)
             .split(",")
             .map((part) => part.trim());
+          // A plain postal-code option is the code itself.
+          if (parts.length === 1)
+            return normalize(parts[0]) === normalize(postal);
           return (
             parts.length >= 3 &&
             normalize(parts[0]) === normalize(postal) &&
@@ -1624,7 +1627,18 @@ export function initializeProfileAnswers() {
               "USA",
               "US",
             );
-          return { ...rule, answer: aliases[0], aliases, reason: "profile" };
+          // A postal-code search picks the code's result in the applicant's city.
+          const place =
+            rule.field === "addressData.postalCode"
+              ? postalPlaceSpec(profile?.addressData)
+              : null;
+          return {
+            ...rule,
+            answer: aliases[0],
+            aliases,
+            reason: "profile",
+            ...(place ? { optionSpec: place } : {}),
+          };
         },
       },
       exact: {
@@ -2300,11 +2314,14 @@ export function initializeProfileAnswers() {
           );
           if (state) aliases.push(...state);
         }
-        // A place list picks the applicant's city in its state and country.
+        // A place list picks the applicant's city in its state and country; a
+        // postal-code search picks the code's result in the applicant's city.
         const place =
           key === "location" && !rule.includePostalCode
             ? locationSpec(profile?.addressData)
-            : null;
+            : key === "postalCode"
+              ? postalPlaceSpec(profile?.addressData)
+              : null;
         return {
           ...rule,
           answer: aliases[0],

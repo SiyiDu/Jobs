@@ -646,7 +646,7 @@ const topics = {
           [
             "address",
             "addressData.postalCode",
-            /^(?:zip(?: code)?|postal code|zip \/ postal code|what is the zip code of your primary residence)[?:.]?$/,
+            /^(?:(?:zip|postal)(?: code)?(?: ?\/ ?(?:zip|postal)(?: code)?)?|what is the zip code of your primary residence)[?:.]?$/,
           ],
           [
             "address",
@@ -865,7 +865,7 @@ const topics = {
           [
             "address",
             "addressData.postalCode",
-            /^(?:zip(?: code)?|postal code|zip \/ postal code|what is the zip code of your primary residence)[?:.]?$/,
+            /^(?:(?:zip|postal)(?: code)?(?: ?\/ ?(?:zip|postal)(?: code)?)?|what is the zip code of your primary residence)[?:.]?$/,
           ],
           [
             "address",
@@ -1256,7 +1256,7 @@ const topics = {
       match(question, context) {
         const q = questionText(question);
         if (
-          /^(?:protected veteran status|are you (?:a |an? )?protected veteran(?:\? \(veteran status definitions can be found in the instructions above\))?|do you identify as (?:a )?protected veteran|do you identify as one of the following protected veterans \(disabled veteran, recently separated veteran, active duty wartime or campaign badge veteran, armed forces service medal veteran\))[?.:]?$/.test(
+          /^(?:protected veteran status|are you (?:a |an? )?protected (?:u\.?\s?s\.? )?(?:military )?veteran(?:\? \(veteran status definitions can be found in the instructions above\))?|do you identify as (?:a )?protected veteran|do you identify as one of the following protected veterans \(disabled veteran, recently separated veteran, active duty wartime or campaign badge veteran, armed forces service medal veteran\))[?.:]?$/.test(
             q,
           )
         )

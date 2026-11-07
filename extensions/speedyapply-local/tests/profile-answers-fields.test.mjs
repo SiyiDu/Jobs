@@ -627,6 +627,7 @@ test("typed answers: demographic and age facts remain separate from related sens
   assert.equal(answer("Are you at least 18?"), "Yes");
   assert.equal(answer("Are you over the age of 21?"), "No");
   assert.equal(answer("Are you a protected veteran?"), "No");
+  assert.equal(answer("Are you a protected U.S. Military Veteran?"), "No");
   assert.equal(
     answer(
       "Are you a protected veteran?",
@@ -928,4 +929,27 @@ test("typed answers: geography compound labels require the matching city and sta
       ?.label,
     "San Leandro, CA",
   );
+});
+
+test("typed answers: a postal-code place search picks the code's result in the Profile's city", () => {
+  for (const question of [
+    "Postal code / zip code",
+    "ZIP / Postal Code",
+    "Zip code",
+  ]) {
+    const result = typedAnswer(api, question, profile());
+    assert.equal(result?.answer, "12345", question);
+    assert.equal(
+      sandbox.JobsOptionMatch.pick(
+        [
+          "12345, Other City, CA, USA",
+          "12345, Sample City, CA, USA",
+          "12345, Sample City, Bayern, DEU",
+        ],
+        result.optionSpec,
+      )?.label,
+      "12345, Sample City, CA, USA",
+      question,
+    );
+  }
 });
