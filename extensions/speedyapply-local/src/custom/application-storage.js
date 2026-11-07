@@ -31,6 +31,7 @@ export const applicationStorage = {
 };
 
 // Missed tab-close events must not retain application claims indefinitely.
+// Returns the IDs of applications whose tabs are still open.
 export async function pruneApplicationStorage() {
   const open = new Set((await chrome.tabs.query({})).map((tab) => tab.id));
   const keys = await applicationStorage.getKeys();
@@ -62,4 +63,5 @@ export async function pruneApplicationStorage() {
       remove.push(key);
   }
   if (remove.length) await applicationStorage.remove(remove);
+  return live;
 }

@@ -83,7 +83,12 @@ export function companyApplication(tabId, scope, action, options = {}) {
     } else if (action === "prune") {
       const open = new Set((await chrome.tabs.query({})).map((tab) => tab.id));
       for (const tab of Object.keys(data.rows))
-        if (!open.has(Number(tab))) delete data.rows[tab];
+        if (
+          !open.has(Number(tab)) ||
+          (options.applications &&
+            !options.applications.has(data.rows[tab].app))
+        )
+          delete data.rows[tab];
     } else throw Error("Unknown company queue action");
     promote(data);
     if (Object.keys(data.rows).length) await storage.set({ [key]: data });

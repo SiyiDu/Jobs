@@ -194,3 +194,52 @@ test("SuccessFactors tenant changes on the same host release the prior company s
   assert.equal((await applicationRun(1, b, "read")).state, "");
   assert.equal((await applicationRun(2, a, "read")).state, "started");
 });
+
+test("a posting the service already confirmed ends its running application and frees the employer queue", async () => {
+  const { endConfirmedApplication } =
+    await import("../src/custom/application-run.js");
+  const f = fixture();
+  await f.start(1, "acme");
+  assert.equal((await f.start(2, "acme")).state, "queued");
+  f.messages.length = 0;
+  assert.equal(await endConfirmedApplication(1, f.tabs.get(1).url), true);
+  assert.equal((await f.read(1)).state, "finished");
+  assert.equal((await f.read(2)).state, "started");
+  assert.ok(
+    f.messages.some(
+      (message) =>
+        message.id === 1 &&
+        message.type === "jobs:application-run-changed" &&
+        message.state === "finished",
+    ),
+  );
+  // A finished application is not announced again on the next status read.
+  f.messages.length = 0;
+  assert.equal(await endConfirmedApplication(1, f.tabs.get(1).url), false);
+  assert.equal(f.messages.filter((message) => message.id === 1).length, 0);
+  // Another posting's receipt never ends this tab's application.
+  assert.equal(await endConfirmedApplication(2, url("acme", "9")), false);
+  assert.equal((await f.read(2)).state, "started");
+});
+
+test("after a browser restart, records from the previous session never attach to a reused tab ID", async () => {
+  const { forgetEarlierBrowserSession } =
+    await import("../src/custom/application-run.js");
+  const f = fixture();
+  await f.start(1, "acme");
+  await f.start(2, "beta");
+  f.values["jobsTabSubmit:1"] = { jobUrl: url("acme", "1"), at: 1 };
+  const restarted = Date.now() + 1;
+  // The previous session's tab IDs 1 and 2 now belong to new, unrelated tabs.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await f.start(3, "gamma");
+  await forgetEarlierBrowserSession(restarted);
+  assert.equal(f.values["jobsApplicationRun:1"], undefined);
+  assert.equal(f.values["jobsApplicationRun:2"], undefined);
+  assert.equal(f.values["jobsTabSubmit:1"], undefined);
+  assert.equal((await f.read(3)).state, "started");
+  const queue = f.values.jobsCompanyApplicationsV1;
+  assert.deepEqual(Object.keys(queue.rows), ["3"]);
+  // A reused ID starts its own application instead of inheriting one.
+  assert.equal((await f.read(1)).state, "");
+});

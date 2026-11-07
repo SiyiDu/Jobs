@@ -227,16 +227,56 @@ export async function finishApplication(tabId, url) {
     const record = /** @type {ApplicationRecord|undefined} */ (
       (await applicationStorage.get(key))[key]
     );
-    if (!record || !sameApplication(record, scope(url))) return;
+    if (!record || !sameApplication(record, scope(url))) return false;
     const job = scope(url).job;
-    if (job && record.job && job !== record.job) return;
+    if (job && record.job && job !== record.job) return false;
+    if (record.state === "finished") return false;
     await applicationStorage.set({
       [key]: { ...record, state: "finished" },
     });
     await companyApplication(tabId, "", "release", { finished: true });
+    return true;
+  });
+}
+
+// The service already holds this posting's confirmed receipt (possibly under
+// another requisition variant). Nothing on this page can lead to a valid
+// submission, so end the application before it signs in or fills; its frames
+// restart at the run gate and show the earlier outcome.
+export async function endConfirmedApplication(tabId, url) {
+  if (!(await finishApplication(tabId, url))) return false;
+  await chrome.tabs
+    .sendMessage(tabId, {
+      type: "jobs:application-run-changed",
+      state: "finished",
+    })
+    .catch(() => {});
+  return true;
+}
+// Tab IDs start over with the browser, so a tab-keyed record written in its
+// previous session names an unrelated tab now. Keep only what this session
+// wrote (the worker starts with the browser), then drop what depended on the rest.
+export async function forgetEarlierBrowserSession(
+  started = performance.timeOrigin,
+) {
+  return serialize("applications", async () => {
+    const stale = [];
+    for (const key of await applicationStorage.getKeys()) {
+      if (!/^(?:jobsApplicationRun|jobsTabSubmit):\d+$/.test(key)) continue;
+      const record = /** @type {{at?:number}|undefined} */ (
+        (await applicationStorage.get(key))[key]
+      );
+      if (!(Number(record?.at) >= started)) stale.push(key);
+    }
+    if (stale.length) await applicationStorage.remove(stale);
+    const live = await pruneApplicationStorage();
+    await companyApplication(0, "", "prune", { applications: live });
   });
 }
 export function initializeApplicationRuns() {
+  chrome.runtime?.onStartup?.addListener(
+    () => void forgetEarlierBrowserSession().catch(() => {}),
+  );
   void serialize("applications", pruneApplicationStorage).catch(() => {});
   chrome.tabs.onCreated.addListener((tab) => {
     const task = opened(tab).catch(() => {});

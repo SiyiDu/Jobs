@@ -338,6 +338,7 @@ test("Workday account startup survives standalone login while posting status che
         state: "started",
         id: "fixture-application",
       });
+      h.w.endConfirmedApplication = async () => false;
       h.w.eval(worker);
       const sender = {
         id: "jobs",

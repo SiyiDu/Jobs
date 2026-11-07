@@ -26,7 +26,10 @@ import {
   isWorkdayReceipt,
   workdayReceiptMatchesAttempt,
 } from "../src/custom/receipt-sites.js";
-import { applicationRun } from "../src/custom/application-run.js";
+import {
+  applicationRun,
+  endConfirmedApplication,
+} from "../src/custom/application-run.js";
 import {
   handleSignInMemory,
   handleSignInAttempt,
@@ -206,7 +209,9 @@ export async function handle(message, sender) {
     const epoch = JobsPrivateSession.epoch;
     const result = await JobsSync.resolveJob(message.url);
     await JobsTabProfiles.rememberResolution?.(message.url, result, epoch);
-    if (result?.application?.submitted)
+    if (result?.application?.submitted) {
+      if (result.application.confirmed && !isWorkdayReceipt(message.url))
+        await endConfirmedApplication(id, message.url).catch(() => false);
       return {
         applied: true,
         confirmed:
@@ -214,6 +219,7 @@ export async function handle(message, sender) {
           (!!localAttempt && attempt.confirmed === true),
         label: result.application.label,
       };
+    }
     const connection =
       /** @type {import('../src/custom/sync-types').SyncState} */ (
         (await chrome.storage.local.get("jobsSyncV1")).jobsSyncV1

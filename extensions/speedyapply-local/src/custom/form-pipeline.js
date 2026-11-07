@@ -7,6 +7,8 @@ import { JobsPageCommit } from "./page-commit.js";
 import { fieldOutcome, outcomeReason, takenBy } from "./field-outcome.js";
 export var JobsFormPipeline;
 let initialized = false;
+// About one timer period of a hidden tab under intensive throttling, plus margin.
+const HIDDEN_COMMIT_MS = 65000;
 export function initializeFormPipeline() {
   if (initialized) return;
   initialized = true;
@@ -565,25 +567,36 @@ export function initializeFormPipeline() {
       let last = first,
         since = Date.now();
       try {
-        const done = await JobsDOMWait.until(
-          () => {
-            if (!act().live(canProceed)) return { cancelled: true };
-            if (dirty) {
-              dirty = false;
-              const wasReadable = readable;
-              const now = read();
-              if (now !== last || readable !== wasReadable) {
-                last = now;
-                since = Date.now();
-                return null;
-              }
+        const settled = () => {
+          if (!act().live(canProceed)) return { cancelled: true };
+          if (dirty) {
+            dirty = false;
+            const wasReadable = readable;
+            const now = read();
+            if (now !== last || readable !== wasReadable) {
+              last = now;
+              since = Date.now();
+              return null;
             }
-            return Date.now() - since >= quiet && (readable || last === null)
-              ? { kept: kept(last) }
-              : null;
-          },
-          { root: doc, timeout, interval: 50 },
-        );
+          }
+          return Date.now() - since >= quiet && (readable || last === null)
+            ? { kept: kept(last) }
+            : null;
+        };
+        let done = await JobsDOMWait.until(settled, {
+          root: doc,
+          timeout,
+          interval: 50,
+        });
+        // A hidden tab runs the site's timers about once a minute, so its
+        // widget commits late. Not settling yet is not a lost value there;
+        // give the throttled page one such period before judging.
+        if (!done && doc.visibilityState === "hidden")
+          done = await JobsDOMWait.until(settled, {
+            root: doc,
+            timeout: HIDDEN_COMMIT_MS,
+            interval: 50,
+          });
         const result = done ? done.kept === true : kept(last);
         note(
           "auto_control_result",

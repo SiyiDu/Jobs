@@ -546,8 +546,9 @@ export async function startPage(
     // Settings and the Profile can take seconds; say so instead of leaving
     // the side panel with "no progress" until the first fill status.
     void present("preparing");
-    // Status is advisory here. The final submission path independently checks
-    // duplication; a slow status lookup must not delay sign-in or local filling.
+    // A slow status lookup must not delay sign-in or local filling. When it
+    // finds a confirmed receipt, the worker ends the application and this
+    // document restarts at the run gate; the submission path still checks too.
     restoreSubmissionStatus(context, present);
     const config = await send({ type: "getAutofillConfig" });
     if (context.isInvalid) return true;

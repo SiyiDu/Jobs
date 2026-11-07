@@ -108,6 +108,21 @@ chrome.tabs.onRemoved.addListener((id) => void clearTab(id).catch(() => {}));
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (change.url) void clearTab(id).catch(() => {});
 });
+// A new browser session has none of the documents these explanations belong to.
+chrome.runtime?.onStartup?.addListener(() => {
+  void serial(async () => {
+    const keys = (await chrome.storage.local.getKeys()).filter((key) =>
+      key.startsWith(prefix),
+    );
+    const saved = /** @type {Record<string,any>} */ (
+      await chrome.storage.local.get(keys)
+    );
+    const earlier = keys.filter(
+      (key) => !(saved[key]?.at >= performance.timeOrigin),
+    );
+    if (earlier.length) await chrome.storage.local.remove(earlier);
+  }).catch(() => {});
+});
 // The cache is only for still-open documents, not a history of applications.
 void serial(async () => {
   const keys = (await chrome.storage.local.getKeys()).filter((key) =>

@@ -369,3 +369,26 @@ test("ordinary next tolerates unreadable completed widgets, submit and real vali
   assert.equal(reader.state({ next: true }).ready, false);
   assert.equal(reader.state().ready, false);
 });
+
+for (const visibility of ["visible", "hidden"])
+  test(`a dropdown that commits after the usual wait is judged by page visibility: ${visibility}`, async (t) => {
+    const { w, root } = page(
+      t,
+      '<div data-automation-id="formField-choice"><label for="choice">Decision*</label><button type="button" id="choice" aria-haspopup="listbox" aria-expanded="true">Yes</button></div>',
+    );
+    Object.defineProperty(w.document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    const node = w.document.getElementById("choice");
+    w.JobsWorkdayControls.listbox(node);
+    // A background tab's throttled timers commit the selection late.
+    w.setTimeout(() => node.removeAttribute("aria-expanded"), 300);
+    const result = await w.JobsFormPipeline.held(root, node, {
+      quiet: 40,
+      timeout: 150,
+    });
+    // A visible page that has not settled in time did not keep the value;
+    // a hidden page gets its throttled period before being judged.
+    assert.equal(result, visibility === "hidden");
+  });
