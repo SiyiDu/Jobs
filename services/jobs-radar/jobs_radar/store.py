@@ -156,7 +156,7 @@ class Store:
 
     def ingest(self, stream, observations, run_id, *, scoped_only=False):
         if scoped_only and stream not in STREAM_IDS:
-            raise ValueError("Source is outside the four approved repositories")
+            raise ValueError("Source is outside the approved repositories")
         if not observations:
             raise ValueError("Empty source snapshot; old data retained for inspection")
         now = time.time()
@@ -343,7 +343,7 @@ class Store:
                         WHERE o.present=1 AND s.active=1 AND s.visible=1
                         AND {scope} AND NOT EXISTS (SELECT 1 FROM job_screening q WHERE q.job_id=s.job_id AND q.kind=s.kind AND q.state='trash')
                         GROUP BY s.source,s.kind,s.category ORDER BY s.source,s.kind,s.category""", values)],
-                    "application_statuses": sorted(STATES), "default_filters": {"sources": ["simplify", "speedyapply"], "posted_within_hours": None, "location": "CA", "active_only": True}}
+                    "application_statuses": sorted(STATES), "default_filters": {"sources": ["simplify", "speedyapply", "vanshb03"], "posted_within_hours": None, "location": "CA", "active_only": True}}
 
     def prune_simplify(self, stream, dry_run=False):
         """Discard unused retired source data after a successful scoped collection.

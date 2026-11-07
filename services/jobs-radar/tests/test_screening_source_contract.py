@@ -5,7 +5,7 @@ import httpx
 
 from jobs_radar.company_screening import public_input, SOURCE_FIELDS
 from jobs_radar.luna_screening import classify
-from jobs_radar.sources import configured_streams, simplify_rows, speedy_rows
+from jobs_radar.sources import configured_streams, simplify_rows, speedy_rows, vansh_rows
 from test_luna_screening import reply
 
 
@@ -23,13 +23,15 @@ def test_both_parsers_preserve_all_public_screening_facts_at_provider_boundary()
 | Autodesk | Research Intern | Boston, MA | $40/hr | <a href="https://example.org/research">Apply</a> | 0d |
 '''
     b=speedy_rows(next(s for s in streams if s.id=='speedyapply:SWE:internship'),content,now)[0]
+    c=vansh_rows(next(s for s in streams if s.id=='vanshb03:internship'),
+                 [{**raw,'id':'vansh-row','season':'Summer','url':'https://go.vansh.nyc/1aB','source':'vanshb03'}],observed_at=now)[0]
     # Explicitly account for every normalized parser field. New parser fields
     # must be classified as public job facts or ingestion metadata here.
     metadata={'source','kind','file','active','visible','h1b','apply_url_status','posted_at',
               'time_precision','country_scope','source_id','collection_scope','updated_at',
-              'upstream_source','raw','posting_age'}
+              'upstream_source','raw','posting_age','go_url'}
     assert not set(SOURCE_FIELDS)&metadata
-    for s in (a,b):assert set(s)<=set(SOURCE_FIELDS)|metadata
+    for s in (a,b,c):assert set(s)<=set(SOURCE_FIELDS)|metadata
     row={'id':'job','kind':'internship','company':'Autodesk','title':a['title'],
          'all_sources':[a,b],'status':'private status','profile':'private profile'}
     captured=[]

@@ -119,7 +119,7 @@ def refresh(c):
                 sources = [o['source'] for o in active or history]
                 if not sources:
                     continue
-                sources.sort(key=lambda s:({'simplify':0,'speedyapply':1}.get(s['source'],9),s.get('source_id','')))
+                sources.sort(key=lambda s:({'simplify':0,'speedyapply':1,'vanshb03':2}.get(s['source'],9),s.get('source_id','')))
                 primary = sources[0]
                 company = primary['company']
                 title = job['override_title'] or primary['title']

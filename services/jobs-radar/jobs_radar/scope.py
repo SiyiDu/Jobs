@@ -5,6 +5,7 @@ STREAM_IDS = (
     'simplify:newgrad', 'simplify:internship',
     'speedyapply:SWE:internship', 'speedyapply:SWE:newgrad',
     'speedyapply:AI:internship', 'speedyapply:AI:newgrad',
+    'vanshb03:newgrad', 'vanshb03:internship',
 )
 
 

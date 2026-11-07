@@ -4,5 +4,9 @@
     "newgrad": "SimplifyJobs/New-Grad-Positions",
     "internship": "SimplifyJobs/Summer{cohort}-Internships"
   },
-  "speedyapply": "speedyapply/{cohort}-{topic}-College-Jobs"
+  "speedyapply": "speedyapply/{cohort}-{topic}-College-Jobs",
+  "vanshb03": {
+    "newgrad": "vanshb03/New-Grad-{cohort}",
+    "internship": "vanshb03/Summer{cohort}-Internships"
+  }
 }

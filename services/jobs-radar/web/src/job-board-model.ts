@@ -53,6 +53,7 @@ export type Filters = {
 export const names: Record<string, string> = {
   simplify: "Simplify",
   speedyapply: "SpeedyApply",
+  vanshb03: "vanshb03",
   jobright: "Jobright",
 };
 export type Kind = "newgrad" | "internship";

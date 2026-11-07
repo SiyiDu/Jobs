@@ -10,10 +10,13 @@ from jobs_radar.store import Store
 from test_store import observation
 
 
-def test_six_streams_and_cohort_configuration(monkeypatch):
-    assert len(STREAMS) == len({s.id for s in STREAMS}) == 6
+def test_eight_streams_and_cohort_configuration(monkeypatch):
+    assert len(STREAMS) == len({s.id for s in STREAMS}) == 8
     streams = configured_streams(2028)
     assert next(s for s in streams if s.id == 'simplify:internship').repository == 'SimplifyJobs/Summer2028-Internships'
+    assert next(s for s in streams if s.id == 'vanshb03:newgrad').repository == 'vanshb03/New-Grad-2028'
+    assert next(s for s in streams if s.id == 'vanshb03:internship').url.endswith(
+        'vanshb03/Summer2028-Internships/dev/.github/scripts/listings.json')
     assert all('2028-' in s.repository for s in streams if s.source == 'speedyapply')
     monkeypatch.setenv('JOBS_COHORT', '2030')
     assert '2030' in configured_streams()[1].repository
@@ -179,7 +182,7 @@ def test_simplify_invalid_json_preserves_existing_collection(tmp_path, monkeypat
     before = store.search(active_only=True)['jobs']
     invalid_rows = [{**rows[0], **change}, *rows[1:]]
     # Return invalid data directly so NaN can exercise the parser validation too.
-    async def bad_fetch(client, actual_stream):
+    async def bad_fetch(client, actual_stream, store=None):
         return simplify_rows(actual_stream, invalid_rows)
     monkeypatch.setattr(sources, 'ACTIVE_STREAMS', [stream])
     monkeypatch.setattr(sources, 'fetch_stream', bad_fetch)
@@ -194,7 +197,7 @@ def test_simplify_non_list_and_empty_payload_preserve_snapshot(tmp_path, monkeyp
         simplify_rows(stream, {'error': 'upstream failure'})
     store = Store(tmp_path / 'jobs.sqlite')
     store.ingest(stream.id, simplify_rows(stream, simplify_fixture_rows()), 'initial', scoped_only=True)
-    async def empty_fetch(client, actual_stream):
+    async def empty_fetch(client, actual_stream, store=None):
         return simplify_rows(actual_stream, [])
     monkeypatch.setattr(sources, 'ACTIVE_STREAMS', [stream])
     monkeypatch.setattr(sources, 'fetch_stream', empty_fetch)
@@ -263,3 +266,86 @@ def test_prune_retired_simplify_preserves_history_and_shared_jobs(tmp_path, scop
     assert {j['id'] for j in reopened.search(active_only=False)['jobs']} == {
         stable_id(identity('https://example.com/keep')), stable_id(identity('https://example.com/shared'))}
     assert reopened.progress()['counts']['needs_input'] == before['counts']['needs_input']
+
+
+def vansh_row(now, key='a', **change):
+    return {'id': key, 'company_name': 'Employer', 'title': 'Software Engineer Intern',
+            'url': 'https://go.vansh.nyc/' + key, 'locations': ['New York, NY'], 'active': True,
+            'is_visible': True, 'date_posted': now - 86400, 'season': 'Summer',
+            'sponsorship': 'Other', 'source': 'vanshb03', **change}
+
+
+@pytest.mark.parametrize('title,expected', [
+    ('Software Engineer Intern', 'Software'), ('Machine Learning Engineer Intern', 'AI/ML/Data'),
+    ('Quantitative Developer Intern', 'Quant'), ('Member of Technical Staff Intern', 'Software'),
+    ('Embedded Software Engineer Intern', 'Software'), ('Security Engineer Intern', 'Software'),
+    ('ASIC Design Engineer Intern', None), ('Data Analyst Intern', None),
+    ('Associate Product Manager Intern', None), ('IT Engineer Intern', None), ('Intern', None)])
+def test_vansh_tracks_come_from_titles(title, expected):
+    from jobs_radar.vansh_scope import title_category
+    assert title_category(title) == expected
+
+
+@pytest.mark.parametrize('kind,change,kept', [
+    ('internship', {}, True), ('internship', {'season': 'Fall'}, False),
+    ('internship', {'active': False}, False), ('internship', {'is_visible': False}, False),
+    ('internship', {'date_posted_days': 59}, True), ('internship', {'date_posted_days': 60}, False),
+    ('newgrad', {'season': None, 'title': 'Software Engineer I', 'date_posted_days': 120}, True),
+    ('newgrad', {'season': None, 'title': 'Software Engineer I', 'date_posted_days': 121}, False)])
+def test_vansh_scope_windows(kind, change, kept):
+    now = 1794000000
+    days = change.pop('date_posted_days', None)
+    row = vansh_row(now, **change, **({'date_posted': now - days * 86400 - 1} if days is not None else {}))
+    stream = configured_streams(2027)
+    stream = next(s for s in stream if s.id == 'vanshb03:' + kind)
+    assert bool(sources.vansh_rows(stream, [row], observed_at=now)) is kept
+
+
+def test_vansh_internship_rejects_invalid_season():
+    stream = next(s for s in configured_streams(2027) if s.id == 'vanshb03:internship')
+    with pytest.raises(ValueError, match='season'):
+        sources.vansh_rows(stream, [vansh_row(time.time(), season=None)])
+
+
+def test_vansh_go_links_resolve_once_and_dedupe_with_simplify(tmp_path):
+    now = time.time()
+    stream = next(s for s in configured_streams(2027) if s.id == 'vanshb03:internship')
+    ats = 'https://jobs.lever.co/acme/11111111-2222-3333-4444-555555555555'
+    rows = sources.vansh_rows(stream, [vansh_row(now, 'a'), vansh_row(now, 'b'),
+                                       vansh_row(now, 'c', url='https://jobs.ashbyhq.com/acme/12345678-aaaa-bbbb-cccc-1234567890ab')])
+    asked = []
+    def handler(request):
+        asked.append(str(request.url))
+        assert request.method == 'HEAD'
+        if request.url.path == '/a':
+            return httpx.Response(302, headers={'location': ats})
+        return httpx.Response(404)
+    async def run(known):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await sources.resolve_go_links(client, [dict(r) for r in rows], known)
+    resolved = asyncio.run(run({}))
+    # An unresolved link waits for the next run; direct ATS links need no request.
+    assert [r['source_id'] for r in resolved] == ['a', 'c'] and resolved[0]['apply_url'] == ats
+    assert sorted(asked) == ['https://go.vansh.nyc/a', 'https://go.vansh.nyc/b']
+    store = Store(tmp_path / 'jobs.sqlite')
+    store.ingest('simplify:internship', [{**observation(url=ats), 'kind': 'internship'}], 'simplify', scoped_only=True)
+    store.ingest(stream.id, resolved, 'vansh', scoped_only=True)
+    with store.connect() as c:
+        jobs = {(r[0], r[1]): r[2] for r in c.execute('SELECT stream,source_id,job_id FROM observations')}
+    # The resolved go link joins the Simplify job; the direct link is its own job.
+    assert jobs[(stream.id, 'a')] == jobs[('simplify:internship', 'source1')]
+    assert len(set(jobs.values())) == 2
+    asked.clear()
+    assert [r['source_id'] for r in asyncio.run(run(sources.known_go_links(store, stream.id)))] == ['a', 'c']
+    assert asked == ['https://go.vansh.nyc/b']
+
+
+def test_vansh_broad_redirect_failure_keeps_previous_snapshot():
+    now = time.time()
+    stream = next(s for s in configured_streams(2027) if s.id == 'vanshb03:internship')
+    rows = sources.vansh_rows(stream, [vansh_row(now, str(i)) for i in range(30)])
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))) as client:
+            return await sources.resolve_go_links(client, rows, {})
+    with pytest.raises(ValueError, match='old snapshot retained'):
+        asyncio.run(run())

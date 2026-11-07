@@ -315,11 +315,11 @@ def create_server(store, origin=None):
 
     @server.tool(annotations=read)
     def search_jobs(text: str = "", location: str = "CA", kind: Literal["newgrad", "internship"] | None = None,
-                    sources: list[Literal["simplify", "speedyapply"]] | None = None,
+                    sources: list[Literal["simplify", "speedyapply", "vanshb03"]] | None = None,
                     categories: list[str] | None = None, posted_within_hours: float | None = None,
                     active_only: bool = True,
                     statuses: list[str] | None = None, limit: int = 25, cursor: str | None = None) -> dict[str, Any]:
-        """Search full-time (kind='newgrad') or internship jobs, then optionally narrow by category, location or source. Simplify is collected only from the Software, Quant and AI/ML/Data README sections. Location is a rough substring (empty disables it). Only the four approved Simplify/SpeedyApply repositories are discoverable, across all posting dates by default. posted_within_hours optionally narrows by publication date; omit it for all dates including unknown dates. Use get_jobs for closed application history. SpeedyApply dates are approximate. Set statuses=['not_started'] for an unstarted queue; this does not prove the user never applied. Results include provenance and stale-source warnings."""
+        """Search full-time (kind='newgrad') or internship jobs, then optionally narrow by category, location or source. Simplify is collected only from the Software, Quant and AI/ML/Data README sections; vanshb03 tracks come from titles. Location is a rough substring (empty disables it). Only the approved Simplify, SpeedyApply and vanshb03 repositories are discoverable, across all posting dates by default. posted_within_hours optionally narrows by publication date; omit it for all dates including unknown dates. Use get_jobs for closed application history. SpeedyApply dates are approximate. Set statuses=['not_started'] for an unstarted queue; this does not prove the user never applied. Results include provenance and stale-source warnings."""
         require("jobs:read")
         return store.search(text=text, location=location, kind=kind, sources=sources, categories=categories,
                             posted_within_hours=posted_within_hours,

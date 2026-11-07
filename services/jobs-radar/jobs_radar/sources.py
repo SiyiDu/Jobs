@@ -12,6 +12,7 @@ from hashlib import sha256
 import httpx
 
 from .simplify_scope import category_in_scope
+from . import vansh_scope
 from .scope import STREAM_IDS
 
 @dataclass(frozen=True)
@@ -42,6 +43,11 @@ def configured_streams(cohort=None):
         for kind, file in [('internship', 'README.md'), ('newgrad', 'NEW_GRAD_USA.md')]:
             streams.append(Stream(f'speedyapply:{topic}:{kind}', 'speedyapply', kind,
                 f'https://raw.githubusercontent.com/{repo}/main/{file}', topic, repo, file))
+    for kind, template in config['vanshb03'].items():
+        repo = template.format(cohort=cohort)
+        streams.append(Stream('vanshb03:' + kind, 'vanshb03', kind,
+            f'https://raw.githubusercontent.com/{repo}/dev/.github/scripts/listings.json',
+            repository=repo, file='.github/scripts/listings.json', cohort=cohort))
     if {stream.id for stream in streams} != set(STREAM_IDS):
         raise ValueError('Configured streams do not match the approved source scope')
     return streams
@@ -91,6 +97,83 @@ def simplify_rows(s, data, *, observed_at=None):
                        "upstream_source": row.get("source"), "sponsorship": row.get("sponsorship"),
                        "terms": row.get("terms", []), "degrees": row.get("degrees", []), "raw": row})
     return result
+
+
+GO_LINK = re.compile(r"^https://go\.vansh\.nyc/[0-9A-Za-z]{1,6}$")
+
+
+def vansh_rows(s, data, *, observed_at=None):
+    """Scoped rows; go links are resolved separately before ingest."""
+    if not isinstance(data, list):
+        raise ValueError("vanshb03 payload is not a list")
+    now = time.time() if observed_at is None else observed_at
+    result = []
+    for row in data:
+        category = vansh_scope.category_in_scope(row, s.kind, s.cohort, now)
+        if category is None:
+            continue
+        if (not all(isinstance(row.get(k), str) and row[k].strip()
+                    for k in ("id", "title", "company_name", "url"))
+                or not isinstance(row.get("locations"), list)
+                or any(not isinstance(location, str) for location in row["locations"])):
+            raise ValueError("vanshb03 required field missing or invalid")
+        result.append({**base(s), "source_id": row["id"], "title": row["title"], "company": row["company_name"],
+                       "collection_scope": "vanshb03-json-v1", "locations": row["locations"],
+                       "active": row["active"], "visible": row["is_visible"],
+                       "go_url": row["url"], "apply_url": row["url"], "apply_url_status": "source_provided",
+                       "posted_at": row["date_posted"], "updated_at": row.get("date_updated"),
+                       "time_precision": "source_timestamp", "category": category,
+                       "upstream_source": row.get("source"), "sponsorship": row.get("sponsorship"),
+                       "raw": row})
+    return result
+
+
+async def resolve_go_links(client, rows, known):
+    """Replace go.vansh.nyc links with their target so ATS identities dedupe.
+
+    known maps a go link to a target resolved by an earlier run; each link is
+    requested once. A row whose link does not resolve now is left for the next
+    run; a broadly failing redirect service keeps the previous snapshot.
+    """
+    from .identity import identity
+    semaphore = asyncio.Semaphore(8)
+
+    async def target(url):
+        if url in known:
+            return known[url]
+        async with semaphore:
+            try:
+                response = await client.head(url)
+            except (httpx.TimeoutException, httpx.NetworkError):
+                return None
+        location = response.headers.get("location", "") if response.status_code in {301, 302, 303, 307, 308} else ""
+        if not re.match(r"https?://", location) or GO_LINK.match(location.split("?")[0]):
+            return None
+        try:
+            identity(location)
+        except ValueError:
+            return None
+        return location
+
+    pending = [row for row in rows if GO_LINK.match(row["go_url"])]
+    targets = await asyncio.gather(*(target(row["go_url"]) for row in pending))
+    failed = set()
+    for row, url in zip(pending, targets):
+        if url is None:
+            failed.add(row["source_id"])
+        else:
+            row["apply_url"] = url
+            row["apply_url_status"] = "source_redirect_resolved"
+    if pending and len(failed) > max(20, len(pending) // 5):
+        raise ValueError("vanshb03 go links unresolved; old snapshot retained")
+    return [row for row in rows if row["source_id"] not in failed]
+
+
+def known_go_links(store, stream_id):
+    with store.connect() as c:
+        return {go: url for go, url in c.execute(
+            "SELECT json_extract(payload,'$.go_url'),json_extract(payload,'$.apply_url') FROM observations WHERE stream=?",
+            (stream_id,)) if go and url and go != url}
 
 
 def speedy_rows(s, content, observed_at=None):
@@ -157,17 +240,20 @@ async def request(client, method, url, **kwargs):
             await asyncio.sleep(2 ** attempt)
 
 
-async def fetch_stream(client, stream):
+async def fetch_stream(client, stream, store=None):
     response = await request(client, "GET", stream.url)
     if stream.source == "simplify":
         return simplify_rows(stream, response.json())
+    if stream.source == "vanshb03":
+        rows = vansh_rows(stream, response.json())
+        return await resolve_go_links(client, rows, known_go_links(store, stream.id) if store else {})
     return speedy_rows(stream, response.text)
 
 
 async def collect(store, selected=None):
     import secrets
     if selected and not set(selected) <= set(STREAM_IDS):
-        raise ValueError("Only the four approved repositories may be collected")
+        raise ValueError("Only the approved repositories may be collected")
     run_id, now = secrets.token_hex(12), time.time()
     with store.connect(True) as c:
         old = c.execute("SELECT * FROM locks WHERE name='collector'").fetchone()
@@ -183,7 +269,7 @@ async def collect(store, selected=None):
                 try:
                     if store.storage_health()["low_disk"]:
                         raise ValueError("Collection paused: less than 1 GiB free disk space")
-                    rows = await fetch_stream(client, stream)
+                    rows = await fetch_stream(client, stream, store)
                     count = store.ingest(stream.id, rows, run_id, scoped_only=True)
                     results.append({"stream": stream.id, "count": count, "ok": True})
                 except Exception as e:

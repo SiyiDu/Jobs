@@ -74,7 +74,7 @@ def source_evidence(c, result, kind):
             [kind,json.dumps(list(by_id)),kind,*discovery_values,kind]):
         by_id[source['job_id']]['all_sources'].append(json.loads(source['payload']))
     for row in result:
-        row['all_sources'].sort(key=lambda s:({'simplify':0,'speedyapply':1}.get(s['source'],9),s.get('source_id','')))
+        row['all_sources'].sort(key=lambda s:({'simplify':0,'speedyapply':1,'vanshb03':2}.get(s['source'],9),s.get('source_id','')))
     return result
 
 

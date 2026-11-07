@@ -170,7 +170,7 @@ def test_collection_automatically_verifies_new_company_and_collapses_listing(tmp
     from jobs_radar import sources
     store = Store(tmp_path / 'jobs.sqlite')
     a, b = url('not-in-any-allowlist'), url('not-in-any-allowlist', 'another', 'Q426SWEI2-7')
-    async def feed(client, stream):
+    async def feed(client, stream, store=None):
         return [{**observation(url=u), 'source_id': str(i)} for i, u in enumerate([a, b])]
     monkeypatch.setattr(sources, 'fetch_stream', feed)
     monkeypatch.setattr(sources, 'ACTIVE_STREAMS', sources.ACTIVE_STREAMS[:1])

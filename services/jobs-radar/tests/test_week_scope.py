@@ -36,8 +36,8 @@ def test_all_dates_for_board_mcp_and_screening(tmp_path):
         assert store.get_jobs([excluded])  # History remains addressable.
         with pytest.raises(ValueError,match='Source content changed'):
             board.review(excluded,'newgrad','keep','','No longer in current scope',[], '',0,'review-'+key)
-    assert len(store.health()['sources']) == store.health()['expected_streams'] == 6
-    assert len({s.repository for s in ACTIVE_STREAMS}) == 4
+    assert len(store.health()['sources']) == store.health()['expected_streams'] == 8
+    assert len({s.repository for s in ACTIVE_STREAMS}) == 6
 
 
 def test_collection_keeps_old_and_unknown_dates_and_refreshes_source_presence(tmp_path):
@@ -53,7 +53,7 @@ def test_collection_keeps_old_and_unknown_dates_and_refreshes_source_presence(tm
     with store.connect() as c:
         assert c.execute('SELECT count(*) FROM jobs').fetchone()[0] == 3
         assert c.execute('SELECT count(*) FROM observations WHERE present=1').fetchone()[0] == 1
-    with pytest.raises(ValueError,match='four approved'):
+    with pytest.raises(ValueError,match='approved repositories'):
         asyncio.run(collect(store,['jobright:newgrad:us:swe']))
 
 
