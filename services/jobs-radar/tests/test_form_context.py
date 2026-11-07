@@ -7,6 +7,8 @@ from jobs_radar import flexible_answers
 from test_answers import setup, field, mapping, save, run, Client
 from test_simple_answers import run as simple_run, Client as SimpleClient, answer
 
+pytestmark = pytest.mark.usefixtures('model_only')
+
 
 def document():
     return {'version': 1, 'title': 'Application survey', 'truncated': False,

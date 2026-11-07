@@ -12,6 +12,8 @@ from test_answers import Client, field, mapping, run, save, setup
 from test_flexible_answers import proposed
 from test_profile_contract import fixture
 
+pytestmark = pytest.mark.usefixtures('model_only')
+
 
 @pytest.mark.parametrize('fact,concept,selected', [
     (True, 'true', True), (False, 'true', False), (None, 'true', False),
@@ -98,7 +100,9 @@ def test_both_engines_receive_the_same_process_acknowledgement_scope():
     assert description in render_profile(profile)
     assert 'routine notice or procedural acknowledgements' in description
     assert 'independent completed activities' in description
+    # The legacy prompt restates the scope; the simple prompt applies the declaration text itself.
+    assert 'routine notice or procedural acknowledgements' in INSTRUCTIONS
+    assert 'independent completed activities' in INSTRUCTIONS.lower()
+    assert 'never establish facts outside their class' in ai_answers.INSTRUCTIONS
     for instructions in (INSTRUCTIONS, ai_answers.INSTRUCTIONS):
-        assert 'routine notice or procedural acknowledgements' in instructions
-        assert 'independent completed activities' in instructions.lower()
         assert len(instructions.splitlines()) < 30

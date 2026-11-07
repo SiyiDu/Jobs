@@ -13,6 +13,8 @@ from jobs_radar.management import Management
 from test_answers import setup, field, save
 from test_answer_memory import OTHER, record, before, elsewhere, moved
 
+pytestmark = pytest.mark.usefixtures('model_only')
+
 class Client:
     def __init__(self, rows, fail=False): self.rows,self.calls,self.fail=rows,[],fail
     async def post(self,url,json):
@@ -47,9 +49,10 @@ def test_readable_profile_has_no_enums_and_keeps_false(tmp_path):
     from jobs_radar.profiles import Profiles
     a,p=setup(tmp_path)
     base=Profiles(a.store).at_version(p["profileId"],p["profileVersion"])
-    text=render_profile({**base, 'employmentData':{'eligibilityUS':False,'identityDefaults':'cis_heterosexual'},'applicationData':{'salaryPreference':'posted_range','salaryPeriod':'annual_base','defaultAnswers':['clearance']}})
+    text=render_profile({**base, 'employmentData':{'eligibilityUS':False,'identityDefaults':'cis_heterosexual'},'applicationData':{'salaryPreference':'posted_range','experienceAnswers':'related','defaultAnswers':['clearance']}})
     assert 'No' in text and 'have not held a security clearance' in text
-    assert not any(v in text for v in ['posted_range','annual_base','cis_heterosexual'])
+    assert 'within the posted salary range' in text and 'credit my coursework' in text
+    assert not any(v in text for v in ['posted_range','related','cis_heterosexual'])
 
 def test_prompt_general_and_short():
     assert len(INSTRUCTIONS.splitlines())<=30

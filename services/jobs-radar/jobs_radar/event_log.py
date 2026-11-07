@@ -99,7 +99,7 @@ def event_metrics(event):
                 for key, number in value.items()}
 
     if kind == 'auto_answer_batch':
-        result['timing'] = numbers(event['timing'], ('requestMs','queueMs','processingMs','storageMs','modelMs','preparationMs'))
+        result['timing'] = numbers(event['timing'], ('requestMs','queueMs','processingMs','storageMs','modelMs','decisionMs','preparationMs'))
         return result
     if kind == 'auto_write_timing':
         result['timing'] = numbers(event['timing'], ('ms', 'heldMs', 'scans'))

@@ -178,8 +178,7 @@ test("local numeric formatting works for direct collectors as well as scanned co
     applicationData: {
       salaryPreference: "custom",
       salaryCurrency: "USD",
-      salaryPeriod: "annual_base",
-      salaryMin: "105000",
+      salaryBaseRange: "100000-120000",
     },
   };
   for (const hint of [
@@ -192,7 +191,7 @@ test("local numeric formatting works for direct collectors as well as scanned co
     const question = `Expected annual base salary in USD (${hint})`;
     assert.equal(
       api.resolve(question, fixed, { inputType: "text" })?.answer,
-      "105000",
+      "110000",
       hint,
     );
   }

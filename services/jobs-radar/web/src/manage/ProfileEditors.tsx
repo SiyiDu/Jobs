@@ -40,6 +40,23 @@ export function HistoryFields({
           onChange={(v) => update("degree", v)}
         />
       )}
+      {!job && (
+        <Choice
+          label="在读年级"
+          value={item.classStanding}
+          options={{
+            "": "未填写",
+            freshman: "一年级（Freshman）",
+            sophomore: "二年级（Sophomore）",
+            junior: "三年级（Junior）",
+            senior: "四年级（Senior）",
+            fifth_year: "五年级及以上",
+            masters: "硕士在读",
+            doctoral: "博士在读",
+          }}
+          onChange={(v) => update("classStanding", v || undefined)}
+        />
+      )}
       <Field
         label="开始月份"
         type="month"

@@ -3,7 +3,7 @@
   "$id": "https://jobs.siyidu.com/contracts/profile.schema.json",
   "title": "Profile",
   "description": "Server-owned Profile contract. Missing optional facts mean unknown; false is explicit No. Additional legacy properties are retained, never stripped. Schema version is in record metadata, not personal facts.",
-  "x-version": 2,
+  "x-version": 3,
   "type": "object",
   "properties": {
     "profileName": {
@@ -41,6 +41,11 @@
         },
         "preferredName": {
           "type": "boolean"
+        },
+        "nativeName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Full name written in the person's native language or script."
         }
       },
       "additionalProperties": true
@@ -82,7 +87,13 @@
           "type": "string"
         },
         "phoneDeviceType": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "",
+            "Mobile",
+            "Home",
+            "Work"
+          ]
         }
       },
       "additionalProperties": true
@@ -146,6 +157,20 @@
           "graduationDate": {
             "type": "string",
             "format": "optional-date"
+          },
+          "classStanding": {
+            "type": "string",
+            "enum": [
+              "",
+              "freshman",
+              "sophomore",
+              "junior",
+              "senior",
+              "fifth_year",
+              "masters",
+              "doctoral"
+            ],
+            "description": "Current year in this program while attending; independent of degree level."
           }
         },
         "additionalProperties": true,
@@ -238,6 +263,9 @@
             }
           ]
         },
+        "atLeast18": {
+          "type": "boolean"
+        },
         "eligibilityUS": {
           "anyOf": [
             {
@@ -293,6 +321,20 @@
               ]
             }
           ]
+        },
+        "militaryService": {
+          "type": "string",
+          "enum": [
+            "",
+            "never",
+            "active",
+            "guard_reserve",
+            "veteran"
+          ],
+          "description": "Own military service: never served, active duty, National Guard or Reserve, or separated veteran."
+        },
+        "militarySpouse": {
+          "type": "boolean"
         },
         "hispanicOrLatino": {
           "anyOf": [
@@ -401,23 +443,52 @@
           "type": "string",
           "maxLength": 200
         },
-        "salaryPeriod": {
+        "salaryBaseRange": {
           "type": "string",
-          "maxLength": 200,
           "enum": [
             "",
-            "hourly",
-            "annual_base",
-            "annual_total"
+            "40000-60000",
+            "60000-80000",
+            "80000-100000",
+            "100000-120000",
+            "120000-140000",
+            "140000-160000",
+            "160000-180000",
+            "180000-200000",
+            "200000-250000",
+            "250000-300000",
+            "300000+"
           ]
         },
-        "salaryMin": {
+        "salaryTotalRange": {
           "type": "string",
-          "maxLength": 200
+          "enum": [
+            "",
+            "40000-60000",
+            "60000-80000",
+            "80000-100000",
+            "100000-120000",
+            "120000-140000",
+            "140000-160000",
+            "160000-180000",
+            "180000-200000",
+            "200000-250000",
+            "250000-300000",
+            "300000+"
+          ]
         },
-        "salaryMax": {
+        "salaryHourlyRange": {
           "type": "string",
-          "maxLength": 200
+          "enum": [
+            "",
+            "15-20",
+            "20-30",
+            "30-40",
+            "40-50",
+            "50-70",
+            "70-90",
+            "90+"
+          ]
         },
         "pronouns": {
           "type": "string",
@@ -449,6 +520,54 @@
         "hasRelatedPeopleAtWork": {
           "type": "boolean"
         },
+        "experienceAnswers": {
+          "type": "string",
+          "enum": [
+            "",
+            "facts",
+            "related",
+            "positive"
+          ]
+        },
+        "marketingConsent": {
+          "type": "string",
+          "enum": [
+            "",
+            "yes",
+            "no"
+          ]
+        },
+        "contactMethod": {
+          "type": "string",
+          "enum": [
+            "",
+            "email",
+            "phone",
+            "text"
+          ]
+        },
+        "preferredLocations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "certificationStatus": {
+          "type": "string",
+          "enum": [
+            "",
+            "none",
+            "listed"
+          ]
+        },
+        "certifications": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
         "defaultAnswers": {
           "type": "array",
           "items": {
@@ -464,7 +583,10 @@
               "referral",
               "terms",
               "requirements",
-              "location"
+              "location",
+              "references",
+              "retention",
+              "arrangements"
             ]
           }
         },
@@ -483,11 +605,13 @@
           "kind": "salary",
           "when": "salaryPreference",
           "equals": "custom",
-          "minimum": "salaryMin",
-          "maximum": "salaryMax",
           "currency": "salaryCurrency",
-          "period": "salaryPeriod",
-          "message": "请填写有效的薪资金额、计薪方式和三位币种代码。"
+          "ranges": [
+            "salaryBaseRange",
+            "salaryTotalRange",
+            "salaryHourlyRange"
+          ],
+          "message": "请选择至少一个薪资区间，并填写三位币种代码。"
         }
       ]
     },
@@ -1004,6 +1128,9 @@
     "referral": "内推：无",
     "terms": "常规招聘流程同意及申请信息真实性声明：同意",
     "requirements": "愿意承担职位职责；不代表满足学历、年限、技能等事实要求",
-    "location": "为该职位搬迁、通勤或驻场：愿意"
+    "location": "为该职位搬迁（含自费）、通勤或驻场：愿意",
+    "references": "联系现任或前任雇主、推荐人做核实：同意",
+    "retention": "保留申请资料、考虑其他或将来的职位：同意",
+    "arrangements": "出差、排班、轮班、加班、驻场天数等工作安排：选最配合的选项"
   }
 }

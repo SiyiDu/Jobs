@@ -74,7 +74,7 @@ Deployed the private full-time/internship website at the existing domain, then s
 
 ## Scope reduction — 2026-09-14 PDT
 
-Deployed after explicit user approval. Four GitHub repositories still provide six full-time/internship streams; Simplify now admits only the three agreed README sections before ingestion. SpeedyApply subsection labels and normalized GitHub track filters are corrected. All six streams and both kinds with each of the three tracks passed live MCP checks. Pruned 35,897 unused retired source observations while preserving all 321 touched applications and audit/deduplication records. Verified fresh backups and rollback image/code are retained; the hourly timer is active. Full evidence and limits: `SCOPE-2026-09-14.md`.
+Deployed after explicit user approval. Four GitHub repositories still provide six full-time/internship streams; Simplify now admits only the three agreed README sections before ingestion. SpeedyApply subsection labels and normalized GitHub track filters are corrected. All six streams and both kinds with each of the three tracks passed live MCP checks. Pruned 35,897 unused retired source observations while preserving all 321 touched applications and audit/deduplication records. Verified fresh backups and rollback image/code are retained; the hourly timer is active. Full evidence and limits: `scope-2026-09-14.md`.
 
 ## Original deployment — 2026-09-09
 

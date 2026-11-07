@@ -9,6 +9,8 @@ from jobs_radar.field_answers import fields_input
 from test_answers import Client as LegacyClient, field, mapping, save, setup
 from test_simple_answers import Client as SimpleClient, answer
 
+pytestmark = pytest.mark.usefixtures('model_only')
+
 
 @pytest.mark.parametrize('length', [501, 742, 2000])
 def test_long_option_labels_are_preserved_with_distinct_endings(length):

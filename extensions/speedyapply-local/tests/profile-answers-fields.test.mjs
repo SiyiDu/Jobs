@@ -68,9 +68,7 @@ const profile = (extra = {}) => ({
     interviewLanguage: "Python",
     salaryPreference: "custom",
     salaryCurrency: "USD",
-    salaryPeriod: "annual_base",
-    salaryMin: "100000",
-    salaryMax: "120000",
+    salaryBaseRange: "100000-120000",
   },
   ...extra,
 });
@@ -527,15 +525,23 @@ test("typed answers: salary preserves units/currency/ranges and refuses conversi
     applicationData: {
       salaryPreference: "custom",
       salaryCurrency: "USD",
-      salaryPeriod: "annual_base",
-      salaryMin: "105000",
+      salaryBaseRange: "100000-120000",
+      salaryTotalRange: "300000+",
+      salaryHourlyRange: "50-70",
     },
   });
   assert.equal(
     answer("What is your expected annual base salary in USD?", fixed, {
       inputType: "number",
     }),
-    "105000",
+    "110000",
+    "a single amount is the range midpoint",
+  );
+  assert.equal(
+    answer("What is your expected hourly pay in USD?", fixed, {
+      inputType: "number",
+    }),
+    "60",
   );
   assert.equal(
     answer("What is your expected annual salary in USD?", fixed, {
@@ -543,10 +549,19 @@ test("typed answers: salary preserves units/currency/ranges and refuses conversi
     }),
     null,
   );
+  assert.equal(
+    answer("What is your expected annual total compensation?", fixed),
+    "USD 300000+ annual total compensation",
+  );
+  assert.equal(
+    answer("What are your salary expectations?", fixed),
+    null,
+    "several recorded bases need the question's basis",
+  );
   assert.equal(answer("Expected salary currency", fixed), "USD");
   assert.equal(
     answer("Minimum expected annual base salary in USD", fixed),
-    "USD 105000 annual base salary",
+    "USD 100000 annual base salary",
   );
   assert.equal(typedAnswer(api, "What is your current salary?", fixed), null);
   assert.equal(
@@ -562,8 +577,27 @@ test("typed answers: salary preserves units/currency/ranges and refuses conversi
     "USD 100000–120000 annual base salary",
   );
   assert.equal(
+    api.select(result, ["USD 90k-115k", "USD 115k-140k", "USD 140k+"]),
+    "USD 90k-115k",
+    "the option overlapping the recorded range most",
+  );
+  assert.equal(
+    api.select(result, ["USD 90000-110000", "USD 110000-130000"]),
+    null,
+    "an equal overlap is left open",
+  );
+  assert.equal(
     api.select(result, ["CAD 100000–120000 annual base salary"]),
     null,
+  );
+  const total = typedAnswer(
+    api,
+    "Expected annual total compensation in USD",
+    fixed,
+  );
+  assert.equal(
+    api.select(total, ["USD 250000-300000", "USD 300000 or more"]),
+    "USD 300000 or more",
   );
 });
 

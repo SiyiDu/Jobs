@@ -11,6 +11,7 @@ export type Profile = {
   "preferredMiddleName"?: string;
   "preferredLastName"?: string;
   "preferredName"?: boolean;
+  "nativeName"?: string;
   [key: string]: any;
 };
   "addressData": {
@@ -26,7 +27,7 @@ export type Profile = {
   "email"?: string;
   "phoneNumber"?: string;
   "phoneCountryCode"?: string;
-  "phoneDeviceType"?: string;
+  "phoneDeviceType"?: "" | "Mobile" | "Home" | "Work";
   [key: string]: any;
 };
   "jobData": Array<{
@@ -48,6 +49,7 @@ export type Profile = {
   "gpa"?: string;
   "currentlyAttending"?: boolean;
   "graduationDate"?: string;
+  "classStanding"?: "" | "freshman" | "sophomore" | "junior" | "senior" | "fifth_year" | "masters" | "doctoral";
   [key: string]: any;
 }>;
   "languageData": Array<{
@@ -74,10 +76,13 @@ export type Profile = {
   "gender"?: string;
   "ethnicity"?: string;
   "age"?: number | string;
+  "atLeast18"?: boolean;
   "eligibilityUS"?: boolean | "undisclosed" | "";
   "sponsorship"?: boolean | "undisclosed" | "";
   "disability"?: boolean | "undisclosed" | "";
   "veteran"?: boolean | "undisclosed" | "";
+  "militaryService"?: "" | "never" | "active" | "guard_reserve" | "veteran";
+  "militarySpouse"?: boolean;
   "hispanicOrLatino"?: boolean | "undisclosed" | "";
   "citizenships"?: Array<string>;
   "identityDefaults"?: "" | "cis_heterosexual" | "undisclosed";
@@ -93,9 +98,9 @@ export type Profile = {
   "visaStatus"?: string;
   "salaryPreference"?: "" | "posted_range" | "negotiable" | "custom";
   "salaryCurrency"?: string;
-  "salaryPeriod"?: "" | "hourly" | "annual_base" | "annual_total";
-  "salaryMin"?: string;
-  "salaryMax"?: string;
+  "salaryBaseRange"?: "" | "40000-60000" | "60000-80000" | "80000-100000" | "100000-120000" | "120000-140000" | "140000-160000" | "160000-180000" | "180000-200000" | "200000-250000" | "250000-300000" | "300000+";
+  "salaryTotalRange"?: "" | "40000-60000" | "60000-80000" | "80000-100000" | "100000-120000" | "120000-140000" | "140000-160000" | "160000-180000" | "180000-200000" | "200000-250000" | "250000-300000" | "300000+";
+  "salaryHourlyRange"?: "" | "15-20" | "20-30" | "30-40" | "40-50" | "50-70" | "70-90" | "90+";
   "pronouns"?: string;
   "interviewLanguage"?: string;
   "aiNotes"?: string;
@@ -105,7 +110,13 @@ export type Profile = {
   "willingToWorkOnsite"?: boolean;
   "willingToTravel"?: boolean;
   "hasRelatedPeopleAtWork"?: boolean;
-  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location">;
+  "experienceAnswers"?: "" | "facts" | "related" | "positive";
+  "marketingConsent"?: "" | "yes" | "no";
+  "contactMethod"?: "" | "email" | "phone" | "text";
+  "preferredLocations"?: Array<string>;
+  "certificationStatus"?: "" | "none" | "listed";
+  "certifications"?: Array<string>;
+  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location" | "references" | "retention" | "arrangements">;
   "defaultSource"?: string;
   "availableUntil"?: string;
 };
@@ -124,9 +135,9 @@ export type ApplicationDetails = {
   "visaStatus"?: string;
   "salaryPreference"?: "" | "posted_range" | "negotiable" | "custom";
   "salaryCurrency"?: string;
-  "salaryPeriod"?: "" | "hourly" | "annual_base" | "annual_total";
-  "salaryMin"?: string;
-  "salaryMax"?: string;
+  "salaryBaseRange"?: "" | "40000-60000" | "60000-80000" | "80000-100000" | "100000-120000" | "120000-140000" | "140000-160000" | "160000-180000" | "180000-200000" | "200000-250000" | "250000-300000" | "300000+";
+  "salaryTotalRange"?: "" | "40000-60000" | "60000-80000" | "80000-100000" | "100000-120000" | "120000-140000" | "140000-160000" | "160000-180000" | "180000-200000" | "200000-250000" | "250000-300000" | "300000+";
+  "salaryHourlyRange"?: "" | "15-20" | "20-30" | "30-40" | "40-50" | "50-70" | "70-90" | "90+";
   "pronouns"?: string;
   "interviewLanguage"?: string;
   "aiNotes"?: string;
@@ -136,7 +147,13 @@ export type ApplicationDetails = {
   "willingToWorkOnsite"?: boolean;
   "willingToTravel"?: boolean;
   "hasRelatedPeopleAtWork"?: boolean;
-  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location">;
+  "experienceAnswers"?: "" | "facts" | "related" | "positive";
+  "marketingConsent"?: "" | "yes" | "no";
+  "contactMethod"?: "" | "email" | "phone" | "text";
+  "preferredLocations"?: Array<string>;
+  "certificationStatus"?: "" | "none" | "listed";
+  "certifications"?: Array<string>;
+  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location" | "references" | "retention" | "arrangements">;
   "defaultSource"?: string;
   "availableUntil"?: string;
 };

@@ -1,6 +1,6 @@
 """Positive application facts for the current employer; absence is never a No."""
 import json
-from .answer_memory import company_key
+from .answer_context import company_key
 from .job_match import job_key
 
 

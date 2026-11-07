@@ -5,7 +5,7 @@ import copy
 import re
 from datetime import datetime, timezone
 
-from .answer_memory import request_context
+from .answer_context import request_context
 from .management import Management
 from .profiles import Profiles, ProfileConflict
 

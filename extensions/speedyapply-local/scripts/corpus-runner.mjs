@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createHash } from "node:crypto";
-import { readerSource } from "./repro-runner.mjs";
+import { readerSource } from "./reader-source.mjs";
 import { historyDate } from "../src/custom/history-date.js";
 import {
   mountCorpus,

@@ -64,6 +64,7 @@ export function ProfilePersonal({
         />
         {(
           [
+            ["employmentData", "atLeast18", "已满 18 岁"],
             ["employmentData", "eligibilityUS", "目前有美国工作许可"],
             ["applicationData", "sponsorshipNow", "现在需要雇主担保"],
             ["applicationData", "sponsorshipFuture", "未来需要雇主担保"],
@@ -141,6 +142,26 @@ export function ProfilePersonal({
             onChange={(v) => set("employmentData", key, v)}
           />
         ))}
+        <Choice
+          label="本人服役情况"
+          value={emp.militaryService}
+          options={{
+            "": "未填写",
+            never: "从未服役",
+            active: "现役",
+            guard_reserve: "国民警卫队或预备役",
+            veteran: "已退役",
+          }}
+          onChange={(v) => set("employmentData", "militaryService", v || undefined)}
+        />
+        <Choice
+          label="军人配偶"
+          options={boolChoices}
+          value={emp.militarySpouse === undefined ? "" : String(emp.militarySpouse)}
+          onChange={(v) =>
+            set("employmentData", "militarySpouse", v === "" ? undefined : v === "true")
+          }
+        />
         {[
           ["hispanicOrLatino", "西班牙裔或拉丁裔"],
           ["disability", "目前存在残疾"],
@@ -216,7 +237,61 @@ export function ProfilePreferences({
     onChange({ ...p, applicationData: next });
   };
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className="space-y-5">
+      <div className="space-y-3">
+        <h3 className="font-medium">答题方式</h3>
+        <p className="text-sm text-muted">
+          这些选择会作为你的固定答法交给 AI，不需要另写说明。
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Choice
+            label="经历题"
+            value={app.experienceAnswers}
+            options={{
+              "": "未设置",
+              facts: "按资料事实，资料没写的留给我",
+              related: "课程、项目、实习等相关经历都算",
+              positive: "一律正向（年限、证书、学历等硬性事实除外）",
+            }}
+            onChange={(v) => set("experienceAnswers", v || undefined)}
+          />
+          <Choice
+            label="营销邮件和人才社区订阅"
+            value={app.marketingConsent}
+            options={{
+              "": "未设置",
+              yes: "订阅",
+              no: "不订阅（不影响申请沟通和保留资料）",
+            }}
+            onChange={(v) => set("marketingConsent", v || undefined)}
+          />
+          <Choice
+            label="首选联系方式"
+            value={app.contactMethod}
+            options={{ "": "未填写", email: "邮件", phone: "电话", text: "短信" }}
+            onChange={(v) => set("contactMethod", v || undefined)}
+          />
+          <Choice
+            label="证书或执照"
+            value={app.certificationStatus}
+            options={{ "": "未填写", none: "没有", listed: "有" }}
+            onChange={(v) => set("certificationStatus", v || undefined)}
+          />
+        </div>
+        {app.certificationStatus === "listed" && (
+          <Tags
+            label="证书或执照名称"
+            value={app.certifications || []}
+            onChange={(v) => set("certifications", v)}
+          />
+        )}
+        <Tags
+          label="首选工作地点（按优先顺序添加）"
+          value={app.preferredLocations || []}
+          onChange={(v) => set("preferredLocations", v)}
+        />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
       {[
         ["willingToRelocate", "愿意搬迁"],
         ["willingToWorkOnsite", "愿意到办公室工作"],
@@ -273,38 +348,43 @@ export function ProfilePreferences({
           "": "未填写",
           posted_range: "接受岗位公布范围",
           negotiable: "可协商",
-          custom: "指定金额或范围",
+          custom: "指定区间",
         }}
-        onChange={(v) => set("salaryPreference", v)}
+        onChange={(v) => {
+          const next: Record<string, any> = { ...app, salaryPreference: v };
+          if (v === "custom" && !next.salaryCurrency) next.salaryCurrency = "USD";
+          onChange({ ...p, applicationData: next });
+        }}
       />
       {app.salaryPreference === "custom" && (
         <>
-          <Field
-            label="金额或下限"
-            value={app.salaryMin}
-            onChange={(v) => set("salaryMin", v)}
-          />
-          <Field
-            label="上限（可选）"
-            value={app.salaryMax}
-            onChange={(v) => set("salaryMax", v)}
-          />
           <Field
             label="货币代码"
             value={app.salaryCurrency}
             onChange={(v) => set("salaryCurrency", v.toUpperCase())}
           />
-          <Choice
-            label="薪资口径"
-            value={app.salaryPeriod}
-            options={{
-              "": "未填写",
-              hourly: "时薪",
-              annual_base: "年基本工资",
-              annual_total: "年总包",
-            }}
-            onChange={(v) => set("salaryPeriod", v)}
-          />
+          {(
+            [
+              ["salaryBaseRange", "全职年基本工资"],
+              ["salaryTotalRange", "全职年总包"],
+              ["salaryHourlyRange", "实习时薪"],
+            ] as const
+          ).map(([key, label]) => (
+            <Choice
+              key={key}
+              label={label}
+              value={app[key]}
+              options={{
+                "": "不填",
+                ...Object.fromEntries(
+                  schema.properties.applicationData.properties[key].enum
+                    .filter(Boolean)
+                    .map((v: string) => [v, rangeLabel(v, key === "salaryHourlyRange")]),
+                ),
+              }}
+              onChange={(v) => set(key, v || undefined)}
+            />
+          ))}
         </>
       )}
       <Field
@@ -317,6 +397,15 @@ export function ProfilePreferences({
         value={app.defaultSource}
         onChange={(v) => set("defaultSource", v)}
       />
+      </div>
     </div>
   );
+}
+function rangeLabel(value: string, hourly: boolean) {
+  const [low, high] = value.replace("+", "").split("-").map(Number);
+  const money = (n: number) => (hourly ? "$" + n : "$" + n / 1000 + "k");
+  const unit = hourly ? "/小时" : "";
+  return high
+    ? money(low) + "–" + money(high).slice(1) + unit
+    : money(low) + unit + " 以上";
 }

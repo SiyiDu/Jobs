@@ -25,6 +25,9 @@ payload=json.load(sys.stdin)
 class Client:
  async def post(self,url,json):
   field=payload['fields'][0]
+  if url.endswith('/decisions'):
+   choice='c%d'%[o['value'] for o in field['options']].index('yes')
+   return httpx.Response(200,json={'answers':[dict(name=field['fieldId'],type='choice',choice=choice,confidence=0.99)]})
   if payload['flow']=='simple':
    body={'answers':{field['fieldId']:dict(kind='answer',value='yes',questionZh='是否有美国工作许可',answerZh='是',reasonZh='资料明确记录有工作许可',jobSpecific=False,signingDate=False)}}
   else:

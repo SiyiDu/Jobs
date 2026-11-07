@@ -788,6 +788,7 @@ export function initializeProfileAnswers() {
       recruitingSource:
         JobsAnswerPolicy.fillingDefaults.recruitingSource.preferred,
     });
+    const phoneConceptMarker = "phone-type:";
     function phoneTypeSpec(value) {
       value = String(value ?? "").trim() || defaults.phoneDeviceType;
       const result = literalSpec("phone_type", value);
@@ -803,7 +804,26 @@ export function initializeProfileAnswers() {
         group.some((alias) => normalize(alias) === normalize(value)),
       );
       if (aliases) result.tiers = [aliases];
+      // Sites name the same device differently ("Home Cellular", "Pers
+      // Mobile"); after the exact wording, match the phone-type concept.
+      const concept = phoneConcept(value);
+      if (concept) {
+        result.tiers.push([phoneConceptMarker + concept]);
+        result.equals = (label, alias) =>
+          alias.startsWith(phoneConceptMarker)
+            ? phoneConcept(label) === alias.slice(phoneConceptMarker.length)
+            : JobsOptionMatch.loose(label) === JobsOptionMatch.loose(alias);
+      }
       return result;
+    }
+    function phoneConcept(label) {
+      const text = normalize(label);
+      if (/\b(?:mobile|cell|cellular|wireless|smartphone)\b/.test(text))
+        return "mobile";
+      if (/\b(?:home|residence|residential|landline|house)\b/.test(text))
+        return "home";
+      if (/\b(?:work|business|office)\b/.test(text)) return "work";
+      return "";
     }
     /** @param {string} value @param {{fluent?:boolean}} [options] */
     function languageSpec(value, { fluent } = {}) {
@@ -1205,9 +1225,9 @@ export function initializeProfileAnswers() {
         facts: [
           "applicationData.salaryPreference",
           "applicationData.salaryCurrency",
-          "applicationData.salaryPeriod",
-          "applicationData.salaryMin",
-          "applicationData.salaryMax",
+          "applicationData.salaryBaseRange",
+          "applicationData.salaryTotalRange",
+          "applicationData.salaryHourlyRange",
         ],
         strictness: "exact-fact",
         resolve: resolveProfileRule,
@@ -1884,8 +1904,7 @@ export function initializeProfileAnswers() {
         if (!preference) return missing();
         const period = salaryPeriod(question) || context.salaryPeriod || null,
           currency = salaryCurrency(question) || context.salaryCurrency || null;
-        const storedPeriod = application.salaryPeriod,
-          storedCurrency = application.salaryCurrency;
+        const storedCurrency = application.salaryCurrency;
         const numeric = context.inputType === "number";
         if (preference !== "custom") {
           if (rule.salaryPart !== "expectation" || numeric)
@@ -1911,24 +1930,36 @@ export function initializeProfileAnswers() {
         }
         if (currency && currency !== storedCurrency)
           return missing("salary_currency_mismatch");
-        if (
-          period &&
-          period !== storedPeriod &&
-          !(period === "annual" && /^annual_/.test(storedPeriod)) &&
-          !(period === "base" && storedPeriod === "annual_base")
-        )
+        if (rule.salaryPart === "currency")
+          return present(storedCurrency)
+            ? answered(storedCurrency)
+            : missing("incomplete_salary");
+        // One recorded range per pay basis. Plain "annual" or "base" means the
+        // base salary; a question naming no basis uses the only recorded range.
+        const ranges = {
+          annual_base: application.salaryBaseRange,
+          annual_total: application.salaryTotalRange,
+          hourly: application.salaryHourlyRange,
+        };
+        const recorded = Object.keys(ranges).filter((key) =>
+          present(ranges[key]),
+        );
+        const storedPeriod =
+          period === "annual" || period === "base"
+            ? "annual_base"
+            : period || (recorded.length === 1 ? recorded[0] : null);
+        if (!storedPeriod) return missing("salary_period_unspecified");
+        if (!present(ranges[storedPeriod]))
           return missing("salary_period_mismatch");
-        const minimum = application.salaryMin,
-          maximum = application.salaryMax;
+        const [minimum, maximum = ""] = ranges[storedPeriod]
+          .replace("+", "")
+          .split("-");
         if (
-          !present(minimum) ||
-          !/^\d+(?:\.\d{1,2})?$/.test(minimum) ||
+          !/^\d+$/.test(minimum) ||
           Number(minimum) <= 0 ||
-          !present(storedCurrency) ||
-          !storedPeriod
+          !present(storedCurrency)
         )
           return missing("incomplete_salary");
-        if (rule.salaryPart === "currency") return answered(storedCurrency);
         if (rule.salaryPart === "period")
           return answered(
             {
@@ -1939,25 +1970,26 @@ export function initializeProfileAnswers() {
           );
         if (rule.salaryPart === "maximum" && !present(maximum))
           return missing("salary_maximum_unspecified");
+        const amountOnly =
+          numeric ||
+          /\b(?:number|numeric|amount only|digits)\b/.test(normalize(question));
+        // A single amount is the range midpoint (the floor of an open range).
         const amount =
           rule.salaryPart === "maximum"
             ? maximum
             : rule.salaryPart === "minimum"
               ? minimum
-              : present(maximum) && maximum !== minimum
-                ? `${minimum}–${maximum}`
-                : minimum;
-        const amountOnly =
-          numeric ||
-          /\b(?:number|numeric|amount only|digits)\b/.test(normalize(question));
+              : amountOnly
+                ? present(maximum)
+                  ? String(Math.round((Number(minimum) + Number(maximum)) / 2))
+                  : minimum
+                : present(maximum)
+                  ? `${minimum}–${maximum}`
+                  : `${minimum}+`;
         // A number-only answer loses the currency and pay unit; require both from the form.
         if (
           amountOnly &&
-          (!period ||
-            !currency ||
-            period === "annual" ||
-            period === "base" ||
-            /[–]/.test(amount))
+          (!period || !currency || period === "annual" || period === "base")
         )
           return missing("salary_numeric_context_incomplete");
         const suffix = {
@@ -1973,7 +2005,10 @@ export function initializeProfileAnswers() {
           salaryCurrency: storedCurrency,
           salaryPeriod: storedPeriod,
           salaryMin: Number(minimum),
-          salaryMax: present(maximum) ? Number(maximum) : Number(minimum),
+          // An open range ("300000+") counts a quarter above its floor for overlap.
+          salaryMax: present(maximum)
+            ? Number(maximum)
+            : Math.round(Number(minimum) * 1.25),
           salaryAmountOnly: amountOnly,
         });
       },
@@ -2829,6 +2864,46 @@ export function initializeProfileAnswers() {
         requestedCountry(text, {}, result.country) === result.country
       );
     }
+    // The option overlapping the recorded salary range most; a tie is left open.
+    function salaryOption(result, labels) {
+      const overlaps = labels.map((label) => {
+        const period = salaryPeriod(label) || salaryPeriod(result.question),
+          currency = salaryCurrency(label) || salaryCurrency(result.question);
+        if (
+          !(
+            period === result.salaryPeriod ||
+            (period === "annual" && result.salaryPeriod === "annual_base")
+          ) ||
+          currency !== result.salaryCurrency
+        )
+          return -1;
+        const text = normalize(label).replace(/,/g, ""),
+          numbers = (text.match(/\d+(?:\.\d+)?k?/g) || []).map(
+            (n) => parseFloat(n) * (n.endsWith("k") ? 1000 : 1),
+          );
+        const [low, high] =
+          numbers.length === 2 && /[–—-]|\bto\b/.test(text)
+            ? numbers
+            : numbers.length === 1 &&
+                /\+|\b(?:or more|and above|above|over)\b/.test(text)
+              ? [numbers[0], Infinity]
+              : numbers.length === 1 &&
+                  /\b(?:under|below|less than|up to)\b/.test(text)
+                ? [0, numbers[0]]
+                : numbers.length === 1
+                  ? [numbers[0], numbers[0]]
+                  : [NaN, NaN];
+        if (!(low <= high)) return -1;
+        if (low === high)
+          return low >= result.salaryMin && low <= result.salaryMax ? 0 : -1;
+        const overlap =
+          Math.min(high, result.salaryMax) - Math.max(low, result.salaryMin);
+        return overlap > 0 ? overlap : -1;
+      });
+      const best = Math.max(...overlaps);
+      const selected = labels.filter((_, index) => overlaps[index] === best);
+      return best >= 0 && selected.length === 1 ? selected[0] : null;
+    }
     function selectAdditional(result, labels) {
       if (!result?.answer) return null;
       if (!labels?.length) return result.answer;
@@ -2949,29 +3024,8 @@ export function initializeProfileAnswers() {
         });
         return selected.length === 1 ? selected[0] : null;
       }
-      if (result.topic === "salary" && result.salaryPreference === "custom") {
-        const selected = labels.filter((label) => {
-          const period = salaryPeriod(label) || salaryPeriod(result.question),
-            currency = salaryCurrency(label) || salaryCurrency(result.question);
-          if (
-            period !== result.salaryPeriod ||
-            currency !== result.salaryCurrency
-          )
-            return false;
-          const text = normalize(label).replace(/,/g, ""),
-            numbers = text.match(/\d+(?:\.\d+)?/g)?.map(Number) || [];
-          if (numbers.length === 1)
-            return (
-              result.salaryMin === result.salaryMax &&
-              numbers[0] === result.salaryMin
-            );
-          if (numbers.length !== 2 || !/[–—-]|\bto\b/.test(text)) return false;
-          return (
-            numbers[0] <= result.salaryMin && result.salaryMax <= numbers[1]
-          );
-        });
-        return selected.length === 1 ? selected[0] : null;
-      }
+      if (result.topic === "salary" && result.salaryPreference === "custom")
+        return salaryOption(result, labels);
       if (result.kind === "boolean") {
         const long = labels.filter((label) => {
           const text = normalize(label),

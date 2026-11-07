@@ -1,18 +1,19 @@
-"""Saved answer, private cache, one model call, or an explicit unknown."""
+"""Saved answer, private cache, a confident decision or one model call, or an explicit unknown."""
 import asyncio
 import json
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import httpx
-from . import ai_answers
+from . import ai_answers, decision_answers
 from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
 from .luna_screening import MODEL, api_key
+from .answer_defaults import academic_year
 from .profile_text import render_profile
 from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
@@ -43,7 +44,9 @@ class SimpleAnswers:
             if _exact_date(supplied): today = supplied
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context)
-        cache = await database(AnswerCache,self.store,[pid,version,MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),context['country']])
+        cache = await database(AnswerCache,self.store,[pid,version,MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
+            decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
+            academic_year(date.fromisoformat(today))])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
         job['applicationHistory'] = await database(application_history,self.store,context)
@@ -56,7 +59,7 @@ class SimpleAnswers:
         job['additionalContext']=stable_context
         job['formContext']=validated['formContext']
         # Whole-page prose is model input, not stable job identity for the cache.
-        readable = render_profile(profile); answers = {}; pending = []
+        readable = render_profile(profile,date.fromisoformat(today)); answers = {}; pending = []
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
         for field in fields:
             saved = memory.exact(field)
@@ -79,27 +82,42 @@ class SimpleAnswers:
         async def run(active):
             if pending:
                 if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
-                failure = 'ai_unavailable'; generated = {}
-                if active:
-                    usage.update(modelCalls=1,modelFields=len(pending))
-                    try:
-                        body = await ai_answers.generate(active,MODEL,pending,{
-                            'profile':readable,'pastAnswers':memory.candidates(),
-                            'job':context,'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today,'fields':pending})
-                        generated = ai_answers.model_rows(body,pending)
-                        failure = 'answer_missing'
-                    except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
-                        failures.append(record_failure(error,rid,'simple'))
+                decided = [f for f in pending if decision_answers.eligible(f)]
+                modeled = [f for f in pending if not decision_answers.eligible(f)]
+                shared = {'profile':readable,'pastAnswers':memory.candidates(),'job':context,
+                          'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
+                if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))
+                def unavailable(field, failure):
+                    return result(field,pid,version,interruptionReason=failure,reasonZh={
+                        'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
+                        'answer_missing':'AI 没有返回这道题的有效回答，请重试'}[failure])
+                async def model():
+                    if not modeled: return
+                    failure = 'ai_unavailable'; generated = {}
+                    if active:
+                        try:
+                            body = await ai_answers.generate(active,MODEL,modeled,{**shared,'fields':modeled})
+                            generated = ai_answers.model_rows(body,modeled)
+                            failure = 'answer_missing'
+                        except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
+                            failures.append(record_failure(error,rid,'simple'))
+                    for field in modeled:
+                        sources = readable + '\n'.join(r['answer'] for r in memory.candidates(field))
+                        dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
+                        raw = generated.get(field['fieldId'])
+                        answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)
+                async def decide():
+                    if not decided: return
+                    rows = None
+                    if active:
+                        try: rows = await decision_answers.decide(active,MODEL,decided,shared)
+                        except ValueError as error: failures.append(record_failure(error,rid,'decisions'))
+                    for field in decided:
+                        answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
+                                                     if rows is not None else unavailable(field,'ai_unavailable'))
+                await asyncio.gather(model(),decide())
                 for field in pending:
-                    sources = readable + '\n'.join(r['answer'] for r in memory.candidates(field))
-                    dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
-                    raw = generated.get(field['fieldId'])
-                    row = ai_answers.checked(raw,field,pid,version,dates,today) if raw else result(
-                        field,pid,version,interruptionReason=failure,reasonZh={
-                            'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
-                            'answer_missing':'AI 没有返回这道题的有效回答，请重试'}[failure])
-                    answers[field['fieldId']] = row
-                    await bookkeeping(cache.put,field,job,row,memory.fingerprint(field))
+                    await bookkeeping(cache.put,field,job,answers[field['fieldId']],memory.fingerprint(field))
             for field in fields:
                 if not await database(memory.current,field):
                     answers[field['fieldId']] = result(field,pid,version,interruptionReason='saved_answer_changed',

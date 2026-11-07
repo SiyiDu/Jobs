@@ -69,9 +69,24 @@ test("ordinary phone defaults run locally; unfamiliar labels retain AI fallback"
     }).answer,
     "Home",
   );
+  // Different site wording for the same device matches its phone-type concept.
+  assert.equal(
+    decide("Phone type", ["Home", "Home Cellular"]).answer,
+    "Home Cellular",
+  );
+  assert.equal(
+    decide("Phone type", ["Main", "Pers Mobile"]).answer,
+    "Pers Mobile",
+  );
+  assert.equal(
+    decide("Phone type", ["Home Landline", "Home Cellular"], {
+      contactData: { phoneDeviceType: "Home" },
+    }).answer,
+    "Home Landline",
+  );
   for (const labels of [
-    ["Home", "Home Cellular"],
-    ["Main", "Pers Mobile"],
+    ["Personal", "Other"],
+    ["Home Cellular", "Business Mobile"],
     ["Unknown vendor category"],
   ]) {
     const result = decide("Phone type", labels);

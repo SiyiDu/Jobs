@@ -1,6 +1,5 @@
 """Profile validation and answer projection from the server-owned JSON Schema."""
 from datetime import date
-from decimal import Decimal
 import copy
 import json
 from pathlib import Path
@@ -37,13 +36,8 @@ def invariants(validator, rules, instance, schema):
                 yield ValidationError(rule["message"])
         elif rule["kind"] == "salary" and instance.get(rule["when"]) == rule["equals"]:
             currency = instance.get(rule["currency"], "")
-            minimum = instance.get(rule["minimum"], "")
-            maximum = instance.get(rule["maximum"], "")
-            valid_amount = lambda value: isinstance(value, str) and bool(re.fullmatch(r"[0-9]+(?:\.[0-9]{1,2})?", value)) and Decimal(value) > 0
-            if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency) or not instance.get(rule["period"]) or not valid_amount(minimum) or maximum and not valid_amount(maximum):
+            if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency) or not any(instance.get(key) for key in rule["ranges"]):
                 yield ValidationError(rule["message"])
-            elif maximum and Decimal(maximum) < Decimal(minimum):
-                yield ValidationError("薪资上限不能低于下限。")
 
 
 Validator = validators.extend(Draft202012Validator, {"x-invariants": invariants})

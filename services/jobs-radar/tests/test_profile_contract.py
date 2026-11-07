@@ -42,17 +42,16 @@ def cases():
         ("bad root", {"skillsData": False}, False),
         ("schema version is metadata", {"schema_version": 100}, False),
     ]
-    salary = dict(salaryPreference="custom", salaryCurrency="USD", salaryPeriod="annual_base", salaryMin="90000", salaryMax="110000")
+    salary = dict(salaryPreference="custom", salaryCurrency="USD", salaryBaseRange="80000-100000")
     for name, change, valid in changes:
         values.append((name, {**copy.deepcopy(base), **change}, valid))
     for name, change, valid in [
-        ("salary valid", {}, True), ("salary equal", {"salaryMax": "90000.00"}, True),
-        ("salary inverted", {"salaryMax": "89999.99"}, False),
+        ("salary valid", {}, True), ("salary hourly only", {"salaryBaseRange": "", "salaryHourlyRange": "50-70"}, True),
+        ("salary total open-ended", {"salaryTotalRange": "300000+"}, True),
         ("salary invalid currency", {"salaryCurrency": "usd"}, False),
-        ("salary missing period", {"salaryPeriod": ""}, False),
-        ("salary zero", {"salaryMin": "000.00"}, False),
-        ("salary precision", {"salaryMin": "1.001"}, False),
-        ("salary exact high precision", {"salaryMin": "9007199254740992.99", "salaryMax": "9007199254740992.98"}, False),
+        ("salary without a range", {"salaryBaseRange": ""}, False),
+        ("salary range outside the choices", {"salaryBaseRange": "90000-110000"}, False),
+        ("salary removed amount fields", {"salaryMin": "90000"}, False),
     ]:
         values.append((name, {**copy.deepcopy(base), "applicationData": {**salary, **change}}, valid))
     return values

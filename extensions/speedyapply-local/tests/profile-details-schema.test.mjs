@@ -62,8 +62,8 @@ test("actual extension Profile parser retains new details, precise graduation da
       sponsorshipFuture: true,
       salaryPreference: "custom",
       salaryCurrency: "USD",
-      salaryPeriod: "hourly",
-      salaryMin: "40",
+      salaryHourlyRange: "40-50",
+      experienceAnswers: "positive",
       pronouns: "They/them",
       aiNotes: "Confirmed preferences.",
     };

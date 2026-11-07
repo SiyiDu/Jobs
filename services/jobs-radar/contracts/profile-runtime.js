@@ -17,13 +17,6 @@ function makeProfileContract(schema) {
       [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
     );
   }
-  const amount = (value) =>
-    typeof value === "string" &&
-    /^[0-9]+(?:\.[0-9]{1,2})?$/.test(value) &&
-    /[1-9]/.test(value);
-  const cents = (value) =>
-    BigInt(value.split(".")[0]) * 100n +
-    BigInt((value.split(".")[1] || "").padEnd(2, "0"));
   function check(node, value, path) {
     if (node.anyOf) {
       if (
@@ -82,20 +75,13 @@ function makeProfileContract(schema) {
           value[rule.month] !== value[rule.date].slice(0, 7)
         )
           fail(path, rule.message);
-        if (rule.kind === "salary" && value[rule.when] === rule.equals) {
-          if (
-            !/^[A-Z]{3}$/.test(value[rule.currency] || "") ||
-            !value[rule.period] ||
-            !amount(value[rule.minimum]) ||
-            (value[rule.maximum] && !amount(value[rule.maximum]))
-          )
-            fail(path, rule.message);
-          if (
-            value[rule.maximum] &&
-            cents(value[rule.maximum]) < cents(value[rule.minimum])
-          )
-            fail(path, "薪资上限不能低于下限。");
-        }
+        if (
+          rule.kind === "salary" &&
+          value[rule.when] === rule.equals &&
+          (!/^[A-Z]{3}$/.test(value[rule.currency] || "") ||
+            !rule.ranges.some((key) => value[key]))
+        )
+          fail(path, rule.message);
       }
     }
   }

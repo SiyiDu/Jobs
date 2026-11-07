@@ -7,6 +7,8 @@ from jobs_radar.answer_transport import request_json, record_failure, AnswerProv
 from jobs_radar.answers import Answers
 from test_answers import setup, field
 
+pytestmark = pytest.mark.usefixtures('model_only')
+
 SECRET = 'PRIVATE_APPLICANT_TEXT_DO_NOT_LOG'
 
 class Client:

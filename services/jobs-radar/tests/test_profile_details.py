@@ -27,8 +27,9 @@ def enriched():
     p['educationData'][0]['graduationDate']='2027-05-17'
     p['applicationData']=dict(earliestStartDate='2027-06-01', weeklyHours='40', highestCompletedEducation='High School',
         visaStatus='F-1 OPT', sponsorshipNow=False, sponsorshipFuture=True,
-        salaryPreference='custom', salaryCurrency='USD', salaryPeriod='annual_base', salaryMin='90000',
-        salaryMax='120000', pronouns='They/them', interviewLanguage='Python', aiNotes='Confirmed preferences.')
+        salaryPreference='custom', salaryCurrency='USD', salaryBaseRange='80000-100000', salaryHourlyRange='40-50',
+        pronouns='They/them', interviewLanguage='Python', aiNotes='Confirmed preferences.', experienceAnswers='positive',
+        marketingConsent='no', contactMethod='email', preferredLocations=['Example City'], certificationStatus='none')
     return p
 
 
@@ -66,7 +67,8 @@ def test_changed_month_does_not_resurrect_stale_day(tmp_path):
     {'sponsorshipNow':'false'}, {'sponsorshipFuture':0}, {'sponsorshipNow':None},
     {'earliestStartDate':'2027-02-30'}, {'earliestStartDate':'2027-05'},
     {'weeklyHours':40}, {'weeklyHours':False}, {'weeklyHours':'0'}, {'weeklyHours':'25 hours'}, {'weeklyHours':'41'},
-    {'salaryPeriod':'monthly'}, {'salaryMin':'-1'}, {'salaryMax':'5'},
+    {'salaryPeriod':'annual_base'}, {'salaryMin':'90000'}, {'salaryBaseRange':'95000'}, {'salaryHourlyRange':'50'},
+    {'experienceAnswers':'always'}, {'marketingConsent':True}, {'preferredLocations':'Example City'}, {'certificationStatus':'some'},
     {'salaryCurrency':'usd'}, {'salaryPreference':'other'}, {'aiNotes':'x'*8001}, {'unexpected':'x'},
 ])
 def test_invalid_details_rejected(change):

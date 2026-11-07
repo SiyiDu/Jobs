@@ -9,7 +9,7 @@ import {
   same,
   type Profile as ProfileData,
 } from "./model";
-import { Dialog, Field, Menu, Upload, Toggle, download } from "./components";
+import { Choice, Dialog, Field, Menu, Upload, Toggle, download } from "./components";
 import { Tags } from "./ProfileWidgets";
 import { HistoryFields, readResume } from "./ProfileEditors";
 import { ProfilePersonal, ProfilePreferences } from "./ProfilePreferences";
@@ -487,6 +487,7 @@ function ProfileForm({
                 preferredFirstName: "常用名",
                 preferredMiddleName: "常用中间名",
                 preferredLastName: "常用姓",
+                nativeName: "母语姓名（如中文名）",
               })}
               <Toggle
                 label="使用常用名"
@@ -499,8 +500,17 @@ function ProfileForm({
                 email: "邮箱",
                 phoneCountryCode: "电话国家代码",
                 phoneNumber: "电话",
-                phoneDeviceType: "电话类型",
               })}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Choice
+                  label="电话类型"
+                  value={p.contactData.phoneDeviceType}
+                  options={{ "": "未填写", Mobile: "手机", Home: "家庭电话", Work: "工作电话" }}
+                  onChange={(v) =>
+                    part("contactData", { ...p.contactData, phoneDeviceType: v })
+                  }
+                />
+              </div>
               {textGroup("addressData", {
                 line1: "街道地址",
                 line2: "公寓或门牌补充",

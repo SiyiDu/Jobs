@@ -34,6 +34,7 @@ export function historyEventMetrics(type, detail) {
       "processingMs",
       "storageMs",
       "modelMs",
+      "decisionMs",
       "preparationMs",
     ]);
     const measured = Object.keys(timing).length ? { timing } : {};

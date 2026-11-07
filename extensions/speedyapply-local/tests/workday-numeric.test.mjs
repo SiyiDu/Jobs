@@ -112,13 +112,12 @@ test("Workday numeric semantics reach both answer sources and preserve an explic
     applicationData: {
       salaryPreference: "custom",
       salaryCurrency: "USD",
-      salaryPeriod: "annual_base",
-      salaryMin: "123456",
+      salaryBaseRange: "120000-140000",
     },
   });
   assert.equal(answers.length, 1);
   await h.w.JobsControlFields.chooseSpec(row.node, answers[0].optionSpec);
-  assert.equal(row.node.value, "123456");
+  assert.equal(row.node.value, "130000");
   assert.equal(h.reader.scan()[0].public.filled, true);
 });
 
