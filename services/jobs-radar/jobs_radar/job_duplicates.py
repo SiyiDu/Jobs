@@ -31,10 +31,12 @@ def preferred_job(c, ids):
         r['attempted_at'] is None, rank.get(r['status'], 9), r['first_seen'], r['id']))['id']
 
 
-def consolidate(c, dry_run=True, *, keys=None):
+def consolidate(c, dry_run=True, *, keys=None, index=None):
+    # A caller that already built the job index in this transaction passes it;
+    # only jobs rows define it, so record reattachment does not invalidate it.
     now = time.time()
     groups = []
-    for key, ids in job_index(c).items():
+    for key, ids in (job_index(c) if index is None else index).items():
         if keys is not None and key not in keys: continue
         if len(ids) < 2: continue
         ids = sorted(ids)

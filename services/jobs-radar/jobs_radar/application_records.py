@@ -253,7 +253,7 @@ def reconcile(c,job_ids=None):
     from .job_duplicates import consolidate
     selected = set(job_ids) if job_ids is not None else None
     keys = {key for key, ids in index.items() if selected is None or ids & selected}
-    consolidate(c, False, keys=keys)
+    consolidate(c, False, keys=keys, index=index)
     return changed
 
 
