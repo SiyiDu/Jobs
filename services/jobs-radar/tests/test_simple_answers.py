@@ -77,6 +77,14 @@ def test_cache_scope_profile_memory_and_job(tmp_path):
     c=Client([answer(jobSpecific=True)]); run(a,newer,c,jobUrl=url,jobCountry='GB')
     assert run(a,newer,c,jobUrl=url.replace('11111111','22222222'),jobCountry='GB')['answerUsage']['modelCalls']==1
 
+def test_cache_follows_the_answering_policy_text(tmp_path, monkeypatch):
+    import jobs_radar.simple_answers as simple
+    a,p=setup(tmp_path);c=Client([answer()]); url='https://jobs.ashbyhq.com/example/11111111-1111-1111-1111-111111111111/application'
+    run(a,p,c,jobUrl=url,jobCountry='US')
+    assert run(a,p,None,jobUrl=url,jobCountry='US')['answerUsage']['modelCalls']==0
+    monkeypatch.setattr(simple,'POLICY',{**simple.POLICY,'answerOptions':{}})
+    assert run(a,p,c,jobUrl=url,jobCountry='US')['answerUsage']['modelCalls']==1
+
 def test_all_historical_origins_are_model_inputs(tmp_path):
     a,p=setup(tmp_path)
     document(a,p,[{'question':field()['question'],'response':'No','origin':origin} for origin in ['person','agent','legacy']])

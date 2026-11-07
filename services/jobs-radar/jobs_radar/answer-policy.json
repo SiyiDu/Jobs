@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "description": "Shared application-answer policy. Contains no applicant facts. Both deterministic rules and model prompts reference these requirements.",
   "rules": {
     "personalFactsSource": "selected_profile",
@@ -64,7 +64,7 @@
       },
       "marketingConsent": {
         "yes": "Optional marketing, newsletters, job alerts, event invitations and talent-community mailing lists: subscribe.",
-        "no": "Optional marketing, newsletters, job alerts, event invitations and talent-community mailing lists: decline. This does not decline communication about my applications, data retention or consideration for other positions."
+        "no": "Optional marketing, newsletters, event invitations and talent-community mailing lists: decline. Being considered or contacted about other or future positions is recruiting contact, not marketing: accept it, even when the option also mentions company news."
       },
       "contactMethod": "Preferred contact method: {value}.",
       "preferredLocations": "Preferred work locations, most preferred first: {value}. For location choices, select offered options in this order; when several may be selected, select every listed location offered.",
@@ -83,7 +83,7 @@
       "workAuthorization": {
         "US citizen": "Work authorization: US citizen; authorized to work in the US for any employer without sponsorship, now and in the future.",
         "Green card": "Work authorization: US lawful permanent resident (green card); authorized to work in the US for any employer without sponsorship.",
-        "student": "Work authorization: {status} student. Currently authorized to work in the US through student work authorization (CPT or OPT), which depends on my student status and is time-limited; I am not a US citizen or permanent resident. Answer that I am legally authorized to work in the US; never claim unrestricted authorization or authorization for any employer.",
+        "student": "Work authorization: {status} student. Currently authorized to work in the US through student work authorization (CPT or OPT), which depends on my student status and is time-limited; I am not a US citizen or permanent resident. My valid {status} status lets me lawfully reside in the US, so I hold a valid visa and residence permit there. Answer that I am legally authorized to work in the US; never claim unrestricted authorization or authorization for any employer.",
         "employer": "Work authorization: {status}; authorized to work in the US only for my sponsoring employer, and changing employers requires sponsorship.",
         "other": "Work authorization status: {status}.",
         "unauthorized": "I am not currently authorized to work in the US.",

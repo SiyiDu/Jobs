@@ -7,7 +7,7 @@
 The extension sends the bound Profile ID and version with the current page's fields, form context and job. For each field the server uses the first of:
 
 1. an applicable saved answer for the exact question, recorded by the person, within its job/company/global and country scope;
-2. the private answer cache, keyed by Profile version, model, prompt and Decisions versions, threshold, country and academic year;
+2. the private answer cache, keyed by Profile version, answering-policy text, model, prompt and Decisions versions, threshold, country and academic year;
 3. one Decisions call for single-choice fields with 2–60 options and for single checkboxes, and one answer-model call (`gpt-6-luna`, Responses with a strict JSON schema, `store: false`) for text, multi-select and larger lists. The two calls run concurrently.
 
 Both calls receive the same readable Profile (`profile_text.render_profile`): structured facts, the applicant's answering settings, enabled standard declarations, filling preferences and the history-date convention, plus all saved answers with origin and scope, the job, the form context and today's date. Answering settings and declarations are fixed text in `jobs_radar/answer-policy.json`, selected by Profile options (`answer_defaults.answering_settings`). People choose options; they never write prompt text. The same text reaches agents as `answer_policy` from `get_profiles`.

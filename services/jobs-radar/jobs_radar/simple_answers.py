@@ -13,7 +13,7 @@ from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
 from .luna_screening import MODEL, api_key
-from .answer_defaults import academic_year
+from .answer_defaults import POLICY, academic_year
 from .profile_text import render_profile
 from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
@@ -44,7 +44,7 @@ class SimpleAnswers:
             if _exact_date(supplied): today = supplied
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context)
-        cache = await database(AnswerCache,self.store,[pid,version,MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
+        cache = await database(AnswerCache,self.store,[pid,version,digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
             decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
             academic_year(date.fromisoformat(today))])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
