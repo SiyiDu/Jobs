@@ -2,13 +2,14 @@ import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
+import { JobsPlatformConfig } from "./platform-config.js";
 
 export var JobsMenuControls;
 let initialized = false;
 export function initializeMenuControls() {
   if (initialized) return;
   initialized = true;
-  // Menu-backed controls (ADP, BambooHR, Dayforce). Every caller shares one
+  // Menu-backed controls (ADP, BambooHR, Dayforce, Select2). Every caller shares one
   // operation: a unique exact candidate and an actual committed value, never
   // editable search text.
   (() => {
@@ -38,8 +39,18 @@ export function initializeMenuControls() {
       return true;
     }
     const bambooSelector = '[data-menu-id][aria-haspopup="true"]';
+    const select2Selector = '.select2-selection--single[role="combobox"]';
+    function select2Backing(node) {
+      if (!node?.matches?.(select2Selector)) return null;
+      const select = node.closest(".select2-container")?.previousElementSibling;
+      return select?.matches("select.select2-hidden-accessible") &&
+        !select.multiple
+        ? select
+        : null;
+    }
     function kind(node) {
       if (!node?.matches) return null;
+      if (select2Backing(node)) return "select2-menu";
       if (
         node.matches(bambooSelector) &&
         node.matches('button,[role="button"]')
@@ -70,17 +81,21 @@ export function initializeMenuControls() {
       return [
         scope,
         ...scope.querySelectorAll(
-          bambooSelector + ',div.input-container,input[role="combobox"]',
+          bambooSelector +
+            ',div.input-container,input[role="combobox"],' +
+            select2Selector,
         ),
       ].filter((node) => isControl(node) && visible(node));
     }
     function host(node, type = kind(node)) {
+      if (type === "select2-menu") return node.closest(".select2-container");
       if (type === "dayforce-menu")
         return node.closest(".ant-select") || node.parentElement;
       if (type === "adp-menu") return node;
       return node.closest('[class*="multiSelect"]') || node.parentElement;
     }
     function backing(node) {
+      if (node.matches(select2Selector)) return select2Backing(node);
       let scope = host(node);
       for (
         let depth = 0;
@@ -100,16 +115,43 @@ export function initializeMenuControls() {
       return null;
     }
     function question(node) {
-      const doc = node.ownerDocument,
-        linked = text(node.getAttribute("aria-labelledby"))
-          .split(" ")
-          .filter(Boolean)
-          .map((id) => doc.getElementById(id)?.textContent || "")
-          .join(" ");
-      const native = backing(node),
-        input = node.matches("input")
-          ? node
-          : node.querySelector('input:not([type="hidden"])');
+      const doc = node.ownerDocument;
+      const native = backing(node);
+      if (kind(node) === "select2-menu") {
+        // Select2 labels its trigger with the current selection/placeholder.
+        // The original select owns the question and native constraints.
+        const textOnly = (element) => {
+          const copy = element?.cloneNode(true);
+          copy
+            ?.querySelectorAll("input,select,textarea,.select2-container")
+            .forEach((child) => child.remove());
+          return text(copy?.textContent);
+        };
+        const labelled = (element) =>
+          text(
+            (element.getAttribute("aria-labelledby") || "")
+              .split(/\s+/)
+              .map((id) => textOnly(doc.getElementById(id)))
+              .join(" ") ||
+              element.getAttribute("aria-label") ||
+              [...(element.labels || [])].map(textOnly).join(" "),
+          );
+        return text(
+          JobsPlatformConfig.detect(doc).question?.(native, false, {
+            doc,
+            textOnly,
+            labelled,
+          }) || labelled(native),
+        );
+      }
+      const linked = text(node.getAttribute("aria-labelledby"))
+        .split(" ")
+        .filter(Boolean)
+        .map((id) => doc.getElementById(id)?.textContent || "")
+        .join(" ");
+      const input = node.matches("input")
+        ? node
+        : node.querySelector('input:not([type="hidden"])');
       const direct =
         linked ||
         node.getAttribute("aria-label") ||
@@ -308,6 +350,7 @@ export function initializeMenuControls() {
             key,
             code: key,
             keyCode: key === "Enter" ? 13 : 27,
+            which: key === "Enter" ? 13 : 27,
             bubbles: true,
             cancelable: true,
           }),
@@ -381,7 +424,10 @@ export function initializeMenuControls() {
       perform = (action) => action(),
     ) {
       if (!current()) return false;
-      if (type === "bamboo-menu") {
+      if (type === "select2-menu") {
+        if (node.getAttribute("aria-expanded") !== "true")
+          perform(() => press(node, "Enter"));
+      } else if (type === "bamboo-menu") {
         perform(() => node.focus());
         for (let attempt = 0; attempt < 2 && current(); attempt++) {
           perform(() => press(node, "Enter"));
@@ -414,13 +460,15 @@ export function initializeMenuControls() {
     function candidateNodes(menu, type) {
       if (!menu) return [];
       const selector =
-        type === "bamboo-menu"
-          ? '[role="menuitem"]'
-          : type === "dayforce-menu"
-            ? 'div[role="option"]'
-            : menu.querySelector('[role="option"],li')
-              ? '[role="option"],li'
-              : "div";
+        type === "select2-menu"
+          ? ".select2-results__option[aria-selected]"
+          : type === "bamboo-menu"
+            ? '[role="menuitem"]'
+            : type === "dayforce-menu"
+              ? 'div[role="option"]'
+              : menu.querySelector('[role="option"],li')
+                ? '[role="option"],li'
+                : "div";
       return [...menu.querySelectorAll(selector)].filter(
         (option) =>
           visible(option) &&
@@ -497,7 +545,7 @@ export function initializeMenuControls() {
           expected = text(option.textContent);
         note("option_clicked", node, expected);
         await life.perform(async () => {
-          if (type === "adp-menu") mouse(option);
+          if (type === "adp-menu" || type === "select2-menu") mouse(option);
           else JobsPageActions.click(option);
         });
         const accepted = await until(
