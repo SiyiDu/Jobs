@@ -9,6 +9,20 @@ export function initializeSubmissionBackground() {
   (() => {
     const KEY = "jobsSubmissionGuardsV1";
     let serial = Promise.resolve();
+    // History API transitions (Ashby moving /company/job to /org-id/job)
+    // keep sender.url at the URL the document was created with. Only the exact
+    // sending document can report the live location it claims.
+    async function sameDocumentUrl(sender, url) {
+      if (JobsJobMatch.same(sender.url, url)) return true;
+      const live = await chrome.tabs
+        .sendMessage(
+          sender.tab.id,
+          { type: "jobs:document-check" },
+          { documentId: sender.documentId },
+        )
+        .catch(() => null);
+      return JobsJobMatch.same(live?.url, url);
+    }
     async function handle(message, sender) {
       const epoch = JobsPrivateSession.epoch;
       if (
@@ -19,7 +33,7 @@ export function initializeSubmissionBackground() {
       )
         throw Error("Application document required");
       const key = JobsJobMatch.key(message.url);
-      if (!key || !JobsJobMatch.same(sender.url, message.url))
+      if (!key || !(await sameDocumentUrl(sender, message.url)))
         throw Error("Application identity unavailable");
       const state = (await chrome.storage.local.get(KEY))[KEY] || {},
         observed = message.type === "jobs:submission-observed",

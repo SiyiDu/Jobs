@@ -835,6 +835,27 @@ function postingFixture(html = "") {
   return h;
 }
 
+test("JSON-LD posting title and employer are read as text, not as escaped HTML", async () => {
+  const posting = {
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: "Graduate &ndash; Data &amp; AI &lt;b&gt;Engineer&lt;/b&gt;",
+    hiringOrganization: { name: "Synthetic &amp; Partners" },
+    description: "<p>Posting description</p>",
+  };
+  const h = postingFixture(
+    `<script type="application/ld+json">${JSON.stringify(posting)}</script>`,
+  );
+  try {
+    const details = h.w.extractJob();
+    assert.equal(details.title, "Graduate – Data & AI <b>Engineer</b>");
+    assert.equal(details.company, "Synthetic & Partners");
+    assert.equal(h.w.document.querySelector("b"), null);
+  } finally {
+    h.close();
+  }
+});
+
 test("generic headings wait for posting content and stop reporting after entering account steps", async () => {
   const url = "https://fixture.icims.com/jobs/123/research-engineer/job";
   const h = fixture(url, '<h1 class="iCIMS_Header">Research Engineer</h1>');

@@ -394,18 +394,26 @@ export function extractJob(doc = document) {
   const detached = doc.createElement("template");
   detached.innerHTML = source;
   const description = detached.content.textContent.replace(/\s+/g, " ").trim();
+  // JSON-LD strings are often HTML-escaped by the page ("Data &amp; AI").
+  // A textarea parse decodes character references without creating markup.
+  const text = (value) => {
+    if (typeof value !== "string") return value;
+    const field = doc.createElement("textarea");
+    field.innerHTML = value;
+    return field.value;
+  };
   // Like the original posting reader, a generic heading needs posting content.
   // Login, registration and question headings alone are not job metadata.
   const observedTitle =
     [
-      json?.title,
+      text(json?.title),
       doc.querySelector(postingHeading)?.textContent,
       description ? doc.querySelector("h1")?.textContent : "",
     ]
       .map(jobsJobTitle)
       .find(Boolean) || "";
   // schema.org names the employer; display only.
-  const company = json?.hiringOrganization?.name;
+  const company = text(json?.hiringOrganization?.name);
   return {
     title: observedTitle,
     observedTitle,

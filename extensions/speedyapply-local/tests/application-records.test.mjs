@@ -33,7 +33,10 @@ function guardFixture(local = {}, options = {}) {
       },
     },
     tabs: {
-      sendMessage: async () => ({ active: true, url: options.liveUrl || url }),
+      sendMessage: async (tabId, message, target) => {
+        options.checks?.push(target.documentId);
+        return { active: true, url: options.liveUrl || url };
+      },
     },
   };
   const context = vm.createContext({
@@ -64,7 +67,7 @@ function guardFixture(local = {}, options = {}) {
     id: "jobs",
     documentId: "doc-1",
     tab: { id: 1, title: "Engineer" },
-    url,
+    url: options.createdUrl || url,
   };
   const request = (type, extra = {}, origin = sender) =>
     new Promise((resolve) =>
@@ -101,6 +104,31 @@ test("preparing a submit creates protection but no executed event; duplicate tab
     /待核实/,
   );
   assert.equal(restarted.events.length, 0);
+});
+test("a History API move to another company path is confirmed by the sending document", async () => {
+  // The document was created at /company-slug/job; Ashby then replaced its
+  // location with the organization path. Chrome keeps sender.url unchanged.
+  const createdUrl = url.replace("/example/", "/company-slug/"),
+    checks = [];
+  const h = guardFixture({}, { createdUrl, checks });
+  const id = (await h.request("jobs:submission-prepare")).data.id;
+  assert(id);
+  assert((await h.request("jobs:submission-attempted", { id })).data.ok);
+  assert.equal(h.events.length, 1);
+  assert(checks.length >= 2 && checks.every((doc) => doc === "doc-1"));
+  // A document whose live location is another posting stays rejected.
+  assert.match(
+    (
+      await guardFixture(
+        {},
+        {
+          createdUrl,
+          liveUrl: url.replace(/0001\/application$/, "0002/application"),
+        },
+      ).request("jobs:submission-prepare")
+    ).error,
+    /identity unavailable/,
+  );
 });
 test("simultaneous submit contenders produce one recoverable guard", async () => {
   const h = guardFixture(),
