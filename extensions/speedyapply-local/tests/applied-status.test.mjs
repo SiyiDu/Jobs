@@ -24,6 +24,11 @@ const url =
   "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_01879030";
 const quote = "You already applied to this job.";
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const ashbyUrl =
+  "https://jobs.ashbyhq.com/fixture/12345678-1234-1234-1234-123456789abc/application";
+const ashbyDuplicate =
+  "We’ve already received your application for this role, so there’s no need to apply again.";
+const ashbyNotice = `<div class="ashby-application-form-blocked-application-container"><div role="alert"><h2>We couldn't submit your application</h2><div><strong>Thank you for your interest!</strong><br>${ashbyDuplicate}<br>Your application is on file.</div></div></div>`;
 const amazonUrl =
   "https://account.amazon.jobs/en-US/applicant/jobs/12345678/summary?result=success";
 const amazonReceipt =
@@ -63,7 +68,10 @@ function page(
   w.JobsAutomatic = { cancel: () => {} };
   w.JobsPageSession = {
     root: () => w.document.body,
-    confirmed: () => confirmations++,
+    confirmed: (outcome) => {
+      confirmations++;
+      events.push(["outcome", outcome]);
+    },
   };
   w.chrome = {
     runtime: {
@@ -93,6 +101,45 @@ function page(
     change: () => listeners.forEach((fn) => fn({ jobsSyncV1: {} }, "local")),
   };
 }
+test("Ashby duplicate is observed on mount and reconnect without recording a new receipt", async (t) => {
+  for (const late of [true, false]) {
+    const h = page(t, late ? "<main></main>" : ashbyNotice, ashbyUrl);
+    if (late) h.w.document.querySelector("main").innerHTML = ashbyNotice;
+    await until(() => h.messages.at(-1) === "already-applied");
+    assert.equal(h.w.detectAppliedStatus(), null);
+    assert.equal(h.w.detectSubmittedNotice(), null);
+    assert.deepEqual(h.sent, []);
+    assert.deepEqual(h.events.at(-1), ["outcome", "already-applied"]);
+    h.w.dispatchEvent(new h.w.Event("focus"));
+    await tick();
+    assert.equal(h.confirmations(), 1);
+  }
+});
+test("Ashby duplicate requires an explicit visible result on the application route", async (t) => {
+  for (const [html, href] of [
+    [
+      ashbyNotice.replace(ashbyDuplicate, "The application limit was reached."),
+      ashbyUrl,
+    ],
+    [
+      ashbyNotice.replace(
+        ashbyDuplicate,
+        `<span hidden>${ashbyDuplicate}</span>`,
+      ),
+      ashbyUrl,
+    ],
+    [`<div style="display:none">${ashbyNotice}</div>`, ashbyUrl],
+    [`<p>${ashbyDuplicate}</p>`, ashbyUrl],
+    [ashbyNotice, ashbyUrl.replace(/\/application$/, "")],
+    [ashbyNotice, ashbyUrl.replace("ashbyhq.com", "example.test")],
+  ]) {
+    const h = page(t, html, href);
+    await tick();
+    assert.deepEqual(h.messages, []);
+    assert.deepEqual(h.sent, []);
+    assert.equal(h.confirmations(), 0);
+  }
+});
 test("SmartRecruiters' visible success page confirms without starting an adapter or reading a Profile", async (t) => {
   const h = page(t, smartHtml, smartUrl);
   await until(() => h.confirmations() === 1);

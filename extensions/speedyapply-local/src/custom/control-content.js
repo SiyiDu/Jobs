@@ -612,8 +612,8 @@ export function initializeControlContent() {
       window.addEventListener("pagehide", onPageHide, { once: true });
       const setMessage = (message, metadata = undefined) => {
         if (JobsPlatformConfig.appliedStatus(document)) {
-          phase = "confirmed";
-          options.setMessage("already-applied");
+          phase = "already-applied";
+          options.setMessage(phase);
           return;
         }
         phase = message || (submitted ? phase : "idle");
@@ -800,19 +800,24 @@ export function initializeControlContent() {
       attachStatus(presenter) {
         statusPresenter = presenter;
         if (submitted)
-          presenter(phase === "confirmed" ? "confirmed" : "submitting");
+          presenter(
+            ["confirmed", "already-applied"].includes(phase)
+              ? phase
+              : "submitting",
+          );
       },
       attempted: () => {
         submitted = true;
-        if (phase !== "confirmed") phase = "submitting";
+        if (!["confirmed", "already-applied"].includes(phase))
+          phase = "submitting";
         (statusPresenter || pipelineOptions?.setMessage)?.(phase);
       },
-      confirmed: () => {
+      confirmed: (outcome = "confirmed") => {
         submitted = true;
-        phase = "confirmed";
+        phase = outcome;
         // The site's receipt is the page's outcome; show it in the side panel
         // and the answer console instead of a blank or "ready" state.
-        (statusPresenter || pipelineOptions?.setMessage)?.("confirmed");
+        (statusPresenter || pipelineOptions?.setMessage)?.(outcome);
       },
     };
     JobsSubmissionGuard?.attach({

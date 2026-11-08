@@ -598,6 +598,46 @@ test("packaged JazzHR confirmation reports the receipt without starting the fill
   }
 });
 
+test("packaged Ashby duplicate replaces waiting status without saving a new application", async (t) => {
+  const h = await fixture(t, {
+    url: "https://jobs.ashbyhq.com/fixture/123/application",
+    html: "<main></main>",
+    saveApplications: true,
+    initialRun: "started",
+  });
+  const statuses = () => h.sent.filter((m) => m.type === "jobs:panel-status");
+  assert(await h.api.JobsDOMWait.until(() => statuses().length > 0));
+  h.api.JobsPageSession.attempted();
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => statuses().at(-1)?.phase === "submitting",
+    ),
+  );
+  h.w.document.querySelector("main").innerHTML = `
+    <div class="ashby-application-form-blocked-application-container">
+      <div role="alert"><h2>We couldn't submit your application</h2>
+        <div>We have already received your application for this role.</div>
+      </div>
+    </div>`;
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => statuses().at(-1)?.phase === "already-applied",
+    ),
+  );
+  assert.equal(statuses().at(-1).text, "网站显示已申请过");
+  assert.equal(statuses().at(-1).canFill, false);
+  assert(!statuses().some((m) => m.phase === "confirmed"));
+  assert(
+    !h.sent.some((m) =>
+      [
+        "saveApplication",
+        "jobs:applied-status-observed",
+        "jobs:submitted-notice-observed",
+      ].includes(m.type),
+    ),
+  );
+});
+
 test("packaged JazzHR ordinary application still starts autofill after confirmation support", async (t) => {
   const h = await fixture(t, {
     url: "https://fixture.applytojob.com/apply/AbC123xyZ9/Example-Engineer",

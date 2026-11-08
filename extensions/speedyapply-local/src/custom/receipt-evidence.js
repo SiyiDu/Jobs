@@ -46,6 +46,23 @@ function text(node) {
 const acceptance =
   /^(?:(?:Congratulations|Thank you for (?:applying|your application))[!.]\s*)?(?:(?:Your (?:job )?application|Application) (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)(?: successfully)?|We(?: have|'ve|’ve) received your (?:job )?application|You(?: have|'ve|’ve) (?:successfully )?submitted your (?:job )?application)(?:[!.](?=\s|$)|$)/i;
 
+export function ashbyAlreadyApplied(doc) {
+  if (
+    doc.location?.origin !== "https://jobs.ashbyhq.com" ||
+    !/^\/[^/]+\/[^/]+\/application\/?$/.test(doc.location.pathname)
+  )
+    return null;
+  for (const node of doc.querySelectorAll(
+    ".ashby-application-form-blocked-application-container [role='alert'] > div,.ashby-application-form-failure-container [role='alert'] > p",
+  )) {
+    const match = text(node).match(
+      /(?:^|[!.]\s*)(we(?: have|['’]ve) already received your (?:job )?application for this (?:role|job|position)|you(?: have|['’]ve)? already applied (?:for|to) this (?:role|job|position))(?=[,.!]|$)/i,
+    );
+    if (match) return { quote: match[1], node };
+  }
+  return null;
+}
+
 export function detectReceiptEvidence(doc) {
   const site = receiptSite(doc?.location?.href);
   if (!site) return null;

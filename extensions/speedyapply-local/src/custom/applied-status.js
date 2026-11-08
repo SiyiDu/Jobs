@@ -97,6 +97,22 @@ export function initializeAppliedStatus() {
   async function scan() {
     void scanNotice();
     if (stopped || pending) return;
+    const duplicate = JobsPlatformConfig.appliedStatus(document, "ashby");
+    if (duplicate) {
+      // This posting rejected a duplicate. Its earlier application may be
+      // tracked under a different posting URL.
+      if (message !== "already-applied" || messageUrl !== location.href) {
+        JobsDiagnostics?.note(
+          "already_applied_observed",
+          null,
+          duplicate.quote,
+        );
+        JobsAutomatic?.cancel?.(JobsPageSession?.root());
+        JobsPageSession?.confirmed("already-applied");
+        present("already-applied");
+      }
+      return;
+    }
     const found = detectAppliedStatus();
     if (!found) return;
     const identity = stableStringify(found);
