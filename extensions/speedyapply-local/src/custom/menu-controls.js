@@ -3,6 +3,7 @@ import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsPlatformConfig } from "./platform-config.js";
+import { nativeValidationError } from "./completion-issues.js";
 
 export var JobsMenuControls;
 let initialized = false;
@@ -315,9 +316,10 @@ export function initializeMenuControls() {
         invalid: group.some(
           (item) =>
             item.getAttribute("aria-invalid") === "true" ||
-            (item.willValidate &&
-              !item.validity.valid &&
-              !(status.value && item !== native && item.matches("input"))),
+            nativeValidationError(
+              item,
+              !status.value || (item !== native && item.matches("input")),
+            ),
         ),
         supported: !!label && !disabled,
         options: cachedOptions(node),

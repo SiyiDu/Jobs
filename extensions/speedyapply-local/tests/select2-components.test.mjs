@@ -111,6 +111,8 @@ test("Select2 reads Lever's question and required native select instead of its p
     assert.equal(h.row().public.required, true);
     assert.equal(h.row().public.requiredKnown, true);
     assert.equal(h.row().public.filled, false);
+    assert.equal(h.row().public.invalid, false);
+    assert.equal(h.row().public.completion, "required-empty");
     assert.equal(h.reader.state().ready, false);
     assert.equal(h.reader.response(h.row()), null);
     assert.equal(h.w.JobsControlFields.needsAnswer(h.row().public), true);
@@ -176,7 +178,7 @@ test("Select2 does not certify a display-only change when the native selection s
   try {
     await assert.rejects(
       h.reader.apply(h.row(), "Sample College"),
-      /Field still fails validation/,
+      /not committed/,
     );
     assert.equal(h.row().public.filled, false);
     assert.equal(h.reader.state().ready, false);
@@ -195,6 +197,20 @@ test("Select2 disabled backing is not editable and an unrelated native select is
     h.box.closest(".select2-container").before(h.doc.createElement("div"));
     assert.equal(h.w.JobsMenuControls.isControl(h.box), false);
     assert.equal(h.row().public.component, "aria-combobox");
+  } finally {
+    h.close();
+  }
+});
+
+test("Select2 still reports explicit website validation errors on an empty field", () => {
+  const h = fixture();
+  try {
+    h.native.setCustomValidity("The institution must be verified");
+    assert.equal(h.row().public.completion, "invalid");
+    h.native.setCustomValidity("");
+    assert.equal(h.row().public.completion, "required-empty");
+    h.box.setAttribute("aria-invalid", "true");
+    assert.equal(h.row().public.completion, "invalid");
   } finally {
     h.close();
   }
