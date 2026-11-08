@@ -15,6 +15,10 @@ from .intern_companies import normalize_company
 from .role_families import classify
 from .scope import STREAM_IDS
 
+# A stream's first snapshot is its existing backlog. Its roles posted within
+# this window count as discovered then; older ones keep their posting time.
+BACKLOG_RECENT_SECONDS = 7 * 86400
+
 # Derived browsing rules are rebuilt once after a code change, including a
 # rollback. No deployment needs to remember to flush an in-memory cache.
 VERSION = 'board-index-v1:' + hashlib.sha256(b''.join(
@@ -41,6 +45,8 @@ def initialize(c):
     c.execute('CREATE TABLE IF NOT EXISTS board_refresh(job_id TEXT PRIMARY KEY,due REAL NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS board_refresh_due ON board_refresh(due)')
     c.execute('CREATE TABLE IF NOT EXISTS board_index_version(version TEXT PRIMARY KEY)')
+    # Recorded once, so pruning a stream's old rows never moves its first snapshot.
+    c.execute('CREATE TABLE IF NOT EXISTS stream_starts(stream TEXT PRIMARY KEY,first_seen REAL NOT NULL)')
     current = c.execute('SELECT 1 FROM board_index_version WHERE version=?', (VERSION,)).fetchone()
     for table, key, columns in (
         ('observations', 'job_id', 'job_id,stream,source_id,payload,present,first_seen'),
@@ -79,6 +85,9 @@ def refresh(c):
     c.execute('''DELETE FROM board_faang_sources WHERE NOT EXISTS (
         SELECT 1 FROM observations o WHERE o.stream=board_faang_sources.stream
         AND o.source_id=board_faang_sources.source_id)''')
+    c.execute('''INSERT OR IGNORE INTO stream_starts
+        SELECT stream,MIN(first_seen) FROM observations GROUP BY stream''')
+    starts = dict(c.execute('SELECT stream,first_seen FROM stream_starts').fetchall())
     for offset in range(0, len(ids), 250):
         batch = ids[offset:offset + 250]
         marks = ','.join('?' for _ in batch)
@@ -111,6 +120,11 @@ def refresh(c):
                 continue
             # The job survives source cleanup; re-discovery must not reset its age.
             added = min([job['first_seen'], *(o['first_seen'] for o in observations)])
+            backlog = [o['posted_at'] for o in observations
+                       if o['first_seen'] == added == starts.get(o['stream']) and o['posted_at'] is not None
+                       and o['posted_at'] < added - BACKLOG_RECENT_SECONDS]
+            if backlog:
+                added = max(backlog)
             for kind in ('newgrad','internship'):
                 history = [o for o in observations if o['source'].get('kind') == kind]
                 active = [o for o in observations if o['indexed_kind'] == kind and o['stream'] in STREAM_IDS

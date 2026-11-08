@@ -127,3 +127,24 @@ def test_closed_application_history_remains_visible(board):
     board.store.ingest('simplify:newgrad',[{**observation(url='https://example.org/same'),'title':'Data Scientist','kind':'newgrad','active':False}],'closed')
     result=board.list(status='submitted')
     assert result['total']==1 and result['jobs'][0]['active'] is False
+
+
+def test_new_stream_backlog_keeps_older_posting_dates(tmp_path):
+    store=Store(tmp_path/'backlog.sqlite');now=time.time();day=86400
+    store.ingest('simplify:newgrad',[{**observation(url='https://example.org/known'),'posted_at':now-2*day}],'first')
+    def query(sql):
+        with store.connect() as c:
+            return c.execute(sql).fetchall()
+    rows=lambda:{r[0]:r[1] for r in query(
+        "SELECT o.source_id,b.added_at FROM board_jobs b JOIN observations o USING(job_id) WHERE o.stream='vanshb03:newgrad'")}
+    first=[{**observation(url='https://example.org/'+name),'source':'vanshb03','source_id':name,'posted_at':now-age*day}
+           for name,age in (('old',30),('recent',3))]
+    # A job another stream already found keeps its own discovery time.
+    first.append({**observation(url='https://example.org/known'),'source':'vanshb03','source_id':'known','posted_at':now-50*day})
+    store.ingest('vanshb03:newgrad',first,'onboard')
+    added=rows()
+    known=query("SELECT first_seen FROM observations WHERE stream='simplify:newgrad'")[0][0]
+    assert added['old']==pytest.approx(now-30*day) and added['recent']>=now and added['known']==known
+    later={**observation(url='https://example.org/late'),'source':'vanshb03','source_id':'late','posted_at':now-30*day}
+    store.ingest('vanshb03:newgrad',[*first,later],'next')
+    assert rows()['late']>now and rows()['old']==pytest.approx(now-30*day)

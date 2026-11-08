@@ -130,7 +130,8 @@ def test_temporarily_absent_unread_member_survives_completed_batch(tmp_path,monk
 
 def test_targeted_recheck_preserves_completed_progress_and_resumes_by_version(tmp_path):
     s=Store(tmp_path/'recheck.sqlite');b=Board(s);p=ScreeningProgress(s)
-    s.ingest('simplify:newgrad',[job('unread'),job('verified'),job('protected')],'seed')
+    # Real-clock seeds are current postings, not a backlog older than the cutoff.
+    s.ingest('simplify:newgrad',[{**job(k),'posted_at':time.time()} for k in ('unread','verified','protected')],'seed')
     p.initialize(time.time()-1)
     original=p.manage('begin')
     for row in b.queue('newgrad',run_id=original['id'])['jobs']:
@@ -165,7 +166,7 @@ def test_targeted_recheck_preserves_completed_progress_and_resumes_by_version(tm
 
 def test_recheck_source_change_remains_pending(tmp_path):
     s=Store(tmp_path/'recheck-claim.sqlite');b=Board(s);p=ScreeningProgress(s)
-    source=job('unread')
+    source={**job('unread'),'posted_at':time.time()}
     s.ingest('simplify:newgrad',[source],'seed');p.initialize(time.time()-1)
     original=p.manage('begin');row=b.queue('newgrad',run_id=original['id'])['jobs'][0]
     b.review(row['id'],'newgrad','review','','Metadata only',[],row['fingerprint'],0,'initial-review',role_family='unknown')
