@@ -1,5 +1,5 @@
 import { continuation } from "./continuation.js";
-import { completionPhase } from "./completion-issues.js";
+import { completionPhase, nativeValidationError } from "./completion-issues.js";
 import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
 import { stableStringify } from "./stable-value.js";
@@ -881,20 +881,13 @@ export function initializeControlFields() {
               group.some(
                 (other) =>
                   other.getAttribute("aria-invalid") === "true" ||
-                  (other.willValidate &&
-                    !other.validity.valid &&
-                    !(
-                      other.validity.valueMissing &&
-                      !other.validity.customError &&
-                      !other.validity.badInput &&
-                      // Empty required controls are missing answers, not
-                      // rejected values. A required choice group also accepts
-                      // a selected subset; explicit site errors still win.
-                      (empty(value) ||
-                        (choice?.requiredAsGroup &&
-                          Array.isArray(value) &&
-                          value.length))
-                    )),
+                  nativeValidationError(
+                    other,
+                    empty(value) ||
+                      (choice?.requiredAsGroup &&
+                        Array.isArray(value) &&
+                        value.length > 0),
+                  ),
               );
           // Declared optional blanks are not missing answers: a rule may fill
           // them, but they never trigger supplemental AI.

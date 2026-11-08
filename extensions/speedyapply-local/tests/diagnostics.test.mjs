@@ -557,7 +557,7 @@ test("one shared field ID links original answer lookup, input action, current va
     h.w.JobsDiagnostics.answers([{ question: "Summary" }], []);
     assert.equal(
       h.w.JobsDiagnostics.snapshot().fields[0].status,
-      "validation_error",
+      "answer_missing",
     );
     const promise = Promise.resolve(node);
     assert.equal(

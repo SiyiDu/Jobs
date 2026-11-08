@@ -6,6 +6,22 @@ export const completionIssueLabels = Object.freeze({
   "unknown-requiredness": "无法确认是否必填",
 });
 
+// Missing required values are described by completion, while malformed input
+// and explicit custom errors remain validation failures, even on empty fields.
+export function nativeValidationError(node, missingAllowed) {
+  const state = node.validity;
+  return (
+    node.willValidate &&
+    !state.valid &&
+    !(
+      missingAllowed &&
+      state.valueMissing &&
+      !state.customError &&
+      !state.badInput
+    )
+  );
+}
+
 // A failed attempt does not turn a declared optional blank into a question
 // the person must answer. Site validation and unknown requiredness still apply.
 export const optionalBlank = (field) =>

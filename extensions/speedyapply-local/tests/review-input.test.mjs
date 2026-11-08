@@ -1104,7 +1104,9 @@ test("review reports failed site validation inline and does not continue", async
     editor.value = "Invalid";
     editor.oninput();
     h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
-    await until(() => h.shadow().querySelector(".error").textContent);
+    await until(() =>
+      /网页未接受/.test(h.shadow().querySelector(".error").textContent),
+    );
     assert.equal(h.clicks(), 0);
     await h.w.JobsAIReview.confirm();
     assert.equal(h.clicks(), 0);
@@ -1120,7 +1122,9 @@ test("a committed value announced only by a DOM mutation clears the previous edi
     editor.value = "Invalid";
     editor.oninput();
     h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
-    await until(() => h.shadow().querySelector(".error").textContent);
+    await until(() =>
+      /网页未接受/.test(h.shadow().querySelector(".error").textContent),
+    );
     const input = h.w.document.querySelector("form input");
     input.value = "42";
     input.setAttribute("aria-invalid", "false");
