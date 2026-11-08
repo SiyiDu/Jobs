@@ -8,6 +8,7 @@ import { detectApplicationReceipt } from "./application-receipts.js";
 import { detectReceiptEvidence } from "./receipt-evidence.js";
 import { receiptJobUrl, receiptRequiresAttempt } from "./receipt-sites.js";
 import { observeReceiptAttempts } from "./receipt-observation.js";
+import { JobsAutoClose } from "./auto-close.js";
 
 export var JobsAppliedStatus;
 export function detectAppliedStatus(doc = document) {
@@ -83,6 +84,11 @@ export function initializeAppliedStatus() {
       else {
         JobsPageSession?.confirmed();
         present("confirmed");
+        JobsAutoClose?.offer(
+          "submitted",
+          () =>
+            !stopped && stableStringify(detectSubmittedNotice()) === identity,
+        );
       }
     } catch {
       // Retried on the next page change, focus or reconnect.
@@ -148,6 +154,10 @@ export function initializeAppliedStatus() {
               : "applied-recorded",
         );
         JobsDiagnostics?.note("already_applied_recorded", null, data.state);
+        JobsAutoClose?.offer(
+          "submitted",
+          () => !stopped && stableStringify(detectAppliedStatus()) === identity,
+        );
         if (data.state === "confirmed") completed = identity;
       }
     } catch {

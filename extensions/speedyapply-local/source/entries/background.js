@@ -1,4 +1,5 @@
 import "../../src/custom/draft-background.js";
+import { initializeAutoCloseBackground } from "../../src/custom/auto-close-background.js";
 import { initializeOptionMatch } from "../../src/custom/option-match.js";
 import { initializeProfileAnswers } from "../../src/custom/profile-answers.js";
 import "../../src/custom/response-contract.js";
@@ -57,6 +58,7 @@ import "../../src/custom/reconnect-background.js";
 initializeDiagnosticsBackground();
 initializeRemovalBackground();
 initializeSubmissionBackground();
+initializeAutoCloseBackground();
 initializeConsoleBackground();
 import { JobsSync } from "../../src/custom/sync.js";
 import { JobsManagementSync } from "../../src/custom/management-sync.js";

@@ -8,6 +8,7 @@ export function effectiveAutofillSettings(data) {
       autoStart: true,
       autoClickNextPage: false,
       autoSubmit: false,
+      autoCloseFinishedPages: true,
       ...data.settings?.autofillSettings,
       saveApplications: true,
       saveResponses: true,

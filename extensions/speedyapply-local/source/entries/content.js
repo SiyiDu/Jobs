@@ -1,4 +1,5 @@
 import { initializeSubmissionGuard } from "../../src/custom/submission-guard.js";
+import { initializeAutoClose } from "../../src/custom/auto-close.js";
 import { initializePageActions } from "../../src/custom/page-actions.js";
 import { initializeJobMatchRules } from "../../src/custom/job-match-rules.js";
 import { initializeJobMatch } from "../../src/custom/job-match.js";
@@ -82,6 +83,7 @@ if (!globalThis.__jobsNativePage) {
   initializeReviewPresenter();
   initializeAiReview();
   initializeAutomaticFill();
+  initializeAutoClose();
   initializeAppliedStatus();
   watchPage();
 }

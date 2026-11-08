@@ -1,5 +1,7 @@
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsJobMatch } from "../../../src/custom/job-match.js";
+import { JobsAutoClose } from "../../../src/custom/auto-close.js";
+import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 let lastReportedTitle = "";
 /** @type {Set<string>} */
 const pendingTitles = new Set();
@@ -54,6 +56,7 @@ export async function jobsReportJobTitle(title, url = location.href) {
 }
 
 export async function jobsSaveApplicationRecord(application) {
+  const observedUrl = location.href;
   if (JobsJobMatch?.same(application.jobLink, location.href))
     void jobsReportJobTitle(application.jobTitle);
   if (application.jobsSyncProof === "ats_confirmation")
@@ -65,5 +68,19 @@ export async function jobsSaveApplicationRecord(application) {
     ...application,
   });
   if (response?.error) throw Error(response.error);
+  if (
+    application.jobsSyncProof === "ats_confirmation" &&
+    location.href === observedUrl
+  )
+    JobsAutoClose?.offer(
+      "submitted",
+      () =>
+        location.href === observedUrl &&
+        !!JobsPlatformConfig?.confirmation(
+          document,
+          JobsPlatformConfig.detect(document).id,
+        ),
+      application.jobLink,
+    );
   return response;
 }

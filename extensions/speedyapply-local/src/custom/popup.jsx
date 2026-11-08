@@ -16,6 +16,7 @@ import { createPopupJob } from "./popup-job.js";
 import { PanelProgress } from "./panel-progress.jsx";
 import { OtherPages } from "./panel-pages.jsx";
 import { PopupAccount } from "./popup-account.jsx";
+import { AutoCloseSetting } from "./popup-auto-close.jsx";
 
 function useController(create, initial) {
   const [state, setState] = useState(initial);
@@ -154,6 +155,9 @@ export function Popup() {
                 <Dropdown.Item id="account" textValue="本页账号">
                   <Label>本页账号</Label>
                 </Dropdown.Item>
+                <Dropdown.Item id="auto-close" textValue="自动关闭已结束页面">
+                  <Label>自动关闭已结束页面</Label>
+                </Dropdown.Item>
                 <Dropdown.Item id="diagnostics" textValue="填写诊断">
                   <Label>填写诊断</Label>
                 </Dropdown.Item>
@@ -270,11 +274,17 @@ export function Popup() {
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>
-                {dialog === "account" ? "本页账号" : "当前岗位"}
+                {dialog === "account"
+                  ? "本页账号"
+                  : dialog === "auto-close"
+                    ? "自动关闭"
+                    : "当前岗位"}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
-              {dialog === "account" ? (
+              {dialog === "auto-close" ? (
+                <AutoCloseSetting />
+              ) : dialog === "account" ? (
                 <PopupAccount />
               ) : (
                 <section

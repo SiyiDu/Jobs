@@ -1104,6 +1104,8 @@ export function initializeSync() {
     }
     JobsSync = {
       record,
+      availabilityStatus: (url, sender) =>
+        availability({ type: "jobs:availability-status", url }, sender),
       flush,
       profileRequest,
       corpusRequest,
