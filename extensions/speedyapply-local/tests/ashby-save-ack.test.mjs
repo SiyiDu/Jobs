@@ -96,12 +96,17 @@ function fixture(types = ["text", "text"]) {
       const snapshot = { ...server, [field.path]: stored };
       calls.push(field.path);
       pending.push(() => {
-        server = snapshot;
+        if (reject !== 429) server = snapshot;
         ref.current.result = {
           called: true,
           loading: false,
           ...(reject
-            ? { error: Error("fixture failure") }
+            ? {
+                error:
+                  reject === 429
+                    ? { networkError: { statusCode: 429 } }
+                    : Error("fixture failure"),
+              }
             : {
                 data: {
                   [kind === "file" ? "setFormValueToFile" : "setFormValue"]: {
@@ -287,6 +292,60 @@ test("failed save keeps visible answer but cannot count as a committed field", a
       w.document.querySelector("form"),
     ).scan()[0];
     assert.equal(row.public.commitState, "unconfirmed");
+  } finally {
+    f.close();
+  }
+});
+test("Ashby rate limits name the failed save and hold later fields until the original save is confirmed", async () => {
+  const f = fixture(["textarea", "textarea", "yesno"]);
+  const reader = w.JobsControlFields.create(
+    w.document,
+    () => w.document.querySelector("form"),
+    { write: true },
+  );
+  const answer = (index, value) =>
+    reader.apply(reader.field(f.nodes[index]), value, () => true, {
+      replace: true,
+      source: "review-card",
+    });
+  try {
+    f.reject = 429;
+    const rejected = assert.rejects(
+      answer(0, "Synthetic draft"),
+      /Ashby 保存限流。请稍后在网页上重新填写这一题/,
+    );
+    await until(() => f.pending.length === 1);
+    f.pending.shift()();
+    await rejected;
+    assert.equal(
+      (await w.readAshbyCommit("field-0", "saved", 0)).state,
+      "rate-limited",
+    );
+    for (const [index, value] of [
+      [1, "Other answer"],
+      [2, "Yes"],
+    ]) {
+      await assert.rejects(answer(index, value), /尚未尝试写入本题/);
+    }
+    assert.equal(f.nodes[0].value, "Synthetic draft");
+    assert.deepEqual(f.server, {});
+    assert.equal(f.nodes[1].value, "");
+    assert.equal(reader.field(f.nodes[2]).public.filled, false);
+    assert.deepEqual(f.calls, ["field-0"]);
+
+    f.reject = false;
+    // A correction through the website takes its normal blur/save path.
+    await w.JobsControlFields.writeText(f.nodes[0], "Corrected draft");
+    await until(() => f.pending.length === 1);
+    f.pending.shift()();
+    const resumed = answer(2, "Yes");
+    await until(() => f.pending.length === 1);
+    f.pending.shift()();
+    assert.ok(await resumed);
+    assert.deepEqual(f.server, {
+      "field-0": "Corrected draft",
+      "field-2": true,
+    });
   } finally {
     f.close();
   }

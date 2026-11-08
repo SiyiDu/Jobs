@@ -10,6 +10,7 @@ const messages = [
   [/^value not kept$/i, "value_lost"],
   [/^not committed$/i, "not_committed"],
   [/^Page definition update is not confirmed$/i, "page_unconfirmed"],
+  [/^Ashby 保存限流/, "page_unconfirmed"],
   [/^Field changed before writing$/i, "field_changed"],
   [/^Field is outside the active form$/i, "out_of_scope"],
   [/^A field already has a decider/i, "taken"],

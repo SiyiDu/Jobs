@@ -9,7 +9,12 @@ export function initializeAshbySavedControls() {
   const states = new WeakMap();
   const queues = new WeakMap(),
     blocked = new WeakMap();
-  async function transaction(node, run, canProceed = () => true) {
+  async function transaction(
+    node,
+    run,
+    canProceed = () => true,
+    onFailure = (pending) => {},
+  ) {
     const doc = node.ownerDocument;
     const previous = queues.get(doc);
     let release;
@@ -22,10 +27,16 @@ export function initializeAshbySavedControls() {
     await previous;
     try {
       const pending = blocked.get(doc);
-      if (pending && !(await verify(pending, { canProceed }))) return false;
+      if (pending && !(await verify(pending, { canProceed }))) {
+        onFailure(pending);
+        return false;
+      }
       blocked.delete(doc);
       const ok = await run();
-      if (!ok && value(node)) blocked.set(doc, node);
+      if (!ok && value(node)) {
+        blocked.set(doc, node);
+        onFailure(node);
+      }
       return ok;
     } finally {
       release();
@@ -79,7 +90,8 @@ export function initializeAshbySavedControls() {
       node.ownerDocument.location.href === url &&
       value(node) === before &&
       JobsPageActions.live(canProceed);
-    if (phase === "saved" || !ok) states.set(node, { value: before, ok });
+    if (phase === "saved" || !ok)
+      states.set(node, { value: before, ok, status: result?.state });
     JobsDiagnostics?.note(
       "auto_saved_value_check",
       node,
@@ -148,6 +160,14 @@ export function initializeAshbySavedControls() {
         node,
         () => choose(node, pick, canProceed),
         canProceed,
+        (pending) => {
+          if (states.get(pending)?.status !== "rate-limited") return;
+          throw Error(
+            pending === node
+              ? "Ashby 保存限流。请稍后在网页上重新填写这一题。"
+              : "Ashby 保存限流，尚未尝试写入本题。请稍后在网页上重填前面未保存的题，再重试本题。",
+          );
+        },
       );
     },
   };

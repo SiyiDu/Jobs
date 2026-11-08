@@ -116,7 +116,13 @@ export async function readAshbyCommit(path, phase, timeout = 8000) {
         uploads.set(entry, mutation.data?.setFormValueToFile);
         return { state: "confirmed" };
       }
-      if (mutation.error) return { state: "rejected" };
+      if (mutation.error)
+        return {
+          state:
+            mutation.error.networkError?.statusCode === 429
+              ? "rate-limited"
+              : "rejected",
+        };
       // A delayed bridge may arrive after the debounce already began saving.
       // Let that request finish before blur can start another save.
       if (phase === "draft" && rendered === expected && !mutation.loading)
