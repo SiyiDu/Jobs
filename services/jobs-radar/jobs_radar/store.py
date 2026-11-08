@@ -83,6 +83,8 @@ class Store:
             migrate_source_variants(c)
             migrate_verified_sources(c)
             initialize_cross_platform(c)
+            from .ashby_identity import initialize as initialize_ashby
+            initialize_ashby(c)
         if new_database:
             from .release_compatibility import SUBMISSIONS, DIAGNOSTICS
             with self.connect(True) as c:
@@ -172,6 +174,8 @@ class Store:
             from .job_duplicates import preferred_job
             apply_reviewed(c, observations)
             apply_redirects(c, redirects)
+            from .ashby_identity import link_rows
+            link_rows(c, observations)
             matches = job_index(c)
             for observation in observations:
                 observation = dict(observation)

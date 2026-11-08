@@ -199,6 +199,12 @@ class ExtensionSync:
         if source_parts(job_key(url)):
             with self.store.connect(True) as c:
                 remember_source_variant(c, url)
+        from .ashby_identity import link, plan
+        with self.store.connect() as c:
+            linking = (plan(c, job_key(url)) or (None, ()))[1]
+        if linking:
+            with self.store.connect(True) as c:
+                link(c, url)
         with self.store.connect() as c:
             ids, method = resolve(c, url, hint)
             if not ids:

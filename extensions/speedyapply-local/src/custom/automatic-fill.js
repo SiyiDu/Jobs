@@ -48,6 +48,7 @@ import {
   stoppedPhases,
   retainRunFailure,
   createAttemptReader,
+  gapReason,
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
 let initialized = false;
@@ -1225,10 +1226,9 @@ export function initializeAutomaticFill() {
               beforeReady,
             });
             if (!settled) {
-              assertCurrent();
-              // Show unsettled gaps without writing answers or weakening navigation.
+              const reason = await gapReason(reader, current, assertCurrent);
               for (const row of reader.scan().filter(pending))
-                leave(row, "Form readiness timed out before supplementation");
+                leave(row, reason);
               if (needsReview()) break;
               throw Error("页面尚未就绪，请检查校验提示和继续按钮");
             }

@@ -181,6 +181,35 @@ for (const scenario of ["required", "invalid-optional", "optional-only"])
     }
   });
 
+for (const unconfirmed of [false, true])
+  test(`an unsettled gap names ${unconfirmed ? "an unconfirmed earlier save" : "the readiness timeout"}`, async () => {
+    const h = setup(
+      `<label>Availability<input id="gap" required></label><div aria-busy="true"></div>`,
+      "https://jobs.ashbyhq.com/fixture/role/application",
+    );
+    // The site never confirmed an earlier answer's save (Ashby holds later
+    // writes until it does); everything else on the page is unchanged.
+    const create = h.w.JobsControlFields.create;
+    h.w.JobsControlFields.create = (...args) => {
+      const reader = create(...args);
+      if (unconfirmed) reader.verify = async () => false;
+      return reader;
+    };
+    try {
+      h.delayPoll();
+      assert.equal(await h.run(), false);
+      assert.equal(h.requests.length, 0);
+      const gap = h.w.document.getElementById("gap");
+      assert.equal(
+        h.w.JobsFormPipeline.outcome(gap).reason,
+        unconfirmed ? "page_unconfirmed" : "readiness_timeout",
+      );
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
+
 for (const [name, body] of [
   ["reasons", reasons],
   ["veteran", veteran],

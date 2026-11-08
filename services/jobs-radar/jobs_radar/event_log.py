@@ -194,6 +194,8 @@ def validate(value, now, where=None):
                                    'unresolvedCaseIds': sorted(case_ids)}
     if result['firstSeen'] > result['lastSeen']:
         raise ValueError('Invalid history timestamps')
+    # A list over its limit is named by the list, not the last item read.
+    where.update(part='snapshots')
     for index, snapshot in enumerate(sequence(value['snapshots'], 60)):
         where.update(part='snapshot', index=index)
         shape(snapshot, ('at', 'document', 'phase', 'step', 'fields'), ('unrecognized',))
@@ -214,6 +216,8 @@ def validate(value, now, where=None):
                                                  reason=text(entry['reason'], 40),
                                                  structure=text(entry['structure'], 800, empty=True)))
         result['snapshots'].append(item)
+    where.pop('index', None)
+    where.update(part='events')
     for index, event in enumerate(sequence(value['events'], 1500)):
         kind = event.get('type') if isinstance(event, dict) else None
         where.update(part='event', index=index,
@@ -370,7 +374,7 @@ class Diagnostics:
         now = self.clock()
         # A rejected packet is otherwise invisible to agents: keep its fixed
         # reason and structural position per device, then reject as before.
-        where, items = {}, []
+        where, items = {'part': 'packet'}, []
         try:
             for index, value in enumerate(sequence(payload['history'], 10)):
                 where = {'item': index}

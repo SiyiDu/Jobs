@@ -172,3 +172,18 @@ def test_case_ids_cannot_contain_freeform_personal_data(tmp_path):
         with pytest.raises(ValueError):
             diagnostics.receive('device', {'protocolVersion': 1, 'history': [data]})
     assert diagnostics.history()['applications'] == []
+
+
+def test_a_list_over_its_limit_is_named_by_that_list(tmp_path):
+    diagnostics = Diagnostics(Store(tmp_path / 'limits.sqlite'), lambda: NOW)
+    def position(history):
+        with pytest.raises(ValueError, match='Invalid browser control list'):
+            diagnostics.receive('device', {'protocolVersion': 1, 'history': history})
+        return {k: v for k, v in diagnostics.history()['uploadHealth'][0]['rejection'].items() if k not in ('at', 'reason')}
+    assert position([packet()] * 11) == {'part': 'packet'}
+    long = packet()
+    long['snapshots'] = long['snapshots'][:1] * 61
+    assert position([packet(), long]) == {'item': 1, 'part': 'snapshots'}
+    long = packet()
+    long['events'] = long['events'][:1] * 1501
+    assert position([long]) == {'item': 0, 'part': 'events'}
