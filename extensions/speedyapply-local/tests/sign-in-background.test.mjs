@@ -110,3 +110,67 @@ test("worker resolves bound Profile and verifies document, scope, active state, 
     }).includes("synthetic-local-only"),
   );
 });
+
+for (const replaced of [false, true])
+  test(`automatic registration remembers its claimed document after navigation (removed: ${replaced})`, async () => {
+    const local = storage(),
+      session = storage();
+    local.values.autofillAccount = {
+      accountEmail: "account@example.test",
+      accountVersion: 0,
+    };
+    const url = "https://fixture.wd5.myworkdayjobs.com/en-US/careers/login";
+    let live = { url, active: true },
+      removed = false;
+    const ctx = vm.createContext({
+      URL,
+      createSignInMemory,
+      canReadAccount,
+      JobsTabProfiles: { selected: async () => ({ id: "bound" }) },
+      readOperator: async () => ({ mode: "person", epoch: "person-1" }),
+      applicationRun: async () => ({ state: "started", id: "application" }),
+      chrome: {
+        storage: { local, session },
+        tabs: {
+          sendMessage: async () => {
+            if (removed) throw Error("Document removed");
+            return live;
+          },
+        },
+      },
+    });
+    vm.runInContext(code, ctx);
+    const sender = {
+      tab: { id: 1, url },
+      url,
+      frameId: 0,
+      documentId: "registration",
+    };
+    const act = (action, options = {}) =>
+      ctx.handleSignInMemory({ action, documentUrl: url, ...options }, sender);
+    const before = await act("read");
+    const claim = await act("claim", {
+      automatic: "register",
+      revision: before.revision,
+      flowRevision: before.flow.revision,
+    });
+    assert.equal(claim.ok, true);
+    const ack = {
+      revision: claim.revision,
+      flowRevision: claim.flow.revision,
+      version: 0,
+      email: "account@example.test",
+    };
+    live = { url: url.replace("fixture.wd", "other.wd"), active: true };
+    await assert.rejects(
+      act("registration-submitted", ack),
+      /document changed/,
+    );
+    live = { url: url.replace("/login", "/verify"), active: true };
+    removed = replaced;
+    assert.equal((await act("registration-submitted", ack)).ok, true);
+    assert.equal(
+      Object.values(local.values).find((value) => value.mode)?.mode,
+      "default",
+    );
+  });

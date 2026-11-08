@@ -8,7 +8,7 @@ import {
   until,
 } from "./helpers/account-flow.mjs";
 
-test("unknown login stays filled; person opens registration and submits default; returning signs in once", async (t) => {
+test("unknown login stays filled; opening registration presses the default once; returning signs in once", async (t) => {
   const p = await accountPage(t);
   let presses = 0,
     switches = 0;
@@ -26,10 +26,9 @@ test("unknown login stays filled; person opens registration and submits default;
   assert.equal(presses, 0);
   assert.equal(switches, 0);
   p.humanClick("createAccountLink");
-  await until(() => p.phases.at(-1) === "create-account");
+  await until(() => p.phases.at(-1) === "registration-attempted");
   assert.equal((await p.read()).flow.overridden, false);
-  assert.equal((await p.read()).mode, "unknown");
-  p.humanClick("click_filter");
+  assert.equal(presses, 1);
   assert.equal((await p.read()).mode, "default");
   p.show(login);
   await until(() => p.phases.at(-1) === "sign-in-attempted");

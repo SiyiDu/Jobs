@@ -36,6 +36,7 @@ export async function runAccountStep({
   );
   if (!live()) return;
   const emailOnly = ["identify", "reset", "verification"].includes(kind);
+  const registering = kind === "create-account";
   const enrolled = !!signInPlatform(url) && !emailOnly;
   let nodes = [
     ...document.querySelectorAll(credentialFields || "input[type=password]"),
@@ -111,6 +112,10 @@ export async function runAccountStep({
   if (enrolled) state = await memory("read", { kind });
   if (!live() || activity !== initialActivity || state?.active === false)
     return;
+  // Keep a registration error/verification page visible, including after a
+  // re-render or reload. Remembering the default must not bounce it to login.
+  if (registering && state?.flow?.register && !state.flow.force)
+    return report("registration-attempted");
   if (
     kind !== "choose-sign-in" &&
     (state?.mode !== "own" || state.flow?.overridden || state.flow?.force) &&
@@ -118,7 +123,22 @@ export async function runAccountStep({
       (state?.version !== undefined && state.version !== version))
   )
     return report("sign-in-yours");
+  const registrationBlocker = (target) => {
+    if (!registering) return null;
+    const current = JobsControlFields.create(
+      document,
+      () => target.closest("form") || document.body,
+    ).state();
+    return current.failure ||
+      current.verification.pending ||
+      current.errors.length ||
+      current.invalid.length ||
+      current.busy
+      ? current.phase
+      : null;
+  };
   const automatic = async (name, declaration) => {
+    const submitting = name === "login" || name === "register";
     const target = jobsStepControl(declaration);
     if (!target || !live() || activity !== initialActivity || !state)
       return false;
@@ -135,21 +155,32 @@ export async function runAccountStep({
       activity !== initialActivity ||
       jobsStepControl(declaration) !== target ||
       !latest.active ||
-      (name === "login" &&
-        (latest.mode !== "default" ||
+      (submitting &&
+        (latest.mode !== (name === "register" ? "unknown" : "default") ||
           latest.version !== version ||
-          latest.defaultsCurrent === false)) ||
+          latest.defaultsCurrent === false ||
+          !defaultCredentials() ||
+          target.closest("form")?.querySelector(":invalid"))) ||
       (name === "switch" && latest.mode === "unknown") ||
       latest.revision !== claimed.revision ||
       latest.flow.revision !== claimed.flow.revision ||
       latest.flow.overridden
     )
       return false;
+    if (submitting && registrationBlocker(target)) return false;
     // A person's Sign In works where a bare click() on the same control was
     // observed to leave the form untouched; press it as a person does.
-    return name === "login"
+    const pressed = submitting
       ? JobsPageActions.press(target)
       : JobsPageActions.click(target);
+    // Dispatch immediately after the actual click, even if it navigated. The
+    // worker accepts only this still-current claim and default generation.
+    if (pressed && name === "register")
+      await memory("registration-submitted", {
+        revision: claimed.revision,
+        flowRevision: claimed.flow.revision,
+      });
+    return pressed;
   };
   if (kind === "choose-sign-in") {
     const provider = state?.provider;
@@ -216,24 +247,37 @@ export async function runAccountStep({
   }
   if (emailOnly)
     return report(kind === "reset" ? "reset-account" : "ready-account");
-  if (kind === "create-account") return report("create-account");
-  if (!state || state.mode === "unknown") return report("unknown-account");
+  if (
+    registering &&
+    (state?.mode !== "unknown" ||
+      state.flow?.overridden ||
+      activity !== initialActivity)
+  )
+    return report("create-account");
+  if (!state || (!registering && state.mode === "unknown"))
+    return report("unknown-account");
   if (state.flow?.overridden || activity !== initialActivity)
     return report("manual-account");
-  if (state.flow?.login) return report("sign-in-attempted");
+  const attempt = registering ? "register" : "login";
+  const attempted = registering
+    ? "registration-attempted"
+    : "sign-in-attempted";
+  const manual = registering ? "create-account" : "sign-in-yours";
+  if (state.flow?.[attempt]) return report(attempted);
   if (!filled || filled.kept || filled.entered < 2 || !defaultCredentials())
-    return report("sign-in-yours");
-  if (!button) return report("ready-account");
+    return report(manual);
+  if (!button) return report(registering ? "create-account" : "ready-account");
   if (!settings?.autoClickNextPage && !state.flow?.force)
-    return report("ready-sign-in");
+    return report(registering ? "ready-register" : "ready-sign-in");
   const target = jobsStepControl(button);
   if (!target || target.closest("form")?.querySelector(":invalid"))
-    return report("sign-in-yours");
+    return report(manual);
+  const blocker = registrationBlocker(target);
+  if (blocker) return report(blocker);
   const early = LOGIN_PRESS_AFTER_MS - (Date.now() - shownAt);
   if (early > 0) await new Promise((done) => setTimeout(done, early));
   if (!live()) return;
-  if (await automatic("login", button)) {
-    // An attempt is a fact, not authentication success. No long-term write.
-    if (live()) report("sign-in-attempted");
+  if (await automatic(attempt, button)) {
+    if (live()) report(attempted);
   } else if (live()) report("manual-account");
 }

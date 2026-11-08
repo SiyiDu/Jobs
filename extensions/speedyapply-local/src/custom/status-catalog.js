@@ -37,6 +37,14 @@ const phases = {
   "own-credentials": ["attention", "这家用你自己的账号，请在网页登录"],
   "sign-in-tried": ["ready", "已自动尝试登录一次，请看网页提示"],
   "sign-in-attempted": ["attention", "已自动尝试登录一次，请看网页提示"],
+  "registration-attempted": [
+    "attention",
+    "已自动尝试注册一次，请看网页提示或完成验证",
+  ],
+  "ready-register": [
+    "ready",
+    "已填好注册信息，请点「Create Account」（未开自动下一页）",
+  ],
   "ready-sign-in": ["ready", "已填好账号，请点「Sign In」（未开自动下一页）"],
   "sign-in-yours": ["attention", "请在网页登录，登录后会自动继续"],
   "sign-in-failed": ["attention", "自动登录没成功，请在网页自己登录"],

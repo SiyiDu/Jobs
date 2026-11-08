@@ -14,6 +14,8 @@ export const emptyAccountRun = () => ({
   switched: false,
   entry: false,
   login: false,
+  register: false,
+  registration: null,
   force: false,
   revision: 0,
   resetAt: 0,
@@ -49,12 +51,12 @@ export function changeAccountRun(saved, action, options = {}) {
     const flag =
       options.automatic === "switch" ? "switched" : options.automatic;
     ok =
-      ["entry", "switched", "login"].includes(flag) &&
+      ["entry", "switched", "login", "register"].includes(flag) &&
       !next.overridden &&
       !next[flag];
     if (ok) {
       next[flag] = true;
-      if (flag !== "entry") next.direction = "sign-in";
+      if (!["entry", "register"].includes(flag)) next.direction = "sign-in";
       if (flag === "login") next.force = false;
     }
   }

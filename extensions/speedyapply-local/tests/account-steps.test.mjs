@@ -181,7 +181,7 @@ for (const [site, url, html, count, automatic] of cases) {
   });
 }
 
-for (const [site, url, html] of [
+for (const [site, url, html, automatic = false] of [
   [
     "tiktok",
     "https://lifeattiktok.com/create-account",
@@ -189,8 +189,9 @@ for (const [site, url, html] of [
   ],
   [
     "successfactors",
-    "https://career5.successfactors.eu/register",
+    "https://career5.successfactors.eu/register?company=Fixture",
     '<form><input id="fbclc_userName"><input id="fbclc_emailConf"><input type="password" id="fbclc_pwd"><input type="password" id="fbclc_pwdConf"><button id="fbclc_createAccountButton">Create Account</button></form>',
+    true,
   ],
   [
     "dayforce",
@@ -203,7 +204,7 @@ for (const [site, url, html] of [
     '<form id="register_form"><input id="FirstName"><input id="FamilyName"><input id="Email"><input id="Password" type="password"><input id="ConfirmPassword" type="password"><input id="PhoneNumber"><button>Create Account</button></form>',
   ],
 ]) {
-  test(`${site}: registration stays with the person even when every automatic setting is enabled`, async (t) => {
+  test(`${site}: registration advances only a declared creation control`, async (t) => {
     const p = await adapterPage(t, { site, url, html });
     const controller = new p.w.AbortController();
     p.w.addEventListener("pagehide", () => controller.abort());
@@ -216,13 +217,18 @@ for (const [site, url, html] of [
       onInvalidated: (fn) => controller.signal.addEventListener("abort", fn),
     };
     let clicks = 0;
-    p.doc.querySelector("button").onclick = () => clicks++;
+    p.doc.querySelector("button").onclick = (event) => {
+      event.preventDefault();
+      clicks++;
+    };
+    const backend = memoryFixture();
+    backend.current.email = account.accountEmail;
+    backend.sender.url = url;
     p.w.chrome.runtime.sendMessage = async (message) => {
       assert.equal(message.type, "jobs:sign-in-memory");
-      assert.equal(message.action, "read");
       assert(!JSON.stringify(message).includes(account.accountPassword));
       return {
-        data: { remembered: true, registered: false, ownCredentials: false },
+        data: await backend.api.act(backend.sender, message.action, message),
       };
     };
     await p.w[site + "RunApplication"]({
@@ -236,8 +242,18 @@ for (const [site, url, html] of [
       setMessage: (phase) => p.phases.push(phase),
       getProfile: async () => profile,
     });
-    assert(await until(() => p.phases.includes("create-account")));
-    assert.equal(clicks, 0);
+    assert(
+      await until(() =>
+        p.phases.includes(
+          automatic ? "registration-attempted" : "create-account",
+        ),
+      ),
+    );
+    assert.equal(clicks, automatic ? 1 : 0);
+    assert.equal(
+      (await backend.read()).mode,
+      automatic ? "default" : "unknown",
+    );
     assert.equal(
       p.doc.querySelector('input[type="password"]').value,
       account.accountPassword,

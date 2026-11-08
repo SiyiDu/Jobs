@@ -10,6 +10,13 @@ import { readOperator } from "../src/custom/operator-background.js";
 import { canReadAccount } from "./account-access.js";
 
 let memory;
+const pressActions = [
+  "submitted",
+  "provider",
+  "switch",
+  "edit",
+  "registration-submitted",
+];
 export function signInMemory() {
   return (memory ||= createSignInMemory({
     local: chrome.storage.local,
@@ -47,10 +54,10 @@ async function accountDocument(message, sender) {
       { documentId: sender.documentId },
     );
   } catch (error) {
-    // The trusted press can remove its own document immediately. Its original
+    // A person or claimed automatic press can remove its document immediately. Its original
     // sender URL is still evidence of where the press happened, never a new scope.
     if (
-      !["submitted", "provider", "switch", "edit"].includes(message.action) ||
+      !pressActions.includes(message.action) ||
       !sender.documentId ||
       url !== sender.url
     )
@@ -61,7 +68,7 @@ async function accountDocument(message, sender) {
   if (
     live.url !== url &&
     !(
-      ["submitted", "provider", "switch", "edit"].includes(message.action) &&
+      pressActions.includes(message.action) &&
       signInScope(url) &&
       signInScope(url) === signInScope(live.url)
     )

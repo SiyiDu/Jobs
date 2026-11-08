@@ -49,8 +49,8 @@ function workdayFillAccount(
   );
 }
 // Sign-in is a step of the application. The person's 自动下一页 setting
-// permits a remembered Sign In attempt. A sign-in the person or password
-// manager filled stays theirs. Registration and reset remain manual.
+// permits a remembered Sign In or first default registration attempt. Other
+// credentials stay with the person. Password reset remains manual.
 async function workdayAccountStep(
   kind,
   button,

@@ -17,8 +17,8 @@ const humanActions = new Set([
   "provider",
   "reset",
 ]);
-// Long-term choices are taught only by person actions. All automatic claims
-// are serialized with those choices in the application store by application/scope.
+// Person actions and a claimed automatic registration press remember account
+// choice, never authentication success. Claims alone do not teach a choice.
 export function createSignInMemory({ local, session, context }) {
   let queue = Promise.resolve();
   let migrated = false;
@@ -116,7 +116,7 @@ export function createSignInMemory({ local, session, context }) {
       }
       return read();
     }
-    if (![...humanActions, "claim"].includes(action))
+    if (![...humanActions, "claim", "registration-submitted"].includes(action))
       throw Error("Unknown sign-in action");
     if (!runKey || !current.active) return { ok: false };
     if (
@@ -128,7 +128,9 @@ export function createSignInMemory({ local, session, context }) {
       return { ok: false };
     const usesDefault =
       action === "reset" ||
-      (action === "claim" && options.automatic === "login") ||
+      action === "registration-submitted" ||
+      (action === "claim" &&
+        ["login", "register"].includes(options.automatic)) ||
       (action === "submitted" && options.mode === "default");
     if (
       usesDefault &&
@@ -142,26 +144,49 @@ export function createSignInMemory({ local, session, context }) {
       options.email !== current.email
     )
       return { ok: false };
-    if (action === "claim") {
+    if (action === "claim" || action === "registration-submitted") {
       if (
         options.revision !== (saved.revision || 0) ||
         options.flowRevision !== flow.revision
       )
         return { ok: false };
+      if (
+        action === "registration-submitted" &&
+        (!flow.register ||
+          flow.overridden ||
+          mode !== "unknown" ||
+          !key ||
+          flow.registration?.profileId !== current.profileId ||
+          flow.registration?.email !== current.email ||
+          flow.registration?.version !== version ||
+          flow.registration?.documentId !== sender.documentId)
+      )
+        return { ok: false };
+    }
+    if (action === "claim") {
       const allowed =
         options.automatic === "entry"
           ? saved.provider === "email"
           : options.automatic === "switch"
             ? mode !== "unknown"
-            : mode === "default";
+            : options.automatic === "register"
+              ? !!key && mode === "unknown"
+              : mode === "default";
       if (!allowed) return { ok: false };
     }
     const at = Number(options.at) || Date.now();
     const change = changeAccountRun(flow, action, { ...options, at });
     if (!change.ok) return { ok: false };
+    if (action === "claim" && options.automatic === "register")
+      change.next.registration = {
+        profileId: current.profileId,
+        email: current.email,
+        version,
+        documentId: sender.documentId,
+      };
     const next = { ...saved, mode: saved.mode || "unknown" };
     let remember = false;
-    if (action === "submitted" || action === "reset") {
+    if (["submitted", "reset", "registration-submitted"].includes(action)) {
       if (
         !key ||
         (action === "submitted" && !["default", "own"].includes(options.mode))
@@ -169,7 +194,7 @@ export function createSignInMemory({ local, session, context }) {
         return { ok: false };
       if (at < (saved.modeAt || 0)) return { ok: false };
       Object.assign(next, {
-        mode: action === "reset" ? "default" : options.mode,
+        mode: action === "submitted" ? options.mode : "default",
         email: current.email,
         version,
         modeAt: at,
