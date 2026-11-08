@@ -121,9 +121,8 @@ async function ashbyFillApplication(
       { canProceed },
     ),
   );
-  await section(`location`, () =>
-    ashbySelectLocation(profile.addressData, lifecycle),
-  );
+  // Location captions can ask for a country or a preferred workplace. The
+  // shared answer stage reads the complete question and description.
   await section(`disclosures`, () => ashbyFillDisclosures(profile, canProceed));
   return section(
     `resume`,
@@ -198,23 +197,9 @@ async function ashbyTrackApplication(setMessage, lifecycle, record = true) {
     },
   );
 }
-async function ashbySelectLocation(address, lifecycle) {
-  return JobsFormPipeline.bind([
-    {
-      name: "location",
-      find: () =>
-        jobsFindXPath(
-          `//label[@for='_systemfield_location']/following-sibling::input | //label[contains(${jobsLowercaseXPath("text()")},'location')]/following-sibling::input[@aria-haspopup='listbox'] | //label[contains(${jobsLowercaseXPath("text()")},'location')]/following-sibling::div/input[@aria-haspopup='listbox']`,
-        ),
-      answer: JobsProfileAnswers.locationSpec(address),
-    },
-  ]);
-}
-
 export {
   ashbyRunApplication,
   ashbyFillApplication,
   ashbyFillDisclosures,
   ashbyTrackApplication,
-  ashbySelectLocation,
 };

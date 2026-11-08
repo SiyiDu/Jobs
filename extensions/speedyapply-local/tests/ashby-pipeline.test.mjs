@@ -60,7 +60,7 @@ const form = `<form aria-labelledby="job-application-form"><div class="ashby-app
   <button type="submit" class="ashby-application-form-submit-button">Submit Application</button>
 </div></form>`;
 
-function fixture(t, saved = []) {
+function fixture(t, saved = [], values = {}) {
   const dom = new JSDOM("<!doctype html>" + form, {
       url: "https://jobs.ashbyhq.com/example/1b2c3d4e-0000-4000-8000-000000000000/application",
       runScripts: "outside-only",
@@ -90,6 +90,7 @@ function fixture(t, saved = []) {
                     "Will you be able to work onsite":
                       "Yes, I am able to work onsite",
                     "Preferred team": "Platform",
+                    ...values,
                   },
                 }),
               ),
@@ -116,7 +117,7 @@ function fixture(t, saved = []) {
     },
     configurable: true,
   });
-  // Page chrome outside this pipeline; the location widget is absent here.
+  // Page chrome outside this pipeline.
   Object.assign(w, {
     jobsReportJobTitle: async () => false,
     jobsMountManualAnswerControls: async () => {},
@@ -162,6 +163,90 @@ function fixture(t, saved = []) {
     value: (id) => doc.getElementById(id).value,
   };
 }
+
+function locationField(f, { title, description = "" }) {
+  f.doc
+    .querySelector(".ashby-application-form-section-container")
+    .insertAdjacentHTML(
+      "afterbegin",
+      entry(
+        "_systemfield_location",
+        title,
+        `<p>${description}</p><div><input id="_systemfield_location" role="combobox" aria-haspopup="listbox" aria-expanded="false" required><button type="button">Toggle</button></div>`,
+      ),
+    );
+  const input = f.doc.getElementById("_systemfield_location");
+  const selected = [];
+  const open = () => {
+    const old = f.doc.getElementById("location-options");
+    if (old) return;
+    const list = f.doc.createElement("div");
+    list.id = "location-options";
+    list.setAttribute("role", "listbox");
+    for (const label of [
+      "Boston, Massachusetts, United States",
+      "United States",
+      "Canada",
+    ]) {
+      const option = f.doc.createElement("div");
+      option.setAttribute("role", "option");
+      option.textContent = label;
+      option.addEventListener("click", () => {
+        selected.push(label);
+        input.value = label;
+        input.setAttribute("aria-expanded", "false");
+        list.remove();
+      });
+      list.append(option);
+    }
+    f.doc.querySelector("form").append(list);
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-expanded", "true");
+  };
+  input.addEventListener("input", open);
+  input.parentElement.querySelector("button").addEventListener("click", open);
+  return { input, selected };
+}
+
+test("Ashby location captions use their descriptions before choosing a Profile address", async (t) => {
+  for (const [title, description, expected] of [
+    ["Location", "Country you're currently residing in", "United States"],
+    [
+      "Preferred location",
+      "Choose the country where you would like to work",
+      "Canada",
+    ],
+  ]) {
+    const f = fixture(t, [], { [title]: expected });
+    const { input, selected } = locationField(f, { title, description });
+    await f.run(false);
+    await f.until(() => f.phases.includes("ready-submit"), "form completes");
+    assert.deepEqual(selected, [expected], "never selects the city first");
+    const sent = f.requests
+      .flatMap((request) => request.fields)
+      .filter((field) => field.question === title);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].description, description);
+    assert.equal(f.w.JobsFormPipeline.outcome(input).by, "ai");
+    assert.equal(f.submits(), 0);
+    f.answerers.check(f.doc.querySelector("form"));
+  }
+});
+
+test("Ashby explicit city location still uses the shared Profile rule without an AI request", async (t) => {
+  const f = fixture(t);
+  const { input, selected } = locationField(f, { title: "Location (City)" });
+  await f.run(false);
+  await f.until(() => f.phases.includes("ready-submit"), "form completes");
+  assert.deepEqual(selected, ["Boston, Massachusetts, United States"]);
+  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "rule");
+  assert(
+    !f.requests.some((request) =>
+      request.fields.some((field) => field.question === "Location (City)"),
+    ),
+  );
+  f.answerers.check(f.doc.querySelector("form"));
+});
 
 const onsite = "Will you be able to work onsite?";
 test("an Ashby form fills in one pipeline run: bindings, rule answers with the Yes/No policy, then AI for the gap", async (t) => {
