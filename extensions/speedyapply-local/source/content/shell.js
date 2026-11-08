@@ -488,14 +488,15 @@ export async function startPage(
     /(^|\.)linkedin\.com$/.test(location.hostname) &&
     location.pathname.startsWith("/jobs/");
   const context = existingContext || lifecycle();
-  // A job-specific receipt takes precedence over a broad filling route. The
-  // receipt observer verifies acceptance; no filling session or Profile is
-  // needed to publish and restore this document's confirmed outcome.
-  if (receiptJobUrl(location.href) || isWorkdayReceipt(location.href)) {
+  // A receipt-capable URL can also be the posting itself. Observe both
+  // outcomes there without starting a filling session or loading a Profile.
+  const workdayReceipt = isWorkdayReceipt(location.href);
+  if (receiptJobUrl(location.href) || workdayReceipt) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
-    if (isWorkdayReceipt(location.href))
-      restoreSubmissionStatus(context, present);
+    if (workdayReceipt) restoreSubmissionStatus(context, present);
+    else if (receiptSite(location.href))
+      JobsAvailability?.attach(present.availability);
     return true;
   }
   if (!route && !linkedIn) {

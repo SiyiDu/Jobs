@@ -189,6 +189,8 @@ async function fixture(
         }
         if (message.type === "jobs:application-status")
           return { data: { applied, confirmed: false } };
+        if (message.type === "jobs:availability-observe")
+          return { state: "pending" };
         if (message.type === "saveApplication") return { ok: true };
         if (message.type === "jobs:operator-read")
           return { state: { mode: "person", epoch: "fixture", since: 1 } };
@@ -690,6 +692,58 @@ test("packaged Amazon receipt-only startup reports confirmation to the side pane
   );
   for (const host of ["www.amazon.jobs", "amazon.jobs", "account.amazon.jobs"])
     assert(runtime.matches.includes(`https://${host}/*`));
+});
+
+test("a closed Microsoft Careers posting reports availability through its receipt-only entry point", async (t) => {
+  const url = "https://apply.careers.microsoft.com/careers/job/123";
+  const quote = "No longer accepting applications.";
+  const h = await fixture(t, {
+    url,
+    html: `<main><h1>Software Engineer</h1><div hidden><span>${quote}</span></div></main>`,
+    setup(w) {
+      w.HTMLElement.prototype.getClientRects = () => [
+        { width: 300, height: 40 },
+      ];
+    },
+  });
+  const banner = h.w.document.querySelector("main div");
+  assert.equal(
+    h.sent.some((m) => m.type === "jobs:availability-observe"),
+    false,
+  );
+  banner.hidden = false;
+  for (
+    let i = 0;
+    i < 250 && !h.sent.some((m) => m.phase === "job-unavailable");
+    i++
+  )
+    await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(
+    h.sent
+      .filter((m) => m.type === "jobs:availability-observe")
+      .map((m) => ({ ...m })),
+    [
+      {
+        type: "jobs:availability-observe",
+        url,
+        code: "applications_closed",
+        quote,
+      },
+    ],
+  );
+  const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+  assert.equal(status?.phase, "job-unavailable");
+  assert.equal(status.canFill, false);
+  assert.match(status.text, /待同步移除/);
+  assert(
+    !h.sent.some((m) =>
+      [
+        "getAutofillConfig",
+        "jobs:tab-profile",
+        "jobs:applied-status-observed",
+      ].includes(m.type),
+    ),
+  );
 });
 
 test("receipt-only platforms start independently, publish confirmation, and never request an autofill Profile", async (t) => {

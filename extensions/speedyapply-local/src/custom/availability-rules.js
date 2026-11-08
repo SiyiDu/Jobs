@@ -21,7 +21,11 @@ export function initializeAvailabilityRules() {
         "i",
       ),
       applications_closed: new RegExp(
-        "^" + apology + subject + " is no longer accepting applications[.!]?$",
+        "^" +
+          apology +
+          "(?:" +
+          subject +
+          " is )?no longer accepting applications[.!]?$",
         "i",
       ),
     };

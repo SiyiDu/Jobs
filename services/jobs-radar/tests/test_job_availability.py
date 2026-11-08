@@ -179,6 +179,7 @@ def test_removal_uses_existing_trash_actual_reason_queue_suppression_and_restore
     ('Job not found','job_missing','DNE'),
     ('The job you requested was not found.','job_missing','DNE'),
     ('This job is no longer accepting applications.','applications_closed','applications_closed'),
+    ('No longer accepting applications.','applications_closed','applications_closed'),
 ])
 def test_actual_reason(setup,quote,code,reason):
     store,sync,device,_=setup
