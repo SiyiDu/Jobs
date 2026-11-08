@@ -884,11 +884,16 @@ export function initializeControlFields() {
                   (other.willValidate &&
                     !other.validity.valid &&
                     !(
-                      choice?.requiredAsGroup &&
-                      Array.isArray(value) &&
-                      value.length &&
                       other.validity.valueMissing &&
-                      !other.validity.customError
+                      !other.validity.customError &&
+                      !other.validity.badInput &&
+                      // Empty required controls are missing answers, not
+                      // rejected values. A required choice group also accepts
+                      // a selected subset; explicit site errors still win.
+                      (empty(value) ||
+                        (choice?.requiredAsGroup &&
+                          Array.isArray(value) &&
+                          value.length))
                     )),
               );
           // Declared optional blanks are not missing answers: a rule may fill

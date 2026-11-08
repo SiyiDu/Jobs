@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 import uuid
 
@@ -141,7 +142,7 @@ def test_async_routes_require_profile_auth_version_and_csrf_and_remove_sync_rout
         assert client.post(route, json=payload).status_code == 401
         assert client.get(route, params={'id': payload['requestId']}, headers={'Authorization': 'Bearer '+receipt['token']}).status_code == 401
         assert client.post(route, content='text', headers=headers).status_code == 415
-        assert client.post(route, json={'long': 'x'*120000}, headers=headers).status_code == 413
+        assert client.post(route, json={'long': 'x'*(2*1024*1024)}, headers=headers).status_code == 413
         assert client.post(route, json={'requestId': None}, headers=headers).status_code == 400
         session = client.get('/api/session').json()
         WebAccess(store, origin).approve(session['request_id'])
@@ -159,6 +160,47 @@ def test_async_routes_require_profile_auth_version_and_csrf_and_remove_sync_rout
         retired = client.post('/api/manage/answer', json={'prompt': 'Old client'}, headers=headers)
         assert retired.status_code == 426 and retired.json()['code'] == 'client_upgrade_required'
         assert len(calls) == 1
+
+
+def test_large_choice_batch_reaches_answering_with_all_options_and_context(tmp_path, monkeypatch):
+    from jobs_radar.field_answers import fields_input
+
+    calls = []
+    async def generate(self, payload):
+        calls.append(fields_input(payload))
+        return {'text': 'Fixture answer'}
+    monkeypatch.setattr(Answers, 'generate', generate)
+    store = Store(tmp_path / 'large-choices.sqlite')
+    origin = 'https://radar.test'
+    server = create_server(store, origin)
+    device = str(uuid.uuid4())
+    ExtensionSync(store).pair(device, EXTENSION_ID)
+    headers = {'Authorization': 'Bearer '+Profiles(store).grant(device)}
+    options = [{'value': f'Fixture institution {i}', 'label': f'Fixture institution {i}'} for i in range(5000)]
+    field = {'fieldId': 'school', 'question': 'Current institution',
+             'type': 'select-one', 'required': True, 'options': options}
+    payload = {'requestId': str(uuid.uuid4()), 'profileId': str(uuid.uuid4()),
+               'profileVersion': 'fixture-version', 'answerProtocol': 3,
+               'fields': [field, {'fieldId': 'essay', 'question': 'Describe a project',
+                                  'type': 'textarea', 'required': True}],
+               'formDocument': {'version': 1, 'title': 'Fixture application',
+                                'text': '申请说明' * 10000,
+                                'fields': [{**field, 'options': options[:1000]}], 'truncated': True}}
+    body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    assert len(body) > 120000
+    with TestClient(server.streamable_http_app(), headers={'X-Jobs-Protocol': '2'}, base_url=origin) as client:
+        first = client.post('/api/manage/answer/jobs', content=body,
+                            headers={**headers, 'Content-Type': 'application/json'})
+        assert first.status_code == 202
+        for _ in range(100):
+            result = client.get('/api/manage/answer/jobs', params={'id': payload['requestId']}, headers=headers).json()
+            if result['state'] != 'pending':
+                break
+        assert result['state'] == 'completed', result
+        assert len(calls) == 1
+        assert calls[0]['fields'][0]['options'] == options
+        assert calls[0]['fields'][1]['fieldId'] == 'essay'
+        assert calls[0]['formDocument']['text'] == payload['formDocument']['text']
 
 
 @pytest.mark.parametrize('configured,concurrency', [(None,16), ('4',4), ('24',24)])

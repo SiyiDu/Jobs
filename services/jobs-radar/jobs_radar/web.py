@@ -171,7 +171,10 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
                     hashlib.sha256(payload.sessionId.encode()).hexdigest()[:12], str(error))
                 raise
 
-    @api.route('/api/manage/answer/jobs', ['GET', 'POST'], management_access, AnswerJobRequest)
+    # Large native selects carry their complete offered choices, alongside the
+    # bounded form context. The generic 120 KB limit rejects valid answer batches
+    # before a task exists (and therefore before any model work can start).
+    @api.route('/api/manage/answer/jobs', ['GET', 'POST'], management_access, AnswerJobRequest, max_bytes=2*1024*1024)
     async def management_answer_jobs(request, payload, principal):
         if request.method == 'GET':
             return await run_sync(answer_jobs.status, request.query_params.get('id', ''))

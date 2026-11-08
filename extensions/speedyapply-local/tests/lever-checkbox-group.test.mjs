@@ -129,6 +129,8 @@ test("Lever required attributes on individual choices accept a selected subset b
   );
   const row = h.reader.scan()[0];
   assert.equal(row.public.type, "select-multiple");
+  assert.equal(row.public.completion, "required-empty");
+  assert.equal(row.public.invalid, false);
   await h.reader.apply(row, [row.public.options[0].value]);
   assert.equal(h.reader.state().ready, true);
   h.doc.querySelectorAll("input")[1].setCustomValidity("Site validation error");
