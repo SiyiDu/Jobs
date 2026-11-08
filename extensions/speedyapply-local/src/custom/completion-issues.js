@@ -6,6 +6,14 @@ export const completionIssueLabels = Object.freeze({
   "unknown-requiredness": "无法确认是否必填",
 });
 
+// A failed attempt does not turn a declared optional blank into a question
+// the person must answer. Site validation and unknown requiredness still apply.
+export const optionalBlank = (field) =>
+  field.required === false &&
+  field.requiredKnown === true &&
+  !field.filled &&
+  !field.invalid;
+
 // A form-wide server error does not identify a missing or rejected field.
 export function completionPhase(invalid, errors, unsupported) {
   if (invalid.length) return "complete-required";

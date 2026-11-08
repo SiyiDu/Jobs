@@ -1,4 +1,5 @@
 import { createReviewRecovery } from "./review-recovery.js";
+import { optionalBlank } from "./completion-issues.js";
 
 export async function restoreReview(
   root,
@@ -31,6 +32,13 @@ export async function restoreReview(
 // Recovery reads the website's current values. It never fills or navigates.
 export function recoverReview(reader, add, context = new Map()) {
   for (const row of reader.scan()) {
+    // Older runs may have marked optional blanks as needing input. Drop that
+    // stale review state without writing a value or approving a saved answer.
+    if (optionalBlank(row.public)) {
+      row.node.removeAttribute("data-jobs-ai-review");
+      row.node.removeAttribute("data-jobs-review-pending");
+      continue;
+    }
     if (
       row.node.matches("[data-jobs-ai-review],[data-jobs-review-pending]") ||
       (row.public.required && !row.public.filled)

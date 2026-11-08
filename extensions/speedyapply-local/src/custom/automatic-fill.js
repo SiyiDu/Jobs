@@ -1,5 +1,5 @@
 import { requestAnswerBatch } from "./request-answers.js";
-import { completionIssues } from "./completion-issues.js";
+import { completionIssues, optionalBlank } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
 import { watchHumanVerification } from "./human-verification.js";
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
@@ -576,6 +576,7 @@ export function initializeAutomaticFill() {
         JobsAIReview.add(root, reader, row, { ...options, defer: autoConfirm });
       }
       const leave = (row, reason, options = {}) => {
+        if (optionalBlank(row.public)) return book.omit(row, reason, reason);
         if (!book.leave(row, reason)) return;
         toCard(row, {
           needsInput: true,

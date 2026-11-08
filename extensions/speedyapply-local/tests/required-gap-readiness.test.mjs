@@ -34,11 +34,14 @@ const veteran = `<div data-automation-id="formField-veteran">
   <button type="button" id="veteran" aria-haspopup="listbox" aria-label="Veterans Status: Select One Required">Select One</button>
 </div>`;
 
-function setup(body = reasons) {
+function setup(
+  body = reasons,
+  url = "https://fixture.myworkdayjobs.com/en-US/careers/job/Engineer_R123/apply",
+) {
   const dom = new JSDOM(
     `<main data-automation-id="applyFlowPage"><section data-automation-id="applyFlowPrimaryQuestionsPage">${body}</section><button type="button" id="next">Save and Continue</button></main>`,
     {
-      url: "https://fixture.myworkdayjobs.com/en-US/careers/job/Engineer_R123/apply",
+      url,
       runScripts: "outside-only",
     },
   );
@@ -138,6 +141,45 @@ test("a late readiness callback still sends a stable required checkbox gap to AI
     h.close();
   }
 });
+
+for (const scenario of ["required", "invalid-optional", "optional-only"])
+  test(`readiness timeout leaves valid optional blanks out of review: ${scenario}`, async () => {
+    const h = setup(
+      `<label>Website<input id="website"></label>
+       <label>Extra details<textarea id="details"></textarea></label>
+       <fieldset><legend>Preferred session</legend>
+         <label><input type="radio" name="session" value="a">Session A</label>
+         <label><input type="radio" name="session" value="b">Session B</label>
+       </fieldset>
+       ${scenario === "optional-only" ? "" : `<label>Availability<input id="gap" ${scenario === "required" ? "required" : 'aria-invalid="true"'}></label>`}
+       <div aria-busy="true"></div>`,
+      "https://jobs.ashbyhq.com/fixture/role/application",
+    );
+    try {
+      h.delayPoll();
+      assert.equal(await h.run(), false);
+      assert.equal(h.requests.length, 0);
+      assert.equal(h.clicks(), 0, "a busy page still cannot continue");
+      const review = h.w.JobsAIReview.remoteState(h.root);
+      const expected = scenario === "optional-only" ? [] : ["Availability"];
+      const rows = h.reader.scan();
+      assert.deepEqual(
+        Array.from(
+          review?.items || [],
+          (item) =>
+            rows.find((row) => row.public.id === item.fieldId).public.question,
+        ),
+        expected,
+      );
+      for (const row of rows.filter((row) => row.node.id !== "gap")) {
+        assert.equal(row.public.required, false);
+        assert.equal(row.node.hasAttribute("data-jobs-ai-review"), false);
+        assert.equal(h.w.JobsFormPipeline.outcome(row.node).review, undefined);
+      }
+    } finally {
+      h.close();
+    }
+  });
 
 for (const [name, body] of [
   ["reasons", reasons],
