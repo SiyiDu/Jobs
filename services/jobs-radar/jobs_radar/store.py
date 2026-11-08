@@ -77,10 +77,12 @@ class Store:
         from .application_schema import initialize
         initialize(self)
         from .comeet_identity import migrate_source_variants
+        from .cross_platform_identity import initialize as initialize_cross_platform
         from .job_duplicates import migrate_verified_sources
         with self.connect(True) as c:
             migrate_source_variants(c)
             migrate_verified_sources(c)
+            initialize_cross_platform(c)
         if new_database:
             from .release_compatibility import SUBMISSIONS, DIAGNOSTICS
             with self.connect(True) as c:
@@ -154,9 +156,10 @@ class Store:
         finally:
             c.close()
 
-    def ingest(self, stream, observations, run_id, *, scoped_only=False):
+    def ingest(self, stream, observations, run_id, *, scoped_only=False, redirects=()):
         if scoped_only and stream not in STREAM_IDS:
             raise ValueError("Source is outside the approved repositories")
+        observations = tuple(observations)
         if not observations:
             raise ValueError("Empty source snapshot; old data retained for inspection")
         now = time.time()
@@ -164,8 +167,11 @@ class Store:
         accepted_ids = set()
         accepted_sources = set()
         with self.connect(True) as c:
+            from .cross_platform_identity import apply_redirects, apply_reviewed
             from .job_match import posting_key, job_index
             from .job_duplicates import preferred_job
+            apply_reviewed(c, observations)
+            apply_redirects(c, redirects)
             matches = job_index(c)
             for observation in observations:
                 observation = dict(observation)

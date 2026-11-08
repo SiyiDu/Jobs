@@ -252,6 +252,7 @@ async def fetch_stream(client, stream, store=None):
 
 async def collect(store, selected=None):
     import secrets
+    from .cross_platform_identity import check_redirects
     if selected and not set(selected) <= set(STREAM_IDS):
         raise ValueError("Only the approved repositories may be collected")
     run_id, now = secrets.token_hex(12), time.time()
@@ -270,7 +271,8 @@ async def collect(store, selected=None):
                     if store.storage_health()["low_disk"]:
                         raise ValueError("Collection paused: less than 1 GiB free disk space")
                     rows = await fetch_stream(client, stream, store)
-                    count = store.ingest(stream.id, rows, run_id, scoped_only=True)
+                    redirects = await check_redirects(store, client, rows)
+                    count = store.ingest(stream.id, rows, run_id, scoped_only=True, redirects=redirects)
                     results.append({"stream": stream.id, "count": count, "ok": True})
                 except Exception as e:
                     # Do not log request URLs, response bodies or arbitrary exception content.
