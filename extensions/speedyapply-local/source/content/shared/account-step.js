@@ -186,6 +186,34 @@ export async function runAccountStep({
   );
   if (!live()) return;
   if (own) return report("own-credentials", { ownCredentials: true });
+  if (kind === "identify" && button) {
+    if (!filled || filled.kept || !filled.entered || !defaultCredentials())
+      return report("sign-in-yours");
+    if (!settings?.autoClickNextPage) return report("ready-identify");
+    const target = jobsStepControl(button);
+    if (!target || target.closest("form")?.querySelector(":invalid"))
+      return report("ready-account");
+    // Email identification precedes the password/registration decision. Use
+    // its existing application-scoped claim without learning a login mode.
+    const response = await chrome.runtime.sendMessage({
+      type: "jobs:sign-in-attempt",
+      action: "begin",
+      kind,
+      documentUrl: url,
+    });
+    if (!live()) return;
+    if (response?.error) throw Error(response.error);
+    if (
+      !(response?.data ?? response)?.ok ||
+      jobsStepControl(button) !== target ||
+      !defaultCredentials() ||
+      target.closest("form")?.querySelector(":invalid")
+    )
+      return report("ready-account");
+    report("identifying-account");
+    if (JobsPageActions.press(target) && live()) report("awaiting-transition");
+    return;
+  }
   if (emailOnly)
     return report(kind === "reset" ? "reset-account" : "ready-account");
   if (kind === "create-account") return report("create-account");

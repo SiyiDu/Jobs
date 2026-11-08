@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
 import { memoryFixture } from "./helpers/account-flow.mjs";
+import { signInAttempt } from "../src/custom/application-run.js";
 import { setTimeout as delay } from "node:timers/promises";
 
 async function until(check) {
@@ -41,7 +42,7 @@ const cases = [
     "https://example.icims.com/jobs/123/engineer/login",
     '<div class="iCIMS_LoginPage"><form><input id="email" name="css_loginName"><input id="enterEmailSubmitButton" type="submit" value="Next"></form></div>',
     1,
-    false,
+    true,
   ],
   [
     "dayforce",
@@ -67,7 +68,7 @@ const cases = [
 ];
 
 for (const [site, url, html, count, automatic] of cases) {
-  test(`${site}: remembered default fills locally; only a declared password login advances`, async (t) => {
+  test(`${site}: remembered default fills locally; declared account steps advance`, async (t) => {
     const p = await adapterPage(t, { site, url, html });
     const controller = new p.w.AbortController();
     const ctx = {
@@ -95,7 +96,7 @@ for (const [site, url, html, count, automatic] of cases) {
     let early = 0;
     button.onclick = (event) => {
       event.preventDefault();
-      if (Date.now() - shown < 500) return void early++;
+      if (site !== "icims" && Date.now() - shown < 500) return void early++;
       clicks++;
       pressed.push("click");
       focusedAtClick = p.doc.activeElement;
@@ -113,9 +114,21 @@ for (const [site, url, html, count, automatic] of cases) {
     if (!["icims", "eightfold"].includes(site))
       await backend.act("submitted", { mode: "default" });
     p.w.chrome.runtime.sendMessage = async (message) => {
-      assert.equal(message.type, "jobs:sign-in-memory");
       assert(!JSON.stringify(message).includes(account.accountPassword));
       attempts.push([message.action, message.kind]);
+      if (site === "icims") {
+        assert.equal(message.type, "jobs:sign-in-attempt");
+        return {
+          data: await signInAttempt(
+            url,
+            message.action,
+            message.kind,
+            backend.session,
+            backend.current.applicationId,
+          ),
+        };
+      }
+      assert.equal(message.type, "jobs:sign-in-memory");
       return {
         data: await backend.api.act(backend.sender, message.action, message),
       };
@@ -162,7 +175,8 @@ for (const [site, url, html, count, automatic] of cases) {
         ["registered", "submitted"].includes(action),
       ),
     );
-    if (["icims", "eightfold"].includes(site)) assert.deepEqual(attempts, []);
+    if (site === "icims") assert.deepEqual(attempts, [["begin", "identify"]]);
+    else if (site === "eightfold") assert.deepEqual(attempts, []);
     else assert.equal((await backend.read()).flow.login, automatic);
   });
 }
