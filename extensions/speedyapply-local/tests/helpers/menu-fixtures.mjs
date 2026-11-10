@@ -25,6 +25,7 @@ export function menuFixture(
   {
     labels = ["Alpha", "Beta"],
     delay = 0,
+    autoOpen = true,
     commit = true,
     nativeBacking = true,
     readOnly = false,
@@ -112,6 +113,7 @@ export function menuFixture(
     return menu;
   }
   function show(id) {
+    if (!autoOpen) return;
     if (delay) w.setTimeout(() => popup(id, labels), delay);
     else popup(id, labels);
   }

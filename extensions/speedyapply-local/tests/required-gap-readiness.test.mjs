@@ -240,7 +240,7 @@ for (const [name, body] of [
       assert.equal(await h.w.JobsAIReview.confirm(), true);
       assert.equal(h.w.JobsAIReview.pending(), false);
       assert.equal(h.w.JobsAIReview.remoteState(h.root), null);
-      assert.equal(h.phases.at(-1), "complete-manually");
+      assert.equal(h.phases.at(-1), "review-unconfirmed");
       assert.equal(
         h.clicks(),
         0,

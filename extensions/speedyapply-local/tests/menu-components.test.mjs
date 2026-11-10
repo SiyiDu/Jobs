@@ -273,12 +273,13 @@ for (const type of ["adp", "bamboohr", "dayforce"]) {
 }
 
 test("strict ADP cannot use an unrelated already open popup when its own popup is delayed", async () => {
-  const h = menuFixture("adp", { delay: 25 });
+  const h = menuFixture("adp", { autoOpen: false, waitTimeout: 1000 });
   try {
     h.popup("other", ["Beta"]);
     const pending = chooseAnswer(h.node, "Beta");
-    await new Promise((resolve) => h.w.setTimeout(resolve, 10));
+    await new Promise((resolve) => h.w.setTimeout(resolve, 0));
     assert(!h.trace.some((value) => value.includes(":option:click:")));
+    h.popup("target", ["Alpha", "Beta"]);
     assert.equal(await pending, h.node);
     assert(!h.trace.some((value) => value.startsWith("other:option:")));
   } finally {
