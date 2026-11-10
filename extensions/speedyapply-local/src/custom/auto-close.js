@@ -131,10 +131,11 @@ export function initializeAutoClose() {
   chrome.storage.onChanged.addListener(changed);
   for (const event of ["focus", "online", "pageshow", "jobs:locationchange"])
     window.addEventListener(event, refresh);
-  window.addEventListener("pagehide", () => clear());
-  window.addEventListener("unload", () => {
-    disposed = true;
+  window.addEventListener("pagehide", (event) => {
     clear();
+    // Cached documents can return via pageshow; only final exits dispose them.
+    if (event.persisted) return;
+    disposed = true;
     chrome.storage.onChanged.removeListener(changed);
   });
 }

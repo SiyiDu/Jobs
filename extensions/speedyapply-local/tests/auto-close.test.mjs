@@ -49,6 +49,7 @@ function fixture(t, reason = "submitted") {
     session = storage(),
     messages = [],
     changes = [],
+    policyViolations = [],
     removed = [];
   const tab = { id: 7, url },
     app = { id: "app-1", fromJobs: true };
@@ -123,13 +124,24 @@ function fixture(t, reason = "submitted") {
   });
   vm.runInContext(sources[0], context);
   function mount() {
-    w?.close();
+    if (w) {
+      w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
+      w.close();
+    }
     w = new JSDOM("<main>Application</main>", {
       url: tab.url,
       runScripts: "outside-only",
     }).window;
     timers = new Map();
     listeners = [];
+    const addEventListener = w.addEventListener.bind(w);
+    w.addEventListener = (type, ...args) => {
+      if (type === "unload") {
+        policyViolations.push(type);
+        return;
+      }
+      return addEventListener(type, ...args);
+    };
     let sequence = 0;
     w.Date.now = () => now;
     w.setTimeout = (fn, ms) => {
@@ -154,7 +166,10 @@ function fixture(t, reason = "submitted") {
       storage: {
         onChanged: {
           addListener: (fn) => changes.push(fn),
-          removeListener() {},
+          removeListener: (fn) => {
+            const index = changes.indexOf(fn);
+            if (index !== -1) changes.splice(index, 1);
+          },
         },
       },
     };
@@ -163,7 +178,7 @@ function fixture(t, reason = "submitted") {
   }
   mount();
   t.after(() => {
-    w.dispatchEvent(new w.Event("unload"));
+    w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
     w.close();
   });
   function offer({
@@ -208,6 +223,8 @@ function fixture(t, reason = "submitted") {
     app,
     sender,
     messages,
+    changes,
+    policyViolations,
     removed,
     checks,
     offer,
@@ -262,6 +279,55 @@ test("saved receipt shows five full seconds, then closes only its Jobs tab", asy
   assert.deepEqual(h.removed, [7]);
   assert(h.checks.some((item) => item.documentId === "document-1"));
   assert(h.checks.some((item) => Array.isArray(item) && item[2]?.fresh));
+});
+
+test("auto-close works with unload forbidden by document policy without violations", async (t) => {
+  const h = fixture(t);
+  assert.deepEqual(h.policyViolations, []);
+  h.offer();
+  await tick();
+  assert(h.notice());
+  await h.advance(5000);
+  assert.deepEqual(h.removed, [7]);
+});
+
+test("permanent pagehide disposes listeners and rejects late status or prepare replies", async (t) => {
+  const h = fixture(t);
+  const release = h.hold();
+  h.offer();
+  await tick();
+  h.w.dispatchEvent(new h.w.PageTransitionEvent("pagehide"));
+  assert.equal(h.changes.length, 0);
+  release();
+  await tick();
+  h.offer();
+  h.change();
+  await h.advance(6000);
+  assert.equal(h.notice(), undefined);
+  assert.deepEqual(h.removed, []);
+});
+
+test("cached pagehide clears the countdown and restored pages can handle fresh status", async (t) => {
+  const h = fixture(t);
+  h.offer();
+  await tick();
+  h.w.dispatchEvent(
+    new h.w.PageTransitionEvent("pagehide", { persisted: true }),
+  );
+  assert.equal(h.notice(), undefined);
+  assert.equal(h.changes.length, 1);
+  await h.advance(6000);
+  assert.deepEqual(h.removed, []);
+  h.w.dispatchEvent(
+    new h.w.PageTransitionEvent("pageshow", { persisted: true }),
+  );
+  h.offer();
+  await tick();
+  assert.match(h.notice().textContent, /5 秒后关闭/);
+  await h.advance(4999);
+  assert.deepEqual(h.removed, []);
+  await h.advance(1);
+  assert.deepEqual(h.removed, [7]);
 });
 
 test("submit attempts, pending sync and failed delivery never start a countdown", async (t) => {
