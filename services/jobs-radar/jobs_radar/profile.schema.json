@@ -3,7 +3,7 @@
   "$id": "https://jobs.siyidu.com/contracts/profile.schema.json",
   "title": "Profile",
   "description": "Server-owned Profile contract. Missing optional facts mean unknown; false is explicit No. Additional legacy properties are retained, never stripped. Schema version is in record metadata, not personal facts.",
-  "x-version": 3,
+  "x-version": 4,
   "type": "object",
   "properties": {
     "profileName": {
@@ -499,8 +499,40 @@
           "maxLength": 200
         },
         "aiNotes": {
+          "description": "Unsorted notes: the \"other\" note section.",
           "type": "string",
           "maxLength": 8000
+        },
+        "notes": {
+          "description": "Notes written per section; x-noteSections lists the sections in order.",
+          "type": "object",
+          "properties": {
+            "circumstances": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "identity": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "authorization": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "experience": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "education": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "preferences": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          },
+          "additionalProperties": false
         },
         "sponsorshipNow": {
           "type": "boolean"
@@ -586,7 +618,8 @@
               "location",
               "references",
               "retention",
-              "arrangements"
+              "arrangements",
+              "unrecorded"
             ]
           }
         },
@@ -1118,6 +1151,7 @@
     ]
   },
   "x-defaultAnswers": {
+    "unrecorded": "资料里没写的特殊情况：没有",
     "government": "政府任职或政府官员关系：否",
     "clearance": "安全许可：无",
     "obligations": "竞业或其他限制义务：无",
@@ -1132,5 +1166,25 @@
     "references": "联系现任或前任雇主、推荐人做核实：同意",
     "retention": "保留申请资料、考虑其他或将来的职位：同意",
     "arrangements": "出差、排班、轮班、加班、驻场天数等工作安排：选最配合的选项"
+  },
+  "x-defaultAnswerCovers": {
+    "unrecorded": [
+      "government",
+      "clearance",
+      "obligations",
+      "criminal",
+      "termination",
+      "conflicts",
+      "referral"
+    ]
+  },
+  "x-noteSections": {
+    "circumstances": "特殊情况（只写确实有的）",
+    "identity": "身份与自我认定",
+    "authorization": "工作许可与签证",
+    "experience": "工作与经历",
+    "education": "教育",
+    "preferences": "偏好与安排",
+    "other": "其他（未分类）"
   }
 }

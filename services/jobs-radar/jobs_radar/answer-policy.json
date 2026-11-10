@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "description": "Shared application-answer policy. Contains no applicant facts. Both deterministic rules and model prompts reference these requirements.",
   "rules": {
     "personalFactsSource": "selected_profile",
@@ -15,6 +15,7 @@
     "salaryUnitConversion": "never_assume",
     "confirmationDoesNotPermitFabrication": true,
     "defaultDescriptions": {
+      "unrecorded": "My Profile, notes and saved answers record every special circumstance that applies to me. When a question asks about a special circumstance that they do not record, I do not have it and have not had it. Special circumstances are: a relative or other relationship at the employer or with a government official; government employment or military service; a security clearance; a non-compete or other restrictive agreement that binds me; a criminal, legal or disciplinary record; an involuntary termination or suspension; sanctions or debarment; a conflict of interest or outside employment; an employee referral; and other circumstances of the same kind. A recorded circumstance is always answered as recorded. Work authorization, visa sponsorship, age, education and degrees, experience, and self-identification (gender, ethnicity, disability, veteran status) are ordinary applicant facts and choices, each answered from its own Profile entries and answering settings.",
       "government": "I have never been employed by a government entity and have no relationship with government officials.",
       "clearance": "I do not hold and have not held a security clearance.",
       "obligations": "I am not bound by any non-compete, non-solicitation or other restrictive obligation.",
@@ -29,6 +30,15 @@
       "references": "Employers may contact my current and former employers and my references, and may run reference and employment verification checks.",
       "retention": "I consent to the employer retaining my application data and considering me for other or future positions, including recruiting contact about them.",
       "arrangements": "For availability and work-arrangement questions (travel, schedules, on-site days, shifts, overtime, start timing), choose the most accommodating option. Recorded facts such as the earliest start date, availability end and weekly hours still apply."
+    },
+    "noteSections": {
+      "circumstances": "Notes on special circumstances that apply to me",
+      "identity": "Notes on identity and self-identification",
+      "authorization": "Notes on work authorization and visa",
+      "experience": "Notes on work and experience",
+      "education": "Notes on education",
+      "preferences": "Notes on preferences and arrangements",
+      "other": "Other notes"
     },
     "fillingDefaults": {
       "historyDate": {
