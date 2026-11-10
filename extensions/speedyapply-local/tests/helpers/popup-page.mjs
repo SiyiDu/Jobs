@@ -60,6 +60,7 @@ export function popupPage(sendMessage, local = {}) {
   };
   w.CSS = { escape: (value) => String(value), supports: () => false };
   w.HTMLElement.prototype.scrollIntoView = () => {};
+  w.HTMLElement.prototype.scrollTo = () => {};
   w.HTMLElement.prototype.getAnimations = () => [];
   w.chrome = {
     runtime: { id: "fixture", onMessage: event(), sendMessage },
@@ -70,24 +71,45 @@ export function popupPage(sendMessage, local = {}) {
       onUpdated: updated,
     },
   };
+  // Menu entries that leave the panel open a tab; record where they point.
+  const opened = [];
+  w.open = (...args) => {
+    opened.push(args);
+    return null;
+  };
   w.eval(bundle);
+  // An entry is named by its label; a second line may describe its state.
+  const labelOf = (node) =>
+    (node.querySelector('[data-slot="label"]') || node).textContent;
+  const items = () => [...w.document.querySelectorAll('[role="menuitem"]')];
+  async function openMenu() {
+    await until(() => w.document.querySelector('[aria-label="更多操作"]'));
+    w.document.querySelector('[aria-label="更多操作"]').click();
+    await until(() => items().length > 0);
+  }
+  async function chooseTool(label) {
+    await openMenu();
+    await until(() =>
+      items().some(
+        (n) =>
+          labelOf(n) === label && n.getAttribute("aria-disabled") !== "true",
+      ),
+    );
+    items()
+      .find((n) => labelOf(n) === label)
+      .click();
+  }
   return {
     w,
     errors,
     changed,
+    opened,
+    labelOf,
+    items,
+    openMenu,
+    chooseTool,
     async openTool(label) {
-      await until(() => w.document.querySelector('[aria-label="更多操作"]'));
-      w.document.querySelector('[aria-label="更多操作"]').click();
-      await until(() =>
-        [...w.document.querySelectorAll('[role="menuitem"]')].some(
-          (n) =>
-            n.textContent === label &&
-            n.getAttribute("aria-disabled") !== "true",
-        ),
-      );
-      [...w.document.querySelectorAll('[role="menuitem"]')]
-        .find((n) => n.textContent === label)
-        .click();
+      await chooseTool(label);
       await until(() => w.document.querySelector('[role="dialog"]'));
     },
     activate(next) {

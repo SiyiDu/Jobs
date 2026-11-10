@@ -94,7 +94,7 @@ test("HeroUI popup reflects tab Profile changes and manual selection", async () 
   }
 });
 
-test("the popup names the three automation switches the page runs with", async () => {
+test("the popup names the four page flow switches the page runs with", async () => {
   const h = popupPage(async (msg) =>
     msg.type === "jobs:popup-profile"
       ? {
@@ -117,13 +117,15 @@ test("the popup names the three automation switches the page runs with", async (
       : { error: "当前页面无法识别岗位" },
   );
   try {
-    await until(() => h.w.document.querySelector('[aria-label="更多操作"]'));
-    h.w.document.querySelector('[aria-label="更多操作"]').click();
-    await until(() =>
-      [...h.w.document.querySelectorAll('[role="menuitem"]')].some(
-        (n) => n.textContent === "自动开始关 · 自动下一页开 · 自动提交关",
-      ),
+    await h.openMenu();
+    const flow = () => h.items().find((n) => h.labelOf(n) === "页面流程");
+    await until(
+      () =>
+        flow()?.querySelector('[data-slot="description"]')?.textContent ===
+        "自动开始关 · 自动下一页开 · 自动提交关 · 自动关闭开",
     );
+    assert.notEqual(flow().getAttribute("aria-disabled"), "true");
+    assert.deepEqual(h.errors, []);
   } finally {
     h.close();
   }

@@ -104,6 +104,19 @@ body {
 .popup-empty {
   padding: 12px 0;
 }
+/* The tools menu opens inside a narrow side panel. HeroUI caps a menu at half
+   the viewport and lets its position decide the rest, which wraps every entry
+   here; a fixed width keeps the groups readable wherever the trigger sits. */
+.popup-menu {
+  width: min(264px, calc(100vw - 24px));
+  max-width: none;
+}
+/* A menu entry whose second line says what it is set to or where it lives. */
+.popup-menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .popup-footer .link,
 .popup-header .link {
   font-size: 12px;

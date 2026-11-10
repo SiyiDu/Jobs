@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {JSDOM,VirtualConsole} from 'jsdom';
 import {fileURLToPath} from 'node:url';
+import {readFile} from 'node:fs/promises';
 const entry=fileURLToPath(new URL('../src/main.tsx',import.meta.url));
 const bundle=(await build({entryPoints:[entry],bundle:true,write:false,format:'iife',platform:'browser',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
 const modelBundle=(await build({entryPoints:[fileURLToPath(new URL('../src/manage/model.ts',import.meta.url))],bundle:true,write:false,format:'iife',globalName:'model',platform:'node',logLevel:'silent'})).outputFiles[0].text;
@@ -11,7 +12,7 @@ const ng='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',intern='bbbbbbbb-bbbb-4bbb-bbbb-
 async function fixture(route='/',authenticated=true,legacy=false,applications,settings,extra={}){
  const errors=[],requests=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));vc.on('error',e=>errors.push(String(e)));
  const dom=new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',{url:'https://jobs.test/'+(legacy?'manage/':'')+'#'+(route==='/'?'/applications':route),runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
- const w=dom.window;w.structuredClone=structuredClone;w.TextEncoder=TextEncoder;w.AbortSignal=AbortSignal;w.CSS={supports:()=>false,escape:v=>String(v).replace(/[^a-zA-Z0-9_-]/g,c=>'\\'+c)};w.matchMedia=()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});w.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};w.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};w.HTMLElement.prototype.scrollIntoView=()=>{};w.HTMLElement.prototype.scrollTo=()=>{};w.Element.prototype.getAnimations=()=>[];
+ const w=dom.window;w.structuredClone=structuredClone;w.TextEncoder=TextEncoder;w.AbortSignal=AbortSignal;w.CSS={supports:()=>false,escape:v=>String(v).replace(/[^a-zA-Z0-9_-]/g,c=>'\\'+c)};w.matchMedia=()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});w.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};w.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};const scrolled=[];w.HTMLElement.prototype.scrollIntoView=function(){scrolled.push(this.id);};w.HTMLElement.prototype.scrollTo=()=>{};w.Element.prototype.getAnimations=()=>[];
  w.eval(modelBundle+';globalThis.model=model;');const records={};for(const [id,name]of [[ng,'Newgrad'],[intern,'Intern']]){const profile=structuredClone(w.model.defaultProfile);profile.profileName=name;profile.nameData.firstName=name;profile.nameData.lastName='Demo';records[id]={id,profile,last_sync:'v1'};}
  let docs={appliedList:{revision:1,value:[{id:'application-1',version:1,kind:'newgrad',jobTitle:'Software Intern',jobLink:'https://jobs.example/1',companyName:'Example',companyLink:'',date:new Date().toISOString(),status:'applied',profileName:'Intern'}]},['jobsResponses:'+ng]:{revision:1,value:[{key:'source',keywords:['source'],response:'NEWGRAD_RESPONSE',appearances:1,fromAutofill:true}]},['jobsResponses:'+intern]:{revision:1,value:[{key:'source',keywords:['source'],response:'INTERN_RESPONSE',appearances:1,fromAutofill:true}]}};
  if(applications)docs.appliedList.value=applications;
@@ -40,8 +41,8 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
   if(url.startsWith('/api/manage/state')&&!body&&params.has('keys')){const keys=params.get('keys').split(','),revisions=JSON.parse(params.get('since')||'{}');data=Object.fromEntries(Object.entries(data).filter(([key,doc])=>['appliedList','applicationProgressReview'].includes(key)||keys.includes(key)&&revisions[key]!==doc.revision));}
   return {ok:status===200,status,json:async()=>structuredClone(data)};
  };
- w.eval(bundle);const ready=()=>!authenticated?w.document.body.textContent.includes('连接你的 jobs'):route==='/profile/new'?w.document.querySelector('h1')?.textContent==='新建资料':route.startsWith('/profile')?w.document.getElementById('personal'):route.startsWith('/settings')?w.document.querySelectorAll('[role="switch"]').length===2:w.document.body.textContent.includes('今日 ');for(let i=0;i<100&&!ready();i++)await tick();await tick();await tick();
- return {w,dom,errors,requests,docs,records,setFailProfile:v=>{failProfile=v;}};
+ w.eval(extra.bundle||bundle);const ready=()=>!authenticated?w.document.body.textContent.includes('连接你的 jobs'):route==='/profile/new'?w.document.querySelector('h1')?.textContent==='新建资料':route.startsWith('/profile')?w.document.getElementById('personal'):route.startsWith('/settings')?w.document.querySelectorAll('[role="switch"]').length>=4:w.document.body.textContent.includes('今日 ');for(let i=0;i<100&&!ready();i++)await tick();await tick();await tick();
+ return {w,dom,errors,requests,docs,records,scrolled,setFailProfile:v=>{failProfile=v;}};
 }
 const findButton=(h,text)=>[...h.w.document.querySelectorAll('button, [role=tab]')].find(b=>b.textContent.trim()===text||b.getAttribute('aria-label')===text);
 
@@ -118,7 +119,70 @@ test('highest-stage chart counts external and rejected applications once within 
   assert.deepEqual(h.errors,[]);
  } finally {h.dom.window.close();}
 });
-test('settings keep only start and navigation switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===3);const [start,next]=h.w.document.querySelectorAll('[role="switch"]');assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('settings keep only the page flow switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===4);const [start,next]=h.w.document.querySelectorAll('[role="switch"]');assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+const cardTitles=h=>[...h.w.document.querySelectorAll('[id^="settings-"]')].map(card=>card.id+':'+card.querySelector('.card__title')?.textContent);
+const switchNamed=(h,label)=>[...h.w.document.querySelectorAll('[role="switch"]')].find(node=>node.closest('label')?.textContent.startsWith(label));
+test('settings group every switch and entry by purpose, with automatic closing beside the other page flow switches',async()=>{
+  const settings={autofillSettings:{autoStart:false,autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};
+  const h=await fixture('/settings',true,false,undefined,settings);
+  try{
+    assert.deepEqual(cardTitles(h),['settings-profiles:投递资料对应','settings-flow:页面流程','settings-connection:连接与诊断','settings-account:账号']);
+    const flow=h.w.document.getElementById('settings-flow');
+    assert.deepEqual([...flow.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false,false,false,true]);
+    assert.match(flow.textContent,/自动开始.*自动下一页.*自动提交.*自动关闭已结束页面/s);
+    assert.match(flow.textContent,/保留此页/);
+    assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,4,'every switch on the page belongs to the flow group');
+    switchNamed(h,'自动关闭已结束页面').click();
+    await until(()=>h.docs.settings.value.autofillSettings.autoCloseFinishedPages===false);
+    assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);
+    assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);
+    assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);
+    await until(()=>switchNamed(h,'自动关闭已结束页面').checked===false);
+    assert.match(h.w.document.getElementById('settings-connection').textContent,/更多 → 填写诊断/);
+    const account=h.w.document.getElementById('settings-account');
+    assert.match(account.textContent,/更多\s*→ 登录账号/);
+    assert([...account.querySelectorAll('button')].some(node=>node.textContent==='退出登录'));
+    assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[],'the plain settings address does not jump to a group');
+    assert.deepEqual(h.errors,[]);
+  }finally{h.dom.window.close();}
+});
+test('a settings group address opens the settings page at that group',async()=>{
+  for(const [route,target] of [['/settings/flow','settings-flow'],['/settings/profiles','settings-profiles'],['/settings/connection','settings-connection'],['/settings/account','settings-account']]){
+    const h=await fixture(route);
+    try{
+      assert.equal(h.w.document.querySelector('h1')?.textContent,'设置',route);
+      assert.equal(findButton(h,'设置').getAttribute('aria-current'),'page',route);
+      assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[target],route);
+      assert.deepEqual(h.errors,[]);
+    }finally{h.dom.window.close();}
+  }
+  const h=await fixture('/settings/flow');
+  try{
+    h.w.location.hash='/settings/account';
+    await until(()=>h.scrolled.includes('settings-account'));
+    h.w.location.hash='/settings/platforms';await tick();await tick();
+    assert.equal(h.w.document.getElementById('settings-platforms'),null,'the platform group stays hidden while it has no switch');
+    assert.equal(h.w.document.querySelector('h1')?.textContent,'设置');
+    assert.deepEqual(h.errors,[]);
+  }finally{h.dom.window.close();}
+});
+test('a registered platform switch appears in its own group and writes the same settings document',async()=>{
+  const registry=fileURLToPath(new URL('../src/manage/settings-switches.ts',import.meta.url));
+  const platformBundle=(await build({entryPoints:[entry],bundle:true,write:false,format:'iife',platform:'browser',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent',plugins:[{name:'platform-switch-fixture',setup(b){b.onLoad({filter:/settings-switches\.ts$/},async args=>args.path===registry?{loader:'ts',contents:(await readFile(registry,'utf8')).replace('platformSwitches: SettingSwitch[] = []','platformSwitches: SettingSwitch[] = [{key:"fixturePlatformFlow",label:"合成平台开关",description:"只用于测试的平台开关。",defaultOn:false}]')}:undefined);}}]})).outputFiles[0].text;
+  assert.match(platformBundle,/fixturePlatformFlow/);
+  const h=await fixture('/settings/platforms',true,false,undefined,{autofillSettings:{autoClickNextPage:true}},{bundle:platformBundle});
+  try{
+    await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===5);
+    assert.deepEqual(cardTitles(h),['settings-profiles:投递资料对应','settings-flow:页面流程','settings-platforms:平台','settings-connection:连接与诊断','settings-account:账号']);
+    assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),['settings-platforms']);
+    const control=h.w.document.getElementById('settings-platforms').querySelector('[role="switch"]');
+    assert.equal(control.checked,false);
+    control.click();
+    await until(()=>h.docs.settings.value.autofillSettings.fixturePlatformFlow===true);
+    assert.equal(h.docs.settings.value.autofillSettings.autoClickNextPage,true);
+    assert.deepEqual(h.errors,[]);
+  }finally{h.dom.window.close();}
+});
 test('unauthenticated page never reads private documents',async()=>{const h=await fixture('/',false);try{assert.equal(h.requests.length,1);assert.match(h.w.document.body.textContent,/有服务器访问权限的助手/);}finally{h.dom.window.close();}});
 test('editing one application retains its Profile and uses row mutation',async()=>{const h=await fixture();try{await click(h,'编辑');fill(h,'岗位名称','Edited Intern');await tick();await click(h,'保存');await until(()=>h.docs.appliedList.value[0].jobTitle==='Edited Intern');assert.equal(h.docs.appliedList.value[0].profileName,'Intern');assert(h.requests.some(r=>r.url==='/api/manage/applications'));assert(!h.requests.some(r=>r.url==='/api/manage/state'&&r.body&&JSON.parse(r.body).changes.some(c=>c.key==='appliedList')));assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 test('inline Profile edit saves bound revision and preserves attachments',async()=>{const h=await fixture('/profile');try{await until(()=>h.w.document.getElementById('personal'));await click(h,'个人');fill(h,'名','Changed');await tick();await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Changed');const write=h.requests.find(r=>r.url==='/api/manage/profiles/'+ng&&r.body);assert.equal(JSON.parse(write.body).expected_sync,'v1');assert.deepEqual(h.records[ng].profile.resumeData,{resumeBase64:'',fileName:'',fileSize:0,dateUploaded:''});assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
