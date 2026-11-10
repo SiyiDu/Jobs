@@ -49,6 +49,45 @@ export async function readAshbyCommit(
   if (!file && !yesno && !text) return { state: "unsupported" };
   const expected = visible(),
     url = location.href;
+  // A closed autocomplete removes its options from the DOM. Its current
+  // rendered selection remains available independently of who selected it or
+  // whether this extension witnessed the click. Search text alone is not a
+  // selection. Bind this observation to the owning field, not a nearby widget.
+  if (phase === "selection") {
+    if (!text?.matches('input[role="combobox"]'))
+      return { state: "unsupported" };
+    const key = Object.keys(text).find((name) =>
+      name.startsWith("__reactFiber$"),
+    );
+    let selected,
+      observed = false;
+    for (
+      let fiber = text[key], depth = 0;
+      fiber && depth < 20;
+      fiber = fiber.return, depth++
+    ) {
+      const current = fiber.memoizedProps;
+      if (Object.hasOwn(current || {}, "selectedItemText")) {
+        observed = true;
+        selected = current.selectedItemText;
+      }
+      if (current?.field) {
+        if (
+          current.field.path !== path ||
+          !observed ||
+          (selected != null && typeof selected !== "string")
+        )
+          return { state: "unsupported" };
+        return {
+          state:
+            expected && selected === expected && props(text)?.value === expected
+              ? "confirmed"
+              : "unselected",
+        };
+      }
+    }
+    return { state: "unsupported" };
+  }
   // This function is serialized into MAIN and must be self-contained. Compare
   // calendar days only for Ashby's date widget; never parse ordinary text or
   // use Date/UTC conversions that can shift a date across time zones.

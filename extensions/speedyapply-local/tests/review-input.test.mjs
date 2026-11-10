@@ -1096,8 +1096,36 @@ for (const [platform, html, url] of [
   });
 }
 
+test("an internal write failure does not claim that the website rejected an answer", async () => {
+  const h = setup("<label>Details*<input required></label>");
+  try {
+    await h.run();
+    h.w.JobsFormPipeline = {
+      ...h.w.JobsFormPipeline,
+      write: async () => ({
+        ok: false,
+        reason: "Control change was not committed",
+      }),
+    };
+    const editor = h.shadow().querySelector("input");
+    editor.value = "Example answer";
+    editor.oninput();
+    h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
+    await until(() =>
+      /未能确认/.test(h.shadow().querySelector(".error").textContent),
+    );
+    assert.doesNotMatch(
+      h.shadow().querySelector(".error").textContent,
+      /网页未接受/,
+    );
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 test("review reports failed site validation inline and does not continue", async () => {
-  const h = setup('<label>Details*<input required pattern="[0-9]+"></label>');
+  const h = setup('<label>Details*<input required pattern="[A-Z]+"></label>');
   try {
     await h.run();
     const editor = h.shadow().querySelector("input");
@@ -1115,7 +1143,7 @@ test("review reports failed site validation inline and does not continue", async
   }
 });
 test("a committed value announced only by a DOM mutation clears the previous editor error", async () => {
-  const h = setup('<label>Details*<input required pattern="[0-9]+"></label>');
+  const h = setup('<label>Details*<input required pattern="[A-Z]+"></label>');
   try {
     await h.run();
     const editor = h.shadow().querySelector("input");
@@ -1126,10 +1154,10 @@ test("a committed value announced only by a DOM mutation clears the previous edi
       /网页未接受/.test(h.shadow().querySelector(".error").textContent),
     );
     const input = h.w.document.querySelector("form input");
-    input.value = "42";
+    input.value = "VALID";
     input.setAttribute("aria-invalid", "false");
     await until(() => !h.shadow().querySelector(".error").textContent);
-    assert.match(h.shadow().textContent, /42/);
+    assert.match(h.shadow().textContent, /VALID/);
     assert.equal(h.clicks(), 0);
   } finally {
     h.close();

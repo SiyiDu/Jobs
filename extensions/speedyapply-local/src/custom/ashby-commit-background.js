@@ -10,7 +10,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       new URL(sender.url).hostname !== "jobs.ashbyhq.com" ||
       typeof message.path !== "string" ||
       message.path.length > 500 ||
-      !["draft", "saved", "upload-start"].includes(message.phase)
+      !["draft", "saved", "upload-start", "selection"].includes(message.phase)
     )
       throw Error("Ashby application document required");
     const results = await chrome.scripting.executeScript({

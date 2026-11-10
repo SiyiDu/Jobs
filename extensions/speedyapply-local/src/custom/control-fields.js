@@ -1698,6 +1698,10 @@ export function initializeControlFields() {
         for (const row of scan()) {
           if (!JobsPageActions.live(canProceed)) return false;
           const api = component(row.node)?.api;
+          // Recover the current widget value even when a previous observation
+          // called it empty/unconfirmed. Local write history is not page state.
+          await api?.refresh?.(row.node, { canProceed });
+          if (!JobsPageActions.live(canProceed)) return false;
           if (
             row.public.filled &&
             api?.verify &&

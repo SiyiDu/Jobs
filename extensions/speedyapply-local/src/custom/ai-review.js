@@ -688,7 +688,8 @@ export function initializeAiReview() {
         if (!written.ok) throw Error(written.reason);
         await own.validate?.();
         const after = own.reader.scan().find((row) => row.node === node);
-        if (!current() || !after || after.public.invalid)
+        if (!current() || !after) throw Error("页面已变化，请核对当前题目。");
+        if (after.public.invalid)
           throw Error("网页未接受这个答案，请检查该题。");
         if (
           origin === "person" &&
@@ -713,7 +714,10 @@ export function initializeAiReview() {
         note("auto_review_answer_failed", error.message || "Write failed");
         item.error = /[\u4e00-\u9fff]/.test(error.message || "")
           ? error.message
-          : "网页未接受这个答案，请重试或点题目查看原字段提示。";
+          : current() &&
+              own.reader.scan().find((row) => row.node === node)?.public.invalid
+            ? "网页未接受这个答案，请检查该题。"
+            : "未能确认这次填写，请点题目核对网页当前答案。";
         return { error: item.error };
       } finally {
         own.busy = false;

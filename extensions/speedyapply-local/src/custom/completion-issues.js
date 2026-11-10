@@ -1,7 +1,7 @@
 export const completionIssueLabels = Object.freeze({
   "required-empty": "必填未答",
   invalid: "网页校验未通过",
-  unconfirmed: "尚未确认保存",
+  unconfirmed: "未能确认已填内容",
   unreadable: "无法读取已填内容",
   "unknown-requiredness": "无法确认是否必填",
 });

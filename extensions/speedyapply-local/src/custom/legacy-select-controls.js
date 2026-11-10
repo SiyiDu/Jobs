@@ -2,6 +2,7 @@ import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
+import { JobsAshbyControls } from "./ashby-controls.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
 
 export var JobsLegacySelectControls;
@@ -286,6 +287,10 @@ export function initializeLegacySelectControls() {
     function value(node) {
       const info = details(node);
       if (!info) return "";
+      if (info.kind === "ashby-location") {
+        const current = JobsAshbyControls?.selection(node);
+        if (current != null) return current;
+      }
       const entry = record(node),
         explicit = explicitValue(node, info);
       if (info.backing) return explicit;
@@ -711,6 +716,7 @@ export function initializeLegacySelectControls() {
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       if (!node || !info || typeof answer !== "string") return null;
+      await refresh(node, { canProceed });
       const op = operation(node, info, { canProceed, timeout });
       if (!op.current()) return null;
       if (describe(node)?.commitState === "unconfirmed" && !replace)
@@ -806,7 +812,12 @@ export function initializeLegacySelectControls() {
     async function chooseFrom(node, pick, options = {}) {
       return chooseOptions(node, pick, options);
     }
+    async function refresh(node, options) {
+      if (details(node)?.kind === "ashby-location")
+        await JobsAshbyControls?.refresh(node, options);
+    }
     JobsLegacySelectControls = Object.freeze({
+      refresh,
       find,
       isControl,
       describe,

@@ -19,6 +19,64 @@ export function initializeAshbyControls() {
         .toLowerCase();
     const editable = (element) =>
       element?.isConnected && !element.disabled && !element.readOnly;
+    const selections = new WeakMap(),
+      watched = new WeakSet();
+    function selection(input) {
+      const saved = selections.get(input);
+      return saved &&
+        saved.url === input.ownerDocument.location.href &&
+        saved.entry === input.closest("[data-field-path]") &&
+        saved.path === saved.entry?.getAttribute("data-field-path") &&
+        saved.raw === input.value
+        ? saved.value
+        : null;
+    }
+    async function refresh(
+      input,
+      { canProceed = /** @type {() => boolean} */ (() => true) } = {},
+    ) {
+      const entry = input.closest("[data-field-path]"),
+        path = entry?.getAttribute("data-field-path");
+      if (!path || !JobsPageActions.live(canProceed)) return;
+      if (!watched.has(input)) {
+        input.addEventListener("input", () => selections.delete(input));
+        watched.add(input);
+      }
+      const snapshot = {
+        entry,
+        path,
+        raw: input.value,
+        url: input.ownerDocument.location.href,
+        value: null,
+      };
+      // Identity also invalidates a delayed read after an edit back to the
+      // same text or after a newer refresh of this control.
+      selections.set(input, snapshot);
+      let result;
+      try {
+        result = (
+          await chrome.runtime.sendMessage({
+            type: "jobs:ashby-commit",
+            path,
+            phase: "selection",
+          })
+        )?.data;
+      } catch {
+        return;
+      }
+      if (
+        selections.get(input) !== snapshot ||
+        !input.isConnected ||
+        !JobsPageActions.live(canProceed) ||
+        input.value !== snapshot.raw ||
+        input.ownerDocument.location.href !== snapshot.url ||
+        input.closest("[data-field-path]") !== entry ||
+        entry.getAttribute("data-field-path") !== path
+      )
+        return;
+      if (result?.state === "confirmed") snapshot.value = snapshot.raw;
+      if (result?.state === "unselected") snapshot.value = "";
+    }
 
     function listbox(input) {
       const id = input.getAttribute("aria-controls");
@@ -59,12 +117,11 @@ export function initializeAshbyControls() {
       } = /** @type {{canProceed?: () => boolean, query?: string, inspect?: boolean}} */ ({}),
     ) {
       canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !JobsPageActions.live(canProceed) ||
-        !editable(input) ||
-        input.value.trim()
-      )
-        return false;
+      await refresh(input, { canProceed });
+      if (!JobsPageActions.live(canProceed) || !editable(input)) return false;
+      const selected = selection(input);
+      if (selected) return !inspect && pick([selected]) === selected;
+      if (input.value.trim()) return false;
       const toggle = input.parentElement.querySelector("button");
       if (!toggle || toggle.disabled) return false;
       let draft = "",
@@ -239,6 +296,22 @@ export function initializeAshbyControls() {
     }
     JobsAshbyControls = Object.freeze({
       isControl,
+      refresh,
+      selection,
+      facts(node) {
+        const current = selection(node);
+        return {
+          type: "combobox",
+          value:
+            current ??
+            (node.getAttribute("aria-expanded") === "true" ? "" : node.value),
+          supported: true,
+          readable: true,
+          ...(current === "" && node.value
+            ? { commitState: "unconfirmed" }
+            : {}),
+        };
+      },
       chooseFrom,
       readOptions,
       watch,
