@@ -661,7 +661,8 @@ export function initializeAiReview() {
         // The card may acknowledge a manual correction without writing its old
         // draft. Keep freshness/context validation and ordinary confirmation.
         if (payload.acceptCurrent === true) {
-          if (row.public.invalid || !own.reader.response(row))
+          row = own.reader.scan().find((row) => row.node === node);
+          if (!row || row.public.invalid || !own.reader.response(row))
             throw Error("网页当前答案仍需检查，请先完成该题。");
           if (
             origin === "person" &&
@@ -694,7 +695,8 @@ export function initializeAiReview() {
           own.reader.response(after)?.response !== item.originalResponse
         )
           captureCorpusPage(node);
-        reviewed(row);
+        // Recovery options belong to the editor; review the live readback.
+        reviewed(after);
         JobsAnswerMemory?.remember(item.question, node, {
           requireReview: true,
           learn: origin === "person",
