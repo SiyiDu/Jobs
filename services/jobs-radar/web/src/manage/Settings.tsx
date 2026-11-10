@@ -62,7 +62,7 @@ export function Settings({ route }: { route?: string }) {
       <SwitchCard
         id="flow"
         title="页面流程"
-        description="插件在投递页面上自己走到哪一步。在这里改动后，插件下次同步时生效（通常一分钟内）。"
+        description="插件在投递页面上自己走到哪一步。改动保存后，这个浏览器里的插件随即同步。"
         switches={flowSwitches}
         flags={flags}
         onChange={update}

@@ -42,7 +42,8 @@ function harness(initial = {}, remote = {}, profileById = {}) {
   );
   transient.profile_1 = { id, profile: { profileName: "Newgrad" } };
   transient.profile_2 = { id: intern, profile: { profileName: "Intern" } };
-  const listeners = [];
+  const listeners = [],
+    messageListeners = [];
   let offline = false,
     race;
   const server = structuredClone(remote),
@@ -92,7 +93,10 @@ function harness(initial = {}, remote = {}, profileById = {}) {
         session,
         onChanged: { addListener: (f) => listeners.push(f) },
       },
-      runtime: { id: "jobs", onMessage: { addListener() {} } },
+      runtime: {
+        id: "jobs",
+        onMessage: { addListener: (f) => messageListeners.push(f) },
+      },
       alarms: { onAlarm: { addListener() {} } },
     },
     console,
@@ -163,6 +167,11 @@ function harness(initial = {}, remote = {}, profileById = {}) {
     requests,
     area,
     sync: c.JobsManagementSync.sync,
+    // A runtime message as the worker receives it; resolves with the reply.
+    message: (message, sender = { id: "jobs" }) =>
+      new Promise((resolve) =>
+        messageListeners.forEach((f) => f(message, sender, resolve)),
+      ),
     profiles: c.JobsManagementSync.profiles,
     forProfile: c.JobsManagementSync.forProfile,
     sessionArea: session,
@@ -370,6 +379,74 @@ test("a tab binding created after an in-flight sync selected its scopes obtains 
   assert.equal((await binding).ok, true);
   assert.equal(h.session[key][0].response, "Confirmed private answer");
   assert.equal(h.requests.filter((row) => row.method === "GET").length, 2);
+});
+// The website saves a setting while a periodic run has already read the server.
+async function websiteSaveDuringSync(message) {
+  const h = harness({ settings: { autofillSettings: { autoStart: true } } });
+  await h.sync();
+  const originalSet = h.sessionArea.set;
+  let release, reached;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const barrier = new Promise((resolve) => {
+    reached = resolve;
+  });
+  let first = true;
+  h.sessionArea.set = async (values) => {
+    if (first && values.jobsManagementBaseV1) {
+      first = false;
+      reached();
+      await held;
+    }
+    return originalSet(values);
+  };
+  const existing = h.sync();
+  await barrier;
+  h.server.settings = {
+    value: { autofillSettings: { autoStart: false } },
+    revision: h.server.settings.revision + 1,
+  };
+  const gets = () => h.requests.filter((row) => row.method === "GET").length;
+  const before = gets();
+  const reply = h.message(message);
+  release();
+  await existing;
+  return { h, reply: await reply, runs: gets() - before };
+}
+test("a website save reported during a running sync is fetched by a run that starts after the report", async () => {
+  const reported = await websiteSaveDuringSync({
+    type: "jobs:management-sync",
+    after: true,
+  });
+  assert.equal(reported.reply.ok, true);
+  assert.equal(reported.runs, 1);
+  assert.equal(reported.h.local.settings.autofillSettings.autoStart, false);
+  // Without the report the request joins the run that read too early.
+  const joined = await websiteSaveDuringSync({ type: "jobs:management-sync" });
+  assert.equal(joined.reply.ok, true);
+  assert.equal(joined.runs, 0);
+  assert.equal(joined.h.local.settings.autofillSettings.autoStart, true);
+});
+test("a reported website save starts one run when none is in flight and other callers are refused", async () => {
+  const h = harness({ settings: { autofillSettings: { autoStart: true } } });
+  await h.sync();
+  h.server.settings = {
+    value: { autofillSettings: { autoStart: false } },
+    revision: h.server.settings.revision + 1,
+  };
+  const before = h.requests.length;
+  const refused = await h.message(
+    { type: "jobs:management-sync", after: true },
+    { id: "another-extension" },
+  );
+  assert.equal(refused.error, "Invalid caller");
+  assert.equal(h.requests.length, before);
+  assert.equal(h.local.settings.autofillSettings.autoStart, true);
+  const reply = await h.message({ type: "jobs:management-sync", after: true });
+  assert.equal(reply.ok, true);
+  assert.equal(h.requests.length, before + 1);
+  assert.equal(h.local.settings.autofillSettings.autoStart, false);
 });
 test("sync publishes current documents without uploading credentials or rewriting retired application lists", async () => {
   const initial = [row("Software Intern"), row("Software Engineer")],

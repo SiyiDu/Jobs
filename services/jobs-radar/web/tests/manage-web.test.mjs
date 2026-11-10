@@ -132,8 +132,11 @@ test('settings group every switch and entry by purpose, with automatic closing b
     assert.match(flow.textContent,/自动开始.*自动下一页.*自动提交.*自动关闭已结束页面/s);
     assert.match(flow.textContent,/保留此页/);
     assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,4,'every switch on the page belongs to the flow group');
+    const saved=[];h.w.addEventListener('message',event=>{if(event.data?.type==='jobs:website-saved')saved.push(event.origin||h.w.location.origin);});
+    await tick();assert.deepEqual(saved,[],'reading the page reports nothing');
     switchNamed(h,'自动关闭已结束页面').click();
     await until(()=>h.docs.settings.value.autofillSettings.autoCloseFinishedPages===false);
+    await until(()=>saved.length===1);
     assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);
     assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);
     assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);
@@ -143,6 +146,7 @@ test('settings group every switch and entry by purpose, with automatic closing b
     assert.match(account.textContent,/更多\s*→ 登录账号/);
     assert([...account.querySelectorAll('button')].some(node=>node.textContent==='退出登录'));
     assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[],'the plain settings address does not jump to a group');
+    await tick();assert.equal(saved.length,1,'one saved change tells the extension once');
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });
