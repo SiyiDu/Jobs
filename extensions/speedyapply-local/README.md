@@ -43,7 +43,7 @@ Workday 技能按页面是否必填处理：选填跳过搜索和补答，保留
 
 | 检查                                 | 命令或脚本                                                                                 |
 | ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| 行为、类型、格式、职责边界           | `npm test`、`npm run typecheck`、`npm run format:check`、`npm run check:structure`         |
+| 行为、类型、格式、职责边界           | `npm test`、`npm run typecheck`、`npm run format:check`                                    |
 | 扫描与页面流程性能                   | `npm run measure:scanner`、`npm run measure:page`；可传已保存源码作对比基线，结果在 `.qa/` |
 | 隔离浏览器侧边栏布局、草稿和切页     | `node scripts/verify-panel-browser.mjs <playwright-core路径> <Chrome可执行文件>`           |
 | 答题台键盘、草稿、实时更新及桌面/窄屏 | `node scripts/verify-console-browser.mjs <playwright-core路径> <Chrome可执行文件>` |

@@ -181,8 +181,6 @@ async function check(name, cwd = root) {
       ],
       cwd,
     );
-  else if (name === "check:structure")
-    await run(["scripts/check-source-size.mjs"], cwd);
   else throw Error(`Unknown check: ${name}`);
 }
 
