@@ -8,9 +8,11 @@ import {
 } from "./tab-submissions.js";
 import { receiptJobUrl, receiptPosting } from "./receipt-sites.js";
 import { receiptContext } from "./receipt-context.js";
+import { readPanelRecord } from "./panel-state.js";
+import { savedUnavailable } from "./status-catalog.js";
 
 const key = (id) => "jobsAutoClose:" + id;
-/** @typedef {{url:string, jobUrl?:string, reason:string, application:string, documentId:string, token:string, after:number, kept:boolean}} CloseClaim */
+/** @typedef {{url:string, sourceDocumentId:string, reason:string, application:string, documentId:string, token:string, after:number, kept:boolean}} CloseClaim */
 /** @returns {Promise<CloseClaim|undefined>} */
 const read = async (id) =>
   /** @type {CloseClaim|undefined} */ (
@@ -32,6 +34,22 @@ async function current(message, sender, token) {
     return null;
   const application = await applicationRun(tab.id, message.url, "read");
   if (!application.fromJobs) return null;
+  const status = await readPanelRecord(tab.id, "status");
+  if (
+    status?.url !== message.url ||
+    status.closeReason !== message.reason ||
+    status.documentId !== message.sourceDocumentId
+  )
+    return null;
+  if (status.documentId !== sender.documentId) {
+    if (!status.documentUrl) return null;
+    const source = await chrome.tabs.sendMessage(
+      tab.id,
+      { type: "jobs:document-check" },
+      { documentId: status.documentId },
+    );
+    if (source?.url !== status.documentUrl) return null;
+  }
   const live = await chrome.tabs.sendMessage(
     tab.id,
     { type: "jobs:auto-close-check", token },
@@ -40,29 +58,46 @@ async function current(message, sender, token) {
   if (
     live?.url !== message.url ||
     live.reason !== message.reason ||
-    live.jobUrl !== message.jobUrl
+    live.sourceDocumentId !== message.sourceDocumentId
   )
     return null;
-  return application.id || "";
+  return { application: application.id || "", status };
 }
 
-async function saved(message, sender) {
-  if (message.reason === "unavailable") {
-    const receipt = await JobsSync.availabilityStatus(message.url, sender);
-    return ["removed", "already_removed", "protected"].includes(receipt.state);
+async function saved(status, sender) {
+  if (status.closeReason === "unavailable") {
+    const receipt = await JobsSync.availabilityStatus(status.url, sender);
+    return savedUnavailable(receipt.state);
   }
+  // A site can reject a duplicate for this posting even when Jobs cannot
+  // match the earlier application to a saved record.
+  if (
+    ["already-applied", "applied-unmatched", "applied-record-closed"].includes(
+      status.phase,
+    )
+  )
+    return true;
+  const sourceUrl = status.documentUrl || status.url;
   const attempt = await readSubmitAttempt(sender.tab.id);
-  const context = receiptPosting(message.url)
-    ? await receiptContext(sender.tab.id, message.url)
+  const context = receiptPosting(sourceUrl)
+    ? await receiptContext(sender.tab.id, sourceUrl)
     : null;
   const url =
-    message.jobUrl ||
-    (submitAttemptMatchesPage(attempt, message.url)
+    status.jobUrl ||
+    (submitAttemptMatchesPage(attempt, sourceUrl)
       ? attempt.jobUrl
-      : context?.jobUrl || receiptJobUrl(message.url) || message.url);
+      : context?.jobUrl || receiptJobUrl(sourceUrl) || sourceUrl);
   const result = await JobsSync.resolveJob(url, undefined, { fresh: true });
   return result?.application?.confirmed === true;
 }
+
+const sameOutcome = (a, b) =>
+  a &&
+  b &&
+  a.application === b.application &&
+  a.status.phase === b.status.phase &&
+  a.status.jobUrl === b.status.jobUrl &&
+  a.status.documentUrl === b.status.documentUrl;
 
 // The page owns its five-second visible timer. The worker keeps only a
 // session-persistent claim, and rechecks it before removing that exact tab.
@@ -72,6 +107,7 @@ export async function handleAutoClose(message, sender) {
     !sender.tab?.id ||
     sender.frameId !== 0 ||
     !sender.documentId ||
+    !message.sourceDocumentId ||
     !/^https?:\/\//.test(message.url || "") ||
     !["submitted", "unavailable"].includes(message.reason)
   )
@@ -84,18 +120,19 @@ export async function handleAutoClose(message, sender) {
     return { state: "kept" };
   }
   const epoch = JobsPrivateSession.epoch;
-  const app = await current(message, sender);
-  if (app === null) return { state: "ineligible" };
+  const outcome = await current(message, sender);
+  if (!outcome) return { state: "ineligible" };
+  const app = outcome.application;
   if (old?.url === message.url && old.application === app && old.kept)
     return { state: "kept" };
   if (message.type === "jobs:auto-close-prepare") {
-    if (!(await saved(message, sender))) return { state: "pending" };
-    if ((await current(message, sender)) !== app)
-      return { state: "ineligible" };
+    if (!(await saved(outcome.status, sender))) return { state: "pending" };
+    if (!sameOutcome(outcome, await current(message, sender)))
+      return { state: "pending" };
     JobsPrivateSession.assertCurrent(epoch);
     const row = {
       url: message.url,
-      jobUrl: message.jobUrl,
+      sourceDocumentId: message.sourceDocumentId,
       reason: message.reason,
       application: app,
       documentId: sender.documentId,
@@ -118,14 +155,14 @@ export async function handleAutoClose(message, sender) {
     old.documentId !== sender.documentId ||
     old.url !== message.url ||
     old.reason !== message.reason ||
-    old.jobUrl !== message.jobUrl ||
+    old.sourceDocumentId !== message.sourceDocumentId ||
     old.application !== app ||
     Date.now() < old.after ||
-    !(await saved(message, sender))
+    !(await saved(outcome.status, sender))
   )
     return { state: "ineligible" };
   // Keep remains available even during a slow final record check.
-  if ((await current(message, sender, old.token)) !== app)
+  if (!sameOutcome(outcome, await current(message, sender, old.token)))
     return { state: "ineligible" };
   const tab = await chrome.tabs.get(id);
   const latest = await read(id);

@@ -1,7 +1,7 @@
 // Only routing metadata and progress are retained. Answers stay in their source
 // document and are read on demand, including after a service-worker restart.
 export const panelKey = (tabId, kind) => `jobsPanel:${tabId}:${kind}`;
-/** @returns {Promise<{id:string,documentId:string,url:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,dismissible?:boolean,blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
+/** @returns {Promise<{id:string,documentId:string,url:string,documentUrl?:string,phase?:string,closeReason?:string,jobUrl?:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,dismissible?:boolean,blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
 export async function readPanelRecord(tabId, kind) {
   const key = panelKey(tabId, kind);
   return (
@@ -34,14 +34,15 @@ export async function storePanelStatus(tabId, value) {
         current.documentId !== value.documentId &&
         value.phase !== "job-unavailable"
       )
-        return;
+        return current;
       await storePanelRecord(tabId, "status", value);
+      return value;
     },
   );
   const settled = write.catch(() => {});
   statusWrites.set(tabId, settled);
   try {
-    await write;
+    return await write;
   } finally {
     if (statusWrites.get(tabId) === settled) statusWrites.delete(tabId);
   }

@@ -167,6 +167,7 @@ test("submission outcomes cannot regress, and reset only for another posting", a
   w.history.replaceState({}, "", home);
   await present("idle");
   assert.equal(statuses().at(-1).phase, "confirmed");
+  assert.equal(statuses().at(-1).submissionUrl, posting);
   w.history.replaceState({}, "", posting.replace("R123", "R456"));
   await present("in-progress");
   assert.equal(statuses().at(-1).phase, "in-progress");

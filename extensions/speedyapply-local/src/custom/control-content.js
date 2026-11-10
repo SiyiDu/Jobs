@@ -70,6 +70,7 @@ export function initializeControlContent() {
     let nextWasRejected = false;
     let pipelineOptions;
     let statusPresenter;
+    let receiptJob;
     let releaseSession;
     let generation = 0;
     // A platform's declared root wins; otherwise the root its adapter's run
@@ -804,6 +805,12 @@ export function initializeControlContent() {
             ["confirmed", "already-applied"].includes(phase)
               ? phase
               : "submitting",
+            {
+              reportedUrl: receiptJob?.url || "",
+              ...(receiptJob?.url === location.href
+                ? { jobUrl: receiptJob.jobUrl }
+                : {}),
+            },
           );
       },
       attempted: () => {
@@ -812,12 +819,16 @@ export function initializeControlContent() {
           phase = "submitting";
         (statusPresenter || pipelineOptions?.setMessage)?.(phase);
       },
-      confirmed: (outcome = "confirmed") => {
+      confirmed: (outcome = "confirmed", jobUrl = undefined) => {
         submitted = true;
         phase = outcome;
+        receiptJob = { url: location.href, jobUrl };
         // The site's receipt is the page's outcome; show it in the side panel
         // and the answer console instead of a blank or "ready" state.
-        (statusPresenter || pipelineOptions?.setMessage)?.(outcome);
+        (statusPresenter || pipelineOptions?.setMessage)?.(
+          outcome,
+          jobUrl ? { jobUrl } : undefined,
+        );
       },
     };
     JobsSubmissionGuard?.attach({

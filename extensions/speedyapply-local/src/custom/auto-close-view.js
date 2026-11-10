@@ -13,7 +13,7 @@ export function createAutoCloseView(reason, keep) {
   const text = document.createElement("p");
   text.setAttribute("role", "status");
   text.textContent =
-    reason === "submitted" ? "投递成功，记录已保存" : "岗位已失效，记录已保存";
+    reason === "submitted" ? "该岗位已投递" : "岗位已失效，记录已保存";
   const countdown = document.createElement("small");
   countdown.setAttribute("aria-live", "off");
   const button = document.createElement("button");

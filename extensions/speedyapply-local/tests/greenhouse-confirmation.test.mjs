@@ -26,7 +26,7 @@ function page(
     events = new Map(),
     queries = [],
     formWaits = [],
-    closeOffers = [];
+    statusDetails = [];
   t.after(() => w.close());
   w.chrome = {
     runtime: {
@@ -37,13 +37,8 @@ function page(
     },
   };
   source.forEach((code) => w.eval(code));
-  w.JobsAutoClose = {
-    offer: (reason, check, jobLink) =>
-      closeOffers.push({ reason, check, jobLink }),
-  };
-  w.jobsSaveApplicationRecord = async (value, check) => {
+  w.jobsSaveApplicationRecord = async (value) => {
     saved.push(structuredClone(value));
-    if (check) w.JobsAutoClose.offer("submitted", check, value.jobLink);
     return { ok: true };
   };
   w.jobsWaitForCssNodes = (selector) => {
@@ -59,7 +54,10 @@ function page(
   const run = () =>
     w.greenhouseRunApplication({
       ctx,
-      setMessage: (value) => phases.push(value),
+      setMessage: (value, details) => {
+        phases.push(value);
+        statusDetails.push(details);
+      },
       autofillSettings: { saveApplications: record },
       getProfile: () => {
         throw Error("Receipt must not read Profile");
@@ -75,7 +73,7 @@ function page(
     ctx,
     run,
     formWaits,
-    closeOffers,
+    statusDetails,
   };
 }
 
@@ -189,16 +187,11 @@ test("a directly loaded receipt after an existing attempt confirms without waiti
 });
 
 for (const confirmed of [false, true]) {
-  test(`Greenhouse offers to close its current receipt even if already saved (${confirmed})`, async (t) => {
+  test(`Greenhouse publishes the same confirmed status with the original posting even if already saved (${confirmed})`, async (t) => {
     const h = page(t, { url: job + "/confirmation", confirmed });
     await h.run();
-    assert.equal(h.closeOffers.length, 1);
-    const [offer] = h.closeOffers;
-    assert.equal(offer.reason, "submitted");
-    assert.equal(offer.jobLink, job);
-    assert.equal(offer.check(), true);
-    h.dom.reconfigure({ url: job });
-    assert.equal(offer.check(), false);
+    assert.deepEqual(h.phases, ["confirmed"]);
+    assert.equal(h.statusDetails[0].jobUrl, job);
     assert.equal(h.saved.length, confirmed ? 0 : 1);
   });
 }

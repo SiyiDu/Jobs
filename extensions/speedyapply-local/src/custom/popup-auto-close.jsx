@@ -61,7 +61,7 @@ export function AutoCloseSetting() {
           </Switch.Control>
         </Switch.Content>
         <Description>
-          仅处理从 Jobs 发起的申请。投递成功或岗位失效、记录保存后，提示 5
+          仅处理从 Jobs 发起的申请。确认已投递或岗位失效处理完成后，提示 5
           秒再关闭；可点「保留此页」。
         </Description>
       </Switch>

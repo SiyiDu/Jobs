@@ -5,6 +5,10 @@ import { JSDOM } from "jsdom";
 import { readModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+import {
+  autoCloseReason,
+  savedUnavailable,
+} from "../src/custom/status-catalog.js";
 
 initializeJobMatchRules();
 initializeJobMatch();
@@ -57,8 +61,9 @@ function fixture(t, reason = "submitted") {
   };
   let now = 100000,
     verified = true,
-    status = "removed",
-    evidence = true,
+    availability = "removed",
+    panelStatus,
+    frameUrl,
     pending;
   let w, timers, listeners;
   const DateClock = class extends Date {
@@ -75,6 +80,11 @@ function fixture(t, reason = "submitted") {
       get: async () => ({ ...tab }),
       sendMessage: async (_id, msg, target) => {
         checks.push(target);
+        if (
+          msg.type === "jobs:document-check" &&
+          target.documentId === "frame-1"
+        )
+          return { url: frameUrl };
         if (target.documentId !== sender.documentId)
           throw Error("Document gone");
         let value;
@@ -93,6 +103,8 @@ function fixture(t, reason = "submitted") {
     crypto,
     chrome,
     JobsJobMatch,
+    readPanelRecord: async () => structuredClone(panelStatus),
+    savedUnavailable,
     JobsPrivateSession: {
       epoch: 0,
       assertCurrent(epoch) {
@@ -106,7 +118,7 @@ function fixture(t, reason = "submitted") {
         if (pending) await pending;
         return { application: { confirmed: verified } };
       },
-      availabilityStatus: async () => ({ state: status }),
+      availabilityStatus: async () => ({ state: availability }),
     },
   });
   vm.runInContext(sources[0], context);
@@ -154,7 +166,35 @@ function fixture(t, reason = "submitted") {
     w.dispatchEvent(new w.Event("unload"));
     w.close();
   });
-  const offer = () => w.JobsAutoClose.offer(reason, () => evidence);
+  function offer({
+    phase = reason === "submitted" ? "confirmed" : "job-unavailable",
+    jobUrl,
+    frame = false,
+  } = {}) {
+    const closeReason = autoCloseReason(phase, availability);
+    panelStatus = {
+      url: tab.url,
+      documentId: frame ? "frame-1" : sender.documentId,
+      documentUrl: frame ? frameUrl : tab.url,
+      closeReason,
+      phase,
+      jobUrl,
+    };
+    for (const fn of listeners)
+      fn(
+        {
+          type: "jobs:page-status",
+          data: {
+            close: {
+              url: tab.url,
+              reason: closeReason,
+              documentId: panelStatus.documentId,
+            },
+          },
+        },
+        { id: "extension" },
+      );
+  }
   const notice = () =>
     w.document.querySelector('[data-jobs-owner="auto-close"]')?.shadowRoot;
   return {
@@ -172,14 +212,14 @@ function fixture(t, reason = "submitted") {
     checks,
     offer,
     notice,
-    evidence: (v) => {
-      evidence = v;
+    frameUrl: (v) => {
+      frameUrl = v;
     },
     verified: (v) => {
       verified = v;
     },
     status: (v) => {
-      status = v;
+      availability = v;
     },
     change: (key = "jobsSyncV1") =>
       changes.forEach((fn) => fn({ [key]: {} }, "local")),
@@ -214,7 +254,7 @@ test("saved receipt shows five full seconds, then closes only its Jobs tab", asy
   const h = fixture(t);
   h.offer();
   await tick();
-  assert.match(h.notice().textContent, /投递成功，记录已保存/);
+  assert.match(h.notice().textContent, /该岗位已投递/);
   assert.match(h.notice().textContent, /5 秒后关闭/);
   await h.advance(4999);
   assert.deepEqual(h.removed, []);
@@ -286,10 +326,10 @@ test("a new application does not inherit keep from an older application", async 
   assert(h.notice());
 });
 
-test("navigation to another posting and same-URL receipt disappearance retain the tab", async (t) => {
+test("navigation to another posting or a replacement status retains the tab", async (t) => {
   for (const kind of [
     "navigation",
-    "evidence",
+    "status",
     "pending-url",
     "application",
     "document",
@@ -301,7 +341,7 @@ test("navigation to another posting and same-URL receipt disappearance retain th
       h.tab.url = url.replace("R1", "R2");
       h.w.history.replaceState({}, "", h.tab.url);
     }
-    if (kind === "evidence") h.evidence(false);
+    if (kind === "status") h.offer({ phase: "site-error" });
     if (kind === "pending-url") h.tab.pendingUrl = url.replace("R1", "R2");
     if (kind === "application") h.app.id = "app-2";
     if (kind === "document") h.sender.documentId = "replacement";
@@ -390,6 +430,7 @@ test("foreign senders, frames, premature finish and forged claims cannot close",
   const message = {
     type: "jobs:auto-close-finish",
     reason: "submitted",
+    sourceDocumentId: h.sender.documentId,
     url,
     token,
   };
@@ -417,18 +458,16 @@ test("removing the notice or leaving the document never silently closes", async 
   }
 });
 
-test("adapter receipts use the common saved-record path and original posting, while attempts never offer closure", async (t) => {
+test("receipts and attempts publish their result to the shared status path with the original posting", async (t) => {
   const h = fixture(t);
   const saved = h.w.chrome.runtime.sendMessage;
   h.w.chrome.runtime.sendMessage = async (msg) =>
     msg.type === "saveApplication" ? { ok: true } : saved(msg);
-  h.w.JobsPageSession = { confirmed() {}, attempted() {} };
-  h.w.JobsJobMatch = JobsJobMatch;
-  let visible = true;
-  h.w.JobsPlatformConfig = {
-    detect: () => ({ id: "fixture" }),
-    confirmation: () => visible,
+  h.w.JobsPageSession = {
+    confirmed: (phase, jobUrl) => h.offer({ phase, jobUrl }),
+    attempted: () => h.offer({ phase: "submitting" }),
   };
+  h.w.JobsJobMatch = JobsJobMatch;
   h.w.eval(runtimeMessages);
   const jobLink = url.replace("R1", "Original_R1");
   await h.w.jobsSaveApplicationRecord({
@@ -444,29 +483,50 @@ test("adapter receipts use the common saved-record path and original posting, wh
   await tick();
   assert(h.notice());
   assert(h.checks.some((item) => Array.isArray(item) && item[0] === jobLink));
-  visible = false;
-  await h.advance(5000);
-  assert.deepEqual(h.removed, []);
-});
-
-test("the common receipt path uses an adapter's live proof when there is no generic selector", async (t) => {
-  const h = fixture(t);
-  const send = h.w.chrome.runtime.sendMessage;
-  h.w.chrome.runtime.sendMessage = async (msg) =>
-    msg.type === "saveApplication" ? { ok: true } : send(msg);
-  h.w.JobsPageSession = { confirmed() {} };
-  h.w.JobsJobMatch = JobsJobMatch;
-  h.w.JobsPlatformConfig = {
-    detect: () => ({ id: "fixture" }),
-    confirmation: () => null,
-  };
-  h.w.eval(runtimeMessages);
-  await h.w.jobsSaveApplicationRecord(
-    { jobsSyncProof: "ats_confirmation", jobLink: url },
-    () => true,
-  );
-  await tick();
-  assert.match(h.notice().textContent, /5 秒后关闭/);
   await h.advance(5000);
   assert.deepEqual(h.removed, [7]);
+});
+
+test("previous submissions and a site's explicit already-applied outcome use the same countdown", async (t) => {
+  for (const phase of [
+    "previously-confirmed",
+    "already-applied",
+    "applied-unmatched",
+    "applied-synced",
+    "applied-recorded",
+  ]) {
+    const h = fixture(t);
+    if (["already-applied", "applied-unmatched"].includes(phase))
+      h.verified(false);
+    h.offer({ phase });
+    await tick();
+    assert.match(h.notice().textContent, /5 秒后关闭/, phase);
+    await h.advance(5000);
+    assert.deepEqual(h.removed, [7], phase);
+  }
+  const h = fixture(t);
+  for (const phase of [
+    "receipt-unsaved",
+    "applied-sync-failed",
+    "submission-unconfirmed",
+    "site-error",
+    "ready-sign-in",
+  ]) {
+    h.offer({ phase });
+    await tick();
+    assert.equal(h.notice(), undefined, phase);
+  }
+});
+
+test("the top countdown closes for a live application frame and retains a replacement frame", async (t) => {
+  for (const replaced of [false, true]) {
+    const h = fixture(t);
+    h.frameUrl(url + "/apply");
+    h.offer({ frame: true });
+    await tick();
+    assert(h.notice());
+    if (replaced) h.frameUrl(url + "/another-step");
+    await h.advance(5000);
+    assert.deepEqual(h.removed, replaced ? [] : [7]);
+  }
 });

@@ -4,7 +4,6 @@ import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
 import { createPostingEvidence } from "./posting-evidence.js";
 import { publicPageUrl } from "./public-job-url.js";
-import { JobsAutoClose } from "./auto-close.js";
 export var JobsAvailability;
 let initialized = false;
 export function initializeJobAvailability() {
@@ -86,13 +85,6 @@ export function initializeJobAvailability() {
       last = data;
       receiptRevision++;
       scheduleReceiptRead();
-      if (["removed", "already_removed", "protected"].includes(data.state))
-        JobsAutoClose?.offer(
-          "unavailable",
-          () =>
-            seen?.url === location.href &&
-            ["removed", "already_removed", "protected"].includes(last?.state),
-        );
       if (!show || dismissed) return;
       const detail =
         data.error ||
@@ -101,6 +93,7 @@ export function initializeJobAvailability() {
           .join(" · ");
       show({
         url,
+        state: data.state,
         message: [
           labels[data.state] || "岗位状态同步失败，未确认移除",
           detail,

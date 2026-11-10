@@ -1,13 +1,14 @@
 import { createAutoCloseView } from "./auto-close-view.js";
 
-export var JobsAutoClose;
+let initialized = false;
 export function initializeAutoClose() {
-  if (JobsAutoClose || window !== window.top) return;
+  if (initialized || window !== window.top) return;
+  initialized = true;
   let current,
     timer,
     disposed = false;
   const valid = (item) =>
-    !disposed && current === item && item.url === location.href && item.valid();
+    !disposed && current === item && item.url === location.href;
   function clear() {
     clearTimeout(timer);
     current?.view?.remove();
@@ -18,7 +19,7 @@ export function initializeAutoClose() {
       type,
       url: item.url,
       reason: item.reason,
-      jobUrl: item.jobUrl,
+      sourceDocumentId: item.sourceDocumentId,
       token: item.token,
     });
     if (result?.error) throw Error(result.error);
@@ -45,6 +46,8 @@ export function initializeAutoClose() {
     }
     try {
       await send(item, "jobs:auto-close-finish");
+    } catch {
+      // The worker could not confirm that this is still the finished page.
     } finally {
       if (current === item) await keep(item);
     }
@@ -75,26 +78,24 @@ export function initializeAutoClose() {
         timer = setTimeout(() => void prepare(item), 5000);
     }
   }
-  JobsAutoClose = {
-    offer(reason, check, jobUrl) {
-      if (disposed) return;
-      if (current?.url === location.href && current.reason === reason) {
-        current.valid = check;
-        current.jobUrl = jobUrl || current.jobUrl;
-        return;
-      }
-      clear();
-      current = { url: location.href, reason, valid: check, jobUrl };
-      void prepare(current);
-    },
-  };
-  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  function report({ url, reason, documentId: sourceDocumentId }) {
+    if (disposed || url !== location.href) return;
     if (
-      message?.type !== "jobs:auto-close-check" ||
-      sender.id !== chrome.runtime.id ||
-      sender.tab
+      current?.url === url &&
+      current.reason === reason &&
+      current.sourceDocumentId === sourceDocumentId
     )
       return;
+    clear();
+    if (!reason || !sourceDocumentId) return;
+    current = { url, reason, sourceDocumentId };
+    void prepare(current);
+  }
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return;
+    if (message?.type === "jobs:page-status" && message.data?.close)
+      return report(message.data.close);
+    if (message?.type !== "jobs:auto-close-check") return;
     const item = current;
     reply(
       item &&
@@ -102,7 +103,11 @@ export function initializeAutoClose() {
         !item.kept &&
         (!message.token ||
           (message.token === item.token && item.view?.connected()))
-        ? { url: item.url, reason: item.reason, jobUrl: item.jobUrl }
+        ? {
+            url: item.url,
+            reason: item.reason,
+            sourceDocumentId: item.sourceDocumentId,
+          }
         : null,
     );
   });
@@ -118,9 +123,9 @@ export function initializeAutoClose() {
     if (area !== "local") return;
     if (changes.settings || changes.autofillEnabled) {
       if (!current || current.kept) return;
-      const { reason, valid: check, jobUrl } = current;
+      const { url, reason, sourceDocumentId } = current;
       clear();
-      JobsAutoClose.offer(reason, check, jobUrl);
+      report({ url, reason, documentId: sourceDocumentId });
     } else if (changes.jobsSyncV1) refresh();
   };
   chrome.storage.onChanged.addListener(changed);

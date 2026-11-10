@@ -143,3 +143,15 @@ export function statusGroup(phase) {
   // A free-text report ("message") names something the person should read.
   return /** @type {any} */ (phases[phase]?.[0] || "attention");
 }
+
+export const savedUnavailable = (state) =>
+  ["removed", "already_removed", "protected"].includes(state);
+
+export function autoCloseReason(phase, availabilityState) {
+  if (phase === "job-unavailable")
+    return savedUnavailable(availabilityState) ? "unavailable" : "";
+  return statusGroup(phase) === "submitted" &&
+    !["receipt-unsaved", "applied-sync-failed"].includes(phase)
+    ? "submitted"
+    : "";
+}

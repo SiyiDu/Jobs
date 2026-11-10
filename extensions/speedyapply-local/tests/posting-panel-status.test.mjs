@@ -34,3 +34,45 @@ test("a late listing iframe cannot overwrite the parent posting's terminal statu
   await h.call(idle, { ...top, url: h.tabs.get(1).url, documentId: "new-doc" });
   assert.equal(h.storage["jobsPanel:1:status"].phase, "idle");
 });
+
+test("the shared panel status routes both terminal outcomes to the current top page", async () => {
+  const reports = [];
+  const h = panelWorker({
+    send: async (_tab, message, target) => {
+      if (message.type === "jobs:page-status") {
+        assert.equal(target.frameId, 0);
+        reports.push(message.data.close);
+      }
+    },
+  });
+  const url = h.tabs.get(1).url;
+  const top = { ...h.page, url };
+  const base = {
+    type: "jobs:panel-status",
+    id: "status",
+    text: "Status",
+    submissionUrl: url,
+  };
+  for (const [phase, availabilityState, reason] of [
+    ["submitting", undefined, ""],
+    ["confirmed", undefined, "submitted"],
+    ["previously-confirmed", undefined, "submitted"],
+    ["already-applied", undefined, "submitted"],
+    ["receipt-unsaved", undefined, ""],
+    ["job-unavailable", "pending", ""],
+    ["job-unavailable", "removed", "unavailable"],
+    ["job-unavailable", "restoring", ""],
+  ]) {
+    await h.call({ ...base, phase, availabilityState }, top);
+    const report = reports.at(-1);
+    assert.equal(report.reason, reason, phase);
+    assert.equal(report.url, url);
+    assert.equal(report.documentId, top.documentId);
+    assert.equal(h.storage["jobsPanel:1:status"].closeReason, reason);
+  }
+  await h.call(
+    { ...base, phase: "already-applied", submissionUrl: url + "/earlier" },
+    top,
+  );
+  assert.equal(reports.at(-1).reason, "");
+});

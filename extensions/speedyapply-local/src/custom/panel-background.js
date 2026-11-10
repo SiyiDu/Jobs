@@ -10,6 +10,7 @@ import { readOperator } from "./operator-background.js";
 import { readCompletionIssues } from "./completion-issues.js";
 import { isWorkdayReceipt } from "./receipt-sites.js";
 import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
+import { autoCloseReason, statusGroup } from "./status-catalog.js";
 
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -140,16 +141,27 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
             throw Error("Application location changed");
         }
       }
-      await storePanelStatus(sender.tab.id, {
+      const phase =
+        typeof message.phase === "string" && message.phase.length <= 80
+          ? message.phase
+          : "";
+      const documentUrl = message.documentUrl || sender.url;
+      const reason = autoCloseReason(phase, message.availabilityState);
+      const status = await storePanelStatus(sender.tab.id, {
         id: message.id,
         documentId: sender.documentId,
         url: tab.url,
+        documentUrl,
         text: message.text,
         blockers: readCompletionIssues(message.blockers),
-        phase:
-          typeof message.phase === "string" && message.phase.length <= 80
-            ? message.phase
-            : "",
+        phase,
+        closeReason:
+          reason === "submitted" && message.submissionUrl !== documentUrl
+            ? ""
+            : reason,
+        ...(phase === "confirmed" && typeof message.jobUrl === "string"
+          ? { jobUrl: message.jobUrl }
+          : {}),
         canFill: message.canFill === true,
         canRetrySignIn: message.canRetrySignIn === true,
         run: [
@@ -168,16 +180,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       // Only the existing verified current-document receipt status releases
       // the company slot; submitting, login and manual attention do not.
       if (
-        [
-          "confirmed",
-          "already-applied",
-          "receipt-unsaved",
-          "applied-record-closed",
-          "applied-unmatched",
-          "applied-synced",
-          "applied-recorded",
-          "applied-sync-failed",
-        ].includes(message.phase)
+        statusGroup(phase) === "submitted" &&
+        phase !== "previously-confirmed"
       )
         await finishApplication(
           sender.tab.id,
@@ -202,6 +206,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
               text: message.text,
               canFill: message.canFill === true,
               documentId: sender.documentId,
+              close: {
+                url: status?.url || tab.url,
+                reason: status?.closeReason || "",
+                documentId: status?.documentId || sender.documentId,
+              },
             },
           },
           { frameId: 0 },

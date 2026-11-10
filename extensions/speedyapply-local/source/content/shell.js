@@ -9,7 +9,11 @@ import { isSignInPage } from "../../src/custom/sign-in-credit.js";
 import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
-import { isPhase, statusText } from "../../src/custom/status-catalog.js";
+import {
+  isPhase,
+  statusGroup,
+  statusText,
+} from "../../src/custom/status-catalog.js";
 import { receiptJobUrl } from "../../src/custom/application-receipts.js";
 import {
   receiptSite,
@@ -57,6 +61,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
   let available,
     active = true,
     terminal = "",
+    receiptJob = undefined,
+    submissionUrl = "",
     historicalConfirmed = false,
     outcomeUrl = location.href,
     last = null,
@@ -263,7 +269,12 @@ export function statusPresenter(context, { canFill = true } = {}) {
   let current = "";
   const present = (
     value,
-    { reannounce = false, ownCredentials: own = undefined } = {},
+    {
+      reannounce = false,
+      ownCredentials: own = undefined,
+      jobUrl = undefined,
+      reportedUrl = location.href,
+    } = {},
   ) => {
     if (available && available.url !== location.href) {
       available = null;
@@ -279,6 +290,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
         run: "",
         canRestore: available.canRestore,
         dismissible: true,
+        availabilityState: available.state,
       });
     }
     if (!reannounce || own !== undefined) ownCredentials = own === true;
@@ -289,10 +301,14 @@ export function statusPresenter(context, { canFill = true } = {}) {
       !JobsJobMatch.same(outcomeUrl, location.href)
     ) {
       terminal = "";
+      receiptJob = undefined;
+      submissionUrl = "";
       historicalConfirmed = false;
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
     }
+    if (!reannounce && statusGroup(value) === "submitted")
+      submissionUrl = reportedUrl;
     // A saved receipt belongs to the posting's history, not this document's
     // current form. Keep its notice without replacing live progress/errors.
     if (value === "previously-confirmed") {
@@ -312,6 +328,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       (!terminal || terminal === "submitting" || value === "confirmed")
     ) {
       terminal = value;
+      if (value === "confirmed" && jobUrl) receiptJob = jobUrl;
     }
     if (terminal) value = terminal;
     current = value || "";
@@ -357,6 +374,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
       // The phase key lets every surface group pages; text stays display-only.
       phase: known ? value : value ? "message" : "idle",
       blockers,
+      ...(statusGroup(value) === "submitted" ? { submissionUrl } : {}),
+      ...(value === "confirmed" && receiptJob ? { jobUrl: receiptJob } : {}),
       ...(value === "human-verification" ? { canFill: false } : {}),
     });
   };
