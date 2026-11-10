@@ -1,4 +1,4 @@
-"""Private question-corpus export, annotation and synthetic baseline evaluation.
+"""Private question-corpus export and synthetic baseline evaluation.
 
 No real Profile is read. Provider requests require --live; run those on the
 server with its existing provider configuration. Files remain under .qa/.
@@ -38,9 +38,8 @@ def export(store, output):
         if result['next'] is None:
             break
         offset = result['next']
-    save(output, dict(version=1, source='private-server-corpus', pages=pages,
-                      labels=result['labels'], bindings=result['bindings'], corrections=result['corrections']))
-    return dict(pages=len(pages), bindings=len(result['bindings']), labelled=len(result['labels']))
+    save(output, dict(version=1, source='private-server-corpus', pages=pages, corrections=result['corrections']))
+    return dict(pages=len(pages), corrections=len(result['corrections']))
 
 
 def identities():
@@ -100,7 +99,7 @@ async def baseline(input_path, output, limit, live, client=None):
             except ValueError: skipped.append({'pageId':page['id'],'questionId':key});continue
             cases.append((page['id'],key,field))
     with tempfile.TemporaryDirectory(prefix='jobs-corpus-synthetic-') as temp:
-        store=Store(Path(temp)/'synthetic.sqlite');service=Answers(store,flow='simple')
+        store=Store(Path(temp)/'synthetic.sqlite');service=Answers(store)
         for identity,profile in identities():
             record=Profiles(store).save(profile)
             profile_hash=replay_hash(next(p for p in raw_profiles if p['id']==identity))
@@ -131,25 +130,16 @@ def main():
     exporting = commands.add_parser('export')
     exporting.add_argument('--database', required=True)
     exporting.add_argument('--output', required=True)
-    labelling = commands.add_parser('label', help='Store an independently reviewed mapping, never a personal answer')
-    labelling.add_argument('--database', required=True)
-    labelling.add_argument('--input', required=True, help='.qa JSON with questionId, binding and meaning')
     testing = commands.add_parser('baseline')
     testing.add_argument('--input', required=True)
     testing.add_argument('--output', required=True)
     testing.add_argument('--limit', type=int, default=30)
     testing.add_argument('--live', action='store_true', help='Explicitly authorize provider calls using synthetic facts')
     args = parser.parse_args()
-    if args.command in {'export', 'label'}:
+    if args.command == 'export':
         if not Path(args.database).is_file():
             raise ValueError('Existing corpus database required')
-        store = Store(Path(args.database))
-        if args.command == 'export':
-            summary = export(store, private_path(args.output))
-        else:
-            annotation = json.loads(private_path(args.input).read_text())
-            QuestionCorpus(store).label(annotation['questionId'], {k: annotation[k] for k in ('binding', 'meaning')})
-            summary = {'labelled': 1}
+        summary = export(Store(Path(args.database)), private_path(args.output))
     else:
         if not 1 <= args.limit <= 1000:
             raise ValueError('Limit must be 1..1000')

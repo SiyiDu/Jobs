@@ -136,7 +136,7 @@ def test_async_routes_require_profile_auth_version_and_csrf_and_remove_sync_rout
     token = Profiles(store).grant(device)
     headers = {'Authorization': 'Bearer '+token}
     route = '/api/manage/answer/jobs'
-    payload = {'requestId': str(uuid.uuid4()), 'prompt': 'Fixture question',
+    payload = {'requestId': str(uuid.uuid4()), 'prompt': 'Fixture question', 'answerProtocol': 3,
                'profileId': str(uuid.uuid4()), 'profileVersion': 'fixture-version'}
     with TestClient(server.streamable_http_app(), headers={'X-Jobs-Protocol': '2'}, base_url=origin) as client:
         assert client.post(route, json=payload).status_code == 401

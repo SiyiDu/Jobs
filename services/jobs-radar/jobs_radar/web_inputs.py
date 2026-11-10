@@ -79,7 +79,7 @@ class AnswerJobRequest(RequestModel):
     requestId: str
     profileId: str
     profileVersion: str
-    answerProtocol: Literal[3] | None = None
+    answerProtocol: Literal[3]
     prompt: str | None = None
     fields: list[dict[str, Any]] | None = None
     formContext: list[dict[str, str]] | None = None

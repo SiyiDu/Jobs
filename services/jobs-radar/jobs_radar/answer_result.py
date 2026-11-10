@@ -1,4 +1,4 @@
-"""Shared wire format for both answer engines; no semantic proof gates."""
+"""Wire format of one answered field; no semantic proof gates."""
 import copy
 
 
@@ -10,11 +10,3 @@ def result(field, profile_id, version, kind='unknown', value=None, **metadata):
         'binding': {'profileId': profile_id, 'profileVersion': version,
                     'field': copy.deepcopy(field)},
     }
-
-
-def from_legacy(row, field, profile_id, version):
-    kind = ('draft' if row.get('decision') == 'draft' else 'answer') if row.get('state') == 'answer' else 'unknown'
-    return result(field, profile_id, version, kind, row.get('value') if kind != 'unknown' else None,
-                  questionZh=row.get('questionZh', ''), answerZh=row.get('answerZh', ''),
-                  reasonZh=row.get('reason', ''), interruptionReason=row.get('interruptionReason', ''),
-                  jobSpecific=True, source=row.get('source', 'unknown'))

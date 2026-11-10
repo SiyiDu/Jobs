@@ -1,9 +1,12 @@
 """Private Profile-driven snapshot replay, not live ATS acceptance.
 
-Run with the matching extension source and existing Node dependencies available
-on the authorized server: --extension /path/to/extensions/speedyapply-local.
-Source SQLite is one readonly transaction. The worker exchanges actual runtime
-requests over private pipes; neither source Profiles nor the live service change.
+Each captured page runs through the extension's scanner, local rules and writer,
+then through the answer service for the remaining fields, and is scored against
+the person's own later answers. Run with the matching extension source and
+existing Node dependencies available on the authorized server:
+--extension /path/to/extensions/speedyapply-local. Source SQLite is one readonly
+transaction. The worker exchanges actual runtime requests over private pipes;
+neither source Profiles nor the live service change.
 """
 import argparse
 import asyncio
@@ -77,8 +80,8 @@ def effective_answer(item):
     return result
 
 
-def request_key(profile_id, corpus_id, flow, request, saved_answers_hash):
-    return hashlib.sha256(json.dumps([profile_id, corpus_id, flow, request, saved_answers_hash],
+def request_key(profile_id, corpus_id, request, saved_answers_hash):
+    return hashlib.sha256(json.dumps([profile_id, corpus_id, request, saved_answers_hash],
                                      sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -105,18 +108,15 @@ async def run(args):
     code_hash = answer_code_hash()
     replay_hash = replay_code_hash(args.extension)
     cached = {}
-    for path, only_flow in [(args.resume, None), (args.reuse_legacy, 'legacy')]:
-        if not path:
-            continue
-        previous = json.loads(Path(path).read_text())
+    if args.resume:
+        previous = json.loads(Path(args.resume).read_text())
         if (previous.get('evaluationScope') != 'snapshot_pipeline'
                 or previous.get('answerCodeHash') != code_hash
                 or previous.get('replayCodeHash') != replay_hash):
-            raise ValueError('Reuse requires the same complete snapshot pipeline and engine revision')
-        cached.update({row['key']: row['response'] for row in previous.get('requests', [])
-                       if not only_flow or row['flow'] == only_flow})
+            raise ValueError('Reuse requires the same complete snapshot pipeline and answer revision')
+        cached.update({row['key']: row['response'] for row in previous.get('requests', [])})
     results, gaps, failures, excluded, transcripts = [], [], [], [], []
-    calls = {'legacy': 0, 'simple': 0}
+    calls = 0
     report = {
         'answerCodeHash': code_hash, 'replayCodeHash': replay_hash,
         'realProvider': True, 'realATSWrite': False, 'profilesModified': False,
@@ -127,22 +127,20 @@ async def run(args):
         'results': results, 'captureGaps': gaps, 'failures': failures,
         'excludedPages': excluded, 'requests': transcripts,
     }
-    with tempfile.TemporaryDirectory(prefix='jobs-answer-comparison-') as temp:
-        engines = {}
-        for flow in calls:
-            store = Store(Path(temp) / (flow + '.sqlite'))
-            Profiles(store)
-            Management(store)
-            with store.connect(True) as connection:
-                for pid, version, raw in profiles:
-                    connection.execute('INSERT INTO owner_profiles(id,profile,last_sync,deleted) VALUES(?,?,?,0)',
-                                       (pid, raw, version))
-                    doc = source.execute('SELECT value,revision FROM management_documents WHERE key=?',
-                                         ('jobsResponses:' + pid,)).fetchone()
-                    if doc:
-                        connection.execute('INSERT INTO management_documents(key,value,revision) VALUES(?,?,?)',
-                                           ('jobsResponses:' + pid, doc[0], doc[1]))
-            engines[flow] = (store, Answers(store, flow=flow))
+    with tempfile.TemporaryDirectory(prefix='jobs-answer-replay-') as temp:
+        store = Store(Path(temp) / 'replay.sqlite')
+        Profiles(store)
+        Management(store)
+        with store.connect(True) as connection:
+            for pid, version, raw in profiles:
+                connection.execute('INSERT INTO owner_profiles(id,profile,last_sync,deleted) VALUES(?,?,?,0)',
+                                   (pid, raw, version))
+                doc = source.execute('SELECT value,revision FROM management_documents WHERE key=?',
+                                     ('jobsResponses:' + pid,)).fetchone()
+                if doc:
+                    connection.execute('INSERT INTO management_documents(key,value,revision) VALUES(?,?,?)',
+                                       ('jobsResponses:' + pid, doc[0], doc[1]))
+        engine = Answers(store)
         async with SnapshotReplay(args.extension, args.node) as replay:
             for ident, page in pages:
                 issues = comparison_issues(page)
@@ -157,61 +155,49 @@ async def run(args):
                                             ('jobsResponses:' + pid,)).fetchone()
                     records = json.loads(record[0]) if record else []
                     saved_answers_hash = hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
-                    pair = {}
-                    for flow, (store, engine) in engines.items():
-                        async def generate(request):
-                            key = request_key(pid, ident, flow, request, saved_answers_hash)
-                            if key in cached:
-                                response = cached[key]
-                            else:
-                                # The source DB and live rate counter are never changed.
-                                with store.connect(True) as connection:
-                                    if connection.execute("SELECT 1 FROM sqlite_master WHERE name='answer_requests'").fetchone():
-                                        connection.execute('DELETE FROM answer_requests')
-                                try:
-                                    response = await engine.generate(request)
-                                except Exception as error:
-                                    failures.append({'page': ident, 'profileId': pid, 'flow': flow,
-                                                     'errorType': type(error).__name__})
-                                    raise
-                                calls[flow] += response['answerUsage']['modelCalls']
-                            transcripts.append({'key': key, 'page': ident, 'profileId': pid, 'flow': flow,
-                                                'request': request, 'response': response})
-                            private_save(args.output, report)
-                            return response
-                        try:
-                            pair[flow] = await replay.run(page, profile,
-                                {'id': pid, 'lastSync': version}, job, generate)
-                        except Exception as error:
-                            failures.append({'page': ident, 'profileId': pid, 'flow': flow,
-                                             'errorType': type(error).__name__})
-                            pair[flow] = {'fields': [], 'gaps': [], 'blocked': []}
-                        for gap in pair[flow]['gaps']:
-                            gaps.append({'page': ident, 'profileId': pid, 'flow': flow, **gap})
-                        for reason in pair[flow].get('blocked', []):
-                            failures.append({'page': ident, 'profileId': pid, 'flow': flow,
-                                             'errorType': 'SnapshotBlocked', 'reason': reason})
-                    if any(result.get('excluded') for result in pair.values()):
-                        excluded.append({'page': ident, 'profileId': pid,
-                            'reasons': sorted({reason for result in pair.values() for reason in result.get('reasons', [])})})
+
+                    async def generate(request):
+                        nonlocal calls
+                        key = request_key(pid, ident, request, saved_answers_hash)
+                        if key in cached:
+                            response = cached[key]
+                        else:
+                            # The source DB and live rate counter are never changed.
+                            with store.connect(True) as connection:
+                                if connection.execute("SELECT 1 FROM sqlite_master WHERE name='answer_requests'").fetchone():
+                                    connection.execute('DELETE FROM answer_requests')
+                            try:
+                                response = await engine.generate(request)
+                            except Exception as error:
+                                failures.append({'page': ident, 'profileId': pid, 'errorType': type(error).__name__})
+                                raise
+                            calls += response['answerUsage']['modelCalls']
+                        transcripts.append({'key': key, 'page': ident, 'profileId': pid,
+                                            'request': request, 'response': response})
+                        private_save(args.output, report)
+                        return response
+                    try:
+                        replayed = await replay.run(page, profile, {'id': pid, 'lastSync': version}, job, generate)
+                    except Exception as error:
+                        failures.append({'page': ident, 'profileId': pid, 'errorType': type(error).__name__})
+                        replayed = {'fields': [], 'gaps': [], 'blocked': []}
+                    for gap in replayed['gaps']:
+                        gaps.append({'page': ident, 'profileId': pid, **gap})
+                    for reason in replayed.get('blocked', []):
+                        failures.append({'page': ident, 'profileId': pid, 'errorType': 'SnapshotBlocked', 'reason': reason})
+                    if replayed.get('excluded'):
+                        excluded.append({'page': ident, 'profileId': pid, 'reasons': sorted(set(replayed.get('reasons', [])))})
                         private_save(args.output, report)
                         continue
-                    lookup = {flow: {item['capturedId']: item for item in result['fields']}
-                              for flow, result in pair.items()}
-                    for captured_id in sorted(set(lookup['legacy']) | set(lookup['simple'])):
-                        if not all(captured_id in lookup[flow] for flow in calls):
-                            gaps.append({'page': ident, 'profileId': pid, 'fieldId': captured_id,
-                                         'reason': 'flow_field_missing'})
+                    for item in sorted(replayed['fields'], key=lambda item: item['capturedId']):
+                        if not item['comparisonEligible']:
                             continue
-                        old, new = (lookup[flow][captured_id] for flow in calls)
-                        if not old['comparisonEligible'] or not new['comparisonEligible']:
-                            continue
-                        field = normalized_field(new)
+                        field = normalized_field(item)
                         # Compare retained display values, not DOM IDs assigned during replay.
                         field['options'] = [{'value': option['label'], 'label': option['label']}
                                             for option in field['options']]
                         context = request_context({'jobUrl': page.get('jobIdentity', ''),
-                                                   'jobCountry': next((item['request']['jobCountry'] for item in pair['simple']['requests']), '')})
+                                                   'jobCountry': next((sent['request']['jobCountry'] for sent in replayed['requests']), '')})
                         expected = gold_for(records, field, context, version)
                         gold_source = 'recent_person_answer' if expected is not None else None
                         known = captures.get(ident)
@@ -219,43 +205,42 @@ async def run(args):
                             expected = reported_expected(field, profile)
                             if expected is not None:
                                 gold_source = 'reported_failure_profile_fact'
-                        results.append(dict(page=known or ident, corpusId=ident, capturedId=captured_id,
+                        results.append(dict(page=known or ident, corpusId=ident, capturedId=item['capturedId'],
                             profileId=pid, profileVersion=version, profileName=profile['profileName'],
                             contextComplete=job['complete'], jobContext=job, field=field,
-                            legacy=effective_answer(old), simple=effective_answer(new),
-                            proposals={'legacy': old['answer'], 'simple': new['answer']},
+                            answer=effective_answer(item), proposal=item['answer'],
                             gold=expected, goldSource=gold_source))
                     private_save(args.output, report)
                     print(json.dumps({'checked': len(results), 'providerCalls': calls,
                                       'excludedPages': len(excluded), 'captureGaps': len(gaps)}), flush=True)
-    metrics = {}
-    for flow in calls:
-        metrics[flow] = {
-            'unknown': sum(row[flow]['kind'] == 'unknown' for row in results),
-            'local': sum(row[flow]['stage'] == 'local' for row in results),
-            'snapshotWriteFailures': sum(row[flow].get('interruptionReason') == 'snapshot_write_failed' for row in results),
-            'wrongGold': sum(row['gold'] is not None and row[flow]['value'] is not None and row[flow]['value'] != row['gold'] for row in results),
-            'unansweredGold': sum(row['gold'] is not None and row[flow]['value'] is None for row in results),
-            'invalidOptions': 0, 'internalValues': 0, 'chineseMissing': 0,
-        }
-        for result in results:
-            row = result[flow]
-            value = row.get('value')
-            options = result['field']['options']
-            if value is not None and options:
-                values = value if isinstance(value, list) else [value]
-                metrics[flow]['invalidOptions'] += int(any(item not in [option['label'] for option in options] for item in values))
-            metrics[flow]['internalValues'] += int(not options and isinstance(value, str) and value in ENUM_TEXT and '_' in value)
-            metrics[flow]['chineseMissing'] += int(row['stage'] == 'server' and (not row.get('questionZh') or not row.get('reasonZh')))
-    changed = [i for i, row in enumerate(results) if (row['legacy']['kind'], row['legacy']['value']) != (row['simple']['kind'], row['simple']['value'])]
-    unchanged = [i for i in range(len(results)) if i not in changed]
+    metrics = {
+        'unknown': sum(row['answer']['kind'] == 'unknown' for row in results),
+        'local': sum(row['answer']['stage'] == 'local' for row in results),
+        'snapshotWriteFailures': sum(row['answer'].get('interruptionReason') == 'snapshot_write_failed' for row in results),
+        'invalidOptions': 0, 'internalValues': 0, 'chineseMissing': 0,
+    }
+    wrong, unanswered = [], []
+    for index, result in enumerate(results):
+        row = result['answer']
+        value = row.get('value')
+        options = result['field']['options']
+        if result['gold'] is not None:
+            if value is None: unanswered.append(index)
+            elif value != result['gold']: wrong.append(index)
+        if value is not None and options:
+            values = value if isinstance(value, list) else [value]
+            metrics['invalidOptions'] += int(any(item not in [option['label'] for option in options] for item in values))
+        metrics['internalValues'] += int(not options and isinstance(value, str) and value in ENUM_TEXT and '_' in value)
+        metrics['chineseMissing'] += int(row['stage'] == 'server' and (not row.get('questionZh') or not row.get('reasonZh')))
+    metrics.update(wrongGold=len(wrong), unansweredGold=len(unanswered))
+    rest = [i for i in range(len(results)) if i not in wrong and i not in unanswered]
     report.update(summary={
         'questions': len(results), 'goldCount': sum(row['gold'] is not None for row in results),
         'metrics': metrics, 'providerCalls': calls,
         'contextIncomplete': sum(not row['contextComplete'] for row in results),
         'captureGaps': len(gaps), 'excludedPages': len({row['page'] for row in excluded}),
-        'failures': len(failures)}, changed=changed,
-        unchangedSample=random.Random(20261010).sample(unchanged, min(30, len(unchanged))),
+        'failures': len(failures)}, wrongGold=wrong, unansweredGold=unanswered,
+        sample=random.Random(20261010).sample(rest, min(30, len(rest))),
         limitations=[
             'Snapshots are replayed with the selected current Profile from blank controls; original personal values and historical requests are not restored.',
             'Actual scanner, local resolver, writer ledger, pending-field preparation and formContext generation run; platform-specific adapter bindings and uploads are not replayed.',
@@ -278,6 +263,5 @@ if __name__ == '__main__':
     parser.add_argument('--live', action='store_true', required=True)
     parser.add_argument('--reported-only', action='store_true')
     parser.add_argument('--profile-name', choices=['Intern', 'Newgrad'])
-    parser.add_argument('--reuse-legacy')
     parser.add_argument('--resume')
     asyncio.run(run(parser.parse_args()))

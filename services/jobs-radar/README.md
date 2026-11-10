@@ -28,8 +28,8 @@ Redacted diagnostics upload independently from remote observation. Ordinary hist
 
 Answer requests run concurrently with `JOBS_ANSWER_CONCURRENCY` (positive integer,
 default `16`). Extra requests wait in the existing background queue; this setting
-does not cap open application tabs. Jobs imposes no hourly answer quota on either
-answer engine or the task queue. Provider rate and spend limits still apply.
+does not cap open application tabs. Jobs imposes no hourly answer quota on
+answering or the task queue. Provider rate and spend limits still apply.
 The 480-second queue wait, 120-second generation timeout and request-ID replay
 protection remain in force. Raising concurrency increases peak load; it is not a
 verified real-ATS throughput guarantee.

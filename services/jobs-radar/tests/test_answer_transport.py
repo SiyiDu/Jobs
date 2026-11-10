@@ -29,19 +29,18 @@ class Client:
 def test_failure_metadata_is_safe_and_specific(response, category, status, caplog):
     with pytest.raises(AnswerProviderError) as caught:
         asyncio.run(request_json(Client(response), {'input':SECRET}))
-    record = record_failure(caught.value, 'synthetic-request', 'legacy')
+    record = record_failure(caught.value, 'synthetic-request', 'simple')
     assert record['category'] == category
     assert record.get('httpStatus') == status
     assert record['elapsedMs'] >= 0
     if status == 429: assert record['providerRequestId'] == 'req_test'
     assert SECRET not in caplog.text + json.dumps(record) + str(caught.value)
 
-@pytest.mark.parametrize('flow', ['legacy', 'simple'])
-def test_both_engines_preserve_diagnostics_and_unknown_result(tmp_path, caplog, flow):
+def test_a_provider_failure_keeps_diagnostics_and_an_unknown_result(tmp_path, caplog):
     a,p = setup(tmp_path)
-    reply = asyncio.run(Answers(a.store, flow=flow).generate({**p, 'answerProtocol':3,'fields':[field()]}, Client(httpx.ReadTimeout(SECRET))))
+    reply = asyncio.run(Answers(a.store).generate({**p, 'answerProtocol':3,'fields':[field()]}, Client(httpx.ReadTimeout(SECRET))))
     assert reply['answers'][0]['interruptionReason'] == 'ai_unavailable'
     diagnostic = reply['answerDiagnostics'][0]
     assert diagnostic['category'] == 'read_timeout'
-    assert diagnostic['engine'] == flow and diagnostic['requestId'] == reply['responseId']
+    assert diagnostic['engine'] == 'simple' and diagnostic['requestId'] == reply['responseId']
     assert SECRET not in caplog.text + json.dumps(reply)

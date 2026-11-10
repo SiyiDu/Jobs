@@ -159,11 +159,11 @@ def test_search_backfill_runs_once_but_explicit_repair_restores_missing_rows(tmp
         assert c.execute('SELECT count(*) FROM search_index').fetchone()[0] == 1
 
 
-@pytest.mark.parametrize('flow',['legacy','simple'])
-def test_answer_engines_keep_database_connections_off_the_request_loop(tmp_path,monkeypatch,flow):
+def test_answering_keeps_database_connections_off_the_request_loop(tmp_path,monkeypatch):
     from jobs_radar.answers import Answers
     from jobs_radar.profiles import Profiles
-    from test_answers import Client,field
+    from test_answers import field
+    from test_simple_answers import Client,answer
     store = Store(tmp_path/'engine.sqlite')
     profile = Profiles(store).save({'profileName':'Synthetic','nameData':{},'addressData':{},'contactData':{},'jobData':[],
         'educationData':[],'languageData':[],'resumeData':{},'websiteData':{},'employmentData':{},'skillsData':[]})
@@ -174,8 +174,8 @@ def test_answer_engines_keep_database_connections_off_the_request_loop(tmp_path,
         assert threading.get_ident() != owner_thread, 'Database connection on event loop'
         with original(*args,**kwargs) as c: yield c
     monkeypatch.setattr(store,'connect',checked)
-    result = asyncio.run(Answers(store,flow).generate({'profileId':profile['id'],'profileVersion':profile['last_sync'],
-        'answerProtocol':3,'fields':[field()]},Client()))
+    result = asyncio.run(Answers(store).generate({'profileId':profile['id'],'profileVersion':profile['last_sync'],
+        'answerProtocol':3,'fields':[field()]},Client([answer()])))
     assert len(result['answers']) == 1
 
 

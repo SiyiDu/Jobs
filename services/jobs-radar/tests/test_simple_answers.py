@@ -11,7 +11,7 @@ from jobs_radar.profile_text import render_profile
 from jobs_radar.saved_answers import request_context
 from jobs_radar.management import Management
 from test_answers import setup, field, save
-from test_answer_memory import OTHER, record, before, elsewhere, moved
+from test_answer_context import OTHER, record, before, elsewhere, moved
 
 pytestmark = pytest.mark.usefixtures('model_only')
 
@@ -30,7 +30,7 @@ def answer(fid='eligible', **patch):
     return dict(fieldId=fid,kind='answer',value='y',questionZh='是否有工作许可',answerZh='是',reasonZh='根据当前资料',jobSpecific=False,signingDate=False)|patch
 
 def run(a,p,client=None,fields=None,**patch):
-    return asyncio.run(Answers(a.store,flow='simple').generate(dict(**p,answerProtocol=3,fields=fields or [field()],**patch),client))
+    return asyncio.run(Answers(a.store).generate(dict(**p,answerProtocol=3,fields=fields or [field()],**patch),client))
 
 def document(a,p,rows,revision=1):
     Management(a.store)
@@ -113,21 +113,14 @@ def test_provider_failure_distinct_from_missing_profile(tmp_path):
     a,p=setup(tmp_path);row=run(a,p,Client([],fail=True))['answers'][0]
     assert row['kind']=='unknown' and row['interruptionReason']=='ai_unavailable'
 
-def test_hourly_volume_does_not_block_simple_answers(tmp_path):
-    a,p=setup(tmp_path)
+def test_hourly_volume_does_not_block_answers(tmp_path):
+    from jobs_radar.simple_answers import SimpleAnswers
+    a,p=setup(tmp_path);SimpleAnswers(a.store)
     with a.store.connect(True) as c:
         c.executemany('INSERT INTO answer_requests VALUES(?,?,?)', [(str(i),time.time(),'started') for i in range(60)])
     client=Client([answer()]);result=run(a,p,client)
     assert result['answers'][0]['value']=='y' and result['answers'][0]['kind']=='answer'
     assert len(client.calls)==1 and result['answerUsage']['modelCalls']==1
-
-def test_legacy_returns_same_wire_contract(tmp_path):
-    from test_answers import Client as LegacyClient
-    a,p=setup(tmp_path);p=save(a,p,employmentData={'eligibilityUS':True})
-    response=asyncio.run(Answers(a.store,flow='legacy').generate(dict(**p,answerProtocol=3,fields=[field()]),LegacyClient()))
-    row=response['answers'][0]
-    assert row['kind']=='answer' and row['binding']['field']==field()
-    assert not any(k in row for k in ['proof','decision','verification'])
 
 
 def test_applicable_saved_answers_retire_inflight_answers_without_keyword_guessing(tmp_path):
@@ -138,7 +131,7 @@ def test_applicable_saved_answers_retire_inflight_answers_without_keyword_guessi
 
 
 # Parallel tabs save answers for other jobs while a batch is with the model.
-# Regression: simple retired every such batch and missed its cache.
+# Regression: every such batch was interrupted and missed its cache.
 @pytest.mark.parametrize('after',[
     lambda: before()[::-1],
     lambda: before()+[elsewhere()],

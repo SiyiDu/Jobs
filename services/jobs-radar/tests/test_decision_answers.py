@@ -27,7 +27,7 @@ class Provider:
 
 
 def run(a, p, client, fields, **patch):
-    return asyncio.run(Answers(a.store, flow='simple').generate(dict(**p, answerProtocol=3, fields=fields, **patch), client))
+    return asyncio.run(Answers(a.store).generate(dict(**p, answerProtocol=3, fields=fields, **patch), client))
 
 
 def text_field(fid='why'):

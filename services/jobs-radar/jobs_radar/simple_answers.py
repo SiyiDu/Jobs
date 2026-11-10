@@ -124,7 +124,7 @@ class SimpleAnswers:
                         questionZh=answers[field['fieldId']].get('questionZh',''),reasonZh='这道题参考的已存回答刚刚改变，请重试此题')
             rows = [answers[f['fieldId']] for f in fields]
             await bookkeeping(request_state,self.store,rid,'needs_input' if any(r['kind']=='unknown' for r in rows) else 'answer')
-            return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage,'flow':'simple', **({'answerDiagnostics':failures} if failures else {})}
+            return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
         try:
             if client is not None or not pending: return await run(client)
             try: key = api_key()

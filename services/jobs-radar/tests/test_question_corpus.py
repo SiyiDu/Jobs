@@ -60,7 +60,7 @@ def test_compressed_roundtrip_dedup_and_new_question(tmp_path):
     assert corpus.capture(fingerprint(another), another)['stored']
     exported = corpus.export()
     assert len(exported['pages']) == 2 and exported['pages'][0]['page'] == value | {'quality': {'excluded': False, 'reasons': []}}
-    assert exported['labels'] == {}
+    assert set(exported) == {'pages', 'failures', 'corrections', 'next'}
     assert question_key(value['fields'][0]) != question_key(another['fields'][0])
 
 
@@ -101,40 +101,15 @@ def test_search_novelty_counts_without_duplicate_snapshots(tmp_path):
     assert len(corpus.export()['pages']) == 2
 
 
-def test_manual_correction_is_not_a_gold_label_and_is_idempotent(tmp_path):
+def test_manual_correction_is_not_a_gold_answer_and_is_idempotent(tmp_path):
     corpus = QuestionCorpus(Store(tmp_path / 'corpus.sqlite'))
     value = page(); fingerprint_value = fingerprint(value)
     corpus.capture(fingerprint_value, value)
     ident = '11111111-2222-3333-4444-555555555555'
     for _ in range(2):
         assert corpus.correction(fingerprint_value, 'field-1', ident) == {'recorded': True, 'gold': False}
-    exported = corpus.export()
-    assert exported['labels'] == {}
     key = question_key(value['fields'][0])
-    assert exported['corrections'] == [dict(questionId=key, count=1)]
-    mapping = dict(binding=dict(predicate='us_work_eligible', options=['true', 'false']),
-                   meaning=dict(topic='work_eligibility', country='US', company='', timeframe='current'))
-    corpus.label(key, mapping)
-    assert corpus.export()['labels'] == {key: mapping}
-    with pytest.raises(ValueError):
-        corpus.label(key, {**mapping, 'binding': dict(predicate='invented', options=['true', 'false'])})
-
-
-def test_existing_cached_bindings_are_exported_without_profile_values(tmp_path):
-    from jobs_radar.answer_bindings import BindingCache, binding_key
-    store = Store(tmp_path / 'corpus.sqlite'); cache = BindingCache(store)
-    field = page()['fields'][0] | {'fieldId': 'field-1'}
-    context = dict(jobContext=dict(country='US'))
-    mapping = dict(binding=dict(predicate='us_work_eligible', options=['true', 'false']),
-                   meaning=dict(topic='work_eligibility', country='US', company='', timeframe='current'))
-    import json
-    with store.connect(True) as c:
-        c.execute('INSERT INTO answer_bindings VALUES(?,?)', (binding_key(field, context, 'synthetic'), json.dumps(mapping)))
-    result = cache.read([field], context, 'synthetic', dict(employmentData=dict(eligibilityUS=False)), 'private-id', 'private-version', {'field-1': {}})
-    assert result['field-1']['value'] == 'option-1'
-    exported = cache.corpus.export()['bindings']
-    assert len(exported) == 1 and exported[0]['binding'] == mapping['binding']
-    assert 'private-id' not in json.dumps(exported) and 'private-version' not in json.dumps(exported)
+    assert corpus.export()['corrections'] == [dict(questionId=key, count=1)]
 
 
 def test_offline_baseline_never_calls_provider_or_reads_real_profiles(tmp_path, monkeypatch):

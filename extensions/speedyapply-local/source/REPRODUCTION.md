@@ -11,6 +11,6 @@
 
 `npm run corpus:test` 是扫描器/本地规则的快速检查。`scripts/corpus-flow.mjs` 执行实际共享链路：扫描、本地规则、待补答准备、包含 `formDocument` 的请求、写入与读回。动态选项使用原录制边界；没有录制的搜索结果明确报告缺口，不编造选项。
 
-服务端 `deploy/corpus_flow_replay.py` 连接该回放进程；`deploy/compare_answer_flows.py` 对比两套引擎的真实请求。比较工具使用明确授权的数据库只读副本和私有输出，调用真实模型需要对应费用授权；普通测试使用合成 Profile 与固定响应，不调用真实模型。回放代码指纹覆盖 `source`、`src/custom`、测试装载器和 corpus 脚本。
+服务端 `deploy/corpus_flow_replay.py` 连接该回放进程；`deploy/corpus_answer_replay.py` 用它重演题库页面并与本人后来的回答对照。回放工具使用明确授权的数据库只读副本和私有输出，调用真实模型需要对应费用授权；普通测试使用合成 Profile 与固定响应，不调用真实模型。回放代码指纹覆盖 `source`、`src/custom`、测试装载器和 corpus 脚本。
 
 题目、说明或选项已被旧版脱敏破坏的快照排除出验收，不能猜测恢复。模型录制是输入，不是正确答案标签。回放覆盖快照中观察到的控件和共享流水线，不证明真实站点接受、附件上传、导航或提交。

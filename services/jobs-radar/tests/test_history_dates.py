@@ -3,10 +3,8 @@ from copy import deepcopy
 from datetime import date
 import json
 import pytest
-from jobs_radar.history_dates import history_date, history_form_dates, POLICY_PATH
-from jobs_radar.flexible_answers import checked
+from jobs_radar.history_dates import history_date, history_form_dates
 from test_answers import field, setup, save
-from test_flexible_answers import proposed
 from test_simple_answers import Client, answer, run
 
 
@@ -37,18 +35,6 @@ def test_history_values_keep_sources_and_current_job_boundary():
     assert profile == before
     profile['educationData'][0]['graduationDate'] = '2027-06-26'
     assert 'educationData.0.endDate' not in history_form_dates(profile)
-
-
-def test_legacy_accepts_authorized_history_day_but_rejects_another_day():
-    profile = {'jobData': [{'startDate': '2025-05'}]}
-    f = field(type='date', options=[], question='Employment start date')
-    raw = proposed(value='2025-05-12', evidencePaths=['jobData.0.startDate'])
-    result = checked(raw, f, profile, 'p', 'v', {})
-    assert result['value'] == '2025-05-12'
-    assert {'profilePath': POLICY_PATH} in result['evidence']
-    assert checked(raw | {'value': '2025-05-01'}, f, profile, 'p', 'v', {}) is None
-    assert checked(raw | {'evidencePaths': ['jobData.0.startDate']}, f,
-                   {'jobData': [{'startDate': '2025'}]}, 'p', 'v', {}) is None
 
 
 @pytest.mark.parametrize('value,kind', [('2025-05-12','answer'), ('2025-05-01','unknown')])

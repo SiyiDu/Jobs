@@ -26,7 +26,7 @@ async def database(function, *args, **kwargs):
 
 async def bookkeeping(function, *args, **kwargs):
     """A busy database must not discard answers the model already produced.
-    Request states, caches and gap records are optional; a locked write is skipped."""
+    Request states and caches are optional; a locked write is skipped."""
     try:
         return await database(function, *args, **kwargs)
     except sqlite3.OperationalError as error:

@@ -1,6 +1,6 @@
 import pytest
 from jobs_radar.profile_contract import SCHEMA,project_answer_profile
-from test_answers import setup,save,run,Client,mapping,field
+from test_answers import setup,save
 from jobs_radar.profiles import Profiles
 
 def test_new_fields_survive_profile_and_answer_projection(tmp_path):
@@ -14,10 +14,3 @@ def test_new_fields_survive_profile_and_answer_projection(tmp_path):
 def test_invalid_new_fields_rejected_without_provider(tmp_path,parts):
     a,p=setup(tmp_path)
     with pytest.raises(ValueError):save(a,p,**parts)
-
-def test_history_month_uses_authorized_form_date_without_changing_profile(tmp_path):
-    a,p=setup(tmp_path);p=save(a,p,educationData=[{'school':'Example','endDate':'2027-05'}])
-    f=field(question='Graduation date',type='date',options=[])
-    row=run(a,p,Client([mapping(route='educationData.latest.endDate',options=[])]),[f])['answers'][0]
-    assert row['value']=='2027-05-10' and row['decision']=='write'
-    assert Profiles(a.store).at_version(p['profileId'],p['profileVersion'])['educationData'][0]['endDate']=='2027-05'

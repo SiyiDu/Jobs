@@ -15,7 +15,8 @@ from jobs_radar.store import Store
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy'))
 from corpus_flow_replay import posting_context, replay_code_hash
-import compare_answer_flows as comparison
+import corpus_answer_replay as answer_replay
+from render_answer_replay import render
 
 
 def test_replay_revision_includes_shared_runtime_source(tmp_path):
@@ -62,7 +63,7 @@ def test_context_joins_identity_not_company_or_step(tmp_path):
 
 
 @pytest.mark.parametrize('reported_only', [False, True])
-def test_private_comparison_runs_local_rules_then_both_actual_request_paths(tmp_path, monkeypatch, reported_only):
+def test_private_replay_runs_local_rules_then_the_actual_request_path(tmp_path, monkeypatch, reported_only):
     store = Store(tmp_path / 'source.sqlite')
     profiles = Profiles(store)
     Management(store)
@@ -86,11 +87,11 @@ def test_private_comparison_runs_local_rules_then_both_actual_request_paths(tmp_
     calls = []
 
     class Engine:
-        def __init__(self, _store, flow):
-            self.flow = flow
+        def __init__(self, _store):
+            pass
 
         async def generate(self, request):
-            calls.append((self.flow, request))
+            calls.append(request)
             assert [field['question'] for field in request['fields']] == ['Preferred arrangement']
             assert {'question': 'First name', 'answer': 'Example'} in request['formContext']
             assert 'Preferred arrangement' in request['formDocument']['text']
@@ -98,20 +99,21 @@ def test_private_comparison_runs_local_rules_then_both_actual_request_paths(tmp_
                                 questionZh='虚构问题', answerZh='虚构回答', reasonZh='测试资料') for field in request['fields']],
                     'answerUsage': {'modelCalls': 1}}
 
-    monkeypatch.setattr(comparison, 'Answers', Engine)
-    output = tmp_path / 'comparison.json'
+    monkeypatch.setattr(answer_replay, 'Answers', Engine)
+    output = tmp_path / 'replay.json'
     extension = Path(__file__).resolve().parents[3] / 'extensions/speedyapply-local'
     args = Namespace(database=str(store.path), output=str(output), extension=str(extension), node='node',
-                     profile_name=None, reported_only=reported_only, resume=None, reuse_legacy=None)
-    asyncio.run(comparison.run(args))
+                     profile_name=None, reported_only=reported_only, resume=None)
+    asyncio.run(answer_replay.run(args))
     report = json.loads(output.read_text())
-    assert len(calls) == 4
+    assert len(calls) == 2 and report['summary']['providerCalls'] == 2
     assert report['evaluationScope'] == 'snapshot_pipeline'
     assert report['summary']['excludedPages'] == 1
     assert report['summary']['questions'] == 4
-    for flow in ('legacy', 'simple'):
-        assert report['summary']['metrics'][flow]['local'] == 2
-        assert report['summary']['metrics'][flow]['unknown'] == 0
+    metrics = report['summary']['metrics']
+    assert metrics['local'] == 2 and metrics['unknown'] == 0 and metrics['wrongGold'] == 0
+    assert {row['answer']['stage'] for row in report['results']} == {'local', 'server'}
+    assert sorted(report['sample']) == [0, 1, 2, 3] and '| 本地规则已填 | 2 |' in render(report)
     assert report['realATSWrite'] is False
     assert report['originalUserAnswersRestored'] is False
     assert output.stat().st_mode & 0o777 == 0o600

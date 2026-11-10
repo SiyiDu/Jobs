@@ -119,7 +119,7 @@ def context_records(rows, key, context):
 def applicable_content(records):
     """What each applicable answer says, independent of order and of where or
     when it was last confirmed: re-confirming an unchanged answer on another
-    job rewrites its context and moves it to the end. Both engines retire an
-    in-flight batch only when this changes."""
+    job rewrites its context and moves it to the end. An in-flight batch is
+    interrupted only when this changes."""
     return sorted(json.dumps([normalized(r['question']), r['response'], r['scope'], r['origin'], r['newerThanProfile']],
                              ensure_ascii=False) for r in records if r['applicable'])

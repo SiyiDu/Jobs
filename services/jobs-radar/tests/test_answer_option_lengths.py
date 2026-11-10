@@ -6,8 +6,8 @@ import pytest
 
 from jobs_radar.answers import Answers
 from jobs_radar.field_answers import fields_input
-from test_answers import Client as LegacyClient, field, mapping, save, setup
-from test_simple_answers import Client as SimpleClient, answer
+from test_answers import field, save, setup
+from test_simple_answers import Client, answer
 
 pytestmark = pytest.mark.usefixtures('model_only')
 
@@ -26,16 +26,14 @@ def test_option_labels_still_have_a_bounded_contract():
         fields_input({'fields': [field(options=[{'value': 'a', 'label': 'x' * 2001}])]})
 
 
-@pytest.mark.parametrize('flow', ['legacy', 'simple'])
-def test_long_multiselect_does_not_prevent_other_fields_reaching_provider(tmp_path, flow):
+def test_long_multiselect_does_not_prevent_other_fields_reaching_provider(tmp_path):
     a, profile = setup(tmp_path)
     profile = save(a, profile, employmentData={'eligibilityUS': True})
     options = [{'value': 'long', 'label': 'A detailed offered condition. ' * 26},
                {'value': 'none', 'label': 'None of the above'}]
     fields = [field('long', question='Which conditions apply?', type='select-multiple', options=options), field()]
-    client = (SimpleClient([answer('long', value=['none']), answer()]) if flow == 'simple'
-              else LegacyClient([mapping('long', route='unknown', options=[]), mapping()]))
-    response = asyncio.run(Answers(a.store, flow=flow).generate(
+    client = Client([answer('long', value=['none']), answer()])
+    response = asyncio.run(Answers(a.store).generate(
         {**profile, 'answerProtocol': 3, 'fields': fields}, client))
     assert len(client.calls) == 1
     provider_fields = json.loads(client.calls[0]['input'])['fields']

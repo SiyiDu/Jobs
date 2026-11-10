@@ -247,7 +247,7 @@ test("saved answer company scope agrees with the server for every ATS fixture", 
     "python3",
     [
       "-c",
-      "import json,sys;from jobs_radar.answer_memory import company_key;from jobs_radar.job_match import job_key;print(json.dumps([company_key(job_key(url)) for url in json.load(sys.stdin)]))",
+      "import json,sys;from jobs_radar.answer_context import company_key;from jobs_radar.job_match import job_key;print(json.dumps([company_key(job_key(url)) for url in json.load(sys.stdin)]))",
     ],
     {
       cwd: service,

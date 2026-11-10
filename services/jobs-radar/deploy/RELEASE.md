@@ -7,13 +7,12 @@ Production never builds an image. Local builds never contact SSH.
 
 The authenticated `/api/extension/corpus` endpoint accepts bounded inert form
 trees, probes existing fingerprints, and exports compressed stored pages as JSON.
-Search terms are private owner data. No corpus export, database, report or
-independent annotation belongs in Git or ordinary diagnostics.
+Search terms are private owner data. No corpus export, database or report
+belongs in Git or ordinary diagnostics.
 
-The collector is additive: it leaves the current answer engine and verifier in
-place so its behavior can be measured before the planned answer-engine changes.
-Publishing this collector, reading server data and running real applications
-follow the task's separate authorization boundaries.
+The collector only records pages; answering behavior is measured by replaying
+them. Reading server data and running real applications follow the task's
+separate authorization boundaries.
 
 After an authorized export, run from the service directory:
 
@@ -22,17 +21,21 @@ python -m deploy.question_corpus export --database <existing-database> --output 
 python -m deploy.question_corpus baseline --input .qa/corpus/pages.json --output .qa/corpus/service-before.json
 ```
 
-The baseline uses only fictional identities. It uses cached mappings by default;
-`--live` explicitly enables the existing provider on the server for unhandled
-questions. `--limit` bounds distinct questions (default 30). A live run also saves
-`service-before.corpus.json` with new mappings for subsequent offline replay.
-Unknown job countries stay unknown. Provider failures are reported separately
-from unanswered questions. Draft wording/entities still need independent review.
+The baseline uses only fictional identities. It makes no provider request by
+default; `--live` explicitly enables the existing provider on the server.
+`--limit` bounds distinct questions (default 30). A live run also saves
+`service-before.corpus.json` with the model's answers for subsequent offline
+replay. Unknown job countries stay unknown. Provider failures are reported
+separately from unanswered questions. Draft wording/entities still need
+independent review. A review-card correction records only a question reference
+and count.
 
-Use `python -m deploy.question_corpus label --database <existing-database>
---input .qa/corpus/annotation.json` only for an independently reviewed mapping.
-The annotation contains `questionId`, `binding` and `meaning`, never the person's
-answer. A review-card correction records only a question reference and count.
+`deploy/corpus_answer_replay.py` replays stored pages through the extension's
+scanner, local rules and writer and then the answer service, and scores the
+result against the person's own later answers; `deploy/render_answer_replay.py`
+renders that report for review. Both need an authorized readonly database copy
+and private output, and real model calls need the matching spending
+authorization.
 
 Copy an authorized export to the extension's `.qa/corpus/pages.json`, then run
 `npm run corpus:test`. `node scripts/corpus.mjs test .qa/corpus/pages.json

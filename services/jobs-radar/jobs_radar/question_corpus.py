@@ -1,4 +1,4 @@
-"""Private, compressed form snapshots and independently labelled regression cases.
+"""Private, compressed form snapshots with their corrections and capture failures.
 
 No Profile answers are stored here. Search observations are private owner data;
 exports use the same authenticated boundary as Profiles and stay out of Git.
@@ -133,10 +133,8 @@ class QuestionCorpus:
                 CREATE TABLE IF NOT EXISTS corpus_questions(id TEXT PRIMARY KEY,field TEXT NOT NULL,appearances INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS corpus_structures(id TEXT PRIMARY KEY,page_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS corpus_occurrences(question_id TEXT,company TEXT,visits INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(question_id,company));
-                CREATE TABLE IF NOT EXISTS corpus_labels(question_id TEXT PRIMARY KEY,mapping TEXT NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,updated REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS corpus_corrections(id TEXT PRIMARY KEY,question_id TEXT NOT NULL,created REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS corpus_page_fields(fingerprint TEXT,field_id TEXT,question_id TEXT,PRIMARY KEY(fingerprint,field_id));
-                CREATE TABLE IF NOT EXISTS corpus_bindings(question_id TEXT,country TEXT,model TEXT,cache_key TEXT,updated REAL,PRIMARY KEY(question_id,country,model));
                 CREATE TABLE IF NOT EXISTS corpus_searches(id TEXT PRIMARY KEY,page_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS corpus_failures(id TEXT PRIMARY KEY,page_id TEXT NOT NULL,run_id TEXT NOT NULL,document_id TEXT NOT NULL,field_ids TEXT NOT NULL,reason TEXT NOT NULL,created REAL NOT NULL,resolved INTEGER NOT NULL DEFAULT 0);
                 -- Diagnostic cleanup looks up each archive's unresolved failures by run.
@@ -301,30 +299,10 @@ class QuestionCorpus:
             c.execute('INSERT OR IGNORE INTO corpus_corrections VALUES(?,?,?)', (ident, row[0], time.time()))
         return {'recorded': True, 'gold': False}
 
-    def label(self, question_id, mapping):
-        """Explicit independent annotation, never inferred from a changed answer."""
-        from .answer_bindings import checked
-        with self.store.connect(True) as c:
-            row = c.execute('SELECT field FROM corpus_questions WHERE id=?', (question_id,)).fetchone()
-            if not row or not isinstance(mapping, dict) or set(mapping) != {'binding', 'meaning'}:
-                raise ValueError('Unknown question or invalid annotation')
-            if not checked(mapping['binding'], mapping['meaning'], json.loads(row[0])):
-                raise ValueError('Invalid annotated mapping')
-            c.execute('INSERT OR REPLACE INTO corpus_labels VALUES(?,?,1,?)', (question_id, encoded(mapping).decode(), time.time()))
-
-    @staticmethod
-    def link_binding(c, field, context, model, key):
-        c.execute('INSERT OR REPLACE INTO corpus_bindings VALUES(?,?,?,?,?)', (question_key(field), context.get('jobContext', {}).get('country', ''), model, key, time.time()))
-
     def export(self, offset=0, limit=20):
         if type(offset) is not int or offset < 0 or not 1 <= limit <= 50: raise ValueError('Invalid corpus page')
         with self.store.connect() as c:
             rows = c.execute('SELECT id,payload FROM corpus_pages ORDER BY created,id LIMIT ? OFFSET ?', (limit + 1, offset)).fetchall()
-            labels = {r['question_id']: json.loads(r['mapping']) for r in c.execute('SELECT * FROM corpus_labels WHERE confirmed=1')}
-            bindings = []
-            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='answer_bindings'").fetchone():
-                bindings = [dict(questionId=r['question_id'], country=r['country'], model=r['model'], updated=r['updated'], **json.loads(r['binding']))
-                            for r in c.execute('SELECT b.*,a.binding FROM corpus_bindings b JOIN answer_bindings a ON a.key=b.cache_key ORDER BY b.updated')]
             corrections = [dict(questionId=r[0], count=r[1]) for r in c.execute('SELECT question_id,COUNT(*) FROM corpus_corrections GROUP BY question_id')]
             pages = []
             for row in rows[:limit]:
@@ -332,7 +310,7 @@ class QuestionCorpus:
                 page['quality'] = quality(page)
                 pages.append({'id': row['id'], 'page': page})
             return {'pages': pages, 'failures': self.failures(),
-                    'labels': labels, 'bindings': bindings, 'corrections': corrections, 'next': offset + limit if len(rows) > limit else None}
+                    'corrections': corrections, 'next': offset + limit if len(rows) > limit else None}
 
 
 def register_corpus_routes(api, store, authorize):

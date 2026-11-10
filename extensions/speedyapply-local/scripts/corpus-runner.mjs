@@ -427,7 +427,7 @@ export function corpusReport(corpus, previous = null) {
     identityChecks,
     pages,
     limitations: [
-      "This fast scanner/rule check does not run the pending-field pipeline; compare_answer_flows.py runs snapshot pipeline comparisons.",
+      "This fast scanner/rule check does not run the pending-field pipeline; corpus_answer_replay.py runs the snapshot pipeline replay.",
       "Cached model answers are replay inputs, never gold labels.",
       "DOM replay does not verify site writes, network behavior or submission.",
     ],

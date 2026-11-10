@@ -1,7 +1,7 @@
 import pytest
 from jobs_radar.profile_answers import ProfileAnswers
 from jobs_radar.profiles import Profiles, ProfileConflict
-from jobs_radar.answer_memory import AnswerMemory, request_context
+from jobs_radar.saved_answers import SavedAnswers, request_context
 from test_answers import setup, field
 
 
@@ -21,10 +21,11 @@ def test_owner_partial_reply_retry_correction_and_profile_isolation(tmp_path):
     profile = Profiles(a.store).at_version(pid, p['profileVersion'])
     other = Profiles(a.store).save(profile | {'profileName': 'Other'})
     assert api.read(other['id']) == {'value': [], 'revision': 0}
-    memory = AnswerMemory(a.store, pid, [field(question='What languages do you speak?')], request_context({}))
-    assert memory.prompt()[0]['response'] == 'English'
-    assert memory.prompt()[0]['applicable'] is True
-    assert not memory.by_field['eligible']  # Paraphrases go to the chooser, not a keyword rule.
+    saved_answers = SavedAnswers(a.store, pid, p['profileVersion'], request_context({}))
+    assert saved_answers.candidates()[0]['response'] == 'English'
+    assert saved_answers.candidates()[0]['applicable'] is True
+    # Paraphrases go to the chooser, not a keyword rule.
+    assert saved_answers.exact(field(question='What languages do you speak?', type='text', options=[])) is None
 
 
 def test_company_answer_never_becomes_global_and_unanswered_questions_are_not_written(tmp_path):
@@ -32,9 +33,8 @@ def test_company_answer_never_becomes_global_and_unanswered_questions_are_not_wr
     answer = {'question': 'Do you have a referral?', 'response': 'Yes', 'scope': 'company'}
     with pytest.raises(ValueError): api.record(p['profileId'], 0, [answer], 'message:1')
     saved = api.record(p['profileId'], 0, [answer], 'message:1', 'https://jobs.ashbyhq.com/one/role', 'US')
-    memory = AnswerMemory(a.store, p['profileId'], [field()], request_context({'jobUrl':'https://jobs.ashbyhq.com/two/role','jobCountry':'US'}))
-    assert len(saved['value']) == 1 and memory.prompt()[0]['applicable'] is False
-    assert not memory.references
+    elsewhere = SavedAnswers(a.store, p['profileId'], p['profileVersion'], request_context({'jobUrl':'https://jobs.ashbyhq.com/two/role','jobCountry':'US'}))
+    assert len(saved['value']) == 1 and [row['applicable'] for row in elsewhere.candidates()] == [False]
 
 
 def test_structured_correction_updates_the_source_read_by_local_rules_and_preserves_attachment(tmp_path):

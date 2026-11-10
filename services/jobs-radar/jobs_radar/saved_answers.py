@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from .answer_cache import digest
 from .answer_context import context_records, applicable_content, applies, normalized, request_context as request_context
-from .answer_context import company_key as company_key  # Retained flow-comparison interface.
+from .answer_context import company_key as company_key  # Read by the corpus replay tool.
 
 def timestamp(value):
     try:

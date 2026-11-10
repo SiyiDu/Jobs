@@ -47,11 +47,7 @@ for(const proof of ['submit_attempt','submit_validation_error','ats_confirmation
  await context.JobsSync.flush();
 }
 scenario='answer-text';
-await context.JobsSync.generateAnswer({profileId:input.profile_id,profileVersion:input.profile_version,prompt:'Why this team?',additionalContext:'Synthetic test only',jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
-scenario='answer-fields-legacy';
-await context.JobsSync.generateAnswer({profileId:input.profile_id,profileVersion:input.profile_version,
- fields:[{fieldId:'motivation',question:'Why this team?',type:'textarea',required:true,options:[]}],
- formContext:[{question:'First name',answer:'Fixture'}],jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
+await context.JobsSync.generateAnswer({answerProtocol:3,profileId:input.profile_id,profileVersion:input.profile_version,prompt:'Why this team?',additionalContext:'Synthetic test only',jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
 // Capture the runtime caller too: transport-only fixtures cannot detect a new
 // envelope field added by automatic-background but omitted by the HTTP schema.
 context.JobsTabProfiles={verify:async()=>({id:input.profile_id,lastSync:input.profile_version,profile:{profileName:'Fixture'}})};
