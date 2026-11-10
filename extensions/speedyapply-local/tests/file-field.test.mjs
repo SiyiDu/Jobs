@@ -3,17 +3,26 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 
-const scanner = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
+const [scanner, workday] = await Promise.all(
+  ["control-fields", "workday-controls"].map((name) =>
+    readWithDependencies(
+      new URL(`../src/custom/${name}.js`, import.meta.url),
+      "utf8",
+    ),
+  ),
 );
-function fixture(t, html) {
+function fixture(
+  t,
+  html,
+  url = "https://job-boards.greenhouse.io/example/jobs/123",
+) {
   const w = new JSDOM(`<form>${html}</form>`, {
-    url: "https://job-boards.greenhouse.io/example/jobs/123",
+    url,
     runScripts: "outside-only",
   }).window;
   t.after(() => w.close());
   w.eval(scanner);
+  w.eval(workday);
   return { w, reader: w.JobsControlFields.create(w.document) };
 }
 const upload = (
@@ -96,4 +105,60 @@ test("native fieldset upload uses its legend while multi-control groups never le
   assert.equal(files[0].public.required, true);
   assert.equal(files[1].public.question, "Optional document");
   assert.equal(files[1].public.required, false);
+});
+
+test("Workday next waits for the required hidden upload to be acknowledged", (t) => {
+  const { w, reader } = fixture(
+    t,
+    `<label>Job Title<input required value="Example"></label>
+    <div data-automation-id="formField-" data-fkit-id="resumeAttachments--attachments">
+      <label id="upload-label"><span>Upload a file (5MB max)<abbr aria-hidden="true">*</abbr></span></label>
+      <div data-automation-id="attachments-FileUpload" aria-labelledby="upload-label">
+        <div><input type="file" data-automation-id="file-upload-input-ref" style="display: none"></div>
+        <button type="button" data-automation-id="select-files">Select files</button>
+      </div>
+      <span data-automation-id="inputAlert"></span>
+    </div>`,
+    "https://fixture.myworkdayjobs.com/en-US/careers/job/Role_R1/apply/applyManually",
+  );
+  const widget = w.document.querySelector(
+    '[data-automation-id="attachments-FileUpload"]',
+  );
+  const state = () => reader.state({ next: true });
+  const files = () => state().rows.filter((row) => row.public.type === "file");
+  assert.equal(state().ready, false);
+  assert.equal(files().length, 1);
+  assert.equal(files()[0].public.question, "Upload a file (5MB max)*");
+  assert.equal(files()[0].public.supported, false);
+  assert.equal(files()[0].public.completion, "required-empty");
+
+  const input = widget.querySelector("input");
+  Object.defineProperty(input, "files", {
+    value: [new w.File(["fixture"], "fixture.pdf")],
+    configurable: true,
+  });
+  widget.insertAdjacentHTML(
+    "beforeend",
+    '<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">fixture.pdf</span></div>',
+  );
+  assert.equal(
+    state().ready,
+    false,
+    "the file selection and name precede upload acceptance",
+  );
+
+  widget
+    .querySelector('[data-automation-id="file-upload-item"]')
+    .insertAdjacentHTML(
+      "beforeend",
+      '<button type="button" data-automation-id="delete-file">Delete</button>',
+    );
+  delete input.files;
+  assert.equal(state().ready, true);
+  assert.equal(files()[0].raw, "[attached]");
+
+  w.document.querySelector('[data-automation-id="inputAlert"]').textContent =
+    "Upload failed";
+  assert.equal(state().ready, false);
+  assert.equal(files()[0].public.completion, "invalid");
 });

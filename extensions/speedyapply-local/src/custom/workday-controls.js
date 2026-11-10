@@ -27,6 +27,8 @@ export function initializeWorkdayControls() {
     const visible = (node) =>
       !!node && JobsControlFields.create(node.ownerDocument).visible(node);
     const field = (node) => node.closest('[data-automation-id^="formField-"]');
+    const uploadSelector = '[data-automation-id="attachments-FileUpload"]';
+    const isUpload = (node) => !!node?.matches?.(uploadSelector);
     const isPrompt = (node) =>
       !!node?.matches('input[data-uxi-widget-type="selectinput"]') &&
       !!node.closest('[data-automation-id="multiSelectContainer"]');
@@ -45,6 +47,7 @@ export function initializeWorkdayControls() {
       ) &&
       (isPrompt(node) ||
         isDropdown(node) ||
+        isUpload(node) ||
         isMonth(node) ||
         isCheckboxGroup(node) ||
         isPaste(node));
@@ -829,7 +832,8 @@ export function initializeWorkdayControls() {
       const candidates = [
         scope,
         ...scope.querySelectorAll(
-          '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"],[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"],input[data-automation-id="company"],input[name="companyName"]',
+          '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"],[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"],input[data-automation-id="company"],input[name="companyName"],' +
+            uploadSelector,
         ),
       ];
       for (const node of checkboxGroups) {
@@ -839,12 +843,46 @@ export function initializeWorkdayControls() {
       return [
         ...new Set(
           candidates.filter(
-            (node) => isMonth(node) || isCheckboxGroup(node) || isPaste(node),
+            (node) =>
+              isMonth(node) ||
+              isCheckboxGroup(node) ||
+              isPaste(node) ||
+              isUpload(node),
           ),
         ),
       ];
     }
+    function describeUpload(node) {
+      const input = node.querySelector('input[type="file"]');
+      const label = node.ownerDocument.getElementById(
+        node.getAttribute("aria-labelledby") || "",
+      );
+      const question = text(label?.textContent);
+      // The native input is hidden, and a filename can appear before Workday
+      // finishes the upload. Only a removable file row acknowledges it.
+      const attached = [
+        ...node.querySelectorAll(
+          '[data-automation-id="file-upload-item"] [data-automation-id="delete-file"]',
+        ),
+      ].some(visible);
+      return {
+        component: "workday-upload",
+        type: "file",
+        question,
+        group: input ? [input] : [],
+        value: attached ? "[attached]" : "",
+        required:
+          input?.required === true ||
+          node.getAttribute("aria-required") === "true" ||
+          /\*\s*$/.test(question),
+        requiredKnown: true,
+        invalid: fieldHasError(node),
+        readable: true,
+        supported: false,
+      };
+    }
     function describe(node) {
+      if (isUpload(node)) return describeUpload(node);
       const parts = monthParts(node),
         choice = isCheckboxGroup(node),
         language = languageDropdowns.has(node),
@@ -929,7 +967,7 @@ export function initializeWorkdayControls() {
           required || explicitOptional || language || paste || choice,
         disabled,
         invalid:
-          !!(parts && (dateHasError(node) || (raw && !parseMonth(raw)))) ||
+          !!(parts && (fieldHasError(node) || (raw && !parseMonth(raw)))) ||
           !!(
             parts &&
             [parts.month, parts.year].some(
@@ -980,7 +1018,7 @@ export function initializeWorkdayControls() {
           numericDatePart(part.getAttribute("aria-valuenow"), expected))
       );
     };
-    const dateHasError = (node) =>
+    const fieldHasError = (node) =>
       !!node.closest('[aria-invalid="true"]') ||
       [
         ...(field(node) || node).querySelectorAll(
@@ -1285,7 +1323,7 @@ export function initializeWorkdayControls() {
             part.getAttribute("aria-invalid") === "true" ||
             (part.willValidate && !part.validity.valid),
         ) &&
-        !dateHasError(node);
+        !fieldHasError(node);
       if (!(await writeDateSegments(node, group, values, current, accepted)))
         throw Error(
           current()
