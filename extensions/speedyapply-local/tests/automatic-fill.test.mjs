@@ -1652,7 +1652,7 @@ test("review distinguishes a retained form error from missing answers and releas
     );
     h.w.document.querySelector(".error-message").hidden = true;
     await new Promise((resolve) => setTimeout(resolve, 180));
-    assert.equal(phases.at(-1), "page-complete");
+    assert.equal(phases.at(-1), "review-unconfirmed");
     assert.equal(h.clicks(), 1, "Clearing the error never repeats submission");
   } finally {
     h.close();
@@ -2040,6 +2040,48 @@ for (const scenario of [
       h.close();
     }
   });
+
+test("a held submission keeps its review status when the form looks complete", async () => {
+  const h = setup(
+    '<label for="choice">Original question</label><select id="choice" required><option value="">Choose</option><option value="a">A</option></select>',
+    async (message) =>
+      message.fields.map((field) => ({
+        fieldId: field.fieldId,
+        state: "needs_input",
+        value: null,
+        source: "unknown",
+        needsConfirmation: true,
+      })),
+  );
+  try {
+    const phases = [];
+    const wrapped = h.w.JobsAutomatic.observe({
+      setMessage: (phase) => phases.push(phase),
+      getProfile: async () => h.profile,
+    });
+    await h.run({ setMessage: wrapped.setMessage });
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    const select = h.w.document.querySelector("select");
+    select.value = "a";
+    h.w.document.querySelector("label").textContent = "Changed question";
+    select.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    await h.w.JobsAIReview.confirm();
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(phases.at(-1), "review-unconfirmed");
+
+    select.value = "";
+    select.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    assert.equal(phases.at(-1), "complete-required");
+    select.value = "a";
+    select.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    assert.equal(phases.at(-1), "review-unconfirmed");
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
 
 // The operator's trusted edits, delivered the way the page delivers them: to
 // the run's own document listener (JSDOM cannot dispatch trusted events).

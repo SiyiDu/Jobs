@@ -9,7 +9,11 @@ export const submissionStopPhases = new Set([
   "submission-unconfirmed",
   "previously-confirmed",
 ]);
-const retainedFailurePhases = new Set(["plugin-error", "profile-unavailable"]);
+const retainedFailurePhases = new Set([
+  "plugin-error",
+  "profile-unavailable",
+  "review-unconfirmed",
+]);
 const retainFailure = (run) =>
   submissionStopPhases.has(run?.phase) ||
   (retainedFailurePhases.has(run?.phase) &&
@@ -19,6 +23,7 @@ export const stoppedPhases = new Set([
   "human-verification",
   ...validationPhases,
   "complete-manually",
+  "review-unconfirmed",
   "unsupported-fields",
   "plugin-error",
   "page-complete",

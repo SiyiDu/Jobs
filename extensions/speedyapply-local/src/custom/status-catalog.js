@@ -67,6 +67,7 @@ const phases = {
   "page-complete": ["ready", "请检查后点下一步或提交"],
   "autofill-complete": ["ready", "请检查后点下一步或提交"],
   "ai-review": ["attention", "有答案待你确认"],
+  "review-unconfirmed": ["attention", "答案复核未通过，请核对表单后手动继续"],
   "complete-required": ["attention", "有必填未答或校验未通过，请在网页补全"],
   "form-error": ["attention", "网页仍显示校验错误，请查看提示后在网页处理"],
   // The person or agent took over a field; Next/Submit is theirs as well.

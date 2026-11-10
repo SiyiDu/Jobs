@@ -796,7 +796,9 @@ export function initializeAutomaticFill() {
             onReviewCheck(() => incomplete(false));
             flow.block();
             note("auto_navigation_held", null, "review_incomplete_manual");
-            setMessage("complete-manually");
+            setMessage(
+              action === "fill" ? "complete-manually" : "review-unconfirmed",
+            );
             return false;
           }
           if (automatic) JobsAnswerMemory?.discardReview?.(nodes);

@@ -602,7 +602,7 @@ export function initializeDiagnostics() {
             .catch(() => {});
         }
         if (
-          /^(complete-required|form-error|complete-manually|unsupported-fields|plugin-error|site-error|ai-review)$/.test(
+          /^(complete-required|form-error|complete-manually|review-unconfirmed|unsupported-fields|plugin-error|site-error|ai-review)$/.test(
             report.phase,
           ) ||
           report.unansweredContainers.length ||
