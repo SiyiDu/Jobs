@@ -1,5 +1,7 @@
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
+import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
+import { invisibleHCaptchaInitializing } from "../../../src/custom/human-verification.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsOperator } from "../../../src/custom/operator-state.js";
 import {
@@ -222,8 +224,24 @@ export async function runAccountStep({
       return report("sign-in-yours");
     if (!settings?.autoClickNextPage) return report("ready-identify");
     const target = jobsStepControl(button);
-    if (!target || target.closest("form")?.querySelector(":invalid"))
-      return report("ready-account");
+    if (!target) return report("ready-account");
+    const canIdentify = () =>
+      jobsStepControl(button) === target &&
+      defaultCredentials() &&
+      !target.closest("form")?.querySelector(":invalid");
+    const verificationReady = () =>
+      !invisibleHCaptchaInitializing(target.closest("form"));
+    if (!canIdentify()) return report("ready-account");
+    if (!verificationReady()) {
+      report("identifying-account");
+      await JobsDOMWait.until(
+        () => !live() || !canIdentify() || verificationReady(),
+        { signal: ctx?.signal, timeout: 10_000 },
+      );
+      if (!live()) return;
+      if (!canIdentify() || !verificationReady())
+        return report("ready-account");
+    }
     // Email identification precedes the password/registration decision. Use
     // its existing application-scoped claim without learning a login mode.
     const response = await chrome.runtime.sendMessage({
@@ -236,9 +254,8 @@ export async function runAccountStep({
     if (response?.error) throw Error(response.error);
     if (
       !(response?.data ?? response)?.ok ||
-      jobsStepControl(button) !== target ||
-      !defaultCredentials() ||
-      target.closest("form")?.querySelector(":invalid")
+      !canIdentify() ||
+      !verificationReady()
     )
       return report("ready-account");
     report("identifying-account");

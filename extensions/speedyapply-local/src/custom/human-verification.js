@@ -1,5 +1,6 @@
 // Read only the provider's public widget and response presence. Never enter
 // its cross-origin frame, invoke its API, click it or retain its response token.
+const hCaptchaResponse = '[name="h-captcha-response"]';
 const providers = [
   {
     container: ".g-recaptcha",
@@ -9,11 +10,21 @@ const providers = [
   {
     container: ".h-captcha",
     frame: 'iframe[src*="hcaptcha.com/"][title*="checkbox" i]',
-    response: '[name="h-captcha-response"]',
+    response: hCaptchaResponse,
   },
 ];
 const challenge =
   'iframe[src*="/recaptcha/"][src*="/bframe"],iframe[title*="challenge" i]:not([title*="checkbox" i])';
+
+export function invisibleHCaptchaInitializing(form) {
+  if (!form) return false;
+  // The SDK adds this field when rendering the widget. Its presence matters
+  // here, since the site's submit handler starts verification after the click.
+  return [...form.querySelectorAll('.h-captcha[data-size="invisible"]')].some(
+    (widget) => !widget.querySelector(hCaptchaResponse),
+  );
+}
+
 function visible(node) {
   if (
     !node?.isConnected ||

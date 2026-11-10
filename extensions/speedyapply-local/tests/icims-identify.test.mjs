@@ -188,6 +188,11 @@ test("iCIMS identification rechecks the page after its asynchronous claim", asyn
     (p) => {
       p.doc.querySelector("#email").setCustomValidity("Invalid email");
     },
+    (p) => {
+      p.doc
+        .querySelector("form")
+        .insertAdjacentHTML("beforeend", invisibleCaptcha);
+    },
   ]) {
     const p = await identifyPage(t);
     p.w.chrome.runtime.sendMessage = async (message) => {
@@ -198,6 +203,56 @@ test("iCIMS identification rechecks the page after its asynchronous claim", asyn
     await p.run();
     assert.equal(p.clicks, 0);
   }
+});
+
+const invisibleCaptcha = '<div class="h-captcha" data-size="invisible"></div>';
+
+test("iCIMS waits for its invisible hCaptcha to render before claiming and pressing Next", async (t) => {
+  const p = await identifyPage(t, { html: form("Next", invisibleCaptcha) });
+  p.doc.body.insertAdjacentHTML(
+    "beforeend",
+    '<form><textarea name="h-captcha-response" hidden></textarea></form>',
+  );
+  const work = p.run();
+  assert(
+    await p.w.JobsDOMWait.until(
+      () => p.phases.includes("identifying-account"),
+      {
+        timeout: 2000,
+      },
+    ),
+  );
+  assert.equal(p.value("#email"), account.accountEmail);
+  assert.equal(p.messages.length, 0);
+  assert.equal(p.clicks, 0);
+
+  p.doc
+    .querySelector(".h-captcha")
+    .insertAdjacentHTML(
+      "beforeend",
+      '<iframe hidden></iframe><textarea name="h-captcha-response" hidden></textarea>',
+    );
+  await work;
+  assert.equal(p.messages.length, 1);
+  assert.equal(p.clicks, 1);
+  assert.equal(p.phases.at(-1), "awaiting-transition");
+});
+
+test("iCIMS cancels the hCaptcha wait when the account page stops", async (t) => {
+  const p = await identifyPage(t, { html: form("Next", invisibleCaptcha) });
+  const work = p.run();
+  assert(
+    await p.w.JobsDOMWait.until(
+      () => p.phases.includes("identifying-account"),
+      {
+        timeout: 2000,
+      },
+    ),
+  );
+  p.controller.abort();
+  await work;
+  assert.equal(p.messages.length, 0);
+  assert.equal(p.clicks, 0);
 });
 
 test("iCIMS frames share the same application identification attempt", async (t) => {
