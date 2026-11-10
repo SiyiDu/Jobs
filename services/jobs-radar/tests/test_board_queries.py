@@ -135,13 +135,13 @@ def test_future_source_and_expired_undo_are_rechecked_without_a_write(tmp_path,m
     assert not board.list(status='submitted')['jobs'][0]['can_undo_submission']
 
 
-def test_company_exception_tracks_other_source_disappearance(tmp_path):
+def test_company_group_tracks_other_source_disappearance(tmp_path):
     store=Store(tmp_path/'company.sqlite');board=Board(store)
     store.ingest('simplify:newgrad',[source(company='Example Corporation',locations=['Miami, FL'])],'base')
     store.ingest('simplify:internship',[source(1,kind='internship',company='Example Corporation',section='FAANG+')],'flag')
-    assert board.list(region='focus_remote')['total']==1
+    assert board.list(group='faang')['total']==1
     store.ingest('simplify:internship',[source(2,kind='internship',company='Other')],'gone')
-    assert board.list(region='focus_remote')['total']==0
+    assert board.list(group='faang')['total']==0 and board.list()['total']==1
 
 
 def test_header_counts_do_not_build_records_and_light_snapshot_omits_progress(tmp_path,monkeypatch):

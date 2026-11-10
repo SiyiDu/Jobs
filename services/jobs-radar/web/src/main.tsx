@@ -46,14 +46,12 @@ export function JobsBoard({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [exclusionsOpen, setExclusionsOpen] = useState(false),
+    [advisedAgainst, setAdvisedAgainst] = useState(false),
     [notice, setNotice] = useState("");
   const [filters, setFilters] = useState<Filters>(() => {
     if (trash)
       return {
         ...defaults,
-        company_internship: "",
-        company_newgrad: "",
-        region: "",
         text: query,
         page: readBoardPosition(kind, "trash").page,
       };
@@ -71,6 +69,8 @@ export function JobsBoard({
   const mutation = useRef(false),
     keys = useRef(new Map<string, string>());
   const serial = useRef(0),
+    // Whether `data` holds the not-recommended list rather than the job list.
+    advisedData = useRef(false),
     actionRef = useRef(action);
   actionRef.current = action;
   const loader = useRef(createBoardLoader(api)).current;
@@ -86,7 +86,7 @@ export function JobsBoard({
       ...addedRange(trash ? "" : added_date),
       page: String(filters.page),
       kind,
-      view: trash ? "trash" : "jobs",
+      view: trash ? "trash" : advisedAgainst ? "not_recommended" : "jobs",
       page_size: "50",
       status: trash ? "" : "unsubmitted",
     });
@@ -95,14 +95,17 @@ export function JobsBoard({
       if (current()) {
         if (filters.page > 1 && !v.jobs.length)
           setFilters((f) => ({ ...f, page: 1 }));
-        else setData(v);
+        else {
+          advisedData.current = advisedAgainst;
+          setData(v);
+        }
       }
     } catch (e) {
       if (current()) setError((e as Error).message);
     } finally {
       if (current()) setBusy(false);
     }
-  }, [filters, kind, loader, trash]);
+  }, [advisedAgainst, filters, kind, loader, trash]);
   useEffect(
     () => () => {
       ++serial.current;
@@ -114,9 +117,10 @@ export function JobsBoard({
     if (auth) void load();
   }, [auth, load]);
   useEffect(() => {
-    if (!trash) saveBoardFilters(localStorage, kind, filters);
-    saveBoardPosition(kind, trash ? "trash" : "jobs", query, filters.text === query ? filters.page : 1);
-  }, [filters, kind, trash, query]);
+    if (!trash) saveBoardFilters(localStorage, filters);
+    // The saved page belongs to the job list; the not-recommended list opens from its first page.
+    if (!advisedAgainst) saveBoardPosition(kind, trash ? "trash" : "jobs", query, filters.text === query ? filters.page : 1);
+  }, [advisedAgainst, filters, kind, trash, query]);
   useEffect(() => {
     const timer = setTimeout(
       () =>
@@ -152,15 +156,6 @@ export function JobsBoard({
       return () => clearTimeout(timer);
     }
   }, [notice, undo]);
-  const companyKey =
-    kind === "newgrad" ? "company_newgrad" : "company_internship";
-  function toggleRegion(selected: boolean) {
-    setFilters((f) => ({
-      ...f,
-      region: selected ? "focus_remote" : "",
-      page: 1,
-    }));
-  }
   function filter(key: keyof Filters, value: string) {
     setFilters((f) => ({ ...f, [key]: value, page: 1 }));
   }
@@ -169,7 +164,7 @@ export function JobsBoard({
     setActionError("");
     setAction({ type, job });
   }
-  function review(job: Job, decision: "trash" | "restore", text: string) {
+  function review(job: Job, decision: "trash" | "restore" | "keep", text: string) {
     return {
       action: "review",
       job_id: job.id,
@@ -203,8 +198,9 @@ export function JobsBoard({
     if (saving) return;
     setSaving(true);
     try {
-      await send(review(job, "restore", "用户恢复并人工保留"));
-      setNotice("已恢复，自动初筛不会再次删除");
+      // A not-recommended role was never removed, so the owner keeps it rather than restoring it.
+      await send(advisedAgainst ? review(job, "keep", "用户恢复不建议岗位") : review(job, "restore", "用户恢复并人工保留"));
+      setNotice(advisedAgainst ? "已恢复到岗位列表" : "已恢复，自动初筛不会再次删除");
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -279,7 +275,7 @@ export function JobsBoard({
     }
   }
   const stale = data?.source_health.some((s) => s.stale);
-  useEffect(() => { if (data) onTotal?.(data.total); }, [data, onTotal]);
+  useEffect(() => { if (data && !advisedData.current) onTotal?.(data.total); }, [data, onTotal]);
   return (
     <section aria-label={trash ? "回收站" : "岗位列表"}>
       {
@@ -288,10 +284,7 @@ export function JobsBoard({
           <ListToolbar
             navigation={navigation}
             totals={<span title={stale ? "部分来源待更新" : busy ? "正在更新" : undefined}><ApplicationTotals key={kind} kind={kind}/></span>}
-            filters={!trash && <>
-              <Button size="sm" variant="secondary" aria-pressed={!!filters.region} onPress={() => toggleRegion(!filters.region)}>地区</Button>
-              <Button size="sm" variant="secondary" aria-pressed={filters[companyKey] === "1"} onPress={() => filter(companyKey, filters[companyKey] === "1" ? "" : "1")}>公司</Button>
-            </>}
+            filters={!trash && <Button size="sm" variant="secondary" aria-pressed={advisedAgainst} onPress={() => { setAdvisedAgainst((v) => !v); setFilters((f) => ({ ...f, page: 1 })); }}>不建议{data ? ` ${data.not_recommended}` : ""}</Button>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
             menu={trash ? [{ id: "retention", label: "删除记录保留 24 小时供恢复", disabled: true, onAction: () => {} }] : [{ id: "exclude", label: `排除公司${filters.exclude_companies ? `（${splitCompanies(filters.exclude_companies).length}）` : ""}`, onAction: () => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); } }, ...(extension ? [{ id: "console", label: "打开答题台（所有投递页的待答问题）", onAction: openAnswerConsole }] : [])]}
@@ -299,13 +292,14 @@ export function JobsBoard({
           {!data && !error && <p className="text-muted">正在读取岗位…</p>}
           {data?.jobs.length === 0 && (
             <div className="px-3 py-18 text-center text-muted">
-              {trash ? "回收站暂无岗位" : "当前筛选下没有岗位"}
+              {trash ? "回收站暂无岗位" : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
             </div>
           )}
           {!!data?.jobs.length && (
             <JobTable
               data={data}
               trash={trash}
+              advisedAgainst={advisedAgainst}
               kind={kind}
               saving={saving}
               restore={restore}

@@ -10,7 +10,7 @@ import time
 import hashlib
 from pathlib import Path
 
-from .geography import matches_region, non_us_only, screening_locations
+from .geography import non_us_only, screening_locations
 from .intern_companies import normalize_company
 from .role_families import classify
 from .scope import STREAM_IDS
@@ -77,7 +77,6 @@ def pending(c):
 
 def refresh(c):
     from .board import fingerprint, engineering_title, safe_url
-    import re
     now = time.time()
     ids = [r[0] for r in c.execute('SELECT job_id FROM board_refresh WHERE due<=?', (now,))]
     if not ids:
@@ -153,8 +152,10 @@ def refresh(c):
                     jid,kind,bool(active),normalize_company(company),company.casefold(),title,
                     (company+' '+title).casefold(),' '.join(locations).casefold(),
                     non_us_only(screening_locations(sources)),
-                    *(matches_region(locations,region) for region in ('ca','ca_remote','focus_remote')),
-                    engineering_title(title),bool(re.search(r'\bdata[\s-]+engineer(?:ing|s)?\b',title,re.I)),
+                    # ca, ca_remote and focus_remote are retired. Their columns
+                    # stay so an older image can roll back onto this database.
+                    0,0,0,
+                    engineering_title(title),0,  # data_engineering, likewise retired
                     family,basis,token,added,added,json.dumps(payload,ensure_ascii=False)))
                 c.executemany('INSERT INTO board_source_companies VALUES(?,?,?)',
                     [(jid,kind,name) for name in {normalize_company(s.get('company','')) for s in sources}])

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, Chip, Modal, buttonVariants } from "@heroui/react";
-import { safe, names, type Job, type UndoTarget } from "./job-board-model";
+import { safe, names, salaryText, type Job, type UndoTarget } from "./job-board-model";
 import type { JobKind } from "./JobWorkspace";
 import { JobList } from "./JobList";
 import { ActionMenu, type MenuAction } from "./ListControls";
@@ -30,9 +30,24 @@ function ScreeningBadge({ job }: { job: Job }) {
     </Chip>
   );
 }
+const tierNames = { 1: "第一档", 2: "第二档", 3: "第三档" } as const;
+function TierBadge({ job }: { job: Job }) {
+  if (job.status === "submitted" || job.tier === 4) return null;
+  return (
+    <Chip
+      size="sm"
+      variant="soft"
+      color={job.tier === 1 ? "accent" : "default"}
+      className="job-badge"
+    >
+      <Chip.Label>{tierNames[job.tier]}</Chip.Label>
+    </Chip>
+  );
+}
 export function JobTable({
   data,
   trash,
+  advisedAgainst,
   kind,
   saving,
   restore,
@@ -42,6 +57,7 @@ export function JobTable({
 }: {
   data: { jobs: Job[] };
   trash: boolean;
+  advisedAgainst: boolean;
   kind: JobKind;
   saving: boolean;
   restore: (job: Job) => unknown;
@@ -86,12 +102,23 @@ export function JobTable({
       locations: job.locations,
       date: date(job.added_at),
       source: `来源：${sources(job)}`,
-      badge: trash ? undefined : <ScreeningBadge job={job} />,
+      badge: trash ? undefined : (
+        <>
+          <TierBadge job={job} />
+          <ScreeningBadge job={job} />
+        </>
+      ),
       extra: trash ? (
         <span title={job.review?.detail}>{job.review?.detail || "已删除"}</span>
-      ) : undefined,
+      ) : advisedAgainst ? (
+        <span title={job.tier_reasons.map((r) => r.quote).join("\n")}>
+          {job.tier_reasons.map((r) => r.label).join("；")}
+        </span>
+      ) : (
+        salaryText(job.salary) || undefined
+      ),
       onOpen: () => setDetail(job),
-      actions: trash ? (
+      actions: trash || advisedAgainst ? (
         <Button
           size="sm"
           variant="secondary"
@@ -134,8 +161,8 @@ export function JobTable({
               : "实习岗位列表"
         }
         dateLabel="收录日期"
-        extraLabel={trash ? "删除原因" : undefined}
-        empty={trash ? "回收站暂无岗位" : "当前筛选下没有岗位"}
+        extraLabel={trash ? "删除原因" : advisedAgainst ? "不建议原因" : "薪资"}
+        empty={trash ? "回收站暂无岗位" : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
       />
       <Modal.Backdrop
         isOpen={!!detail}
@@ -167,10 +194,22 @@ export function JobTable({
                   <dd>{date(detail.added_at)}</dd>
                   <dt className="text-muted">发布日期</dt>
                   <dd>{date(detail.posted_at)}</dd>
+                  {detail.salary && (
+                    <>
+                      <dt className="text-muted">薪资</dt>
+                      <dd>{salaryText(detail.salary)}</dd>
+                    </>
+                  )}
                 </dl>
                 {detail.review?.detail && (
                   <p className="text-sm text-muted">{detail.review.detail}</p>
                 )}
+                {detail.tier_reasons?.map((r, i) => (
+                  <p key={i} className="text-sm">
+                    <span className="font-medium">{r.label}</span>
+                    <span className="block text-muted">{r.quote}</span>
+                  </p>
+                ))}
                 {trash && (
                   <p className="text-sm text-muted">
                     剩余{" "}

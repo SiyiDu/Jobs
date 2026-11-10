@@ -64,6 +64,12 @@ class Store:
                 reviewed_at REAL NOT NULL,version INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS job_company_screening(job_id TEXT,kind TEXT,keep INTEGER NOT NULL CHECK(keep IN (0,1)),
                 fingerprint TEXT NOT NULL,policy TEXT NOT NULL,reviewed_at REAL NOT NULL,PRIMARY KEY(job_id,kind));
+            CREATE TABLE IF NOT EXISTS job_details(job_id TEXT PRIMARY KEY,url TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('ok','unsupported','missing','error')),
+                fetched_at REAL NOT NULL,attempts INTEGER NOT NULL DEFAULT 1,
+                facts TEXT,facts_policy TEXT,facts_at REAL,text TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS decisions(judgment TEXT NOT NULL,policy TEXT NOT NULL,input TEXT NOT NULL,
+                choice TEXT,confidence REAL,decided_at REAL NOT NULL,PRIMARY KEY(judgment,policy,input));
             """)
             c.execute('CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY,created REAL,report TEXT NOT NULL)')
             if not c.execute('SELECT 1 FROM schema_migrations WHERE name=?', ('search-index-backfill-v1',)).fetchone():

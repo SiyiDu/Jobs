@@ -49,9 +49,7 @@ def test_shared_set_once_per_company_across_kinds_and_daily_reuse(tmp_path):
     assert result['companies']['evaluated']==4
     assert len(calls)==2 and len(calls[0])==8 and len(calls[1])==4
     for kind in ('newgrad','internship'):
-        assert {r['company'] for r in board.list(kind=kind,company_filter='1')['jobs']}=={'xAI','Duolingo'}
-    assert board.filter_counts(company_filter='1')['total']==4
-    assert board.list(kind='internship',company_filter='1',region='ca')['total']==1
+        assert {r['company'] for r in board.list(kind=kind)['jobs'] if r['company_recommended']}=={'xAI','Duolingo'}
     with store.connect() as c:
         assert before==[tuple(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
         assert c.execute('SELECT count(*) FROM job_company_screening').fetchone()[0]==0

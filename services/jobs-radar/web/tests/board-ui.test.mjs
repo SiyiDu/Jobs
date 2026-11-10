@@ -27,12 +27,18 @@ async function page(actionFailures=0,jobState={},saved={},applications=[]){
   else if(u.pathname==='/api/actions'){
    const payload=JSON.parse(options.body);actions.push(payload);
    if(actionFailures-->0)throw Error('Synthetic action failure');
-   assert.equal(payload.job_id,'fixture-1');assert.equal(payload.version,jobState.application_version||0);
+   assert.equal(payload.job_id,'fixture-1');
+   if(payload.action==='review')value={version:1};
+   else{
+   assert.equal(payload.version,jobState.application_version||0);
    assert(['submitted','undo_submitted'].includes(payload.action));
    jobState={...jobState,status:payload.action==='submitted'?'submitted':'not_started',can_undo_submission:payload.action==='submitted',application_version:payload.version+1};
    value={version:jobState.application_version};
+   }
   }
-  else if(u.pathname==='/api/jobs')value={total:100,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
+  else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('view')==='not_recommended'?2:100,not_recommended:2,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
+   tier:u.searchParams.get('view')==='not_recommended'?4:1,salary:{min:120000,max:150000,period:'year'},
+   tier_reasons:u.searchParams.get('view')==='not_recommended'?[{label:'JD 写明不担保',quote:'We do not sponsor visas'}]:[],
    id:'fixture-'+u.searchParams.get('page'),company:'Fixture Employer',title:'Fixture Engineer Page '+u.searchParams.get('page'),
    kind:'newgrad',locations:['California'],sources:['simplify'],apply_url:'https://example.test/job',status:'not_started',
    review:null,screening:'pending',review_version:0,application_version:0,fingerprint:'fixture',group:'other',active:true,posted_at:1,added_at:1,...jobState
@@ -96,38 +102,58 @@ test('rows expose only exceptional states and the Apply action',async()=>{
 });
 
 const lastJobs=h=>new URL(h.requests.filter(p=>p.startsWith('/api/jobs?')&&p.includes('page_size=50')).at(-1),'https://fixture.test').searchParams;
-const toggle=h=>[...h.w.document.querySelectorAll('button[aria-pressed]')].filter(n=>['地区','公司'].includes(n.textContent));
-test('region and employer switches have independent defaults and remember both kinds',async()=>{
+const advised=h=>[...h.w.document.querySelectorAll('button[aria-pressed]')].find(n=>n.textContent.startsWith('不建议'));
+test('ranking replaces region and employer switches and shows tier and salary',async()=>{
  const h=await page();try{
-  assert.equal(lastJobs(h).get('status'),'unsubmitted');
-  assert.equal(lastJobs(h).get('region'),'focus_remote');
-  assert.equal(lastJobs(h).get('company_newgrad'),'');
-  assert.equal(lastJobs(h).get('company_internship'),'1');
-  assert.equal(toggle(h).length,2);
-  toggle(h)[1].click();await until(()=>lastJobs(h).get('company_newgrad')==='1');
-  assert.equal(lastJobs(h).get('region'),'focus_remote');
-  toggle(h)[0].click();await until(()=>lastJobs(h).get('region')==='');
-  assert.equal(lastJobs(h).get('company_newgrad'),'1');
-  const intern=[...h.w.document.querySelectorAll('[role="tab"],button')].find(n=>n.textContent==='实习');
-  assert(intern);intern.click();await until(()=>lastJobs(h).get('kind')==='internship');
-  assert.equal(lastJobs(h).get('company_internship'),'1');
-  await until(()=>toggle(h).length===2);
-  toggle(h)[1].click();await until(()=>lastJobs(h).get('company_internship')==='');
-  assert.equal(lastJobs(h).get('company_newgrad'),'');
-  assert.equal(lastJobs(h).get('region'),'focus_remote');
-  [...h.w.document.querySelectorAll('button')].find(n=>n.textContent==='全职').click();
-  await until(()=>lastJobs(h).get('kind')==='newgrad');
-  assert.equal(lastJobs(h).get('region'),'');
-  assert.equal(lastJobs(h).get('company_newgrad'),'1');
-  assert(!h.w.document.body.textContent.includes('精简筛选'));
+  const p=lastJobs(h);
+  assert.equal(p.get('status'),'unsubmitted');assert.equal(p.get('view'),'jobs');
+  for(const name of ['region','company_newgrad','company_internship'])assert(!p.has(name));
+  const pressed=[...h.w.document.querySelectorAll('button[aria-pressed]')].map(n=>n.textContent);
+  assert(!pressed.includes('地区'));assert(!pressed.includes('公司'));
+  assert.equal(advised(h).textContent,'不建议 2');
+  const row=h.w.document.querySelector('tbody tr').textContent;
+  assert(row.includes('第一档'));assert(row.includes('$120k–$150k'));
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
-test('legacy preferences preserve explicit exclusions and strict regions during migration',async()=>{
+test('the not recommended list leaves the job list page and tab count alone',async()=>{
+ const h=await page();try{
+  const saved=()=>JSON.parse(h.w.sessionStorage.getItem('jobs:view:jobs:newgrad')).page;
+  const count=()=>h.w.document.querySelector('[aria-label="岗位"] .view-count').textContent;
+  [...h.w.document.querySelectorAll('button')].find(b=>b.textContent==='下一页').click();
+  await until(()=>h.w.document.body.textContent.includes('Fixture Engineer Page 2'));
+  assert.equal(saved(),2);assert.equal(count(),'100');
+  advised(h).click();await until(()=>h.w.document.body.textContent.includes('JD 写明不担保'));
+  assert.equal(lastJobs(h).get('page'),'1');assert.equal(saved(),2);assert.equal(count(),'100');
+  advised(h).click();await until(()=>lastJobs(h).get('view')==='jobs');await tick();
+  assert.equal(count(),'100');assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('monthly pay is shown per month',async()=>{
+ const h=await page(0,{salary:{min:8500,max:10000,period:'month'}});try{
+  assert(h.w.document.querySelector('tbody tr').textContent.includes('$8.5k–$10k/月'));
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('not recommended roles show the reason and return to the list in one action',async()=>{
+ const h=await page();try{
+  advised(h).click();await until(()=>lastJobs(h).get('view')==='not_recommended');
+  await until(()=>h.w.document.querySelector('tbody tr').textContent.includes('JD 写明不担保'));
+  const row=h.w.document.querySelector('tbody tr');
+  assert.equal(row.querySelector('.job-extra span').title,'We do not sponsor visas');
+  [...row.querySelectorAll('button')].find(n=>n.textContent==='恢复').click();
+  await until(()=>h.actions.length===1);
+  assert.equal(h.actions[0].action,'review');assert.equal(h.actions[0].decision,'keep');
+  await until(()=>h.w.document.body.textContent.includes('已恢复到岗位列表'));
+  advised(h).click();await until(()=>lastJobs(h).get('view')==='jobs');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('legacy preferences preserve explicit exclusions and drop retired switches during migration',async()=>{
  const h=await page(0,{}, {'radar-filters-shared-v5':{region:'ca',compact:false,intern_companies:'1',exclude_companies:'Custom Employer',status:'submitted'}});
  try{
-  const p=lastJobs(h);assert.equal(p.get('region'),'ca');assert.equal(p.get('exclude_companies'),'Custom Employer');
-  assert.equal(p.get('status'),'unsubmitted');assert.equal(p.get('company_newgrad'),'');assert.equal(p.get('company_internship'),'1');
+  const p=lastJobs(h);assert(!p.has('region'));assert.equal(p.get('exclude_companies'),'Custom Employer');
+  assert.equal(p.get('status'),'unsubmitted');assert(!p.has('company_newgrad'));assert(!p.has('company_internship'));
   assert(!p.has('compact'));assert(!p.has('intern_companies'));
   assert(!h.w.document.body.textContent.includes('仅加州，不使用公司豁免'));
   assert(!h.requests.some(p=>p.startsWith('/api/filter-counts')));
@@ -197,8 +223,8 @@ test('failed manual marking remains retryable with the same idempotency key',asy
 test('simplified filters preserve exclusions and clear retired hidden criteria',async()=>{
  const h=await page(0,{}, {'radar-filters-shared-v7':{exclude_companies:'TikTok',company_newgrad:'1',region:'focus_remote',status:'submitted',group:'faang',screening:'keep',category:'engineering',location:'CA'}});
  try{
-  const p=lastJobs(h);assert.equal(p.get('exclude_companies'),'TikTok');assert.equal(p.get('company_newgrad'),'1');
-  for(const name of ['group','screening','category','location','roles','exclude_titles'])assert(!p.has(name));
+  const p=lastJobs(h);assert.equal(p.get('exclude_companies'),'TikTok');
+  for(const name of ['group','screening','category','location','roles','exclude_titles','company_newgrad','region'])assert(!p.has(name));
   assert.equal(p.get('status'),'unsubmitted');
   const button=label=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute('aria-label')===label);
   assert(!button('仅看未投递'));

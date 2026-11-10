@@ -19,7 +19,8 @@ def test_title_exclusions_are_atomic_visible_in_recycle_and_never_resurrect(tmp_
     rows=[row('ds','Data Science Intern'),row('da','Data Analyst Intern - Summer 2027'),
           row('de','Data Engineering Intern'),row('ml','Machine Learning Engineer')]
     store.ingest('simplify:internship',rows,'sync',scoped_only=True)
-    assert {j['title'] for j in board.list(kind='internship')['jobs']}=={'Data Engineering Intern','Machine Learning Engineer'}
+    assert {j['title'] for j in board.list(kind='internship')['jobs']}=={'Machine Learning Engineer'}
+    assert {j['title'] for j in board.list(kind='internship',view='not_recommended')['jobs']}=={'Data Engineering Intern'}
     assert len(store.search(location='',kind='internship')['jobs'])==2
     trash=board.list(kind='internship',view='trash')['jobs']
     assert len(trash)==2
@@ -32,7 +33,7 @@ def test_title_exclusions_are_atomic_visible_in_recycle_and_never_resurrect(tmp_
         c.execute('UPDATE job_screening SET expires_at=?',(time.time()-1,))
     store.ingest('simplify:internship',rows,'resync',scoped_only=True)
     assert board.list(kind='internship',view='trash')['total']==0
-    assert board.list(kind='internship')['total']==2
+    assert board.list(kind='internship')['total']==1
     with store.connect() as c:
         assert c.execute("SELECT count(*) FROM audit WHERE actor='sync-title-rule'").fetchone()[0]==2
         assert c.execute('SELECT sum(version) FROM applications').fetchone()[0]==0

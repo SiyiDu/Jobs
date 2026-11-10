@@ -33,6 +33,15 @@ def fingerprint(sources):
     values = sorted({json.dumps({k:s.get(k) for k in fields}, sort_keys=True, ensure_ascii=False) for s in sources})
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
+# Older pages keep working until refreshed; ranking replaced these filters.
+RETIRED_FILTERS = {'region', 'compact', 'intern_companies', 'exclude_data_engineering',
+                   'company_filter', 'company_newgrad', 'company_internship'}
+
+
+def current(filters):
+    return {k: v for k, v in filters.items() if k not in RETIRED_FILTERS}
+
+
 class Board:
     def __init__(self, store):
         self.store = store
@@ -46,31 +55,19 @@ class Board:
     def list(self, *args, **filters):
         if 'summary_only' in filters:
             raise ValueError('Unsupported list option')
-        return self._listing(*args, **filters)
+        return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, region='', exclude_data_engineering='', exclude_titles='', roles='', intern_companies='', exclude_companies='', compact='', company_filter='', company_newgrad=None, company_internship=None, summary_only=False):
+    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', summary_only=False):
         selected_roles = set(roles.split(',')) if roles else FAMILIES
         if selected_roles - (FAMILIES | {'none'}): raise ValueError('Invalid role family')
-        if region not in {'','ca','ca_remote','focus_remote'}: raise ValueError('Invalid region')
-        if intern_companies not in {'','1'}: raise ValueError('Invalid internship company filter')
-        if compact not in {'','1'}: raise ValueError('Invalid compact filter')
-        if company_filter not in {'','1'} or any(v not in {None,'','1'} for v in (company_newgrad,company_internship)):
-            raise ValueError('Invalid company filter')
-        selected_company = company_newgrad if kind=='newgrad' else company_internship
-        company_filter = selected_company if selected_company is not None else company_filter
-        # Older pages/bookmarks keep working until refreshed. New pages send
-        # independent region and company preferences for each employment kind.
-        if compact=='1' and not region: region='focus_remote'
-        if kind=='internship' and (intern_companies=='1' or compact=='1'): company_filter='1'
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
         excluded_companies={normalize_company(v) for v in re.split('[,，;；\n]',exclude_companies) if v.strip()}
         if len(excluded_companies)>20: raise ValueError('Use at most 20 excluded companies')
-        if exclude_data_engineering not in {'','1'}: raise ValueError('Invalid Data Engineer filter')
         if len(exclude_titles)>256: raise ValueError('Excluded keywords are too long')
         keywords=[v.strip() for v in re.split('[,，;；\n]',exclude_titles) if v.strip()]
         if len(keywords)>12: raise ValueError('Use at most 12 excluded keywords')
         title_patterns=[re.compile(r'(?<!\w)'+re.escape(v)+r'(?!\w)',re.I) for v in keywords]
-        if view not in {'jobs','trash'} or page < 1 or not 1 <= page_size <= 100:
+        if view not in {'jobs','trash','not_recommended'} or page < 1 or not 1 <= page_size <= 100:
             raise ValueError('Invalid page or view')
         if any(t is not None and (not math.isfinite(t) or t<0) for t in (added_since,added_before)):
             raise ValueError('Invalid added date timestamp')
@@ -81,15 +78,15 @@ class Board:
         from .board_query import listing
         result = listing(self.store,kind=kind,view=view,status=status,text=text,location=location,
             category=category,group=group,screening=screening,page=page,page_size=page_size,
-            added_since=added_since,added_before=added_before,region=region,company_filter=company_filter,
-            excluded_companies=excluded_companies,selected_roles=selected_roles,
-            exclude_data_engineering=exclude_data_engineering,title_patterns=title_patterns,summary_only=summary_only)
+            added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
+            selected_roles=selected_roles,title_patterns=title_patterns,summary_only=summary_only)
         if not summary_only:
             result.update(rules=RULES,source_health=self.store.source_health())
         return result
 
     def filter_counts(self, **filters):
         # Use the exact list predicate before pagination for both employment kinds.
+        filters = current(filters)
         for key in ('kind','view','page','page_size'):
             filters.pop(key, None)
         result = {}
@@ -194,7 +191,8 @@ class Board:
             state='keep' if decision=='restore' else decision
             version=expected_version+1
             now=time.time()
-            manual_keep=1 if decision=='restore' else (previous['manual_keep'] if previous else 0)
+            owner_kept=decision=='restore' or (decision=='keep' and actor=='web-owner')
+            manual_keep=1 if owner_kept else (previous['manual_keep'] if previous else 0)
             c.execute('''INSERT INTO job_screening VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_id,kind) DO UPDATE SET
                 state=excluded.state,reason=excluded.reason,detail=excluded.detail,evidence=excluded.evidence,fingerprint=excluded.fingerprint,
                 reviewed_at=excluded.reviewed_at,expires_at=excluded.expires_at,version=excluded.version,manual_keep=excluded.manual_keep''',

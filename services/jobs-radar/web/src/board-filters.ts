@@ -8,7 +8,6 @@ import {
 import { normalizeDateWindow } from "./date-window";
 
 export const sharedFilterKey = "radar-filters-shared-v9";
-export const kindFilterKey = (kind: Kind) => `radar-filters-kind-v9:${kind}`;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 function read(storage: Storage, key: string): Partial<Filters> | undefined {
@@ -20,23 +19,6 @@ function read(storage: Storage, key: string): Partial<Filters> | undefined {
   } catch {
     return undefined;
   }
-}
-
-function scoped(prior: Partial<Filters> & { compact?: boolean }, kind: Kind) {
-  const companyKey =
-    kind === "newgrad" ? "company_newgrad" : "company_internship";
-  return {
-    region: ["", "ca", "ca_remote", "focus_remote"].includes(
-      prior.region ?? "invalid",
-    )
-      ? prior.region!
-      : prior.compact === false
-        ? ""
-        : defaults.region,
-    [companyKey]: ["", "1"].includes(prior[companyKey] ?? "invalid")
-      ? prior[companyKey]
-      : defaults[companyKey],
-  };
 }
 
 function shared(prior: Partial<Filters>) {
@@ -87,21 +69,12 @@ export function readBoardFilters(storage: Storage, kind: Kind): Filters {
   storage.setItem(sharedFilterKey, JSON.stringify(shared(common)));
   return {
     ...defaults,
-    ...scoped(
-      read(storage, kindFilterKey(kind)) || { ...legacy, ...oldKind },
-      kind,
-    ),
     ...shared(common),
     text: "",
     page: 1,
   };
 }
 
-export function saveBoardFilters(
-  storage: Storage,
-  kind: Kind,
-  filters: Filters,
-) {
-  storage.setItem(kindFilterKey(kind), JSON.stringify(scoped(filters, kind)));
+export function saveBoardFilters(storage: Storage, filters: Filters) {
   storage.setItem(sharedFilterKey, JSON.stringify(shared(filters)));
 }

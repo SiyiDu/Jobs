@@ -131,8 +131,7 @@ def test_backfill_corrects_automatic_keeps_and_preserves_processed_and_restored_
         assert c.execute('SELECT state,manual_keep FROM job_screening WHERE job_id=?', (restored['id'],)).fetchone()[:]==('keep',1)
 
 
-@pytest.mark.parametrize('region', [''])
-def test_compact_faang_exemption_keeps_us_and_unclear_but_not_foreign(tmp_path, region):
+def test_board_keeps_us_and_unclear_but_not_foreign(tmp_path):
     store=Store(tmp_path/'compact.sqlite'); board=Board(store)
     # A legacy import exercises the list guard before the ingestion backfill.
     store.ingest('simplify:internship', [source('foreign', ['London, UK']),
@@ -144,9 +143,9 @@ def test_compact_faang_exemption_keeps_us_and_unclear_but_not_foreign(tmp_path, 
                          row['id'])
     from jobs_radar.company_screening import set_preference
     for company in {r['company'] for r in board._rows('internship')}:set_preference(store,company,True,0)
-    result=board.list(kind='internship', compact='1', region=region)
+    result=board.list(kind='internship')
     assert {r['apply_url'].rsplit('/',1)[-1] for r in result['jobs']}=={'us','mixed','unknown'}
-    assert board.filter_counts(compact='1', region=region)['internship']['total']==3
+    assert board.filter_counts()['internship']['total']==3
 
 
 @pytest.mark.parametrize('locations', [['London, UK','Chicago, IL'], ['London, UK','']])

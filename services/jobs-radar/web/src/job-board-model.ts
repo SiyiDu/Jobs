@@ -26,6 +26,9 @@ export type Job = {
   review_version: number;
   fingerprint: string;
   screening: string;
+  tier: 1 | 2 | 3 | 4;
+  tier_reasons: { label: string; quote: string }[];
+  salary: { min: number | null; max: number | null; period: string } | null;
   review: null | {
     detail: string;
     manual_keep: number;
@@ -39,13 +42,11 @@ export type Listing = {
   jobs: Job[];
   application_counts: Record<string, number>;
   total: number;
+  not_recommended: number;
   source_health: { last_success: number; stale: boolean }[];
 };
 export type Filters = {
   exclude_companies: string;
-  company_newgrad: string;
-  company_internship: string;
-  region: string;
   text: string;
   added_date: string;
   page: number;
@@ -70,14 +71,25 @@ export const splitCompanies = (value: string) =>
   );
 export const defaults: Filters = {
   exclude_companies: "",
-  company_newgrad: "",
-  company_internship: "1",
-  region: "focus_remote",
   text: "",
   added_date: "",
   page: 1,
 };
 export const filterKey = "radar-filters-shared-v8";
+const money = (value: number, period: string) =>
+  period === "hour"
+    ? `$${value}`
+    : period === "month"
+      ? `$${+(value / 1000).toFixed(1)}k`
+      : `$${Math.round(value / 1000)}k`;
+const periodNames: Record<string, string> = { hour: "/小时", month: "/月" };
+export const salaryText = (salary: Job["salary"]) => {
+  if (!salary) return "";
+  const range = [salary.min, salary.max]
+    .filter((v): v is number => v !== null)
+    .map((v) => money(v, salary.period));
+  return range.join("–") + (periodNames[salary.period] || "");
+};
 export const safe = (url: string | null) => {
   try {
     const u = new URL(url || "");

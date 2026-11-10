@@ -19,6 +19,9 @@ def main():
     companies=commands.add_parser('screen-companies')
     companies.add_argument('--max-batches',type=int,default=20)
     companies.add_argument('--include-history',action='store_true',help='Include submitted and closed historical companies')
+    details=commands.add_parser('job-details')
+    details.add_argument('--max-fetch',type=int,default=200)
+    details.add_argument('--max-batches',type=int,default=20)
     commands.add_parser("status")
     commands.add_parser('rebuild-search-index')
     history = commands.add_parser('compact-management-history')
@@ -36,7 +39,7 @@ def main():
     web.add_argument('request_id')
     args = parser.parse_args()
     from .maintenance import paused
-    if args.command in {'collect', 'screen', 'screen-companies', 'refresh-workday-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
+    if args.command in {'collect', 'screen', 'screen-companies', 'job-details', 'refresh-workday-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
         print(json.dumps({'status': 'release_maintenance'}))
         return
     store = Store(args.db)
@@ -60,6 +63,12 @@ def main():
             except Exception as exc:
                 print(json.dumps(failure_summary(exc)),flush=True)
                 raise SystemExit(1)
+            from .job_details import failure as details_failure, run as read_details
+            try:
+                print(json.dumps(read_details(store)),flush=True)
+            except Exception as exc:
+                # Ranking falls back to titles; collection itself succeeded.
+                print(json.dumps(details_failure(exc)),flush=True)
         raise SystemExit(0 if all(r["ok"] for r in rows) else 1)
     elif args.command == 'screen':
         from .luna_screening import run, failure_summary
@@ -67,6 +76,13 @@ def main():
             print(json.dumps(run(store,max_batches=args.max_batches,backfill_company=args.backfill_company)),flush=True)
         except Exception as exc:
             print(json.dumps(failure_summary(exc)),flush=True)
+            raise SystemExit(1)
+    elif args.command == 'job-details':
+        from .job_details import failure as details_failure, run as read_details
+        try:
+            print(json.dumps(read_details(store,max_fetch=args.max_fetch,max_batches=args.max_batches)),flush=True)
+        except Exception as exc:
+            print(json.dumps(details_failure(exc)),flush=True)
             raise SystemExit(1)
     elif args.command == 'screen-companies':
         from .company_screening import run_companies
