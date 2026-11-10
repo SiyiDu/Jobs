@@ -1,8 +1,15 @@
+export const ASHBY_FIELD_ERROR = '[class*="_validationError_"]';
+
 // Read-only page-world acknowledgement of Ashby's existing save, never a new
 // request. savedValue is the initial prop and can remain empty after saving.
 // Apollo's mutation ref holds the latest response even on an alternate fiber.
 // No application callbacks are invoked and no answer text leaves this function.
-export async function readAshbyCommit(path, phase, timeout = 8000) {
+export async function readAshbyCommit(
+  path,
+  phase,
+  timeout = null,
+  fieldError = null,
+) {
   if (location.hostname !== "jobs.ashbyhq.com") return { state: "unsupported" };
   const entries = [...document.querySelectorAll("[data-field-path]")].filter(
     (node) => node.getAttribute("data-field-path") === path,
@@ -79,13 +86,13 @@ export async function readAshbyCommit(path, phase, timeout = 8000) {
     if (matches.length !== 1) return { state: "unsupported" };
     const rendered =
       file || yesno ? expected : (props(text)?.value ?? props(text)?.children);
+    let mutation;
     if (["draft", "saved", "upload-start"].includes(phase)) {
       const host = file || text || yesno;
       const key = Object.keys(host).find((key) =>
         key.startsWith("__reactFiber$"),
       );
-      let fiber = host[key],
-        mutation;
+      let fiber = host[key];
       for (let depth = 0; fiber && depth < 20; depth++, fiber = fiber.return) {
         if (fiber.memoizedProps?.field?.path !== path) continue;
         for (
@@ -184,7 +191,19 @@ export async function readAshbyCommit(path, phase, timeout = 8000) {
         return { state: "confirmed" };
       }
     }
-    if (Date.now() - started >= timeout) return { state: "timeout" };
+    if (Date.now() - started >= (timeout ?? 8000)) {
+      const error = fieldError && entry.querySelector(":scope > " + fieldError);
+      if (
+        phase === "saved" &&
+        !file &&
+        mutation?.loading === false &&
+        error?.textContent.trim() &&
+        !error.closest('[hidden],[aria-hidden="true"]') &&
+        error.checkVisibility?.({ visibilityProperty: true }) !== false
+      )
+        return { state: "invalid" };
+      return { state: "timeout" };
+    }
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
 }

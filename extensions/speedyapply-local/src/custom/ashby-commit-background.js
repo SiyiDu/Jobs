@@ -1,4 +1,4 @@
-import { readAshbyCommit } from "./ashby-page-state.js";
+import { ASHBY_FIELD_ERROR, readAshbyCommit } from "./ashby-page-state.js";
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type !== "jobs:ashby-commit") return;
@@ -17,7 +17,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       target: { tabId: sender.tab.id, documentIds: [sender.documentId] },
       world: "MAIN",
       func: readAshbyCommit,
-      args: [message.path, message.phase],
+      args: [message.path, message.phase, null, ASHBY_FIELD_ERROR],
     });
     if (results.length !== 1 || results[0].documentId !== sender.documentId)
       throw Error("Application document changed");

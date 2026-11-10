@@ -1086,6 +1086,13 @@ export function initializeControlFields() {
             !component(node)?.api.facts?.(node, ctx)?.readonly)
         )
           throw Error("Field is no longer an editable empty control");
+        if (
+          kind === "url" &&
+          (typeof value !== "string" ||
+            /[\s|]/.test(value) ||
+            !URL.canParse(value))
+        )
+          throw Error("网址栏只接受一个完整 URL。");
         JobsDiagnostics?.note(
           "auto_control_write",
           node,

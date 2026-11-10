@@ -1,5 +1,6 @@
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
+import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { workdayReceiptPath } from "./receipt-sites.js";
 import { ashbyAlreadyApplied } from "./receipt-evidence.js";
 import { awaitUpload } from "./upload-completion.js";
@@ -492,6 +493,7 @@ export function initializePlatformConfig() {
       upload: (node, run) => JobsAshbySavedControls?.upload(node, run),
       questionBox: ".ashby-application-form-field-entry",
       questionTitle: ".ashby-application-form-question-title",
+      errorSelector: "[data-field-path] > " + ASHBY_FIELD_ERROR,
       cleanLabel: (label) =>
         label.replace(/^Education History\s*—\s*(Still Student\?)$/i, "$1"),
       selectors: ashbyFieldset + ",.ashby-application-form-input-yesno",

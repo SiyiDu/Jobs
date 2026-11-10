@@ -1,4 +1,5 @@
 import { JobsControlFields } from "./control-fields.js";
+import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 export var JobsAshbySavedControls;
@@ -27,13 +28,19 @@ export function initializeAshbySavedControls() {
     await previous;
     try {
       const pending = blocked.get(doc);
-      if (pending && !(await verify(pending, { canProceed }))) {
+      if (
+        pending &&
+        !(await verify(pending, { canProceed })) &&
+        states.get(pending)?.status !== "invalid"
+      ) {
         onFailure(pending);
         return false;
       }
       blocked.delete(doc);
       const ok = await run();
-      if (!ok && value(node)) {
+      // An inline rejection with no save in flight belongs to this field.
+      // Uncertain saves still serialize because Ashby saves whole-form snapshots.
+      if (!ok && value(node) && states.get(node)?.status !== "invalid") {
         blocked.set(doc, node);
         onFailure(node);
       }
@@ -118,14 +125,18 @@ export function initializeAshbySavedControls() {
         value: button.textContent.trim(),
       }));
     },
-    facts(node) {
+    facts(node, ctx) {
       const held = value(node),
         state = states.get(node);
+      const error = node
+        .closest("[data-field-path]")
+        ?.querySelector(":scope > " + ASHBY_FIELD_ERROR);
       return {
         type: isChoice(node) ? "yesno" : node.type || "text",
         value: held,
         supported: true,
         readable: true,
+        invalid: !!error?.textContent.trim() && ctx.visible(error),
         ...(isChoice(node)
           ? {
               options: buttons(node).map((button) => ({

@@ -161,6 +161,28 @@ for (const [code, phase] of [
     }
   });
 
+test("AI receives the single-URL constraint and its bound answer can fill the field", async () => {
+  const h = setup(
+    '<label>Work sample<input type="url" required></label>',
+    async ({ fields: [field] }) => {
+      assert.equal(field.type, "url");
+      assert.match(field.description, /accepts one absolute URL/);
+      return [reply(field, "https://example.test/work")];
+    },
+  );
+  try {
+    await h.run({ action: "fill" });
+    assert.equal(
+      h.w.document.querySelector("input").value,
+      "https://example.test/work",
+    );
+    assert.equal(h.calls(), 1);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 for (const scenario of ["complete", "changed", "oversized"])
   test(`terms context reaches verification and remains current: ${scenario}`, async () => {
     const body =

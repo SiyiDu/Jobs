@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { readModule } from "./helpers/module-source.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
+import { ASHBY_FIELD_ERROR } from "../src/custom/ashby-page-state.js";
 const dom = new JSDOM('<div id="root"></div>', {
   url: "https://jobs.ashbyhq.com/fixture/application",
   runScripts: "outside-only",
@@ -62,7 +63,7 @@ function fixture(types = ["text", "text"]) {
   w.chrome = {
     runtime: {
       sendMessage: async (m) => ({
-        data: await w.readAshbyCommit(m.path, m.phase, 180),
+        data: await w.readAshbyCommit(m.path, m.phase, 180, ASHBY_FIELD_ERROR),
       }),
     },
   };
@@ -84,8 +85,10 @@ function fixture(types = ["text", "text"]) {
           : definition,
       result: { called: false, loading: false },
     });
+    const invalid =
+      kind === "url" && draft === "https://rejected.example.test/";
     const save = () => {
-      if (draft === "" || draft === savedValue) return;
+      if (invalid || draft === "" || draft === savedValue) return;
       ref.current.result = { called: true, loading: true };
       render((n) => n + 1);
       const dateParts =
@@ -168,21 +171,42 @@ function fixture(types = ["text", "text"]) {
           ),
         ),
       );
-    return React.createElement(kind === "textarea" ? "textarea" : "input", {
-      id: field.path,
-      "aria-label": "Fixture " + field.path,
-      type:
-        kind === "textarea" ? undefined : kind === "ashby-date" ? "text" : kind,
-      className:
-        kind === "ashby-date" ? "ashby-application-form-input-date" : undefined,
-      ...(kind === "textarea" ? { children: draft } : { value: draft }),
-      onChange: (e) => setDraft(e.target.value),
-      onBlur: () => {
-        if (kind === "ashby-date") return;
-        clearTimeout(timer.current);
-        save();
+    const input = React.createElement(
+      kind === "textarea" ? "textarea" : "input",
+      {
+        id: field.path,
+        "aria-label": "Fixture " + field.path,
+        type:
+          kind === "textarea"
+            ? undefined
+            : kind === "ashby-date"
+              ? "text"
+              : kind,
+        className:
+          kind === "ashby-date"
+            ? "ashby-application-form-input-date"
+            : undefined,
+        ...(kind === "textarea" ? { children: draft } : { value: draft }),
+        onChange: (e) => setDraft(e.target.value),
+        onBlur: () => {
+          if (kind === "ashby-date") return;
+          clearTimeout(timer.current);
+          save();
+        },
       },
-    });
+    );
+    if (kind !== "url") return input;
+    return React.createElement(
+      React.Fragment,
+      null,
+      input,
+      invalid &&
+        React.createElement(
+          "div",
+          { className: "_validationError_fixture_140" },
+          "Invalid URL",
+        ),
+    );
   }
   flushSync(() =>
     root.render(
@@ -275,6 +299,60 @@ test("Yes/No stays pending until saved; false is a real saved answer", async () 
     f.pending.shift()();
     assert.ok(await done);
     assert.equal(f.server["field-0"], false);
+  } finally {
+    f.close();
+  }
+});
+test("a single URL control rejects joined links before touching Ashby", async () => {
+  const f = fixture(["url"]);
+  try {
+    let failure;
+    assert.equal(
+      await chooseAnswer(
+        f.nodes[0],
+        "https://one.example.test/ | https://two.example.test/",
+        { onFailure: (error) => (failure = error) },
+      ),
+      null,
+    );
+    assert.match(failure.message, /只接受一个完整 URL/);
+    assert.equal(f.nodes[0].value, "");
+    assert.deepEqual(f.calls, []);
+    const single = chooseAnswer(f.nodes[0], "https://one.example.test/");
+    await until(() => f.pending.length === 1);
+    f.pending.shift()();
+    assert.ok(await single);
+  } finally {
+    f.close();
+  }
+});
+test("Ashby inline validation leaves its own field invalid while later answers save", async () => {
+  const f = fixture(["url", "yesno", "textarea"]);
+  const reader = w.JobsControlFields.create(w.document, () =>
+    w.document.querySelector("form"),
+  );
+  try {
+    assert.equal(
+      await chooseAnswer(f.nodes[0], "https://rejected.example.test/"),
+      null,
+    );
+    assert.equal(reader.field(f.nodes[0]).public.invalid, true);
+    assert.deepEqual(f.calls, []);
+    for (const [index, value] of [
+      [1, "Yes"],
+      [2, "Synthetic motivation"],
+    ]) {
+      const answer = chooseAnswer(f.nodes[index], value);
+      await until(() => f.pending.length === 1);
+      f.pending.shift()();
+      assert.ok(await answer);
+    }
+    assert.deepEqual(f.server, {
+      "field-1": true,
+      "field-2": "Synthetic motivation",
+    });
+    assert.equal(reader.field(f.nodes[0]).public.invalid, true);
+    assert.equal(reader.state().ready, false);
   } finally {
     f.close();
   }
