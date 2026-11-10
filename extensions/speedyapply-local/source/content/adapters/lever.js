@@ -4,6 +4,7 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
+import { leverReceiptJobUrl } from "../../../src/custom/receipt-sites.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -232,10 +233,7 @@ function leverReadApplication() {
   return {
     jobsSyncProof: "ats_confirmation",
     jobTitle: document.querySelector(`h2`)?.textContent || ``,
-    jobLink: (
-      url.match(/(https:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/.+?\/thanks)/)?.[1] ||
-      ``
-    ).replace(`/thanks`, ``),
+    jobLink: leverReceiptJobUrl(url),
     companyLink:
       footer?.href ||
       url.match(/(https:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/[^/]+)\//)?.[1] ||

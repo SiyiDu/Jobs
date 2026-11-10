@@ -25,7 +25,8 @@ function page(
     phases = [],
     events = new Map(),
     queries = [],
-    formWaits = [];
+    formWaits = [],
+    closeOffers = [];
   t.after(() => w.close());
   w.chrome = {
     runtime: {
@@ -36,8 +37,13 @@ function page(
     },
   };
   source.forEach((code) => w.eval(code));
-  w.jobsSaveApplicationRecord = async (value) => {
+  w.JobsAutoClose = {
+    offer: (reason, check, jobLink) =>
+      closeOffers.push({ reason, check, jobLink }),
+  };
+  w.jobsSaveApplicationRecord = async (value, check) => {
     saved.push(structuredClone(value));
+    if (check) w.JobsAutoClose.offer("submitted", check, value.jobLink);
     return { ok: true };
   };
   w.jobsWaitForCssNodes = (selector) => {
@@ -59,7 +65,18 @@ function page(
         throw Error("Receipt must not read Profile");
       },
     });
-  return { w, dom, saved, phases, queries, events, ctx, run, formWaits };
+  return {
+    w,
+    dom,
+    saved,
+    phases,
+    queries,
+    events,
+    ctx,
+    run,
+    formWaits,
+    closeOffers,
+  };
 }
 
 for (const host of [
@@ -170,6 +187,21 @@ test("a directly loaded receipt after an existing attempt confirms without waiti
   assert.equal(h.saved.length, 1);
   assert.equal(h.queries[0].url, job);
 });
+
+for (const confirmed of [false, true]) {
+  test(`Greenhouse offers to close its current receipt even if already saved (${confirmed})`, async (t) => {
+    const h = page(t, { url: job + "/confirmation", confirmed });
+    await h.run();
+    assert.equal(h.closeOffers.length, 1);
+    const [offer] = h.closeOffers;
+    assert.equal(offer.reason, "submitted");
+    assert.equal(offer.jobLink, job);
+    assert.equal(offer.check(), true);
+    h.dom.reconfigure({ url: job });
+    assert.equal(offer.check(), false);
+    assert.equal(h.saved.length, confirmed ? 0 : 1);
+  });
+}
 
 for (const options of [
   { applied: false },

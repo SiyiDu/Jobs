@@ -55,7 +55,8 @@ export async function jobsReportJobTitle(title, url = location.href) {
   }
 }
 
-export async function jobsSaveApplicationRecord(application) {
+/** @param {() => boolean} [isCurrentReceipt] */
+export async function jobsSaveApplicationRecord(application, isCurrentReceipt) {
   const observedUrl = location.href;
   if (JobsJobMatch?.same(application.jobLink, location.href))
     void jobsReportJobTitle(application.jobTitle);
@@ -76,10 +77,11 @@ export async function jobsSaveApplicationRecord(application) {
       "submitted",
       () =>
         location.href === observedUrl &&
-        !!JobsPlatformConfig?.confirmation(
-          document,
-          JobsPlatformConfig.detect(document).id,
-        ),
+        (isCurrentReceipt?.() ??
+          !!JobsPlatformConfig?.confirmation(
+            document,
+            JobsPlatformConfig.detect(document).id,
+          )),
       application.jobLink,
     );
   return response;

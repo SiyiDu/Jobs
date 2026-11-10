@@ -6,6 +6,7 @@ import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { JobsAutoClose } from "../../../src/custom/auto-close.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
@@ -760,14 +761,15 @@ async function greenhouseObserveConfirmation(context, setMessage, record) {
         if (prior?.error) throw Error(prior.error);
         if (!prior?.data?.applied || context.isInvalid || location.href !== url)
           return;
+        const isCurrentReceipt = () =>
+          location.href === url && greenhouseConfirmationJobUrl() === jobLink;
         if (!prior.data.confirmed) {
-          const reply = await jobsSaveApplicationRecord({
-            jobLink,
-            jobTitle: "",
-            jobsSyncProof: "ats_confirmation",
-          });
+          const reply = await jobsSaveApplicationRecord(
+            { jobLink, jobTitle: "", jobsSyncProof: "ats_confirmation" },
+            isCurrentReceipt,
+          );
           if (reply?.ok !== true) throw Error("Receipt was not acknowledged");
-        }
+        } else JobsAutoClose?.offer("submitted", isCurrentReceipt, jobLink);
         recorded = true;
         if (!context.isInvalid && location.href === url)
           setMessage("confirmed");

@@ -135,6 +135,25 @@ test("Apply and sign-in claims are atomic across frames and tabs, and identifica
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
 });
 
+test("Lever's receipt retains the Jobs application and another posting clears it", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  const listing =
+    "https://jobs.eu.lever.co/fixture/97f4f811-994c-4116-af95-07f861d6653f";
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.opened({ id: 2, openerTabId: 1 });
+  await applicationRun(2, listing + "/apply", "start");
+  const before = await realApplicationRun(2, listing, "read");
+  assert.ok(before.id);
+  assert.equal(before.fromJobs, true);
+  assert.deepEqual(
+    await realApplicationRun(2, listing + "/thanks", "read"),
+    before,
+  );
+  const unrelated = listing.replace("97f4f811", "97f4f812") + "/thanks";
+  assert.equal((await applicationRun(2, unrelated, "read")).fromJobs, false);
+});
+
 test("a tab's application keeps its started or paused state through the employer's sign-in pages and ends at another employer", async () => {
   const store = sessionStorage();
   initializeApplicationRuns();

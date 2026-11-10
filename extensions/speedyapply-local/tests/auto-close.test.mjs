@@ -448,3 +448,25 @@ test("adapter receipts use the common saved-record path and original posting, wh
   await h.advance(5000);
   assert.deepEqual(h.removed, []);
 });
+
+test("the common receipt path uses an adapter's live proof when there is no generic selector", async (t) => {
+  const h = fixture(t);
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (msg) =>
+    msg.type === "saveApplication" ? { ok: true } : send(msg);
+  h.w.JobsPageSession = { confirmed() {} };
+  h.w.JobsJobMatch = JobsJobMatch;
+  h.w.JobsPlatformConfig = {
+    detect: () => ({ id: "fixture" }),
+    confirmation: () => null,
+  };
+  h.w.eval(runtimeMessages);
+  await h.w.jobsSaveApplicationRecord(
+    { jobsSyncProof: "ats_confirmation", jobLink: url },
+    () => true,
+  );
+  await tick();
+  assert.match(h.notice().textContent, /5 秒后关闭/);
+  await h.advance(5000);
+  assert.deepEqual(h.removed, [7]);
+});

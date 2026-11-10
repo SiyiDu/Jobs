@@ -32,6 +32,14 @@ function parsed(value) {
     return null;
   }
 }
+
+export function leverReceiptJobUrl(value) {
+  const url = parsed(value);
+  if (!url || !/^jobs(?:\.[a-z]+)?\.lever\.co$/.test(url.hostname)) return "";
+  const match = url.pathname.match(/^(\/[^/]+\/[^/]+)\/thanks\/?$/);
+  return match ? url.origin + match[1] : "";
+}
+
 // These Workday destinations omit the posting ID. They share the original
 // tab's submit attempt; the URL alone never proves successful submission.
 export const workdayReceiptPath =
