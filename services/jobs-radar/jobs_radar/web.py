@@ -131,7 +131,7 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     register_corpus_routes(api, store, management_access)
 
     from .web_inputs import (ProgressReviewRequest, ProgressRequest, ApplicationRequest, StateRequest, PairRequest,
-        DeviceRequest, ResolveRequest, ReceiptRequest, AnswerJobRequest, BoardAction)
+        DeviceRequest, ResolveRequest, ReceiptRequest, AnswerJobRequest, BoardAction, QuestionTypeRequest)
     from .application_records import ApplicationRecords
     records = ApplicationRecords(store)
     from .profile_routes import register_profile_routes
@@ -170,6 +170,20 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
                 logging.getLogger(__name__).warning('control_exchange_rejected session_hash=%s reason=%s',
                     hashlib.sha256(payload.sessionId.encode()).hexdigest()[:12], str(error))
                 raise
+
+    # Which supported question each field asks, for the extension's own Profile
+    # answers. Only employer questions travel; the judgment is shared by all Profiles.
+    from . import question_types
+    from .luna_screening import ScreeningError
+
+    def question_types_failed(error):
+        if isinstance(error, ScreeningError):
+            return json_response({'error': 'question_types_unavailable'}, 502)
+
+    @api.route('/api/manage/question-types', ['POST'], management_access, QuestionTypeRequest, max_bytes=1024*1024,
+               error_response=question_types_failed)
+    def management_question_types(request, payload, principal):
+        return {'types': question_types.recognize(store, question_types.fields_input(payload.model_dump()))}
 
     # Large native selects carry their complete offered choices, alongside the
     # bounded form context. The generic 120 KB limit rejects valid answer batches

@@ -1,4 +1,5 @@
 import { readModule } from "./helpers/module-source.mjs";
+import { typedAnswer } from "./helpers/typed-answer.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -42,9 +43,9 @@ test("the explicit synthetic matrix retains every reviewed resolution and select
 });
 
 for (const [name, profile] of Object.entries(fixture.profiles))
-  test(`original questions resolve without supplied types or a provider: ${name}`, () => {
+  test(`original questions resolve with the type the answer service names: ${name}`, () => {
     for (const row of fixture.cases.filter((row) => row.profile === name)) {
-      const answer = api.resolve(row.question, profile, fixture.context);
+      const answer = typedAnswer(api, row.question, profile, fixture.context);
       assert.equal(answer?.answer ?? null, row.answer, row.question);
       for (const choice of row.selections)
         assert.equal(

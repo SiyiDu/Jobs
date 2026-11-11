@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const scripts = await Promise.all(
   [
@@ -68,7 +69,7 @@ function fixture(t) {
   w.JobsControlConfig = { enabled: false, observe: true };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers") {
@@ -87,7 +88,7 @@ function fixture(t) {
           };
         }
         return { ok: true };
-      },
+      }),
     },
   };
   scripts.forEach((code) => w.eval(code));

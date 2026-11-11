@@ -13,6 +13,7 @@ import {
 import { tagFixture } from "./helpers/tag-fixtures.mjs";
 import { icimsFixture } from "./helpers/icims-fixture.mjs";
 import { successfactorsFixture } from "./helpers/successfactors-fixture.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const names = [
   "ashby-controls",
@@ -171,7 +172,7 @@ test("a custom month picker commits a verified Profile month without a fabricate
   h.w.chrome = {
     runtime: {
       id: "fixture",
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers") {
@@ -187,7 +188,7 @@ test("a custom month picker commits a verified Profile month without a fabricate
           };
         }
         return {};
-      },
+      }),
     },
   };
   try {

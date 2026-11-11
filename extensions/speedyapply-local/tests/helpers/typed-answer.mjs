@@ -1,7 +1,16 @@
-// Keep older fixture signatures, but exercise the real question recognizer.
-// Supplying a frozen type here hid lost routing before the shared-layer repair.
+import { judgedType } from "./question-types.mjs";
+// Keep older fixture signatures. The question type is the one the answer
+// service names for this wording (the fixture table), as in the run.
 export function typedAnswer(api, question, profile, context = {}) {
-  return api.resolve(question, profile, context);
+  const questionType = judgedType({
+    question,
+    description: context.description,
+    options: context.options,
+  });
+  return api.resolve(question, profile, {
+    ...context,
+    ...(questionType ? { questionType } : {}),
+  });
 }
 
 export function typedResults(api, fields, profile, context = {}) {

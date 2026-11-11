@@ -1,3 +1,4 @@
+import { judgedType, questionTypeRuntime } from "./helpers/question-types.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
 import { readModule } from "./helpers/module-source.mjs";
@@ -11,7 +12,7 @@ const code = await Promise.all(
     readModule(new URL("../src/custom/" + n + ".js", import.meta.url), "utf8"),
   ),
 ).then((parts) => parts.join("\n"));
-const sandbox = vm.createContext({});
+const sandbox = vm.createContext({ chrome: questionTypeRuntime() });
 vm.runInContext(code, sandbox);
 const api = sandbox.JobsProfileAnswers;
 const profile = (extra = {}) => ({
@@ -709,7 +710,7 @@ test("typed answers: one public resolver preserves old sponsorship while explici
 });
 
 test("supported questions use Profile facts; saved answers alone still require the service", async () => {
-  const context = vm.createContext({});
+  const context = vm.createContext({ chrome: questionTypeRuntime() });
   vm.runInContext(code, context);
   vm.runInContext(
     resolverWith(
@@ -738,7 +739,7 @@ test("supported questions use Profile facts; saved answers alone still require t
 });
 
 test("typed answers: actual shared matcher respects calendar precision and explicit employment sponsorship timing", async () => {
-  const context = vm.createContext({});
+  const context = vm.createContext({ chrome: questionTypeRuntime() });
   vm.runInContext(code, context);
   vm.runInContext(resolverWith("[]"), context);
   const graduation = [{ question: "Graduation date", inputType: "date" }],
@@ -762,7 +763,10 @@ test("typed answers: actual shared matcher respects calendar precision and expli
   );
   const question =
     "Will your employment require sponsorship now or in the future?";
-  assert.equal(api.classify(question).topic, "sponsorship");
+  assert.equal(
+    api.classify(question, {}, false, judgedType({ question })).topic,
+    "sponsorship",
+  );
   for (const [current, expected] of [
     [profile({ applicationData: {} }), "Yes"],
     [
@@ -792,7 +796,7 @@ test("typed answers: actual shared matcher respects calendar precision and expli
 });
 
 test("unrecognized wording and exact saved answers cannot override updated sponsorship facts locally", async () => {
-  const context = vm.createContext({});
+  const context = vm.createContext({ chrome: questionTypeRuntime() });
   vm.runInContext(code, context);
   const question = "Will this role require sponsorship from our company?";
   vm.runInContext(

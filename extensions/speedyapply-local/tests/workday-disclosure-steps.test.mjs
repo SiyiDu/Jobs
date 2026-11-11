@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const current = await readModule(
   new URL("../source/content/adapters/workday.js", import.meta.url),
@@ -86,7 +87,7 @@ async function run(kind, legacy, patched) {
   };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:sign-in-memory")
           return { data: { ok: false } };
         if (message.type !== "jobs:tab-profile") {
@@ -106,7 +107,7 @@ async function run(kind, legacy, patched) {
           };
         }
         return { data: { id: "fixture", profile } };
-      },
+      }),
     },
   };
   codes.forEach((code) => w.eval(code));

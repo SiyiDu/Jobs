@@ -91,7 +91,41 @@ export function initializeAutomaticBackground() {
       };
     }
     JobsAnswerContext = Object.freeze({ create: context });
+    // Question types read only the employer's question, so they need a page of
+    // this extension but no bound Profile.
+    function questionTypes(message, sender, reply) {
+      const run = async () => {
+        if (sender.id !== chrome.runtime.id || !sender.tab?.id)
+          throw Error("Application tab required");
+        if (
+          !Array.isArray(message.fields) ||
+          !message.fields.length ||
+          message.fields.length > 100
+        )
+          throw Error("Question fields required");
+        return JobsSync.recognizeQuestions(
+          message.fields.map(
+            ({ fieldId, question, description, section, type, options }) => ({
+              fieldId,
+              question,
+              description,
+              section,
+              type,
+              options,
+            }),
+          ),
+        );
+      };
+      run().then(
+        (data) => reply({ data }),
+        (error) =>
+          reply({ error: String(error.message || error).slice(0, 300) }),
+      );
+      return true;
+    }
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
+      if (message?.type === "jobs:question-types")
+        return questionTypes(message, sender, reply);
       if (
         !["jobs:auto-answers", "jobs:account-consents"].includes(message?.type)
       )

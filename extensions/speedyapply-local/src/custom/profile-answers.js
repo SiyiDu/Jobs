@@ -2,8 +2,8 @@ import { stableStringify } from "./stable-value.js";
 import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
 import {
-  classifyProfileQuestion,
   hasAdditionalDescription,
+  questionTypeRule,
 } from "./profile-question-types.js";
 import { AnswerVocabulary } from "./answer-vocabulary.js";
 import { JobsAnswerPolicy } from "./answer-policy.js";
@@ -1238,22 +1238,38 @@ export function initializeProfileAnswers() {
       }),
     });
 
-    function classify(question, context = {}, canonicalOnly = false) {
+    // A field's question type comes from an exact canonical label, a
+    // binding's declared consent topic, or the answer service's judgment of
+    // its wording (context.questionType, read by answer-resolver.js).
+    function classify(
+      question,
+      context = {},
+      canonicalOnly = false,
+      questionType = undefined,
+    ) {
       // Repeated captions/options are already part of the question; additional
-      // instructions must not inherit the simpler question's answer.
+      // instructions must not inherit the simpler question's answer. The
+      // judged type has read the description already.
       const label = questionText(question).replace(/[\s*✱?:.]+$/g, "");
+      if (!canonicalOnly && questionType)
+        return questionTypeRule(questionType, question);
       if (hasAdditionalDescription(question, context)) return null;
       const rule =
-        (!canonicalOnly && classifyProfileQuestion(question, context)) ||
-        AnswerVocabulary.localFields[label];
+        AnswerVocabulary.localFields[label] ||
+        (!canonicalOnly && context.topicHint === "consent"
+          ? questionTypeRule("consent", question)
+          : null);
       return rule ? { ...rule } : null;
     }
 
     const managed = (question) => Boolean(classify(question)?.field);
 
     function resolve(question, profile, context = {}, canonicalOnly = false) {
+      // The judged type belongs to this question only; answerers that consult
+      // a canonical label in turn do not inherit it.
+      const { questionType, ...asked } = context;
       context = {
-        ...context,
+        ...asked,
         inputType: fieldInputType(context.inputType || context.type || "text", {
           ...context,
           question,
@@ -1314,15 +1330,18 @@ export function initializeProfileAnswers() {
           }
         }
       }
-      return answerForType(
+      const rule =
         context.voluntaryVeteranSignature !== undefined &&
-          questionText(question) === "signature"
+        questionText(question) === "signature"
           ? AnswerVocabulary.localFields.signature
-          : classify(question, context, canonicalOnly),
-        question,
-        profile,
-        context,
-      );
+          : classify(question, context, canonicalOnly, questionType);
+      // Types answered by the canonical-label readers above, under the label
+      // those readers know.
+      if (rule?.answer === "extra")
+        return extraProfileAnswer(rule.label, profile, context);
+      if (rule?.answer === "signature")
+        return signatureAnswer(rule.label, profile, context, today());
+      return answerForType(rule, question, profile, context);
     }
     function answerForType(rule, question, profile, context = {}) {
       return (

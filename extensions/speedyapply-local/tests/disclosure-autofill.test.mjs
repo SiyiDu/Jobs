@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const scripts = await Promise.all(
   [
@@ -36,7 +37,7 @@ function fixture(
   w.JobsDiagnostics = { note: (...args) => events.push(args), answers() {} };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers") {
@@ -44,7 +45,7 @@ function fixture(
           throw Error("provider offline");
         }
         return { data: [] };
-      },
+      }),
     },
   };
   for (const script of scripts) w.eval(script);

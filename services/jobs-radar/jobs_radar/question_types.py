@@ -1,0 +1,108 @@
+"""Which supported question a form field asks, named by the Decisions API.
+
+The extension answers the questions in question-types.json with its own code
+from the Profile. This module only names which of them a field asks, whatever
+its wording; a field that asks none of them, or one the model is not confident
+about, has no type and goes to the answer service as before. A field's text is
+judged once under one policy (model, guidance and catalog) and remembered with
+its confidence, so the same question on another page or for another Profile is
+not asked again. The judgment reads only the employer's question, never the
+applicant's information.
+"""
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import httpx
+
+from . import decisions
+from .luna_screening import MODEL, ScreeningError, api_key
+
+JUDGMENT = 'question_type'
+THRESHOLD = 0.9
+MAX_FIELDS = 100
+MAX_OPTIONS = 40
+OTHER = 'other'
+CATALOG = json.loads(Path(__file__).with_name('question-types.json').read_text(encoding='utf-8'))
+CHOICES = {item['id']: item['question'] for item in CATALOG['types']} | {
+    OTHER: 'A question none of the other choices names.'}
+GUIDANCE = ('You read one field of a job application form at a time and name the question it asks. '
+            'Choose the choice whose question means the same as the field, whatever its wording or language. '
+            "The field's description, section, control and options show what it asks. "
+            "A field that adds a condition, an exception, a time frame or a second fact to a choice's question, "
+            'or asks for an explanation or details, asks a different question: choose the choice that names it, or other.')
+SUBJECT = 'Each question gives one form field: its question, then its description, section, control and options when it has them.'
+POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, CHOICES], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def field_text(field):
+    """The text judged for a field, which is also its remembered input."""
+    lines = ['Question: ' + field['question'].strip()]
+    for label, key in (('Description', 'description'), ('Section', 'section')):
+        if (field.get(key) or '').strip(): lines.append(f'{label}: ' + field[key].strip())
+    lines.append('Control: ' + field['type'])
+    options = [option.strip() for option in field.get('options') or [] if option.strip()]
+    if options:
+        shown = options[:MAX_OPTIONS]
+        lines.append('Options: ' + ' | '.join(shown) + (f' | … ({len(options) - len(shown)} more)' if len(options) > len(shown) else ''))
+    return '\n'.join(lines)
+
+
+def fields_input(payload):
+    fields = payload.get('fields') if isinstance(payload, dict) else None
+    if not isinstance(fields, list) or not 1 <= len(fields) <= MAX_FIELDS: raise ValueError('fields')
+    checked = []
+    for item in fields:
+        text = lambda key, limit, required=False: item.get(key, '') if isinstance(item.get(key, ''), str) and (
+            not required or item.get(key, '').strip()) and len(item.get(key, '')) <= limit else None
+        field = {'fieldId': text('fieldId', 200, True), 'question': text('question', 2000, True),
+                 'description': text('description', 4000), 'section': text('section', 300), 'type': item.get('type')}
+        options = item.get('options', [])
+        # The control is only named to the model, so any control name is accepted.
+        if (None in field.values() or not isinstance(field['type'], str) or not re.fullmatch(r'[a-z][a-z-]{0,39}', field['type'])
+                or not isinstance(options, list) or len(options) > 255
+                or any(not isinstance(option, str) or len(option) > 500 for option in options)):
+            raise ValueError('field')
+        checked.append(field | {'options': options})
+    if len({field['fieldId'] for field in checked}) != len(checked): raise ValueError('fieldId')
+    return checked
+
+
+def remembered(store, texts):
+    if not texts: return {}
+    with store.connect() as c:
+        marks = ','.join('?' * len(texts))
+        return {row['input']: (row['choice'], row['confidence']) if row['choice'] else None for row in c.execute(
+            f'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=? AND input IN ({marks})',
+            (JUDGMENT, POLICY, *texts))}
+
+
+def recognize(store, fields, client=None):
+    """{fieldId: {'type': id or None, 'confidence': number or None}}.
+
+    A type is given only at or above the threshold; the confidence is reported
+    either way. Provider failures raise ScreeningError and remember nothing."""
+    texts = {field['fieldId']: field_text(field) for field in fields}
+    known = remembered(store, sorted(set(texts.values())))
+    missing = sorted(set(texts.values()) - set(known))
+    if missing:
+        questions = [decisions.choice(f'q{index}', text, CHOICES) for index, text in enumerate(missing)]
+        owned = client is None
+        client = client or httpx.Client(timeout=30, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
+        try:
+            answers = dict(zip(missing, decisions.ask(client, GUIDANCE, SUBJECT, questions)))
+        finally:
+            if owned: client.close()
+        with store.connect(True) as c:
+            decisions.remember(c, JUDGMENT, POLICY, answers)
+        known |= answers
+    result = {}
+    for field_id, text in texts.items():
+        choice, confidence = known.get(text) or (None, None)
+        named = choice not in (None, OTHER) and confidence >= THRESHOLD
+        result[field_id] = {'type': choice if named else None, 'confidence': confidence}
+    return result
+
+
+__all__ = ['recognize', 'field_text', 'CATALOG', 'THRESHOLD', 'ScreeningError']

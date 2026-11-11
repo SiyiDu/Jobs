@@ -1,3 +1,4 @@
+import { questionTypeRuntime } from "./helpers/question-types.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
 import { readModule } from "./helpers/module-source.mjs";
@@ -11,7 +12,7 @@ const code = await Promise.all(
     readModule(new URL("../src/custom/" + n + ".js", import.meta.url), "utf8"),
   ),
 ).then((parts) => parts.join("\n"));
-const c = vm.createContext({});
+const c = vm.createContext({ chrome: questionTypeRuntime() });
 vm.runInContext(code, c);
 const p = c.JobsProfileAnswers;
 test("detail requests retain their requested type and degree options retain completion status", () => {
@@ -472,12 +473,13 @@ test("typed answers: contact and location variants read only their own Profile f
   ])
     assert.equal(typedAnswer(p, question, profile), null);
   assert.equal(typedAnswer(p, "Email", profile).answer, null);
+  // Without the recorded fact, the field is left to the existing fallback.
   assert.equal(
     typedAnswer(
       p,
       "Are you legally authorized to work in the United States?",
       ng,
-    ).answer,
+    ),
     null,
   );
   const legal = { ...ng, employmentData: { eligibilityUS: true } };

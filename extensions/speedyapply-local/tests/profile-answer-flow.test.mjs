@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { resolverWith } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 const names = [
   "option-match",
   "profile-answers",
@@ -41,7 +42,7 @@ function fixture(html, profile, saved = []) {
   w.JobsAnswerMemory = { remember() {}, discardReview() {} };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture-profile", profile } };
         if (message.type === "jobs:responses-read") return { data: saved };
@@ -59,7 +60,7 @@ function fixture(html, profile, saved = []) {
           };
         }
         throw Error("Unexpected message " + message.type);
-      },
+      }),
     },
   };
   for (const script of scripts) w.eval(script);

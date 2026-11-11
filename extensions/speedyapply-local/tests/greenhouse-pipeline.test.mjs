@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { inspectAnswerers } from "./helpers/one-answerer.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const read = (path) =>
   readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
@@ -112,7 +113,7 @@ function fixture(
   w.chrome = {
     runtime: {
       id: "test",
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile: current } };
         if (message.type === "jobs:auto-answers") {
@@ -128,7 +129,7 @@ function fixture(
           };
         }
         return {};
-      },
+      }),
     },
   };
   w.JobsDiagnostics = {

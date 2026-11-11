@@ -83,28 +83,86 @@ export function initializeAnswerResolver() {
       profileAnswer: value,
     };
   }
+  // Which supported question each field asks, named by the answer service
+  // for the fields an exact label did not place. A field it names none for,
+  // or a failed request, goes on to the answer service like any other.
+  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,string>>} */
+  async function questionTypes(asked) {
+    const types = new Map();
+    for (let start = 0; start < asked.length; start += 100) {
+      const batch = asked.slice(start, start + 100);
+      try {
+        const reply = await chrome.runtime.sendMessage({
+          type: "jobs:question-types",
+          fields: batch.map(({ index, question }) => ({
+            fieldId: String(index),
+            question: String(question.question).slice(0, 2000),
+            description: String(question.description || "").slice(0, 4000),
+            section: String(question.section || "").slice(0, 300),
+            type: question.inputType || question.type || "text",
+            options: (question.options || [])
+              .map((option) =>
+                typeof option === "string" ? option : option?.label,
+              )
+              .filter(Boolean)
+              .slice(0, 255)
+              .map((label) => String(label).slice(0, 500)),
+          })),
+        });
+        if (reply?.error) throw Error(reply.error);
+        for (const { index } of batch) {
+          const type = reply?.data?.types?.[String(index)]?.type;
+          if (typeof type === "string") types.set(index, type);
+        }
+      } catch (error) {
+        JobsDiagnostics?.note?.(
+          "auto_question_types_failed",
+          null,
+          String(error?.message || error).slice(0, 120),
+        );
+      }
+    }
+    return types;
+  }
   /** @param {Array<any>} questions @param {object} profile @param {{onDecision?:(decision:any)=>void,root?:Document|Element|ShadowRoot}} [options] */
   async function resolve(questions, profile, { onDecision, root } = {}) {
     questions =
       JobsControlFields?.describeQuestions?.(questions, { root }) || questions;
     const country = JobsProfileAnswers.scope(questions);
-    const decisions = questions.map((question, index) => {
-      /** @type {any} */
-      const decision = {
+    const contextOf = (question, questionType) => ({
+      ...question,
+      country: question.country || country,
+      inputType: question.inputType || question.type,
+      ...(questionType ? { questionType } : {}),
+    });
+    /** @type {any[]} */
+    const decisions = questions.map((question, index) => ({
+      index,
+      ...decide(question, profile, contextOf(question)),
+    }));
+    // Only a field no exact label or reader placed is named by the service.
+    const asked = decisions
+      .filter(
+        (decision) =>
+          decision.reason === "server_decision_required" &&
+          !decision.profileAnswer &&
+          String(questions[decision.index].question || "").trim(),
+      )
+      .map(({ index }) => ({ index, question: questions[index] }));
+    const types = await questionTypes(asked);
+    for (const [index, type] of types)
+      decisions[index] = {
         index,
-        ...decide(question, profile, {
-          ...question,
-          country: question.country || country,
-          inputType: question.inputType || question.type,
-        }),
+        questionType: type,
+        ...decide(questions[index], profile, contextOf(questions[index], type)),
       };
+    for (const decision of decisions) {
       if (decision.status === "answered")
         decision.optionSpec = JobsProfileAnswers.answerSpec(
           decision.profileAnswer,
         );
       onDecision?.(decision);
-      return decision;
-    });
+    }
     const results = decisions.filter(
       (decision) => decision.status === "answered",
     );

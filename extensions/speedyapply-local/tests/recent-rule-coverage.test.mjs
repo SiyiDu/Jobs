@@ -1,3 +1,4 @@
+import { questionTypeRuntime } from "./helpers/question-types.mjs";
 import { typedAnswer, typedResults } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
 import test from "node:test";
@@ -6,7 +7,7 @@ import vm from "node:vm";
 import { readModule } from "./helpers/module-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 
-const c = vm.createContext({});
+const c = vm.createContext({ chrome: questionTypeRuntime() });
 for (const name of ["option-match", "profile-answers"])
   vm.runInContext(
     await readModule(
@@ -54,7 +55,7 @@ test("typed answers: country suffixes preserve separate sponsorship and working-
     );
     if (suffix === "for this role")
       assert.equal(
-        c.JobsProfileAnswers.resolve(question, profile).answer,
+        typedAnswer(c.JobsProfileAnswers, question, profile).answer,
         "Yes",
       );
     else

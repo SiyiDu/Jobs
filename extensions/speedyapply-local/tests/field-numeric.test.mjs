@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { typedAnswer } from "./helpers/typed-answer.mjs";
 import { prepareAnswerBatch } from "../src/custom/prepare-answers.js";
 
 const source = await readWithDependencies(
@@ -96,7 +97,7 @@ test("Breezy's text amount carries numeric semantics while period and prose ques
   const p = { applicationData: { salaryPreference: "posted_range" } };
   assert.equal((await h.w.JobsAnswerResolver.resolve([question], p)).length, 0);
   assert.ok(
-    h.w.JobsProfileAnswers.resolve("What is your salary expectation?", p)
+    typedAnswer(h.w.JobsProfileAnswers, "What is your salary expectation?", p)
       ?.answer,
   );
   const [submitted] = await prepareAnswerBatch([amount], {
@@ -190,19 +191,19 @@ test("local numeric formatting works for direct collectors as well as scanned co
   ]) {
     const question = `Expected annual base salary in USD (${hint})`;
     assert.equal(
-      api.resolve(question, fixed, { inputType: "text" })?.answer,
+      typedAnswer(api, question, fixed, { inputType: "text" })?.answer,
       "110000",
       hint,
     );
   }
   for (const salaryPreference of ["posted_range", "negotiable"]) {
     const p = { applicationData: { salaryPreference } };
-    const limited = api.resolve("Salary expectations (Numbers only)", p, {
+    const limited = typedAnswer(api, "Salary expectations (Numbers only)", p, {
       inputType: "text",
     });
     assert.equal(limited?.answer, null);
     assert.equal(limited?.reason, "salary_amount_unspecified");
-    assert.ok(api.resolve("Salary expectations", p)?.answer);
+    assert.ok(typedAnswer(api, "Salary expectations", p)?.answer);
   }
 });
 

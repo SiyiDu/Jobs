@@ -92,6 +92,11 @@ class AnswerJobRequest(RequestModel):
     reviewSuggestions: bool = False  # Accepted for old clients; never enables proposals.
 
 
+class QuestionTypeRequest(RequestModel):
+    # Employer questions only; question_types.fields_input checks each field.
+    fields: list[dict[str, Any]]
+
+
 class BoardAction(RequestModel):
     action: Literal['submitted', 'undo_submitted', 'review']
     job_id: str

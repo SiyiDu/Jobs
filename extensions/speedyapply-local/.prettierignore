@@ -7,3 +7,4 @@ src/custom/brand.js
 src/custom/storage-migration-policy.js
 src/custom/answer-vocabulary.js
 src/custom/field-outcome-vocabulary.js
+src/custom/question-type-vocabulary.js

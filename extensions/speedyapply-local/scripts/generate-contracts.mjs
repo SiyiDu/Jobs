@@ -32,6 +32,28 @@ export async function generateContracts() {
       JSON.stringify(outcome) +
       ";\n",
   );
+  // The extension needs each question type's rule; the wording the answer
+  // service judges with stays in the service.
+  const questionTypes = JSON.parse(
+    await fs.readFile(
+      new URL("jobs_radar/question-types.json", service),
+      "utf8",
+    ),
+  );
+  await writeGenerated(
+    new URL("src/custom/question-type-vocabulary.js", root),
+    "// Generated from jobs_radar/question-types.json. Do not edit.\nexport const JobsQuestionTypeVocabulary=" +
+      JSON.stringify({
+        version: questionTypes.version,
+        types: Object.fromEntries(
+          questionTypes.types.map(({ id, rule, params }) => [
+            id,
+            params ? { rule, params } : { rule },
+          ]),
+        ),
+      }) +
+      ";\n",
+  );
   const brand = JSON.parse(
     await fs.readFile(new URL("config/brand.json", service), "utf8"),
   );

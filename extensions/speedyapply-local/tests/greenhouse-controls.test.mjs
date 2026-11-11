@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const dom = new JSDOM('<div id="root"></div>', {
     url: "https://job-boards.greenhouse.io/embed/job_app?for=fixture",
@@ -819,7 +820,7 @@ test("the rules answer school and place searches; other gaps reach AI with real 
     w.JobsDiagnostics = { note: (...args) => events.push(args) };
     w.chrome = {
       runtime: {
-        sendMessage: async (message) => {
+        sendMessage: withQuestionTypes(async (message) => {
           if (message.type === "jobs:tab-profile")
             return { data: { id: "test-profile", profile } };
           assert.equal(message.type, "jobs:auto-answers");
@@ -859,7 +860,7 @@ test("the rules answer school and place searches; other gaps reach AI with real 
               ],
             },
           };
-        },
+        }),
       },
     };
     try {
@@ -1268,7 +1269,7 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
   w.JobsDiagnostics = { note: (...args) => events.push(args) };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         assert.equal(message.type, "jobs:auto-answers");
@@ -1284,7 +1285,7 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
             })),
           },
         };
-      },
+      }),
     },
   };
   const root = w.document.getElementById("root");

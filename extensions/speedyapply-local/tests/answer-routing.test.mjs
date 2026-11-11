@@ -10,9 +10,15 @@ import {
   initializeAnswerResolver,
 } from "../src/custom/answer-resolver.js";
 import { AnswerVocabulary } from "../src/custom/answer-vocabulary.js";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
+import { typedAnswer } from "./helpers/typed-answer.mjs";
 initializeOptionMatch();
 initializeProfileAnswers();
 initializeAnswerResolver();
+// The worker's question-type replies, as the answer service would give them.
+globalThis.chrome = {
+  runtime: { sendMessage: withQuestionTypes(async () => ({})) },
+};
 const profile = {
   nameData: { firstName: "Alex", lastName: "Example" },
   addressData: {
@@ -127,9 +133,12 @@ test("fallback retains missing facts, extra conditions and incompatible options"
     ),
   );
   assert.equal(
-    JobsProfileAnswers.resolve("Please state your full legal name:", profile, {
-      description: "Please state your full legal name: ✱",
-    }).answer,
+    typedAnswer(
+      JobsProfileAnswers,
+      "Please state your full legal name:",
+      profile,
+      { description: "Please state your full legal name: ✱" },
+    ).answer,
     "Alex Example",
   );
 });
@@ -175,7 +184,7 @@ test("a date control's own state text does not hide the start-date fact; real in
       "current value is 05/17/2027 / /",
     ])
       assert.equal(
-        JobsProfileAnswers.resolve(question, dated, {
+        typedAnswer(JobsProfileAnswers, question, dated, {
           inputType: "date",
           description,
         })?.answer,
@@ -183,7 +192,8 @@ test("a date control's own state text does not hide the start-date fact; real in
         question + " | " + description,
       );
   assert.equal(
-    JobsProfileAnswers.resolve(
+    typedAnswer(
+      JobsProfileAnswers,
       "When would you be available to start?*",
       dated,
       {

@@ -10,9 +10,14 @@ import {
   JobsAnswerResolver,
 } from "../src/custom/answer-resolver.js";
 import { JobsResponseContract } from "../src/custom/response-contract.js";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 initializeOptionMatch();
 initializeProfileAnswers();
 initializeAnswerResolver();
+// The worker's question-type replies, as the answer service would give them.
+globalThis.chrome = {
+  runtime: { sendMessage: withQuestionTypes(async () => ({})) },
+};
 const profile = {
   nameData: { firstName: "Example", lastName: "Applicant" },
   employmentData: { eligibilityUS: true, sponsorship: false },

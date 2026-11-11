@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const modules = await Promise.all(
   [
@@ -74,7 +75,7 @@ function fixture() {
   };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:review-present") return { ok: true };
@@ -102,7 +103,7 @@ function fixture() {
             ),
           },
         };
-      },
+      }),
     },
   };
   modules.forEach((code) => w.eval(code));

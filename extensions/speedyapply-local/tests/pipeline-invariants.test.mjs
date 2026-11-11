@@ -279,12 +279,13 @@ test("a field is decided once: reading its options for AI never asks the rules a
     if (event.key === "Escape") p.doc.getElementById("choices")?.remove();
   };
   const rules = p.w.JobsProfileAnswers;
-  let asked = 0;
+  const asked = [];
   p.w.JobsProfileAnswers = {
     ...rules,
-    resolve(text, ...rest) {
-      if (String(text).startsWith(question)) asked++;
-      return rules.resolve(text, ...rest);
+    resolve(text, profile, context) {
+      if (String(text).startsWith(question))
+        asked.push(context?.questionType ?? "exact label");
+      return rules.resolve(text, profile, context);
     },
   };
   await p.fill(() => {});
@@ -293,7 +294,11 @@ test("a field is decided once: reading its options for AI never asks the rules a
     Array.from(p.requests[0].fields[0].options, (option) => option.label),
     ["Yes", "No"],
   );
-  assert.equal(asked, 1, "the rules were asked once");
+  assert.deepEqual(
+    asked,
+    ["exact label", "age_minimum"],
+    "the rules were asked by label and by the named type, then never again",
+  );
 });
 
 test("keeping a value on a quiet page reads the field twice, not on every tick", async (t) => {

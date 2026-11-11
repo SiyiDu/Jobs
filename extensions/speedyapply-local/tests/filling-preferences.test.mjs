@@ -12,6 +12,7 @@ import {
   initializeAnswerResolver,
   JobsAnswerResolver,
 } from "../src/custom/answer-resolver.js";
+import { judgedType } from "./helpers/question-types.mjs";
 
 initializeOptionMatch();
 initializeProfileAnswers();
@@ -23,9 +24,11 @@ const decide = (question, labels, profile = {}) => {
     required: true,
     options: labels.map((label, i) => ({ value: String(i), label })),
   };
+  const questionType = judgedType(field);
   return JobsAnswerResolver.decide(field, profile, {
     ...field,
     inputType: field.type,
+    ...(questionType ? { questionType } : {}),
   });
 };
 

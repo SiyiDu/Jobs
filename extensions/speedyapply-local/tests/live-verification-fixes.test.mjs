@@ -8,6 +8,7 @@ import fs from "node:fs/promises";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
+import { judgedType, withQuestionTypes } from "./helpers/question-types.mjs";
 
 const read = (path) =>
   readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
@@ -40,10 +41,11 @@ function page(html, url) {
     runtime: {
       id: "test",
       getManifest: () => ({ version_name: "test" }),
-      sendMessage: async (message) =>
+      sendMessage: withQuestionTypes(async (message) =>
         message.type === "jobs:tab-profile"
           ? { data: { id: "ng", profile: { profileName: "Newgrad" } } }
           : {},
+      ),
       onMessage: { addListener() {} },
     },
   };
@@ -98,9 +100,14 @@ test('JazzHR "No answer" (value 0) is an empty required answer, not a completed 
     assert.equal(h.doc.querySelector("select").value, "30");
     // "Completed" education is its own confirmed fact, never a degree in progress.
     const answers = h.w.JobsProfileAnswers;
+    const completed = "What's your highest level of education completed?";
     assert.equal(
-      answers.classify("What's your highest level of education completed?")
-        .field,
+      answers.classify(
+        completed,
+        {},
+        false,
+        judgedType({ question: completed }),
+      ).field,
       "applicationData.highestCompletedEducation",
     );
     const labels = [

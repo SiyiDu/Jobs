@@ -854,6 +854,34 @@ export function initializeSync() {
       JobsPrivateSession.assertCurrent(epoch);
       return result;
     }
+    // Which supported question each field asks. Only the employer's question,
+    // its description, section, control and option labels are sent.
+    async function recognizeQuestions(fields) {
+      const epoch = JobsPrivateSession.epoch;
+      await ready;
+      const state = await serial(read);
+      JobsPrivateSession.assertCurrent(epoch);
+      if (!state.profileToken || state.disabled) throw Error("认题服务未连接");
+      const response = await fetch(ORIGIN + "/api/manage/question-types", {
+        method: "POST",
+        credentials: "omit",
+        headers: {
+          "X-Jobs-Protocol": "2",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + state.profileToken,
+        },
+        body: JSON.stringify({ fields }),
+        signal: AbortSignal.timeout(35000),
+      });
+      const result = await profileResult(
+        response,
+        state.profileToken,
+        "认题暂时失败",
+        epoch,
+      );
+      JobsPrivateSession.assertCurrent(epoch);
+      return result;
+    }
     async function generateAnswer(payload, retryStoredFailure = true) {
       await ready;
       const state = await serial(read);
@@ -1111,6 +1139,7 @@ export function initializeSync() {
       corpusRequest,
       managementRequest,
       generateAnswer,
+      recognizeQuestions,
       resolveJob,
       reportJobTitle,
       removalPending,

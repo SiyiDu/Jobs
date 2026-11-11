@@ -18,6 +18,7 @@ import random
 import sqlite3
 import tempfile
 import zlib
+from jobs_radar import question_types
 from jobs_radar.answers import Answers
 from jobs_radar.ai_answers import INSTRUCTIONS, PROMPT_VERSION
 from jobs_radar.profiles import Profiles
@@ -158,6 +159,10 @@ async def run(args):
 
                     async def generate(request):
                         nonlocal calls
+                        # The extension's question-type request: employer questions only.
+                        if 'questionTypes' in request:
+                            fields = question_types.fields_input({'fields': request['questionTypes']})
+                            return {'types': await asyncio.to_thread(question_types.recognize, store, fields)}
                         key = request_key(pid, ident, request, saved_answers_hash)
                         if key in cached:
                             response = cached[key]

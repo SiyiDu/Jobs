@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const read = (path) =>
   readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
@@ -72,7 +73,7 @@ test("Workday declarations wait for country and preferred-name redraws; saveResp
     };
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile: p } };
         return {
@@ -82,7 +83,7 @@ test("Workday declarations wait for country and preferred-name redraws; saveResp
             ),
           },
         };
-      },
+      }),
     },
   };
   w.JobsDiagnostics = { note: (...args) => notes.push(args), trace() {} };
@@ -179,7 +180,7 @@ test("a Workday step is one pipeline run: rule answers, AI for the gap, then one
   w.chrome = {
     runtime: {
       id: "test",
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers") {
@@ -195,7 +196,7 @@ test("a Workday step is one pipeline run: rule answers, AI for the gap, then one
           };
         }
         return {};
-      },
+      }),
     },
   };
   w.JobsDiagnostics = {
@@ -305,7 +306,7 @@ test("a run without the step fill (queue resume, remote command) never swallows 
   w.chrome = {
     runtime: {
       id: "test",
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers")
@@ -319,7 +320,7 @@ test("a run without the step fill (queue resume, remote command) never swallows 
             },
           };
         return {};
-      },
+      }),
     },
   };
   w.JobsDiagnostics = {
@@ -432,7 +433,7 @@ test("status reports from a single-pipeline adapter never start another run", as
   w.chrome = {
     runtime: {
       id: "test",
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:auto-answers")
@@ -446,7 +447,7 @@ test("status reports from a single-pipeline adapter never start another run", as
             },
           };
         return {};
-      },
+      }),
     },
   };
   w.JobsDiagnostics = {

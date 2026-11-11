@@ -3,6 +3,7 @@ import { readWithDependencies } from "./runtime-source.mjs";
 import { installAnswerResolver } from "./answer-resolver.mjs";
 import { JSDOM } from "jsdom";
 import { format, parse } from "date-fns";
+import { withQuestionTypes } from "./question-types.mjs";
 
 // The real runtime (rules, controls, components, pipeline, run) and one
 // adapter module in a page. An adapter's fill runs inside one run, exactly as
@@ -132,7 +133,7 @@ export async function adapterPage(
   w.chrome = {
     runtime: {
       id: "test",
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         // The run checks the tab's bound Profile before and after writing.
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile: active } };
@@ -163,7 +164,7 @@ export async function adapterPage(
           };
         }
         return {};
-      },
+      }),
     },
   };
   w.JobsDiagnostics = {

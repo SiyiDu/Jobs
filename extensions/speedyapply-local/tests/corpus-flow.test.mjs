@@ -4,6 +4,7 @@ import { captureCorpus } from "../src/custom/corpus-case.js";
 import { recordCorpusOptions } from "../src/custom/corpus-observations.js";
 import { readerWindow } from "../scripts/corpus-runner.mjs";
 import { replayCorpusFlow } from "../scripts/corpus-flow.mjs";
+import { withGeneratedTypes } from "./helpers/question-types.mjs";
 
 const profile = {
   profileName: "Synthetic",
@@ -53,10 +54,10 @@ test("snapshot flow fills local fields first and sends actual remaining fields p
     page,
     profile,
     bound,
-    generate: async (request) => {
+    generate: withGeneratedTypes(async (request) => {
       calls.push(request);
       return answer(request);
-    },
+    }),
   });
   assert.equal(calls.length, 1, JSON.stringify(result));
   assert.match(calls[0].formDocument.text, /Why this role/);
@@ -90,9 +91,9 @@ test("recorded Workday dropdown participates in actual local pipeline without pr
     page,
     profile,
     bound,
-    generate: async () => {
+    generate: withGeneratedTypes(async () => {
       throw Error("Local rule should answer");
-    },
+    }),
   });
   assert.equal(result.requests.length, 0, JSON.stringify(result));
   assert.equal(result.fields[0].readback, "Female", JSON.stringify(result));
@@ -108,13 +109,13 @@ test("remaining Workday choice uses recorded IDs through request preparation and
     page,
     profile,
     bound,
-    generate: async (request) => {
+    generate: withGeneratedTypes(async (request) => {
       assert.deepEqual(
         request.fields[0].options.map((option) => option.label),
         ["A", "B"],
       );
       return answer(request, request.fields[0].options[1].value);
-    },
+    }),
   });
   assert.equal(result.fields[0].readback, "B", JSON.stringify(result));
   assert.equal(result.fields[0].written, true);
@@ -139,7 +140,9 @@ test("unrecorded search is a gap even when the provider supplies a plausible lab
     page: searchPage(false),
     profile,
     bound,
-    generate: async (request) => answer(request, "Example University"),
+    generate: withGeneratedTypes(async (request) =>
+      answer(request, "Example University"),
+    ),
   });
   assert.equal(result.fields[0].written, false);
   assert.equal(result.fields[0].readback, null);
@@ -150,7 +153,9 @@ test("recorded search can keep only a label from the exact recorded query", asyn
     page: searchPage(true),
     profile,
     bound,
-    generate: async (request) => answer(request, "Example University"),
+    generate: withGeneratedTypes(async (request) =>
+      answer(request, "Example University"),
+    ),
   });
   assert.equal(
     result.fields[0].readback,
@@ -171,9 +176,9 @@ test("damaged labels and changed snapshot semantics are excluded before any mode
       page,
       profile,
       bound,
-      generate: async () => {
+      generate: withGeneratedTypes(async () => {
         throw Error("Damaged snapshots cannot be scored");
-      },
+      }),
     });
     assert.equal(result.excluded, true);
     assert.equal(result.requests.length, 0);
@@ -188,7 +193,7 @@ test("snapshot native select does not invent a first-option answer as form conte
     page,
     profile,
     bound,
-    generate: async (request) => {
+    generate: withGeneratedTypes(async (request) => {
       assert.equal(request.fields.length, 2);
       assert.equal(
         request.formContext.find(
@@ -204,7 +209,7 @@ test("snapshot native select does not invent a first-option answer as form conte
           ).answers[0],
         })),
       };
-    },
+    }),
   });
   assert.equal(result.fields[0].readback, "A");
   assert.equal(result.fields[0].written, true);

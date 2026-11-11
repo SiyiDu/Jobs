@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 const read = (path) =>
   readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
 const scripts = await Promise.all(
@@ -80,7 +81,7 @@ function fixture(
     submits = 0;
   w.chrome = {
     runtime: {
-      sendMessage: async (message) => {
+      sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         ai++;
@@ -97,7 +98,7 @@ function fixture(
             ),
           },
         };
-      },
+      }),
     },
   };
   scripts.forEach((code) => w.eval(code));

@@ -1,5 +1,6 @@
 import { fixtureAnswers, explicitReply } from "./fixture-provider.mjs";
 import { readWithDependencies } from "./runtime-source.mjs";
+import { withQuestionTypes } from "./question-types.mjs";
 const scripts = await Promise.all(
   [
     "answer-memory",
@@ -31,7 +32,7 @@ export function runAnswerStage(w, options) {
     installed && installed.wrapped === current ? installed.previous : current;
   w.chrome ||= {};
   w.chrome.runtime ||= {};
-  w.chrome.runtime.sendMessage = async (message) =>
+  w.chrome.runtime.sendMessage = withQuestionTypes(async (message) =>
     message.type === "jobs:tab-profile"
       ? { data: { id: "fixture", profile: options.profile } }
       : old
@@ -48,7 +49,8 @@ export function runAnswerStage(w, options) {
                 ),
               ),
             },
-          };
+          },
+  );
   transports.set(w, { previous: old, wrapped: w.chrome.runtime.sendMessage });
   const root =
     options.root.nodeType === 9

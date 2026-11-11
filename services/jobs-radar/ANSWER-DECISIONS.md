@@ -1,5 +1,7 @@
 # Answer decisions
 
+Before asking for answers, the extension answers the questions it supports with its own code from the Profile. Which supported question a field asks comes from an exact canonical label, or from `POST /api/manage/question-types`: one Decisions choice per field among the types of `jobs_radar/question-types.json` and "other" (`question_types.py`). The request carries only the employer's question, description, section, control and option labels, never Profile facts; each field text is judged once per policy (model, guidance, catalog) and remembered in `decisions` for every Profile. A type is given at or above confidence 0.9; a lower confidence, "other", a guard type (rule `null`) or a provider failure leaves the field to the answer service below. This threshold has not been set from labelled samples; the 256-question replay covers direct answer choices only.
+
 The extension sends the bound Profile ID and version with the current page's fields, form context and job, as answer protocol 3; a request without that protocol is rejected before any work starts. For each field the server uses the first of:
 
 1. an applicable saved answer for the exact question, recorded by the person, within its job/company/global and country scope;

@@ -218,6 +218,10 @@ export async function replayCorpusFlow({
         return { data: { ...bound, profile } };
       if (message.type === "jobs:autofill-preferences") return { data: {} };
       if (message.type === "jobs:corpus-page") return { data: {} };
+      if (message.type === "jobs:question-types")
+        return {
+          data: await generate({ questionTypes: copy(message.fields) }),
+        };
       if (message.type !== "jobs:auto-answers") return {};
       // These fields and context originate from the same prepare/read path as
       // production. The worker boundary adds only the readonly posting lookup.
