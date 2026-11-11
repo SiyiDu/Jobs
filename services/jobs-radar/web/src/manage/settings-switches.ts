@@ -40,9 +40,19 @@ export const flowSwitches: SettingSwitch[] = [
   },
 ];
 
-// Switches that change behaviour on one recruiting platform only, such as a
-// choice between two Workday flows. The 平台 card appears with the first entry.
-export const platformSwitches: SettingSwitch[] = [];
+// Switches that change behaviour on one recruiting platform only. The 平台 card
+// appears with the first entry. A platform being moved to the direct answer
+// path has its trial switch here until that path is accepted; the extension
+// reads it when an application starts (application-run.js).
+export const platformSwitches: SettingSwitch[] = [
+  {
+    key: "workdayDirectAnswers",
+    label: "Workday 用新答题流程（试用）",
+    description:
+      "试用期间的临时开关。只影响之后新开始的申请；已经开始的申请从头到尾用它开始时的流程。",
+    defaultOn: false,
+  },
+];
 
 export const switchOn = (flags: Record<string, unknown>, item: SettingSwitch) =>
   item.defaultOn ? flags[item.key] !== false : flags[item.key] === true;

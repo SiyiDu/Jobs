@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {JSDOM,VirtualConsole} from 'jsdom';
 import {fileURLToPath} from 'node:url';
-import {readFile} from 'node:fs/promises';
 const entry=fileURLToPath(new URL('../src/main.tsx',import.meta.url));
 const bundle=(await build({entryPoints:[entry],bundle:true,write:false,format:'iife',platform:'browser',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
 const modelBundle=(await build({entryPoints:[fileURLToPath(new URL('../src/manage/model.ts',import.meta.url))],bundle:true,write:false,format:'iife',globalName:'model',platform:'node',logLevel:'silent'})).outputFiles[0].text;
@@ -119,19 +118,21 @@ test('highest-stage chart counts external and rejected applications once within 
   assert.deepEqual(h.errors,[]);
  } finally {h.dom.window.close();}
 });
-test('settings keep only the page flow switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===4);const [start,next]=h.w.document.querySelectorAll('[role="switch"]');assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('settings keep only the page flow and platform switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{const flow=()=>h.w.document.querySelectorAll('#settings-flow [role="switch"]');await until(()=>flow().length===4);const [start,next]=flow();assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 const cardTitles=h=>[...h.w.document.querySelectorAll('[id^="settings-"]')].map(card=>card.id+':'+card.querySelector('.card__title')?.textContent);
 const switchNamed=(h,label)=>[...h.w.document.querySelectorAll('[role="switch"]')].find(node=>node.closest('label')?.textContent.startsWith(label));
 test('settings group every switch and entry by purpose, with automatic closing beside the other page flow switches',async()=>{
   const settings={autofillSettings:{autoStart:false,autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};
   const h=await fixture('/settings',true,false,undefined,settings);
   try{
-    assert.deepEqual(cardTitles(h),['settings-profiles:投递资料对应','settings-flow:页面流程','settings-connection:连接与诊断','settings-account:账号']);
+    assert.deepEqual(cardTitles(h),['settings-profiles:投递资料对应','settings-flow:页面流程','settings-platforms:平台','settings-connection:连接与诊断','settings-account:账号']);
     const flow=h.w.document.getElementById('settings-flow');
     assert.deepEqual([...flow.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false,false,false,true]);
     assert.match(flow.textContent,/自动开始.*自动下一页.*自动提交.*自动关闭已结束页面/s);
     assert.match(flow.textContent,/保留此页/);
-    assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,4,'every switch on the page belongs to the flow group');
+    const platforms=h.w.document.getElementById('settings-platforms');
+    assert.deepEqual([...platforms.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false],'a platform trial is off until the person turns it on');
+    assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,5,'every switch on the page belongs to the flow or the platform group');
     const saved=[];h.w.addEventListener('message',event=>{if(event.data?.type==='jobs:website-saved')saved.push(event.origin||h.w.location.origin);});
     await tick();assert.deepEqual(saved,[],'reading the page reports nothing');
     switchNamed(h,'自动关闭已结束页面').click();
@@ -164,26 +165,28 @@ test('a settings group address opens the settings page at that group',async()=>{
   try{
     h.w.location.hash='/settings/account';
     await until(()=>h.scrolled.includes('settings-account'));
-    h.w.location.hash='/settings/platforms';await tick();await tick();
-    assert.equal(h.w.document.getElementById('settings-platforms'),null,'the platform group stays hidden while it has no switch');
+    h.w.location.hash='/settings/platforms';
+    await until(()=>h.scrolled.includes('settings-platforms'));
     assert.equal(h.w.document.querySelector('h1')?.textContent,'设置');
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });
-test('a registered platform switch appears in its own group and writes the same settings document',async()=>{
-  const registry=fileURLToPath(new URL('../src/manage/settings-switches.ts',import.meta.url));
-  const platformBundle=(await build({entryPoints:[entry],bundle:true,write:false,format:'iife',platform:'browser',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent',plugins:[{name:'platform-switch-fixture',setup(b){b.onLoad({filter:/settings-switches\.ts$/},async args=>args.path===registry?{loader:'ts',contents:(await readFile(registry,'utf8')).replace('platformSwitches: SettingSwitch[] = []','platformSwitches: SettingSwitch[] = [{key:"fixturePlatformFlow",label:"合成平台开关",description:"只用于测试的平台开关。",defaultOn:false}]')}:undefined);}}]})).outputFiles[0].text;
-  assert.match(platformBundle,/fixturePlatformFlow/);
-  const h=await fixture('/settings/platforms',true,false,undefined,{autofillSettings:{autoClickNextPage:true}},{bundle:platformBundle});
+test('the Workday trial switch sits in the platform group, starts off and writes the same settings document',async()=>{
+  const h=await fixture('/settings/platforms',true,false,undefined,{autofillSettings:{autoClickNextPage:true}});
   try{
     await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===5);
-    assert.deepEqual(cardTitles(h),['settings-profiles:投递资料对应','settings-flow:页面流程','settings-platforms:平台','settings-connection:连接与诊断','settings-account:账号']);
     assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),['settings-platforms']);
-    const control=h.w.document.getElementById('settings-platforms').querySelector('[role="switch"]');
+    const platforms=h.w.document.getElementById('settings-platforms');
+    assert.match(platforms.textContent,/Workday 用新答题流程（试用）/);
+    assert.match(platforms.textContent,/只影响之后新开始的申请/);
+    const control=platforms.querySelector('[role="switch"]');
     assert.equal(control.checked,false);
     control.click();
-    await until(()=>h.docs.settings.value.autofillSettings.fixturePlatformFlow===true);
+    await until(()=>h.docs.settings.value.autofillSettings.workdayDirectAnswers===true);
     assert.equal(h.docs.settings.value.autofillSettings.autoClickNextPage,true);
+    await until(()=>switchNamed(h,'Workday 用新答题流程').checked===true);
+    switchNamed(h,'Workday 用新答题流程').click();
+    await until(()=>h.docs.settings.value.autofillSettings.workdayDirectAnswers===false);
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });

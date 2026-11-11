@@ -362,7 +362,7 @@ export class ManagementStore {
           : remote;
         // The extension mirrors these documents; its bridge on this page
         // fetches a saved change now instead of at its next periodic sync.
-        if (changes.length)
+        if (changes.length && typeof window !== "undefined")
           window.postMessage({ type: "jobs:website-saved" }, location.origin);
         check();
         this.set({ docs });

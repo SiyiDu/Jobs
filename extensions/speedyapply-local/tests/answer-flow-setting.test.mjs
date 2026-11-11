@@ -39,8 +39,7 @@ test("an application keeps the answer path chosen when it started; a later chang
       get: async () => ({}),
     },
   };
-  const choose = (flow) =>
-    values.set("settings", { autofillSettings: { answerFlow: flow } });
+  const choose = (flags) => values.set("settings", { autofillSettings: flags });
   // The usual path is not written into the application.
   await applicationRun(1, posting, "start");
   assert.equal(
@@ -49,7 +48,7 @@ test("an application keeps the answer path chosen when it started; a later chang
   );
   assert.equal("answerFlow" in values.get("jobsApplicationRun:1"), false);
   // Chosen before the start: the start says so, and so does every later read.
-  choose({ workday: "direct", lever: "rules" });
+  choose({ workdayDirectAnswers: true, autoSubmit: true });
   const started = await applicationRun(2, posting, "start");
   assert.deepEqual(started.answerFlow, { workday: "direct" });
   choose({});
@@ -62,7 +61,7 @@ test("an application keeps the answer path chosen when it started; a later chang
   await applicationRun(2, next, "start");
   assert.equal("answerFlow" in (await applicationRun(2, next, "read")), false);
   // The application already running without it does not switch midway.
-  choose({ workday: "direct" });
+  choose({ workdayDirectAnswers: true });
   await applicationRun(1, posting, "pause");
   await applicationRun(1, posting, "resume");
   assert.equal(

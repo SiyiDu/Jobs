@@ -32,19 +32,22 @@ function serialize(key, operation) {
 }
 /** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, answerFlow?:Record<string,string>}} ApplicationRecord */
 
+// The platforms being moved to the direct answer path, each with the
+// website's 平台 switch that turns it on (settings-switches.ts).
+const directSwitches = { workday: "workdayDirectAnswers" };
 // The answer path is chosen per platform in the settings and fixed for one
 // application when it starts: every step and tab of it uses the same path.
 async function chosenAnswerFlow() {
   const { settings } =
-    /** @type {{settings?:{autofillSettings?:{answerFlow?:Record<string,string>}}}} */ (
+    /** @type {{settings?:{autofillSettings?:Record<string,unknown>}}} */ (
       await chrome.storage.local.get("settings")
     );
-  const flows = settings?.autofillSettings?.answerFlow;
-  return flows && typeof flows === "object"
-    ? Object.fromEntries(
-        Object.entries(flows).filter(([, flow]) => flow === "direct"),
-      )
-    : {};
+  const flags = settings?.autofillSettings || {};
+  return Object.fromEntries(
+    Object.entries(directSwitches)
+      .filter(([, flag]) => flags[flag] === true)
+      .map(([platform]) => [platform, "direct"]),
+  );
 }
 
 function scope(url) {
