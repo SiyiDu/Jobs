@@ -257,6 +257,11 @@ export function initializeManagementSync() {
           });
       return running;
     }
+    // A change reported from elsewhere needs a run that starts after the
+    // report: one already in flight may have read the server too early.
+    function refresh() {
+      return running ? running.then(() => sync()) : sync();
+    }
     function schedule() {
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -284,7 +289,7 @@ export function initializeManagementSync() {
         reply({ error: "Invalid caller" });
         return;
       }
-      sync().then(reply);
+      (msg.after ? refresh() : sync()).then(reply);
       return true;
     });
     async function release() {
@@ -312,6 +317,7 @@ export function initializeManagementSync() {
     }
     JobsManagementSync = {
       sync,
+      refresh,
       profiles,
       forProfile,
       release,

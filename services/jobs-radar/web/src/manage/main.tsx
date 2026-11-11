@@ -70,9 +70,7 @@ export function Management({ route, kind }: { route: string; kind: JobKind }) {
           ) : route.startsWith("/profile") ? (
             <Profile kind={kind} />
           ) : route.startsWith("/settings") ? (
-            <Settings
-              route={route === "/settings" ? "/settings/autofill" : route}
-            />
+            <Settings route={route} />
           ) : (
             <Profile kind={kind} />
           )}

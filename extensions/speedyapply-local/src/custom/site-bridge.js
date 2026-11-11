@@ -158,6 +158,10 @@ import { JobsBrand } from "./brand.js";
       void connect();
     }
     if (event.data?.type === "jobs:extension-connect") void connect(true);
+    // The website saved a document this extension mirrors (settings, Profile
+    // correspondence): fetch it now rather than at the next periodic sync.
+    if (event.data?.type === "jobs:website-saved")
+      void send({ type: "jobs:management-sync", after: true }).catch(() => {});
     // Open (or bring forward) the extension's answer console.
     if (event.data?.type === "jobs:open-console")
       void send({ type: "jobs:console-open" }).catch(() => {});

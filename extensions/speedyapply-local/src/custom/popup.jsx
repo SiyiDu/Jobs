@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import {
   Alert,
   Button,
-  Label,
+  Description,
   Dropdown,
+  Header,
+  Label,
   Modal,
   TextArea,
   TextField,
@@ -16,8 +18,24 @@ import { createPopupJob } from "./popup-job.js";
 import { PanelProgress } from "./panel-progress.jsx";
 import { OtherPages } from "./panel-pages.jsx";
 import { PopupAccount } from "./popup-account.jsx";
-import { AutoCloseSetting } from "./popup-auto-close.jsx";
-import { AnswerFlowSetting } from "./popup-answer-flow.jsx";
+
+// The website owns every setting that syncs; an entry here opens its page.
+const openSite = (route) =>
+  window.open(JobsBrand.website + "/#" + route, "_blank", "noreferrer");
+
+const onOff = (value) => (value ? "开" : "关");
+// The switches this page runs with, named as the website's 页面流程 group.
+function flowSummary(settings) {
+  if (!settings) return "在网站设置页修改";
+  const flags = settings.autofillSettings;
+  return [
+    "自动开始" + onOff(settings.enabled && flags.autoStart !== false),
+    "自动下一页" + onOff(flags.autoClickNextPage),
+    "自动提交" + onOff(flags.autoSubmit),
+    "自动关闭" +
+      onOff(settings.enabled && flags.autoCloseFinishedPages !== false),
+  ].join(" · ");
+}
 
 function useController(create, initial) {
   const [state, setState] = useState(initial);
@@ -117,16 +135,12 @@ export function Popup() {
             >
               ⋯
             </Button>
-            <Dropdown.Popover>
+            <Dropdown.Popover className="popup-menu">
               <Dropdown.Menu
                 aria-label="扩展工具"
                 onAction={(key) => {
-                  if (key === "manage")
-                    window.open(
-                      JobsBrand.website + "/#/applications",
-                      "_blank",
-                      "noreferrer",
-                    );
+                  if (key === "manage") openSite("/applications");
+                  else if (key === "flow") openSite("/settings/flow");
                   else if (key === "operator")
                     void panel
                       ?.setOperator?.(agent ? "person" : "agent")
@@ -136,58 +150,50 @@ export function Popup() {
                   else setDialog(String(key));
                 }}
               >
-                <Dropdown.Item id="manage" textValue="投递管理">
-                  <Label>投递管理</Label>
-                </Dropdown.Item>
-                <Dropdown.Item
-                  id="operator"
-                  isDisabled={!panel?.operator}
-                  textValue={agent ? "交还给我操作" : "切换为 AI 操作"}
-                >
-                  <Label>{agent ? "交还给我操作" : "切换为 AI 操作"}</Label>
-                </Dropdown.Item>
-                <Dropdown.Item
-                  id="delete"
-                  isDisabled={!job.actionable && !job.deleting}
-                  textValue="删除当前岗位"
-                >
-                  <Label>{job.undo ? "恢复当前岗位" : "删除当前岗位"}</Label>
-                </Dropdown.Item>
-                <Dropdown.Item id="account" textValue="本页账号">
-                  <Label>本页账号</Label>
-                </Dropdown.Item>
-                <Dropdown.Item id="auto-close" textValue="自动关闭已结束页面">
-                  <Label>自动关闭已结束页面</Label>
-                </Dropdown.Item>
-                <Dropdown.Item id="answer-flow" textValue="新答题流程（试用）">
-                  <Label>新答题流程（试用）</Label>
-                </Dropdown.Item>
-                <Dropdown.Item id="diagnostics" textValue="填写诊断">
-                  <Label>填写诊断</Label>
-                </Dropdown.Item>
-                {profile.settings && (
+                {/* Grouped by purpose: act on this page, change a setting,
+                    look something up. Settings that sync live on the website;
+                    only the sign-in account stays in this browser. */}
+                <Dropdown.Section>
+                  <Header>本页</Header>
                   <Dropdown.Item
-                    id="settings"
-                    isDisabled
-                    textValue="自动化设置"
+                    id="operator"
+                    isDisabled={!panel?.operator}
+                    textValue={agent ? "交还给我操作" : "切换为 AI 操作"}
                   >
-                    <Label>
-                      {"自动开始"}
-                      {profile.settings.enabled &&
-                      profile.settings.autofillSettings.autoStart !== false
-                        ? "开"
-                        : "关"}
-                      {" · 自动下一页"}
-                      {profile.settings.autofillSettings.autoClickNextPage
-                        ? "开"
-                        : "关"}
-                      {" · 自动提交"}
-                      {profile.settings.autofillSettings.autoSubmit
-                        ? "开"
-                        : "关"}
-                    </Label>
+                    <Label>{agent ? "交还给我操作" : "切换为 AI 操作"}</Label>
                   </Dropdown.Item>
-                )}
+                  <Dropdown.Item
+                    id="delete"
+                    isDisabled={!job.actionable && !job.deleting}
+                    textValue="删除当前岗位"
+                  >
+                    <Label>{job.undo ? "恢复当前岗位" : "删除当前岗位"}</Label>
+                  </Dropdown.Item>
+                </Dropdown.Section>
+                <Dropdown.Section>
+                  <Header>设置</Header>
+                  <Dropdown.Item id="flow" textValue="页面流程">
+                    <div className="popup-menu-text">
+                      <Label>页面流程</Label>
+                      <Description>{flowSummary(profile.settings)}</Description>
+                    </div>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="account" textValue="登录账号">
+                    <div className="popup-menu-text">
+                      <Label>登录账号</Label>
+                      <Description>默认邮箱和密码，只存在本机</Description>
+                    </div>
+                  </Dropdown.Item>
+                </Dropdown.Section>
+                <Dropdown.Section>
+                  <Header>记录与诊断</Header>
+                  <Dropdown.Item id="manage" textValue="投递管理">
+                    <Label>投递管理</Label>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="diagnostics" textValue="填写诊断">
+                    <Label>填写诊断</Label>
+                  </Dropdown.Item>
+                </Dropdown.Section>
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
@@ -278,21 +284,11 @@ export function Popup() {
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>
-                {dialog === "account"
-                  ? "本页账号"
-                  : dialog === "auto-close"
-                    ? "自动关闭"
-                    : dialog === "answer-flow"
-                      ? "新答题流程（试用）"
-                      : "当前岗位"}
+                {dialog === "account" ? "登录账号" : "当前岗位"}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
-              {dialog === "auto-close" ? (
-                <AutoCloseSetting />
-              ) : dialog === "answer-flow" ? (
-                <AnswerFlowSetting platform="workday" name="Workday" />
-              ) : dialog === "account" ? (
+              {dialog === "account" ? (
                 <PopupAccount />
               ) : (
                 <section

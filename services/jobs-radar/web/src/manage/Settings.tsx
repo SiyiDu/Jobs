@@ -4,11 +4,28 @@ import { store, useManagement } from "./store";
 import { act, Choice, Toggle, Dialog } from "./components";
 import { defaultKindProfiles, type KindProfiles } from "./kind-profiles";
 import { same } from "./model";
+import {
+  flowSwitches,
+  platformSwitches,
+  switchOn,
+  type SettingSwitch,
+} from "./settings-switches";
+
+// #/settings/<group> opens the page at that group; the extension links here.
+const groupOf = (route = "") => route.split("/")[2] || "";
+
 export function Settings({ route }: { route?: string }) {
   const { docs } = useManagement();
   const settings = docs.settings?.value || {};
   const flags = settings.autofillSettings || {};
   const [connection, setConnection] = useState<any>(null);
+  const group = groupOf(route);
+  useEffect(() => {
+    if (group)
+      document
+        .getElementById("settings-" + group)
+        ?.scrollIntoView({ block: "start" });
+  }, [group]);
   const refresh = () =>
     window.postMessage({ type: "jobs:website-ready" }, location.origin);
   useEffect(() => {
@@ -42,29 +59,25 @@ export function Settings({ route }: { route?: string }) {
     <div className="max-w-2xl space-y-6">
       <h1 className="text-base font-semibold">设置</h1>
       <ProfileBindings />
-      <Card>
-        <Card.Content className="gap-5">
-          <Toggle
-            label="自动开始"
-            description="从 Jobs 打开的岗位一识别就开始投递；关掉后在插件侧栏点「开始」。"
-            value={flags.autoStart !== false}
-            onChange={(v) => update("autoStart", v)}
-          />
-          <Toggle
-            label="自动下一页"
-            description="当前页全部完成后继续。"
-            value={flags.autoClickNextPage === true}
-            onChange={(v) => update("autoClickNextPage", v)}
-          />
-          <Toggle
-            label="自动提交"
-            description="仍需先处理未完成题目和开放题草稿。"
-            value={flags.autoSubmit === true}
-            onChange={(v) => update("autoSubmit", v)}
-          />
-        </Card.Content>
-      </Card>
-      <Card>
+      <SwitchCard
+        id="flow"
+        title="页面流程"
+        description="插件在投递页面上自己走到哪一步。改动保存后，这个浏览器里的插件随即同步。"
+        switches={flowSwitches}
+        flags={flags}
+        onChange={update}
+      />
+      {platformSwitches.length > 0 && (
+        <SwitchCard
+          id="platforms"
+          title="平台"
+          description="只影响某一个招聘平台的开关。"
+          switches={platformSwitches}
+          flags={flags}
+          onChange={update}
+        />
+      )}
+      <Card id="settings-connection">
         <Card.Header>
           <Card.Title>连接与诊断</Card.Title>
         </Card.Header>
@@ -84,7 +97,7 @@ export function Settings({ route }: { route?: string }) {
             </p>
           )}
           <p className="text-sm text-muted">
-            详细诊断可从扩展的“诊断”入口查看。
+            控件识别和填写记录在插件侧栏「更多 → 填写诊断」里查看。
           </p>
         </Card.Content>
         <Card.Footer>
@@ -93,19 +106,68 @@ export function Settings({ route }: { route?: string }) {
           </Button>
         </Card.Footer>
       </Card>
-      <Button
-        variant="secondary"
-        onPress={async () => {
-          await fetch("/api/session", {
-            method: "DELETE",
-            credentials: "same-origin",
-          });
-          location.reload();
-        }}
-      >
-        退出
-      </Button>
+      <Card id="settings-account">
+        <Card.Header>
+          <Card.Title>账号</Card.Title>
+        </Card.Header>
+        <Card.Content className="gap-3">
+          <p className="text-sm text-muted">
+            投递网站的登录邮箱和默认密码只保存在装了插件的浏览器里，在插件侧栏「更多
+            → 登录账号」里设置。
+          </p>
+        </Card.Content>
+        <Card.Footer>
+          <Button
+            variant="secondary"
+            onPress={async () => {
+              await fetch("/api/session", {
+                method: "DELETE",
+                credentials: "same-origin",
+              });
+              location.reload();
+            }}
+          >
+            退出登录
+          </Button>
+        </Card.Footer>
+      </Card>
     </div>
+  );
+}
+
+function SwitchCard({
+  id,
+  title,
+  description,
+  switches,
+  flags,
+  onChange,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  switches: SettingSwitch[];
+  flags: Record<string, unknown>;
+  onChange: (key: string, value: boolean) => void;
+}) {
+  return (
+    <Card id={"settings-" + id}>
+      <Card.Header>
+        <Card.Title>{title}</Card.Title>
+        <Card.Description>{description}</Card.Description>
+      </Card.Header>
+      <Card.Content className="gap-5">
+        {switches.map((item) => (
+          <Toggle
+            key={item.key}
+            label={item.label}
+            description={item.description}
+            value={switchOn(flags, item)}
+            onChange={(value) => onChange(item.key, value)}
+          />
+        ))}
+      </Card.Content>
+    </Card>
   );
 }
 
@@ -124,7 +186,7 @@ function ProfileBindings() {
   );
   const valid = Object.values(value).every((id) => id && options[id]);
   return (
-    <Card>
+    <Card id="settings-profiles">
       <Card.Header>
         <Card.Title>投递资料对应</Card.Title>
         <Card.Description>

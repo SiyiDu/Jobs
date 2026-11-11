@@ -360,6 +360,10 @@ export class ManagementStore {
         const docs = changes.length
           ? await api(this.statePath(), { changes })
           : remote;
+        // The extension mirrors these documents; its bridge on this page
+        // fetches a saved change now instead of at its next periodic sync.
+        if (changes.length)
+          window.postMessage({ type: "jobs:website-saved" }, location.origin);
         check();
         this.set({ docs });
       },

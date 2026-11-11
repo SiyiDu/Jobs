@@ -36,6 +36,7 @@ try {
       );
     globalThis.fixture = {
       commands: [],
+      opened: [],
       switchTab() {
         current = 13;
         tabs.forEach((fn) => fn({ tabId: current, windowId: 5 }));
@@ -76,6 +77,15 @@ try {
                 profileName: kind,
                 source: "manual",
                 choices: { intern: true, newgrad: true },
+                settings: {
+                  enabled: true,
+                  autofillSettings: {
+                    autoStart: true,
+                    autoClickNextPage: false,
+                    autoSubmit: false,
+                    autoCloseFinishedPages: true,
+                  },
+                },
               },
             };
           }
@@ -190,6 +200,11 @@ try {
       value: chrome,
       configurable: true,
     });
+    // Menu entries that open a tab are recorded; nothing leaves this page.
+    globalThis.open = (...args) => {
+      fixture.opened.push(args);
+      return null;
+    };
   });
   await page.goto(pathToFileURL(path.join(stage.stage, "popup.html")).href);
   await page.getByRole("textbox", { name: "你希望参与哪类项目？" }).waitFor();
@@ -224,6 +239,51 @@ try {
       fullPage: true,
     });
   }
+  // The tools menu keeps its three groups inside the narrow panel.
+  for (const width of [320, 380]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole("button", { name: "更多操作" }).click();
+    // Its accessible name comes from the trigger, not its own aria-label.
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    assert.deepEqual(await menu.locator("header").allTextContents(), [
+      "本页",
+      "设置",
+      "记录与诊断",
+    ]);
+    assert.equal(
+      await menu
+        .getByRole("menuitem", { name: "页面流程" })
+        .locator('[data-slot="description"]')
+        .textContent(),
+      "自动开始开 · 自动下一页关 · 自动提交关 · 自动关闭开",
+    );
+    await page.waitForFunction(
+      () => !document.querySelector(".popup-menu[data-entering]"),
+    );
+    const box = await menu.boundingBox();
+    assert(box.x >= 0 && box.x + box.width <= width);
+    assert(box.width >= 240, "the menu keeps a readable width");
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+    await page.screenshot({
+      path: path.join(output, `panel-menu-${width}.png`),
+    });
+    if (width === 380) {
+      await menu.getByRole("menuitem", { name: "页面流程" }).click();
+      await menu.waitFor({ state: "detached" });
+    } else {
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+    }
+  }
+  const opened = await page.evaluate(() => fixture.opened);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0][0], /^https:\/\/[^/]+\/#\/settings\/flow$/);
   const style = await page.locator("#jobs-ai-review").evaluate((host) => {
     const button = host.shadowRoot.querySelector("#confirm");
     return {
@@ -248,6 +308,7 @@ try {
           "draft flushed before confirm",
           "tab switch clears review",
           "responsive no horizontal overflow",
+          "tools menu groups fit the panel and the flow entry opens website settings",
         ],
         nativeSidePanelChromeUI: "not exercised",
         errors,

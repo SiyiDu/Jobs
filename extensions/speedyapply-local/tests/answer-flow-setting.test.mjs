@@ -1,43 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { popupPage, until } from "./helpers/popup-page.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch } from "../src/custom/job-match.js";
 import { applicationRun } from "../src/custom/application-run.js";
 initializeJobMatchRules();
 initializeJobMatch();
-
-test("the popup keeps the new answer path off by default and saves it for one platform beside the other preferences", async () => {
-  let settings = {
-    autofillSettings: { autoSubmit: false, autoStart: true },
-    other: "retained",
-  };
-  const h = popupPage(async () => ({ error: "No job selected" }), {
-    get: async () => ({ settings: structuredClone(settings) }),
-    set: async (values) => {
-      settings = structuredClone(values.settings);
-    },
-  });
-  try {
-    await h.openTool("新答题流程（试用）");
-    const control = () => h.w.document.querySelector('input[role="switch"]');
-    await until(() => control() && !control().disabled);
-    assert.equal(control().checked, false);
-    control().click();
-    await until(
-      () => settings.autofillSettings.answerFlow?.workday === "direct",
-    );
-    assert.equal(settings.autofillSettings.autoStart, true);
-    assert.equal(settings.autofillSettings.autoSubmit, false);
-    assert.equal(settings.other, "retained");
-    await until(() => control() && !control().disabled && control().checked);
-    control().click();
-    await until(() => !("workday" in settings.autofillSettings.answerFlow));
-    assert.deepEqual(h.errors, []);
-  } finally {
-    h.close();
-  }
-});
 
 const posting =
   "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Boston/Intern_R1/apply/applyManually";

@@ -245,6 +245,50 @@ for (const failure of ["pending-answer", "server-offline", "none"])
     }
   });
 
+test("a document saved on the website asks the worker for a sync that starts after the save", async () => {
+  const dom = new JSDOM("<body/>", { url: origin, runScripts: "outside-only" }),
+    w = dom.window;
+  const messages = [];
+  w.AbortSignal = AbortSignal;
+  w.postMessage = () => {};
+  w.fetch = async () => ({ ok: false, json: async () => ({}) });
+  w.chrome = {
+    runtime: {
+      id: "fixture",
+      sendMessage: async (message) => {
+        messages.push(message);
+        return { connected: true, profilesConnected: true };
+      },
+      onMessage: { addListener() {} },
+    },
+  };
+  const requested = () =>
+    messages.filter((message) => message.type === "jobs:management-sync");
+  try {
+    w.eval(code);
+    await tick();
+    const post = (source, from = origin) =>
+      w.dispatchEvent(
+        new w.MessageEvent("message", {
+          source,
+          origin: from,
+          data: { type: "jobs:website-saved" },
+        }),
+      );
+    post(null);
+    post(w, "https://evil.test");
+    await tick();
+    assert.equal(requested().length, 0);
+    post(w);
+    await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(requested())), [
+      { type: "jobs:management-sync", after: true },
+    ]);
+  } finally {
+    w.close();
+  }
+});
+
 test("the website opens the answer console only through its own window message", async () => {
   const dom = new JSDOM("<body/>", { url: origin, runScripts: "outside-only" }),
     w = dom.window;
