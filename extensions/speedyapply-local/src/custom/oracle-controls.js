@@ -29,8 +29,9 @@ export function initializeOracleControls() {
         node.name,
       );
     function committedText(node, label) {
-      return node.closest(".geo-hierarchy-form-element") &&
-        ["city", "postalCode"].includes(node.name)
+      // Geography options include their ancestors; the model retains only
+      // this level's value, including administrative levels such as county.
+      return node.closest(".geo-hierarchy-form-element")
         ? text(label).split(",")[0].trim()
         : text(label);
     }
@@ -347,7 +348,10 @@ export function initializeOracleControls() {
           node,
           query,
           canProceed,
-          () => options(node).length > 0,
+          // The opening request can return its default catalog after typing.
+          // Keep waiting for a selectable answer instead of ending the search
+          // at the first nonempty (but unrelated) response.
+          () => !!pickFrom(),
         );
         chosen = ready ? pickFrom() : null;
         if (!chosen) {

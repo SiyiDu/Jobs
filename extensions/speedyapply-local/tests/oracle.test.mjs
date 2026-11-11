@@ -397,6 +397,72 @@ test("Oracle composite postal labels commit the short value and match city/state
   assert.equal(f.w.JobsOracleControls.value(input), "94579");
 });
 
+for (const [kind, answer, label] of [
+  ["city", "Cedar Bay", "Cedar Bay, Example County, CA"],
+  ["postalCode", "91234", "91234, Cedar Bay, Example County, CA"],
+])
+  test(`Oracle ${kind} waits past a late default catalog for the requested match`, async (t) => {
+    const f = fixture(
+      t,
+      '<div role="region"><input name="region2" value="CA">' +
+        (kind === "postalCode" ? '<input name="city" value="Cedar Bay">' : "") +
+        '<div class="geo-hierarchy-form-element">' +
+        grid(kind, "Location") +
+        "</div></div>",
+    );
+    const input = menu(f, []),
+      terms = [],
+      clicks = [];
+    input.addEventListener("input", () => {
+      terms.push(input.value);
+      if (input.value !== answer) return;
+      const box = f.doc.getElementById(input.getAttribute("aria-controls"));
+      const render = (labels) => {
+        box.replaceChildren(
+          ...labels.map((value) => {
+            const cell = f.doc.createElement("div");
+            cell.setAttribute("role", "gridcell");
+            cell.textContent = value;
+            cell.onclick = () => {
+              clicks.push(value);
+              input.value = value.split(",")[0];
+              input.closest(".input-row").classList.add("input-row--filled");
+              input.setAttribute("aria-expanded", "false");
+              box.remove();
+            };
+            return cell;
+          }),
+        );
+      };
+      // Opening the control starts the unfiltered request. Its response can
+      // arrive after typing, before the actual query response.
+      setTimeout(
+        () => render(Array.from({ length: 500 }, (_, i) => `Other ${i}, CA`)),
+        10,
+      );
+      setTimeout(() => render([label]), 50);
+    });
+    assert.equal(await chooseAnswer(input, answer), input);
+    assert.deepEqual(terms, [answer]);
+    assert.deepEqual(clicks, [label]);
+    assert.equal(f.reader.field(input).raw, answer);
+  });
+
+test("Oracle administrative geography commits the short model value from a full option label", async (t) => {
+  const f = fixture(
+    t,
+    '<div class="geo-hierarchy-form-element">' +
+      grid("region1", "County") +
+      "</div>",
+  );
+  const input = menu(f, ["Example County, CA"], {
+    commitValue: (label) => label.split(",")[0],
+  });
+  assert.equal(await chooseAnswer(input, "Example County, CA"), input);
+  assert.equal(f.reader.field(input).raw, "Example County");
+  assert.equal(f.reader.state().ready, true);
+});
+
 test("Oracle waits for a remote response beyond the old debounce allowance", async (t) => {
   const f = fixture(t, grid("educationalEstablishment", "School"));
   const input = menu(f, ["Old University"]);
