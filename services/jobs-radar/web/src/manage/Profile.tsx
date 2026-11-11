@@ -13,6 +13,7 @@ import { Choice, Dialog, Field, Menu, Upload, Toggle, download } from "./compone
 import { Tags } from "./ProfileWidgets";
 import { HistoryFields, readResume } from "./ProfileEditors";
 import { ProfilePersonal, ProfilePreferences } from "./ProfilePreferences";
+import { ProfileNotes } from "./ProfileNotes";
 export { NewProfile } from "./NewProfile";
 export { SaveField } from "./ProfileWidgets";
 const missingPaths = [
@@ -223,6 +224,7 @@ function ProfileForm({
                 ["experience", "经历"],
                 ["personal", "个人"],
                 ["preferences", "偏好"],
+                ["notes", "备注"],
               ].map(([id, label]) => (
                 <Tabs.Tab key={id} id={id}>
                   {label}
@@ -531,6 +533,17 @@ function ProfileForm({
           <Card id="preferences">
             <Card.Content>
               <ProfilePreferences p={p} onChange={setP} />
+            </Card.Content>
+          </Card>
+        </Tabs.Panel>
+        <Tabs.Panel
+          id="notes"
+          shouldForceMount
+          className="data-[inert=true]:hidden"
+        >
+          <Card id="notes">
+            <Card.Content>
+              <ProfileNotes p={p} onChange={setP} />
             </Card.Content>
           </Card>
         </Tabs.Panel>

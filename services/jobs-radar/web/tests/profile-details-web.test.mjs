@@ -60,3 +60,63 @@ test('clearance history replaces ambiguous default and eligibility remains indep
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
+
+const toggleFor=(h,text)=>[...h.w.document.querySelectorAll('[role="switch"]')].find(x=>x.closest('label')?.textContent.includes(text));
+test('the unrecorded-circumstances switch groups the categories it covers and keeps their stored choices',async()=>{
+ const h=await fixture({applicationData:{defaultAnswers:['government','terms']}});
+ try {
+  await click(h,'个人');
+  const master=()=>toggleFor(h,'资料里没写的特殊情况');
+  assert(master());assert.equal(master().checked,false);
+  assert.equal(toggleFor(h,'政府任职或政府官员关系').checked,true);
+  for(const label of ['竞业或其他限制义务','犯罪、制裁或除名','被解雇','亲属在职、利益冲突或外部兼职','内推：无']) assert(toggleFor(h,label),label);
+  master().click();await tick();
+  for(const label of ['政府任职或政府官员关系','竞业或其他限制义务','犯罪、制裁或除名','被解雇','亲属在职、利益冲突或外部兼职','内推：无']) assert(!toggleFor(h,label),label);
+  assert(h.w.document.body.textContent.includes('已包含这些单独的类别'));
+  assert(h.w.document.body.textContent.includes('安全许可：无'));
+  for(const label of ['背景调查与药检','常规招聘流程同意','联系现任或前任雇主']) assert(toggleFor(h,label),label);
+  assert.equal(toggleFor(h,'常规招聘流程同意').checked,true);
+  await click(h,'保存更改');await until(()=>h.writes.length===1);
+  assert.deepEqual(h.writes[0].profile.applicationData.defaultAnswers,['government','terms','unrecorded']);
+  master().click();await tick();
+  assert.equal(toggleFor(h,'政府任职或政府官员关系').checked,true);
+  await click(h,'保存更改');await until(()=>h.writes.length===2);
+  assert.deepEqual(h.writes[1].profile.applicationData.defaultAnswers,['government','terms']);
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('the clearance notice and replacement stay the same under the unrecorded-circumstances switch',async()=>{
+ const h=await fixture({applicationData:{defaultAnswers:['clearance','unrecorded']}});
+ try {
+  await click(h,'个人');
+  assert(h.w.document.body.textContent.includes('没有明确历史'));
+  await choose(h,'持有状态','从未持有');
+  await click(h,'保存更改');await until(()=>h.writes.length===1);
+  assert.equal(h.writes[0].profile.employmentData.usSecurityClearanceStatus,'Never held');
+  assert.deepEqual(h.writes[0].profile.applicationData.defaultAnswers,['unrecorded']);
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('notes are written per section and earlier notes stay in the unsorted section',async()=>{
+ const h=await fixture({applicationData:{aiNotes:'Synthetic earlier note.',pronouns:'They/them'}});
+ try {
+  await click(h,'备注');
+  const labels=['特殊情况（只写确实有的）','身份与自我认定','工作许可与签证','工作与经历','教育','偏好与安排','其他（未分类）'];
+  for(const label of labels) assert.equal(input(h,label)?.tagName,'TEXTAREA',label);
+  assert.equal(input(h,'其他（未分类）').value,'Synthetic earlier note.');
+  for(const label of labels.slice(0,6)) assert.equal(input(h,label).value,'');
+  await fill(h,'特殊情况（只写确实有的）','Synthetic circumstance.');
+  await fill(h,'教育','Synthetic education.');await fill(h,'教育','');
+  await click(h,'保存更改');await until(()=>h.writes.length===1);
+  assert.deepEqual(h.writes[0].profile.applicationData,{aiNotes:'Synthetic earlier note.',pronouns:'They/them',notes:{circumstances:'Synthetic circumstance.'}});
+  // Moving the earlier text into a section by hand empties the unsorted one.
+  await fill(h,'偏好与安排','Synthetic earlier note.');await fill(h,'其他（未分类）','');
+  await fill(h,'特殊情况（只写确实有的）','');
+  await click(h,'保存更改');await until(()=>h.writes.length===2);
+  assert.deepEqual(h.writes[1].profile.applicationData,{pronouns:'They/them',notes:{preferences:'Synthetic earlier note.'}});
+  await fill(h,'偏好与安排','');
+  await click(h,'保存更改');await until(()=>h.writes.length===3);
+  assert.deepEqual(h.writes[2].profile.applicationData,{pronouns:'They/them'});
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});

@@ -171,7 +171,7 @@ def create_server(store, origin=None):
 
     @operation_tool(annotations=read)
     def get_profiles(profile_id: str | None = None) -> dict[str, Any]:
-        """Read the same server Profile facts used by the extension, including applicationData and aiNotes supplemental information.
+        """Read the same server Profile facts used by the extension, including applicationData with its sectioned notes and unsorted aiNotes.
         Omit profile_id for metadata; pass the current application's Profile id for facts, last_sync, saved_answers and answer_policy.
         Keep full-time/Newgrad and internship/Intern facts and resumes separate. Excludes credentials and attachment binaries."""
         require('jobs:read')

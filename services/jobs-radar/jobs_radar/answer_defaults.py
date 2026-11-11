@@ -7,6 +7,9 @@ from .profile_contract import SCHEMA
 POLICY = json.loads(Path(__file__).with_name('answer-policy.json').read_text())['rules']
 FILLING_DEFAULTS = POLICY['fillingDefaults']
 DEFAULT_DESCRIPTIONS = POLICY['defaultDescriptions']
+# A declaration listed here states the declarations it covers; while it is enabled they are not repeated.
+DECLARATION_COVERS = SCHEMA['x-defaultAnswerCovers']
+NOTE_SECTIONS = POLICY['noteSections']
 OPTIONS = POLICY['answerOptions']
 # Profile choices rendered as settings below rather than as raw field values.
 SETTING_KEYS = ('experienceAnswers', 'marketingConsent', 'contactMethod', 'preferredLocations', 'certificationStatus',
@@ -97,7 +100,21 @@ def answering_settings(profile, today=None):
     return settings
 
 
+def declarations(profile):
+    """Fixed texts of the enabled standard declarations, in the applicant's order."""
+    enabled = (profile.get('applicationData') or {}).get('defaultAnswers') or []
+    covered = {key for cover in enabled for key in DECLARATION_COVERS.get(cover, ())}
+    return {key: DEFAULT_DESCRIPTIONS[key] for key in enabled if key in DEFAULT_DESCRIPTIONS and key not in covered}
+
+
+def note_sections(profile):
+    """The applicant's non-empty notes keyed by section; unsorted aiNotes are the 'other' section."""
+    app = profile.get('applicationData') or {}
+    notes = {**(app.get('notes') or {}), 'other': app.get('aiNotes')}
+    return {key: notes[key].strip() for key in NOTE_SECTIONS if (notes.get(key) or '').strip()}
+
+
 def default_categories(profile):
-    enabled = profile.get('applicationData', {}).get('defaultAnswers', [])
+    declared = declarations(profile)
     return {**filling_defaults(), **answering_settings(profile),
-            **{k: DEFAULT_DESCRIPTIONS.get(k, v) for k, v in SCHEMA['x-defaultAnswers'].items() if k in enabled}}
+            **{key: declared[key] for key in SCHEMA['x-defaultAnswers'] if key in declared}}

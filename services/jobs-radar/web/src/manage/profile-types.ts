@@ -104,6 +104,14 @@ export type Profile = {
   "pronouns"?: string;
   "interviewLanguage"?: string;
   "aiNotes"?: string;
+  "notes"?: {
+  "circumstances"?: string;
+  "identity"?: string;
+  "authorization"?: string;
+  "experience"?: string;
+  "education"?: string;
+  "preferences"?: string;
+};
   "sponsorshipNow"?: boolean;
   "sponsorshipFuture"?: boolean;
   "willingToRelocate"?: boolean;
@@ -116,7 +124,7 @@ export type Profile = {
   "preferredLocations"?: Array<string>;
   "certificationStatus"?: "" | "none" | "listed";
   "certifications"?: Array<string>;
-  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location" | "references" | "retention" | "arrangements">;
+  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location" | "references" | "retention" | "arrangements" | "unrecorded">;
   "defaultSource"?: string;
   "availableUntil"?: string;
 };
@@ -141,6 +149,14 @@ export type ApplicationDetails = {
   "pronouns"?: string;
   "interviewLanguage"?: string;
   "aiNotes"?: string;
+  "notes"?: {
+  "circumstances"?: string;
+  "identity"?: string;
+  "authorization"?: string;
+  "experience"?: string;
+  "education"?: string;
+  "preferences"?: string;
+};
   "sponsorshipNow"?: boolean;
   "sponsorshipFuture"?: boolean;
   "willingToRelocate"?: boolean;
@@ -153,7 +169,7 @@ export type ApplicationDetails = {
   "preferredLocations"?: Array<string>;
   "certificationStatus"?: "" | "none" | "listed";
   "certifications"?: Array<string>;
-  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location" | "references" | "retention" | "arrangements">;
+  "defaultAnswers"?: Array<"government" | "clearance" | "obligations" | "criminal" | "termination" | "conflicts" | "screening" | "referral" | "terms" | "requirements" | "location" | "references" | "retention" | "arrangements" | "unrecorded">;
   "defaultSource"?: string;
   "availableUntil"?: string;
 };

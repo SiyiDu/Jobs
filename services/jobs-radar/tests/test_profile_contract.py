@@ -41,6 +41,13 @@ def cases():
         ("unknown root", {"someOtherRoot": {}}, False),
         ("bad root", {"skillsData": False}, False),
         ("schema version is metadata", {"schema_version": 100}, False),
+        ("notes by section", {"applicationData": {"notes": {"circumstances": "Synthetic note", "education": ""}}}, True),
+        ("unsorted notes beside sections", {"applicationData": {"aiNotes": "Synthetic unsorted note", "notes": {"preferences": "Synthetic note"}}}, True),
+        ("unknown note section", {"applicationData": {"notes": {"misc": "Synthetic note"}}}, False),
+        ("note section is text", {"applicationData": {"notes": {"education": ["Synthetic note"]}}}, False),
+        ("notes are sections, not one text", {"applicationData": {"notes": "Synthetic note"}}, False),
+        ("note section over the limit", {"applicationData": {"notes": {"experience": "x" * 8001}}}, False),
+        ("unrecorded circumstances declaration", {"applicationData": {"defaultAnswers": ["government", "unrecorded"]}}, True),
     ]
     salary = dict(salaryPreference="custom", salaryCurrency="USD", salaryBaseRange="80000-100000")
     for name, change, valid in changes:

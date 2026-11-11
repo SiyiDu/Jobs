@@ -30,6 +30,29 @@ export function ProfilePersonal({
     }
     onChange(next);
   };
+  const labels: Record<string, string> = schema["x-defaultAnswers"];
+  // The unrecorded-circumstances declaration states these categories; their own choices stay stored.
+  const covered: string[] = schema["x-defaultAnswerCovers"].unrecorded;
+  const enabled = (key: string) =>
+    app.defaultAnswers?.includes(key as any) || false;
+  const toggle = (key: string, description?: string) => (
+    <div key={key}>
+      <Toggle
+        label={labels[key]}
+        description={description}
+        value={enabled(key)}
+        onChange={(on) =>
+          set(
+            "applicationData",
+            "defaultAnswers",
+            on
+              ? [...(app.defaultAnswers || []), key]
+              : (app.defaultAnswers || []).filter((v) => v !== key),
+          )
+        }
+      />
+    </div>
+  );
   return (
     <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -202,23 +225,23 @@ export function ProfilePersonal({
         <p className="text-sm text-muted">
           启用的类别在资料和同题旧回答都没有答案时使用，可逐类关闭。
         </p>
-        {Object.entries(schema["x-defaultAnswers"]).filter(([key]) => key !== "clearance").map(([key, label]) => (
-          <div key={key}>
-            <Toggle
-              label={label}
-              value={app.defaultAnswers?.includes(key as any) || false}
-              onChange={(enabled) =>
-                set(
-                  "applicationData",
-                  "defaultAnswers",
-                  enabled
-                    ? [...(app.defaultAnswers || []), key]
-                    : (app.defaultAnswers || []).filter((v) => v !== key),
-                )
-              }
-            />
-          </div>
-        ))}
+        {toggle(
+          "unrecorded",
+          "问到我是否有某种特殊情况，而资料、备注和已存回答里都没有记录时，按“没有”回答。特殊情况指：在雇主处或与政府官员有亲属或其他关系、政府或军队任职、安全许可、限制性协议、法律或纪律记录、被辞退、制裁、利益冲突、内推，以及同类的其他情况。记录了的情况按记录回答；工作许可、担保、年龄、学历学位、经验和自我认定按各自的条目和设置回答。",
+        )}
+        <div className="space-y-3 border-l border-separator pl-4">
+          {enabled("unrecorded") ? (
+            <p className="text-sm text-muted">
+              已包含这些单独的类别，它们原来的开关状态保留不变：
+              {covered.map((key) => labels[key]).join("；")}
+            </p>
+          ) : (
+            covered.filter((key) => key !== "clearance").map((key) => toggle(key))
+          )}
+        </div>
+        {Object.keys(labels)
+          .filter((key) => key !== "unrecorded" && !covered.includes(key))
+          .map((key) => toggle(key))}
       </div>
     </div>
   );
