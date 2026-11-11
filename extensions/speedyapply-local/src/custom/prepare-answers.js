@@ -67,6 +67,10 @@ export async function prepareAnswerBatch(
     isChoice,
     leave,
     note,
+    // The direct path: what the page's structure says about a field, and one
+    // more look at a list that had not loaded.
+    extras = undefined,
+    retryOptions = false,
   },
 ) {
   let submitted = [];
@@ -117,8 +121,16 @@ export async function prepareAnswerBatch(
       !options.length &&
       ["combobox", "search-choice"].includes(row.public.type);
     if (isChoice(row) && !options.length && !search) {
+      // The options are an input the page still owes; read them once more
+      // before the question is the person's.
+      if (retryOptions && !record.optionsRetried) {
+        record.optionsRetried = true;
+        record.aiTried = false;
+        note("auto_options_retry", row.node, "No exact options");
+        continue;
+      }
       note("auto_unhandled_control", row.node, "No exact options");
-      leave(row, "No exact options");
+      leave(row, retryOptions ? "unsupported_control" : "No exact options");
       continue;
     }
     if (isChoice(row)) {
@@ -148,6 +160,7 @@ export async function prepareAnswerBatch(
           description.length <= FIELD_DESCRIPTION_LIMIT
             ? description
             : row.description,
+        ...(extras?.(row, record) || {}),
       },
     });
   }

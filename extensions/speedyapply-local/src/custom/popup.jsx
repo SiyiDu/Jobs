@@ -17,6 +17,7 @@ import { PanelProgress } from "./panel-progress.jsx";
 import { OtherPages } from "./panel-pages.jsx";
 import { PopupAccount } from "./popup-account.jsx";
 import { AutoCloseSetting } from "./popup-auto-close.jsx";
+import { AnswerFlowSetting } from "./popup-answer-flow.jsx";
 
 function useController(create, initial) {
   const [state, setState] = useState(initial);
@@ -158,6 +159,9 @@ export function Popup() {
                 <Dropdown.Item id="auto-close" textValue="自动关闭已结束页面">
                   <Label>自动关闭已结束页面</Label>
                 </Dropdown.Item>
+                <Dropdown.Item id="answer-flow" textValue="新答题流程（试用）">
+                  <Label>新答题流程（试用）</Label>
+                </Dropdown.Item>
                 <Dropdown.Item id="diagnostics" textValue="填写诊断">
                   <Label>填写诊断</Label>
                 </Dropdown.Item>
@@ -278,12 +282,16 @@ export function Popup() {
                   ? "本页账号"
                   : dialog === "auto-close"
                     ? "自动关闭"
-                    : "当前岗位"}
+                    : dialog === "answer-flow"
+                      ? "新答题流程（试用）"
+                      : "当前岗位"}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
               {dialog === "auto-close" ? (
                 <AutoCloseSetting />
+              ) : dialog === "answer-flow" ? (
+                <AnswerFlowSetting platform="workday" name="Workday" />
               ) : dialog === "account" ? (
                 <PopupAccount />
               ) : (

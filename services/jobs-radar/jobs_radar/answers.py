@@ -9,6 +9,9 @@ class Answers:
 
     async def generate(self, payload, client=None):
         engine = await database(SimpleAnswers, self.store)
+        if isinstance(payload,dict) and 'rows' in payload:
+            from . import block_plans
+            return await block_plans.generate(self.store,payload,client)
         if isinstance(payload,dict) and 'fields' in payload: return await engine.generate(payload,client)
         prompt = payload.get('prompt')
         if not isinstance(prompt,str) or not 1 <= len(prompt) <= 8000: raise ValueError('题目为空或过长')

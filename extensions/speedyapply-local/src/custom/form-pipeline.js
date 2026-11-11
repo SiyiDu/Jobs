@@ -720,6 +720,17 @@ export function initializeFormPipeline() {
           results.push(null);
           continue;
         }
+        // What the page's structure says about this field travels with it:
+        // the Profile entry a bound field holds and the record of its row. A
+        // later answerer is told; neither decides an answer.
+        if (binding.fact || binding.record || binding.bound)
+          Object.assign(active?.ledger?.get(node) || {}, {
+            place: {
+              bound: true,
+              ...(binding.fact ? { fact: binding.fact } : {}),
+              ...(binding.record ? { record: binding.record } : {}),
+            },
+          });
         const answer =
           binding.answers ||
           (typeof binding.answer === "function"
@@ -749,6 +760,23 @@ export function initializeFormPipeline() {
             node,
             binding.name + ": " + result.reason.slice(0, 120),
           );
+        // On the direct path a binding that found no equal option leaves its
+        // search terms, so the field's candidates are read with them.
+        const spec = !result.ok && !binding.answers && answer;
+        if (
+          spec &&
+          typeof spec === "object" &&
+          JobsControlFields.directAnswers(node.ownerDocument) &&
+          active?.ledger
+        ) {
+          const record = active.ledger.get(node);
+          record.hint ||= {
+            optionSpec: spec,
+            ...(typeof (spec.query ?? spec.answer) === "string"
+              ? { answer: spec.query ?? spec.answer }
+              : {}),
+          };
+        }
         results.push(result.ok ? result.node : null);
         if (result.ok && binding.after) await binding.after(node, canProceed);
       }
@@ -804,6 +832,59 @@ export function initializeFormPipeline() {
       );
       return done?.ready === true;
     }
+    // The record a row of a repeated section holds, for every field inside
+    // it; an index of null says the row holds none of the Profile's records.
+    const places = new WeakMap();
+    function place(scope, record) {
+      if (scope && record) places.set(scope, record);
+    }
+    function placeOf(node) {
+      for (
+        let current = node;
+        current;
+        current = current.parentNode || current.host
+      )
+        if (places.has(current)) return places.get(current);
+      return null;
+    }
+    // What a field already holds before a binding looks at it, and whose it is:
+    // the operator's, this run's own write, or of unknown origin.
+    function existing(node) {
+      const root = active?.root || node.ownerDocument,
+        reader = JobsControlFields.create(
+          root.ownerDocument || root,
+          () => root,
+        ),
+        row = reader
+          .scan()
+          .find((item) => item.node === node || item.group?.includes(node)),
+        record = row && active?.ledger?.peek(row.node);
+      return {
+        row: row || null,
+        filled: !!row?.public.filled,
+        value: row?.public.filled
+          ? (reader.response(row)?.response ?? String(row.raw ?? ""))
+          : "",
+        taken: record?.taken === true,
+        own: !!record && record.state === "decided" && !record.taken,
+      };
+    }
+    // A value the page already holds states something else than the Profile:
+    // the run shows both and the person decides. Nothing is overwritten.
+    function conflict(node, intended, kind = "value") {
+      note("auto_record_conflict", node, kind);
+      return active?.conflict?.(node, intended, kind) === true;
+    }
+    // The node a binding names, or null: for a caller that looks at a field
+    // before deciding whether to bind it.
+    function find(binding) {
+      try {
+        const node = locate(binding.find);
+        return node && inScope(active?.root, node) ? node : null;
+      } catch {
+        return null;
+      }
+    }
     // Answers a person typed for questions the rules did not answer, for the
     // original saved-response capture at submit.
     function unresolved(root, answered) {
@@ -831,6 +912,11 @@ export function initializeFormPipeline() {
       },
       bind,
       write,
+      place,
+      placeOf,
+      existing,
+      conflict,
+      find,
       unresolved,
       settled,
       held,

@@ -108,6 +108,11 @@ export function reviewFailure(code) {
   };
   // Left unwritten while the page was not ready: still the person's to fill.
   const pending = {
+    not_offered: "搜索没有找到对应的选项，这个列表里可能没有，请在网页上查看。",
+    answer_unsure: "信息齐全但 AI 仍没有把握，请你决定。",
+    record_conflict: "页面上已有的值和资料不同，请你确认用哪一个。",
+    record_unplaced:
+      "这一行没有对上资料里的任何一条记录，插件不填这一行的空格，请你填写或删掉这一行。",
     readiness_timeout: "页面一直没有稳定，插件没有写这道题，请手动填写。",
     page_unconfirmed:
       "前面有答案网站还没确认保存，插件暂停写入这道题。请先在网页上检查前面的题。",

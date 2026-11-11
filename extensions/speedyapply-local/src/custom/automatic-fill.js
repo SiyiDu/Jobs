@@ -4,6 +4,7 @@ import { stableStringify } from "./stable-value.js";
 import { watchHumanVerification } from "./human-verification.js";
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
 import { searchAnswerSpec } from "./search-answer.js";
+import { profileEntry } from "./profile-entry.js";
 import {
   prepareAnswerBatch,
   handleAnswerWriteFailure,
@@ -564,6 +565,22 @@ export function initializeAutomaticFill() {
       const binding = () => operation.verify({ fresh: false });
       const literal = (answer) =>
         JobsProfileAnswers.literalSpec("known-answer", answer);
+      // The direct path has two answerers and no rule layer between them: the
+      // page's bindings by position, then the answer service for every other
+      // field. One application keeps one path (the adapter names it).
+      const direct = JobsControlFields.directAnswers(
+        root.ownerDocument || document,
+      );
+      if (direct) resolveAnswers = null;
+      note("auto_answer_flow", null, direct ? "direct" : "rules");
+      const wants = (row) =>
+        direct
+          ? JobsControlFields.needsAnswer({
+              ...row.public,
+              required: true,
+              supplement: true,
+            })
+          : supplement(row);
       const isCheckbox = (row) =>
         ["checkbox", "custom-checkbox"].includes(row.public.type);
       // A fill step can report what it could not complete (an upload never
@@ -586,6 +603,52 @@ export function initializeAutomaticFill() {
           ...options,
         });
       };
+      // A value the page already holds states something else than the
+      // Profile. It stays; the review card shows the Profile's value and the
+      // person decides.
+      const conflict = (node, intended, kind = "value") => {
+        const row = reader
+          .scan()
+          .find((item) => item.node === node || item.group?.includes(node));
+        if (!row || book.taken(row.node)) return false;
+        const record = book.entry(row);
+        if (record.card) return true;
+        record.reason = "record_conflict";
+        const shown = String(intended ?? "").slice(0, 200);
+        toCard(row, {
+          source: "unknown",
+          needsConfirmation: true,
+          reason:
+            kind === "duplicate"
+              ? `这一行和前面的另一行说的是资料里的同一条经历（${shown}）。请在网页上删掉多余的一行，或确认保留。`
+              : kind === "unmatched"
+                ? `分不清这一行对应资料里的哪一条经历。请在网页上核对这一行；资料里的经历有：${shown}。`
+                : `页面上已有的值和资料不同。资料里是「${shown}」。保留页面上的值就直接确认；要改成资料的值，请在这里修改。`,
+        });
+        return true;
+      };
+      // A search that found nothing: the list had not answered, the term was
+      // wrong for this catalog, or the catalog does not offer the answer.
+      function searchGap(row, answer) {
+        const state = JobsControlFields.searchState(row.node);
+        if (!state || state === "results") return false;
+        if (state === "unavailable") {
+          leave(row, "readiness_timeout", { questionZh: answer.questionZh });
+          return true;
+        }
+        const record = book.entry(row);
+        record.searched = [...(record.searched || []), String(answer.value)];
+        if (record.searched.length >= 3) {
+          leave(row, "not_offered", {
+            questionZh: answer.questionZh,
+            reason: `搜索了「${record.searched.join("」「").slice(0, 200)}」都没有结果，这个列表里可能没有对应的选项，请在网页上查看。`,
+          });
+          return true;
+        }
+        record.aiTried = false;
+        note("auto_search_retry", row.node, String(record.searched.length));
+        return true;
+      }
       function omit(row, answer) {
         if (!book.omit(row, answer.reason, answer.interruptionReason)) return;
         toCard(row, {
@@ -862,7 +925,7 @@ export function initializeAutomaticFill() {
           );
           const filled = await operation.write(() =>
             JobsFormPipeline.within(
-              { root, ledger: book, canProceed: current, canFill },
+              { root, ledger: book, canProceed: current, canFill, conflict },
               () => {
                 assertCurrent();
                 return fill(current);
@@ -986,6 +1049,21 @@ export function initializeAutomaticFill() {
             isChoice,
             leave,
             note,
+            ...(direct
+              ? {
+                  retryOptions: true,
+                  extras: (row, record) => {
+                    const held = JobsFormPipeline.placeOf(row.node);
+                    return {
+                      ...(held ? { record: held } : {}),
+                      ...(record.place || {}),
+                      ...(record.searched?.length
+                        ? { searched: record.searched.slice(-5) }
+                        : {}),
+                    };
+                  },
+                }
+              : {}),
           });
         }
         // Request one bounded batch and commit each answer through the shared ledger.
@@ -1008,6 +1086,7 @@ export function initializeAutomaticFill() {
               type: "jobs:auto-answers",
               profileStamp: stamp,
               fields: submitted.map((item) => item.field),
+              ...(direct ? { entryAnswers: true } : {}),
               formContext,
               formDocument: form,
               jobTitle: (
@@ -1031,7 +1110,7 @@ export function initializeAutomaticFill() {
           await binding();
           flow.move("writing");
           setMessage("ai-filling");
-          for (const answer of answers) {
+          for (let answer of answers) {
             const rationale =
               answer.interruptionReason ||
               (answer.kind === "draft" ? "draft" : "ai_answer");
@@ -1041,6 +1120,42 @@ export function initializeAutomaticFill() {
             const row = await unchanged(previous.row, previous.shape);
             if (!row) {
               book.entry(previous.row).aiTried = false;
+              continue;
+            }
+            // The service chose a Profile entry; this page's snapshot holds
+            // its value.
+            if (direct && answer.kind === "entry") {
+              const value = matchesAnswerRequest(answer, previous.field)
+                ? profileEntry(profile, answer.entry)
+                : null;
+              if (value === null) {
+                if (row.public.required)
+                  leave(row, "missing_fact", { questionZh: answer.questionZh });
+                else book.entry(row).state = "omitted";
+                continue;
+              }
+              answer = {
+                ...answer,
+                kind: "answer",
+                value,
+                requestBinding: {
+                  ...answer.requestBinding,
+                  kind: "answer",
+                  value: stableStringify(value),
+                },
+              };
+            }
+            // A declared optional blank takes a recorded fact or the person's
+            // own earlier answer, never an inferred one.
+            if (
+              direct &&
+              !row.public.required &&
+              row.public.supplement === false &&
+              !book.entry(row).place?.bound &&
+              !["profile", "saved"].includes(answer.source)
+            ) {
+              book.entry(row).state = "omitted";
+              note("auto_optional_skipped", row.node, "unsupported_optional");
               continue;
             }
             if (
@@ -1104,11 +1219,20 @@ export function initializeAutomaticFill() {
               leave(row, "answer_invalid", { questionZh: answer.questionZh });
               continue;
             }
-            const searchSpec = searchAnswerSpec(
-              answer,
-              previous.field,
-              profile,
-            );
+            // On the direct path the searched phrase is only a query; the
+            // candidates it lists are chosen from afterwards.
+            const searchSpec = !direct
+              ? searchAnswerSpec(answer, previous.field, profile)
+              : previous.field.type === "search-choice" &&
+                  matchesAnswerRequest(answer, previous.field) &&
+                  typeof answer.value === "string" &&
+                  answer.value.trim()
+                ? {
+                    tiers: [[answer.value]],
+                    answer: answer.value,
+                    query: answer.value,
+                  }
+                : null;
             if (previous.field.type === "search-choice" && !searchSpec) {
               leave(row, "control_failure");
               continue;
@@ -1138,6 +1262,12 @@ export function initializeAutomaticFill() {
               reader.scan().find((item) => item.node === row.node) || row;
             // Changed candidates get a fresh answer; one field never stops the others.
             if (!outcome.ok) {
+              if (
+                direct &&
+                previous.field.type === "search-choice" &&
+                searchGap(after, answer)
+              )
+                continue;
               handleAnswerWriteFailure(
                 after,
                 previous.field,
@@ -1202,12 +1332,21 @@ export function initializeAutomaticFill() {
               const record = book.peek(row.node);
               return (
                 canFill(row.node, row.public) &&
-                supplement(row) &&
+                wants(row) &&
                 !record?.aiTried &&
                 !record?.card &&
                 record?.state !== "omitted"
               );
             };
+            // A row of a repeated section that holds none of the Profile's
+            // records is the person's: no other record answers its blanks.
+            if (direct)
+              for (const row of rows)
+                if (
+                  pending(row) &&
+                  JobsFormPipeline.placeOf(row.node)?.index === null
+                )
+                  leave(row, "record_unplaced");
             note(
               "auto_fields_scanned",
               null,

@@ -93,10 +93,15 @@ export function initializeAutomaticBackground() {
     JobsAnswerContext = Object.freeze({ create: context });
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (
-        !["jobs:auto-answers", "jobs:account-consents"].includes(message?.type)
+        ![
+          "jobs:auto-answers",
+          "jobs:account-consents",
+          "jobs:block-plan",
+        ].includes(message?.type)
       )
         return;
-      const accountConsent = message.type === "jobs:account-consents";
+      const accountConsent = message.type === "jobs:account-consents",
+        blockPlan = message.type === "jobs:block-plan";
       const run = async () => {
         if (sender.id !== chrome.runtime.id || !sender.tab?.id)
           throw Error("Application tab required");
@@ -129,6 +134,23 @@ export function initializeAutomaticBackground() {
                 message.profileStamp)
           )
             throw Error("本页 Profile 已改变");
+          // Which Profile record each existing row of a repeated section
+          // states: the same bound Profile, endpoint and document checks.
+          if (blockPlan) {
+            const result = await JobsSync.generateAnswer({
+              answerProtocol: ANSWER_PROTOCOL,
+              profileId: bound.id,
+              profileVersion: bound.lastSync,
+              recordList: message.recordList,
+              rows: message.rows,
+            });
+            await operation.verify();
+            return {
+              ...result,
+              profileId: bound.id,
+              profileVersion: bound.lastSync,
+            };
+          }
           // Account consent shares the Profile/default preferences and endpoint,
           // without sending account inputs or a Profile to the content script.
           const fields = accountConsent
@@ -161,6 +183,11 @@ export function initializeAutomaticBackground() {
                 ...(accountConsent ? [] : message.formContext || []),
               ]) || "",
             fields,
+            // The page fills Profile entries itself and commits a chosen
+            // candidate as it is (the direct answer path).
+            ...(!accountConsent && message.entryAnswers === true
+              ? { entryAnswers: true }
+              : {}),
             formContext: accountConsent ? undefined : message.formContext,
             formDocument: accountConsent ? undefined : message.formDocument,
             // Calendar facts come from the extension, not page text or the model.

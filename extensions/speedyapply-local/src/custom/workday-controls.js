@@ -300,9 +300,22 @@ export function initializeWorkdayControls() {
       }
       return found.filter((option) => norm(option.label) === norm(answer));
     }
+    // What the last search of a prompt found: results, a list that answered
+    // with none, or no answer from the page before the deadline.
+    const searchStates = new WeakMap();
     async function search(node, answer, current, policy = {}) {
+      const found = await searchPrompt(node, answer, current, policy);
+      if (current() && searchStates.get(node)?.query !== answer)
+        searchStates.set(node, {
+          query: answer,
+          state: found.length ? "results" : "unavailable",
+        });
+      return found;
+    }
+    async function searchPrompt(node, answer, current, policy = {}) {
       if (!current()) return [];
       cache.delete(node);
+      searchStates.delete(node);
       const note = (type, detail) => JobsDiagnostics?.note(type, node, detail);
       if (!popupHosts(node).length) JobsPageActions.click(node);
       // The search is a native input write without key events or blur, then one
@@ -396,6 +409,15 @@ export function initializeWorkdayControls() {
         return [];
       }
       note("auto_prompt_results", "Current search response observed");
+      searchStates.set(node, {
+        query: answer,
+        // A prompt that took the searched value as its selection answered too.
+        state:
+          response.length ||
+          value(node).some((label) => norm(label) === norm(answer))
+            ? "results"
+            : "empty",
+      });
       if (!response.length) return response;
       // Each virtual window is a separate page response. Charging all windows
       // to the initial search deadline loses valid late candidates, especially
@@ -1465,6 +1487,7 @@ export function initializeWorkdayControls() {
       multiple,
       expect,
       selectionValid,
+      searchState: (node) => searchStates.get(node)?.state || null,
     });
   })();
 }
