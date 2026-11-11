@@ -6,13 +6,13 @@ import time
 import uuid
 from datetime import date, datetime, timezone
 import httpx
-from . import ai_answers, decision_answers, entry_answers
+from . import ai_answers, decision_answers
 from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
-from .luna_screening import MODEL, ScreeningError, api_key
+from .luna_screening import MODEL, api_key
 from .answer_defaults import POLICY, academic_year
 from .profile_text import render_profile
 from .profiles import Profiles
@@ -44,14 +44,9 @@ class SimpleAnswers:
             if _exact_date(supplied): today = supplied
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context)
-        # A client that fills Profile entries itself gets entry answers and the
-        # interface's full choice limit; its answers are cached apart.
-        entry_mode = payload.get('entryAnswers') is True
-        direct = (lambda f: decision_answers.within(f,decision_answers.ENTRY_MAX_OPTIONS)) if entry_mode else decision_answers.eligible
         cache = await database(AnswerCache,self.store,[pid,version,digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
             decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
-            academic_year(date.fromisoformat(today)),
-            *([entry_answers.VERSION,entry_answers.THRESHOLD,entry_answers.FORM_THRESHOLD,digest(entry_answers.GUIDANCE)] if entry_mode else [])])
+            academic_year(date.fromisoformat(today))])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
         job['applicationHistory'] = await database(application_history,self.store,context)
@@ -87,25 +82,21 @@ class SimpleAnswers:
         async def run(active):
             if pending:
                 if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
-                decided = [f for f in pending if direct(f)]
-                modeled = [f for f in pending if not direct(f)]
-                day = date.fromisoformat(today)
+                decided = [f for f in pending if decision_answers.eligible(f)]
+                modeled = [f for f in pending if not decision_answers.eligible(f)]
                 shared = {'profile':readable,'pastAnswers':memory.candidates(),'job':context,
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
-                if active: usage.update(modelCalls=bool(decided)+(0 if entry_mode else bool(modeled)),modelFields=len(pending))
+                if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))
                 def unavailable(field, failure):
                     return result(field,pid,version,interruptionReason=failure,reasonZh={
                         'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
                         'answer_missing':'AI 没有返回这道题的有效回答，请重试'}[failure])
                 async def model():
-                    modeled = await entries()
                     if not modeled: return
                     failure = 'ai_unavailable'; generated = {}
-                    if active and entry_mode: usage['modelCalls'] += 1
                     if active:
                         try:
-                            shown = [entry_answers.with_search_note(f) for f in modeled]
-                            body = await ai_answers.generate(active,MODEL,modeled,{**shared,'fields':shown})
+                            body = await ai_answers.generate(active,MODEL,modeled,{**shared,'fields':modeled})
                             generated = ai_answers.model_rows(body,modeled)
                             failure = 'answer_missing'
                         except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
@@ -115,27 +106,14 @@ class SimpleAnswers:
                         dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                         raw = generated.get(field['fieldId'])
                         answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)
-                async def entries():
-                    """Typed fields that ask for a stored fact are answered here; the rest need written text."""
-                    typed = [f for f in modeled if entry_answers.eligible(f)] if entry_mode and active else []
-                    if not typed: return modeled
-                    usage['modelCalls'] += 1
-                    try:
-                        rows, asked_form = await entry_answers.answer(active,typed,profile,shared,pid,version,day)
-                        answers.update(rows); usage['modelCalls'] += asked_form
-                    except ScreeningError as error:
-                        failures.append(record_failure(error,rid,'entries'))
-                        for field in typed: answers[field['fieldId']] = unavailable(field,'ai_unavailable')
-                    return [f for f in modeled if f['fieldId'] not in answers]
                 async def decide():
                     if not decided: return
                     rows = None
                     if active:
-                        place = (lambda field: entry_answers.context(field,profile,day)) if entry_mode else None
-                        try: rows = await decision_answers.decide(active,MODEL,decided,shared,place)
+                        try: rows = await decision_answers.decide(active,MODEL,decided,shared)
                         except ValueError as error: failures.append(record_failure(error,rid,'decisions'))
                     for field in decided:
-                        answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version,reasons=entry_mode)
+                        answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
                 await asyncio.gather(model(),decide())
                 for field in pending:

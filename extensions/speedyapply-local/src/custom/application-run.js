@@ -30,25 +30,7 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, answerFlow?:Record<string,string>}} ApplicationRecord */
-
-// The platforms being moved to the direct answer path, each with the
-// website's 平台 switch that turns it on (settings-switches.ts).
-const directSwitches = { workday: "workdayDirectAnswers" };
-// The answer path is chosen per platform in the settings and fixed for one
-// application when it starts: every step and tab of it uses the same path.
-async function chosenAnswerFlow() {
-  const { settings } =
-    /** @type {{settings?:{autofillSettings?:Record<string,unknown>}}} */ (
-      await chrome.storage.local.get("settings")
-    );
-  const flags = settings?.autofillSettings || {};
-  return Object.fromEntries(
-    Object.entries(directSwitches)
-      .filter(([, flag]) => flags[flag] === true)
-      .map(([platform]) => [platform, "direct"]),
-  );
-}
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string}} ApplicationRecord */
 
 function scope(url) {
   const key = JobsJobMatch.key(leverReceiptJobUrl(url) || url);
@@ -137,7 +119,6 @@ async function changeApplication(tabId, url, action) {
       ...(record?.id ? { id: record.id } : {}),
       fromJobs: !!record?.fromJobs,
       entered: !!record?.entered && record.entered === posting(url),
-      ...(record?.answerFlow ? { answerFlow: record.answerFlow } : {}),
     };
   if (action === "enter") {
     if (record?.state !== "started" || (await queue()).state !== "started")
@@ -150,29 +131,23 @@ async function changeApplication(tabId, url, action) {
   }
   const state = states[action];
   if (!state) throw Error("Unknown application action");
-  const continued = !!record?.id && record.state !== "finished";
-  // An application keeps the path it started with; the usual path is not
-  // written down.
-  const answerFlow = continued ? record.answerFlow : await chosenAnswerFlow();
-  const { answerFlow: _previous, ...kept } = record || {};
-  record = /** @type {ApplicationRecord} */ ({
-    ...kept,
+  record = {
+    ...record,
     ...(record?.state ? {} : current),
     // Starting again after a receipt is another application.
-    id: continued ? record.id : crypto.randomUUID(),
-    ...(answerFlow && Object.keys(answerFlow).length ? { answerFlow } : {}),
+    id:
+      record?.id && record.state !== "finished"
+        ? record.id
+        : crypto.randomUUID(),
     state,
     at: Date.now(),
-  });
+  };
   await applicationStorage.set({ [key]: record });
-  const claimed = await companyApplication(tabId, record.queueScope, "claim", {
+  return companyApplication(tabId, record.queueScope, "claim", {
     paused: state === "paused",
     application: record.id,
     resume: action !== "pause",
   });
-  return record.answerFlow
-    ? { ...claimed, answerFlow: record.answerFlow }
-    : claimed;
 }
 
 // A tab opened from the Jobs website is an application Jobs started; a tab an

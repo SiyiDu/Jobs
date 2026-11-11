@@ -37,8 +37,7 @@ export function matchesAnswerRequest(answer, field) {
   const binding = answer.requestBinding;
   return (
     !!binding &&
-    // "entry" names a Profile entry the page fills from its own snapshot.
-    ["answer", "draft", "entry"].includes(answer.kind) &&
+    ["answer", "draft"].includes(answer.kind) &&
     binding.kind === answer.kind &&
     binding.field === stableStringify(evidenceField(field)) &&
     binding.value === stableStringify(answer.value)

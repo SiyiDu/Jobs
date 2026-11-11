@@ -483,13 +483,12 @@ async function send(message) {
 async function applicationState(config, entering) {
   const message = { type: "jobs:application-run" };
   const read = await send({ ...message, action: "read" });
-  if (read?.state) return { state: read.state, answerFlow: read.answerFlow };
-  if (config?.autofillSettings?.autoStart === false) return { state: "ready" };
-  if (entering && !read?.fromJobs) return { state: "ready" };
+  if (read?.state) return read.state;
+  if (config?.autofillSettings?.autoStart === false) return "ready";
+  if (entering && !read?.fromJobs) return "ready";
   const started = await send({ ...message, action: "start" });
   if (!started?.state) throw Error("申请队列暂时不可用");
-  // The answer path the application started with travels with its state.
-  return { state: started.state, answerFlow: started.answerFlow };
+  return started.state;
 }
 const runActions = {
   start: ["ready"],
@@ -601,8 +600,7 @@ export async function startPage(
       void present("idle");
       return true;
     }
-    const application = await applicationState(config, entering),
-      run = application.state;
+    const run = await applicationState(config, entering);
     if (context.isInvalid) return true;
     context.run = run;
     if (context.announcedRun && context.announcedRun !== run) {
@@ -650,9 +648,6 @@ export async function startPage(
     const options = {
       ctx: context,
       setMessage: present,
-      // The answer path this application started with, for this platform.
-      answerFlow:
-        application.answerFlow?.[route.id] === "direct" ? "direct" : "rules",
       autofillSettings: config.autofillSettings,
       accountSettings: {
         ...config.accountSettings,

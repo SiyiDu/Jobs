@@ -192,15 +192,6 @@ export function initializeControlFields() {
     // A control claimed by two site components keeps the first owner and leaves
     // one diagnostic record, so an overlap is visible rather than silent.
     const conflicts = new WeakMap();
-    // One application uses one answer path from start to end. Its adapter
-    // names the path for the document before the first run; "direct" answers
-    // without the local question rules and commits chosen candidates as they
-    // are. A document nobody named uses the rules.
-    const answerFlows = new WeakMap(),
-      observedQueries = new WeakMap();
-    const setAnswerFlow = (doc, flow) =>
-      answerFlows.set(doc, flow === "direct" ? "direct" : "rules");
-    const directAnswers = (doc) => answerFlows.get(doc) === "direct";
     function component(node) {
       let owner = null,
         fallback = null;
@@ -469,10 +460,8 @@ export function initializeControlFields() {
               term,
             );
             if (!current()) return [];
-            if (found.length && (!options.length || term === "")) {
+            if (found.length && (!options.length || term === ""))
               options = found;
-              observedQueries.set(row.node, term);
-            }
             if (
               found.length &&
               (!context.optionSpec ||
@@ -482,7 +471,6 @@ export function initializeControlFields() {
                 ))
             ) {
               options = found;
-              observedQueries.set(row.node, term);
               break;
             }
           }
@@ -1749,8 +1737,6 @@ export function initializeControlFields() {
       )
         .scan()
         .find((item) => item.node === node || item.group?.includes(node));
-      const exact = directAnswers(node.ownerDocument),
-        searched = observedQueries.get(row?.node || node);
       const one = (item) => {
         const label =
           typeof item === "boolean"
@@ -1759,16 +1745,6 @@ export function initializeControlFields() {
               : "No"
             : (row?.public.options?.find((option) => option.value === item)
                 ?.label ?? item);
-        // On the direct path the answer is the candidate that was chosen: it
-        // is committed under its own label, found again with the search term
-        // that listed it, and never matched a second time by meaning.
-        if (exact)
-          return {
-            ...JobsOptionMatch.spec(label),
-            answer: label,
-            literal: true,
-            ...(searched ? { query: searched } : {}),
-          };
         const spec =
           JobsProfileAnswers?.knownSpec?.(
             row?.public.question || "",
@@ -2601,10 +2577,6 @@ export function initializeControlFields() {
     // chooseSpec transaction records the complete answer and final page result.
     JobsControlFields = {
       create,
-      setAnswerFlow,
-      directAnswers,
-      observedQuery: (node) => observedQueries.get(node),
-      searchState: (node) => component(node)?.api.searchState?.(node) || null,
       beginEntry: (scope) => entryScopes.set(scope, {}),
       entryScope,
       dispose,

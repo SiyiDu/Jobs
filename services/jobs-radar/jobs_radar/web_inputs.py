@@ -90,11 +90,6 @@ class AnswerJobRequest(RequestModel):
     jobUrl: str | None = None
     jobCountry: str | None = None
     reviewSuggestions: bool = False  # Accepted for old clients; never enables proposals.
-    # The client can fill a Profile entry it holds and commits a chosen candidate as it is.
-    entryAnswers: bool = False
-    # Existing rows of a repeated section, to be matched to the records of one Profile list.
-    rows: list[dict[str, Any]] | None = None
-    recordList: str | None = None
 
 
 class BoardAction(RequestModel):

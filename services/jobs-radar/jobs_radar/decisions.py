@@ -21,15 +21,16 @@ def choice(name, instructions, choices):
             'choices': [{'value': value, 'description': description} for value, description in choices.items()]}
 
 
-def request(guidance, subject, questions):
-    if not 1 <= len(questions) <= MAX_QUESTIONS: raise ScreeningError('batch_limit')
-    return {'model': MODEL, 'questions': questions,
-            'input': [{'role': 'developer', 'content': guidance}, {'role': 'user', 'content': subject}]}
-
-
-def answers(response, questions):
+def ask(client, guidance, subject, questions):
     """Answers in question order as (choice, confidence), or None for a
     question without a usable answer. Provider failures raise ScreeningError."""
+    if not 1 <= len(questions) <= MAX_QUESTIONS: raise ScreeningError('batch_limit')
+    try:
+        response = client.post(ENDPOINT, json={
+            'model': MODEL, 'questions': questions,
+            'input': [{'role': 'developer', 'content': guidance}, {'role': 'user', 'content': subject}]})
+    except httpx.RequestError as exc:
+        raise ScreeningError('provider_transport') from exc
     # Never log a response body, request headers, or arbitrary provider exceptions.
     if response.status_code != 200:
         provider_code = None
@@ -45,34 +46,15 @@ def answers(response, questions):
         raise ScreeningError('provider_json') from exc
     rows = body.get('answers') if isinstance(body, dict) else None
     if not isinstance(rows, list) or len(rows) != len(questions): raise ScreeningError('provider_shape')
-    result = []
+    answers = []
     for question, row in zip(questions, rows):
         if not isinstance(row, dict) or row.get('name') != question['name']: raise ScreeningError('provider_shape')
         allowed = {item['value'] for item in question['choices']}
         chosen, confidence = row.get('choice'), row.get('confidence')
         usable = (row.get('type') == 'choice' and chosen in allowed and isinstance(confidence, (int, float))
                   and not isinstance(confidence, bool) and 0 <= confidence <= 1)
-        result.append((chosen, float(confidence)) if usable else None)
-    return result
-
-
-def ask(client, guidance, subject, questions):
-    body = request(guidance, subject, questions)
-    try:
-        response = client.post(ENDPOINT, json=body)
-    except httpx.RequestError as exc:
-        raise ScreeningError('provider_transport') from exc
-    return answers(response, questions)
-
-
-async def ask_async(client, guidance, subject, questions):
-    """The same judgment for callers on an event loop."""
-    body = request(guidance, subject, questions)
-    try:
-        response = await client.post(ENDPOINT, json=body)
-    except httpx.RequestError as exc:
-        raise ScreeningError('provider_transport') from exc
-    return answers(response, questions)
+        answers.append((chosen, float(confidence)) if usable else None)
+    return answers
 
 
 def remember(c, judgment, policy, answers):

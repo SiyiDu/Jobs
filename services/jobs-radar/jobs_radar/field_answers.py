@@ -5,7 +5,6 @@ from .form_context import form_document
 TYPES = {'text','textarea','email','tel','url','number','date','month','search','search-choice',
          'radio','yesno','custom-radio','select-one','select-multiple','checkbox','custom-checkbox','combobox'}
 CHOICES = {'radio','yesno','custom-radio','select-one','select-multiple','combobox'}
-RECORD_LISTS = {'jobData', 'educationData', 'languageData'}
 
 def _string(value, limit, name, empty=False):
     if not isinstance(value,str) or len(value)>limit or (not empty and not value.strip()):
@@ -38,25 +37,6 @@ def fields_input(payload):
         field['options']=list(unique.values())
         if item['type'] == 'search-choice' and options: raise ValueError('Search query cannot include offered choices')
         if item['type'] in CHOICES and not options: raise ValueError('选择题缺少可用选项')
-        # What the page's structure already identifies: the row of a repeated
-        # section this field sits in, and the Profile entry a bound field holds.
-        if 'record' in item:
-            record = item['record']
-            if (not isinstance(record, dict) or set(record) != {'list', 'index'} or record['list'] not in RECORD_LISTS
-                    or type(record['index']) is not int or not 0 <= record['index'] < 100):
-                raise ValueError('Invalid field record: ' + field['fieldId'])
-            field['record'] = {'list': record['list'], 'index': record['index']}
-        if 'fact' in item:
-            if not isinstance(item['fact'], str) or not re.fullmatch(r'[A-Za-z]{1,40}(?:\.(?:\d{1,2}|[A-Za-z]{1,40})){0,3}', item['fact']):
-                raise ValueError('Invalid field fact: ' + field['fieldId'])
-            field['fact'] = item['fact']
-        # Search phrases this field already returned nothing for.
-        if 'searched' in item:
-            tried = item['searched']
-            if (not isinstance(tried, list) or not 1 <= len(tried) <= 5
-                    or any(not isinstance(term, str) or not term.strip() or len(term) > 500 for term in tried)):
-                raise ValueError('Invalid searched terms: ' + field['fieldId'])
-            field['searched'] = list(tried)
         fields.append(field)
     if len({f['fieldId'] for f in fields})!=len(fields): raise ValueError('Duplicate fields')
     context=payload.get('formContext',[])
