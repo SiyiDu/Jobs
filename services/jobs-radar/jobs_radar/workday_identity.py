@@ -122,7 +122,8 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
         raise ValueError('Force requires explicit posting URLs')
     now = time.time()
     with store.connect() as c:
-        known = dict(c.execute("SELECT json_extract(payload,'$.apply_url'),min(first_seen) FROM observations WHERE json_extract(payload,'$.apply_url') IS NOT NULL GROUP BY 1"))
+        from .identity import observed_urls
+        known = observed_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM workday_posting_checks')}
     requested = set(urls) if urls is not None else set(known)
     targets = {t['cxs_url']: {**t, 'first_seen': seen} for url, seen in known.items() if url in requested and (t := endpoint(url))}

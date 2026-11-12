@@ -186,20 +186,20 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
         raise ValueError('Force requires explicit posting URLs')
     now = time.time()
     with store.connect() as c:
-        rows = c.execute("""SELECT json_extract(payload,'$.apply_url') url,min(first_seen) first_seen
-                            FROM observations GROUP BY url""").fetchall()
+        from .identity import observed_urls
+        known = observed_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
         bound = {r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases')}
     selected_urls = set(urls) if urls is not None else None
     targets = {}
-    for row in rows:
-        if selected_urls is not None and row['url'] not in selected_urls:
+    for url, seen in known.items():
+        if selected_urls is not None and url not in selected_urls:
             continue
-        request = target(row['url'])
+        request = target(url)
         if request:
-            group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=row['first_seen']))
+            group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=seen))
             group['raw_keys'].add(request['raw_key'])
-            group['first_seen'] = min(group['first_seen'], row['first_seen'])
+            group['first_seen'] = min(group['first_seen'], seen)
     due = [value for url, value in targets.items() if force or url not in checks or
            (checks[url]['result'] == 'verified' and not value['raw_keys'] <= bound) or
            now - checks[url]['checked_at'] >= (7 * 86400 if checks[url]['result'] == 'verified' else 6 * 3600)]

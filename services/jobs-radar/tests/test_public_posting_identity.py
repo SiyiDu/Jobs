@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import time
 import uuid
 
@@ -221,3 +222,21 @@ def test_collection_reconciles_public_posting_aliases(tmp_path, monkeypatch):
     monkeypatch.setattr(sources.httpx, 'AsyncClient', lambda **kwargs: client)
     assert asyncio.run(sources.collect(store))[0]['ok']
     assert len(store.search()['jobs']) == 1
+
+
+def test_url_inventory_preserves_oldest_date_without_sorting_large_payloads():
+    from jobs_radar.identity import observed_urls
+    with sqlite3.connect(':memory:') as c:
+        c.execute('CREATE TABLE observations(payload TEXT,first_seen REAL)')
+        c.executemany('INSERT INTO observations VALUES(?,?)', [
+            (json.dumps({'apply_url': url, 'description': 'x'*100000}), seen)
+            for url, seen in [(APPLE, 30), (None, 10), (APPLE, 20), (ICIMS, 40)]])
+        statements = []
+        c.set_trace_callback(statements.append)
+        assert observed_urls(c) == {APPLE: 20, ICIMS: 40}
+        c.set_trace_callback(None)
+        # The production container has a 32 MiB /tmp. The inventory must stream
+        # its projection rather than spill complete source JSON into a sorter.
+        for statement in statements:
+            plan = c.execute('EXPLAIN QUERY PLAN '+statement).fetchall()
+            assert not any('TEMP B-TREE' in row[3] for row in plan)
