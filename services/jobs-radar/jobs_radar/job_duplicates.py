@@ -44,6 +44,8 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         marks = ','.join('?' for _ in ids)
         reason = None
         apps = [dict(r) for r in c.execute(f'SELECT * FROM applications WHERE job_id IN ({marks})', ids)]
+        owner = next(r for r in apps if r['job_id'] == canonical)
+        processed = owner['status'] != 'not_started' or owner['version'] > 0 or bool(owner['record'])
         states = {r['status'] for r in apps}
         # Untouched duplicates inherit the existing outcome, including a held
         # outcome. Conflicting processed states or an explicit reset stay held.
@@ -98,6 +100,9 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
             c.execute('UPDATE search_index SET job_id=? WHERE job_id=?', (canonical, alias))
         # Preserve explicit restores; otherwise a deleted alias stays suppressed.
         for kind in {r['kind'] for r in reviews}:
+            # An untouched alias's automatic exclusion must not hide an
+            # existing application. Keep its owner's screening state intact.
+            if processed: continue
             options = [r for r in reviews if r['kind'] == kind]
             if undo and any(r['job_id'] == canonical for r in options): continue
             chosen = max(options, key=lambda r: (bool(r['manual_keep']), r['state'] == 'trash', r['reviewed_at']))

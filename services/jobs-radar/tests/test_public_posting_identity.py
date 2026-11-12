@@ -111,6 +111,22 @@ def test_different_tenants_or_official_positions_never_merge(tmp_path):
     assert len(store.search()['jobs']) == 4
 
 
+def test_automatic_exclusion_on_new_alias_cannot_hide_existing_submission(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [APPLE, APPLE+'-4321'])
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    sync.receive(device, {**receipt('ats_confirmation'), 'job_url': APPLE})
+    with store.connect(True) as c:
+        newer = c.execute('SELECT job_id FROM observations WHERE source_id="1"').fetchone()[0]
+        c.execute("INSERT INTO job_screening VALUES(?,'newgrad','trash','off_target_role','synthetic','[]','fp',?,?,1,0)",
+                  (newer,time.time(),time.time()+86400))
+        c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','gpt-6-luna',?,?)",
+                  (newer,time.time(),json.dumps([newer,'newgrad','trash'])))
+    assert run(store, respond)['merged'] == 1
+    assert Board(store).list(status='submitted')['total'] == 1
+    assert Board(store).list(status='not_started')['total'] == 0
+
+
 @pytest.mark.parametrize('text', [apple('900123456-4321', '900000000'),
     apple('900123456'), '<script>var job = {"positionId":"900123456"}</script>',
     apple('900123456-4321')*2, 'x'*(4*1024*1024+1)])
