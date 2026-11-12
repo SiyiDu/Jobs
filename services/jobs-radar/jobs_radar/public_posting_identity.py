@@ -12,7 +12,7 @@ import re
 import socket
 import time
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
@@ -140,15 +140,29 @@ async def public_host(host):
 async def fetch(client, request):
     if request['kind'] == 'icims_custom':
         await public_host(urlsplit(request['url']).hostname)
-    async with client.stream('GET', request['url'], follow_redirects=False, timeout=10,
-                             headers={'Accept': 'text/html'}) as response:
-        if response.status_code != 200:
-            raise ValueError('posting_response_status')
-        body = bytearray()
-        async for chunk in response.aiter_bytes():
-            body.extend(chunk)
-            if len(body) > 4 * 1024 * 1024:
-                raise ValueError('posting_response_size')
+    url = request['url']
+    for hop in range(4):
+        async with client.stream('GET', url, follow_redirects=False, timeout=10,
+                                 headers={'Accept': 'text/html'}) as response:
+            if response.status_code in {301, 302, 303, 307, 308}:
+                destination = urljoin(url, response.headers.get('location', ''))
+                next_target = target(destination)
+                # Apple adds a title slug to its short public details URL.
+                # Navigation may not change the host, posting or public route.
+                if (hop == 3 or request['kind'] != 'apple' or not next_target
+                        or next_target['raw_key'] != request['raw_key']
+                        or not re.match(r'^/[a-z]{2}-[a-z]{2}/details/', urlsplit(destination).path)):
+                    raise ValueError('posting_redirect_identity')
+                url = destination
+                continue
+            if response.status_code != 200:
+                raise ValueError('posting_response_status')
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > 4 * 1024 * 1024:
+                    raise ValueError('posting_response_size')
+            break
     page = Page(body.decode('utf-8'))
     if request['kind'] == 'apple':
         canonical = apple_identity(page, request)
@@ -165,7 +179,7 @@ async def fetch(client, request):
         evidence = await fetch(client, linked)
         canonical = evidence['canonical_key']
         body.extend(evidence['response_sha256'].encode())
-    return dict(raw_key=request['raw_key'], canonical_key=canonical, endpoint=request['url'],
+    return dict(raw_key=request['raw_key'], canonical_key=canonical, endpoint=url,
                 response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
 
 

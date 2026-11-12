@@ -200,6 +200,33 @@ def test_redirects_and_force_without_scope_are_rejected(tmp_path):
         run(store, respond, force=True)
 
 
+def test_official_title_slug_redirect_preserves_identity(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [APPLE, APPLE+'-4321'])
+    def handler(r):
+        path = r.url.path
+        if not path.endswith('/software-engineer'):
+            return httpx.Response(301,headers={'Location':path+'/software-engineer'})
+        return httpx.Response(200,text=apple(path.split('/')[-2]))
+    result = run(store, handler)
+    assert result['merged']==1 and result['verified']==2
+    with store.connect() as c:
+        assert all(r[0].endswith('/software-engineer') for r in c.execute('SELECT endpoint FROM official_posting_aliases'))
+
+
+@pytest.mark.parametrize('location', ['https://evil.test/en-us/details/900123456',
+    '/en-us/details/900999999/software-engineer', '/en-us/apply/900123456',
+    'http://jobs.apple.com/en-us/details/900123456', APPLE])
+def test_redirect_cannot_leave_public_posting_or_loop(tmp_path, location):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [APPLE])
+    fetched = []
+    def handler(r):
+        fetched.append(str(r.url))
+        assert str(r.url)==APPLE
+        return httpx.Response(301,headers={'Location':location})
+    assert run(store, handler)['unavailable']==1
+    assert len(fetched)<=4
+
+
 def test_new_posting_precedes_cached_failures(tmp_path):
     store = Store(tmp_path/'jobs.sqlite'); add(store, [APPLE])
     run(store, lambda r: httpx.Response(500))
