@@ -8,6 +8,10 @@ KINDS = {'newgrad', 'internship', 'unknown'}
 def resolve(c, job_id, value, *, legacy=False, observed_kinds=None):
     if value.get('kind') in {'newgrad', 'internship'}:
         return value['kind']
+    if observed_kinds is None:
+        alias = c.execute('SELECT canonical_id FROM job_aliases WHERE alias_id=?', (job_id,)).fetchone()
+        if alias:
+            job_id = alias[0]
     kinds = observed_kinds if observed_kinds is not None else {r[0] for r in c.execute("SELECT DISTINCT json_extract(payload,'$.kind') FROM observations WHERE job_id=?", (job_id,))}
     kinds = {'internship' if k == 'intern' else k for k in kinds} & {'newgrad', 'internship'}
     if len(kinds) == 1:

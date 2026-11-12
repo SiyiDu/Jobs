@@ -25,8 +25,8 @@ def preferred_job(c, ids):
     rank = {'submitted': 0, 'submitted_unconfirmed': 1, 'needs_input': 2,
             'in_progress': 3, 'skipped': 4, 'retryable_failure': 5, 'not_started': 6}
     rows = [c.execute('SELECT j.id,j.first_seen,a.status,a.record,a.attempted_at,a.confirmed_at FROM jobs j JOIN applications a ON a.job_id=j.id WHERE j.id=?', (jid,)).fetchone() for jid in ids]
-    # Keep the sole owner inventory/timeline on the active canonical member.
-    # Multiple owners are held by consolidate, never combined by this ranking.
+    # Choose the discovery representative; independent application rows and
+    # their timelines are retained under their original IDs, never combined.
     return min(rows, key=lambda r: (not bool(r['record']), r['confirmed_at'] is None,
         r['attempted_at'] is None, rank.get(r['status'], 9), r['first_seen'], r['id']))['id']
 
@@ -46,10 +46,17 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         apps = [dict(r) for r in c.execute(f'SELECT * FROM applications WHERE job_id IN ({marks})', ids)]
         owner = next(r for r in apps if r['job_id'] == canonical)
         processed = owner['status'] != 'not_started' or owner['version'] > 0 or bool(owner['record'])
+        identities = {r['application_id'] for r in apps if r['application_id']}
+        # A shared discovery job can have multiple historical submissions.
+        # Preserve each complete inventory record and timeline independently.
+        independent = len(identities) > 1 and all(
+            r['application_id'] and r['record'] and r['status'] in {'submitted', 'submitted_unconfirmed'}
+            for r in apps if r['application_id'] or r['record'] or r['status'] != 'not_started'
+                or r['attempted_at'] is not None or r['confirmed_at'] is not None)
         states = {r['status'] for r in apps}
         # Untouched duplicates inherit the existing outcome, including a held
         # outcome. Conflicting processed states or an explicit reset stay held.
-        if len(states - {'not_started'}) > 1: reason = 'application_state_conflict'
+        if not independent and len(states - {'not_started'}) > 1: reason = 'application_state_conflict'
         if len(states)>1 and any(r['status']=='not_started' and r['version']>0 for r in apps): reason = 'owner_reset_conflict'
         # The owner's undo restores the canonical record and its screening rows.
         # An untouched source may join it meanwhile, so a submitted posting is
@@ -72,8 +79,8 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         reviews = [dict(r) for r in c.execute(f'SELECT * FROM job_screening WHERE job_id IN ({marks})', ids)]
         from .application_progress import job_progress
         progress = [p for jid in ids if (p:=job_progress(c,jid))]
-        if len({(r['stage'], r['message_id']) for r in progress}) > 1: reason = 'recruiting_progress_conflict'
-        if len({r['application_id'] for r in apps if r['application_id']}) > 1:
+        if not independent and len({(r['stage'], r['message_id']) for r in progress}) > 1: reason = 'recruiting_progress_conflict'
+        if len(identities) > 1 and not independent:
             reason = 'application_identity_conflict'
         group = {'canonical_id': canonical, 'aliases': [i for i in ids if i != canonical], 'reason': reason}
         groups.append(group)

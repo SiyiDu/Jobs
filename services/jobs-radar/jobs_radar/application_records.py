@@ -64,11 +64,13 @@ def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason):
 
 def read(c):
     applications = c.execute('SELECT * FROM applications WHERE record IS NOT NULL AND deleted=0 ORDER BY updated DESC,job_id').fetchall()
+    aliases = dict(c.execute('SELECT alias_id,canonical_id FROM job_aliases'))
     observations = {}
     kinds = {}
     sources = {}
     for item in c.execute('''SELECT o.job_id,o.payload FROM observations o
-            JOIN applications a ON a.job_id=o.job_id WHERE a.record IS NOT NULL AND a.deleted=0
+            WHERE o.job_id IN (SELECT coalesce(j.canonical_id,a.job_id) FROM applications a
+                LEFT JOIN job_aliases j ON j.alias_id=a.job_id WHERE a.record IS NOT NULL AND a.deleted=0)
             ORDER BY o.present DESC,o.last_seen DESC,o.stream,o.source_id'''):
         data = json.loads(item['payload']); jid = item['job_id']
         observations.setdefault(jid, data)
@@ -77,10 +79,11 @@ def read(c):
     rows = []
     for app in applications:
         item = record(app)
-        item['kind'] = application_kind(c, app['job_id'], item, observed_kinds=kinds.get(app['job_id'], set()))
-        data = observations.get(app['job_id'])
-        item['job'] = {'id':app['job_id'], **{key:data.get(key) for key in ('title','company','locations','kind','apply_url','source_url')},
-                       'sources':sorted(sources.get(app['job_id'], set()))} if data else None
+        jid = aliases.get(app['job_id'], app['job_id'])
+        item['kind'] = application_kind(c, jid, item, observed_kinds=kinds.get(jid, set()))
+        data = observations.get(jid)
+        item['job'] = {'id':jid, **{key:data.get(key) for key in ('title','company','locations','kind','apply_url','source_url')},
+                       'sources':sorted(sources.get(jid, set()))} if data else None
         rows.append(item)
     return rows
 

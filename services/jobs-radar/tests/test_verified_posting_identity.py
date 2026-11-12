@@ -128,13 +128,18 @@ def test_existing_duplicates_require_explicit_merge_and_old_urls_stay_resolvable
             assert c.execute('SELECT count(*) FROM jobs').fetchone()[0] == len(ids)
 
 
-def test_independent_application_records_hold_explicit_consolidation(tmp_path):
+@pytest.mark.parametrize('incomplete', ['in_progress', 'missing_record'])
+def test_incomplete_independent_application_records_hold_consolidation(tmp_path, incomplete):
     store = Store(tmp_path / 'conflict.sqlite')
     ids = legacy_pair(store)
     with store.connect(True) as c:
         for jid, url in zip(ids, (SOURCED, SNAP)):
             c.execute("UPDATE applications SET application_id=?,record=?,status='submitted',attempted_at=1 WHERE job_id=?",
                       (str(uuid.uuid4()), json.dumps(record(url)), jid))
+        if incomplete == 'in_progress':
+            c.execute("UPDATE applications SET status='in_progress' WHERE job_id=?", (ids[1],))
+        else:
+            c.execute('UPDATE applications SET record=NULL WHERE job_id=?', (ids[1],))
         before = [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
         report = consolidate(c, False)
         assert report['held'] == 1 and report['details'][0]['reason'] == 'application_identity_conflict'

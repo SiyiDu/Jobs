@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from jobs_radar.application_records import ApplicationRecords
+from jobs_radar.application_progress import ApplicationProgress
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.job_match import posting_key, job_key
 from jobs_radar.store import Store
@@ -96,17 +97,67 @@ def test_feed_metadata_cannot_register_identity(tmp_path):
     assert run(store, lambda r: httpx.Response(403))['merged'] == 0
 
 
-def test_independent_applications_are_held_not_deleted(tmp_path):
+def test_independent_applications_keep_their_ids_and_share_one_discovery_job(tmp_path):
     store = Store(tmp_path / 'jobs.sqlite')
     a, b = url(), url(req='Q426SWEI2-2')
     add(store, [a, b])
     records = ApplicationRecords(store)
     for i, u in enumerate([a, b]):
         records.mutate([dict(action='create', value=record(u))], 'owner-record-' + str(i))
+    progress = ApplicationProgress(store)
+    for i,row in enumerate(records.list()['applications']):
+        progress.update(row['id'], 'interview' if i == 0 else 'rejected', row['progress']['version'],
+                        f'independent-progress-{i}', 'Synthetic independent application progress')
+    with store.connect(True) as c:
+        c.execute("UPDATE applications SET status='submitted',confirmed_at=1 WHERE job_key=?", (job_key(a),))
+    before = {r['id']:r for r in records.list()['applications']}
+    with store.connect() as c:
+        apps = [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
+        events = [dict(r) for r in c.execute('SELECT * FROM application_events ORDER BY event_key')]
     result = run(store)
-    assert result['held'] == 1 and result['merged'] == 0
-    assert len(records.list()['applications']) == 2
-    assert len(store.search()['jobs']) == 2
+    assert result['held'] == 0 and result['merged'] == 1
+    after = {r['id']:r for r in records.list()['applications']}
+    assert set(after)==set(before) and len(after)==2
+    assert len(store.search()['jobs']) == 1
+    canonical = store.search()['jobs'][0]['id']
+    assert all(r['job']['id']==canonical for r in after.values())
+    assert {r['job_id'] for r in after.values()}=={r['job_id'] for r in before.values()}
+    for aid,row in after.items():
+        assert row['submission'] == before[aid]['submission']
+        assert row['progress'] == before[aid]['progress']
+        assert row['kind'] == before[aid]['kind'] == 'newgrad'
+    with store.connect() as c:
+        assert [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')] == apps
+        assert [dict(r) for r in c.execute('SELECT * FROM application_events ORDER BY event_key')] == events
+    for u in (a,b):
+        resolved=ExtensionSync(store).resolve({'url':u})
+        assert resolved['job_id']==canonical and not resolved['queue']['allowed']
+    with store.connect() as c:
+        from jobs_radar.application_records import receipt_application
+        with pytest.raises(ValueError, match='Multiple applications'):
+            receipt_application(c,canonical,posting_key(a,c))
+    # Editing either record remains independent, including the archived job ID.
+    for i,row in enumerate(after.values()):
+        records.mutate([dict(action='update',application_id=row['id'],expected_version=row['version'],
+                             value={**row,'jobTitle':f'Independent edit {i}'})],f'edit-independent-{i}')
+    assert {r['jobTitle'] for r in records.list()['applications']}=={'Independent edit 0','Independent edit 1'}
+    add(store,[b,a])
+    assert len(store.search()['jobs'])==1 and len(records.list()['applications'])==2
+    # Hiding the representative's application does not detach the other record.
+    current = records.list()['applications']
+    representative = next(row for row in current if row['job_id'] == canonical)
+    survivor = next(row for row in current if row['job_id'] != canonical)
+    records.mutate([dict(action='delete', application_id=representative['id'],
+                         expected_version=representative['version'])], 'hide-representative-record')
+    remaining = records.list()['applications']
+    assert len(remaining)==1 and remaining[0]['id']==survivor['id']
+    assert remaining[0]['job']['id']==canonical and remaining[0]['kind']=='newgrad'
+    progress.update(survivor['id'],'interview',survivor['progress']['version'],
+                    'edit-surviving-progress','Synthetic owner correction',action='correct',interview_round=2)
+    assert records.list()['applications'][0]['progress']['round']==2
+    with store.connect() as c:
+        from jobs_radar.application_kind import resolve
+        assert resolve(c,survivor['job_id'],{'jobTitle':'Engineer'})=='newgrad'
 
 
 def test_cache_backfill_new_entry_and_unavailable_retry(tmp_path):
