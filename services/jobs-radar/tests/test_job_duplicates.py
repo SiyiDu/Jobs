@@ -75,6 +75,35 @@ def test_expired_deleted_alias_stays_deleted_after_consolidation(tmp_path):
     assert store.search()['jobs'] == []
 
 
+def test_automatic_removal_still_restores_on_the_merged_row(tmp_path):
+    store = Store(tmp_path/'jobs.db'); first, second = legacy_pair(store)
+    with store.connect(True) as c:
+        c.execute("INSERT INTO job_screening VALUES(?,'newgrad','trash','off_target_role','synthetic','[]','fp',?, ?,1,0)", (second,time.time(),time.time()+86400))
+        c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','gpt-6-luna',?,?)",
+                  (second,time.time(),json.dumps([second,'newgrad','trash'])))
+        report = consolidate(c,False)
+        canonical = report['details'][0]['canonical_id']
+    result = Board(store).review(canonical,'newgrad','restore','','Keep this role',[],
+                                'fp',2,'restore-merged-review',actor='web-owner')
+    assert result['state']=='keep'
+    assert len(store.search()['jobs'])==1
+
+
+def test_automatic_removal_merges_without_losing_restore_deadline(tmp_path):
+    store = Store(tmp_path/'jobs.db'); first, second = legacy_pair(store)
+    expires = time.time()+86400
+    with store.connect(True) as c:
+        c.execute("INSERT INTO job_screening VALUES(?,'newgrad','trash','data_science','synthetic','[]','fp',?, ?,1,0)", (second,time.time(),expires))
+        c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','sync-title-rule',?,?)",
+                  (second,time.time(),json.dumps([second,'newgrad','trash'])))
+        assert consolidate(c,False)['mergeable'] == 1
+        canonical = c.execute('SELECT canonical_id FROM job_aliases').fetchone()[0]
+        review = c.execute('SELECT * FROM job_screening WHERE job_id=?', (canonical,)).fetchone()
+        assert review['state']=='trash' and review['expires_at']==expires
+        assert review['version']==2
+    assert store.search()['jobs'] == []
+
+
 @pytest.mark.parametrize('reset', [False, True])
 def test_collection_inherits_existing_outcome_but_preserves_explicit_reset(tmp_path, reset):
     store=Store(tmp_path/'jobs.db');first,second=legacy_pair(store)

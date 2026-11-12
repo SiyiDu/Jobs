@@ -109,7 +109,7 @@ def register(c, evidence):
                                     'posting_id', 'title', 'response_sha256', 'checked_at')))
 
 
-async def refresh(store, client, *, limit=200):
+async def refresh(store, client, *, limit=200, urls=None, force=False):
     """Bounded incremental reconciliation of all known Workday posting URLs.
 
     Successful reads are cached for seven days; failures retry after six hours.
@@ -118,14 +118,20 @@ async def refresh(store, client, *, limit=200):
     """
     if not 1 <= limit <= 1000:
         raise ValueError('Workday identity limit must be 1..1000')
+    if force and not urls:
+        raise ValueError('Force requires explicit posting URLs')
     now = time.time()
     with store.connect() as c:
-        urls = [r[0] for r in c.execute("SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations WHERE json_extract(payload,'$.apply_url') IS NOT NULL")]
+        known = dict(c.execute("SELECT json_extract(payload,'$.apply_url'),min(first_seen) FROM observations WHERE json_extract(payload,'$.apply_url') IS NOT NULL GROUP BY 1"))
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM workday_posting_checks')}
-    targets = {t['cxs_url']: t for url in urls if (t := endpoint(url))}
-    due = [t for t in targets.values() if t['cxs_url'] not in checks or now - checks[t['cxs_url']]['checked_at'] >=
+    requested = set(urls) if urls is not None else set(known)
+    targets = {t['cxs_url']: {**t, 'first_seen': seen} for url, seen in known.items() if url in requested and (t := endpoint(url))}
+    due = [t for t in targets.values() if force or t['cxs_url'] not in checks or now - checks[t['cxs_url']]['checked_at'] >=
            (7 * 86400 if checks[t['cxs_url']]['result'] == 'verified' else 6 * 3600)]
-    due.sort(key=lambda t: (checks.get(t['cxs_url'], {}).get('checked_at', 0), t['cxs_url']))
+    # New postings must not wait behind thousands of failed/expired old reads.
+    due.sort(key=lambda t: (t['cxs_url'] in checks,
+                           checks[t['cxs_url']]['checked_at'] if t['cxs_url'] in checks else -t['first_seen'],
+                           t['cxs_url']))
     selected = due[:limit]
     semaphore = asyncio.Semaphore(4)
 

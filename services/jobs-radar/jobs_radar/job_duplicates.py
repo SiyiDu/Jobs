@@ -54,7 +54,16 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         # not listed again as new; the canonical's screening is left as is.
         undo = {r[0] for r in c.execute(f'SELECT job_id FROM owner_submission_undo WHERE job_id IN ({marks}) AND expires>?', [*ids, now])}
         if undo - {canonical}: reason = 'active_submission_undo'
-        if c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='trash' AND expires_at>?", [*ids, now]).fetchone(): reason = 'active_removal_undo'
+        removals = c.execute(f"""SELECT q.*,(SELECT actor FROM audit WHERE job_id=q.job_id AND event='screening'
+            AND json_extract(payload,'$[1]')=q.kind ORDER BY id DESC LIMIT 1) actor
+            FROM job_screening q WHERE job_id IN ({marks}) AND state='trash' AND expires_at>?""", [*ids, now]).fetchall()
+        # Automatic exclusions carry no owner undo snapshot. Preserve the chosen
+        # review and its restore deadline on the canonical row below. Explicit
+        # owner removals and unknown provenance still retain their existing hold.
+        automatic = {'sync-title-rule', 'sync-degree-rule', 'sync-location-rule',
+                     'sync-sponsorship-rule', 'gpt-6-luna'}
+        if any(r['actor'] not in automatic or r['reason']=='manual' or r['manual_keep'] for r in removals):
+            reason = 'active_removal_undo'
         # An old job ID must not connect two different requisitions transitively.
         source_keys = {posting_key(r[0], c) for r in c.execute(f"SELECT json_extract(payload,'$.apply_url') FROM observations WHERE job_id IN ({marks})", ids)}
         if source_keys != {key}: reason = 'conflicting_source_identities'

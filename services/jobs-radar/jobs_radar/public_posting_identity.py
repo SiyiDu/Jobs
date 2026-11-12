@@ -1,0 +1,242 @@
+"""Read posting identities from public Apple and iCIMS pages.
+
+URL suffixes, employer names and matching titles are not identity evidence.
+Apple's positionId and iCIMS's backend tenant + jid are. Raw keys and all
+application rows stay intact; the existing alias registry joins their sources.
+"""
+import asyncio
+import hashlib
+import ipaddress
+import json
+import re
+import socket
+import time
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+from .job_match import job_key
+
+
+def initialize(c):
+    c.execute('''CREATE TABLE IF NOT EXISTS public_posting_checks(
+        url TEXT PRIMARY KEY,checked_at REAL NOT NULL,result TEXT NOT NULL)''')
+
+
+def target(url):
+    try:
+        p = urlsplit(url)
+        host = (p.hostname or '').lower()
+        if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
+                or len(url) > 4096 or any(ord(ch) <= 32 for ch in url)):
+            return None
+        raw = job_key(url)
+        if not raw:
+            return None
+        parts = json.loads(raw)
+        if parts[:2] == ['jobs.apple.com', 'apple']:
+            return dict(raw_key=raw, kind='apple', number=parts[2],
+                        url=f'https://jobs.apple.com/en-us/details/{parts[2]}')
+        match = re.fullmatch(r'/jobs/(\d+)(?:/[^/?]*)*(?:/)?', p.path)
+        if not match:
+            return None
+        number = match[1]
+        if re.fullmatch(r'[a-z0-9][a-z0-9-]*\.icims\.com', host):
+            return dict(raw_key=raw, kind='icims', number=number,
+                        url=f'https://{host}/jobs/{number}/job?in_iframe=1')
+        if (parse_qs(p.query).get('icims') == ['1'] and
+                re.fullmatch(r'(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}', host)):
+            return dict(raw_key=raw, kind='icims_custom', number=number,
+                        url=f'https://{host}/jobs/{number}?icims=1')
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+class Page(HTMLParser):
+    def __init__(self, text):
+        super().__init__()
+        self.scripts, self.styles, self.buffer = [], [], None
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'script':
+            self.buffer = []
+        if tag == 'link' and attrs.get('rel') == 'stylesheet':
+            self.styles.append(attrs.get('href', ''))
+
+    def handle_data(self, data):
+        if self.buffer is not None:
+            self.buffer.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'script' and self.buffer is not None:
+            self.scripts.append(''.join(self.buffer))
+            self.buffer = None
+
+
+def assignment(page, pattern):
+    values = []
+    for script in page.scripts:
+        for match in re.finditer(pattern, script):
+            value, _ = json.JSONDecoder().raw_decode(script[match.end():].lstrip())
+            values.append(value)
+    if len(values) != 1 or not isinstance(values[0], dict):
+        raise ValueError('posting_identity_missing')
+    return values[0]
+
+
+def apple_identity(page, request):
+    positions = []
+    def walk(value):
+        if isinstance(value, dict):
+            if 'positionId' in value:
+                positions.append(value)
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+    for script in page.scripts:
+        for match in re.finditer(r'JSON\.parse\(\s*("(?:\\.|[^"\\])*")\s*\)', script):
+            walk(json.loads(json.loads(match[1])))
+    if len(positions) != 1:
+        raise ValueError('posting_identity_ambiguous')
+    job = positions[0]
+    position = job.get('positionId')
+    if (not isinstance(position, str) or not re.fullmatch(r'\d{5,20}', position)
+            or request['number'].split('-')[0] != position
+            or job.get('jobNumber') != request['number'] or not job.get('reqId')
+            or not job.get('postingTitle')):
+        raise ValueError('posting_identity_mismatch')
+    return json.dumps(['jobs.apple.com', 'apple', '@official', position], separators=(',', ':'))
+
+
+def icims_identity(page, request):
+    job = assignment(page, r'\bvar\s+icimsSD\s*=\s*').get('job', {})
+    tenants = set()
+    for style in page.styles:
+        parsed = urlsplit(style)
+        if parsed.scheme != 'https' or not re.fullmatch(r'cdn\d+\.icims\.com', parsed.hostname or ''):
+            continue
+        match = re.search(r'/([a-z0-9-]+\.icims\.com)/icims2/servlet/icims2$', parsed.path)
+        query = parse_qs(parsed.query)
+        if match and query.get('module') == ['AppInert'] and query.get('action') == ['renderDynamicPortalCss']:
+            tenants.add(match[1])
+    if (len(tenants) != 1 or str(job.get('jid')) != request['number'] or not job.get('title')
+            or request['raw_key'] not in {job_key(x.get('url')) for x in job.get('jobUrls', [])}):
+        raise ValueError('posting_identity_mismatch')
+    return json.dumps(['icims.com', 'icims', '@official', tenants.pop(), request['number']], separators=(',', ':'))
+
+
+async def public_host(host):
+    addresses = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    if not addresses or any(not ipaddress.ip_address(item[4][0]).is_global for item in addresses):
+        raise ValueError('posting_host_not_public')
+
+
+async def fetch(client, request):
+    if request['kind'] == 'icims_custom':
+        await public_host(urlsplit(request['url']).hostname)
+    async with client.stream('GET', request['url'], follow_redirects=False, timeout=10,
+                             headers={'Accept': 'text/html'}) as response:
+        if response.status_code != 200:
+            raise ValueError('posting_response_status')
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) > 4 * 1024 * 1024:
+                raise ValueError('posting_response_size')
+    page = Page(body.decode('utf-8'))
+    if request['kind'] == 'apple':
+        canonical = apple_identity(page, request)
+    elif request['kind'] == 'icims':
+        canonical = icims_identity(page, request)
+    else:
+        # A custom careers page must embed its own sole posting and its iCIMS
+        # apply link. Fetch that exact platform posting too, never the login.
+        job = assignment(page, r'\bwindow\.jobDescriptionConfig\s*=\s*').get('job', {})
+        linked = target(job.get('apply_url'))
+        if (str(job.get('slug')) != request['number'] or job.get('ats_code') != 'icims'
+                or not linked or linked['kind'] != 'icims' or linked['number'] != request['number']):
+            raise ValueError('posting_identity_mismatch')
+        evidence = await fetch(client, linked)
+        canonical = evidence['canonical_key']
+        body.extend(evidence['response_sha256'].encode())
+    return dict(raw_key=request['raw_key'], canonical_key=canonical, endpoint=request['url'],
+                response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
+
+
+def register(c, evidence):
+    old = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (evidence['raw_key'],)).fetchone()
+    if old and old[0] != evidence['canonical_key']:
+        raise ValueError('posting_identity_changed')
+    c.execute('''INSERT INTO official_posting_aliases VALUES(?,?,?,?,?)
+        ON CONFLICT(raw_key) DO UPDATE SET checked_at=excluded.checked_at,
+        endpoint=excluded.endpoint,response_sha256=excluded.response_sha256''',
+        tuple(evidence[k] for k in ('raw_key', 'canonical_key', 'endpoint', 'response_sha256', 'checked_at')))
+
+
+async def refresh(store, client, *, limit=200, urls=None, force=False):
+    if not 1 <= limit <= 1000:
+        raise ValueError('Public identity limit must be 1..1000')
+    if force and not urls:
+        raise ValueError('Force requires explicit posting URLs')
+    now = time.time()
+    with store.connect() as c:
+        rows = c.execute("""SELECT json_extract(payload,'$.apply_url') url,min(first_seen) first_seen
+                            FROM observations GROUP BY url""").fetchall()
+        checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
+        bound = {r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases')}
+    selected_urls = set(urls) if urls is not None else None
+    targets = {}
+    for row in rows:
+        if selected_urls is not None and row['url'] not in selected_urls:
+            continue
+        request = target(row['url'])
+        if request:
+            group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=row['first_seen']))
+            group['raw_keys'].add(request['raw_key'])
+            group['first_seen'] = min(group['first_seen'], row['first_seen'])
+    due = [value for url, value in targets.items() if force or url not in checks or
+           (checks[url]['result'] == 'verified' and not value['raw_keys'] <= bound) or
+           now - checks[url]['checked_at'] >= (7 * 86400 if checks[url]['result'] == 'verified' else 6 * 3600)]
+    due.sort(key=lambda g: (g['request']['url'] in checks,
+                           checks[g['request']['url']]['checked_at'] if g['request']['url'] in checks else -g['first_seen'],
+                           g['request']['url']))
+    semaphore = asyncio.Semaphore(4)
+    async def read(group):
+        async with semaphore:
+            try:
+                async with asyncio.timeout(25):
+                    return group, await fetch(client, group['request'])
+            except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError, OSError, RecursionError):
+                return group, None
+    results = await asyncio.gather(*(read(g) for g in due[:limit]))
+    verified = conflicts = 0
+    with store.connect(True) as c:
+        for group, evidence in results:
+            error = None
+            if evidence:
+                c.execute('SAVEPOINT posting_identity')
+                try:
+                    for key in group['raw_keys']:
+                        register(c, {**evidence, 'raw_key': key})
+                    verified += 1
+                except ValueError:
+                    c.execute('ROLLBACK TO posting_identity')
+                    error = 'identity_conflict'
+                    conflicts += 1
+                finally:
+                    c.execute('RELEASE posting_identity')
+            c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
+                      (group['request']['url'], now, error or ('verified' if evidence else 'unavailable')))
+        from .job_duplicates import consolidate
+        keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')
+                if json.loads(r[0])[:3] in (['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
+        merged = consolidate(c, False, keys=keys)
+    return dict(checked=len(results), verified=verified, unavailable=len(results)-verified-conflicts,
+                conflicts=conflicts, remaining=max(0, len(due)-limit),
+                merged=merged['mergeable'], held=merged['held'])

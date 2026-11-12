@@ -285,6 +285,8 @@ async def collect(store, selected=None):
             from .workday_identity import refresh
             identity_result = await refresh(store, client)
             print(json.dumps({'workday_identity': identity_result}), flush=True)
+            from .public_posting_identity import refresh as refresh_public
+            print(json.dumps({'public_posting_identity': await refresh_public(store, client)}), flush=True)
         store.prune_snapshots()
     finally:
         with store.connect(True) as c:

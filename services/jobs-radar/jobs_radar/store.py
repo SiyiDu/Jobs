@@ -80,6 +80,8 @@ class Store:
             initialize_workday(c)
             from .smartrecruiters_identity import initialize as initialize_posting_aliases
             initialize_posting_aliases(c)
+            from .public_posting_identity import initialize as initialize_public_postings
+            initialize_public_postings(c)
         from .application_schema import initialize
         initialize(self)
         from .comeet_identity import migrate_source_variants

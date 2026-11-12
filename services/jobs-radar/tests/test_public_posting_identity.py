@@ -1,0 +1,207 @@
+import asyncio
+import json
+import time
+import uuid
+
+import httpx
+import pytest
+
+from jobs_radar.board import Board
+from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
+from jobs_radar.job_match import job_key, posting_key
+from jobs_radar.public_posting_identity import refresh, target
+from jobs_radar.store import Store
+from test_application_model_v2 import receipt
+from test_store import observation
+
+
+APPLE = 'https://jobs.apple.com/en-us/details/900123456'
+ICIMS = 'https://careers-example.icims.com/jobs/12345/job'
+INTERNAL = 'https://internal-example.icims.com/jobs/12345/engineer/job'
+CUSTOM = 'https://careers.example.com/jobs/12345?icims=1'
+
+
+def apple(number='900123456', position='900123456'):
+    data = {'job': dict(positionId=position, reqId='PIPE-'+position,
+                        jobNumber=number, postingTitle='Software Engineer')}
+    return '<script>window.state = JSON.parse(' + json.dumps(json.dumps(data)) + ');</script>'
+
+
+def icims(url=ICIMS, tenant='example', jid=12345):
+    job = dict(jid=jid, title='Software Engineer', jobUrls=[{'url': url}])
+    return (f'<link rel="stylesheet" href="https://cdn02.icims.com/platform/{tenant}.icims.com/icims2/servlet/icims2?module=AppInert&amp;action=renderDynamicPortalCss">'
+            + '<script>var icimsSD = ' + json.dumps({'job': job}) + ';</script>')
+
+
+def custom(link=ICIMS.replace('/12345/job', '/12345/login'), slug='12345'):
+    return '<script>window.jobDescriptionConfig = ' + json.dumps({'job': {
+        'slug': slug, 'ats_code': 'icims', 'apply_url': link}}) + ';</script>'
+
+
+def add(store, urls):
+    store.ingest('simplify:newgrad', [{**observation(url=u), 'source_id': str(i)} for i, u in enumerate(urls)], 'synthetic')
+
+
+def run(store, handler, **kwargs):
+    async def execute():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await refresh(store, client, **kwargs)
+    return asyncio.run(execute())
+
+
+def respond(request):
+    url = str(request.url)
+    if 'jobs.apple.com' in url:
+        text = apple(url.rsplit('/', 1)[1])
+    elif request.url.host == 'careers.example.com':
+        text = custom()
+    else:
+        text = icims(url)
+    return httpx.Response(200, text=text)
+
+
+@pytest.mark.parametrize('urls', [[APPLE, APPLE+'-4321'], [ICIMS, INTERNAL], [ICIMS, CUSTOM]])
+def test_merge_keeps_earliest_time_receipts_and_old_links(tmp_path, monkeypatch, urls):
+    async def public(host): pass
+    monkeypatch.setattr('jobs_radar.public_posting_identity.public_host', public)
+    store = Store(tmp_path/'jobs.sqlite')
+    add(store, urls)
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    # The newer identity holds the receipt; the older one holds the first date.
+    event = {**receipt('ats_confirmation'), 'job_url': urls[1]}
+    sync.receive(device, event)
+    with store.connect(True) as c:
+        earlier = c.execute('SELECT job_id FROM observations WHERE source_id="0"').fetchone()[0]
+        earliest = time.time()-3*86400
+        c.execute('UPDATE jobs SET first_seen=? WHERE id=?', (earliest, earlier))
+        c.execute('UPDATE observations SET first_seen=? WHERE job_id=?', (earliest, earlier))
+        apps = [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
+        events = [dict(r) for r in c.execute('SELECT * FROM application_events ORDER BY event_key')]
+    result = run(store, respond)
+    assert result['merged'] == 1 and result['verified'] == 2
+    with store.connect() as c:
+        assert [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')] == apps
+        assert [dict(r) for r in c.execute('SELECT * FROM application_events ORDER BY event_key')] == events
+        canonical = c.execute('SELECT canonical_id FROM job_aliases').fetchone()[0]
+        assert c.execute('SELECT first_seen FROM jobs WHERE id=?', (canonical,)).fetchone()[0] == earliest
+        assert c.execute('SELECT added_at FROM board_jobs WHERE job_id=?', (canonical,)).fetchone()[0] == earliest
+    for url in urls:
+        resolved = sync.resolve({'url': url})
+        assert resolved['job_id'] == canonical and not resolved['queue']['allowed']
+        assert {job_key(u) for u in urls} <= set(resolved['identity_job_keys'])
+    add(store, urls)
+    assert len(store.search()['jobs']) == 1
+    assert Board(store).list(status='not_started')['total'] == 0
+    assert run(store, respond)['checked'] == 0
+
+
+def test_different_tenants_or_official_positions_never_merge(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite')
+    other = ICIMS.replace('careers-example', 'careers-other')
+    add(store, [ICIMS, other, APPLE, APPLE.replace('456', '457')])
+    def handler(r):
+        if 'apple' in r.url.host:
+            number = r.url.path.rsplit('/', 1)[1]
+            text = apple(number, number)
+        else:
+            text = icims(str(r.url), tenant='other' if 'other' in r.url.host else 'example')
+        return httpx.Response(200, text=text)
+    assert run(store, handler)['merged'] == 0
+    assert len(store.search()['jobs']) == 4
+
+
+@pytest.mark.parametrize('text', [apple('900123456-4321', '900000000'),
+    apple('900123456'), '<script>var job = {"positionId":"900123456"}</script>',
+    apple('900123456-4321')*2, 'x'*(4*1024*1024+1)])
+def test_missing_mismatched_ambiguous_or_large_evidence_stays_separate(tmp_path, text):
+    store = Store(tmp_path/'jobs.sqlite')
+    add(store, [APPLE+'-4321'])
+    assert run(store, lambda r: httpx.Response(200, text=text))['unavailable'] == 1
+    with store.connect() as c:
+        assert posting_key(APPLE+'-4321', c) == job_key(APPLE+'-4321')
+
+
+@pytest.mark.parametrize('body', [icims(jid=99999), icims(url=INTERNAL), icims(tenant='x')+icims(tenant='y')])
+def test_icims_requires_exact_posting_and_unambiguous_backend(tmp_path, body):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [ICIMS])
+    assert run(store, lambda r: httpx.Response(200, text=body))['unavailable'] == 1
+
+
+def test_changed_identity_keeps_original_binding(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [ICIMS])
+    assert run(store, respond)['verified'] == 1
+    with store.connect() as c: before = posting_key(ICIMS, c)
+    result = run(store, lambda r: httpx.Response(200, text=icims(tenant='other')), urls=[ICIMS], force=True)
+    assert result['conflicts'] == 1
+    with store.connect() as c: assert posting_key(ICIMS, c) == before
+
+
+def test_custom_url_variants_get_bound_even_with_cached_fetch(tmp_path, monkeypatch):
+    async def public(host): pass
+    monkeypatch.setattr('jobs_radar.public_posting_identity.public_host', public)
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [CUSTOM])
+    assert run(store, respond)['verified'] == 1
+    add(store, [CUSTOM, CUSTOM+'&lang=en-us'])
+    assert run(store, respond)['merged'] == 1
+    assert len(store.search()['jobs']) == 1
+
+
+@pytest.mark.parametrize('url', ['https://127.0.0.1/jobs/12345?icims=1',
+    'https://user:secret@careers-example.icims.com/jobs/12345/job',
+    ICIMS.replace('https:', 'http:'), ICIMS.replace('.com/', '.com:444/'),
+    'https://careers-example.icims.com.evil.test/jobs/12345/job',
+    ICIMS.replace('/12345/', '/%2e%2e/'), 'https://jobs.apple.com.evil.test/en-us/details/900123456'])
+def test_unsafe_or_unsupported_url_is_not_a_target(url):
+    assert target(url) is None
+
+
+def test_custom_page_private_dns_is_not_requested(tmp_path, monkeypatch):
+    async def private(host): raise ValueError('posting_host_not_public')
+    monkeypatch.setattr('jobs_radar.public_posting_identity.public_host', private)
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [CUSTOM])
+    def handler(r): pytest.fail('private URL fetched')
+    assert run(store, handler)['unavailable'] == 1
+
+
+@pytest.mark.parametrize('body', [custom(slug='99999'), custom(link='https://127.0.0.1/jobs/12345/job'),
+                                 custom(link=ICIMS.replace('12345','99999'))])
+def test_custom_page_must_embed_its_own_supported_posting(tmp_path, monkeypatch, body):
+    async def public(host): pass
+    monkeypatch.setattr('jobs_radar.public_posting_identity.public_host', public)
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [CUSTOM])
+    def handler(r):
+        assert r.url.host=='careers.example.com'
+        return httpx.Response(200, text=body)
+    assert run(store, handler)['unavailable']==1
+
+
+def test_redirects_and_force_without_scope_are_rejected(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [ICIMS])
+    assert run(store, lambda r: httpx.Response(302,headers={'Location':'https://127.0.0.1'}))['unavailable']==1
+    with pytest.raises(ValueError, match='explicit'):
+        run(store, respond, force=True)
+
+
+def test_new_posting_precedes_cached_failures(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [APPLE])
+    run(store, lambda r: httpx.Response(500))
+    with store.connect(True) as c: c.execute('UPDATE public_posting_checks SET checked_at=0')
+    add(store, [APPLE, APPLE+'-4321'])
+    requested = []
+    def handler(r): requested.append(str(r.url)); return respond(r)
+    assert run(store, handler, limit=1)['verified'] == 1
+    assert requested == [APPLE+'-4321']
+
+
+def test_collection_reconciles_public_posting_aliases(tmp_path, monkeypatch):
+    from jobs_radar import sources
+    store = Store(tmp_path/'jobs.sqlite')
+    async def feed(client, stream, store=None):
+        return [{**observation(url=u), 'source_id': str(i)} for i, u in enumerate([APPLE, APPLE+'-4321'])]
+    monkeypatch.setattr(sources, 'fetch_stream', feed)
+    monkeypatch.setattr(sources, 'ACTIVE_STREAMS', sources.ACTIVE_STREAMS[:1])
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(sources.httpx, 'AsyncClient', lambda **kwargs: client)
+    assert asyncio.run(sources.collect(store))[0]['ok']
+    assert len(store.search()['jobs']) == 1

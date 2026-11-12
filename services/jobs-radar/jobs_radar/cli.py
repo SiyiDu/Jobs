@@ -29,6 +29,10 @@ def main():
     history.add_argument('--after', type=json.loads, help='next_cursor from the preceding batch')
     identities = commands.add_parser('refresh-workday-identities')
     identities.add_argument('--limit', type=int, default=200)
+    postings = commands.add_parser('refresh-posting-identities')
+    postings.add_argument('--limit', type=int, default=200)
+    postings.add_argument('--url', action='append')
+    postings.add_argument('--force', action='store_true', help='Retry the explicitly supplied URLs now')
     commands.add_parser("serve")
     backup = commands.add_parser("backup")
     backup.add_argument("destination")
@@ -39,19 +43,24 @@ def main():
     web.add_argument('request_id')
     args = parser.parse_args()
     from .maintenance import paused
-    if args.command in {'collect', 'screen', 'screen-companies', 'job-details', 'refresh-workday-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
+    if args.command in {'collect', 'screen', 'screen-companies', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
         print(json.dumps({'status': 'release_maintenance'}))
         return
     store = Store(args.db)
     if os.name != "nt":
         os.chmod(args.db, 0o600)
-    if args.command == 'refresh-workday-identities':
+    if args.command in {'refresh-workday-identities', 'refresh-posting-identities'}:
         import httpx
         from .workday_identity import refresh
         async def refresh_identities():
             async with httpx.AsyncClient(follow_redirects=False, trust_env=False,
                                          headers={'User-Agent': 'Jobs/0.1'}) as client:
-                return await refresh(store, client, limit=args.limit)
+                if args.command == 'refresh-workday-identities':
+                    return await refresh(store, client, limit=args.limit)
+                from .public_posting_identity import refresh as refresh_public
+                options = dict(limit=args.limit, urls=args.url, force=args.force)
+                return {'workday': await refresh(store, client, **options),
+                        'public': await refresh_public(store, client, **options)}
         print(json.dumps(asyncio.run(refresh_identities())))
     elif args.command == "collect":
         from .sources import collect

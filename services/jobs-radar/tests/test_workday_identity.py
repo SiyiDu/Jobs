@@ -166,6 +166,18 @@ def test_bounded_incremental_backfill(tmp_path):
     assert len(store.search()['jobs']) == 1
 
 
+def test_new_urls_are_not_starved_by_old_failures(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite'); add(store, [url()])
+    assert run(store, lambda r: httpx.Response(500))['unavailable'] == 1
+    with store.connect(True) as c: c.execute('UPDATE workday_posting_checks SET checked_at=0')
+    newer = url(req='Q426SWEI2-2')
+    add(store, [url(), newer])
+    fetched = []
+    def handler(r): fetched.append(str(r.url)); return httpx.Response(200, json=response())
+    assert run(store, handler, limit=1)['verified'] == 1
+    assert fetched == [endpoint(newer)['cxs_url']]
+
+
 def test_collection_automatically_verifies_new_company_and_collapses_listing(tmp_path, monkeypatch):
     from jobs_radar import sources
     store = Store(tmp_path / 'jobs.sqlite')
