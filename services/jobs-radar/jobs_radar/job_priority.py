@@ -29,6 +29,9 @@ ANNUAL = {'year': 1, 'month': 12}
 RECENT_DAYS = 30
 CROWDED_COMPANY = 3
 
+# Posting sponsorship facts that are cautions, with their labels.
+SPONSORSHIP_CAUTIONS = {'no_sponsorship': 'JD 写明不担保', 'citizen_or_clearance': 'JD 要求公民身份或安全许可'}
+
 ENGINEER = re.compile(r'\b(?:engineer(?:ing)?|developer|swe|software)\b', re.I)
 
 
@@ -45,8 +48,7 @@ def cautions(kind, title, level, family, facts):
     # Facts stored under earlier extraction rules may lack a field.
     def add(label, quote): found.append({'label': label, 'quote': quote or ''})
     sponsorship = facts.get('sponsorship')
-    if sponsorship == 'no_sponsorship': add('JD 写明不担保', facts.get('sponsorship_quote'))
-    if sponsorship == 'citizen_or_clearance': add('JD 要求公民身份或安全许可', facts.get('sponsorship_quote'))
+    if sponsorship in SPONSORSHIP_CAUTIONS: add(SPONSORSHIP_CAUTIONS[sponsorship], facts.get('sponsorship_quote'))
     years = facts.get('min_years')
     if kind == 'newgrad' and years is not None and years > MAX_YEARS:
         add(f'本科路径要求 {years} 年全职经验', facts.get('min_years_quote'))

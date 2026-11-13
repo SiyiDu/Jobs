@@ -112,16 +112,23 @@ def client_for(routes, calls=None):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='enterprise_software', judged=None):
+def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='enterprise_software', judged=None,
+              requirement=('no_requirement', 0.99)):
+    def answer(question):
+        text = question['instructions']
+        if text.startswith('Job title: '): return level, 0.99
+        if text.startswith('Passage: '): return requirement
+        return direction, 0.99
+
     def handler(request):
         if request.url.path.endswith('/decisions'):
-            # Every seeded title is a new-grad title and every company an
-            # enterprise software company unless a test says otherwise.
+            # Every seeded title is a new-grad title, every company an enterprise
+            # software company and every sponsorship quote unconfirmed unless a
+            # test says otherwise.
             questions = json.loads(request.content)['questions']
             if judged is not None: judged.extend(q['instructions'] for q in questions)
             return httpx.Response(200, json={'answers': [
-                {'type': 'choice', 'name': q['name'], 'confidence': 0.99,
-                 'choice': level if q['instructions'].startswith('Job title: ') else direction}
+                {'type': 'choice', 'name': q['name'], 'choice': answer(q)[0], 'confidence': answer(q)[1]}
                 for q in questions]})
         rows = json.loads(json.loads(request.content)['input'])
         if calls is not None: calls.append(rows)

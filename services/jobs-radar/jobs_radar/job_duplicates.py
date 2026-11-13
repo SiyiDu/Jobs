@@ -70,7 +70,7 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         # review and its restore deadline on the canonical row below. Explicit
         # owner removals and unknown provenance still retain their existing hold.
         automatic = {'sync-title-rule', 'sync-degree-rule', 'sync-location-rule',
-                     'sync-sponsorship-rule', 'gpt-6-luna'}
+                     'sync-sponsorship-rule', 'posting-sponsorship-rule', 'gpt-6-luna'}
         if any(r['actor'] not in automatic or r['reason']=='manual' or r['manual_keep'] for r in removals):
             reason = 'active_removal_undo'
         # An old job ID must not connect two different requisitions transitively.

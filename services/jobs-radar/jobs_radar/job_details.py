@@ -1,8 +1,11 @@
 """Judge each title's level, read each open posting once and judge each
-company's direction, for ranking.
+company's direction, for ranking. A posting that states a requirement ruling out
+visa sponsorship removes its role once the quote is confirmed.
 
 Postings come from public ATS APIs on fixed hosts. A posting that cannot be read
 is ranked from its title. A fact whose quote is not in the posting is unstated.
+Facts belong to the posting they were read from: a posting read again from a
+different URL is extracted again.
 The quote shows where a fact came from; it does not prove the reading is right.
 """
 import hashlib
@@ -16,7 +19,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
-from . import company_directions, title_levels
+from . import company_directions, posting_requirements, title_levels
 from .role_families import FAMILIES
 from .workday_identity import endpoint as workday_endpoint
 
@@ -276,7 +279,8 @@ def fetch_unread(store, owner, client, limit):
             c.execute('''INSERT INTO job_details(job_id,url,status,fetched_at,text) VALUES(?,?,?,?,?)
                 ON CONFLICT(job_id) DO UPDATE SET url=excluded.url,status=excluded.status,
                 fetched_at=excluded.fetched_at,text=excluded.text,
-                attempts=CASE WHEN job_details.url=excluded.url THEN job_details.attempts+1 ELSE 1 END''',
+                attempts=CASE WHEN job_details.url=excluded.url THEN job_details.attempts+1 ELSE 1 END,
+                facts_policy=CASE WHEN job_details.url=excluded.url THEN job_details.facts_policy END''',
                 (row['job_id'], url, status, time.time(), text))
     return counts
 
@@ -353,8 +357,13 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
         extracted, unreadable = read_facts(store, owner, model_client, max_batches, batch_size)
         # After the facts, so a company new in this run is judged with its description.
         companies = company_directions.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
+        requirements = posting_requirements.read(store, model_client, max_batches, POLICY,
+                                                 before_write=lambda c: renew(c, owner))
+        with store.connect(True) as c:
+            renew(c, owner)
+            screened = posting_requirements.apply(c, POLICY)
         return {'details': 'complete', 'titles': titles, 'fetched': fetched, 'extracted': extracted,
-                'unreadable': unreadable, 'companies': companies}
+                'unreadable': unreadable, 'companies': companies, 'requirements': requirements, **screened}
     finally:
         if owned_client and client is not None: client.close()
         if owned_model and model_client is not None: model_client.close()

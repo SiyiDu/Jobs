@@ -65,7 +65,8 @@ It then reads each open posting once from
 public Greenhouse, Lever, Ashby, Workday and SmartRecruiters APIs into
 `job_details`, separately from source payloads so fingerprints do not change.
 Unsupported or unreadable postings are ranked without posting facts. A posting not yet
-read is tried again when its apply URL changes. Posting text is kept while the
+read is tried again when its apply URL changes. A posting read again from a
+different URL has its facts extracted again. Posting text is kept while the
 role is open; when the role closes the text is released and its facts stay, and
 a reopened role is read again.
 
@@ -80,7 +81,7 @@ read keeps no facts until the extraction prompt changes, and the run output
 counts it as `unreadable`. Changing the extraction prompt re-reads stored
 postings. For a backlog, run `job-details --max-fetch 2000 --max-batches 100`.
 
-Last, it judges each company's direction (`company_directions.py`) with the
+Then it judges each company's direction (`company_directions.py`) with the
 frozen categories and guidance in `jobs_radar/company-directions.json`: ten
 categories, with "other" (a known business outside the others) separate from
 "unknown" (not identifiable). Each company with an open, undeleted role is asked
@@ -91,6 +92,24 @@ category probability, the basis (name or description) and who set it. The owner'
 direction (`set_company_direction`) wins; the model never replaces it, and
 `null` hands the company back to the model. A changed judgment asks the model's
 companies again.
+
+Last, it confirms stated sponsorship requirements (`posting_requirements.py`).
+Each stored no_sponsorship or citizen_or_clearance quote is asked once, on its
+own, whether it states a hiring requirement that rules out visa sponsorship;
+export-control or licensing wording, preferences, equal-opportunity text and form
+labels do not. A waiting role (application `not_started` at version 0, not
+deleted, not kept by the owner) is deleted to the trash like other automatic
+deletions when its facts were read under the current extraction rules from the
+posting that is still its apply URL and the quote is confirmed with at least
+`posting_requirements.THRESHOLD` (0.9) confidence. The screening row records
+reason `no_sponsorship` or `citizenship`, a detail and evidence that carry the
+quote, and audit actor `posting-sponsorship-rule`. The owner can restore it
+within 24 hours, which keeps it from then on. An unconfirmed quote stays a tier-3
+caution; a role without posting facts is ranked as usual. A deletion is reopened
+for screening when the role's facts no longer state the requirement, a changed
+confirmation no longer supports it, or the role's apply URL changes; the new
+posting is read on the next run. The run output counts `requirements` (quotes
+judged), `removed` and `reopened`.
 
 `job_priority.py` assigns three tiers with the same rules for full-time roles and
 internships. Clearly early-career means an internship, a title judged intern or
@@ -106,7 +125,8 @@ title-level threshold does not apply. The board shows the chosen category.
   unknown or unjudged ones; and software work whose title is judged junior. AI
   companies (chosen ai_products_infrastructure) come first in tier 2.
 - Tier 3: every other role kept on the board, including a role with a caution:
-  a quoted no-sponsorship, citizenship or clearance requirement; 3 or more
+  a quoted no-sponsorship, citizenship or clearance requirement not confirmed
+  for deletion; 3 or more
   full-time years on the bachelor's path; a full-time title judged senior; data
   engineering; or a full-time maximum, stated per year or per month, below
   `SALARY_FLOOR` a year. Each caution is shown with its quote.
@@ -117,7 +137,7 @@ first. An application counts for the company named on its record and for its
 board job's company, both by the normalized company key. Every pending row shows
 that count when it is above zero.
 
-Ranking never deletes. The owner's one-click keep sets `manual_keep`, and the role
+Ranking itself never deletes. The owner's one-click keep sets `manual_keep`, and the role
 then ranks without cautions. Roles already started or applied to are not moved:
 they keep the tier they have without cautions, and their detail still lists them.
 
