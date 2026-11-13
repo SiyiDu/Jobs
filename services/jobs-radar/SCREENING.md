@@ -29,6 +29,13 @@ screening when its sources change and its structured field no longer supports
 it; one an earlier title rule made stays while its sources are unchanged.
 Submitted/claimed and manually kept roles remain protected.
 
+vanshb03 publishes no category, so its collection reads only status,
+visibility, the posting-date window and the internship season; every titled
+row inside them is collected and waits for initial screening like any other
+role. Its rows have no category; one collected before this rule keeps the label
+then stored while its title is unchanged, so its fingerprint and screening
+stand. The kind of work comes from the title family judgment (Ranking below).
+
 Regression case (2026-10-05): Autodesk's `26WD101433` research internship had a
 plain research title and `degrees: ["PhD"]` in both Simplify observations. The
 old model input omitted degrees, the policy required PhD in the title, and the

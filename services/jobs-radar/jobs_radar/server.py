@@ -308,7 +308,7 @@ def create_server(store, origin=None):
                     categories: list[str] | None = None, posted_within_hours: float | None = None,
                     active_only: bool = True,
                     statuses: list[str] | None = None, limit: int = 25, cursor: str | None = None) -> dict[str, Any]:
-        """Search full-time (kind='newgrad') or internship jobs, then optionally narrow by category, location or source. Simplify is collected only from the Software, Quant and AI/ML/Data README sections; vanshb03 tracks come from titles. Location is a rough substring (empty disables it). Only the approved Simplify, SpeedyApply and vanshb03 repositories are discoverable, across all posting dates by default. posted_within_hours optionally narrows by publication date; omit it for all dates including unknown dates. Use get_jobs for closed application history. SpeedyApply dates are approximate. Set statuses=['not_started'] for an unstarted queue; this does not prove the user never applied. Results include provenance and stale-source warnings."""
+        """Search full-time (kind='newgrad') or internship jobs, then optionally narrow by category, location or source. Simplify is collected only from the Software, Quant and AI/ML/Data README sections; vanshb03 publishes no category, so a category filter leaves its rows out. Location is a rough substring (empty disables it). Only the approved Simplify, SpeedyApply and vanshb03 repositories are discoverable, across all posting dates by default. posted_within_hours optionally narrows by publication date; omit it for all dates including unknown dates. Use get_jobs for closed application history. SpeedyApply dates are approximate. Set statuses=['not_started'] for an unstarted queue; this does not prove the user never applied. Results include provenance and stale-source warnings."""
         require("jobs:read")
         return store.search(text=text, location=location, kind=kind, sources=sources, categories=categories,
                             posted_within_hours=posted_within_hours,
@@ -325,7 +325,7 @@ def create_server(store, origin=None):
         """Read one overview. service: collection counts, source failures and freshness for the configured streams.
         applications: application counts, separating submission attempts from confirmed receipts, plus the season.
         filters: the two job types, current categories and supported application statuses for search_jobs.
-        GitHub tracks use Software, Quant and AI/ML/Data; categories do not imply degree or graduation eligibility."""
+        Simplify and SpeedyApply tracks use Software, Quant and AI/ML/Data; vanshb03 publishes none. Categories do not imply degree or graduation eligibility."""
         require("jobs:read")
         return {'service': store.health(),
                 'applications': {**store.progress(), 'season': recruiting.overview()},

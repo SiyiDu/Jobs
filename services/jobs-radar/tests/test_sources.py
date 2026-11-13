@@ -275,17 +275,6 @@ def vansh_row(now, key='a', **change):
             'sponsorship': 'Other', 'source': 'vanshb03', **change}
 
 
-@pytest.mark.parametrize('title,expected', [
-    ('Software Engineer Intern', 'Software'), ('Machine Learning Engineer Intern', 'AI/ML/Data'),
-    ('Quantitative Developer Intern', 'Quant'), ('Member of Technical Staff Intern', 'Software'),
-    ('Embedded Software Engineer Intern', 'Software'), ('Security Engineer Intern', 'Software'),
-    ('ASIC Design Engineer Intern', None), ('Data Analyst Intern', None),
-    ('Associate Product Manager Intern', None), ('IT Engineer Intern', None), ('Intern', None)])
-def test_vansh_tracks_come_from_titles(title, expected):
-    from jobs_radar.vansh_scope import title_category
-    assert title_category(title) == expected
-
-
 @pytest.mark.parametrize('kind,change,kept', [
     ('internship', {}, True), ('internship', {'season': 'Fall'}, False),
     ('internship', {'active': False}, False), ('internship', {'is_visible': False}, False),

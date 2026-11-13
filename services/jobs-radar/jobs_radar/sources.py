@@ -102,15 +102,21 @@ def simplify_rows(s, data, *, observed_at=None):
 GO_LINK = re.compile(r"^https://go\.vansh\.nyc/[0-9A-Za-z]{1,6}$")
 
 
-def vansh_rows(s, data, *, observed_at=None):
-    """Scoped rows; go links are resolved separately before ingest."""
+def vansh_rows(s, data, *, observed_at=None, recorded=None):
+    """Scoped rows; go links are resolved separately before ingest.
+
+    vanshb03 publishes no category, so a row has none. `recorded` holds the
+    category an earlier collection stored for a (source_id, title); that row
+    keeps it while its title is unchanged, so its content fingerprint and
+    screening stand.
+    """
     if not isinstance(data, list):
         raise ValueError("vanshb03 payload is not a list")
     now = time.time() if observed_at is None else observed_at
+    recorded = recorded or {}
     result = []
     for row in data:
-        category = vansh_scope.category_in_scope(row, s.kind, s.cohort, now)
-        if category is None:
+        if not vansh_scope.in_scope(row, s.kind, s.cohort, now):
             continue
         if (not all(isinstance(row.get(k), str) and row[k].strip()
                     for k in ("id", "title", "company_name", "url"))
@@ -122,7 +128,8 @@ def vansh_rows(s, data, *, observed_at=None):
                        "active": row["active"], "visible": row["is_visible"],
                        "go_url": row["url"], "apply_url": row["url"], "apply_url_status": "source_provided",
                        "posted_at": row["date_posted"], "updated_at": row.get("date_updated"),
-                       "time_precision": "source_timestamp", "category": category,
+                       "time_precision": "source_timestamp",
+                       "category": recorded.get((row["id"], row["title"]), ""),
                        "upstream_source": row.get("source"), "sponsorship": row.get("sponsorship"),
                        "raw": row})
     return result
@@ -174,6 +181,14 @@ def known_go_links(store, stream_id):
         return {go: url for go, url in c.execute(
             "SELECT json_extract(payload,'$.go_url'),json_extract(payload,'$.apply_url') FROM observations WHERE stream=?",
             (stream_id,)) if go and url and go != url}
+
+
+def recorded_categories(store, stream_id):
+    """{(source_id, title): category} stored by earlier vanshb03 collections."""
+    with store.connect() as c:
+        return {(source_id, title): category for source_id, title, category in c.execute(
+            "SELECT source_id,json_extract(payload,'$.title'),json_extract(payload,'$.category') FROM observations WHERE stream=?",
+            (stream_id,)) if title and category}
 
 
 def speedy_rows(s, content, observed_at=None):
@@ -245,7 +260,7 @@ async def fetch_stream(client, stream, store=None):
     if stream.source == "simplify":
         return simplify_rows(stream, response.json())
     if stream.source == "vanshb03":
-        rows = vansh_rows(stream, response.json())
+        rows = vansh_rows(stream, response.json(), recorded=recorded_categories(store, stream.id) if store else None)
         return await resolve_go_links(client, rows, known_go_links(store, stream.id) if store else {})
     return speedy_rows(stream, response.text)
 
