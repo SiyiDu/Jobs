@@ -151,25 +151,29 @@ class Board:
                 if not can_remove_unsubmitted(app) or (actor!='web-owner' and (app['status']!='not_started' or app['version']!=0)):
                     raise ValueError('Processed or claimed applications are protected')
                 if previous and previous['manual_keep'] and actor!='web-owner': raise ValueError('Manually kept role is protected')
-                titles=' '.join(s.get('title','') for s in sources)
+                def field(supported):
+                    # The exact structured value, from the source that states it.
+                    return bool(supported) and any(e['quote']==supported[1] and
+                        e['url'] in {supported[0].get('source_url'),supported[0].get('apply_url')} for e in evidence)
+                # A title or description excerpt, from the source that states it.
+                # Which rule the text meets is the screener's judgment.
+                text = any(
+                    e.get('url') in {src.get('source_url'), src.get('apply_url')}
+                    and e.get('quote', '').strip()
+                    and any(e['quote'].strip().casefold() in str(src.get(name) or '').casefold()
+                            for name in ('title','description'))
+                    for e in evidence for src in sources)
                 if reason in {'no_sponsorship','citizenship'}:
-                    from .sponsorship import restriction, title_citizenship
-                    supported = restriction(sources)
-                    if not supported and reason=='citizenship':
-                        supported = next(((s,s['title'],'citizenship') for s in sources if title_citizenship(s.get('title',''))),None)
-                    if not supported or supported[2]!=reason or not any(
-                            e['quote']==supported[1] and e['url'] in {supported[0].get('source_url'),supported[0].get('apply_url')}
-                            for e in evidence):
+                    from .sponsorship import restriction
+                    labeled = restriction(sources)
+                    if not (field(labeled) and labeled[2]==reason) and not (reason=='citizenship' and text):
                         raise ValueError('Removal needs an explicit, uncontradicted source restriction')
                 if reason=='phd':
                     from .education import restriction as education_restriction
-                    supported = education_restriction(sources)
-                    if not supported or not any(e['quote']==supported[1] and
-                            e['url'] in {supported[0].get('source_url'),supported[0].get('apply_url')}
-                            for e in evidence):
-                        raise ValueError('Doctoral removal needs exact, uncontradicted title or degree evidence')
-                if reason=='data_analyst' and not re.search(r'\bdata\s+analyst\b',titles,re.I): raise ValueError('Title does not identify a Data Analyst role')
-                if reason=='data_science' and not re.search(r'\bdata\s+scien(?:ce|tist)\b',titles,re.I): raise ValueError('Title does not identify a Data Science role')
+                    if not field(education_restriction(sources)) and not text:
+                        raise ValueError('Doctoral removal needs an exact title, description or doctoral-only degrees excerpt')
+                if reason in {'data_analyst','data_science'} and not text:
+                    raise ValueError('Occupation removal needs an exact current title or summary excerpt and its source URL')
                 if reason=='non_us_only':
                     if not non_us_only(screening_locations(sources)):
                         raise ValueError('Mixed or unresolved locations cannot prove a non-US-only role')
@@ -177,17 +181,9 @@ class Board:
                                and any(e['quote'].strip() in loc for loc in src.get('locations', []))
                                for e in evidence for src in sources):
                         raise ValueError('Non-US removal needs an exact current source location excerpt')
-                if reason=='off_target_role':
-                    # Verify that the judgment cites this job's actual available
-                    # material; the AI, not a keyword allowlist, judges relevance.
-                    supported = any(
-                        e.get('url') in {src.get('source_url'), src.get('apply_url')}
-                        and e.get('quote', '').strip()
-                        and any(e['quote'].strip().casefold() in str(src.get(field) or '').casefold()
-                                for field in ('title', 'description'))
-                        for e in evidence for src in sources)
-                    if not supported:
-                        raise ValueError('Non-target judgment needs an exact current title or summary excerpt and its source URL')
+                if reason=='off_target_role' and not text:
+                    # The AI, not a keyword allowlist, judges relevance.
+                    raise ValueError('Non-target judgment needs an exact current title or summary excerpt and its source URL')
             state='keep' if decision=='restore' else decision
             version=expected_version+1
             now=time.time()

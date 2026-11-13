@@ -1,5 +1,5 @@
-"""Explicit source restrictions only; absent/Other never means a refusal."""
-import re
+"""Explicit source sponsorship labels only; absent/Other never means a refusal.
+Titles are judged by initial screening."""
 
 LABELS = {'Does Not Offer Sponsorship':'no_sponsorship', 'U.S. Citizenship is Required':'citizenship'}
 
@@ -14,7 +14,3 @@ def restriction(sources):
             if source.get('sponsorship')==label:
                 return source,label,reason
     return None
-
-
-def title_citizenship(title):
-    return bool(re.search(r'\bU\.?S\.?\s+Citizen(?:ship|s)?\s*(?:is\s+)?(?:[-–—:]\s*)?(?:Required|Only)\b',title,re.I))

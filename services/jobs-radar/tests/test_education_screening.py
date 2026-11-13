@@ -32,7 +32,6 @@ def test_degree_only_exclusion_happens_before_publication(tmp_path,kind):
 @pytest.mark.parametrize('fields',[
     {'degrees':[]}, {'degrees':None}, {'degrees':["Bachelor's","Master's",'PhD']},
     {'degrees':['PhD','Unknown']}, {'degrees':'PhD'},
-    {'title':'SWE Intern - BS/MS/PhD','degrees':['PhD']},
     {'title':'SWE Intern - B.S./M.S./Ph.D.','degrees':[]},
     {'title':'Research Intern - PhD preferred','degrees':[]},
     {'title':'Research Intern','degrees':[], 'apply_url':'https://example.org/PhD-research'},
@@ -71,9 +70,19 @@ def test_existing_keep_is_corrected_but_submitted_and_manual_keep_are_protected(
         assert before==[tuple(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
 
 
-@pytest.mark.parametrize('title',['Postdoctoral Researcher','Post-doctoral AI Fellow','Postdoc Research Engineer'])
-def test_postdoctoral_titles_are_explicit(title):
-    assert restriction([source(title=title,degrees=[])])[1]==title
+@pytest.mark.parametrize('title',['Postdoctoral Researcher','Post-doctoral AI Fellow','Postdoc Research Engineer',
+                                   'Software PhD Internships','PhD Research Intern'])
+def test_doctoral_and_postdoctoral_titles_are_left_to_initial_screening(tmp_path,title):
+    assert restriction([source(title=title,degrees=[])]) is None
+    store=Store(tmp_path/'titles.sqlite')
+    store.ingest('simplify:internship',[source(title=title,degrees=[])],'sync',scoped_only=True)
+    assert [j['screening'] for j in Board(store).list(kind='internship')['jobs']]==['pending']
+
+
+def test_only_the_degrees_list_decides_at_sync():
+    # A title is the model's to read, so a doctoral-only list decides alone.
+    assert restriction([source(title='SWE Intern - BS/MS/PhD',degrees=['PhD'])])[1]=='PhD'
+    assert restriction([source(title='Software PhD Internships',degrees=["Master's"])]) is None
 
 
 def test_degree_evidence_crosses_provider_validation_and_board_write(tmp_path):
@@ -113,7 +122,7 @@ def test_mixed_degree_label_cannot_be_used_as_removal_evidence(tmp_path):
     assert board.list(kind='internship')['total']==1
 
 
-def test_legacy_mixed_title_exclusion_reopens_without_source_change(tmp_path):
+def test_legacy_title_exclusion_stays_until_its_source_changes(tmp_path):
     store=Store(tmp_path/'old-policy.sqlite');board=Board(store)
     s=source(title='Software Intern BS/MS/PhD',degrees=[])
     store.ingest('simplify:internship',[s],'legacy')
@@ -124,6 +133,8 @@ def test_legacy_mixed_title_exclusion_reopens_without_source_change(tmp_path):
         c.execute('INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,?,?,?,?)',
                   (r['id'],'screening','sync-title-rule',1,json.dumps([r['id'],'internship'])))
     store.screen_titles()
+    assert board._rows('internship')[0]['screening']=='trash'
+    store.ingest('simplify:internship',[{**s,'description':'Updated posting'}],'changed',scoped_only=True)
     assert board._rows('internship')[0]['screening']=='pending'
     version=board._rows('internship')[0]['review_version']
     store.screen_titles()

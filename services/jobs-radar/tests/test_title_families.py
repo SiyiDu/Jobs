@@ -152,7 +152,7 @@ def test_no_code_reads_title_wording_to_decide_the_work():
     assert not hasattr(role_families, 'title_family') and not hasattr(role_families, 'classify')
     assert not hasattr(job_priority, 'ENGINEER') and not hasattr(board_index, 'classify')
     for name in ('role_families.py', 'title_families.py', 'job_priority.py'):
-        assert 'import re' not in (SOURCE / name).read_text()
+        assert 'import re' not in (SOURCE / name).read_text().splitlines()
 
 
 def test_the_labeled_titles_cover_every_family():

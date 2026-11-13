@@ -10,13 +10,6 @@ from jobs_radar.store import Store
 from test_store import observation
 
 
-def test_citizenship_title_never_matches_an_explicit_negation():
-    from jobs_radar.sponsorship import title_citizenship
-    assert title_citizenship('Software Engineer - U.S. Citizenship Required')
-    assert not title_citizenship('Software Engineer - U.S. Citizenship Not Required')
-    assert not title_citizenship('US Citizenship Preferred - Python Required')
-
-
 def source(kind='newgrad',label=None,**changes):
     return {**observation(url='https://example.org/job'),'kind':kind,'title':'Frontend Engineer',
             'source_url':'https://example.org/source','sponsorship':label,**changes}

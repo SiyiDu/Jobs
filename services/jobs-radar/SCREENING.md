@@ -13,14 +13,21 @@ source categories, terms, salary and evidence URLs. Raw ingestion metadata and
 application/Profile records stay outside the model request. Missing fields stay
 unknown. Terms and salary do not create new eligibility thresholds.
 
-Doctoral-only degree lists and PhD-only/postdoctoral titles are excluded before
-publication using the same evidence check as model and manual review validation.
-Mixed-degree eligibility (including BS/MS/PhD titles) and explicit non-doctoral
-eligibility in another source prevent a doctoral-only rejection. Missing data
-in another source is not a contradiction. URL slugs are not eligibility facts.
-Changed evidence reopens automatic doctoral exclusions; submitted/claimed and
-manually kept roles remain protected. Exact degree labels are accepted evidence
-only when the current sources support a doctoral-only restriction.
+Before publication, sync (`screening.py`) excludes only what structured source
+fields state: a degrees list naming only doctorates, locations all outside the
+US, and an explicit sponsorship label (does not offer sponsorship, or US
+citizenship required). A non-doctoral degree in another source's list prevents
+a doctoral-only rejection; a source without a list is not a contradiction. URL
+slugs are not eligibility facts. Titles and descriptions are read by initial
+screening (Luna), whose rules cover Data Analyst and Data Science roles, PhD-only
+and postdoctoral roles and a title-stated US-citizenship requirement; no code
+matches title wording to remove a role. A model or reviewer removal for one of
+these reasons quotes a current source's title or description, from that source's
+URL; a structured reason quotes the exact field value its rule supports, and a
+no-sponsorship removal needs the source label. A sync removal is reopened for
+screening when its sources change and its structured field no longer supports
+it; one an earlier title rule made stays while its sources are unchanged.
+Submitted/claimed and manually kept roles remain protected.
 
 Regression case (2026-10-05): Autodesk's `26WD101433` research internship had a
 plain research title and `degrees: ["PhD"]` in both Simplify observations. The

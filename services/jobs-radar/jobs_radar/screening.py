@@ -1,24 +1,26 @@
-"""Apply the owner's explicit title exclusions before a sync becomes visible."""
+"""Apply the explicit structured source exclusions before a sync becomes visible.
+
+Only structured source fields decide here: a doctoral-only degrees list, a
+foreign-only set of locations and an explicit sponsorship label. Titles and
+descriptions, including the occupations, doctoral, postdoctoral and citizenship
+requirements they state, are judged by initial screening (`luna_screening.py`).
+"""
 import json
-import re
 import time
 
 from .board import fingerprint, safe_url
 from .scope import discovery_scope
-from .sponsorship import restriction, title_citizenship
+from .sponsorship import restriction
 from .geography import non_us_only, screening_locations
 from .education import restriction as education_restriction
 
 
-def title_reason(title):
-    if education_restriction([{'title':title}]):
-        return 'phd'
-    if re.search(r'\bdata\s+analyst\b', title, re.I):
-        return 'data_analyst'
-    if re.search(r'\bdata\s+scien(?:ce|tist)\b', title, re.I):
-        return 'data_science'
-    # Occupational relevance is an AI judgment, not a growing keyword list.
-    return None
+def supported(reason, sources):
+    """Whether a structured source field still supports a sync removal."""
+    if reason == 'non_us_only': return non_us_only(screening_locations(sources))
+    if reason == 'phd': return bool(education_restriction(sources))
+    if reason in {'no_sponsorship', 'citizenship'}: return bool(restriction(sources))
+    return False
 
 
 def screen_titles(connection, job_ids=None, now=None):
@@ -40,15 +42,11 @@ def screen_titles(connection, job_ids=None, now=None):
             JOIN search_index s USING(stream,source_id) WHERE o.job_id=? AND s.kind=?
             AND {scope} AND o.present=1 AND s.active=1 AND s.visible=1''',
             (prior['job_id'],prior['kind'],*values))]
-        if not current: continue
-        if prior['reason']=='non_us_only':
-            if non_us_only(screening_locations(current)): continue
-        elif prior['reason']=='phd':
-            if education_restriction(current): continue
-        elif restriction(current) or any(title_citizenship(s.get('title','')) for s in current):
-            continue
+        if not current or supported(prior['reason'], current): continue
+        # A removal no structured field supports, including one an earlier title
+        # rule made, stays while its sources are unchanged.
         token=fingerprint(current)
-        if token==prior['fingerprint'] and prior['reason']!='phd': continue
+        if token==prior['fingerprint']: continue
         detail='当前来源的自动排除依据已变化，重新初筛。'
         connection.execute("""UPDATE job_screening SET state='pending',reason='',detail=?,evidence='[]',
             fingerprint=?,reviewed_at=?,expires_at=NULL,version=version+1 WHERE job_id=? AND kind=?""",
@@ -70,32 +68,23 @@ def screen_titles(connection, job_ids=None, now=None):
     observed_at = time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(now))
     for (jid,kind), sources in grouped.items():
         education = education_restriction(sources)
-        match = (education[0] if education and safe_url(education[0].get('source_url')) else
-                 next((s for s in sources if title_reason(s.get('title','')) in {'data_analyst','data_science'}
-                       and safe_url(s.get('source_url'))), None))
+        match = education[0] if education and safe_url(education[0].get('source_url')) else None
         location_match = not match and non_us_only(screening_locations(sources))
         restricted = restriction(sources) if not match and not location_match else None
-        citizen = next((s for s in sources if title_citizenship(s.get('title','')) and safe_url(s.get('source_url'))),None) if not match and not location_match and not restricted else None
         if location_match:
             match = next((s for s in sources if s.get('locations') and safe_url(s.get('source_url'))), None)
         elif restricted:
             match = restricted[0] if safe_url(restricted[0].get('source_url')) else None
-        elif citizen:
-            match = citizen
         if not match: continue
-        reason = ('non_us_only' if location_match else restricted[2] if restricted else
-                  'citizenship' if citizen else 'phd' if education and match is education[0] else title_reason(match['title']))
-        quote = (education[1] if reason=='phd' else match['locations'][0] if location_match
-                 else restricted[1] if restricted else match['title'])
+        reason = 'non_us_only' if location_match else restricted[2] if restricted else 'phd'
+        quote = match['locations'][0] if location_match else restricted[1] if restricted else education[1]
         evidence = [{'url':match['source_url'],'quote':quote,'observed_at':observed_at}]
         if reason=='phd':
-            detail = '来源标题或学历字段明确为仅限博士／博士后，按用户要求在采集阶段自动删除。'
+            detail = '来源学历字段只列博士学位，按用户要求在采集阶段自动删除。'
         elif reason=='non_us_only':
             detail = '来源明确仅列出美国境外地点：' + '；'.join(screening_locations(sources)) + '。按用户要求排除，FAANG+ 也不豁免。'
-        elif reason in {'no_sponsorship','citizenship'}:
-            detail = '来源明确标注不提供 sponsorship。' if reason=='no_sponsorship' else '来源明确要求美国公民身份。'
         else:
-            detail = '标题明确为 Data Analyst，按已确认规则自动删除。' if reason=='data_analyst' else '标题明确为 Data Science / Data Scientist，按已确认规则自动删除。'
+            detail = '来源明确标注不提供 sponsorship。' if reason=='no_sponsorship' else '来源明确要求美国公民身份。'
         token = fingerprint(sources)
         prior = connection.execute('SELECT version FROM job_screening WHERE job_id=? AND kind=?',(jid,kind)).fetchone()
         old_version = prior['version'] if prior else 0
@@ -105,7 +94,7 @@ def screen_titles(connection, job_ids=None, now=None):
             reviewed_at=excluded.reviewed_at,expires_at=excluded.expires_at,version=excluded.version''',
             (jid,kind,'trash',reason,detail,json.dumps(evidence),token,now,now+86400,old_version+1))
         actor=('sync-degree-rule' if reason=='phd' else 'sync-location-rule' if location_match
-               else 'sync-sponsorship-rule' if restricted or citizen else 'sync-title-rule')
+               else 'sync-sponsorship-rule')
         payload = [jid,kind,'trash',reason,detail,evidence,token,old_version,actor]
         connection.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening',?,?,?)",
                            (jid,actor,now,json.dumps(payload)))

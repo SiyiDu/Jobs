@@ -12,7 +12,7 @@ from .board import Board
 from .screening_progress import ScreeningProgress
 from .geography import non_us_only, screening_locations
 from .company_screening import public_input
-from .sponsorship import restriction, title_citizenship
+from .sponsorship import restriction
 from .education import restriction as education_restriction
 
 MODEL = 'gpt-6-luna'
@@ -170,9 +170,12 @@ def classify(client, rows):
             raise ScreeningError('evidence_mismatch')
         if geographic and not non_us_only(screening_locations(row['all_sources'])):
             raise ScreeningError('evidence_mismatch')
+        # The code names the kind of evidence: a structured degrees, location or
+        # sponsorship field, or a title or description the model judged; the
+        # model's reason says which removal rule applies.
         checked.append({**item,'id':row['id'],'kind':row['kind'],
                         'reason_code':'phd' if education_quote else sponsored[2] if restriction_quote else 'non_us_only' if geographic
-                        else 'citizenship' if title_quote and title_citizenship(quote) else 'off_target_role'})
+                        else 'off_target_role'})
     return checked, usage
 
 

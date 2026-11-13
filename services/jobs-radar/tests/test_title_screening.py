@@ -1,54 +1,129 @@
+import json
 import time
 
+import httpx
 import pytest
 
 from jobs_radar.board import Board
 from jobs_radar.identity import identity, stable_id
-from jobs_radar.screening import title_reason
+from jobs_radar.luna_screening import MODEL, run
+from jobs_radar.screening_progress import ScreeningProgress
 from jobs_radar.store import Store
 from test_store import observation
 
+# Titles the removed title patterns deleted at sync, and rewordings they missed.
+TITLE_RULES = ['Data Science Intern', 'Data Analyst Intern - Summer 2027', 'Software PhD Internships',
+               'Postdoctoral Researcher', 'Software Engineer - U.S. Citizenship Required']
+REWORDED = ['Analyst, Data & Insights', 'Scientist (Data), New Grad', 'Doctoral Research Intern',
+            'Software Engineer (US Citizens Only)']
 
-def row(key,title,kind='internship'):
+
+def row(key,title,kind='internship',**changes):
     return {**observation(url='https://example.org/'+key),'source_id':key,'title':title,'kind':kind,
-            'source_url':'https://example.org/source'}
+            'source_url':'https://example.org/source',**changes}
 
 
-def test_title_exclusions_are_atomic_visible_in_recycle_and_never_resurrect(tmp_path):
-    store=Store(tmp_path/'titles.sqlite');board=Board(store)
-    rows=[row('ds','Data Science Intern'),row('da','Data Analyst Intern - Summer 2027'),
-          row('de','Data Engineering Intern'),row('ml','Machine Learning Engineer')]
-    store.ingest('simplify:internship',rows,'sync',scoped_only=True)
-    assert {j['title'] for j in board.list(kind='internship')['jobs']}=={'Machine Learning Engineer','Data Engineering Intern'}
-    assert len(store.search(location='',kind='internship')['jobs'])==2
-    trash=board.list(kind='internship',view='trash')['jobs']
-    assert len(trash)==2
-    for job in trash:
-        assert job['review']['evidence'][0]['quote']==job['title']
-        assert job['review']['version']==1
-        from jobs_radar.extension_sync import ExtensionSync
-        assert not ExtensionSync(store).resolve({'url':job['apply_url']})['queue']['allowed']
-    with store.connect(True) as c:
-        c.execute('UPDATE job_screening SET expires_at=?',(time.time()-1,))
-    store.ingest('simplify:internship',rows,'resync',scoped_only=True)
+def luna(removed, calls=None):
+    """Initial screening that removes the titles in `removed`, quoting each title."""
+    def handler(request):
+        rows=json.loads(json.loads(request.content)['input'])
+        if calls is not None: calls.extend(r['title'] for r in rows)
+        jobs={r['id']:{'decision':'trash' if r['title'] in removed else 'keep',
+                       'reason':'标题所述岗位属于初筛排除类别' if r['title'] in removed else '岗位方向符合',
+                       'evidence_quote':r['title']} for r in rows}
+        return httpx.Response(200,json={'status':'completed','output':[{'content':[
+            {'type':'output_text','text':json.dumps({'jobs':jobs})}]}]})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def seed(tmp_path,titles,kind='internship'):
+    store=Store(tmp_path/'titles.sqlite')
+    store.ingest('simplify:'+kind,[row(f'r{index}',title,kind) for index,title in enumerate(titles)],'sync',scoped_only=True)
+    return store,Board(store)
+
+
+def test_titles_are_left_to_initial_screening_at_sync(tmp_path):
+    store,board=seed(tmp_path,TITLE_RULES+['Machine Learning Engineer'])
+    listed=board.list(kind='internship')['jobs']
+    assert {j['title'] for j in listed}==set(TITLE_RULES)|{'Machine Learning Engineer'}
+    assert {j['screening'] for j in listed}=={'pending'}
     assert board.list(kind='internship',view='trash')['total']==0
-    # Expired deletions stay out of the list; the two kept roles remain.
-    assert board.list(kind='internship')['total']==2
-    with store.connect() as c:
-        assert c.execute("SELECT count(*) FROM audit WHERE actor='sync-title-rule'").fetchone()[0]==2
-        assert c.execute('SELECT sum(version) FROM applications').fetchone()[0]==0
+    assert store.screen_titles()=={'newgrad':0,'internship':0}
 
 
-def test_backfill_protects_processed_claimed_and_manually_restored_jobs(tmp_path):
+def test_initial_screening_removes_title_rule_roles_with_a_quote_whatever_the_wording(tmp_path):
+    store,board=seed(tmp_path,TITLE_RULES+REWORDED+['Machine Learning Engineer'])
+    ScreeningProgress(store).initialize(time.time()-10)
+    calls=[]
+    with luna(set(TITLE_RULES+REWORDED),calls) as client:
+        result=run(store,client=client)
+    assert result['trash']==len(TITLE_RULES+REWORDED) and result['changed']==0
+    assert sorted(calls)==sorted(TITLE_RULES+REWORDED+['Machine Learning Engineer'])
+    assert [j['title'] for j in board.list(kind='internship')['jobs']]==['Machine Learning Engineer']
+    trash=board.list(kind='internship',view='trash')['jobs']
+    assert {j['title'] for j in trash}==set(TITLE_RULES+REWORDED)
+    for job in trash:
+        assert job['review']['evidence'][0]['quote']==job['title'] and job['review']['reason']=='off_target_role'
+        with store.connect() as c:
+            assert c.execute("SELECT actor FROM audit WHERE job_id=? AND event='screening' ORDER BY id DESC",
+                             (job['id'],)).fetchone()[0]==MODEL
+
+
+@pytest.mark.parametrize('reason,title',[('data_analyst','Analyst, Data & Insights'),('data_science','Scientist (Data)'),
+    ('phd','Doctoral Research Intern'),('citizenship','Software Engineer (US Citizens Only)')])
+def test_a_reviewer_removal_needs_a_current_source_quote_not_a_title_pattern(tmp_path,reason,title):
+    store,board=seed(tmp_path,[title])
+    job=board.list(kind='internship')['jobs'][0]
+    def remove(quote,url,key):
+        return board.review(job['id'],'internship','trash',reason,'Reviewed title',
+            [{'url':url,'quote':quote,'observed_at':'2026-11-13T00:00:00Z'}],job['fingerprint'],0,key)
+    with pytest.raises(ValueError):
+        remove('Invented wording',job['source_url'],'invented-'+reason)
+    with pytest.raises(ValueError):
+        remove(title,'https://unrelated.example.org/job','elsewhere-'+reason)
+    assert remove(title,job['source_url'],'quoted-'+reason)['state']=='trash'
+
+
+def test_a_sponsorship_removal_still_needs_the_source_label(tmp_path):
+    store,board=seed(tmp_path,['Software Engineer - Visa Sponsorship Unavailable'])
+    job=board.list(kind='internship')['jobs'][0]
+    with pytest.raises(ValueError,match='source restriction'):
+        board.review(job['id'],'internship','trash','no_sponsorship','Title wording',
+            [{'url':job['source_url'],'quote':job['title'],'observed_at':'2026-11-13T00:00:00Z'}],job['fingerprint'],0,'no-label')
+
+
+def test_earlier_title_rule_removals_stay_until_their_sources_change(tmp_path):
+    titles={'data_analyst':('Data Analyst Intern','sync-title-rule'),'phd':('Software PhD Internships','sync-degree-rule'),
+            'citizenship':('Software Engineer - U.S. Citizenship Required','sync-sponsorship-rule')}
+    store,board=seed(tmp_path,[title for title,_ in titles.values()])
+    jobs={j['title']:j for j in board._rows('internship')}
+    with store.connect(True) as c:
+        for reason,(title,actor) in titles.items():
+            job=jobs[title]
+            c.execute('INSERT OR REPLACE INTO job_screening VALUES(?,?,?,?,?,?,?,?,?,?,0)',
+                      (job['id'],'internship','trash',reason,'Earlier title rule','[]',job['fingerprint'],1,time.time()+86400,1))
+            c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening',?,1,?)",
+                      (job['id'],actor,json.dumps([job['id'],'internship'])))
+    assert store.screen_titles()=={'newgrad':0,'internship':0}
+    assert {j['title']:j['screening'] for j in board._rows('internship')}=={title:'trash' for title,_ in titles.values()}
+    # A changed source reopens the removals whose reason sync re-checks; the
+    # occupation removal stays, as before.
+    store.ingest('simplify:internship',[row(f'r{index}',title,description='Updated posting')
+                                        for index,(title,_) in enumerate(titles.values())],'changed',scoped_only=True)
+    assert {j['title']:j['screening'] for j in board._rows('internship')}=={
+        'Data Analyst Intern':'trash','Software PhD Internships':'pending','Software Engineer - U.S. Citizenship Required':'pending'}
+
+
+def test_sync_protects_processed_claimed_and_manually_restored_jobs(tmp_path):
     store=Store(tmp_path/'protected.sqlite');board=Board(store)
-    rows=[row(k,'Data Scientist Intern') for k in ['submitted','claimed','restored','pending']]
+    rows=[row(k,'Software Engineer',sponsorship='Does Not Offer Sponsorship') for k in ['submitted','claimed','restored','pending']]
     store.ingest('simplify:internship',rows,'legacy')
     ids={r['source_id']:stable_id(identity(r['apply_url'])) for r in rows}
     board.mark_submitted(ids['submitted'],0,'Owner success receipt','submitted-role')
     with store.connect(True) as c:c.execute("UPDATE applications SET status='in_progress' WHERE job_id=?",(ids['claimed'],))
     j=next(j for j in board._rows('internship') if j['id']==ids['restored'])
-    evidence=[{'url':j['source_url'],'quote':j['title'],'observed_at':'2026-09-16T00:00:00Z'}]
-    board.review(j['id'],'internship','trash','data_science','Title exclusion',evidence,j['fingerprint'],0,'delete-restored')
+    evidence=[{'url':j['source_url'],'quote':'Does Not Offer Sponsorship','observed_at':'2026-09-16T00:00:00Z'}]
+    board.review(j['id'],'internship','trash','no_sponsorship','Source label',evidence,j['fingerprint'],0,'delete-restored')
     board.review(j['id'],'internship','restore','','Owner restored',[],j['fingerprint'],1,'restore-role',actor='web-owner')
     with store.connect() as c:
         before=[tuple(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
@@ -72,60 +147,18 @@ def test_new_title_gate_failure_rolls_back_source_snapshot(tmp_path,monkeypatch)
         assert c.execute('SELECT count(*) FROM jobs').fetchone()[0]==0
 
 
-def test_title_rule_uses_job_title_not_category_or_description():
-    assert title_reason('Junior Systems Developer and Data Analyst')=='data_analyst'
-    assert title_reason('Data Scientist Intern')=='data_science'
-    assert title_reason('Data Engineering Intern') is None
-    assert title_reason('Machine Learning Engineer') is None
-
-
-@pytest.mark.parametrize('title',['Software PhD Internships','NVIDIA Ph.D. Research Intern','ph.d intern'])
-def test_explicit_phd_titles_are_excluded(title):
-    assert title_reason(title)=='phd'
-
-
-def test_phd_removed_before_publication_and_backfilled_without_losing_history(tmp_path):
-    store=Store(tmp_path/'phd.sqlite');board=Board(store)
-    for kind in ('newgrad','internship'):
-        rows=[row(kind+'-phd','Software PhD Internships',kind),
-              {**row(kind+'-normal','Software Engineer',kind),'description':'BS, MS or PhD welcome'},
-              row(kind+'-master','Software Engineering Masters Internships',kind)]
-        store.ingest('simplify:'+kind,rows,'sync',scoped_only=True)
-        assert board.list(kind=kind)['total']==2
-        trash=board.list(kind=kind,view='trash')['jobs']
-        assert len(trash)==1 and trash[0]['review']['reason']=='phd'
-        assert len(store.search(kind=kind,location='')['jobs'])==2
-        store.ingest('simplify:'+kind,rows,'repeat',scoped_only=True)
-        assert board.list(kind=kind)['total']==2
-    legacy=[row('old-phd','Software Engineer - Ph.D.'),row('submitted-phd','Research PhD Intern')]
-    store.ingest('speedyapply:SWE:internship',[{**r,'source':'speedyapply'} for r in legacy],'legacy')
-    submitted=stable_id(identity(legacy[1]['apply_url']))
-    board.mark_submitted(submitted,0,key='phd-existing-submission')
-    assert store.screen_titles()=={'newgrad':0,'internship':1}
-    assert store.get_jobs([submitted])[0]['status']=='submitted'
-
-
-@pytest.mark.parametrize('title',[
-    'AI Merchandise Pricer','Business Analyst Intern - Consumer Business Group',
-    'Service Sales Intern - IB Focus','Inside Sales Representative',
-    'AI Video Creator & Editor','AI Content Creator','Video Editor Intern',
-    'Video Producer','Content Editor',
-])
-def test_occupational_relevance_is_not_a_hardcoded_title_gate(title):
-    assert title_reason(title) is None
-
-
-@pytest.mark.parametrize('title',[
-    'AI Engineer - Merchandise Pricer Platform','Sales Software Engineer',
-    'Software Engineer - Business Analyst Tools','Quantitative Research Analyst',
-    'Developer Support Associate','Data Engineer','AI Research Intern',
-    'Marketing Technology Intern','Robotics Controls & Autonomy Intern',
-    'Video/Image AI/ML Software Engineer Intern - Multimedia',
-    'Software Engineer - Creator Business','Video Algorithms Intern - Video Coding',
-    'Software Engineer - Video Editor','Research Scientist - Video Generation',
-])
-def test_occupation_rule_does_not_expand_to_ambiguous_or_technical_roles(title):
-    assert title_reason(title) is None
+def test_no_code_matches_title_wording_to_remove_roles():
+    from pathlib import Path
+    import jobs_radar.screening as screening
+    import jobs_radar.sponsorship as sponsorship
+    import jobs_radar.education as education
+    assert not hasattr(screening,'title_reason') and not hasattr(sponsorship,'title_citizenship')
+    assert not any(hasattr(education,name) for name in ('PHD','POSTDOC','LOWER_DEGREE'))
+    source=Path(__file__).resolve().parents[1]/'jobs_radar'
+    for name in ('screening.py','sponsorship.py'):
+        assert 'import re' not in (source/name).read_text().splitlines()
+    board=(source/'board.py').read_text()
+    assert 'data\\s+analyst' not in board and 'data\\s+scien' not in board
 
 
 def test_semantic_judgment_accepts_unlisted_occupation_and_stays_suppressed(tmp_path):
