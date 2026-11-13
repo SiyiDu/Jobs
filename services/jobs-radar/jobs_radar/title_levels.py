@@ -2,7 +2,9 @@
 
 Ranking reads the stored level; it never reads title wording. A title that has
 not been judged, or whose level the model is not confident about, has no level:
-it gets neither the early-career evidence nor the senior caution.
+it gets neither the early-career evidence nor the senior caution. Titles that
+address new graduates and junior titles are separate levels: only the first is
+early-career evidence.
 """
 import hashlib
 import json
@@ -13,13 +15,16 @@ from .luna_screening import MODEL
 JUDGMENT = 'title_level'
 # Below this confidence a title is ranked as having no level.
 THRESHOLD = 0.9
-EARLY = {'intern', 'entry'}
+EARLY = {'intern', 'new_grad'}
+JUNIOR = 'junior'
 SENIOR = 'senior'
 LEVELS = {
     'intern': 'An internship, co-op or other placement for current students.',
-    'entry': 'A role for new graduates or the entry level: new grad, university or campus hire, early career, '
-             'junior, associate engineer, or level I or 1.',
-    'mid': 'A role above the entry level and below senior, such as level II, III, 2 or 3.',
+    'new_grad': 'A role the title addresses to new or recent graduates: new grad, new college grad, recent graduate, '
+                'university or campus hire, early career, entry-level, or a graduating class or graduation year. '
+                'This includes titles that also name junior or level I.',
+    'junior': 'A junior role whose title names junior, Jr., associate, or level I or 1.',
+    'mid': 'A role above junior and below senior, such as level II, III, 2 or 3.',
     'senior': 'A senior role or above: senior, staff, principal, lead, architect, manager or director.',
     'unspecified': 'The title names no level.',
 }

@@ -1,20 +1,33 @@
-"""Rank open roles from the title's judged level, company choice and cited posting facts.
+"""Rank open roles in three tiers from the title's judged level, the company's
+judged direction and cited posting facts. Full-time and internship roles share
+the rules.
 
-Ranking never deletes. A role the owner kept is ranked without any caution.
-A role already started keeps its place and still lists its cautions.
+- Tier 1: a clearly early-career software role at a company in a target direction.
+- Tier 2: a clearly early-career software role at any other company, and a
+  software role whose title is judged junior. AI companies lead this tier.
+- Tier 3: every other role kept on the board.
+
+A caution moves a role to tier 3 and is shown with its quote. Ranking never
+deletes. A role the owner kept is ranked without any caution. A role already
+started keeps its place and still lists its cautions. Within a tier, roles at a
+company with CROWDED_COMPANY or more applications in the last RECENT_DAYS come
+last.
 """
 import json
 import re
 from functools import lru_cache
 
-from .title_levels import EARLY as EARLY_LEVELS, SENIOR as SENIOR_LEVEL
+from . import company_directions
+from .intern_companies import normalize_company
+from .title_levels import EARLY as EARLY_LEVELS, JUNIOR as JUNIOR_LEVEL, SENIOR as SENIOR_LEVEL
 
-NOT_RECOMMENDED = 4
 # Annual US dollars. Applies to full-time roles whose posting states a range.
 SALARY_FLOOR = 100_000
 # Full-time experience a bachelor's candidate can be asked for and still apply.
 MAX_YEARS = 2
 ANNUAL = {'year': 1, 'month': 12}
+RECENT_DAYS = 30
+CROWDED_COMPANY = 3
 
 ENGINEER = re.compile(r'\b(?:engineer(?:ing)?|developer|swe|software)\b', re.I)
 
@@ -46,22 +59,41 @@ def cautions(kind, title, level, family, facts):
 
 
 @lru_cache(maxsize=20000)
-def priority(kind, title, level, role_family, company_selected, kept, started, facts_text):
-    """Return (tier, reasons): 1 best, 3 weakest, 4 not recommended. `level` is the
-    title's judged level, or None when it has not been judged with confidence."""
+def priority(kind, title, level, role_family, direction, direction_probabilities, kept, started, facts_text):
+    """Return (tier, reasons). `level` is the title's judged level, or None when
+    it has not been judged with confidence; `direction` and its probabilities are
+    the company's stored judgment, or None."""
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
     if family == 'quant' and ENGINEER.search(title): family = 'software'
     found = () if kept else tuple(cautions(kind, title, level, family, facts))
-    if found and not started: return NOT_RECOMMENDED, found
-    early = early_title(kind, level) or bool(facts.get('early_career'))
-    if not early or family in {'ai_ml', 'hardware', 'qa_ops_support'}: return 3, found
-    return (1 if company_selected and family == 'software' else 2), found
+    if found and not started: return 3, found
+    if family != 'software': return 3, found
+    if early_title(kind, level) or facts.get('early_career'):
+        return (1 if company_directions.share(direction_probabilities) > company_directions.TARGET_SHARE else 2), found
+    return (2 if level == JUNIOR_LEVEL else 3), found
 
 
-def tier(*fields):
-    return priority(*fields)[0]
+def order(tier, direction, recent):
+    """Sort key: tier, then roles at a crowded company last, then AI companies
+    first in tier 2."""
+    return tier * 4 + (2 if recent >= CROWDED_COMPANY else 0) + (0 if tier == 2 and direction == company_directions.AI else 1)
+
+
+def recent_by_company(c, now):
+    """{company key: applications recorded in the last RECENT_DAYS}. An application
+    counts for the company named on its record and for its board job's company."""
+    keys = {}
+    for row in c.execute('''SELECT a.application_id,json_extract(a.record,'$.companyName') AS company,b.company_key
+            FROM applications a LEFT JOIN board_jobs b ON b.job_id=a.job_id
+            WHERE a.record IS NOT NULL AND a.deleted=0 AND unixepoch(json_extract(a.record,'$.date'))>=?''',
+            (now - RECENT_DAYS * 86400,)):
+        keys.setdefault(row['application_id'], set()).update({normalize_company(row['company']), row['company_key'] or ''})
+    counts = {}
+    for names in keys.values():
+        for key in names - {''}: counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def salary(facts_text):

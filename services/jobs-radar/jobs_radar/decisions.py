@@ -6,6 +6,7 @@ its own threshold and can change it without asking again. A question the model
 refuses or answers outside its choices is stored without a choice, so it is not
 asked again under the same policy.
 """
+import math
 import time
 
 import httpx
@@ -24,6 +25,24 @@ def choice(name, instructions, choices):
 def ask(client, guidance, subject, questions):
     """Answers in question order as (choice, confidence), or None for a
     question without a usable answer. Provider failures raise ScreeningError."""
+    return [(answer['choice'], answer['confidence']) if answer else None
+            for answer in answers(client, guidance, subject, questions)]
+
+
+def probabilities(row, allowed, chosen, confidence):
+    """{choice: probability} as returned; only the chosen one when absent or invalid."""
+    values = {}
+    for item in row.get('probabilities') or ():
+        value, probability = (item.get('value'), item.get('probability')) if isinstance(item, dict) else (None, None)
+        if (value not in allowed or value in values or not isinstance(probability, (int, float))
+                or isinstance(probability, bool) or not math.isfinite(probability) or not 0 <= probability <= 1):
+            return {chosen: confidence}
+        values[value] = float(probability)
+    return values or {chosen: confidence}
+
+
+def answers(client, guidance, subject, questions):
+    """Like ask, as {'choice', 'confidence', 'probabilities'} or None."""
     if not 1 <= len(questions) <= MAX_QUESTIONS: raise ScreeningError('batch_limit')
     try:
         response = client.post(ENDPOINT, json={
@@ -46,15 +65,16 @@ def ask(client, guidance, subject, questions):
         raise ScreeningError('provider_json') from exc
     rows = body.get('answers') if isinstance(body, dict) else None
     if not isinstance(rows, list) or len(rows) != len(questions): raise ScreeningError('provider_shape')
-    answers = []
+    result = []
     for question, row in zip(questions, rows):
         if not isinstance(row, dict) or row.get('name') != question['name']: raise ScreeningError('provider_shape')
         allowed = {item['value'] for item in question['choices']}
         chosen, confidence = row.get('choice'), row.get('confidence')
         usable = (row.get('type') == 'choice' and chosen in allowed and isinstance(confidence, (int, float))
                   and not isinstance(confidence, bool) and 0 <= confidence <= 1)
-        answers.append((chosen, float(confidence)) if usable else None)
-    return answers
+        result.append({'choice': chosen, 'confidence': float(confidence),
+                       'probabilities': probabilities(row, allowed, chosen, float(confidence))} if usable else None)
+    return result
 
 
 def remember(c, judgment, policy, answers):

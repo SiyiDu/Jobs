@@ -36,9 +36,9 @@ async function page(actionFailures=0,jobState={},saved={},applications=[]){
    value={version:jobState.application_version};
    }
   }
-  else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('view')==='not_recommended'?2:100,not_recommended:2,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
-   tier:u.searchParams.get('view')==='not_recommended'?4:1,salary:{min:120000,max:150000,period:'year'},
-   tier_reasons:u.searchParams.get('view')==='not_recommended'?[{label:'JD 写明不担保',quote:'We do not sponsor visas'}]:[],
+  else if(u.pathname==='/api/jobs')value={total:100,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
+   tier:1,salary:{min:120000,max:150000,period:'year'},tier_reasons:[],company_recent_applications:0,
+   company_direction:{direction:'fintech_payments',label:'金融科技或支付',target:true,ai:false,set_by:'model'},
    id:'fixture-'+u.searchParams.get('page'),company:'Fixture Employer',title:'Fixture Engineer Page '+u.searchParams.get('page'),
    kind:'newgrad',locations:['California'],sources:['simplify'],apply_url:'https://example.test/job',status:'not_started',
    review:null,screening:'pending',review_version:0,application_version:0,fingerprint:'fixture',group:'other',active:true,posted_at:1,added_at:1,...jobState
@@ -102,31 +102,29 @@ test('rows expose only exceptional states and the Apply action',async()=>{
 });
 
 const lastJobs=h=>new URL(h.requests.filter(p=>p.startsWith('/api/jobs?')&&p.includes('page_size=50')).at(-1),'https://fixture.test').searchParams;
-const advised=h=>[...h.w.document.querySelectorAll('button[aria-pressed]')].find(n=>n.textContent.startsWith('不建议'));
-test('ranking replaces region and employer switches and shows tier and salary',async()=>{
+test('ranking shows three tiers with the company direction and salary, without a separate advice list',async()=>{
  const h=await page();try{
   const p=lastJobs(h);
   assert.equal(p.get('status'),'unsubmitted');assert.equal(p.get('view'),'jobs');
   for(const name of ['region','company_newgrad','company_internship'])assert(!p.has(name));
   const pressed=[...h.w.document.querySelectorAll('button[aria-pressed]')].map(n=>n.textContent);
   assert(!pressed.includes('地区'));assert(!pressed.includes('公司'));
-  assert.equal(advised(h).textContent,'不建议 2');
-  const row=h.w.document.querySelector('tbody tr').textContent;
-  assert(row.includes('第一档'));assert(row.includes('$120k–$150k'));
+  assert(![...h.w.document.querySelectorAll('button')].some(n=>n.textContent.startsWith('不建议')));
+  const row=h.w.document.querySelector('tbody tr');
+  assert(row.textContent.includes('第一档'));assert(row.textContent.includes('$120k–$150k'));
+  assert(!row.textContent.includes('近 30 天已投'));
+  const badge=[...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='第一档');
+  assert.equal(badge.title,'公司方向：金融科技或支付');
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
-test('the not recommended list leaves the job list page and tab count alone',async()=>{
- const h=await page();try{
-  const saved=()=>JSON.parse(h.w.sessionStorage.getItem('jobs:view:jobs:newgrad')).page;
-  const count=()=>h.w.document.querySelector('[aria-label="岗位"] .view-count').textContent;
-  [...h.w.document.querySelectorAll('button')].find(b=>b.textContent==='下一页').click();
-  await until(()=>h.w.document.body.textContent.includes('Fixture Engineer Page 2'));
-  assert.equal(saved(),2);assert.equal(count(),'100');
-  advised(h).click();await until(()=>h.w.document.body.textContent.includes('JD 写明不担保'));
-  assert.equal(lastJobs(h).get('page'),'1');assert.equal(saved(),2);assert.equal(count(),'100');
-  advised(h).click();await until(()=>lastJobs(h).get('view')==='jobs');await tick();
-  assert.equal(count(),'100');assert.deepEqual(h.errors,[]);
+test('a row shows how many roles at the company were applied to in the last 30 days',async()=>{
+ const h=await page(0,{company_recent_applications:3,tier:2,company_direction:null});try{
+  const row=h.w.document.querySelector('tbody tr');
+  const recent=[...row.querySelectorAll('.job-badge')].find(n=>n.textContent.includes('近 30 天已投'));
+  assert.equal(recent.textContent,'近 30 天已投 3 条');assert.equal(recent.title,'这家公司近 30 天已投 3 条');
+  assert.equal([...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='第二档').title,'公司方向：待判断');
+  assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
 test('monthly pay is shown per month',async()=>{
@@ -135,17 +133,17 @@ test('monthly pay is shown per month',async()=>{
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
-test('not recommended roles show the reason and return to the list in one action',async()=>{
- const h=await page();try{
-  advised(h).click();await until(()=>lastJobs(h).get('view')==='not_recommended');
-  await until(()=>h.w.document.querySelector('tbody tr').textContent.includes('JD 写明不担保'));
+test('tier reasons show on the row and the owner keeps the role in one action',async()=>{
+ const h=await page(0,{tier:3,tier_reasons:[{label:'本科路径要求 4 年全职经验',quote:'4+ years of experience'}]});try{
   const row=h.w.document.querySelector('tbody tr');
-  assert.equal(row.querySelector('.job-extra span').title,'We do not sponsor visas');
-  [...row.querySelectorAll('button')].find(n=>n.textContent==='恢复').click();
+  assert(row.textContent.includes('第三档'));
+  assert.equal(row.querySelector('.job-extra span').textContent,'本科路径要求 4 年全职经验');
+  assert.equal(row.querySelector('.job-extra span').title,'4+ years of experience');
+  assert.equal([...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='第三档').title,'公司方向：金融科技或支付\n本科路径要求 4 年全职经验');
+  await menuAction(h,'保留，不再按这些原因排后');
   await until(()=>h.actions.length===1);
   assert.equal(h.actions[0].action,'review');assert.equal(h.actions[0].decision,'keep');
-  await until(()=>h.w.document.body.textContent.includes('已恢复到岗位列表'));
-  advised(h).click();await until(()=>lastJobs(h).get('view')==='jobs');
+  await until(()=>h.w.document.body.textContent.includes('已保留，这些原因不再影响排序'));
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });

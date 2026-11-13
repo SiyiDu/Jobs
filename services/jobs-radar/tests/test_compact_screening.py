@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from jobs_radar.board import Board
-from jobs_radar.company_screening import run_companies, set_preference, pending
+from jobs_radar.company_screening import list_preferences, run_companies, set_preference, pending
 from jobs_radar.luna_screening import run, ScreeningError
 from jobs_radar.screening_progress import ScreeningProgress
 from jobs_radar.store import Store
@@ -38,23 +38,36 @@ def model(request):
         {'type':'output_text','text':json.dumps(result)}]}]})
 
 
-def test_shared_set_once_per_company_across_kinds_and_daily_reuse(tmp_path):
+def selected(store):
+    return {row['name'] for row in list_preferences(store)['companies'] if row['keep']}
+
+
+def test_scheduled_screening_no_longer_asks_for_the_company_selection(tmp_path):
+    store,board=seed(tmp_path)
+    calls=[]
+    def handler(request):
+        calls.append(json.loads(json.loads(request.content)['input']));return model(request)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result=run(store,client=client)
+    assert 'companies' not in result and result['status']=='complete'
+    assert len(calls)==1 and len(calls[0])==8 and not any(r['id'].startswith('company_') for r in calls[0])
+    assert list_preferences(store)['companies']==[]
+
+
+def test_owner_requested_run_judges_each_company_once_across_kinds(tmp_path):
     store,board=seed(tmp_path)
     with store.connect() as c: before=[tuple(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
     calls=[]
     def handler(request):
         calls.append(json.loads(json.loads(request.content)['input']));return model(request)
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        result=run(store,client=client)
-    assert result['companies']['evaluated']==4
-    assert len(calls)==2 and len(calls[0])==8 and len(calls[1])==4
-    for kind in ('newgrad','internship'):
-        assert {r['company'] for r in board.list(kind=kind)['jobs'] if r['company_recommended']}=={'xAI','Duolingo'}
+        assert run_companies(store,client=client)['evaluated']==4
+    assert len(calls)==1 and len(calls[0])==4 and selected(store)=={'xAI','Duolingo'}
     with store.connect() as c:
         assert before==[tuple(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
         assert c.execute('SELECT count(*) FROM job_company_screening').fetchone()[0]==0
-    with httpx.Client(transport=httpx.MockTransport(lambda request: pytest.fail('Known companies and unchanged jobs must not call Luna again'))) as client:
-        assert run(store,client=client)['companies']['evaluated']==0
+    with httpx.Client(transport=httpx.MockTransport(lambda request: pytest.fail('Known companies must not call Luna again'))) as client:
+        assert run_companies(store,client=client)['evaluated']==0
 
 
 def test_job_changes_never_invalidate_company_membership_and_case_is_shared(tmp_path):
@@ -63,11 +76,10 @@ def test_job_changes_never_invalidate_company_membership_and_case_is_shared(tmp_
     set_preference(store,'General Motors',False,0)
     new={**observation(company='xai',url='https://example.org/new'), 'title':'Firmware Engineer','source_id':'new'}
     store.ingest('simplify:newgrad',[new],'new',scoped_only=True)
-    row=board._rows('newgrad')[0]
-    assert row['company_recommended'] is True  # Role is separately excluded by initial screening.
+    assert selected(store)=={'XAI'}
     assert not any(r['key'] in {'xai','general motors'} for r in pending(store))
     with store.connect(True) as c: c.execute("UPDATE company_preferences SET policy='previous-policy'")
-    assert board._rows('newgrad')[0]['company_recommended'] is True
+    assert selected(store)=={'XAI'}
 
 
 def test_history_backfill_does_not_change_initial_reviews_or_application_ledger(tmp_path):
@@ -83,7 +95,7 @@ def test_history_backfill_does_not_change_initial_reviews_or_application_ledger(
     assert 'duolingo' in {r['key'] for r in pending(store,True)}
     with httpx.Client(transport=httpx.MockTransport(model)) as client:
         assert run_companies(store,client=client,include_history=True)['remaining']==0
-    assert next(r for r in board._rows('internship',include_history=True) if r['id']==row['id'])['company_recommended'] is True
+    assert 'Duolingo' in selected(store)
     with store.connect() as c:
         assert before=={table:[tuple(r) for r in c.execute('SELECT * FROM '+table+' ORDER BY rowid')] for table in before}
 
@@ -114,11 +126,11 @@ def test_owner_override_wins_race_and_negative_is_remembered(tmp_path):
         set_preference(store,'Duolingo',False,0)
         return model(request)
     with httpx.Client(transport=httpx.MockTransport(racing)) as client:run_companies(store,client=client)
-    assert all(r['company_recommended'] is False for k in ('newgrad','internship') for r in board._rows(k) if r['company']=='Duolingo')
+    assert 'Duolingo' not in selected(store)
     assert pending(store)==[]
     with pytest.raises(ValueError,match='changed'):set_preference(store,'Duolingo',True,0)
     set_preference(store,'Duolingo',True,1)
-    assert next(r for r in board._rows('newgrad') if r['company']=='Duolingo')['company_recommended'] is True
+    assert 'Duolingo' in selected(store)
 
 
 def test_initial_review_cannot_write_a_company_decision(tmp_path):

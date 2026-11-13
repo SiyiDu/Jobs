@@ -29,34 +29,35 @@ review validator rejected degree evidence. It was incorrectly kept. The parser
 to provider contract and degree screening tests cover this case, mixed-degree
 alternatives, cross-source conflicts and protected application history.
 
-Initial screening is evaluated per job. Company selection is evaluated once
-per normalized company name, independently of role, location, employment kind
-and application outcomes. `company_preferences` stores both selected and
-not-selected companies. Case and whitespace variants share a key; subsidiaries
-and merely similar names are not guessed to be the same employer. The previous
-per-job company cache is retained for recovery but is no longer read or written.
+Initial screening is evaluated per job. The company selection list
+(`company_preferences`) no longer ranks roles and scheduled screening no longer
+asks the model for it; its table, data, the owner tools `get_company_preferences`
+and `set_company_preference` and the explicit `screen-companies` command remain.
+Company directions, described under Ranking, rank roles instead. Case and
+whitespace variants of a company name share a key; subsidiaries and merely
+similar names are not guessed to be the same employer. The previous per-job
+company cache is retained for recovery but is no longer read or written.
 
-After collection, Luna first screens new/changed jobs, then evaluates only
-previously unseen companies in bounded batches. Only company names go into the
-company request. Validated company batches commit atomically. Both positive and
-negative results are checkpoints, so retries and future days reuse them. Job or
-policy changes do not automatically erase a known company decision. Owner edits
-via `set_company_preference` are versioned and win over in-flight model results.
+After collection, Luna screens new/changed jobs in bounded batches.
 
 ## Ranking
 
 The board ranks open roles and removes as little as possible. Foreign-only
 exclusion belongs to initial screening. There are no region or company filters;
-the location search remains. All jobs of one company read the same selection.
+the location search remains. All jobs of one company read the same direction.
 
 `job-details` runs after Luna in `collect`. It first judges the level each
 full-time title names (`title_levels.py`): one Decisions choice per title among
-intern, entry, mid, senior and unspecified, asked once and remembered in
-`decisions` by the exact title. The stored answer keeps the model's confidence;
-ranking uses a level only at or above `title_levels.THRESHOLD`. A title not yet
-judged, refused, or judged with less confidence has no level: it gets neither
-the early-career evidence nor the senior caution. Ranking never reads title
-wording. Changing the judgment's wording asks every title again.
+intern, new_grad, junior, mid, senior and unspecified, asked once and remembered
+in `decisions` by the exact title. new_grad is a title addressed to new or
+recent graduates (new grad, new college grad, recent graduate, university or
+campus hire, early career, entry-level, a graduating class or year); junior is a
+title naming junior, Jr., associate or level I or 1. The stored answer keeps the
+model's confidence; ranking uses a level only at or above
+`title_levels.THRESHOLD`. A title not yet judged, refused, or judged with less
+confidence has no level: it gets neither the early-career evidence nor the
+senior caution. Ranking never reads title wording. Changing the judgment's
+wording asks every title again.
 `deploy/verify_title_levels.py --live` compares the judgment with the labeled
 titles in `deploy/fixtures/title-levels.json`.
 
@@ -69,8 +70,9 @@ role is open; when the role closes the text is released and its facts stay, and
 a reopened role is read again.
 
 Luna reads the stored posting and reports facts with exact quotes: sponsorship,
-minimum years on the bachelor's path, early-career hiring, primary work and base
-pay per year, month or hour. Code checks every quote against the posting. A fact
+minimum years on the bachelor's path, early-career hiring, primary work, base
+pay per year, month or hour, and the passage describing what the employer does.
+Code checks every quote against the posting. A fact
 without a matching quote is unstated. The quote shows where a fact came from; it
 does not prove the reading, so every caution is shown with its quote. When a
 request fails on its postings, each posting is read alone; one the model cannot
@@ -78,23 +80,49 @@ read keeps no facts until the extraction prompt changes, and the run output
 counts it as `unreadable`. Changing the extraction prompt re-reads stored
 postings. For a backlog, run `job-details --max-fetch 2000 --max-batches 100`.
 
-`job_priority.py` assigns the tier; roles sort by tier, then newest first.
+Last, it judges each company's direction (`company_directions.py`) with the
+frozen categories and guidance in `jobs_radar/company-directions.json`: ten
+categories, with "other" (a known business outside the others) separate from
+"unknown" (not identifiable). Each company with an open, undeleted role is asked
+once, by name, with its employer passage quoted from a stored posting when there
+is one. A company judged unknown, or refused, from its name alone is asked again
+once such a passage appears. `company_directions` stores the choice and every
+category probability, the basis (name or description) and who set it. The owner's
+direction (`set_company_direction`) wins; the model never replaces it, and
+`null` hands the company back to the model. A changed judgment asks the model's
+companies again.
 
-- Tier 1: early-career evidence, selected company, software work.
-- Tier 2: early-career evidence, any other company or unclear work.
-- Tier 3: no early-career evidence, or ML, hardware or QA/operations work.
-- Not recommended: a quoted no-sponsorship, citizenship or clearance requirement;
-  3 or more full-time years on the bachelor's path; a full-time title judged
-  senior; data engineering; or a full-time maximum, stated per year or per
-  month, below `SALARY_FLOOR` a year.
+`job_priority.py` assigns three tiers with the same rules for full-time roles and
+internships. Clearly early-career means an internship, a title judged intern or
+new_grad, or a quoted early-career posting statement. Software work is the
+posting's primary work when stated, otherwise the role family; a quant-family
+role whose title names engineering or development counts as software. A target
+company is one whose fintech_payments, consumer_internet and quant_trading
+probabilities add up to more than `company_directions.TARGET_SHARE` (0.5); the
+title-level threshold does not apply. The board shows the chosen category.
 
-Early-career evidence is an internship, a title judged intern or entry level,
-or a quoted posting statement. Not-recommended roles are a separate list, never trash and never
-expiring. The owner's one-click recovery sets `manual_keep`, and the role then
-ranks without cautions. Roles already started or applied to are not moved: they
-keep the tier they have without cautions, and their detail still lists them.
+- Tier 1: clearly early-career software work at a target company.
+- Tier 2: clearly early-career software work at any other company, including
+  unknown or unjudged ones; and software work whose title is judged junior. AI
+  companies (chosen ai_products_infrastructure) come first in tier 2.
+- Tier 3: every other role kept on the board, including a role with a caution:
+  a quoted no-sponsorship, citizenship or clearance requirement; 3 or more
+  full-time years on the bachelor's path; a full-time title judged senior; data
+  engineering; or a full-time maximum, stated per year or per month, below
+  `SALARY_FLOOR` a year. Each caution is shown with its quote.
 
-For owner-requested historical company backfill, run
+Within a tier, roles at a company with `CROWDED_COMPANY` (3) or more application
+records dated in the last `RECENT_DAYS` (30) come after the others; then newest
+first. An application counts for the company named on its record and for its
+board job's company, both by the normalized company key. Every pending row shows
+that count when it is above zero.
+
+Ranking never deletes. The owner's one-click keep sets `manual_keep`, and the role
+then ranks without cautions. Roles already started or applied to are not moved:
+they keep the tier they have without cautions, and their detail still lists them.
+
+The rest of this section describes the company selection list, which no longer
+ranks roles. For owner-requested historical company backfill, run
 `screen-companies --include-history --max-batches 100`. This includes closed
 submitted jobs and company names in standalone application records, without
 changing job reviews, application states or recruiting events. It does not

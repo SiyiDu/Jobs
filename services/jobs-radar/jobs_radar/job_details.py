@@ -1,4 +1,5 @@
-"""Judge each title's level and read each open posting once, for ranking.
+"""Judge each title's level, read each open posting once and judge each
+company's direction, for ranking.
 
 Postings come from public ATS APIs on fixed hosts. A posting that cannot be read
 is ranked from its title. A fact whose quote is not in the posting is unstated.
@@ -15,7 +16,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
-from . import title_levels
+from . import company_directions, title_levels
 from .role_families import FAMILIES
 from .workday_identity import endpoint as workday_endpoint
 
@@ -30,6 +31,8 @@ MAX_RESPONSE = 8_000_000
 # Failures that belong to the postings in a request, not to the provider.
 POSTING_ERRORS = {'provider_incomplete', 'provider_shape', 'job_coverage'}
 PAY_BOUNDS = {'year': (10_000, 2_000_000), 'month': (500, 100_000), 'hour': (5, 1_000)}
+# Longest stored description of the employer, which company directions read.
+MAX_COMPANY_QUOTE = 1_000
 
 SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,127}')
 UUID = re.compile(r'[0-9a-fA-F-]{36}')
@@ -56,6 +59,8 @@ primary_work: the main daily work.
 - hardware: hardware, firmware or embedded systems.
 - unknown: the posting does not make this clear.
 
+company_quote: the passage, at most three sentences, copied exactly from the posting that describes what the employer does: its business, products or customers. It is empty when the posting does not describe the employer.
+
 salary_min, salary_max, salary_period: the stated base pay range in US dollars. Write whole dollars, so $120k is 120000. salary_period is the period the posting states the pay for: year, month or hour. It is unstated with null amounts when the posting gives no US dollar base pay.'''
 
 _QUOTE = {'type': 'string'}
@@ -75,6 +80,7 @@ FACT_SCHEMA = {
         'salary_max': _NULLABLE_NUMBER,
         'salary_period': {'type': 'string', 'enum': ['year', 'month', 'hour', 'unstated']},
         'salary_quote': _QUOTE,
+        'company_quote': _QUOTE,
     },
 }
 FACT_SCHEMA['required'] = list(FACT_SCHEMA['properties'])
@@ -196,12 +202,14 @@ def checked_facts(item, text):
     if years is not None and (not 0 <= years <= 20 or not cited(posting, item['min_years_quote'])): years = None
     early = item['early_career'] and cited(posting, item['early_career_quote'])
     work = item['primary_work'] if cited(posting, item['primary_work_quote']) else 'unknown'
+    about = item['company_quote'].strip() if cited(posting, item['company_quote']) else ''
     return {
         'sponsorship': sponsorship, 'sponsorship_quote': item['sponsorship_quote'].strip() if sponsorship != 'unstated' else '',
         'min_years': years, 'min_years_quote': item['min_years_quote'].strip() if years is not None else '',
         'early_career': bool(early), 'early_career_quote': item['early_career_quote'].strip() if early else '',
         'primary_work': work, 'primary_work_quote': item['primary_work_quote'].strip() if work != 'unknown' else '',
         **checked_salary(item, posting),
+        'company_quote': about[:MAX_COMPANY_QUOTE],
     }
 
 
@@ -343,7 +351,10 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
             model_client = httpx.Client(timeout=90, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
         titles = title_levels.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
         extracted, unreadable = read_facts(store, owner, model_client, max_batches, batch_size)
-        return {'details': 'complete', 'titles': titles, 'fetched': fetched, 'extracted': extracted, 'unreadable': unreadable}
+        # After the facts, so a company new in this run is judged with its description.
+        companies = company_directions.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
+        return {'details': 'complete', 'titles': titles, 'fetched': fetched, 'extracted': extracted,
+                'unreadable': unreadable, 'companies': companies}
     finally:
         if owned_client and client is not None: client.close()
         if owned_model and model_client is not None: model_client.close()

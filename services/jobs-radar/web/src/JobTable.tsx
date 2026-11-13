@@ -31,36 +31,51 @@ function ScreeningBadge({ job }: { job: Job }) {
   );
 }
 const tierNames = { 1: "第一档", 2: "第二档", 3: "第三档" } as const;
+const directionText = (job: Job) =>
+  job.company_direction
+    ? `公司方向：${job.company_direction.label}${job.company_direction.set_by === "owner" ? "（人工指定）" : ""}`
+    : "公司方向：待判断";
+const recentText = (job: Job) =>
+  `这家公司近 30 天已投 ${job.company_recent_applications} 条`;
 function TierBadge({ job }: { job: Job }) {
-  if (job.status === "submitted" || job.tier === 4) return null;
+  if (job.status === "submitted") return null;
   return (
     <Chip
       size="sm"
       variant="soft"
       color={job.tier === 1 ? "accent" : "default"}
       className="job-badge"
+      title={[directionText(job), ...job.tier_reasons.map((r) => r.label)].join("\n")}
     >
       <Chip.Label>{tierNames[job.tier]}</Chip.Label>
+    </Chip>
+  );
+}
+function RecentBadge({ job }: { job: Job }) {
+  if (job.status === "submitted" || !job.company_recent_applications) return null;
+  return (
+    <Chip size="sm" variant="soft" className="job-badge" title={recentText(job)}>
+      <Chip.Label>近 30 天已投 {job.company_recent_applications} 条</Chip.Label>
     </Chip>
   );
 }
 export function JobTable({
   data,
   trash,
-  advisedAgainst,
   kind,
   saving,
   restore,
+  keep,
   submission,
   undoSubmission,
   open,
 }: {
   data: { jobs: Job[] };
   trash: boolean;
-  advisedAgainst: boolean;
   kind: JobKind;
   saving: boolean;
   restore: (job: Job) => unknown;
+  keep: (job: Job) => unknown;
   submission: (job: Job) => unknown;
   undoSubmission: (job: UndoTarget) => unknown;
   open: (type: "trash", job: Job) => unknown;
@@ -88,6 +103,15 @@ export function JobTable({
           void undoSubmission({ id: job.id, version: job.application_version });
         },
       });
+    if (job.status !== "submitted" && job.tier_reasons.length)
+      items.push({
+        id: "keep",
+        label: "保留，不再按这些原因排后",
+        disabled: saving,
+        onAction: () => {
+          void keep(job);
+        },
+      });
     items.push({
       id: "delete",
       label: "删除",
@@ -106,11 +130,12 @@ export function JobTable({
         <>
           <TierBadge job={job} />
           <ScreeningBadge job={job} />
+          <RecentBadge job={job} />
         </>
       ),
       extra: trash ? (
         <span title={job.review?.detail}>{job.review?.detail || "已删除"}</span>
-      ) : advisedAgainst ? (
+      ) : job.tier_reasons.length ? (
         <span title={job.tier_reasons.map((r) => r.quote).join("\n")}>
           {job.tier_reasons.map((r) => r.label).join("；")}
         </span>
@@ -118,7 +143,7 @@ export function JobTable({
         salaryText(job.salary) || undefined
       ),
       onOpen: () => setDetail(job),
-      actions: trash || advisedAgainst ? (
+      actions: trash ? (
         <Button
           size="sm"
           variant="secondary"
@@ -161,8 +186,8 @@ export function JobTable({
               : "实习岗位列表"
         }
         dateLabel="收录日期"
-        extraLabel={trash ? "删除原因" : advisedAgainst ? "不建议原因" : "薪资"}
-        empty={trash ? "回收站暂无岗位" : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
+        extraLabel={trash ? "删除原因" : "薪资／原因"}
+        empty={trash ? "回收站暂无岗位" : "当前筛选下没有岗位"}
       />
       <Modal.Backdrop
         isOpen={!!detail}
@@ -198,6 +223,18 @@ export function JobTable({
                     <>
                       <dt className="text-muted">薪资</dt>
                       <dd>{salaryText(detail.salary)}</dd>
+                    </>
+                  )}
+                  {!trash && detail.status !== "submitted" && (
+                    <>
+                      <dt className="text-muted">档位</dt>
+                      <dd>
+                        {tierNames[detail.tier]}
+                        <span className="block text-muted">{directionText(detail)}</span>
+                        {!!detail.company_recent_applications && (
+                          <span className="block text-muted">{recentText(detail)}</span>
+                        )}
+                      </dd>
                     </>
                   )}
                 </dl>

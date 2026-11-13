@@ -70,6 +70,9 @@ class Store:
                 facts TEXT,facts_policy TEXT,facts_at REAL,text TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS decisions(judgment TEXT NOT NULL,policy TEXT NOT NULL,input TEXT NOT NULL,
                 choice TEXT,confidence REAL,decided_at REAL NOT NULL,PRIMARY KEY(judgment,policy,input));
+            CREATE TABLE IF NOT EXISTS company_directions(company_key TEXT PRIMARY KEY,name TEXT NOT NULL,
+                choice TEXT,probabilities TEXT,basis TEXT NOT NULL CHECK(basis IN ('name','description','owner')),
+                actor TEXT NOT NULL,policy TEXT NOT NULL,decided_at REAL NOT NULL,version INTEGER NOT NULL DEFAULT 1);
             """)
             c.execute('CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY,created REAL,report TEXT NOT NULL)')
             if not c.execute('SELECT 1 FROM schema_migrations WHERE name=?', ('search-index-backfill-v1',)).fetchone():

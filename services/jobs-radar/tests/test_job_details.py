@@ -18,7 +18,7 @@ POSTING = ('We build payments software. Visa sponsorship is not available for th
 def item(**values):
     return {'sponsorship': 'unstated', 'sponsorship_quote': '', 'min_years_bachelors': None, 'min_years_quote': '',
             'early_career': False, 'early_career_quote': '', 'primary_work': 'unknown', 'primary_work_quote': '',
-            'salary_min': None, 'salary_max': None, 'salary_period': 'unstated', 'salary_quote': '', **values}
+            'salary_min': None, 'salary_max': None, 'salary_period': 'unstated', 'salary_quote': '', 'company_quote': '', **values}
 
 
 @pytest.mark.parametrize('url,ats,api', [
@@ -112,13 +112,17 @@ def client_for(routes, calls=None):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def model_for(reply=None, calls=None, refused=None, level='entry'):
+def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='enterprise_software', judged=None):
     def handler(request):
         if request.url.path.endswith('/decisions'):
-            # Every seeded title is an entry-level title unless a test says otherwise.
+            # Every seeded title is a new-grad title and every company an
+            # enterprise software company unless a test says otherwise.
+            questions = json.loads(request.content)['questions']
+            if judged is not None: judged.extend(q['instructions'] for q in questions)
             return httpx.Response(200, json={'answers': [
-                {'type': 'choice', 'name': q['name'], 'choice': level, 'confidence': 0.99}
-                for q in json.loads(request.content)['questions']]})
+                {'type': 'choice', 'name': q['name'], 'confidence': 0.99,
+                 'choice': level if q['instructions'].startswith('Job title: ') else direction}
+                for q in questions]})
         rows = json.loads(json.loads(request.content)['input'])
         if calls is not None: calls.append(rows)
         if refused and any(refused in r['posting'] for r in rows):
@@ -151,13 +155,32 @@ def test_each_posting_is_read_once_and_cited_facts_rank_the_role(tmp_path):
     assert saved[GH + '2']['status'] == 'error' and saved['https://careers.example.com/job/3']['status'] == 'unsupported'
     board = Board(store)
     listing = board.list()
-    assert listing['total'] == 2 and listing['not_recommended'] == 1
-    hidden = board.list(view='not_recommended')['jobs'][0]
-    assert hidden['tier'] == 4 and hidden['tier_reasons'][0]['quote'] == 'Visa sponsorship is not available'
+    assert listing['total'] == 3 and 'not_recommended' not in listing
+    cautioned = next(row for row in listing['jobs'] if row['apply_url'] == GH + '1')
+    assert cautioned['tier'] == 3 and cautioned['tier_reasons'][0]['quote'] == 'Visa sponsorship is not available'
+    assert [row['tier'] for row in listing['jobs']] == [2, 2, 3]
     fetches.clear(); prompts.clear()
     with client_for(routes, fetches) as web, model_for(reply, prompts) as ai:
         again = run(store, client=web, model_client=ai)
     assert fetches == [] and prompts == [] and again['extracted'] == 0
+
+
+def test_a_company_is_judged_after_its_postings_with_their_quoted_description(tmp_path):
+    store = seed(tmp_path, [GH + '1'])
+    reply = item(company_quote='We build payments software.')
+    judged = []
+    with client_for({api(1): {'content': POSTING}}) as web, model_for(reply, direction='fintech_payments', judged=judged) as ai:
+        result = run(store, client=web, model_client=ai)
+    assert result['companies'] == 1
+    assert judged[-1].startswith('Company name: "Test Employer". Its own description') and '"We build payments software."' in judged[-1]
+    assert json.loads(details(store)[GH + '1']['facts'])['company_quote'] == 'We build payments software.'
+    row = Board(store).list()['jobs'][0]
+    assert row['tier'] == 1 and row['company_direction']['label'] == '金融科技或支付'
+
+
+def test_an_uncited_company_description_is_not_kept():
+    assert checked_facts(item(company_quote='We sell shoes.'), POSTING)['company_quote'] == ''
+    assert checked_facts(item(company_quote='We build payments software.'), POSTING)['company_quote'] == 'We build payments software.'
 
 
 def test_postings_do_not_change_source_fingerprints_or_screening(tmp_path):
@@ -252,39 +275,20 @@ def test_active_lock_stops_a_second_run(tmp_path):
     assert run(store, client=httpx.Client(), model_client=httpx.Client()) == {'details': 'already_running'}
 
 
-def test_owner_can_recover_a_not_recommended_role_in_one_action(tmp_path):
+def test_owner_keep_clears_the_cautions_of_a_tier_three_role(tmp_path):
     store = seed(tmp_path, [GH + '1'])
     reply = item(sponsorship='no_sponsorship', sponsorship_quote='Visa sponsorship is not available')
     with client_for({api(1): {'content': POSTING}}) as web, model_for(reply) as ai:
         run(store, client=web, model_client=ai)
     board = Board(store)
-    job = board.list(view='not_recommended')['jobs'][0]
+    job = board.list()['jobs'][0]
+    assert job['tier'] == 3 and job['tier_reasons'][0]['label'] == 'JD 写明不担保'
+    board.review(job['id'], 'newgrad', 'keep', 'eligible', 'Automatic keep', [], job['fingerprint'], job['review_version'], 'automatic-keep-2')
+    assert board.list()['jobs'][0]['tier'] == 3
+    job = board.list()['jobs'][0]
     board.review(job['id'], 'newgrad', 'keep', 'owner_restore', 'Owner kept', [], job['fingerprint'], job['review_version'], 'owner-keep-1', actor='web-owner')
     kept = board.list()
-    assert kept['total'] == 1 and kept['not_recommended'] == 0 and kept['jobs'][0]['tier'] == 2 and kept['jobs'][0]['tier_reasons'] == []
-
-
-def test_automatic_keep_does_not_recover_a_not_recommended_role(tmp_path):
-    store = seed(tmp_path, [GH + '1'])
-    reply = item(sponsorship='no_sponsorship', sponsorship_quote='Visa sponsorship is not available')
-    with client_for({api(1): {'content': POSTING}}) as web, model_for(reply) as ai:
-        run(store, client=web, model_client=ai)
-    board = Board(store)
-    job = board.list(view='not_recommended')['jobs'][0]
-    board.review(job['id'], 'newgrad', 'keep', 'eligible', 'Automatic keep', [], job['fingerprint'], job['review_version'], 'automatic-keep-2')
-    assert board.list()['total'] == 0 and board.list()['not_recommended'] == 1
-
-
-def test_applied_roles_stay_listed_even_with_a_caution(tmp_path):
-    store = seed(tmp_path, [GH + '1'])
-    reply = item(sponsorship='no_sponsorship', sponsorship_quote='Visa sponsorship is not available')
-    with client_for({api(1): {'content': POSTING}}) as web, model_for(reply) as ai:
-        run(store, client=web, model_client=ai)
-    board = Board(store)
-    job = board.list(view='not_recommended')['jobs'][0]
-    board.mark_submitted(job['id'], 0, key='caution-submit')
-    assert board.list(status='submitted')['total'] == 1
-    assert board.list(view='not_recommended')['total'] == 0
+    assert kept['total'] == 1 and kept['jobs'][0]['tier'] == 2 and kept['jobs'][0]['tier_reasons'] == []
 
 
 def test_a_started_role_with_a_caution_keeps_its_rank_and_shows_the_caution(tmp_path):
@@ -293,11 +297,12 @@ def test_a_started_role_with_a_caution_keeps_its_rank_and_shows_the_caution(tmp_
     with client_for({api(1): {'content': POSTING}, api(2): 404}) as web, model_for(reply) as ai:
         run(store, client=web, model_client=ai)
     board = Board(store)
-    job = board.list(view='not_recommended')['jobs'][0]
+    job = next(row for row in board.list()['jobs'] if row['tier'] == 3)
     board.mark_submitted(job['id'], 0, key='started-submit')
+    assert board.list(status='submitted')['total'] == 1
     board.undo_submitted(job['id'], 1, key='started-undo')
     listing = board.list(status='unsubmitted')
-    assert listing['total'] == 2 and listing['not_recommended'] == 0
+    assert listing['total'] == 2
     started = next(row for row in listing['jobs'] if row['id'] == job['id'])
     assert started['tier'] == 2 and started['tier_reasons'][0]['label'] == 'JD 写明不担保'
 

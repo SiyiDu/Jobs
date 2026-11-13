@@ -26,8 +26,16 @@ export type Job = {
   review_version: number;
   fingerprint: string;
   screening: string;
-  tier: 1 | 2 | 3 | 4;
+  tier: 1 | 2 | 3;
   tier_reasons: { label: string; quote: string }[];
+  company_direction: null | {
+    direction: string | null;
+    label: string;
+    target: boolean;
+    ai: boolean;
+    set_by: "owner" | "model";
+  };
+  company_recent_applications: number;
   salary: { min: number | null; max: number | null; period: string } | null;
   review: null | {
     detail: string;
@@ -42,7 +50,6 @@ export type Listing = {
   jobs: Job[];
   application_counts: Record<string, number>;
   total: number;
-  not_recommended: number;
   source_health: { last_success: number; stale: boolean }[];
 };
 export type Filters = {

@@ -67,7 +67,7 @@ class Board:
         keywords=[v.strip() for v in re.split('[,，;；\n]',exclude_titles) if v.strip()]
         if len(keywords)>12: raise ValueError('Use at most 12 excluded keywords')
         title_patterns=[re.compile(r'(?<!\w)'+re.escape(v)+r'(?!\w)',re.I) for v in keywords]
-        if view not in {'jobs','trash','not_recommended'} or page < 1 or not 1 <= page_size <= 100:
+        if view not in {'jobs','trash'} or page < 1 or not 1 <= page_size <= 100:
             raise ValueError('Invalid page or view')
         if any(t is not None and (not math.isfinite(t) or t<0) for t in (added_since,added_before)):
             raise ValueError('Invalid added date timestamp')

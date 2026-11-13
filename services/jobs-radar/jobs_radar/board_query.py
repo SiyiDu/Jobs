@@ -3,15 +3,15 @@ import json
 import time
 
 from .application_progress import job_progress_value
-from .job_priority import NOT_RECOMMENDED, priority, salary, tier
-from . import title_levels
+from .job_priority import order, priority, recent_by_company, salary
+from . import company_directions, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
 from .scope import discovery_scope
 
 
 BASE = '''WITH board AS (
     SELECT b.*,a.status,a.version AS application_version,a.detail AS application_detail,
-        a.progress,p.keep AS company_recommended,
+        a.progress,cd.choice AS company_direction,cd.probabilities AS direction_probabilities,cd.actor AS direction_actor,
         (a.status IN ('submitted','submitted_unconfirmed') AND u.version=a.version AND u.expires>?) AS can_undo_submission,
         CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE b.family END AS role_family,
         CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties' ELSE b.basis END AS role_basis,
@@ -31,7 +31,7 @@ BASE = '''WITH board AS (
     FROM board_jobs b JOIN applications a ON a.job_id=b.job_id
     LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
     LEFT JOIN job_role_family f ON f.job_id=b.job_id AND f.kind=b.kind
-    LEFT JOIN company_preferences p ON p.company_key=b.company_key
+    LEFT JOIN company_directions cd ON cd.company_key=b.company_key
     LEFT JOIN owner_submission_undo u ON u.job_id=b.job_id
     LEFT JOIN job_details d ON d.job_id=b.job_id
     ''' + title_levels.JOIN + '''
@@ -39,8 +39,8 @@ BASE = '''WITH board AS (
 
 # A role already started keeps its place in the list whatever its cautions say.
 STARTED = "(status!='not_started' OR application_version>0)"
-TIER = f'board_tier(kind,title,title_level,role_family,company_recommended,manual_keep,{STARTED},job_facts)'
-ADVISED_AGAINST = f'({TIER}={NOT_RECOMMENDED})'
+RANK = (f'board_rank(kind,title,title_level,role_family,company_direction,direction_probabilities,'
+        f'manual_keep,{STARTED},job_facts,company_key)')
 
 
 def scope(kind, include_history=False, trash=False):
@@ -49,7 +49,7 @@ def scope(kind, include_history=False, trash=False):
             [kind,*([time.time()] if trash else [])])
 
 
-def hydrate(rows, c, *, public=False):
+def hydrate(rows, c, *, public=False, recent=None):
     mailbox = authorized_mailbox(c,required=False)
     result = []
     for row in rows:
@@ -58,15 +58,17 @@ def hydrate(rows, c, *, public=False):
                     'role_family','role_basis','screening')})
         item.update(group=row['board_group'],can_undo_submission=bool(row['can_undo_submission']),
                     review_version=row['review_version'] or 0,
-                    company_recommended=bool(row['company_recommended']) if row['company_recommended'] is not None else None,
                     review=json.loads(row['review']) if row['review'] else None,
                     progress=job_progress_value(row['job_id'],row['progress']))
         if item['progress']:
             p=item['progress'];p['email_url']=email_url(p['message_id'],mailbox) if p['message_id'] else None
         if public:
             started=row['status']!='not_started' or row['application_version']>0
-            item['tier'],reasons=priority(row['kind'],row['title'],row['title_level'],row['role_family'],row['company_recommended'],row['manual_keep'],started,row['job_facts'])
-            item.update(tier_reasons=list(reasons),salary=salary(row['job_facts']))
+            item['tier'],reasons=priority(row['kind'],row['title'],row['title_level'],row['role_family'],row['company_direction'],
+                                          row['direction_probabilities'],row['manual_keep'],started,row['job_facts'])
+            item.update(tier_reasons=list(reasons),salary=salary(row['job_facts']),
+                        company_direction=company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
+                        company_recent_applications=(recent or {}).get(row['company_key'],0))
             item.pop('all_sources',None)
             if item['review']:
                 item['review']['evidence']=json.loads(item['review']['evidence'])
@@ -139,30 +141,28 @@ def listing(store, *, kind, view, status, text, location, category, group, scree
     if group: conditions.append('board_group=?');values.append(group)
     if screening: conditions.append('screening=?');values.append(screening)
     candidates = ' AND '.join(conditions)
-    # The trash is one list; the other views split on the advice.
-    advised = {'jobs':0,'not_recommended':1}.get(view)
-    where = candidates + ('' if advised is None else f' AND {ADVISED_AGAINST}={advised}')
     ranked = view!='trash' and status in {'not_started','unsubmitted'}
     params = [now,*values]
     with store.connect() as c:
         c.create_function('board_title_allowed',1,lambda title:not any(p.search(title) for p in title_patterns),deterministic=True)
-        c.create_function('board_tier',8,tier,deterministic=True)
         # Counts and page rows see the same committed data, even during a scrape.
         c.execute('BEGIN')
-        totals = c.execute(BASE+'SELECT '+('0' if advised is None else ADVISED_AGAINST)+' AS advised,status,board_group,count(*) AS n FROM board WHERE '
-                           +candidates+' GROUP BY advised,status,board_group',params).fetchall()
+        recent = recent_by_company(c, now)
+        def rank(kind, title, level, family, direction, probabilities, kept, started, facts, company):
+            return order(priority(kind, title, level, family, direction, probabilities, kept, started, facts)[0],
+                         direction, recent.get(company, 0))
+        c.create_function('board_rank',10,rank,deterministic=True)
+        totals = c.execute(BASE+'SELECT status,board_group,count(*) AS n FROM board WHERE '
+                           +candidates+' GROUP BY status,board_group',params).fetchall()
         application_counts = {'submitted':0,'not_started':0}
         groups = {'faang':0,'other':0}
-        not_recommended = 0
         for row in totals:
-            if row['advised']: not_recommended+=row['n']
-            if advised is not None and row['advised']!=advised: continue
             application_counts[row['status']]=application_counts.get(row['status'],0)+row['n']
             groups[row['board_group']]+=row['n']
         result = {'total':sum(groups.values()),'application_counts':application_counts}
         if summary_only: return result
-        order = (TIER+',' if ranked else '')+'added_at DESC,job_id'
-        selected = c.execute(BASE+'SELECT * FROM board WHERE '+where+' ORDER BY '+order+' LIMIT ? OFFSET ?',
+        ordering = (RANK+',' if ranked else '')+'added_at DESC,job_id'
+        selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',
                              [*params,page_size,(page-1)*page_size]).fetchall()
-        result.update(jobs=hydrate(selected,c,public=True),groups=groups,page=page,page_size=page_size,not_recommended=not_recommended)
+        result.update(jobs=hydrate(selected,c,public=True,recent=recent),groups=groups,page=page,page_size=page_size)
     return result

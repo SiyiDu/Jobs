@@ -275,15 +275,29 @@ def create_server(store, origin=None):
     # the recycle bin. Neither is an agent tool.
 
     @server.tool(annotations=read)
+    def get_company_directions(query: str = '', limit: int = 100, cursor: str = '') -> dict[str, Any]:
+        """Read each company's stored business direction: the chosen category and its label, all category probabilities, set_by (owner or model), basis (name, description or owner) and version. Ranking puts a company in the target directions when fintech_payments, consumer_internet and quant_trading together have probability above 0.5."""
+        require('jobs:read')
+        from .company_directions import list_directions
+        return list_directions(store,query,limit,cursor)
+
+    @server.tool(annotations=write)
+    def set_company_direction(company: str, direction: str | None, expected_version: int) -> dict[str, Any]:
+        """Set the owner's direction for a company; the model never replaces it. direction is one of fintech_payments, traditional_banking, consumer_internet, quant_trading, ai_products_infrastructure, enterprise_software, chips_compute, autonomy_robotics_aerospace_defense, other, unknown; null hands the company back to the model. Use version from get_company_directions, or 0 for a company without a stored direction."""
+        require('applications:write')
+        from .company_directions import set_direction
+        return set_direction(store,company,direction,expected_version)
+
+    @server.tool(annotations=read)
     def get_company_preferences(query: str = '', limit: int = 100, cursor: str = '') -> dict[str, Any]:
-        """Read the one shared selected-company set, including evaluated non-members and version numbers."""
+        """Read the one shared selected-company set, including evaluated non-members and version numbers. The set no longer ranks roles; company directions do."""
         require('jobs:read')
         from .company_screening import list_preferences
         return list_preferences(store,query,limit,cursor)
 
     @server.tool(annotations=write)
     def set_company_preference(company: str, selected: bool, expected_version: int) -> dict[str, Any]:
-        """Apply an explicit owner company preference to all its jobs and both kinds. Use version from get_company_preferences, or 0 for a new company. Autonomous daily screening must not use this owner override."""
+        """Record an explicit owner company preference in the shared set, which no longer ranks roles. Use version from get_company_preferences, or 0 for a new company. Autonomous daily screening must not use this owner override."""
         require('applications:write')
         from .company_screening import set_preference
         return set_preference(store,company,selected,expected_version)

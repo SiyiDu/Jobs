@@ -250,10 +250,9 @@ def run(store, max_batches=20, batch_size=20, client=None, backfill_company=Fals
             print(json.dumps({'screening':'luna','run_id':batch['id'],**counts}),flush=True)
         stage='complete'
         final=progress.manage('complete',batch['id'])
-        stage='companies'
-        from .company_screening import run_companies
-        companies=run_companies(store,client=client,max_batches=max_batches)
-        return {'status':final['status'] if companies['remaining']==0 else 'active','run_id':batch['id'],'remaining':final['remaining'],'companies':companies,**counts}
+        # The company selection list no longer ranks roles, so screening no
+        # longer asks the model for it; company directions rank instead.
+        return {'status':final['status'],'run_id':batch['id'],'remaining':final['remaining'],**counts}
     except Exception as exc:
         failure = exc if isinstance(exc, ScreeningError) else ScreeningError('unexpected')
         failure.stage = stage

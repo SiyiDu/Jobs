@@ -28,7 +28,11 @@ def test_mcp_company_preference_is_shared_and_owner_versioned(tmp_path,monkeypat
     store,board=seed(tmp_path)
     server=create_server(store)
     asyncio.run(server.call_tool('set_company_preference',dict(company='Duolingo',selected=True,expected_version=0)))
-    for kind in ('newgrad','internship'):
-        assert next(r for r in board._rows(kind) if r['company']=='Duolingo')['company_recommended'] is True
+    listed=asyncio.run(server.call_tool('get_company_preferences',{}))
+    assert [(r['name'],r['keep'],r['version']) for r in listed.structured_content['companies']]==[('Duolingo',1,1)]
     with store.connect() as c:
         assert c.execute('SELECT count(*) FROM job_screening').fetchone()[0]==0
+    asyncio.run(server.call_tool('set_company_direction',dict(company='Duolingo',direction='consumer_internet',expected_version=0)))
+    directions=asyncio.run(server.call_tool('get_company_directions',{})).structured_content['companies']
+    assert [(r['name'],r['choice'],r['set_by'],r['version']) for r in directions]==[('Duolingo','consumer_internet','owner',1)]
+    assert next(r for r in board.list(kind='internship')['jobs'] if r['company']=='Duolingo')['company_direction']['set_by']=='owner'

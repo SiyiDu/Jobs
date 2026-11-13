@@ -72,8 +72,8 @@ def test_duty_classification_overrides_title_with_evidence_and_version(tmp_path)
     result=b.review(*args,role_family='data_engineering',role_evidence=evidence)
     assert b.review(*args,role_family='data_engineering',role_evidence=evidence)==result
     assert b.list(roles='software')['total']==0
-    row=next(r for r in b.list(roles='data_engineering',view='not_recommended')['jobs'] if r['id']==job['id'])
-    assert row['role_basis']=='duties'
+    row=next(r for r in b.list(roles='data_engineering')['jobs'] if r['id']==job['id'])
+    assert row['role_basis']=='duties' and row['tier']==3 and row['tier_reasons'][0]['label']=='数据工程岗位'
     assert b.list(kind='internship',roles='software')['total']==1
     with pytest.raises(ValueError): b.review(*args,role_family='hardware',role_evidence=evidence)
     # A substantive source change invalidates the previous duty classification.

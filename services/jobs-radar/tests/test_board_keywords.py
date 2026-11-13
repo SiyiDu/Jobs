@@ -26,12 +26,14 @@ def test_optional_keyword_filters_apply_before_pagination_and_preserve_state(tmp
             for i,title in enumerate(titles)],'fixture')
     for kind in ['newgrad','internship']:
         result=b.list(kind=kind,page_size=1)
-        assert result['total']==3 and len(result['jobs'])==1 and result['not_recommended']==3
+        assert result['total']==6 and len(result['jobs'])==1
         # Literal whole words: AI must not match the substring in Paid.
         result=b.list(kind=kind,exclude_titles='AI，C++')
-        assert [r['title'] for r in result['jobs']]==['Paid Software Engineer']
-        assert b.list(kind=kind,view='not_recommended')['total']==3
-        assert b.list(kind=kind,category='engineering')['total']==3
+        assert sorted(r['title'] for r in result['jobs'])==sorted(['Data Engineer Intern','Data Engineering Intern','Data-Engineer','Paid Software Engineer'])
+        # Data engineering roles stay listed in tier 3 with their reason.
+        assert {r['title'] for r in result['jobs'] if [x['label'] for x in r['tier_reasons']]==['数据工程岗位']}=={
+            'Data Engineer Intern','Data Engineering Intern','Data-Engineer'}
+        assert b.list(kind=kind,category='engineering')['total']==6
     with s.connect() as c:
         assert c.execute("SELECT count(*) FROM applications WHERE version>0").fetchone()[0]==0
         assert c.execute("SELECT count(*) FROM job_screening WHERE state='trash'").fetchone()[0]==0

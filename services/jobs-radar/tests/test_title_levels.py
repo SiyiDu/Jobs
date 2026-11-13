@@ -55,7 +55,7 @@ def test_each_full_time_title_is_judged_once_as_a_closed_choice(tmp_path):
     store = seed(tmp_path, ['Software Engineer, New Grad', 'Senior Software Engineer', 'Software Engineer, New Grad'])
     add(store, ['Backend Engineer Intern'], 'internship')
     calls = []
-    with provider({'Software Engineer, New Grad': ('entry', 0.98), 'Senior Software Engineer': ('senior', 0.97)}, calls) as client:
+    with provider({'Software Engineer, New Grad': ('new_grad', 0.98), 'Senior Software Engineer': ('senior', 0.97)}, calls) as client:
         assert title_levels.read(store, client, max_batches=5) == 2
         assert title_levels.read(store, client, max_batches=5) == 0
     assert len(calls) == 1 and calls[0]['model'] == 'gpt-6-luna'
@@ -65,22 +65,25 @@ def test_each_full_time_title_is_judged_once_as_a_closed_choice(tmp_path):
     assert sorted(q['instructions'] for q in questions) == ['Job title: Senior Software Engineer', 'Job title: Software Engineer, New Grad']
     assert len({q['name'] for q in questions}) == 2
     assert all(q['type'] == 'choice' and [c['value'] for c in q['choices']] == list(title_levels.LEVELS) for q in questions)
-    assert stored(store) == {'Software Engineer, New Grad': ('entry', 0.98), 'Senior Software Engineer': ('senior', 0.97)}
+    assert stored(store) == {'Software Engineer, New Grad': ('new_grad', 0.98), 'Senior Software Engineer': ('senior', 0.97)}
 
 
 def test_ranking_uses_only_a_confident_level(tmp_path):
     # The first three titles are ones the earlier title patterns ranked wrongly.
-    titles = {'Senior Software Engineer, Internal Tools': ('senior', 0.97), 'Software Engineer I, Backend': ('entry', 0.95),
+    titles = {'Senior Software Engineer, Internal Tools': ('senior', 0.97), 'Software Engineer I, Backend': ('junior', 0.95),
               'Senior Associate, Software Engineer': ('senior', 0.93), 'Staff Software Engineer': ('senior', 0.6),
-              'Software Engineer': ('unspecified', 0.99), 'Junior Developer': ('entry', 0.89)}
+              'Software Engineer': ('unspecified', 0.99), 'Junior Developer': ('junior', 0.89),
+              'Software Engineer, New Grad': ('new_grad', 0.96)}
     store = seed(tmp_path, list(titles) + ['Not Yet Judged Engineer'])
     assert tiers(store) == {title: (3, []) for title in [*titles, 'Not Yet Judged Engineer']}
     with provider({**titles, 'Not Yet Judged Engineer': {'type': 'refusal'}}) as client:
         title_levels.read(store, client, max_batches=5)
-    assert tiers(store) == {'Software Engineer I, Backend': (2, []), 'Staff Software Engineer': (3, []), 'Software Engineer': (3, []),
-                            'Junior Developer': (3, []), 'Not Yet Judged Engineer': (3, [])}
-    assert tiers(store, 'not_recommended') == {'Senior Software Engineer, Internal Tools': (4, ['标题是高级岗位']),
-                                               'Senior Associate, Software Engineer': (4, ['标题是高级岗位'])}
+    # No company has a direction yet, so a new-grad title ranks like a junior one.
+    assert tiers(store) == {'Software Engineer I, Backend': (2, []), 'Software Engineer, New Grad': (2, []),
+                            'Staff Software Engineer': (3, []), 'Software Engineer': (3, []),
+                            'Junior Developer': (3, []), 'Not Yet Judged Engineer': (3, []),
+                            'Senior Software Engineer, Internal Tools': (3, ['标题是高级岗位']),
+                            'Senior Associate, Software Engineer': (3, ['标题是高级岗位'])}
 
 
 @pytest.mark.parametrize('reply', [
