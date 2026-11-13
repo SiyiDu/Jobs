@@ -113,18 +113,19 @@ def client_for(routes, calls=None):
 
 
 def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='enterprise_software', judged=None,
-              requirement=('no_requirement', 0.99)):
+              requirement=('no_requirement', 0.99), family='software'):
     def answer(question):
-        text = question['instructions']
-        if text.startswith('Job title: '): return level, 0.99
-        if text.startswith('Passage: '): return requirement
+        offered = {choice['value'] for choice in question['choices']}
+        if 'new_grad' in offered: return level, 0.99
+        if 'software' in offered: return family, 0.99
+        if 'requirement' in offered: return requirement
         return direction, 0.99
 
     def handler(request):
         if request.url.path.endswith('/decisions'):
-            # Every seeded title is a new-grad title, every company an enterprise
-            # software company and every sponsorship quote unconfirmed unless a
-            # test says otherwise.
+            # Every seeded title is a new-grad software title, every company an
+            # enterprise software company and every sponsorship quote unconfirmed
+            # unless a test says otherwise.
             questions = json.loads(request.content)['questions']
             if judged is not None: judged.extend(q['instructions'] for q in questions)
             return httpx.Response(200, json={'answers': [

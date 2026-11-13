@@ -61,6 +61,23 @@ wording asks every title again.
 `deploy/verify_title_levels.py --live` compares the judgment with the labeled
 titles in `deploy/fixtures/title-levels.json`.
 
+Next it judges the kind of work each title names (`title_families.py`), for
+full-time and internship titles alike: one Decisions choice per distinct source
+title among the families in `role_families.py` (software, ai_ml, quant,
+data_engineering, qa_ops_support, hardware, unknown), each described by the work
+it covers. Software engineers and developers at trading or quantitative firms are
+software; quantitative researchers and traders are quant. The answers are stored
+in `decisions` (judgment `role_family`); the board index keeps each role's
+distinct source titles in `board_source_titles`, and the board query gives a role
+the family all its source titles were judged into with at least
+`title_families.THRESHOLD` (0.7) confidence. Source titles judged into different
+families, or any title not yet judged, refused or judged with less confidence,
+leave the role unknown. A deep review's duties (`job_role_family`) come first,
+then this judgment; ranking puts the posting's stated primary work before both.
+No code reads title wording to decide the work. Changing the judgment's wording
+asks every title again. `deploy/verify_role_families.py --live` compares it with
+`deploy/fixtures/role-families.json`.
+
 It then reads each open posting once from
 public Greenhouse, Lever, Ashby, Workday and SmartRecruiters APIs into
 `job_details`, separately from source payloads so fingerprints do not change.
@@ -114,8 +131,7 @@ judged), `removed` and `reopened`.
 `job_priority.py` assigns three tiers with the same rules for full-time roles and
 internships. Clearly early-career means an internship, a title judged intern or
 new_grad, or a quoted early-career posting statement. Software work is the
-posting's primary work when stated, otherwise the role family; a quant-family
-role whose title names engineering or development counts as software. A target
+posting's primary work when stated, otherwise the role family above. A target
 company is one whose fintech_payments, consumer_internet and quant_trading
 probabilities add up to more than `company_directions.TARGET_SHARE` (0.5); the
 title-level threshold does not apply. The board shows the chosen category.

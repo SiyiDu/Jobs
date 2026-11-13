@@ -1,6 +1,7 @@
 import pytest
 from jobs_radar.board import Board, engineering_title
 from jobs_radar.store import Store
+from judged import judge_families
 from test_store import observation
 
 
@@ -24,6 +25,7 @@ def test_optional_keyword_filters_apply_before_pagination_and_preserve_state(tmp
         s.ingest('simplify:'+kind,[{**observation(url='https://example.org/'+str(i)),
             'source_id':str(i),'title':title,'kind':kind,'locations':['NYC']}
             for i,title in enumerate(titles)],'fixture')
+    judge_families(s,{title:'data_engineering' for title in titles[:3]})
     for kind in ['newgrad','internship']:
         result=b.list(kind=kind,page_size=1)
         assert result['total']==6 and len(result['jobs'])==1

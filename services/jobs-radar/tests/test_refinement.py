@@ -1,31 +1,16 @@
 import time
 import pytest
-
-
-def test_unknown_review_does_not_erase_provisional_title_hint():
-    from jobs_radar.role_families import classify
-    assert classify([{'title':'Software Engineer Intern'}],{'fingerprint':'v1','family':'unknown'},'v1')==('software','title')
-    assert classify([{'title':'Software Engineer Intern'}],{'fingerprint':'v1','family':'data_engineering'},'v1')==('data_engineering','duties')
 from starlette.testclient import TestClient
 from jobs_radar.board import Board
 from jobs_radar.store import Store
-from jobs_radar.role_families import title_family
 from jobs_radar.server import create_server
 from jobs_radar.web import WebAccess
+from judged import judge_families
 from test_store import observation
 
-
-@pytest.mark.parametrize('title,family',[
-    ('AI Merchandise Pricer','unknown'),('AI Marketing Intern','unknown'),
-    ('Engineering Intern','unknown'),('AI Intern','unknown'),
-    ('Software Engineer - Developer Support','qa_ops_support'),
-    ('Software Test Engineer','qa_ops_support'),('Site Reliability Engineer','qa_ops_support'),
-    ('Embedded Software Engineer','hardware'),('Data Engineering Intern','data_engineering'),
-    ('Machine Learning Intern','ai_ml'),('Research Scientist - AI','ai_ml'),
-    ('Quantitative Trading Summer Analyst','quant'),('Frontend Developer','software'),
-])
-def test_primary_occupation_is_not_a_broad_engineer_or_ai_match(title,family):
-    assert title_family(title)==family
+# Judged as the scheduled run would; every other title is software work.
+FAMILIES = {'Data Engineer': 'data_engineering', 'Quantitative Developer': 'quant',
+            'Engineering Intern': 'unknown', 'Machine Learning Engineer': 'ai_ml'}
 
 
 def seed(tmp_path):
@@ -37,6 +22,7 @@ def seed(tmp_path):
                 ('Software Engineer','Seattle, WA'),('Data Engineer','San Francisco, CA'),
                 ('Quantitative Developer','NYC'),('Engineering Intern','San Francisco, CA'),
                 ('Machine Learning Engineer','Chicago, IL')])],'fixture')
+    judge_families(s,FAMILIES)
     return s,Board(s)
 
 
@@ -57,6 +43,7 @@ def test_optional_roles_counts_dates_status_and_sync_do_not_delete(tmp_path):
     assert b.filter_counts(roles=core,added_since=time.time()+1)['total']==0
     s.ingest('simplify:newgrad',[{**observation(url='https://example.org/new'),
         'source_id':'new','title':'Backend Developer','locations':['Seattle, WA']}],'new-sync')
+    judge_families(s)
     assert b.list(roles=core)['total']==1
     with s.connect() as c:
         assert c.execute("SELECT count(*) FROM job_screening WHERE state='trash'").fetchone()[0]==0
@@ -79,6 +66,7 @@ def test_duty_classification_overrides_title_with_evidence_and_version(tmp_path)
     # A substantive source change invalidates the previous duty classification.
     source={**observation(url=job['apply_url']),'source_id':'0','title':'Customer Support Intern','locations':['Seattle, WA']}
     s.ingest('simplify:newgrad',[source],'changed-duties')
+    judge_families(s,{'Customer Support Intern':'qa_ops_support'})
     row=b.list(roles='qa_ops_support')['jobs'][0]
     assert row['role_basis']=='title' and row['screening']=='pending'
 

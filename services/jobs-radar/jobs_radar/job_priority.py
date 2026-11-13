@@ -2,6 +2,9 @@
 judged direction and cited posting facts. Full-time and internship roles share
 the rules.
 
+Software work is the posting's stated primary work, else the role's judged
+family; ranking never reads title wording.
+
 - Tier 1: a clearly early-career software role at a company in a target direction.
 - Tier 2: a clearly early-career software role at any other company, and a
   software role whose title is judged junior. AI companies lead this tier.
@@ -14,7 +17,6 @@ company with CROWDED_COMPANY or more applications in the last RECENT_DAYS come
 last.
 """
 import json
-import re
 from functools import lru_cache
 
 from . import company_directions
@@ -31,8 +33,6 @@ CROWDED_COMPANY = 3
 
 # Posting sponsorship facts that are cautions, with their labels.
 SPONSORSHIP_CAUTIONS = {'no_sponsorship': 'JD 写明不担保', 'citizen_or_clearance': 'JD 要求公民身份或安全许可'}
-
-ENGINEER = re.compile(r'\b(?:engineer(?:ing)?|developer|swe|software)\b', re.I)
 
 
 def parse(facts_text):
@@ -63,12 +63,13 @@ def cautions(kind, title, level, family, facts):
 @lru_cache(maxsize=20000)
 def priority(kind, title, level, role_family, direction, direction_probabilities, kept, started, facts_text):
     """Return (tier, reasons). `level` is the title's judged level, or None when
-    it has not been judged with confidence; `direction` and its probabilities are
-    the company's stored judgment, or None."""
+    it has not been judged with confidence; `role_family` is the role's work from
+    a deep review's duties or its judged titles, or unknown; `direction` and its
+    probabilities are the company's stored judgment, or None. The posting's
+    stated primary work comes first. `title` is only quoted as a reason."""
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
-    if family == 'quant' and ENGINEER.search(title): family = 'software'
     found = () if kept else tuple(cautions(kind, title, level, family, facts))
     if found and not started: return 3, found
     if family != 'software': return 3, found

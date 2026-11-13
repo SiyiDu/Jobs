@@ -9,6 +9,7 @@ from jobs_radar import decisions, title_levels
 from jobs_radar.board import Board
 from jobs_radar.luna_screening import ScreeningError
 from jobs_radar.store import Store
+from judged import judge_families
 from test_store import observation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy'))
@@ -75,6 +76,7 @@ def test_ranking_uses_only_a_confident_level(tmp_path):
               'Software Engineer': ('unspecified', 0.99), 'Junior Developer': ('junior', 0.89),
               'Software Engineer, New Grad': ('new_grad', 0.96)}
     store = seed(tmp_path, list(titles) + ['Not Yet Judged Engineer'])
+    judge_families(store)
     assert tiers(store) == {title: (3, []) for title in [*titles, 'Not Yet Judged Engineer']}
     with provider({**titles, 'Not Yet Judged Engineer': {'type': 'refusal'}}) as client:
         title_levels.read(store, client, max_batches=5)

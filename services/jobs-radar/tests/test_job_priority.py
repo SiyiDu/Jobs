@@ -48,7 +48,8 @@ def rank(title='Software Engineer', family='software', company=FINTECH, kind='ne
     ('new_grad', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer', 3),
     ('junior', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer I', 3),
     (None, FINTECH, 'hardware', 'internship', 'Firmware Intern', 3),
-    ('new_grad', QUANT, 'quant', 'newgrad', 'Quantitative Developer', 1),
+    ('new_grad', QUANT, 'software', 'newgrad', 'Quantitative Developer', 1),
+    ('new_grad', QUANT, 'quant', 'newgrad', 'Quantitative Developer', 3),
     ('new_grad', QUANT, 'quant', 'newgrad', 'Quantitative Trader', 3),
     ('new_grad', FINTECH, 'unknown', 'newgrad', 'Member of Technical Staff', 3),
 ])
@@ -65,6 +66,15 @@ def test_the_target_directions_count_by_their_summed_probability():
     assert rank(company=leaning)[0] == 2
     # An owner's direction is stored as certain.
     assert rank(company=direction('quant_trading', quant_trading=1.0))[0] == 1
+
+
+def test_the_judged_family_and_never_the_title_wording_decides_software_work():
+    for title in ('Software Engineer', 'Quantitative Developer', 'Machine Learning Engineer', 'Sales Associate'):
+        assert rank(title, family='software')[0] == 1
+        for family in ('ai_ml', 'quant', 'qa_ops_support', 'hardware', 'unknown'):
+            assert rank(title, family=family)[0] == 3
+        tier, reasons = rank(title, family='data_engineering')
+        assert tier == 3 and reasons == ({'label': '数据工程岗位', 'quote': title},)
 
 
 def test_ranking_reads_the_judged_level_and_never_the_title_wording():

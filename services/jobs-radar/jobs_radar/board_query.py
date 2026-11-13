@@ -4,7 +4,7 @@ import time
 
 from .application_progress import job_progress_value
 from .job_priority import order, priority, recent_by_company, salary
-from . import company_directions, title_levels
+from . import company_directions, title_families, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
 from .scope import discovery_scope
 
@@ -13,8 +13,9 @@ BASE = '''WITH board AS (
     SELECT b.*,a.status,a.version AS application_version,a.detail AS application_detail,
         a.progress,cd.choice AS company_direction,cd.probabilities AS direction_probabilities,cd.actor AS direction_actor,
         (a.status IN ('submitted','submitted_unconfirmed') AND u.version=a.version AND u.expires>?) AS can_undo_submission,
-        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE b.family END AS role_family,
-        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties' ELSE b.basis END AS role_basis,
+        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE ''' + title_families.COLUMN + ''' END AS role_family,
+        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties'
+            WHEN ''' + title_families.COLUMN + '''!='unknown' THEN 'title' ELSE 'unknown' END AS role_basis,
         CASE WHEN b.company_fold IN ('google','alphabet','meta','facebook','apple','amazon','netflix')
             OR EXISTS (SELECT 1 FROM board_faang_sources bf WHERE bf.company_fold=b.company_fold)
             THEN 'faang' ELSE 'other' END AS board_group,

@@ -2,11 +2,13 @@ from starlette.testclient import TestClient
 from jobs_radar.server import create_server
 from jobs_radar.web import WebAccess
 from jobs_radar.company_directions import set_direction
+from judged import judge_families
 from test_compact_screening import seed, mark
 
 
 def test_target_direction_companies_rank_first_without_narrowing_the_list(tmp_path):
     store,board=seed(tmp_path)
+    judge_families(store)
     for kind in ('newgrad','internship'):
         for row in board._rows(kind): mark(board,row,row['company']=='General Motors')
     # The selection list no longer ranks roles; the companies' directions do.

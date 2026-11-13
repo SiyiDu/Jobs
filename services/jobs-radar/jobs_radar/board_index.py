@@ -12,7 +12,6 @@ from pathlib import Path
 
 from .geography import non_us_only, screening_locations
 from .intern_companies import normalize_company
-from .role_families import classify
 from .scope import STREAM_IDS
 
 # A stream's first snapshot is its existing backlog. Its roles posted within
@@ -39,6 +38,9 @@ def initialize(c):
     c.execute('CREATE INDEX IF NOT EXISTS board_jobs_sorted ON board_jobs(kind,active,sort_at DESC,job_id)')
     c.execute('''CREATE TABLE IF NOT EXISTS board_source_companies(
         job_id TEXT, kind TEXT, company_key TEXT, PRIMARY KEY(job_id,kind,company_key))''')
+    # Each role's distinct source titles, which the title family judgment reads.
+    c.execute('''CREATE TABLE IF NOT EXISTS board_source_titles(
+        job_id TEXT, kind TEXT, title TEXT, PRIMARY KEY(job_id,kind,title))''')
     c.execute('''CREATE TABLE IF NOT EXISTS board_faang_sources(
         stream TEXT, source_id TEXT, company_fold TEXT, PRIMARY KEY(stream,source_id))''')
     c.execute('CREATE INDEX IF NOT EXISTS board_faang_company ON board_faang_sources(company_fold)')
@@ -64,6 +66,7 @@ def initialize(c):
     if not current:
         c.execute('DELETE FROM board_jobs')
         c.execute('DELETE FROM board_source_companies')
+        c.execute('DELETE FROM board_source_titles')
         c.execute('DELETE FROM board_faang_sources')
         c.execute('INSERT INTO board_refresh SELECT id,0 FROM jobs WHERE true ON CONFLICT(job_id) DO UPDATE SET due=0')
         c.execute('DELETE FROM board_index_version')
@@ -102,6 +105,7 @@ def refresh(c):
         for jid, observations in grouped.items():
             c.execute('DELETE FROM board_jobs WHERE job_id=?', (jid,))
             c.execute('DELETE FROM board_source_companies WHERE job_id=?', (jid,))
+            c.execute('DELETE FROM board_source_titles WHERE job_id=?', (jid,))
             c.execute('DELETE FROM board_refresh WHERE job_id=?', (jid,))
             future = []
             for item in observations:
@@ -139,7 +143,6 @@ def refresh(c):
                 locations = list(dict.fromkeys(loc for s in sources for loc in s.get('locations',[])))
                 urls = list(dict.fromkeys(s['apply_url'] for s in sources if safe_url(s.get('apply_url'))))
                 token = fingerprint(sources)
-                family, basis = classify(sources,None,token)
                 posted = max((s.get('posted_at') or 0 for s in sources),default=0) or None
                 payload = dict(id=jid,kind=kind,company=company,title=title,locations=locations,
                     categories=list(dict.fromkeys(s.get('category','') for s in sources)),
@@ -156,6 +159,9 @@ def refresh(c):
                     # stay so an older image can roll back onto this database.
                     0,0,0,
                     engineering_title(title),0,  # data_engineering, likewise retired
-                    family,basis,token,added,added,json.dumps(payload,ensure_ascii=False)))
+                    # family and basis are retired: the board query reads judged source titles.
+                    'unknown','unknown',token,added,added,json.dumps(payload,ensure_ascii=False)))
                 c.executemany('INSERT INTO board_source_companies VALUES(?,?,?)',
                     [(jid,kind,name) for name in {normalize_company(s.get('company','')) for s in sources}])
+                c.executemany('INSERT INTO board_source_titles VALUES(?,?,?)',
+                    [(jid,kind,name) for name in {s.get('title') or '' for s in sources}])

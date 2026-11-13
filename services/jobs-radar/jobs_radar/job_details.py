@@ -1,4 +1,4 @@
-"""Judge each title's level, read each open posting once and judge each
+"""Judge each title's level and kind of work, read each open posting once and judge each
 company's direction, for ranking. A posting that states a requirement ruling out
 visa sponsorship removes its role once the quote is confirmed.
 
@@ -19,7 +19,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
-from . import company_directions, posting_requirements, title_levels
+from . import company_directions, posting_requirements, title_families, title_levels
 from .role_families import FAMILIES
 from .workday_identity import endpoint as workday_endpoint
 
@@ -354,6 +354,7 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
         if owned_model:
             model_client = httpx.Client(timeout=90, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
         titles = title_levels.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
+        families = title_families.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
         extracted, unreadable = read_facts(store, owner, model_client, max_batches, batch_size)
         # After the facts, so a company new in this run is judged with its description.
         companies = company_directions.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
@@ -362,7 +363,7 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
         with store.connect(True) as c:
             renew(c, owner)
             screened = posting_requirements.apply(c, POLICY)
-        return {'details': 'complete', 'titles': titles, 'fetched': fetched, 'extracted': extracted,
+        return {'details': 'complete', 'titles': titles, 'families': families, 'fetched': fetched, 'extracted': extracted,
                 'unreadable': unreadable, 'companies': companies, 'requirements': requirements, **screened}
     finally:
         if owned_client and client is not None: client.close()

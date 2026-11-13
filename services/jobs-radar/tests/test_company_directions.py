@@ -13,6 +13,7 @@ from jobs_radar.company_directions import list_directions, set_direction
 from jobs_radar.job_priority import CROWDED_COMPANY, RECENT_DAYS
 from jobs_radar.luna_screening import ScreeningError
 from jobs_radar.store import Store
+from judged import judge_families
 from test_store import observation
 
 # The categories and guidance frozen before the blind labeling (11/13).
@@ -31,6 +32,7 @@ def add(store, companies, kind='newgrad', title='Software Engineer'):
     store.ingest('simplify:' + kind, [{**observation(company=company, url=f'https://example.org/{kind}/{index}'),
                                        'source_id': f'{kind}-{index}', 'title': title, 'kind': kind}
                                       for index, (company, title) in enumerate(rows)], 'seed', scoped_only=True)
+    judge_families(store)
 
 
 def provider(answers, calls=None, default='enterprise_software'):

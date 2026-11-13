@@ -16,16 +16,16 @@ from jobs_radar.luna_screening import api_key
 CASES = Path(__file__).with_name('fixtures') / 'title-levels.json'
 
 
-def load(path=CASES):
+def load(path=CASES, choices=title_levels.LEVELS):
     cases = json.loads(Path(path).read_text())
     titles = [case['title'] for case in cases]
-    if len(set(titles)) != len(titles) or any(not case['accept'] or set(case['accept']) - set(title_levels.LEVELS) for case in cases):
+    if len(set(titles)) != len(titles) or any(not case['accept'] or set(case['accept']) - set(choices) for case in cases):
         raise ValueError('Invalid labeled titles')
     return cases
 
 
-def compare(cases, answers):
-    """A confident level outside the accepted ones is wrong; a level below the
+def compare(cases, answers, threshold=title_levels.THRESHOLD):
+    """A confident choice outside the accepted ones is wrong; a choice below the
     ranking threshold is unsure whatever it is, because ranking ignores it."""
     wrong, unsure, unanswered = [], [], []
     for case in cases:
@@ -33,10 +33,10 @@ def compare(cases, answers):
         if answer is None:
             unanswered.append(case['title'])
             continue
-        level, confidence = answer
-        row = {'title': case['title'], 'level': level, 'confidence': round(confidence, 3), 'accept': case['accept']}
-        if confidence < title_levels.THRESHOLD: unsure.append(row)
-        elif level not in case['accept']: wrong.append(row)
+        choice, confidence = answer
+        row = {'title': case['title'], 'choice': choice, 'confidence': round(confidence, 3), 'accept': case['accept']}
+        if confidence < threshold: unsure.append(row)
+        elif choice not in case['accept']: wrong.append(row)
     return {'titles': len(cases), 'wrong': wrong, 'unsure': unsure, 'unanswered': unanswered}
 
 

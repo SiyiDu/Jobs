@@ -7,6 +7,7 @@ from jobs_radar.application_records import ApplicationRecords, write_state
 from jobs_radar.board import Board
 from jobs_radar.company_directions import set_direction
 from jobs_radar.store import Store
+from judged import judge_families
 from test_store import observation
 
 POSTING = 'https://jobs.lever.co/ledgerly/{:08d}-2222-3333-4444-555555555555'
@@ -19,6 +20,7 @@ def seed(tmp_path, count=2):
     with store.connect(True) as c:
         c.execute("INSERT INTO decisions VALUES('title_level',?,'Software Engineer, New Grad','new_grad',0.99,0)", (title_levels.POLICY,))
     set_direction(store, 'Ledgerly', 'fintech_payments', 0)
+    judge_families(store)
     return store, Board(store)
 
 

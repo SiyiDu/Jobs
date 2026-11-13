@@ -22,7 +22,7 @@ runtime neither creates nor reads it.
 
 `board_index.py` maintains rebuildable SQLite browsing fields from observations,
 source visibility and title overrides. It stores normalized names, geographic
-matches, provisional role classification, fingerprints and sort dates. It does
+matches, each role's distinct source titles, fingerprints and sort dates. It does
 not duplicate descriptions, raw source evidence, Profiles or application records.
 
 SQLite triggers enqueue affected job IDs. `Store.connect` refreshes those IDs
@@ -35,7 +35,8 @@ rollback. Source observations remain authoritative.
 `board_query.py` has one SQL predicate for list rows and filter counts. Database
 queries apply filtering, counting, ordering and pagination; only the requested
 page is decoded for display. Current application state, screening, company
-directions, role decisions and expiring undo permission are joined at read time.
+directions, role decisions (reviewed duties, else judged source titles) and
+expiring undo permission are joined at read time.
 Pending rows are ordered by tier (see `SCREENING.md`, Ranking); each list row
 carries `tier`, `tier_reasons`, `company_direction` (chosen category, label,
 whether it is a target or AI company, and whether the owner or the model set it,
