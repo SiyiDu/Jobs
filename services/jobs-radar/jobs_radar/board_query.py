@@ -76,6 +76,18 @@ def hydrate(rows, c, *, public=False, recent=None):
     return result
 
 
+def ranking_snapshot(c, job_id, kind=None):
+    """The tier, reasons and company direction the job has in the list of roles
+    not yet started, or None for a job that is not on the board."""
+    row = c.execute(BASE+'SELECT * FROM board WHERE job_id=? ORDER BY kind=? DESC,active DESC,kind LIMIT 1',
+                    [time.time(),job_id,kind]).fetchone()
+    if row is None: return None
+    tier, reasons = priority(row['kind'],row['title'],row['title_level'],row['role_family'],row['company_direction'],
+                             row['direction_probabilities'],row['manual_keep'],False,row['job_facts'])
+    return {'tier':tier,'reasons':list(reasons),'kind':row['kind'],'recorded_at':time.time(),
+            'company_direction':company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor'])}
+
+
 def source_evidence(c, result, kind):
     by_id={r['id']:r for r in result}
     for row in result: row['all_sources']=[]

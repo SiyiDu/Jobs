@@ -121,6 +121,13 @@ Ranking never deletes. The owner's one-click keep sets `manual_keep`, and the ro
 then ranks without cautions. Roles already started or applied to are not moved:
 they keep the tier they have without cautions, and their detail still lists them.
 
+When an application first starts or its record is first created, the role's
+tier, reasons and company direction as ranked for the waiting list are stored
+once on the application (`applications.ranking_snapshot`) and never rewritten.
+Records from before this change and records for postings not on the board keep
+it empty. The website's application records and `list_application_states` return
+it as `ranking_snapshot`.
+
 The rest of this section describes the company selection list, which no longer
 ranks roles. For owner-requested historical company backfill, run
 `screen-companies --include-history --max-batches 100`. This includes closed

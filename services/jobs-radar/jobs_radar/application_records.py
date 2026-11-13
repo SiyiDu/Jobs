@@ -37,6 +37,16 @@ def submission_state(app):
             'label': '网站已确认' if confirmed else '提交后报错，待核实' if submitted and app['submission_error'] else '已尝试提交' if submitted else '未投递'}
 
 
+def remember_ranking(c, job_id, kind=None):
+    """Keep the job's ranking from when its application first started. It is
+    written once and never replaced; records made before this stay empty."""
+    from .board_query import ranking_snapshot
+    snapshot = ranking_snapshot(c, job_id, kind if kind in {'newgrad', 'internship'} else None)
+    if snapshot is not None:
+        c.execute('UPDATE applications SET ranking_snapshot=? WHERE job_id=? AND ranking_snapshot IS NULL',
+                  (json.dumps(snapshot, ensure_ascii=False), job_id))
+
+
 def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason):
     """Sole runtime lifecycle writer; the caller appends its event atomically.
 
@@ -56,6 +66,8 @@ def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason):
     c.execute('UPDATE applications SET '+assignments+',version=version+?,record_version=record_version+? WHERE job_id=?',
         [*(changes[name] for name in columns),version_step,record_step,job_id])
     after=dict(c.execute('SELECT * FROM applications WHERE job_id=?',(job_id,)).fetchone())
+    if before['record'] is None and before['status']=='not_started' and before['version']==0 and after['status']!='not_started':
+        remember_ranking(c,job_id)
     if any(before[name]!=after[name] for name in columns):
         c.execute("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created) VALUES(?,?,?,'state_change',?,?)",
             ('state:'+str(uuid.uuid4()),after['application_id'],job_id,json.dumps({'reason':reason,'before':{name:before[name] for name in columns},'after':{name:after[name] for name in columns}},ensure_ascii=False),time.time()))
@@ -112,7 +124,8 @@ def counts(store, today, week, kind=None):
 
 def record(app):
     row=json.loads(app['record'])
-    row.update(id=app['application_id'], job_id=app['job_id'], version=app['record_version'], submission=submission_state(app))
+    row.update(id=app['application_id'], job_id=app['job_id'], version=app['record_version'], submission=submission_state(app),
+               ranking_snapshot=json.loads(app['ranking_snapshot']) if app['ranking_snapshot'] else None)
     if app['progress']:
         from .application_progress import public_state
         progress=json.loads(app['progress']);row['status']=progress['stage'];row['progress']=public_state(progress)
@@ -225,6 +238,8 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
     else:
         c.execute('INSERT INTO applications(job_id,status,updated,application_id,job_key,record,progress,record_version) VALUES(?,?,?,?,?,?,?,1)',
                   (jid,status,now,aid,key,json.dumps(value,ensure_ascii=False),progress))
+    if not migration and not (current and current['record']):
+        remember_ranking(c,jid,value['kind'])
     if submission_status or migration and current and current['status']=='not_started':
         from .submission_events import observed_timestamp
         fresh=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()

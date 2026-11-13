@@ -18,7 +18,7 @@ def create(c):
         'application_id': 'TEXT', 'job_key': 'TEXT', 'record': 'TEXT',
         'progress': 'TEXT', 'record_version': 'INTEGER NOT NULL DEFAULT 0',
         'deleted': 'INTEGER NOT NULL DEFAULT 0', 'attempted_at': 'REAL',
-        'confirmed_at': 'REAL', 'submission_error': 'TEXT',
+        'confirmed_at': 'REAL', 'submission_error': 'TEXT', 'ranking_snapshot': 'TEXT',
     }.items():
         if name not in columns:
             c.execute(f'ALTER TABLE applications ADD COLUMN {name} {kind}')
