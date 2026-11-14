@@ -93,6 +93,40 @@ test("automatic component multiselect does not learn intermediate or final answe
   }
 });
 
+test("an answer confirmed on a review card keeps the options the field shows, though the page was never touched", async () => {
+  const question = "Are you legally authorized to work in this country?";
+  const dom = new JSDOM(
+    `<form><label for="control">${question}</label><select id="control" required><option value="y">Yes</option><option value="n">No</option></select></form>`,
+    { url: "https://fixture.eightfold.ai/careers", runScripts: "outside-only" },
+  );
+  const w = dom.window,
+    h = { w, doc: w.document, root: w.document.querySelector("form") };
+  try {
+    for (const name of ["dom-wait", "control-fields"])
+      w.eval(
+        await readWithDependencies(
+          new URL("../src/custom/" + name + ".js", import.meta.url),
+          "utf8",
+        ),
+      );
+    const { records, memory } = observe(h),
+      control = h.doc.getElementById("control");
+    // The review card wrote the person's choice: no trusted event reached
+    // the page, so no interaction read this field's row.
+    control.value = "n";
+    memory.remember(question, control, { requireReview: true });
+    memory.confirmReview([control]);
+    await settle();
+    assert.deepEqual(
+      records.map(({ response, options }) => ({ response, options })),
+      [{ response: "No", options: ["Yes", "No"] }],
+      "the same question with the same options can reuse it exactly",
+    );
+  } finally {
+    w.close();
+  }
+});
+
 for (const [choice, saved] of [
   [
     { scope: "global", via: "review" },

@@ -168,14 +168,13 @@ export function initializeAnswerMemory() {
           }
           record = { ...record, jobKey };
         }
+        // The options the person chose from: those of the field read when the
+        // answer was given, else of the row last read for a page interaction.
+        const seen = lastRows.find((row) => row.node === node)?.public.options;
         record = {
           ...record,
-          ...(lastRows.find((row) => row.node === node)?.public.options?.length
-            ? {
-                options: lastRows
-                  .find((row) => row.node === node)
-                  .public.options.map(({ label }) => label),
-              }
+          ...(!record.options?.length && seen?.length
+            ? { options: seen.map(({ label }) => label) }
             : {}),
           origin: "person",
           operatorEpoch: operator.epoch,
@@ -478,6 +477,12 @@ export function initializeAnswerMemory() {
                 question,
                 response,
                 jobKey,
+                // An answer given on a review card or the console was never
+                // touched on the page, so no interaction read its row; the
+                // saved options let the same question reuse it exactly.
+                ...(row?.public.options?.length
+                  ? { options: row.public.options.map(({ label }) => label) }
+                  : {}),
                 ...(scope ? { scope } : {}),
                 ...(via ? { via } : {}),
               },
