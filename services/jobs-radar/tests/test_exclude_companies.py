@@ -25,7 +25,6 @@ def test_company_exclusion_before_counts_pagination_and_without_mutation(tmp_pat
         assert {r['company'] for r in all_rows}=={'Apple','TikTok Contractor Agency'}
         assert board.list(kind=kind,status='recent',exclude_companies='TikTok，Apple')['total']==1
         assert board.list(kind=kind,status='recent')['total']==4
-    assert board.filter_counts(**filters)['total']==4
     assert store.progress()==before
     with store.connect() as c:
         assert c.execute('SELECT count(*) FROM job_screening').fetchone()[0]==0
@@ -36,5 +35,4 @@ def test_company_exclusion_before_counts_pagination_and_without_mutation(tmp_pat
         result=client.get('/api/jobs',params=params)
         assert result.status_code==200 and result.json()['total']==1
         assert result.json()['jobs'][0]['company']=='Apple'
-        assert client.get('/api/filter-counts',params=params).json()['total']==2
     with pytest.raises(ValueError):board.list(exclude_companies=','.join('company'+str(i) for i in range(21)))

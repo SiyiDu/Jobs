@@ -1,10 +1,6 @@
-import time
 import pytest
-from starlette.testclient import TestClient
 from jobs_radar.board import Board
 from jobs_radar.store import Store
-from jobs_radar.server import create_server
-from jobs_radar.web import WebAccess
 from judged import judge_families
 from test_store import observation
 
@@ -29,18 +25,11 @@ def seed(tmp_path):
 def test_optional_roles_counts_dates_status_and_sync_do_not_delete(tmp_path):
     s,b=seed(tmp_path)
     core='software,ai_ml,quant'
-    assert b.filter_counts(roles=core,status='recent')['total']==6
-    counts=b.filter_counts(roles=core,status='recent',page=99)
-    assert counts['total']==6 and counts['newgrad']['total']==3
     assert b.list(roles=core,page_size=1)['total']==3
     assert b.list(roles='none')['total']==0
     assert b.list(roles='unknown')['jobs'][0]['title']=='Engineering Intern'
     job=b.list(roles='software')['jobs'][0]
     b.mark_submitted(job['id'],0,key='refine-submit')
-    counts=b.filter_counts(roles=core,status='recent')
-    assert counts['total']==6 and counts['newgrad']['not_started']==2
-    assert b.filter_counts(roles=core,status='not_started')['total']==5
-    assert b.filter_counts(roles=core,added_since=time.time()+1)['total']==0
     s.ingest('simplify:newgrad',[{**observation(url='https://example.org/new'),
         'source_id':'new','title':'Backend Developer','locations':['Seattle, WA']}],'new-sync')
     judge_families(s)
@@ -70,16 +59,4 @@ def test_duty_classification_overrides_title_with_evidence_and_version(tmp_path)
     row=b.list(roles='qa_ops_support')['jobs'][0]
     assert row['role_basis']=='title' and row['screening']=='pending'
 
-
-def test_count_endpoint_is_private_and_matches_list(tmp_path):
-    s,b=seed(tmp_path);origin='http://127.0.0.1:8796'
-    with TestClient(create_server(s,origin).streamable_http_app(),headers={'X-Jobs-Protocol': '2'}, base_url=origin) as c:
-        assert c.get('/api/filter-counts').status_code==401
-        pending=c.get('/api/session').json();WebAccess(s,origin).approve(pending['request_id'])
-        params={'roles':'software,quant','status':'recent'}
-        counts=c.get('/api/filter-counts',params=params).json()
-        assert counts['total']==4
-        for kind in ('newgrad','internship'):
-            assert counts[kind]['total']==c.get('/api/jobs',params={**params,'kind':kind}).json()['total']
-        assert c.get('/api/filter-counts?roles=oops').status_code==400
 

@@ -28,10 +28,8 @@ def test_target_direction_companies_rank_first_without_narrowing_the_list(tmp_pa
         WebAccess(store,origin).approve(client.get('/api/session').json()['request_id'])
         # A page opened before this change still sends its old switches.
         params={'company_newgrad':'','company_internship':'1','region':'focus_remote','page_size':1}
-        counts=client.get('/api/filter-counts',params=params).json()
-        assert counts['total']==8
         for kind in ('newgrad','internship'):
             result=client.get('/api/jobs',params={**params,'kind':kind}).json()
-            assert result['total']==counts[kind]['total']==4
+            assert result['total']==4
             assert len(result['jobs'])==1
     assert store.progress()==before

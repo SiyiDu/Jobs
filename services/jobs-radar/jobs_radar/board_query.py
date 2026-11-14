@@ -128,7 +128,7 @@ def queue(store, kind, limit, cursor):
 
 def listing(store, *, kind, view, status, text, location, category, group, screening,
             page, page_size, added_since, added_before,
-            excluded_companies, selected_roles, title_patterns, summary_only,
+            excluded_companies, selected_roles, title_patterns,
             removal='', removed_since=None):
     now = time.time()
     base, values = scope(kind,view=='jobs' and status not in {'not_started','recent','unsubmitted'},view=='trash')
@@ -178,7 +178,6 @@ def listing(store, *, kind, view, status, text, location, category, group, scree
             application_counts[row['status']]=application_counts.get(row['status'],0)+row['n']
             groups[row['board_group']]+=row['n']
         result = {'total':sum(groups.values()),'application_counts':application_counts}
-        if summary_only: return result
         ordering = ('reviewed_at IS NULL,reviewed_at DESC,job_id' if view=='trash'
                     else (RANK+',' if ranked else '')+'added_at DESC,job_id')
         selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',

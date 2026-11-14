@@ -10,17 +10,6 @@ from test_store import observation
 ORIGIN='http://127.0.0.1:8796'
 
 
-def test_filter_counts_use_the_list_predicate_without_page_or_health_work(tmp_path,monkeypatch):
-    store=Store(tmp_path/'counts.sqlite');board=Board(store)
-    for kind in ('newgrad','internship'):
-        store.ingest('simplify:'+kind,[{**observation(url='https://example.org/'+kind),'kind':kind}],'counts')
-    expected={kind:board.list(kind=kind,status='recent',text='Software')['total'] for kind in ('newgrad','internship')}
-    monkeypatch.setattr(store,'health',lambda:pytest.fail('Counts must not build source health or inspect disk usage'))
-    result=board.filter_counts(status='recent',text='Software',page=9)
-    assert result['total']==sum(expected.values())
-    assert all(result[kind]['total']==expected[kind] for kind in expected)
-
-
 def test_chronological_mixed_list_and_independent_faang_filter(tmp_path):
     store=Store(tmp_path/'group-pages.sqlite');board=Board(store);now=time.time()
     rows=[{**observation(company='Google' if i<19 else 'Other Employer',url=f'https://example.org/group-{i}'),
@@ -39,8 +28,6 @@ def test_chronological_mixed_list_and_independent_faang_filter(tmp_path):
     faang=board.list(kind='internship',status='recent',group='faang',page_size=50)
     assert faang['total']==19 and len(faang['jobs'])==19
     assert all(r['company']=='Google' for r in faang['jobs'])
-    counts=board.filter_counts(status='recent',group='faang')
-    assert counts['internship']['total']==19
 
 @pytest.fixture
 def board(tmp_path):

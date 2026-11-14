@@ -278,17 +278,6 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
             return response(board.list(**p))
         except (ValueError,TypeError) as e: return response({'error':str(e)},400)
 
-    @server.custom_route('/api/filter-counts',methods=['GET'])
-    @worker
-    @browser_read
-    def filter_counts(request):
-        try:
-            p=dict(request.query_params)
-            for key in ('added_since','added_before'):
-                if key in p: p[key]=float(p[key]) if p[key] else None
-            return response(board.filter_counts(**p))
-        except (ValueError,TypeError) as e: return response({'error':str(e)},400)
-
     @server.custom_route('/api/application-counts',methods=['GET'])
     @worker
     @browser_read

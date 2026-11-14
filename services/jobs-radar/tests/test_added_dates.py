@@ -69,5 +69,3 @@ def test_all_dates_and_optional_day_week_bounds_include_older_open_roles(tmp_pat
         assert board.list(kind=kind,added_since=now-86400,added_before=now)['total']==1
         assert board.list(kind=kind,added_since=now-7*86400,added_before=now)['total']==2
         assert board.list(kind=kind,added_since=now-31*86400,added_before=now-29*86400)['total']==1
-    assert board.filter_counts(status='recent')['total']==6
-    assert board.filter_counts(status='recent',added_since=now-7*86400,added_before=now)['total']==4

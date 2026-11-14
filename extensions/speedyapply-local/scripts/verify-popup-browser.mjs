@@ -194,12 +194,6 @@ try {
     }
     let value = {};
     if (url.pathname === "/api/session") value = { authenticated: true };
-    if (url.pathname === "/api/filter-counts")
-      value = {
-        total: 3,
-        newgrad: { total: 0, submitted: 0 },
-        internship: { total: 3, submitted: 0 },
-      };
     if (url.pathname === "/api/jobs")
       value = {
         total: 3,

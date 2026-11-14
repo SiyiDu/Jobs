@@ -96,7 +96,6 @@ def test_repeated_lists_and_counts_do_not_rebuild_sources_or_query_each_progress
     assert first['total']==second['total']==170
     assert len(first['jobs'])==len(second['jobs'])==7
     assert not {r['id'] for r in first['jobs']} & {r['id'] for r in second['jobs']}
-    assert board.filter_counts(status='recent')['newgrad']['total']==170
     assert all('Never retained' not in r['locations'] for r in board.list(status='recent',page_size=7)['jobs'])
     assert not any('SELECT progress FROM applications WHERE job_id=' in sql for sql in statements)
     assert len([sql for sql in statements if sql.lstrip().upper().startswith(('SELECT','WITH'))])<70
@@ -160,7 +159,7 @@ def test_header_counts_do_not_build_records_and_light_snapshot_omits_progress(tm
         with pytest.raises(ValueError):counts(store,start,week)
 
 
-@pytest.mark.parametrize('path,method',[('/api/jobs','list'),('/api/filter-counts','filter_counts')])
+@pytest.mark.parametrize('path,method',[('/api/jobs','list')])
 def test_slow_board_reads_do_not_block_session_requests(tmp_path,monkeypatch,path,method):
     from threading import Event
     from concurrent.futures import ThreadPoolExecutor

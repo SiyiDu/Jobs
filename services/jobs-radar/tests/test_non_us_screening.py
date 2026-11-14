@@ -145,7 +145,6 @@ def test_board_keeps_us_and_unclear_but_not_foreign(tmp_path):
     for company in {r['company'] for r in board._rows('internship')}:set_preference(store,company,True,0)
     result=board.list(kind='internship')
     assert {r['apply_url'].rsplit('/',1)[-1] for r in result['jobs']}=={'us','mixed','unknown'}
-    assert board.filter_counts()['internship']['total']==3
 
 
 @pytest.mark.parametrize('locations', [['London, UK','Chicago, IL'], ['London, UK','']])

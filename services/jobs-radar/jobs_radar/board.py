@@ -68,11 +68,9 @@ class Board:
         return rows(self.store,kind,include_history)
 
     def list(self, *args, **filters):
-        if 'summary_only' in filters:
-            raise ValueError('Unsupported list option')
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', summary_only=False, removal='', removed_since=None):
+    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', removal='', removed_since=None):
         selected_roles = set(roles.split(',')) if roles else FAMILIES
         if selected_roles - (FAMILIES | {'none'}): raise ValueError('Invalid role family')
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
@@ -100,22 +98,9 @@ class Board:
         result = listing(self.store,kind=kind,view=view,status=status,text=text,location=location,
             category=category,group=group,screening=screening,page=page,page_size=page_size,
             added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
-            selected_roles=selected_roles,title_patterns=title_patterns,summary_only=summary_only,
+            selected_roles=selected_roles,title_patterns=title_patterns,
             removal=removal,removed_since=removed_since)
-        if not summary_only:
-            result.update(rules=RULES,source_health=self.store.source_health())
-        return result
-
-    def filter_counts(self, **filters):
-        # Use the exact list predicate before pagination for both employment kinds.
-        filters = current(filters)
-        for key in ('kind','view','page','page_size'):
-            filters.pop(key, None)
-        result = {}
-        for kind in ('newgrad','internship'):
-            listing = self._listing(kind=kind,page_size=1,summary_only=True,**filters)
-            result[kind] = {'total':listing['total'], **listing['application_counts']}
-        result['total'] = sum(result[k]['total'] for k in ('newgrad','internship'))
+        result.update(rules=RULES,source_health=self.store.source_health())
         return result
 
     def queue(self, kind, limit=50, cursor=None, run_id=None):
