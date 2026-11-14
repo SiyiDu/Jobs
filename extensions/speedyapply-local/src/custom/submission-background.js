@@ -104,6 +104,9 @@ export function initializeSubmissionBackground() {
           documentId: sender.documentId,
           profileId: bound?.id,
           profileName: bound?.profileName,
+          profileVersion: bound?.lastSync,
+          resumeName: bound?.profile?.resumeData?.fileName,
+          resumeSha256: bound?.resumeRef,
         };
         await persist(row);
         if (!observed) return { id: row.id };
@@ -144,6 +147,9 @@ export function initializeSubmissionBackground() {
           proof: rejected ? "submit_validation_error" : "submit_attempt",
           eventId: old.id + (rejected ? "-validation" : ""),
           profileId: old.profileId,
+          profileVersion: old.profileVersion,
+          resumeName: old.resumeName,
+          resumeSha256: old.resumeSha256,
         },
       );
       await persist({

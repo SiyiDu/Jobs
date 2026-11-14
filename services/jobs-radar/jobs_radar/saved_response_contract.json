@@ -90,6 +90,16 @@
         "company",
         "global"
       ]
+    },
+    "via": {
+      "type": "string",
+      "enum": [
+        "page",
+        "generated",
+        "review",
+        "owner-message",
+        "website"
+      ]
     }
   },
   "appearancesCannotExceedKeywords": true

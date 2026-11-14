@@ -1028,6 +1028,48 @@ test("older answer servers keep field fallback when the optional form document i
   }
 });
 
+test("a server without answer protocol 4 asks a stale saved answer anew, then drops the form document", async () => {
+  const initial = connected();
+  initial.jobsSyncV1.profileToken = "b".repeat(64);
+  const payload = {
+    profileId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    profileVersion: "2026-09-20T00:00:00Z",
+    answerProtocol: 4,
+    fields: [{ fieldId: "one", question: "Unresolved question", type: "text" }],
+    formDocument: {
+      version: 1,
+      text: "Synthetic whole-form context",
+      fields: [],
+    },
+  };
+  const bodies = [];
+  const h = harness(initial, async (_, options) => {
+    const body = JSON.parse(options.body);
+    bodies.push(body);
+    return body.answerProtocol === 4 || body.formDocument
+      ? new Response(JSON.stringify({ error: "Invalid request fields" }), {
+          status: 400,
+        })
+      : new Response(
+          JSON.stringify({
+            state: "completed",
+            result: { text: "Fallback answer" },
+          }),
+        );
+  });
+  assert.equal((await h.api.generateAnswer(payload)).text, "Fallback answer");
+  assert.deepEqual(
+    bodies.map((body) => [body.answerProtocol, !!body.formDocument]),
+    [
+      [4, true],
+      [3, true],
+      [3, false],
+    ],
+  );
+  assert.equal(new Set(bodies.map((body) => body.requestId)).size, 1);
+  assert.equal(payload.answerProtocol, 4, "the caller's request is intact");
+});
+
 test("failed tasks allow explicit retry, while disconnect during pending work stops polling", async () => {
   const initial = connected();
   initial.jobsSyncV1.profileToken = "b".repeat(64);
@@ -1224,6 +1266,90 @@ test("minimal durable receipts send with dedicated auth and strip private query 
   assert.equal(h.state().outbox.length, 0);
   assert.equal(h.alarms[0][1].periodInMinutes, 1);
   assert(!JSON.stringify(h.announced).includes("a".repeat(64)));
+});
+
+test("receipts name the Profile version and resume the application used", async () => {
+  const h = harness(connected());
+  await h.api.record(app, {
+    ...sourceInfo,
+    profileId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    profileVersion: "2026-11-01T00:00:00Z",
+    resumeName: "synthetic.pdf",
+    resumeSha256: "b".repeat(64),
+  });
+  await h.api.flush();
+  const body = JSON.parse(h.requests[0].options.body);
+  assert.equal(body.profile_id, "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa");
+  assert.equal(body.profile_version, "2026-11-01T00:00:00Z");
+  assert.equal(body.resume_name, "synthetic.pdf");
+  assert.equal(body.resume_sha256, "b".repeat(64));
+  // Without a Profile identity, or with a malformed digest, nothing is claimed.
+  const other = harness(connected());
+  await other.api.record(app, {
+    ...sourceInfo,
+    profileVersion: "v1",
+    resumeName: "synthetic.pdf",
+  });
+  await other.api.record(
+    { ...app, jobLink: url + "/second" },
+    {
+      ...sourceInfo,
+      url: url + "/second/application",
+      profileId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+      resumeSha256: "not-a-digest",
+    },
+  );
+  await other.api.flush();
+  for (const request of other.requests) {
+    const sent = JSON.parse(request.options.body);
+    assert.equal(sent.profile_version, undefined);
+    assert.equal(sent.resume_name, undefined);
+    assert.equal(sent.resume_sha256, undefined);
+  }
+});
+
+test("a server older than the receipt's Profile snapshot still records the submission", async () => {
+  const bodies = [];
+  const h = harness(connected(), async (_, options) => {
+    const body = JSON.parse(options.body);
+    bodies.push(body);
+    return "profile_version" in body
+      ? new Response(JSON.stringify({ error: "Invalid request fields" }), {
+          status: 400,
+        })
+      : new Response(
+          JSON.stringify({
+            event_id: body.event_id,
+            state: "submitted",
+            retryable: false,
+          }),
+        );
+  });
+  await h.api.record(app, {
+    ...sourceInfo,
+    profileId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    profileVersion: "2026-11-01T00:00:00Z",
+    resumeName: "synthetic.pdf",
+    resumeSha256: "b".repeat(64),
+  });
+  await h.api.flush();
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].event_id, bodies[0].event_id);
+  assert.equal(bodies[1].profile_id, "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa");
+  for (const key of ["profile_version", "resume_name", "resume_sha256"])
+    assert(!(key in bodies[1]), key);
+  assert.equal(h.state().outbox.length, 0);
+  // A receipt without the snapshot refused the same way is not resent.
+  let calls = 0;
+  const plain = harness(connected(), async () => {
+    calls++;
+    return new Response(JSON.stringify({ error: "Invalid request fields" }), {
+      status: 400,
+    });
+  });
+  await plain.api.record(app, sourceInfo);
+  await plain.api.flush();
+  assert.equal(calls, 1);
 });
 
 test("offline queue survives worker restart, idempotency ID is unchanged", async () => {

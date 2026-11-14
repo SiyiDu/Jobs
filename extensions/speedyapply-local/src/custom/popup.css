@@ -260,6 +260,25 @@ body {
   gap: 8px;
   margin-block-start: 8px;
 }
+.scope-choice {
+  margin-block-start: 6px;
+}
+.scope-choice[hidden] {
+  display: none;
+}
+.scope-choice button {
+  height: auto;
+  min-height: 28px;
+  font-size: 12px;
+  white-space: normal;
+}
+.scope-choice button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+}
+.scope-choice button[aria-pressed="true"]::before {
+  content: "✓ ";
+}
 /* A search box and its button share one line. */
 .editor > [data-review-control="input"] {
   flex: 1 1 140px;
@@ -573,7 +592,6 @@ select[multiple].answer-input {
   color: var(--muted);
 }
 .console-summary,
-.console-header-actions,
 .console-row-actions,
 .console-card-tools {
   display: flex;
@@ -583,8 +601,6 @@ select[multiple].answer-input {
 }
 .console-summary {
   font-variant-numeric: tabular-nums;
-}
-.console-header-actions {
   margin-inline-start: auto;
 }
 .console-notice {
@@ -609,38 +625,32 @@ select[multiple].answer-input {
   flex-direction: column;
   gap: 4px;
 }
-.console-list-heading {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 12px 0 4px;
-}
-.console-list-heading:first-child {
-  margin-top: 0;
-}
-.console-list-item {
+.console-progress {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  text-align: start;
+  gap: 4px;
+}
+.console-progress-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
   padding: 10px 12px;
-  border: 0;
   border-radius: var(--radius-field);
-  background: transparent;
-  color: inherit;
-  cursor: var(--cursor-interactive, pointer);
-  font: inherit;
 }
-.console-list-item:hover {
-  background: var(--surface-secondary);
+.console-progress-item > .console-list-meta {
+  grid-column: 1;
 }
-.console-list-item[aria-current="true"] {
+.console-progress-item > :last-child {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.console-progress-item[aria-current="true"] {
   background: var(--surface);
   box-shadow: var(--shadow-surface);
-}
-.console-list-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .console-list-title {
   font-weight: 600;
@@ -713,27 +723,6 @@ select[multiple].answer-input {
   flex-direction: column;
   gap: 6px;
 }
-.console-question[data-active] {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.console-question-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  text-align: start;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: var(--cursor-interactive, pointer);
-}
-.console-question-head:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-}
 .console-question-text {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -791,6 +780,53 @@ select[multiple].answer-input {
 .console-keys p {
   margin: 6px 0 0;
 }
+.console-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-field);
+  border: 1px solid var(--warning);
+}
+.console-change p {
+  margin: 0;
+  font-weight: 600;
+}
+.console-key-answers ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.console-key-answers li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.console-key-question {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.console-submit-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.console-submit-facts dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.console-submit-facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .console-empty {
   padding: 64px 16px;
   text-align: center;
@@ -810,7 +846,7 @@ select[multiple].answer-input {
     position: static;
     max-height: 240px;
   }
-  .console-header-actions {
+  .console-summary {
     margin-inline-start: 0;
   }
   .console-card-header {

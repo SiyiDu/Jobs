@@ -1,6 +1,10 @@
 import { canReadAccount } from "../../source/account-access.js";
 import { stableStringify } from "./stable-value.js";
-import { ANSWER_PROTOCOL, bindAnswerEvidence } from "./answer-proof.js";
+import {
+  ANSWER_PROTOCOL,
+  UNREVIEWED_ANSWER_PROTOCOL,
+  bindAnswerEvidence,
+} from "./answer-proof.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
@@ -185,7 +189,9 @@ export function initializeAutomaticBackground() {
               )
             : message.fields;
           const result = await JobsSync.generateAnswer({
-            answerProtocol: ANSWER_PROTOCOL,
+            answerProtocol: accountConsent
+              ? UNREVIEWED_ANSWER_PROTOCOL
+              : ANSWER_PROTOCOL,
             profileId: bound.id,
             profileVersion: bound.lastSync,
             jobUrl: job?.appUrl || operation.url,

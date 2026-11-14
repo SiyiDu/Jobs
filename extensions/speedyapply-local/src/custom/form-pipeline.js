@@ -23,8 +23,8 @@ export function initializeFormPipeline() {
       roots = new Set();
     // A field outlives its element; the scanner owns that rule (JobsControlFields.follow).
     const fieldKey = (row) => JobsControlFields.fieldKey(row);
-    const follow = (rows, node, key) =>
-      JobsControlFields.follow(rows, node, key);
+    const follow = (rows, node, key, claimed = undefined) =>
+      JobsControlFields.follow(rows, node, key, claimed);
     const holds = (row, node) =>
       row.node === node || !!row.group?.includes(node);
     // A shadow control still belongs to the form containing its host.
@@ -54,6 +54,10 @@ export function initializeFormPipeline() {
     //   hint     the rules' decision, for reading the field's options later
     //   confirm  a missing explicit fact requires review of an AI proposal
     //   card     {shape} while the field is on the review card
+    //   questionType, theme, profileField
+    //            which question the rules judged the field to ask (a
+    //            question-types.json id), its Profile theme and the Profile
+    //            field read; the review lists key answers from them
     function ledger(root) {
       const records = new Map(),
         takenNodes = new WeakMap();
@@ -75,6 +79,9 @@ export function initializeFormPipeline() {
           from: null,
           revision: 0,
           taken: false,
+          questionType: null,
+          theme: null,
+          profileField: null,
         };
         records.set(node, record);
         return record;
@@ -93,12 +100,28 @@ export function initializeFormPipeline() {
         }
         return record;
       }
-      // A record whose element the page replaced moves to its field's new row
-      // (same question and type, not already recorded). Ambiguity moves nothing.
+      // Records whose element left the page, with this field identity.
+      const lost = (key) =>
+        [...records.values()].filter(
+          (record) => record.key === key && !record.node.isConnected,
+        );
+      // A record whose element the page replaced moves to its field's new row:
+      // the one row with the same question and type that no other record
+      // holds, when it is the only record of that identity that lost its
+      // element. Ambiguity moves nothing (the review tells its own fields
+      // apart, adopt); a record of a removed field never takes the
+      // replacement of another field asking the same question.
       function followAll(rows) {
+        const recorded = (row) => records.has(row.node);
+        const keys = new Set(),
+          shared = new Set();
+        for (const record of records.values())
+          if (!record.node.isConnected && record.key)
+            (keys.has(record.key) ? shared : keys).add(record.key);
         for (const record of [...records.values()]) {
-          if (record.node.isConnected || !record.key) continue;
-          const row = follow(rows, record.node, record.key);
+          if (record.node.isConnected || !record.key || shared.has(record.key))
+            continue;
+          const row = follow(rows, record.node, record.key, recorded);
           if (!row || records.has(row.node)) continue;
           records.delete(record.node);
           record.node = row.node;
@@ -131,6 +154,24 @@ export function initializeFormPipeline() {
           return find(node).record;
         },
         entry: (row) => book.peek(row.node) || create(row.node, fieldKey(row)),
+        lost,
+        // The review told apart the field a record's replaced element became
+        // where the ledger alone could not (several free fields ask its
+        // question); the record moves there unless that field has its own.
+        adopt(record, node) {
+          if (
+            !record ||
+            record.node.isConnected ||
+            records.get(record.node) !== record ||
+            records.has(node)
+          )
+            return false;
+          records.delete(record.node);
+          record.node = node;
+          records.set(node, record);
+          note("auto_field_followed", node, record.decider || record.state);
+          return true;
+        },
         get(node) {
           const found = find(node);
           return (

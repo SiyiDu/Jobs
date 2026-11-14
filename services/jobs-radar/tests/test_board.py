@@ -66,11 +66,15 @@ def test_trash_mcp_sync_idempotence_and_no_resurrection(board):
     assert board.list(kind='newgrad',view='trash')['total']==1
     board.store.ingest('simplify:newgrad',[{**observation(url='https://example.org/same'),'title':'Data Scientist','kind':'newgrad','category':'AI/ML/Data'}],'refresh')
     assert board.list(kind='newgrad')['total']==0
+    # The short undo window belongs to the extension; the board keeps the deletion.
     with board.store.connect(True) as c:c.execute('UPDATE job_screening SET expires_at=?',(time.time()-1,))
-    assert board.list(kind='newgrad',view='trash')['total']==0
+    assert board.list(kind='newgrad',view='trash')['total']==1
     assert board.list(kind='newgrad')['total']==0
     with pytest.raises(ValueError,match='persistent'):decision(board,state='keep',key='no-implicit-restore')
-    with pytest.raises(ValueError,match='expired'):decision(board,state='restore',key='expired-restore')
+    decision(board,state='restore',key='late-restore')
+    assert board.list(kind='newgrad',view='trash')['total']==0
+    assert board.list(kind='newgrad')['total']==1
+    with pytest.raises(ValueError,match='Nothing to restore'):decision(board,state='restore',key='second-restore')
 
 def test_sponsorship_internship_guard_and_manual_restore(board):
     with pytest.raises(ValueError,match='explicit'):decision(board,kind='internship',reason='no_sponsorship')

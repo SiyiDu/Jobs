@@ -147,7 +147,7 @@ export function ListToolbar({
         <Search value={query} onChange={onQuery} label={searchLabel} />
       </div>
       <div className="list-more">
-        <ActionMenu label="列表更多操作" items={menu} />
+        {menu.length > 0 && <ActionMenu label="列表更多操作" items={menu} />}
       </div>
     </div>
   );

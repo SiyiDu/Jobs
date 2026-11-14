@@ -50,6 +50,10 @@ export function lifecycle() {
     /** @type {string|undefined} the application's run state at its gate */
     run: undefined,
     announcedRun: undefined,
+    /** Whether the page shows the wait for the person's Profile choice. */
+    choosing: false,
+    /** A Profile decided before this lifecycle reached its run gate. */
+    profileChosen: false,
   };
   window.addEventListener("pagehide", () => controller.abort("pagehide"), {
     once: true,
@@ -266,7 +270,11 @@ export function statusPresenter(context, { canFill = true } = {}) {
     window.removeEventListener("jobs:locationchange", relocated);
     chrome.storage?.onChanged?.removeListener(memoryChanged);
   });
-  let current = "";
+  let current = "",
+    // The person took this page over (a stopped review, a field they edited,
+    // a stopped run) until a run starts here again. Its later validation
+    // phases carry the mark, so nothing prepares the page by itself.
+    handedOver = false;
   const present = (
     value,
     {
@@ -304,9 +312,14 @@ export function statusPresenter(context, { canFill = true } = {}) {
       receiptJob = undefined;
       submissionUrl = "";
       historicalConfirmed = false;
+      handedOver = false;
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
     }
+    // Filling that stopped for a Profile only the person can choose is the
+    // same wait as the run gate's: the side panel's choice restarts it.
+    if (value === statusText("choose-profile")) value = "choose-profile";
+    context.choosing = value === "choose-profile";
     if (!reannounce && statusGroup(value) === "submitted")
       submissionUrl = reportedUrl;
     // A saved receipt belongs to the posting's history, not this document's
@@ -332,6 +345,12 @@ export function statusPresenter(context, { canFill = true } = {}) {
     }
     if (terminal) value = terminal;
     current = value || "";
+    if (
+      ["complete-manually", "review-unconfirmed"].includes(current) ||
+      current.startsWith("stopped-")
+    )
+      handedOver = true;
+    else if (["in-progress", "ai-review"].includes(current)) handedOver = false;
     const historyOnly =
       historicalConfirmed &&
       [
@@ -339,6 +358,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
         "idle",
         "preparing",
         "ready-to-start",
+        "choose-profile",
         "page-complete",
         "autofill-complete",
         "ready-submit",
@@ -377,6 +397,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       ...(statusGroup(value) === "submitted" ? { submissionUrl } : {}),
       ...(value === "confirmed" && receiptJob ? { jobUrl: receiptJob } : {}),
       ...(value === "human-verification" ? { canFill: false } : {}),
+      ...(handedOver ? { manual: true } : {}),
     });
   };
   present.phase = () => current;
@@ -480,10 +501,14 @@ async function send(message) {
 // The tab's application has started, is paused, or waits to be started. A new
 // one starts by itself unless the person chose to start each from the panel;
 // pressing Apply on a posting the person opened themselves also stays theirs.
+// One whose Profile only the person can choose waits for that choice first;
+// after it, the page starts exactly as if that Profile had applied from the
+// start (the same rules, also for pages Jobs did not open).
 async function applicationState(config, entering) {
   const message = { type: "jobs:application-run" };
   const read = await send({ ...message, action: "read" });
   if (read?.state) return read.state;
+  if (config?.profileChoice === "choose") return "choose-profile";
   if (config?.autofillSettings?.autoStart === false) return "ready";
   if (entering && !read?.fromJobs) return "ready";
   const started = await send({ ...message, action: "start" });
@@ -603,7 +628,11 @@ export async function startPage(
     const run = await applicationState(config, entering);
     if (context.isInvalid) return true;
     context.run = run;
-    if (context.announcedRun && context.announcedRun !== run) {
+    if (
+      (context.announcedRun && context.announcedRun !== run) ||
+      // The Profile was decided while this gate still waited for it.
+      (run === "choose-profile" && context.profileChosen)
+    ) {
       void restart?.();
       return true;
     }
@@ -636,6 +665,7 @@ export async function startPage(
           queued: "company-queued",
           "handed-off": "application-handoff",
           finished: "previously-confirmed",
+          "choose-profile": "choose-profile",
         }[run] || "ready-to-start",
       );
       return true;
@@ -782,6 +812,20 @@ export function watchPage() {
       context.announcedRun = message.state;
       if (context.run !== undefined && message.state !== context.run)
         void restart();
+    }
+    // A page waiting for its Profile restarts once it is decided: the side
+    // panel's choice, or a run gate decision that came after the wait began.
+    // This includes a started run that stopped for the choice. One that
+    // arrives while the page is still reaching its run gate is kept until
+    // the gate's outcome is known (startPage).
+    if (
+      message?.type === "jobs:profile-chosen" &&
+      sender.id === chrome.runtime.id &&
+      !sender.tab
+    ) {
+      if (context.run === "choose-profile" || context.choosing === true)
+        void restart();
+      else if (context.run === undefined) context.profileChosen = true;
     }
   });
   globalThis.__jobsReconnectPage = reconnect;

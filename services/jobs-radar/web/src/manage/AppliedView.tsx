@@ -26,23 +26,42 @@ const ApplicationFlow = lazy(() =>
 );
 import { dateLabel } from "./application-format";
 import { Choice, Dialog, download, Field } from "./components";
-import { profileForKind } from "./kind-profiles";
+import {
+  appliedKinds,
+  defaultProfile,
+  snapshotState,
+  type ProfileTag,
+} from "./profile-choice";
 import { JobList } from "../JobList";
+import { ApplicationTotals } from "../ApplicationTotals";
+import { KindFilter } from "../JobWorkspace";
 import { ActionMenu, ListToolbar, ListPagination } from "../ListControls";
 
-export function AppliedView({
-  kind,
-  navigation,
-  totals,
-  onTotal,
-}: {
-  kind: "newgrad" | "internship";
+type AppliedProps = {
+  kind: ProfileTag;
+  kinds: ProfileTag[];
+  setKind: (kind: ProfileTag) => void;
   navigation: ReactNode;
-  totals: ReactNode;
   onTotal?: (value: number) => void;
-}) {
+};
+export function AppliedView(props: AppliedProps) {
+  const { docs } = useManagement();
+  const all: Application[] = docs.appliedList?.value || [];
+  // History is never hidden: a kind with records keeps its filter even
+  // when no Profile carries that tag any more.
+  const { shown, kind } = appliedKinds(props.kinds, all, props.kind);
+  return <AppliedRecords key={kind} {...props} kind={kind} shown={shown} />;
+}
+function AppliedRecords({
+  kind,
+  shown,
+  setKind,
+  navigation,
+  onTotal,
+}: AppliedProps & { shown: ProfileTag[] }) {
   const { docs, profiles, applicationsLoading } = useManagement();
   const all: Application[] = docs.appliedList?.value || [];
+  const totals = <ApplicationTotals key={kind} kind={kind} />;
   const [{ query, status, from, to, page, unclassified }, preferences] =
     useAppliedPreferences(kind);
   const known = useMemo(() => all.filter((r) => r.kind === kind), [all, kind]);
@@ -103,6 +122,15 @@ export function AppliedView({
         }
         filters={
           <>
+            {shown.length > 1 && (
+              <KindFilter
+                kind={kind}
+                onChange={(value) => {
+                  setKind(value);
+                  setFlow(null);
+                }}
+              />
+            )}
             {(unknown.length > 0 || unclassified) && (
               <Button
                 size="sm"
@@ -245,6 +273,7 @@ export function AppliedView({
                   外部投递
                 </Chip>
               )}
+              <ProfileUsed row={r} profiles={profiles} />
             </>
           ),
           extra: (
@@ -292,11 +321,7 @@ export function AppliedView({
           row={dialog.row}
           kind={kind}
           profiles={profiles}
-          profileId={profileForKind(
-            kind,
-            profiles,
-            docs.jobsKindProfiles?.value,
-          )}
+          profileId={defaultProfile(profiles, kind)?.id}
           onClose={close}
         />
       )}
@@ -368,6 +393,13 @@ export function AppliedView({
           {dialog.row!.submission?.label && (
             <p>{dialog.row!.submission!.label}</p>
           )}
+          {(dialog.row!.profileSnapshot?.profileName ||
+            dialog.row!.profileName) && (
+            <p>
+              资料：
+              <ProfileUsed row={dialog.row!} profiles={profiles} plain />
+            </p>
+          )}
           {safeHref(dialog.row!.job?.apply_url || dialog.row!.jobLink) && (
             <a
               className="button button--secondary button--sm"
@@ -383,6 +415,31 @@ export function AppliedView({
         </Dialog>
       )}
     </section>
+  );
+}
+// The Profile an application was submitted with, as it was then.
+function ProfileUsed({
+  row,
+  profiles,
+  plain = false,
+}: {
+  row: Application;
+  profiles: ReturnType<typeof useManagement>["profiles"];
+  plain?: boolean;
+}) {
+  const name = row.profileSnapshot?.profileName || row.profileName;
+  if (!name) return null;
+  const state = snapshotState(row.profileSnapshot, profiles);
+  const text =
+    name +
+    (row.profileSnapshot?.profileSource === "marked" ? "（推定）" : "") +
+    (state === "deleted" ? "（已删除）" : state === "changed" ? "（之后已修改）" : "");
+  return plain ? (
+    <>{text}</>
+  ) : (
+    <span className="job-badge job-profile text-muted" title={"使用资料：" + text}>
+      {text}
+    </span>
   );
 }
 function DateFilter({

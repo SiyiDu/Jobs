@@ -147,6 +147,9 @@ async function fixture() {
     return { ok: status === 200, status, json: async () => snapshot };
   };
   await store.start();
+  // The Profile editor opens a Profile by its route (#/profile/<id>); start never picks one.
+  assert.equal(store.state.current, undefined);
+  await store.selectProfile(ng);
   return {
     w,
     store,

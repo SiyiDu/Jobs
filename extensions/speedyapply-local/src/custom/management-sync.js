@@ -11,7 +11,9 @@ export function initializeManagementSync() {
   initialized = true;
   (() => {
     const BASE = "jobsManagementBaseV1",
-      STATUS = "jobsManagementStatus";
+      STATUS = "jobsManagementStatus",
+      // Documents an older server does not know yet (see run).
+      NEWER_KEYS = new Set(["jobsProfileChoices"]);
     let running,
       timer,
       applying = false,
@@ -100,25 +102,49 @@ export function initializeManagementSync() {
       const rawLocal = local;
       local = usable(local);
       const activeProfiles = await JobsDocumentStore.activeProfileIds();
-      const keys = [
+      let keys = [
         ...new Set([
           "settings",
           "jobsKindProfiles",
+          "jobsProfileChoices",
           ...Object.keys(rawLocal).filter(model.allowed),
           ...[...activeProfiles].map((id) => "jobsResponses:" + id),
         ]),
       ];
-      const previous = Object.fromEntries(
-        Object.entries(rawLocal[BASE] || {}).filter(([key]) =>
-          keys.includes(key),
-        ),
-      );
-      const changed = await JobsSync.managementRequest("GET", undefined, {
-        keys,
-        since: Object.fromEntries(
-          Object.entries(previous).map(([key, doc]) => [key, doc.revision]),
-        ),
-      });
+      let previous,
+        changed,
+        held = new Set();
+      const fetchChanged = () => {
+        previous = Object.fromEntries(
+          Object.entries(rawLocal[BASE] || {}).filter(([key]) =>
+            keys.includes(key),
+          ),
+        );
+        return JobsSync.managementRequest("GET", undefined, {
+          keys,
+          since: Object.fromEntries(
+            Object.entries(previous).map(([key, doc]) => [key, doc.revision]),
+          ),
+        });
+      };
+      try {
+        changed = await fetchChanged();
+      } catch (error) {
+        // A server older than these documents (a rolled-back service, or an
+        // extension updated before the release) refuses the key list, which
+        // it reports as invalid request data. It syncs everything it knows;
+        // the newer documents wait, unchanged, for a server that has them.
+        held = new Set(keys.filter((key) => NEWER_KEYS.has(key)));
+        if (
+          !held.size ||
+          !["Invalid request data", "Invalid management keys"].includes(
+            error?.message,
+          )
+        )
+          throw error;
+        keys = keys.filter((key) => !held.has(key));
+        changed = await fetchChanged();
+      }
       // Omitted revisions are unchanged, not empty remote documents. Keep the
       // raw acknowledged values, including damaged rows retained for recovery.
       const rawRemote = { ...previous, ...changed };
@@ -130,7 +156,7 @@ export function initializeManagementSync() {
         ...Object.keys(local).filter(model.allowed),
         ...Object.keys(remote),
       ])) {
-        if (!model.allowed(k)) continue;
+        if (!model.allowed(k) || held.has(k)) continue;
         if (
           responseKey(k) &&
           rawLocal[k] !== undefined &&
@@ -174,12 +200,22 @@ export function initializeManagementSync() {
         JobsPrivateSession.assertCurrent(epoch);
         const active = await JobsDocumentStore.activeProfileIds();
         hydratedProfiles = [...active];
-        const updates = { [BASE]: { ...rawAck } };
+        const updates = {
+          [BASE]: {
+            ...rawAck,
+            // A held document keeps its local value and baseline.
+            ...Object.fromEntries(
+              Object.entries(rawLocal[BASE] || {}).filter(([key]) =>
+                held.has(key),
+              ),
+            ),
+          },
+        };
         for (const k of new Set([
           ...Object.keys(current).filter(model.allowed),
           ...Object.keys(ack),
         ])) {
-          if (!model.allowed(k)) continue;
+          if (!model.allowed(k) || held.has(k)) continue;
           if (
             responseKey(k) &&
             !active.has(k.slice("jobsResponses:".length)) &&

@@ -3,6 +3,7 @@ import { JobsPlatformConfig } from "./platform-config.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { JobsControlFields } from "./control-fields.js";
 import { trackRetainedErrors } from "./retained-form-errors.js";
+import { profilePhase } from "./status-catalog.js";
 
 export const validationPhases = new Set(["complete-required", "form-error"]);
 export const submissionStopPhases = new Set([
@@ -12,6 +13,7 @@ export const submissionStopPhases = new Set([
 const retainedFailurePhases = new Set([
   "plugin-error",
   "profile-unavailable",
+  "choose-profile",
   "review-unconfirmed",
 ]);
 const retainFailure = (run) =>
@@ -57,7 +59,8 @@ export function createAttemptReader(root, signal) {
 export function failurePhase(root, error = null, review = false) {
   if (error?.code === "submission_pending") return "submission-unconfirmed";
   if (error?.code === "submission_confirmed") return "previously-confirmed";
-  if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
+  const profile = profilePhase(error);
+  if (profile) return profile;
   if (review) return "ai-review";
   const { phase } = JobsControlFields.create(document, () => root).state();
   return [
@@ -134,9 +137,15 @@ export async function gapReason(reader, canProceed, assertCurrent) {
   return saved ? "readiness_timeout" : "page_unconfirmed";
 }
 
+// A saved answer confirmed before the Profile's answer content changed comes
+// back (answerProtocol 4) marked for confirmation: it is written as a
+// preselection and waits for the person. Other answers do not carry the flag.
 export function answerNeedsReview(answer, row, record, field) {
   return (
-    !field || answer.kind !== "answer" || !matchesAnswerRequest(answer, field)
+    !field ||
+    answer.kind !== "answer" ||
+    (answer.source === "saved" && answer.needsConfirmation === true) ||
+    !matchesAnswerRequest(answer, field)
   );
 }
 

@@ -32,8 +32,8 @@ export async function generateContracts() {
       JSON.stringify(outcome) +
       ";\n",
   );
-  // The extension needs each question type's rule; the wording the answer
-  // service judges with stays in the service.
+  // The extension needs each question type's rule and category; the wording
+  // the answer service judges with stays in the service.
   const questionTypes = JSON.parse(
     await fs.readFile(
       new URL("jobs_radar/question-types.json", service),
@@ -46,9 +46,13 @@ export async function generateContracts() {
       JSON.stringify({
         version: questionTypes.version,
         types: Object.fromEntries(
-          questionTypes.types.map(({ id, rule, params }) => [
+          questionTypes.types.map(({ id, rule, params, category }) => [
             id,
-            params ? { rule, params } : { rule },
+            {
+              rule,
+              ...(params ? { params } : {}),
+              ...(category ? { category } : {}),
+            },
           ]),
         ),
       }) +

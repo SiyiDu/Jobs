@@ -28,7 +28,21 @@ try {
       value = "",
       version = 1,
       review = true,
-      kind = "intern";
+      profileId = "intern";
+    const options = [
+      {
+        id: "newgrad",
+        profileName: "Synthetic NG",
+        tag: "newgrad",
+        isDefault: true,
+      },
+      {
+        id: "intern",
+        profileName: "Synthetic Intern",
+        tag: "internship",
+        isDefault: true,
+      },
+    ];
     const event = { addListener() {}, removeListener() {} };
     const notify = () =>
       listeners.forEach((fn) =>
@@ -68,15 +82,18 @@ try {
         },
         async sendMessage(message) {
           if (message.type === "jobs:popup-profile") {
-            if (message.action === "select") kind = message.kind;
+            if (message.action === "select") profileId = message.profileId;
             return {
               data: {
                 available: true,
+                page: true,
                 bound: true,
-                kind,
-                profileName: kind,
+                jobKind: "intern",
+                profileId,
+                profileName: options.find((o) => o.id === profileId)
+                  .profileName,
                 source: "manual",
-                choices: { intern: true, newgrad: true },
+                options,
                 settings: {
                   enabled: true,
                   autofillSettings: {
@@ -209,7 +226,9 @@ try {
   await page.goto(pathToFileURL(path.join(stage.stage, "popup.html")).href);
   await page.getByRole("textbox", { name: "你希望参与哪类项目？" }).waitFor();
   assert.equal(await page.locator(".evidence").count(), 0);
-  await page.getByRole("button", { name: "改为全职" }).click();
+  await page.getByRole("button", { name: "更换资料" }).click();
+  await page.getByRole("menuitemradio", { name: /Synthetic NG/ }).click();
+  await page.getByText("岗位：实习 · 资料：Synthetic NG").waitFor();
   await page
     .getByRole("textbox", { name: "你希望参与哪类项目？" })
     .fill("I would like to work on developer tools.");

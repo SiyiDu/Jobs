@@ -1,4 +1,9 @@
 import { JobsMatchRules } from "./job-match-rules.js";
+import {
+  leverReceiptJobUrl,
+  receiptJobUrl,
+  receiptRequiresAttempt,
+} from "./receipt-sites.js";
 export var JobsJobMatch;
 let initialized = false;
 export function initializeJobMatch() {
@@ -175,9 +180,42 @@ export function initializeJobMatch() {
         return null;
       }
     }
+    // The posting a URL names, as one application follows it from page to
+    // page (application-run.js) and the tab's Profile binding with it
+    // (tab-profiles.js): a recognized posting identity, never the generic
+    // exact-URL fallback, and a path identity only within an employer's own
+    // tenant. A Dayforce candidate portal names its tenant in the path and a
+    // posting as its /jobs/<id>, which every step of applying to it keeps
+    // (/apply/manualApplication, /apply/success); its other pages name none.
+    // Sign-in, account and listing pages name none. A receipt page names the
+    // posting it confirms; one that names it only partly (a confirmation
+    // token, a success page without the posting) names none either.
+    function posting(value) {
+      try {
+        if (receiptRequiresAttempt(value)) return null;
+        const url = leverReceiptJobUrl(value) || receiptJobUrl(value) || value,
+          page = new URL(url);
+        if (/(^|\.)dayforcehcm\.com$/.test(page.hostname)) {
+          const job = page.pathname.match(
+            /^((?:\/[a-z]{2}-[a-z]{2})?\/[^/]+\/candidateportal\/jobs\/\d+)(?:\/|$)/i,
+          );
+          return job ? key(page.origin + job[1].toLowerCase()) : null;
+        }
+        const identity = key(url);
+        if (!identity) return null;
+        const kind = JSON.parse(identity)[1];
+        return kind === "exact" ||
+          (kind === "path" && !companyFromKey(identity))
+          ? null
+          : identity;
+      } catch {
+        return null;
+      }
+    }
     JobsJobMatch = Object.freeze({
       key,
       same,
+      posting,
       companyFromKey,
       tracking: (name) => tracking.test(name),
     });

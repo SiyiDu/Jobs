@@ -378,7 +378,9 @@ export function initializeAutomaticFill() {
             note("auto_run_superseded", null, record.action);
             return record.task.then(() => advance(options));
           }
-          return adoptNavigation(record, options, note);
+          return adoptNavigation(record, options, note, () =>
+            JobsAIReview.update?.(record.root),
+          );
         }
       // Each form/step owns one attempt. No repeated AI bill or repeated submit.
       const key = fieldKey(root);
@@ -388,7 +390,9 @@ export function initializeAutomaticFill() {
         old.superseded = true;
       }
       if (old?.current() && old.key === key && needsReview())
-        return adoptNavigation(old, options, note);
+        return adoptNavigation(old, options, note, () =>
+          JobsAIReview.update?.(old.root),
+        );
       const retry = canRetryRun(old, options, needsReview());
       if (
         old &&
@@ -443,7 +447,8 @@ export function initializeAutomaticFill() {
       const setMessage = (message) => {
         if (
           record.current() ||
-          (message === "profile-unavailable" && canReportProfileFailure(record))
+          (["profile-unavailable", "choose-profile"].includes(message) &&
+            canReportProfileFailure(record))
         ) {
           record.phase = message;
           return (owner ? owner.publish : options.setMessage)?.(message);
@@ -572,6 +577,13 @@ export function initializeAutomaticFill() {
       function toCard(row, options = {}) {
         book.entry(row).card = {
           shape: reviewShape(row),
+          ...(options.reconfirm
+            ? {
+                reconfirm: options.reconfirm,
+                // Recovered: no write of this run decided the field.
+                recovered: !!options.recoveryShape,
+              }
+            : {}),
         };
         options.profileStamp = operation.reviewScope();
         JobsAIReview.add(root, reader, row, { ...options, defer: autoConfirm });
@@ -641,6 +653,16 @@ export function initializeAutomaticFill() {
             target || document.querySelector(selector),
           );
       };
+      // The step the person confirmed (approve), pinned to the click: its
+      // action, whether a key press sent it, and whom to tell if it changed.
+      let confirmed = null;
+      // A step other than the confirmed one (a submit attached to a fill or
+      // next review, any submit after a key press) needs its own pointer
+      // confirmation.
+      const stepMoved = (next) =>
+        !!confirmed &&
+        (next !== confirmed.action ||
+          (confirmed.keyboard && next === "submit"));
       async function finish(prepared, canProceed = () => true) {
         if (JobsPlatformConfig.appliedStatus(document)) {
           flow.block();
@@ -655,6 +677,20 @@ export function initializeAutomaticFill() {
           target = next.target;
           review = next.review;
           prepared = null;
+        }
+        // A step adopted after the person confirmed another one (a submit
+        // after a fill or next, any submit after a key press) is shown for
+        // its own pointer confirmation, never clicked.
+        if (stepMoved(action)) {
+          const step = confirmed;
+          confirmed = null;
+          if (!(await drafts?.beforeTarget(action, review, target, selector)))
+            JobsAIReview.summary(root, reader, []);
+          step.changed?.(action);
+          JobsAIReview.stepChanged?.(root, action);
+          flow.move("review");
+          setMessage("ai-review");
+          return false;
         }
         if (await drafts?.beforeTarget(action, review, target, selector)) {
           flow.move("review");
@@ -728,11 +764,12 @@ export function initializeAutomaticFill() {
       async function approve(
         nodes,
         release,
-        { automatic = false, canProceed = () => true } = {},
+        { automatic = false, canProceed = () => true, step = null } = {},
       ) {
         // User corrections during the review are intentional. Guard fresh edits
         // during this confirmation and recheck the original tab Profile.
         operation.resume();
+        confirmed = automatic ? null : step;
         try {
           flow.move("verifying");
           if (!canProceed()) throw Error("补答命令已过期或页面已变化");
@@ -801,11 +838,41 @@ export function initializeAutomaticFill() {
             );
             return false;
           }
+          // A step the run adopted while this confirmation was checked keeps
+          // this review: it shows that step, says why, and waits for its own
+          // confirmation (finish() also checks after the review is released).
+          const keep = () => {
+            const next = navigation?.()?.action || action;
+            if (!stepMoved(next)) return false;
+            const step = confirmed;
+            confirmed = null;
+            step.changed?.(next);
+            flow.move("review");
+            setMessage("ai-review");
+            return true;
+          };
+          if (keep()) return false;
           if (automatic) JobsAnswerMemory?.discardReview?.(nodes);
-          else JobsAnswerMemory?.confirmReview(accepted);
+          else {
+            JobsAnswerMemory?.confirmReview(accepted);
+            // A stale saved answer the person confirmed unchanged is renewed.
+            JobsAnswerMemory?.reconfirm?.(
+              accepted.flatMap((node) => {
+                const record = book.peek(node);
+                // The automatic preselection, or the same card recovered after
+                // a restart; never a field an operator changed.
+                return record?.card?.reconfirm &&
+                  (record.decider === "ai" || record.card.recovered) &&
+                  !record.taken
+                  ? [{ node, ...record.card.reconfirm }]
+                  : [];
+              }),
+            );
+          }
           await drafts?.confirm();
           // Publish progress before retiring the separately delivered card.
           await setMessage("checking");
+          if (keep()) return false;
           release();
           note("auto_review_confirmed", null, String(nodes.length));
           try {
@@ -817,6 +884,7 @@ export function initializeAutomaticFill() {
             return false;
           }
         } finally {
+          confirmed = null;
           if (needsReview()) {
             if (flow.state === "verifying") flow.move("review");
             attachReview();
@@ -828,7 +896,8 @@ export function initializeAutomaticFill() {
       }
       function attachReview() {
         operation.pause();
-        JobsAIReview.ready(approve, action, {
+        // A navigation adopted later (adoptNavigation) is what confirming does.
+        JobsAIReview.ready(approve, () => navigation?.()?.action || action, {
           validate: async () => {
             operation.resume();
             try {
@@ -918,6 +987,13 @@ export function initializeAutomaticFill() {
             const item = items[result.index];
             if (!item) continue;
             book.entry(item.row).hint = hint(result);
+            // Which question the rules judged this to be, for the review's
+            // key answers; kept when AI or the person answers it later.
+            Object.assign(book.entry(item.row), {
+              questionType: result.questionType || null,
+              theme: result.profileAnswer?.theme || null,
+              profileField: result.field || result.profileAnswer?.field || null,
+            });
             const row = reader.scan().find((row) => row.node === item.row.node);
             if (!row || !open(row) || shape(row) !== item.shape) {
               note("auto_answer_obsolete", item.row.node, "control_changed");
@@ -1172,6 +1248,16 @@ export function initializeAutomaticFill() {
               questionZh: answer.questionZh,
               answerZh: answer.answerZh,
               needsConfirmation,
+              ...(answer.source === "saved" &&
+              answer.needsConfirmation === true &&
+              typeof answer.savedKey === "string"
+                ? {
+                    reconfirm: {
+                      savedKey: answer.savedKey,
+                      value: answer.value,
+                    },
+                  }
+                : {}),
             });
             if (needsConfirmation)
               note("auto_answer_needs_confirmation", row.node);

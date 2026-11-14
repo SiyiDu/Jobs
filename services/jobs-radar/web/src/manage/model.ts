@@ -3,6 +3,7 @@ import stageContract from "../../../jobs_radar/application-stages.json";
 // Presentation code does not load or patch the upstream extension bundles.
 import { JobsProfileContract } from "./profile-contract.js";
 import type { Profile } from "./profile-types";
+import type { ProfileSnapshot, ProfileTag } from "./profile-choice";
 export type { Profile, ApplicationDetails } from "./profile-types";
 export type Application = {
   kind?: 'newgrad' | 'internship' | 'unknown';
@@ -35,6 +36,7 @@ export type Application = {
   date: string;
   status: string;
   profileName: string;
+  profileSnapshot?: ProfileSnapshot;
   progress?: ApplicationProgress;
 };
 export type ProgressReview = {
@@ -81,6 +83,9 @@ export type Response = {
   id?: string;
   jobKey?: string;
   scope?: "job" | "company" | "global";
+  options?: string[];
+  via?: "page" | "generated" | "review" | "owner-message" | "website";
+  sourceReference?: string;
   context?: {
     jobKey?: string;
     companyKey?: string;
@@ -89,7 +94,14 @@ export type Response = {
   };
 };
 export type ProfileRecord = { id: string; profile: Profile; last_sync: string };
-export type ProfileSummary = { id: string; profileName: string };
+export type ProfileSummary = {
+  id: string;
+  profileName: string;
+  tag: ProfileTag | null;
+  isDefault: boolean;
+  resumeFileName: string | null;
+  last_sync: string;
+};
 export type Documents = Record<string, { revision: number; value: any }>;
 export function chineseProgress(text: string): string {
   return text.replace(/No Answer/g, "暂无推进").replace(/Interview/g, "面试")
@@ -177,7 +189,7 @@ const stable = (v: any): any =>
 export const same = (a: any, b: any) =>
   JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 export const allowed = (key: string) =>
-  ["settings", "jobsKindProfiles"].includes(key) ||
+  ["settings", "jobsKindProfiles", "jobsProfileChoices"].includes(key) ||
   /^jobsResponses:[a-f0-9-]{36}$/i.test(key);
 function indexed(list: any[], key: string) {
   const seen = new Map<string, number>();
@@ -219,6 +231,17 @@ export function merge(key: string, base: any, local: any, remote: any): any {
         if (left !== undefined) out.push(left);
       } else
         throw Error("同一条记录在两处修改；本地内容已保留，请核对后重试。");
+    }
+    return out;
+  }
+  if (key === "jobsProfileChoices") {
+    // One choice per job and kind: edits of different slots merge.
+    const out: Record<string, string> = {};
+    for (const job of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+      const [b, l, r] = [base?.[job], local[job], remote[job]];
+      const value = same(l, b) ? r : same(r, b) || same(l, r) ? l : null;
+      if (value === null) throw Error("同一岗位的资料在两处修改；本地内容已保留。");
+      if (value !== undefined) out[job] = value;
     }
     return out;
   }

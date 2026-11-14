@@ -22,18 +22,22 @@ export function createPopupProfiles(api, changed) {
         message:
           message ||
           (state?.available
-            ? state.bound === false
-              ? "此页面尚未绑定资料；识别岗位类型后将使用对应资料。"
-              : "此资料已绑定当前标签页；其他岗位独立选择。"
+            ? state.needsChoice
+              ? state.profileName
+                ? "本页在等你选择资料；选好后才会开始填写。"
+                : "这个岗位没有可自动选用的资料，请先选择本页使用的资料。"
+              : state.bound === false
+                ? "此页面尚未绑定资料；开始填写时使用上面的资料。"
+                : "此资料已绑定当前标签页；其他岗位独立选择。"
             : "正在读取当前资料…"),
       });
   }
-  async function request(action, kind) {
+  async function request(action, choice = {}) {
     const reply = await api.runtime.sendMessage({
       type: "jobs:popup-profile",
       action,
       tabId,
-      kind,
+      ...choice,
       url: state?.url,
     });
     if (reply?.error || !reply?.data)
@@ -51,19 +55,23 @@ export function createPopupProfiles(api, changed) {
       if (seq === revision && !busy) render(error.message, true);
     }
   }
-  async function choose(kind) {
+  // Choosing for a page that is filling stops that run first (stop: true);
+  // the caller asks the person before passing it.
+  async function choose(profileId, stop = false) {
     if (
       busy ||
       !state?.available ||
-      kind === state.kind ||
-      !state.choices?.[kind]
+      !state.page ||
+      // The Profile already shown still wakes a page waiting for the choice.
+      (profileId === state.profileId && state.bound && !state.needsChoice) ||
+      !state.options?.some((option) => option.id === profileId)
     )
       return;
     busy = true;
     const seq = ++revision;
     render("正在切换…");
     try {
-      const next = await request("select", kind);
+      const next = await request("select", { profileId, stop });
       if (seq !== revision || disposed) return;
       state = next;
       busy = false;
@@ -80,8 +88,8 @@ export function createPopupProfiles(api, changed) {
       ((area === "session" &&
         (changes.jobsProfilesList || changes["profile_" + tabId])) ||
         (area === "local" &&
-          (changes.jobsManualProfileDefault ||
-            changes.jobsKindProfiles ||
+          (changes.jobsKindProfiles ||
+            changes.jobsProfileChoices ||
             changes.settings ||
             changes.autofillEnabled)))
     )

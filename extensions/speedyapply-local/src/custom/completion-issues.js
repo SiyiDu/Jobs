@@ -71,16 +71,13 @@ export function readCompletionIssues(value) {
     }));
 }
 
-// Issues outside a review card: the card's own questions are listed once,
-// matched by field identity (or by question for rows without one).
+// Issues outside a review card: the card's own fields are listed once,
+// matched by field identity. An item without a field on the page (a control
+// that left it, a draft from an earlier step) holds no blocker, even one
+// asking the same question: that field is listed here, where it can be found.
 export function outsideIssues(blockers, items = []) {
+  const held = new Set(items.map((item) => item.fieldId).filter(Boolean));
   return readCompletionIssues(blockers).filter(
-    (issue) =>
-      !items.some(
-        (item) =>
-          item.fieldId === issue.fieldId ||
-          (!item.fieldId &&
-            (item.originalQuestion || item.question) === issue.question),
-      ),
+    (issue) => !held.has(issue.fieldId),
   );
 }

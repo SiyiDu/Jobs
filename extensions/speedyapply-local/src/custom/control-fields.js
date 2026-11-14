@@ -133,19 +133,22 @@ export function initializeControlFields() {
     // A field outlives its element: a page may replace a control when it
     // commits (Workday). The field is the row that holds the node (or whose group
     // does); a node the page replaced is followed to the one row that asks the
-    // same question with the same type. Ambiguity follows nothing.
+    // same question with the same type and that no other field already holds
+    // (`claimed`: the caller's own records). Ambiguity follows nothing.
     const fieldKey = (row) =>
       row.public.question +
       "\u0000" +
       row.public.type +
       "\u0000" +
       (row.identityScope || "");
-    function follow(rows, node, key) {
+    function follow(rows, node, key, claimed = undefined) {
       const own = rows.find(
         (row) => row.node === node || !!row.group?.includes(node),
       );
       if (own || node.isConnected || !key) return own || null;
-      const same = rows.filter((row) => fieldKey(row) === key);
+      const same = rows.filter(
+        (row) => fieldKey(row) === key && !claimed?.(row),
+      );
       return same.length === 1 ? same[0] : null;
     }
     const choiceTypes = Object.freeze([

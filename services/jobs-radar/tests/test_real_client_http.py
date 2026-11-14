@@ -60,7 +60,11 @@ def dump(store):
 
 
 def test_actual_receipt_proofs_preserve_attempt_error_confirmation_and_owner_undo(clients):
-    store, client, _, rows = clients
+    store, client, data, rows = clients
+    # The extension's own receipt envelope names the Profile version and resume.
+    assert {key: rows['submit_attempt']['body'].get(key) for key in ('profile_version', 'resume_name', 'resume_sha256')} == {
+        'profile_version': data['profile_version'], 'resume_name': 'fixture-resume.pdf', 'resume_sha256': 'ab' * 32}
+    assert 'profile_version' not in rows['ats_confirmation']['body']
     for scenario, expected in [('submit_attempt', 'submitted'),
                                ('submit_validation_error', 'submitted_unconfirmed'),
                                ('ats_confirmation', 'submitted'), ('tracker_record', 'already_submitted')]:
@@ -69,6 +73,10 @@ def test_actual_receipt_proofs_preserve_attempt_error_confirmation_and_owner_und
         assert result.json()['state'] == expected
         row = ApplicationRecords(store).list()['applications'][0]
         assert row['submission']['attempted_at']
+        # The first receipt that names them is the record's snapshot; later receipts keep it.
+        assert row['profileSnapshot'] == {'profileId': data['profile_id'], 'profileName': 'Fixture',
+                                          'profileVersion': data['profile_version'], 'resumeName': 'fixture-resume.pdf',
+                                          'resumeSha256': 'ab' * 32}
         if scenario == 'submit_validation_error':
             assert row['submission']['error']
         assert bool(row['submission']['confirmed_at']) == (scenario in {'ats_confirmation', 'tracker_record'})
@@ -150,7 +158,7 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
         return await generate(self, payload, client=Provider())
     monkeypatch.setattr(Answers, 'generate', local_provider)
     for name in ['answer-text', 'answer-fields']:
-        assert rows[name]['body']['answerProtocol'] == 3
+        assert rows[name]['body']['answerProtocol'] == 4
         response = request(client, rows[name])
         assert response.status_code == 202, response.text
         request_id = rows[name]['body']['requestId']
@@ -174,7 +182,24 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
     assert calls[1]['formContext'] == [{'question': 'First name', 'answer': 'Fixture'}]
 
 
-@pytest.mark.parametrize('protocol', [2, 4, '3', True, None])
+def test_protocol_3_clients_still_start_answer_work(clients, monkeypatch):
+    # An extension that is not yet reloaded keeps answering; it never gets stale-confirm answers.
+    store, client, _, rows = clients
+    received = []
+    async def recorded(self, payload):
+        received.append(payload['answerProtocol'])
+        return {'answers': [], 'responseId': 'fixture', 'model': 'fixture', 'answerUsage': {}}
+    monkeypatch.setattr(Answers, 'generate', recorded)
+    row = copy.deepcopy(rows['answer-fields'])
+    row['body'].update(answerProtocol=3, requestId=str(__import__('uuid').uuid4()))
+    assert request(client, row).status_code == 202
+    for _ in range(100):
+        if received: break
+        time.sleep(.01)
+    assert received == [3]
+
+
+@pytest.mark.parametrize('protocol', [2, 5, '4', True, None])
 def test_unsupported_answer_protocol_never_starts_work(clients, protocol):
     store, client, _, rows = clients
     row = copy.deepcopy(rows['answer-fields'])

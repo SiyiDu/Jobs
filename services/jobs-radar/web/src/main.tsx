@@ -19,6 +19,12 @@ import { readBoardPosition, saveBoardPosition } from "./view-preferences";
 import { addedRange } from "./date-window";
 import { readBoardFilters, saveBoardFilters } from "./board-filters";
 import { ApplicationTotals } from "./ApplicationTotals";
+import {
+  WeeklyRemovals,
+  weekRemovalParams,
+  weekRemovalsRequested,
+  weekRemovalsRoute,
+} from "./WeeklyRemovals";
 
 import { JobTable } from "./JobTable";
 import { ListToolbar, ListPagination } from "./ListControls";
@@ -35,6 +41,7 @@ export function JobsBoard({
   kind,
   trash,
   navigation,
+  kindFilter,
   query,
   setQuery,
   onTotal,
@@ -48,12 +55,16 @@ export function JobsBoard({
     [exclusionsOpen, setExclusionsOpen] = useState(false),
     [advisedAgainst, setAdvisedAgainst] = useState(false),
     [notice, setNotice] = useState("");
+  // The deleted view can open on this week's automatic deletions.
+  const [weekOnly, setWeekOnly] = useState(() => trash && weekRemovalsRequested());
+  const weekOnlyRef = useRef(weekOnly);
+  weekOnlyRef.current = weekOnly;
   const [filters, setFilters] = useState<Filters>(() => {
     if (trash)
       return {
         ...defaults,
         text: query,
-        page: readBoardPosition(kind, "trash").page,
+        page: weekOnly ? 1 : readBoardPosition(kind, "trash").page,
       };
     return { ...readBoardFilters(localStorage, kind), text: query, page: readBoardPosition(kind, "jobs").page };
   });
@@ -69,7 +80,8 @@ export function JobsBoard({
   const mutation = useRef(false),
     keys = useRef(new Map<string, string>());
   const serial = useRef(0),
-    // Whether `data` holds the not-recommended list rather than the job list.
+    // Whether `data` holds a narrowed list (not recommended, or this week's
+    // automatic deletions) whose total is not the view's count.
     advisedData = useRef(false),
     actionRef = useRef(action);
   actionRef.current = action;
@@ -89,6 +101,7 @@ export function JobsBoard({
       view: trash ? "trash" : advisedAgainst ? "not_recommended" : "jobs",
       page_size: "50",
       status: trash ? "" : "unsubmitted",
+      ...(weekOnly ? weekRemovalParams() : {}),
     });
     try {
       const v = await loader.jobs(params);
@@ -96,8 +109,18 @@ export function JobsBoard({
         if (filters.page > 1 && !v.jobs.length)
           setFilters((f) => ({ ...f, page: 1 }));
         else {
-          advisedData.current = advisedAgainst;
+          advisedData.current = advisedAgainst || weekOnly;
           setData(v);
+          // A narrowed list's total is not the view's count, and the
+          // workspace does not count the view it shows: read the count here.
+          if (advisedAgainst || weekOnly)
+            void api(
+              `/api/jobs?kind=${kind}&view=${trash ? "trash" : "jobs"}&status=${trash ? "" : "unsubmitted"}&page=1&page_size=1`,
+            )
+              .then((all: Listing) => {
+                if (current()) onTotal?.(all.total);
+              })
+              .catch(() => {});
         }
       }
     } catch (e) {
@@ -105,7 +128,20 @@ export function JobsBoard({
     } finally {
       if (current()) setBusy(false);
     }
-  }, [advisedAgainst, filters, kind, loader, trash]);
+  }, [advisedAgainst, filters, kind, loader, trash, weekOnly, onTotal]);
+  // The address can switch between all deletions and this week's automatic
+  // ones (an edited URL or a bookmark) without remounting the deleted view.
+  useEffect(() => {
+    if (!trash) return;
+    const follow = () => {
+      const requested = weekRemovalsRequested();
+      if (requested === weekOnlyRef.current) return;
+      setWeekOnly(requested);
+      setFilters((f) => ({ ...f, page: 1 }));
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [trash]);
   useEffect(
     () => () => {
       ++serial.current;
@@ -119,8 +155,8 @@ export function JobsBoard({
   useEffect(() => {
     if (!trash) saveBoardFilters(localStorage, filters);
     // The saved page belongs to the job list; the not-recommended list opens from its first page.
-    if (!advisedAgainst) saveBoardPosition(kind, trash ? "trash" : "jobs", query, filters.text === query ? filters.page : 1);
-  }, [advisedAgainst, filters, kind, trash, query]);
+    if (!advisedAgainst && !weekOnly) saveBoardPosition(kind, trash ? "trash" : "jobs", query, filters.text === query ? filters.page : 1);
+  }, [advisedAgainst, weekOnly, filters, kind, trash, query]);
   useEffect(() => {
     const timer = setTimeout(
       () =>
@@ -200,7 +236,13 @@ export function JobsBoard({
     try {
       // A not-recommended role was never removed, so the owner keeps it rather than restoring it.
       await send(advisedAgainst ? review(job, "keep", "用户恢复不建议岗位") : review(job, "restore", "用户恢复并人工保留"));
-      setNotice(advisedAgainst ? "已恢复到岗位列表" : "已恢复，自动初筛不会再次删除");
+      setNotice(
+        advisedAgainst
+          ? "已恢复到岗位列表"
+          : job.active
+            ? "已恢复，自动初筛不会再次删除"
+            : "已恢复。来源已下架，岗位列表只显示在招岗位",
+      );
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -222,6 +264,8 @@ export function JobsBoard({
         job_id: job.id,
         version: job.application_version,
         key: keys.current.get(token),
+        // The record names this row's Profile: its own choice or the kind's default.
+        kind,
       });
       setUndo({ id: job.id, version: v.version });
       setNotice("已标记为已投递");
@@ -266,7 +310,7 @@ export function JobsBoard({
     try {
       await send(review(action.job, "trash", detail.trim()));
       setAction(null);
-      setNotice("已标记删除，可在回收站恢复");
+      setNotice("已删除，随时可在“已删除”中恢复");
       await load();
     } catch (e) {
       setActionError((e as Error).message);
@@ -277,22 +321,33 @@ export function JobsBoard({
   const stale = data?.source_health.some((s) => s.stale);
   useEffect(() => { if (data && !advisedData.current) onTotal?.(data.total); }, [data, onTotal]);
   return (
-    <section aria-label={trash ? "回收站" : "岗位列表"}>
+    <section aria-label={trash ? "已删除岗位" : "岗位列表"}>
       {
         <>
           {!trash && <ExtensionSync onSynced={load} onInstalled={setExtension} />}
           <ListToolbar
             navigation={navigation}
             totals={<span title={stale ? "部分来源待更新" : busy ? "正在更新" : undefined}><ApplicationTotals key={kind} kind={kind}/></span>}
-            filters={!trash && <Button size="sm" variant="secondary" aria-pressed={advisedAgainst} onPress={() => { setAdvisedAgainst((v) => !v); setFilters((f) => ({ ...f, page: 1 })); }}>不建议{data ? ` ${data.not_recommended}` : ""}</Button>}
+            filters={<>{kindFilter}{trash ? (
+              <WeeklyRemovals kind={kind} pressed={weekOnly} onPress={() => {
+                history.replaceState(null, "", "#" + (weekOnly ? "/trash" : weekRemovalsRoute));
+                setWeekOnly(!weekOnly);
+                setFilters((f) => ({ ...f, page: 1 }));
+              }}/>
+            ) : (
+              <>
+                <Button size="sm" variant="secondary" aria-pressed={advisedAgainst} onPress={() => { setAdvisedAgainst((v) => !v); setFilters((f) => ({ ...f, page: 1 })); }}>不建议{data ? ` ${data.not_recommended}` : ""}</Button>
+                <WeeklyRemovals kind={kind} onPress={() => { location.hash = weekRemovalsRoute; }}/>
+              </>
+            )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
-            menu={trash ? [{ id: "retention", label: "删除记录保留 24 小时供恢复", disabled: true, onAction: () => {} }] : [{ id: "exclude", label: `排除公司${filters.exclude_companies ? `（${splitCompanies(filters.exclude_companies).length}）` : ""}`, onAction: () => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); } }, ...(extension ? [{ id: "console", label: "打开答题台（所有投递页的待答问题）", onAction: openAnswerConsole }] : [])]}
+            menu={trash ? [] : [{ id: "exclude", label: `排除公司${filters.exclude_companies ? `（${splitCompanies(filters.exclude_companies).length}）` : ""}`, onAction: () => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); } }, ...(extension ? [{ id: "console", label: "打开答题台（所有投递页的待答问题）", onAction: openAnswerConsole }] : [])]}
           />
           {!data && !error && <p className="text-muted">正在读取岗位…</p>}
           {data?.jobs.length === 0 && (
             <div className="px-3 py-18 text-center text-muted">
-              {trash ? "回收站暂无岗位" : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
+              {trash ? (weekOnly ? "本周没有自动删除的岗位" : "没有已删除的岗位") : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
             </div>
           )}
           {!!data?.jobs.length && (
@@ -401,7 +456,7 @@ export function JobsBoard({
                 <TextArea variant="secondary" autoFocus />
               </TextField>
               <p className="mt-3 text-sm text-muted">
-                添加“已删除”标签并隐藏，可在回收站恢复。以后同步不会带回。
+                岗位移到“已删除”，随时可以恢复。以后同步不会带回。
               </p>
               {actionError && (
                 <p className="mt-3 text-danger" role="alert">

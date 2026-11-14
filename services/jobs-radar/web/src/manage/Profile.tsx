@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, Card, Spinner, Tabs } from "@heroui/react";
-import type { JobKind } from "../JobWorkspace";
-import { kindLabel, profileForKind } from "./kind-profiles";
+import { tagLabel } from "./profile-choice";
 import { store, useManagement } from "./store";
 import {
   blankEducation,
@@ -14,6 +13,7 @@ import { Tags } from "./ProfileWidgets";
 import { HistoryFields, readResume } from "./ProfileEditors";
 import { ProfilePersonal, ProfilePreferences } from "./ProfilePreferences";
 import { ProfileNotes } from "./ProfileNotes";
+import { ProfileAnswers } from "./ProfileAnswers";
 export { NewProfile } from "./NewProfile";
 export { SaveField } from "./ProfileWidgets";
 const missingPaths = [
@@ -40,51 +40,40 @@ export function missingProfileFields(p: ProfileData) {
     );
   }).length;
 }
-export function Profile({ kind }: { kind: JobKind }) {
-  const { current, docs, profiles, pending } = useManagement();
-  const id = profileForKind(kind, profiles, docs.jobsKindProfiles?.value);
-  if (!id)
+export function Profile({ id }: { id: string }) {
+  const { current, docs, profiles, pending, unsaved, draftDirty } =
+    useManagement();
+  const summary = profiles.find((p) => p.id === id);
+  useEffect(() => {
+    if (summary && current?.id !== id && !pending && !unsaved && !draftDirty)
+      void store.selectProfile(id).catch(store.report);
+  }, [id, summary, current?.id, pending, unsaved, draftDirty]);
+  if (!summary)
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-base font-semibold">
-            {kindLabel(kind)}资料（未设置）
-          </h1>
-          <Menu
-            label="更多"
-            items={[
-              {
-                id: "new",
-                label: "新建资料",
-                action: () => {
-                  location.hash = "/profile/new";
-                },
-              },
-            ]}
-          />
-        </div>
-        <p>请在设置中选择{kindLabel(kind)}使用的资料。</p>
+        <p>这份资料不存在或已删除。</p>
         <Button
           onPress={() => {
-            location.hash = "/settings";
+            location.hash = "/profile";
           }}
         >
-          设置资料对应
+          返回资料列表
         </Button>
       </div>
     );
   if (current?.id !== id)
     return (
       <div className="py-20 flex justify-center">
-        <Spinner aria-label={`正在读取${kindLabel(kind)}资料`} />
+        <Spinner aria-label="正在读取资料" />
       </div>
     );
   return (
     <ProfileForm
       key={current.id}
-      kind={kind}
       record={current}
+      tag={summary.tag}
       responses={docs["jobsResponses:" + current.id]?.value || []}
+      responsesRevision={docs["jobsResponses:" + current.id]?.revision}
       busy={pending > 0}
     />
   );
@@ -92,13 +81,15 @@ export function Profile({ kind }: { kind: JobKind }) {
 function ProfileForm({
   record,
   responses,
+  responsesRevision,
   busy,
-  kind,
+  tag,
 }: {
   record: NonNullable<ReturnType<typeof useManagement>["current"]>;
   responses: any[];
+  responsesRevision?: number;
   busy: boolean;
-  kind: JobKind;
+  tag: Parameters<typeof tagLabel>[0];
 }) {
   const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
   const [name, setName] = useState("");
@@ -160,7 +151,11 @@ function ProfileForm({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-base font-semibold break-words">
-            {kindLabel(kind)}资料（{p.profileName}）
+            <a href="#/profile" className="text-muted font-normal">
+              资料
+            </a>
+            {" / "}
+            {p.profileName}（{tagLabel(tag)}）
           </h1>
           <p className="text-sm text-muted mt-1">
             常用资料还有 {missingProfileFields(p)} 项未填写
@@ -205,7 +200,7 @@ function ProfileForm({
             },
             {
               id: "responses",
-              label: "导出旧回答",
+              label: "导出答过的题",
               action: () =>
                 download(
                   "saved-responses.json",
@@ -225,8 +220,9 @@ function ProfileForm({
                 ["personal", "个人"],
                 ["preferences", "偏好"],
                 ["notes", "备注"],
+                ["answers", "答过的题"],
               ].map(([id, label]) => (
-                <Tabs.Tab key={id} id={id}>
+                <Tabs.Tab key={id} id={id} className="whitespace-nowrap">
                   {label}
                   <Tabs.Indicator />
                 </Tabs.Tab>
@@ -547,6 +543,17 @@ function ProfileForm({
             </Card.Content>
           </Card>
         </Tabs.Panel>
+        {/* Read from the service only when opened. */}
+        <Tabs.Panel id="answers">
+          <Card id="answers">
+            <Card.Content>
+              <ProfileAnswers
+                profileId={record.id}
+                revision={responsesRevision}
+              />
+            </Card.Content>
+          </Card>
+        </Tabs.Panel>
       </Tabs>
       {dialog === "rename" && (
         <Dialog
@@ -566,11 +573,14 @@ function ProfileForm({
           danger
           saveLabel="删除资料"
           onClose={() => setDialog(null)}
-          onSave={() => store.deleteProfile(record.id)}
+          onSave={async () => {
+            await store.deleteProfile(record.id);
+            location.hash = "/profile";
+          }}
         >
           <p>
             删除“{p.profileName}
-            ”后，使用它的岗位类型需要在设置中重新选择资料。已有投递记录会保留。
+            ”后，同标签的下一份资料成为默认，选了它的岗位改用默认资料。已有投递记录会保留。
           </p>
         </Dialog>
       )}

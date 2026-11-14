@@ -9,12 +9,12 @@ import {
   type ReactNode,
 } from "react";
 import { Segment } from "@heroui-pro/react";
-import { Spinner } from "@heroui/react";
+import { Alert, Button, Spinner } from "@heroui/react";
 const AppliedView = lazy(() =>
   import("./manage/AppliedView").then((m) => ({ default: m.AppliedView })),
 );
 import { useManagement } from "./manage/store";
-import { ApplicationTotals } from "./ApplicationTotals";
+import { appliedKinds } from "./manage/profile-choice";
 import { api } from "./job-board-model";
 import { readBoardPosition } from "./view-preferences";
 export type JobKind = "newgrad" | "internship";
@@ -22,6 +22,8 @@ export type BoardProps = {
   kind: JobKind;
   trash: boolean;
   navigation: ReactNode;
+  // 全职/实习, shown only when the person has Profiles of both kinds.
+  kindFilter?: ReactNode;
   query: string;
   setQuery: (value: string) => void;
   onTotal?: (value: number) => void;
@@ -34,16 +36,50 @@ export function readKind(): JobKind {
     ? "internship"
     : "newgrad";
 }
+export function KindFilter({
+  kind,
+  onChange,
+}: {
+  kind: JobKind;
+  onChange: (kind: JobKind) => void;
+}) {
+  return (
+    <Segment
+      aria-label="岗位类型"
+      size="sm"
+      selectedKey={kind}
+      onSelectionChange={(v) => {
+        if (v === "newgrad" || v === "internship") onChange(v);
+      }}
+    >
+      <Segment.Item id="newgrad">全职</Segment.Item>
+      <Segment.Item id="internship">实习</Segment.Item>
+    </Segment>
+  );
+}
 export function JobWorkspace({
   Board,
   kind,
+  kinds,
+  chosenKind,
+  setKind,
   route,
 }: {
   Board: ComponentType<BoardProps>;
   kind: JobKind;
+  kinds: JobKind[];
+  chosenKind: JobKind;
+  setKind: (kind: JobKind) => void;
   route: string;
 }) {
-  const { error } = useManagement();
+  const { error, loading, docs } = useManagement();
+  // The kind the 已投递 view shows (the person's last choice when it has a
+  // Profile or records); its tab count reads the same kind.
+  const applied = appliedKinds(
+    kinds,
+    docs.appliedList?.value || [],
+    chosenKind,
+  ).kind;
   const view =
     route === "/applied" || route === "/applications"
       ? "applied"
@@ -70,15 +106,17 @@ export function JobWorkspace({
       }
       void api("/api/application-overview", { signal: controller.signal })
         .then((data) => {
-          const values = data.highest_stage_counts?.[kind];
-          if (values)
-            setCounts((current) => ({
-              ...current,
-              [kind + "applied"]: Object.values(values).reduce<number>(
-                (total, value) => total + Number(value),
-                0,
-              ),
-            }));
+          for (const each of ["newgrad", "internship"]) {
+            const values = data.highest_stage_counts?.[each];
+            if (values)
+              setCounts((current) => ({
+                ...current,
+                [each + "applied"]: Object.values(values).reduce<number>(
+                  (total, value) => total + Number(value),
+                  0,
+                ),
+              }));
+          }
         })
         .catch(() => {});
     };
@@ -91,14 +129,15 @@ export function JobWorkspace({
       window.removeEventListener("jobs:applications-changed", refresh);
     };
   }, [kind]);
+  const shownKind = (id: string) => (id === "applied" ? applied : kind);
   const onTotal = useCallback(
-    (total: number) =>
+    (total: number) => {
+      const key = (view === "applied" ? applied : kind) + view;
       setCounts((current) =>
-        current[kind + view] === total
-          ? current
-          : { ...current, [kind + view]: total },
-      ),
-    [kind, view],
+        current[key] === total ? current : { ...current, [key]: total },
+      );
+    },
+    [kind, view, applied],
   );
   const navigation = (
     <Segment
@@ -116,7 +155,7 @@ export function JobWorkspace({
         <Segment.Item id={id} key={id} aria-label={label}>
           {label}
           <span className="view-count">
-            {counts[kind + id]?.toLocaleString() ?? "—"}
+            {counts[shownKind(id) + id]?.toLocaleString() ?? "—"}
           </span>
         </Segment.Item>
       ))}
@@ -129,14 +168,32 @@ export function JobWorkspace({
           {error}
         </p>
       )}
+      {!loading && !kinds.length && view !== "applied" && (
+        <Alert status="warning">
+          <Alert.Content>
+            <Alert.Description>
+              还没有标为全职或实习的资料。设好标签后，投递会自动选用资料。
+            </Alert.Description>
+          </Alert.Content>
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() => {
+              location.hash = "/profile";
+            }}
+          >
+            打开资料
+          </Button>
+        </Alert>
+      )}
       {view === "applied" ? (
         <Suspense fallback={<Spinner aria-label="正在读取投递记录" />}>
           <AppliedView
-            key={kind}
-            kind={kind}
+            kind={chosenKind}
+            kinds={kinds}
+            setKind={setKind}
             onTotal={onTotal}
             navigation={navigation}
-            totals={<ApplicationTotals key={kind} kind={kind} />}
           />
         </Suspense>
       ) : (
@@ -146,6 +203,9 @@ export function JobWorkspace({
           kind={kind}
           trash={view === "trash"}
           navigation={navigation}
+          kindFilter={
+            kinds.length > 1 && <KindFilter kind={kind} onChange={setKind} />
+          }
           onTotal={onTotal}
         />
       )}

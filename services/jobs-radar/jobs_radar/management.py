@@ -5,12 +5,20 @@ Application records project their submitted state onto matching existing jobs.
 """
 import json
 import hashlib
-from .profiles import ProfileConflict, Profiles
+import re
+from .profiles import MAX_CHOICES, ProfileConflict, Profiles
 from . import management_history
 
 
+TAG_OF_KIND = {'newgrad': 'newgrad', 'intern': 'internship'}
+
+
 class Management:
-    KEYS = {'settings', 'jobsKindProfiles'}
+    # jobsKindProfiles is the compatibility projection of the Profile tag
+    # defaults (profiles.normalize_tags); jobsProfileChoices maps a job to the
+    # Profile chosen for it. Client allowlists: management-model.js, document-store.js,
+    # management-sync.js and the website's model.ts/store.ts (parity test).
+    KEYS = {'settings', 'jobsKindProfiles', 'jobsProfileChoices'}
 
     def __init__(self, store):
         self.store = store
@@ -20,6 +28,9 @@ class Management:
               CREATE TABLE IF NOT EXISTS management_revisions(key TEXT,revision INTEGER,value TEXT NOT NULL,created REAL,PRIMARY KEY(key,revision));
             ''')
             management_history.initialize(c)
+        # Profile tags (and their one-time migration from jobsKindProfiles) exist
+        # before any document write is validated against them.
+        Profiles(store)
 
     @classmethod
     def valid_key(cls, key):
@@ -55,15 +66,50 @@ class Management:
                 previous = c.execute('SELECT value FROM management_documents WHERE key=?', (key,)).fetchone()
             value = normalize_list(value, json.loads(previous['value']) if previous else [])
             raw = json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        if key in {'settings','jobsKindProfiles'} and not isinstance(value,dict):
+        if key in {'settings','jobsKindProfiles','jobsProfileChoices'} and not isinstance(value,dict):
             raise ValueError('Expected an object')
         if key == 'jobsKindProfiles':
             if set(value)-{'intern','newgrad'}: raise ValueError('Invalid job kind')
-            for pid in value.values():
+            if len(value) == 2 and len(set(value.values())) == 1: raise ValueError('A Profile has one job kind')
+            for kind, pid in value.items():
                 Profiles.identifier(pid)
                 with self.store.connect() as c:
                     if not c.execute('SELECT 1 FROM owner_profiles WHERE id=? AND deleted=0',(pid,)).fetchone(): raise ValueError('Profile unavailable')
+                    tag = c.execute('SELECT tag FROM profile_tags WHERE id=?',(pid,)).fetchone()
+                    # A write from an older client sets that kind's default; it never
+                    # moves a Profile that carries the other tag.
+                    if tag and tag['tag'] not in {None, TAG_OF_KIND[kind]}: raise ValueError('Profile has the other job kind')
+        if key == 'jobsProfileChoices':
+            if len(value) > MAX_CHOICES: raise ValueError('Too many Profile choices')
+            # A key names a job and the pool it was chosen in ("<job>:newgrad",
+            # "<job>:internship"); a bare job id is the older one-slot form.
+            for job_id, pid in value.items():
+                if not re.fullmatch(r'[a-f0-9]{24}(?::(?:newgrad|internship))?', job_id) or not isinstance(pid, str):
+                    raise ValueError('Invalid Profile choice')
+            # Whether each names a live Profile is checked in the write's own
+            # transaction (_live_choices).
         return raw
+
+    @staticmethod
+    def _live_choices(c, raw, old):
+        """The choices to store, read in the write's transaction. A choice already
+        stored whose Profile was deleted since (concurrently, or by an older image
+        that does not know choices) is dropped instead of refusing every later
+        choice; a new or changed choice must name a live Profile."""
+        live = {r['id'] for r in c.execute('SELECT id FROM owner_profiles WHERE deleted=0')}
+        tags = {r['id']: r['tag'] for r in c.execute('SELECT id,tag FROM profile_tags')} if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_tags'").fetchone() else {}
+        stored = json.loads(old['value']) if old else {}
+        stored = stored if isinstance(stored, dict) else {}
+        kept = {}
+        for job_id, pid in json.loads(raw).items():
+            pool = job_id.partition(':')[2]
+            if stored.get(job_id) == pid and (pid not in live or (pool and tags.get(pid) != pool)):
+                continue  # Deleted or retagged since; that pool falls back to its default.
+            if pid not in live or (pool and tags.get(pid) != pool):
+                raise ValueError('Invalid Profile choice')
+            kept[job_id] = pid
+        return json.dumps(kept, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
     def snapshot(self, *, include_applications=True, keys=None, revisions=None):
         if keys is not None and (not isinstance(keys, list) or any(not self.valid_key(k) for k in keys)):
@@ -120,8 +166,11 @@ class Management:
             raise ValueError('Invalid context migration')
         with self.store.connect(True) as c:
             # Check the entire batch before writing anything.
-            for key,raw,rev in checked:
+            for index,(key,raw,rev) in enumerate(checked):
                 old=c.execute('SELECT * FROM management_documents WHERE key=?',(key,)).fetchone()
+                if key == 'jobsProfileChoices':
+                    raw = self._live_choices(c, raw, old)
+                    checked[index] = (key, raw, rev)
                 before = self._contexts(key, json.loads(old['value']) if old else None)
                 after = self._contexts(key, json.loads(raw))
                 removals = (context_removals or {}).get(key, {})
@@ -137,6 +186,14 @@ class Management:
             for key,raw,rev in checked:
                 old=c.execute('SELECT * FROM management_documents WHERE key=?',(key,)).fetchone()
                 if old and old['value']==raw: continue
+                if key == 'jobsKindProfiles':
+                    # Applied as the tags' defaults; the stored document is then
+                    # rewritten from them, so it never disagrees with the Profiles.
+                    from .profiles import _set_tag, normalize_tags
+                    for kind, pid in json.loads(raw).items():
+                        _set_tag(c, pid, TAG_OF_KIND[kind], True)
+                    normalize_tags(c)
+                    continue
                 if old:
                     management_history.save(c,key,old['revision'],old['value'])
                 c.execute('INSERT INTO management_documents VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,revision=excluded.revision',(key,raw,rev+1))

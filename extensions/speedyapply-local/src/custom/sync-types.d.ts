@@ -8,6 +8,9 @@ export interface EventPayload {
   observed_at?: string;
   profile_id?: string;
   profile_name?: string;
+  profile_version?: string;
+  resume_name?: string;
+  resume_sha256?: string;
   website_job_id?: string;
   embedded_source_url?: string;
   removal_event?: string;

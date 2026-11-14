@@ -21,6 +21,11 @@ const pickStatus = (status) =>
     canFill: status.canFill === true,
     canRestore: status.canRestore === true,
     dismissible: status.dismissible === true,
+    // The application's run state (ready, started, paused, …): the console
+    // prepares answers by itself only on a started run.
+    run: typeof status.run === "string" ? status.run : "",
+    // The person took this page over; it never starts by itself again.
+    manual: status.manual === true,
   };
 
 export async function consoleSnapshot({
@@ -77,6 +82,7 @@ export async function consoleSnapshot({
       stored[submitAttemptKey(tab.id)],
       tab.url,
     );
+    const profile = await JobsTabProfiles?.selected?.(tab.id).catch(() => null);
     return {
       tabId: tab.id,
       windowId: tab.windowId,
@@ -91,11 +97,12 @@ export async function consoleSnapshot({
       review,
       reviewPending: !!liveRoute,
       operator: (await readOperator(tab.id)).mode,
-      // Which Profile fills this page, so a wrong kind binding is visible.
-      profileName: String(
-        (await JobsTabProfiles?.selected?.(tab.id).catch(() => null))
-          ?.profileName || "",
-      ).slice(0, 120),
+      // Which Profile fills this page, so a wrong kind binding is visible and
+      // a submit confirmation names it. Only its id and name leave the worker.
+      profileName: String(profile?.profileName || "").slice(0, 120),
+      profileId: String(profile?.id || "").slice(0, 120),
+      // "manual" when the person picked this Profile in the side panel.
+      profileSource: String(profile?.selectionSource || "").slice(0, 40),
     };
   }
   await Promise.all(

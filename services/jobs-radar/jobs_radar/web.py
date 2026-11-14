@@ -137,6 +137,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     from .profile_routes import register_profile_routes
     register_profile_routes(api, profiles, management_access)
     register_profile_routes(api, profiles, profile_access, prefix='/api/extension/profiles')
+    from .saved_answer_routes import register_saved_answer_routes
+    register_saved_answer_routes(api, store, management_access)
     from .client_protocol import register_retired_routes, upgrade_required
     register_retired_routes(api, management_access)
 
@@ -270,7 +272,7 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
         try:
             p=dict(request.query_params)
             p['page']=int(p.get('page',1));p['page_size']=int(p.get('page_size',50))
-            for key in ('added_since','added_before'):
+            for key in ('added_since','added_before','removed_since'):
                 if key in p: p[key]=float(p[key]) if p[key] else None
             return response(board.list(**p))
         except (ValueError,TypeError) as e: return response({'error':str(e)},400)

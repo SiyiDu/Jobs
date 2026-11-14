@@ -315,6 +315,55 @@ for (const entry of ["binding", "reader", "ai", "remote"])
     }
   });
 
+test("a stale saved answer confirmed unchanged on a Workday prompt is renewed once", async () => {
+  // Regression: the service gives a search choice without listed options its
+  // saved text, while the prompt shows it as a one-item selection, so the
+  // value check never matched and the card returned on every application.
+  const h = fixture();
+  try {
+    await h.reader.apply(h.reader.scan()[0], "Physics");
+    h.w.eval(
+      (
+        await Promise.all(
+          ["job-match-rules", "job-match", "answer-memory"].map((name) =>
+            readWithDependencies(
+              new URL("../src/custom/" + name + ".js", import.meta.url),
+              "utf8",
+            ),
+          ),
+        )
+      ).join("\n"),
+    );
+    h.w.JobsOperator.update({ mode: "person", epoch: "fixture" });
+    const renewed = [];
+    const memory = h.w.JobsAnswerMemory.start(
+      h.doc,
+      true,
+      () => Promise.resolve(),
+      () => h.root,
+      (rows) => {
+        renewed.push(...JSON.parse(JSON.stringify(rows)));
+        return Promise.resolve({ ok: true });
+      },
+    );
+    const node = h.reader.scan()[0].node;
+    memory.reconfirm([{ node, savedKey: "saved-1", value: "Applied Physics" }]);
+    memory.reconfirm([{ node, savedKey: "saved-1", value: "Physics" }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(renewed, [
+      {
+        savedKey: "saved-1",
+        value: ["Physics"],
+        response: "Physics",
+        operatorEpoch: "fixture",
+      },
+    ]);
+  } finally {
+    h.close();
+  }
+});
+
 test("requiredness and writing capability are separate completion decisions", () => {
   const h = fixture();
   try {

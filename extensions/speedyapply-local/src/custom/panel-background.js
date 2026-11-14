@@ -176,6 +176,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           : "",
         canRestore: message.canRestore === true,
         dismissible: message.dismissible === true,
+        manual: message.manual === true,
       });
       // Only the existing verified current-document receipt status releases
       // the company slot; submitting, login and manual attention do not.

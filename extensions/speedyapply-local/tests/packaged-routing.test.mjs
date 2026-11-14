@@ -80,6 +80,7 @@ async function fixture(
     autoStart = true,
     fromJobs = false,
     initialRun = "",
+    profileChoice = "",
     setup = () => {},
   } = {},
 ) {
@@ -164,6 +165,7 @@ async function fixture(
                 saveResponses: false,
               },
               accountSettings: {},
+              ...(profileChoice ? { profileChoice } : {}),
             },
           };
         if (message.type === "jobs:tab-profile")
@@ -243,7 +245,25 @@ async function fixture(
         () => {},
       );
   };
-  return { w, api: w.packagedJobs, inspect, sent, command, notifyRun };
+  // The person picks a Profile in the side panel for a waiting page.
+  const chooseProfile = () => {
+    profileChoice = "";
+    for (const listener of [...listeners])
+      listener(
+        { type: "jobs:profile-chosen" },
+        { id: "fixture-extension" },
+        () => {},
+      );
+  };
+  return {
+    w,
+    api: w.packagedJobs,
+    inspect,
+    sent,
+    command,
+    notifyRun,
+    chooseProfile,
+  };
 }
 
 test("reloaded Workday preserves the current step, follows Review and records the actual final click", async (t) => {
@@ -452,6 +472,128 @@ for (const [fromJobs, autoStart, automatic] of [
     assert.equal(clicks, 1, "resume cannot repeat Apply");
   });
 }
+
+// After the choice the page starts exactly as it would have with that Profile
+// from the start: an entry Jobs opened clicks Apply, an entry the person opened
+// waits for 开始, and a direct form starts under 自动开始 wherever it came from.
+for (const [url, fromJobs, html, starts] of [
+  [
+    "https://jobs.lever.co/fixture/123",
+    true,
+    '<a data-qa="show-page-apply" href="/fixture/123/apply">Apply</a>',
+    true,
+  ],
+  [
+    "https://jobs.lever.co/fixture/123",
+    false,
+    '<a data-qa="show-page-apply" href="/fixture/123/apply">Apply</a>',
+    false,
+  ],
+  [
+    "https://jobs.ashbyhq.com/fixture/123/application",
+    false,
+    "<main></main>",
+    true,
+  ],
+])
+  test(`a page whose Profile only the person can choose waits unstarted, then follows its normal start policy (${new URL(url).host}, ${fromJobs ? "opened by Jobs" : "opened by the person"})`, async (t) => {
+    let clicks = 0;
+    const entry = html.includes("Apply");
+    const h = await fixture(t, {
+      url,
+      fromJobs,
+      html,
+      profileChoice: "choose",
+      setup: (w) => {
+        const link = w.document.querySelector("a");
+        if (link)
+          link.onclick = (event) => {
+            event.preventDefault();
+            clicks++;
+          };
+      },
+    });
+    const until = (check) => h.api.JobsDOMWait.until(check, { timeout: 3000 });
+    const phase = () =>
+      h.sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.phase;
+    assert(await until(() => phase() === "choose-profile"));
+    assert.equal(
+      h.sent.filter((m) => m.type === "jobs:panel-status").at(-1).text,
+      "请先在侧栏选择资料",
+    );
+    const started = () =>
+      h.sent.some(
+        (m) => m.type === "jobs:application-run" && m.action === "start",
+      );
+    assert.equal(started(), false, "autoStart waits for the choice");
+    assert.equal(clicks, 0);
+    assert.equal(
+      h.sent.some((m) => m.type === "jobs:tab-profile"),
+      false,
+    );
+    // 开始 is not offered before a Profile is chosen.
+    assert.notEqual((await h.command("start")).ok, true);
+    h.chooseProfile();
+    if (starts) assert(await until(started), String(phase()));
+    else
+      assert(await until(() => phase() === "ready-to-start"), String(phase()));
+    assert.equal(started(), starts);
+    if (entry)
+      assert(
+        await until(() => clicks === (starts ? 1 : 0)),
+        "Apply only when the application started",
+      );
+  });
+
+test("a Profile decided while the page still reaches its run gate restarts the page once the gate waits for it", async (t) => {
+  // Regression: the gate's late decision arrived before the page recorded
+  // that it waits for a choice, was dropped, and the page kept waiting.
+  let decided = false;
+  const h = await fixture(t, {
+    url: "https://jobs.ashbyhq.com/fixture/123/application",
+    html: "<main></main>",
+    profileChoice: "choose",
+    setup: (w) => {
+      const listeners = [];
+      const add = w.chrome.runtime.onMessage.addListener;
+      w.chrome.runtime.onMessage.addListener = (fn) => {
+        listeners.push(fn);
+        return add(fn);
+      };
+      const send = w.chrome.runtime.sendMessage;
+      w.chrome.runtime.sendMessage = async (message) => {
+        const reply = await send(message);
+        if (message.type === "getAutofillConfig" && decided)
+          delete reply.data.profileChoice;
+        // The gate gave up waiting; its decision (a Profile applies) is
+        // announced while the page reads its application state.
+        if (
+          message.type === "jobs:application-run" &&
+          message.action === "read" &&
+          !decided
+        ) {
+          decided = true;
+          for (const listener of [...listeners])
+            listener(
+              { type: "jobs:profile-chosen" },
+              { id: "fixture-extension" },
+              () => {},
+            );
+        }
+        return reply;
+      };
+    },
+  });
+  const started = () =>
+    h.sent.some(
+      (m) => m.type === "jobs:application-run" && m.action === "start",
+    );
+  assert(
+    await h.api.JobsDOMWait.until(started, { timeout: 3000 }),
+    String(h.sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.phase),
+  );
+  assert.equal(decided, true);
+});
 
 test("packaged same-URL entry expansion starts the form after the one Apply click", async (t) => {
   let clicks = 0;

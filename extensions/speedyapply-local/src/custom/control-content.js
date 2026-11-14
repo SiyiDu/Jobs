@@ -1,4 +1,5 @@
 import { stableStringify } from "./stable-value.js";
+import { profilePhase } from "./status-catalog.js";
 import { publicPageUrl } from "./public-job-url.js";
 import { completionIssues } from "./completion-issues.js";
 import { locateField } from "./field-location.js";
@@ -663,8 +664,10 @@ export function initializeControlContent() {
           profileVersion = after.data.lastSync || after.data.revision || null;
           return profile;
         } catch (error) {
-          if (/Profile|资料/.test(error.message || ""))
-            setMessage("profile-unavailable");
+          // A Profile only the person can choose stops at their choice,
+          // which restarts the page (shell.js).
+          const phase = profilePhase(error);
+          if (phase) setMessage(phase);
           throw error;
         }
       };

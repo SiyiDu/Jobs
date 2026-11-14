@@ -43,6 +43,22 @@ There is no server response cache or Redis dependency. Normal reads do not rerun
 classification, recompute fingerprints or issue one progress query per job.
 Blocking board and management work runs in a bounded worker pool.
 
+## Deleted view
+
+A deletion is a `job_screening` row with `state='trash'`, kept indefinitely. The
+已删除 view lists every one for the selected kind, including jobs whose sources
+closed, newest deletion (`reviewed_at`) first. Each row shows the deletion time
+and the rule named by its reason code; `manual` is the person's own deletion and
+every other code counts as automatic. `/api/jobs?view=trash` also accepts
+`removal` (`automatic` or `manual`) and `removed_since` (Unix seconds); other
+views reject both. The jobs toolbar counts this week's automatic deletions
+(from Monday 00:00 local time) and opens that filtered list.
+
+A restore has no deadline. It marks the job person-kept (`manual_keep=1`), which
+every automatic deleter skips, and adds a `screening_restore` audit row with the
+overridden reason, detail and deletion time. `expires_at` still bounds the
+extension's own undo and the alias-merge hold; it no longer limits the board.
+
 ## Browser loading
 
 The toolbar uses the counts already included with each list response; it does

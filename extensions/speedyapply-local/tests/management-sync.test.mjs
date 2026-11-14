@@ -468,6 +468,44 @@ test("sync publishes current documents without uploading credentials or rewritin
   assert(!JSON.stringify(h.requests).includes("PRIVATE"));
 });
 
+test("a server without per-job Profile choices syncs everything else and keeps the choices local", async () => {
+  const choices = { ["a".repeat(24)]: id };
+  const h = harness({
+    settings: { autoStart: true },
+    jobsProfileChoices: choices,
+  });
+  const request = h.transport.managementRequest,
+    refused = [];
+  // An older server refuses a key it does not know, as invalid request data.
+  h.transport.managementRequest = async (method, body, selection) => {
+    if (
+      selection?.keys?.includes("jobsProfileChoices") ||
+      body?.changes?.some((change) => change.key === "jobsProfileChoices")
+    ) {
+      refused.push(method);
+      throw Error("Invalid request data");
+    }
+    return request(method, body, selection);
+  };
+  const result = await h.sync();
+  assert.equal(result.ok, true);
+  assert.deepEqual(refused, ["GET"]);
+  assert.deepEqual(h.server.settings.value, { autoStart: true });
+  assert.equal(h.server.jobsProfileChoices, undefined);
+  assert.deepEqual(h.local.jobsProfileChoices, choices);
+  assert.equal(h.data.jobsManagementBaseV1?.jobsProfileChoices, undefined);
+  // Once the server knows them, the kept choices sync.
+  h.transport.managementRequest = request;
+  assert.equal((await h.sync()).ok, true);
+  assert.deepEqual(h.server.jobsProfileChoices.value, choices);
+  // Any other refusal still fails the run.
+  const other = harness({ jobsProfileChoices: choices });
+  other.transport.managementRequest = async () => {
+    throw Error("Invalid request data");
+  };
+  assert.equal((await other.sync()).ok, false);
+});
+
 test("offline edit survives worker restart and merges independent website edits without deletion", async () => {
   const key = "jobsResponses:" + id,
     first = saved("a", "First"),

@@ -39,18 +39,14 @@ function scope(url) {
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
   const account = signInScope(url);
-  const company = key && JobsJobMatch.companyFromKey(key);
-  const kind = key && JSON.parse(key)[1];
   return {
     queueScope:
       account && !["dayforce"].includes(account)
         ? account
         : (key && JobsJobMatch.companyFromKey(key)) ||
           (dayforceTenant ? "dayforce:" + dayforceTenant : page.host),
-    job:
-      key && kind !== "exact" && (kind !== "path" || company || dayforceTenant)
-        ? key
-        : "",
+    // The same posting identity binds the tab's Profile (tab-profiles.js).
+    job: JobsJobMatch.posting(url) || "",
     company:
       (account && account !== "dayforce" ? account : "") ||
       (key && JobsJobMatch.companyFromKey(key)) ||
@@ -76,6 +72,28 @@ function sameApplication(record, current) {
     : record.host === current.host ||
         (!!accountSite(record.host) &&
           accountSite(record.host) === accountSite(current.host));
+}
+
+// The tab's application state, read without claiming its turn.
+/** @param {number} tabId */
+async function readState(tabId) {
+  const key = storageKey(tabId);
+  await opening.get(tabId);
+  await pending.get("applications")?.catch(() => {});
+  const record = /** @type {ApplicationRecord | undefined} */ (
+    (await applicationStorage.get(key))[key]
+  );
+  return record?.state || "";
+}
+// Whether the tab's application is under way.
+/** @param {number} tabId */
+export async function applicationActive(tabId) {
+  return (await readState(tabId)) === "started";
+}
+// Whether it stopped for 继续 after filling part of the page.
+/** @param {number} tabId */
+export async function applicationPaused(tabId) {
+  return (await readState(tabId)) === "paused";
 }
 
 /** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action */

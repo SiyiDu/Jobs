@@ -117,6 +117,183 @@ for (const replacement of ["another review", "disposed review"])
     } else assert.equal(h.shadow(), undefined);
   });
 
+test("以后所有公司都这样答 is off by default, goes with the row's answer and alone resends the page answer", async (t) => {
+  const calls = [],
+    act = async (action, id, payload) => {
+      calls.push([action, id, payload && { ...payload }]);
+      return { ok: true };
+    },
+    h = fixture(t, act),
+    editor = {
+      kind: "buttons",
+      options: [
+        { value: "Yes", label: "Yes" },
+        { value: "No", label: "No" },
+      ],
+      value: "Yes",
+      version: 1,
+      schemaVersion: 1,
+      valid: true,
+      disabled: false,
+    },
+    row = (patch = {}) => ({
+      id: "q1",
+      question: "Willing to relocate?",
+      answer: "是",
+      source: "依据档案",
+      reviewState: "pending",
+      editor: { ...editor, ...patch },
+    }),
+    settle = () => new Promise(setImmediate);
+  h.view.show({ ...h.data, items: [row()] }, act);
+  const choice = () => h.shadow().querySelector(".scope-choice button"),
+    pressed = () => choice().getAttribute("aria-pressed");
+  assert.equal(pressed(), "false");
+  assert.equal(choice().textContent, "以后所有公司都这样答");
+  h.shadow().querySelectorAll(".choice")[1].onclick({ isTrusted: true });
+  await settle();
+  choice().onclick({ isTrusted: false });
+  await settle();
+  assert.equal(calls.length, 1, "only the person's change counts");
+  assert.equal(pressed(), "false");
+  choice().onclick({ isTrusted: true });
+  assert.equal(pressed(), "true");
+  await settle();
+  // The page acknowledges the choice; confirmation sends nothing more.
+  h.view.show({ ...h.data, items: [row({ scope: "global" })] }, act);
+  h.click();
+  await settle();
+  h.shadow().querySelectorAll(".choice")[0].onclick({ isTrusted: true });
+  await settle();
+  choice().onclick({ isTrusted: true });
+  assert.equal(pressed(), "false");
+  await settle();
+  assert.deepEqual(calls, [
+    ["answer", "q1", { value: "No", version: 1 }],
+    [
+      "answer",
+      "q1",
+      {
+        value: "Yes",
+        version: 1,
+        acceptCurrent: true,
+        scopeOnly: true,
+        scope: "global",
+      },
+    ],
+    ["confirm", undefined, { action: "submit" }],
+    ["answer", "q1", { value: "Yes", version: 1, scope: "global" }],
+    // A scope change alone never accepts the page's answer (scopeOnly).
+    [
+      "answer",
+      "q1",
+      { value: "Yes", version: 1, acceptCurrent: true, scopeOnly: true },
+    ],
+  ]);
+});
+
+test("the card's confirm keeps 以后所有公司都这样答 as the console last left it", async (t) => {
+  // Regression: the card kept the choice it was drawn with, so its confirm
+  // withdrew a console choice, or re-applied one withdrawn there.
+  const calls = [],
+    act = async (action, id, payload) => {
+      calls.push([action, id, payload && { ...payload }]);
+      return { ok: true };
+    },
+    h = fixture(t, act),
+    row = (scope) => ({
+      id: "q1",
+      question: "Willing to relocate?",
+      answer: "是",
+      source: "依据档案",
+      reviewState: "pending",
+      editor: {
+        kind: "buttons",
+        options: [
+          { value: "Yes", label: "Yes" },
+          { value: "No", label: "No" },
+        ],
+        value: "Yes",
+        version: 1,
+        schemaVersion: 1,
+        valid: true,
+        disabled: false,
+        ...(scope ? { scope } : {}),
+      },
+    }),
+    settle = () => new Promise(setImmediate),
+    pressed = () =>
+      h
+        .shadow()
+        .querySelector(".scope-choice button")
+        .getAttribute("aria-pressed");
+  h.view.show({ ...h.data, items: [row()] }, act);
+  // The console chooses all companies; the card shows it and keeps it.
+  h.view.show({ ...h.data, items: [row("global")] }, act);
+  assert.equal(pressed(), "true");
+  h.click();
+  await settle();
+  assert.deepEqual(calls, [["confirm", undefined, { action: "submit" }]]);
+  // A choice made on the card, then withdrawn in the console, stays withdrawn.
+  calls.length = 0;
+  h.view.show({ ...h.data, id: "review-2", items: [row()] }, act);
+  h.shadow().querySelector(".scope-choice button").onclick({ isTrusted: true });
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2].scope, "global");
+  h.view.show({ ...h.data, id: "review-2", items: [row("global")] }, act);
+  h.view.show({ ...h.data, id: "review-2", items: [row()] }, act);
+  assert.equal(pressed(), "false");
+  h.click();
+  await settle();
+  assert.deepEqual(calls.slice(1), [
+    ["confirm", undefined, { action: "submit" }],
+  ]);
+});
+
+test("a reopened card shows the choice the page holds; option search rows have none", async (t) => {
+  const act = async () => ({ ok: true }),
+    h = fixture(t, act),
+    items = [
+      {
+        id: "q1",
+        question: "Willing to relocate?",
+        answer: "是",
+        source: "你的回答",
+        reviewState: "ready",
+        editor: {
+          kind: "text",
+          inputType: "text",
+          value: "Yes",
+          version: 1,
+          schemaVersion: 1,
+          valid: true,
+          scope: "global",
+        },
+      },
+      {
+        id: "q2",
+        question: "School",
+        answer: "待补充",
+        source: "待核对",
+        reviewState: "pending",
+        editor: { kind: "options", value: "" },
+      },
+    ];
+  h.view.show({ ...h.data, items }, act);
+  const rowFor = (question) =>
+    [...h.shadow().querySelectorAll(".review-row")].find(
+      (row) => row.querySelector(".question").textContent === question,
+    );
+  assert.equal(
+    rowFor("Willing to relocate?")
+      .querySelector(".scope-choice button")
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(rowFor("School").querySelector(".scope-choice"), null);
+});
+
 test("a failed response cannot override a newer page-level confirmation hold", async (t) => {
   const gate = Promise.withResolvers(),
     act = () => gate.promise,

@@ -12,6 +12,7 @@ def test_owner_partial_reply_retry_correction_and_profile_isolation(tmp_path):
     answer = {'question': 'Which languages can you use?', 'response': 'English and French', 'scope': 'global'}
     saved = api.record(pid, 0, [answer], 'message:fixture-1')
     assert saved['revision'] == 1 and len(saved['value']) == 1
+    assert saved['value'][0]['via'] == 'owner-message'
     assert api.record(pid, 0, [answer], 'message:fixture-1') == saved
     assert Profiles(a.store).agent_read(pid)['saved_answers'] == saved
     with pytest.raises(ProfileConflict):

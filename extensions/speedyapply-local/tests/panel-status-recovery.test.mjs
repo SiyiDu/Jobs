@@ -441,3 +441,36 @@ test("the panel carries the application's run state and sends start, pause and c
   await h.present("idle");
   assert.equal((await h.read()).status.run, "");
 });
+
+test("a page the person took over says so through its later validation phases until a run starts again", async (t) => {
+  const h = fixture(t);
+  h.present.run("started", async () => {});
+  await h.present("complete-required");
+  assert.equal((await h.read()).status.manual, false);
+  // The person stops the review with fields left; the passive watcher then
+  // republishes the form's validation phase.
+  await h.present("complete-manually");
+  await h.present("complete-required");
+  assert.equal((await h.read()).status.manual, true);
+  await h.present("stopped-user_input");
+  await h.present("complete-required");
+  assert.equal((await h.read()).status.manual, true);
+  // A new run on the page clears it.
+  await h.present("in-progress");
+  await h.present("complete-required");
+  assert.equal((await h.read()).status.manual, false);
+});
+
+test("filling that stops for a Profile only the person can choose shows the choose-profile wait", async (t) => {
+  const h = fixture(t);
+  h.present.run("started", async () => {});
+  const context = { onInvalidated() {} };
+  const present = h.w.statusPresenter(context);
+  present.run("started", async () => {});
+  await present("请先在侧栏选择资料");
+  const row = await h.read();
+  assert.equal(row.status.phase, "choose-profile");
+  assert.equal(context.choosing, true, "a later choice restarts the page");
+  await present("in-progress");
+  assert.equal(context.choosing, false);
+});

@@ -53,6 +53,14 @@ export function dateWindowLabel(value: string): string {
     : `${format(range.start)} – ${format(range.end)}`;
 }
 
+// A week starts on Monday at local midnight.
+export function weekStart(now = new Date()): Date {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  return start;
+}
+
 export function addedRange(value: string): Record<string, string> {
   const range = readDateWindow(value);
   if (!range) return {};

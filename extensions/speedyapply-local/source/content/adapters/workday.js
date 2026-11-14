@@ -1,4 +1,5 @@
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
+import { profilePhase } from "../../../src/custom/status-catalog.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
@@ -800,9 +801,7 @@ async function workdayReadUnresolvedResponses(pageXPath, answered) {
 // A failed step names its cause: the site, the Profile, or the plugin itself.
 function workdayFailurePhase(error) {
   if (JobsControlFields.create(document).pageFailure()) return "site-error";
-  return /Profile/.test(error?.message || "")
-    ? "profile-unavailable"
-    : "plugin-error";
+  return profilePhase(error) || "plugin-error";
 }
 async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
   JobsDiagnostics?.note(

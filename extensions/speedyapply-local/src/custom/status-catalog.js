@@ -10,6 +10,8 @@ const phases = {
   idle: ["idle", "等待申请表单出现"],
   "autofill-off": ["idle", "自动填写已关闭"],
   "ready-to-start": ["idle", "已识别，点「开始」后自动投递"],
+  // No Profile applies without asking; the application waits unstarted.
+  "choose-profile": ["attention", "请先在侧栏选择资料"],
   // The person paused this application; nothing is written or clicked.
   paused: ["attention", "已暂停，点「继续」接着投"],
   "company-queued": ["idle", "等待同公司的前一份申请完成"],
@@ -134,6 +136,16 @@ export function stoppedMessage(phase) {
 
 export function statusText(phase) {
   return stoppedMessage(phase) || phases[phase]?.[1] || "";
+}
+
+// The phase of a stop caused by the page's Profile: only the person can
+// choose it (choose-profile, the same wait as the run gate's, which their
+// choice restarts), or the bound Profile cannot be used (profile-unavailable).
+// "" for any other error.
+export function profilePhase(error) {
+  const message = typeof error === "string" ? error : error?.message || "";
+  if (message === phases["choose-profile"][1]) return "choose-profile";
+  return /Profile|资料/.test(message) ? "profile-unavailable" : "";
 }
 
 /** @returns {"error"|"attention"|"ready"|"working"|"submitted"|"idle"} */

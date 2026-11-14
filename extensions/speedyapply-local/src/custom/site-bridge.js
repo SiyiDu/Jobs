@@ -45,18 +45,20 @@ import { JobsBrand } from "./brand.js";
     const anchor = event.target.closest?.("a[data-jobs-id]");
     // Observe only. Browser-native left/middle/Ctrl clicks and context-menu
     // opening never depend on a running worker, network, or Profile sync.
+    // The opened link is marked: its Profile is the one the person saw on it.
     if (anchor?.dataset.jobsKind)
       void send({
         type: "jobs:site-links",
-        links: [
-          {
-            jobId: anchor.dataset.jobsId,
-            kind: anchor.dataset.jobsKind,
-            url: anchor.href,
-          },
-        ],
+        links: [{ ...linkRow(anchor), launched: true }],
       }).catch(() => {});
   };
+  /** @param {HTMLAnchorElement} a */
+  const linkRow = (a) => ({
+    jobId: a.dataset.jobsId,
+    kind: a.dataset.jobsKind,
+    url: a.href,
+    ...(a.dataset.jobsProfile ? { profileId: a.dataset.jobsProfile } : {}),
+  });
   document.addEventListener("click", clicked, true);
   document.addEventListener("auxclick", clicked, true);
   const publish = (status) =>
@@ -83,11 +85,7 @@ import { JobsBrand } from "./brand.js";
       ),
     ]
       .slice(0, 2000)
-      .map((a) => ({
-        jobId: a.dataset.jobsId,
-        kind: a.dataset.jobsKind,
-        url: a.href,
-      }));
+      .map(linkRow);
     const signature = JSON.stringify(links);
     if (signature === lastLinks) return;
     lastLinks = signature;
@@ -107,7 +105,12 @@ import { JobsBrand } from "./brand.js";
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["href", "data-jobs-id", "data-jobs-kind"],
+    attributeFilter: [
+      "href",
+      "data-jobs-id",
+      "data-jobs-kind",
+      "data-jobs-profile",
+    ],
   });
   async function connect(force = false) {
     if (disconnecting) return disconnecting;

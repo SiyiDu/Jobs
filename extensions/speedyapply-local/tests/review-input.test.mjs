@@ -852,9 +852,14 @@ test("a draft predating replacement cannot overwrite its current answer; a new e
   }
 });
 
+// A changed question, type or entry is another field; changed options or
+// requiredness are the same field re-mounted, followed but reviewed again. A
+// replacement the page adds a field beside that it cannot be told from is
+// followed in page order, so the item is answerable where the person is.
 for (const change of ["ambiguous", "question", "type", "entry", "options"])
-  test(`review does not follow a replacement with changed ${change}`, async () => {
+  test(`review ${change === "options" ? "asks again for a replacement with changed options" : change === "ambiguous" ? "follows a replacement it cannot tell from a new field and still waits for the answer" : `does not follow a replacement with changed ${change}`}`, async () => {
     const choice = change === "options",
+      followed = choice || change === "ambiguous",
       h = setup(
         choice
           ? '<label>County*<select required><option value="">Choose</option><option value="A">A</option></select></label>'
@@ -878,8 +883,13 @@ for (const change of ["ambiguous", "question", "type", "entry", "options"])
         );
       await delay(0);
       const state = h.w.JobsAIReview.remoteState(root);
-      assert.equal(state.items[0].fieldId, "");
-      assert(h.shadow().textContent.includes("控件已变化"));
+      if (followed) {
+        assert.ok(state.items[0].fieldId, "the re-mounted control is followed");
+        assert(!h.shadow().textContent.includes("控件已变化"));
+      } else {
+        assert.equal(state.items[0].fieldId, "");
+        assert(h.shadow().textContent.includes("控件已变化"));
+      }
       assert.equal(h.w.JobsAIReview.canAutoConfirm(root), false);
       await h.w.JobsAIReview.confirm();
       assert.equal(h.clicks(), 0);

@@ -10,7 +10,7 @@ export function initializeDocumentStore() {
     let queue = Promise.resolve();
     const ephemeral = (key) =>
       key.startsWith("jobsResponses:") || key === "jobsManagementBaseV1";
-    const durableKeys = ["settings", "jobsKindProfiles"];
+    const durableKeys = ["settings", "jobsKindProfiles", "jobsProfileChoices"];
     async function readResponses() {
       const keys = (await chrome.storage.session.getKeys()).filter(ephemeral);
       return keys.length ? chrome.storage.session.get(keys) : {};

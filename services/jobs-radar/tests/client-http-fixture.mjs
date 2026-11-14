@@ -43,11 +43,13 @@ if(input.title_only){
 for(const proof of ['submit_attempt','submit_validation_error','ats_confirmation','tracker_record']){
  scenario=proof;
  await context.JobsSync.record({status:'applied',jobLink:input.job_url,jobTitle:'Fixture Engineer',companyName:'Fixture Company',date:'2026-09-26',profileName:'Fixture'},
-   {url:input.job_url,proof,eventId:webcrypto.randomUUID(),profileId:input.profile_id});
+   {url:input.job_url,proof,eventId:webcrypto.randomUUID(),profileId:input.profile_id,
+    // The Profile version and resume the attempt used (submission-background.js).
+    ...(proof==='submit_attempt'?{profileVersion:input.profile_version,resumeName:'fixture-resume.pdf',resumeSha256:'ab'.repeat(32)}:{})});
  await context.JobsSync.flush();
 }
 scenario='answer-text';
-await context.JobsSync.generateAnswer({answerProtocol:3,profileId:input.profile_id,profileVersion:input.profile_version,prompt:'Why this team?',additionalContext:'Synthetic test only',jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
+await context.JobsSync.generateAnswer({answerProtocol:4,profileId:input.profile_id,profileVersion:input.profile_version,prompt:'Why this team?',additionalContext:'Synthetic test only',jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
 // Capture the runtime caller too: transport-only fixtures cannot detect a new
 // envelope field added by automatic-background but omitted by the HTTP schema.
 context.JobsTabProfiles={verify:async()=>({id:input.profile_id,lastSync:input.profile_version,profile:{profileName:'Fixture'}})};

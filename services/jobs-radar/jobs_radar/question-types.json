@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The questions the extension answers with its own code from the Profile. The answer service names which of them a form field asks (question_types.py); the extension then answers it with the rule. A rule of null names a question that looks like a supported one and is answered by the answer service instead. Number and date parameters are read from the field text by the extension (params).",
+  "about": "The questions the extension answers with its own code from the Profile. The answer service names which of them a form field asks (question_types.py); the extension then answers it with the rule. A rule of null names a question that looks like a supported one and is answered by the answer service instead. Number and date parameters are read from the field text by the extension (params). Types of the eligibility category are listed as key answers when the person confirms a page; the category is not part of the judgment.",
   "types": [
     {"id": "school", "question": "The name of the applicant's school, college or university.", "rule": {"topic": "education_school", "field": "educationData.school", "educationField": "school", "kind": "text", "theme": "education"}},
     {"id": "current_school", "question": "The name of the school, college or university the applicant attends now.", "rule": {"topic": "education_school", "field": "educationData.school", "educationField": "school", "kind": "text", "theme": "education", "additional": true}},
@@ -45,15 +45,15 @@
     {"id": "linkedin", "question": "A link to the applicant's LinkedIn profile.", "rule": {"topic": "links", "field": "websiteData.linkedin", "kind": "text", "personal": true, "theme": "identity"}},
     {"id": "github", "question": "A link to the applicant's GitHub profile or code samples on GitHub.", "rule": {"topic": "links", "field": "websiteData.github", "kind": "text", "personal": true, "theme": "identity"}},
     {"id": "personal_website", "question": "A link to the applicant's personal website or portfolio.", "rule": {"topic": "links", "field": "websiteData.personal", "kind": "text", "personal": true, "theme": "identity", "additional": true}},
-    {"id": "visa_status", "question": "The applicant's current visa or immigration status.", "rule": {"topic": "visa_status", "field": "applicationData.visaStatus", "kind": "text", "personal": true, "theme": "identity", "additional": true}},
+    {"id": "visa_status", "category": "eligibility", "question": "The applicant's current visa or immigration status.", "rule": {"topic": "visa_status", "field": "applicationData.visaStatus", "kind": "text", "personal": true, "theme": "identity", "additional": true}},
     {"id": "pronouns", "question": "The applicant's pronouns.", "rule": {"topic": "pronouns", "field": "applicationData.pronouns", "kind": "text", "personal": true, "theme": "identity", "additional": true}},
 
-    {"id": "sponsorship", "question": "Whether the applicant needs or will need visa or employer sponsorship to work, now, in the future, or both.", "rule": {"topic": "sponsorship", "field": "employmentData.sponsorship", "kind": "boolean", "theme": "sponsorship"}},
-    {"id": "sponsorship_detail", "question": "Another sponsorship question: the type of visa or sponsorship, an existing or past sponsorship, an explanation, or sponsorship combined with another fact.", "rule": null},
-    {"id": "work_authorization", "question": "Whether the applicant is legally authorized or eligible to work in a country.", "rule": {"topic": "work_authorization", "field": "employmentData.eligibilityUS", "kind": "boolean", "theme": "work_authorization", "additional": true}},
-    {"id": "work_authorization_detail", "question": "Another work authorization question: the kind of authorization, restrictions, documents, hours or work for any employer, or authorization combined with another fact.", "rule": null},
-    {"id": "us_citizen", "question": "Whether the applicant is a U.S. citizen.", "rule": {"answer": "extra", "label": "are you a u.s. citizen"}},
-    {"id": "citizenship", "question": "The applicant's citizenship or nationality: which country.", "rule": {"answer": "extra", "label": "citizenship"}},
+    {"id": "sponsorship", "category": "eligibility", "question": "Whether the applicant needs or will need visa or employer sponsorship to work, now, in the future, or both.", "rule": {"topic": "sponsorship", "field": "employmentData.sponsorship", "kind": "boolean", "theme": "sponsorship"}},
+    {"id": "sponsorship_detail", "category": "eligibility", "question": "Another sponsorship question: the type of visa or sponsorship, an existing or past sponsorship, an explanation, or sponsorship combined with another fact.", "rule": null},
+    {"id": "work_authorization", "category": "eligibility", "question": "Whether the applicant is legally authorized or eligible to work in a country.", "rule": {"topic": "work_authorization", "field": "employmentData.eligibilityUS", "kind": "boolean", "theme": "work_authorization", "additional": true}},
+    {"id": "work_authorization_detail", "category": "eligibility", "question": "Another work authorization question: the kind of authorization, restrictions, documents, hours or work for any employer, or authorization combined with another fact.", "rule": null},
+    {"id": "us_citizen", "category": "eligibility", "question": "Whether the applicant is a U.S. citizen.", "rule": {"answer": "extra", "label": "are you a u.s. citizen"}},
+    {"id": "citizenship", "category": "eligibility", "question": "The applicant's citizenship or nationality: which country.", "rule": {"answer": "extra", "label": "citizenship"}},
 
     {"id": "relocation", "question": "Whether the applicant is willing to relocate for the job.", "rule": {"field": "applicationData.willingToRelocate", "topic": "relocation", "kind": "work-fact", "residenceAlternative": false, "theme": "work_preferences", "additional": true}},
     {"id": "relocation_or_nearby", "question": "Whether the applicant is willing to relocate or already lives within commuting distance of the job.", "rule": {"field": "applicationData.willingToRelocate", "topic": "relocation", "kind": "work-fact", "residenceAlternative": true, "theme": "work_preferences", "additional": true}},
@@ -107,6 +107,6 @@
     {"id": "signature", "question": "The applicant's signature, given by typing their full name.", "rule": {"answer": "signature", "label": "signature"}},
     {"id": "signature_and_date", "question": "The applicant's signature together with today's date.", "rule": {"answer": "signature", "label": "signature and date"}},
     {"id": "signing_date", "question": "Today's date, entered as the date the applicant signs the form.", "rule": {"answer": "signature", "label": "date signed"}},
-    {"id": "legal_detail", "question": "A legal or government question: export-control or security eligibility, lawful permanent residence, government or military employment, or intellectual property.", "rule": null}
+    {"id": "legal_detail", "category": "eligibility", "question": "A legal or government question: export-control or security eligibility, lawful permanent residence, government or military employment, or intellectual property.", "rule": null}
   ]
 }

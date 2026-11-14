@@ -1,33 +1,56 @@
 import { JobsProfileContract } from "./profile-contract.js";
-// Canonical new Profile facts shared by all ATS adapters. Defaults remain after
-// same-question person answers in the server evaluator, never ahead of them.
-export function extraProfileAnswer(question, profile, context = {}) {
-  if (context.description?.trim()) return null;
-  const label = String(question || "")
+const canonical = (question) =>
+  String(question || "")
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[?*:。？]+$/g, "")
     .trim();
+// The Profile field each canonical label is answered from.
+const factFields = Object.freeze({
+  "visa status": "applicationData.visaStatus",
+  "immigration status": "applicationData.visaStatus",
+  "available until": "applicationData.availableUntil",
+  "internship end date": "applicationData.availableUntil",
+  citizenship: "employmentData.citizenships",
+  nationality: "employmentData.citizenships",
+});
+const usCitizen =
+  /^are you (?:a (?:u\.?s\.?|united states)|an american) citizen$/;
+const identityLabels = Object.freeze([
+  "gender identity",
+  "sexual orientation",
+  "are you transgender",
+  "are you lgbtq+",
+  "do you identify as lgbtq+",
+]);
+// Which Profile field a canonical label reads, whatever the Profile holds; the
+// review uses it to tell its key (eligibility) answers.
+export function extraField(question) {
+  const label = canonical(question);
+  return (
+    factFields[label] ||
+    (usCitizen.test(label)
+      ? "employmentData.citizenships"
+      : identityLabels.includes(label)
+        ? "employmentData.identityDefaults"
+        : null)
+  );
+}
+// Canonical new Profile facts shared by all ATS adapters. Defaults remain after
+// same-question person answers in the server evaluator, never ahead of them.
+export function extraProfileAnswer(question, profile, context = {}) {
+  if (context.description?.trim()) return null;
+  const label = canonical(question);
   const app = profile?.applicationData || {},
     emp = profile?.employmentData || {};
-  const facts = {
-    "visa status": ["applicationData.visaStatus", app.visaStatus],
-    "immigration status": ["applicationData.visaStatus", app.visaStatus],
-    "available until": ["applicationData.availableUntil", app.availableUntil],
-    "internship end date": [
-      "applicationData.availableUntil",
-      app.availableUntil,
-    ],
-    citizenship: [
-      "employmentData.citizenships",
+  const values = {
+    "applicationData.visaStatus": app.visaStatus,
+    "applicationData.availableUntil": app.availableUntil,
+    "employmentData.citizenships":
       emp.citizenships?.length === 1 ? emp.citizenships[0] : null,
-    ],
-    nationality: [
-      "employmentData.citizenships",
-      emp.citizenships?.length === 1 ? emp.citizenships[0] : null,
-    ],
   };
-  let [field, value] = facts[label] || [];
+  let field = factFields[label],
+    value = field ? values[field] : undefined;
   let kind = "literal",
     aliases = [];
   const boolean = (path, value) => {
@@ -35,9 +58,7 @@ export function extraProfileAnswer(question, profile, context = {}) {
     kind = "boolean";
     return typeof value === "boolean" ? (value ? "Yes" : "No") : null;
   };
-  if (
-    /^are you (?:a (?:u\.?s\.?|united states)|an american) citizen$/.test(label)
-  ) {
+  if (usCitizen.test(label)) {
     const country = (value) => {
       const key = value.trim().toLowerCase();
       return (
@@ -70,15 +91,7 @@ export function extraProfileAnswer(question, profile, context = {}) {
           : undefined,
     );
   }
-  if (
-    [
-      "gender identity",
-      "sexual orientation",
-      "are you transgender",
-      "are you lgbtq+",
-      "do you identify as lgbtq+",
-    ].includes(label)
-  ) {
+  if (identityLabels.includes(label)) {
     field = "employmentData.identityDefaults";
     if (emp.identityDefaults === "undisclosed") {
       value = "Prefer not to disclose";

@@ -1,6 +1,11 @@
 import { stableStringify, sameValue } from "./stable-value.js";
 // The worker binds the authenticated response to the request, without judging facts.
-export const ANSWER_PROTOCOL = 3;
+// Protocol 4: a saved answer confirmed before the Profile's answer content
+// changed comes back preselected with needsConfirmation and its savedKey.
+export const ANSWER_PROTOCOL = 4;
+// Account consents have no review card: they keep protocol 3, where a stale
+// saved answer is asked anew.
+export const UNREVIEWED_ANSWER_PROTOCOL = 3;
 export function evidenceField(field) {
   return Object.fromEntries(
     ["fieldId", "question", "type", "required", "description", "options"].map(

@@ -14,7 +14,40 @@ import {
 } from "./completion-issues.js";
 import { reviewShape } from "./automatic-field-policy.js";
 import { locateField } from "./field-location.js";
+import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
+import { extraField } from "./profile-extra.js";
 export var JobsAIReview;
+// Key answers: the page's eligibility answers (sponsorship, work
+// authorization, visa status, citizenship and their detail variants), shown on
+// the confirmation even when the rules wrote them from the Profile. A field is
+// one of them by the question type its rules judged, or, for an exact
+// canonical label, by the Profile field such a type's rule reads (a rule
+// answered under a canonical label reads that label's field).
+const keyTypes = Object.entries(
+  /** @type {Record<string, any>} */ (JobsQuestionTypeVocabulary.types),
+).filter(([, type]) => type.category === "eligibility");
+const keyTypeIds = new Set(keyTypes.map(([id]) => id));
+const keyFields = new Set(
+  keyTypes
+    .map(([, type]) =>
+      type.rule?.answer === "extra"
+        ? extraField(type.rule.label)
+        : type.rule?.field,
+    )
+    .filter(Boolean),
+);
+const isKeyAnswer = (record) =>
+  !!record &&
+  (keyTypeIds.has(record.questionType) || keyFields.has(record.profileField));
+const deciderLabels = {
+  rule: "依据档案",
+  saved: "已保存回答",
+  ai: "AI 填写",
+  user: "你的回答",
+  agent: "AI 补答",
+  remote: "AI 补答",
+  "page-tool": "AI 补答",
+};
 // The page keeps each card field's state, so a restarted script (extension
 // reload) restores which answers awaited the person and which were settled.
 const reviewMark = (item) =>
@@ -52,6 +85,56 @@ export function initializeAiReview() {
   (() => {
     let active;
     const note = (type, detail) => JobsDiagnostics?.note(type, null, detail);
+    // The run's next click as it is now: a later adapter step may attach a
+    // submit to a review that was opened for filling only.
+    const actionOf = (own) =>
+      (typeof own.action === "function" ? own.action() : own.action) || "";
+    const holds = (row, node) =>
+      row.node === node || !!row.group?.includes(node);
+    // 以后所有公司都这样答 for a field: the one choice the page's answer
+    // memory holds for it (a card answer, or the choice beside 生成回答,
+    // whichever came last); this review's own record without that memory.
+    const chosenGlobal = (node, item) => {
+      const held = JobsAnswerMemory?.scopeOf?.(node);
+      return held === undefined ? !!item.globalChosen : held === "global";
+    };
+    // Withdrawing the choice from an answer already saved for all companies.
+    const withdrawnGlobal =
+      "已改为只用于本公司；之前保存的通用回答请到网站「答过的题」删除";
+    // At most 12, read from the run's ledger and the page's current answers.
+    function keyAnswers(own, rows, items) {
+      const book = JobsFormPipeline.ledgerFor?.(own.root);
+      if (!book) return [];
+      const list = [];
+      for (const row of rows) {
+        if (list.length >= 12) break;
+        const record = book.peek(row.node);
+        if (!isKeyAnswer(record)) continue;
+        const item = own.items.get(row.node),
+          shown = item && items.find((entry) => entry.id === item.id);
+        // An answer some layer or the operator wrote, not a resting control.
+        if (!shown && record.state !== "decided" && !record.taken) continue;
+        const response = own.reader.response(row)?.response;
+        if (!response) continue;
+        const decider = String(record.decider || "");
+        list.push({
+          fieldId: String(row.public.id || ""),
+          question: String(row.public.question || "").slice(0, 300),
+          answer: String({ Yes: "是", No: "否" }[response] || response).slice(
+            0,
+            300,
+          ),
+          source:
+            shown?.source ||
+            (record.taken
+              ? "已手动修改"
+              : deciderLabels[decider] ||
+                (decider.startsWith("binding:") ? "依据档案" : "待核对")),
+          onCard: !!shown,
+        });
+      }
+      return list;
+    }
     const present = (own, data) => {
       own.presentation = data;
       // Page mutations re-run refresh; an unchanged card needs no new storage
@@ -62,7 +145,7 @@ export function initializeAiReview() {
       if (window === window.top)
         JobsReviewPresenter.show(data, (action, id, payload) =>
           action === "confirm"
-            ? confirm()
+            ? confirmStep(payload)
             : action === "answer"
               ? answer(id, payload)
               : action === "options"
@@ -121,40 +204,145 @@ export function initializeAiReview() {
           row.public.required,
         ]);
       own.fieldShape = fieldShape;
+      // Where a reviewed control the page re-mounted can be: the fields asking
+      // its question (question, type and scope) that no other item of this
+      // review and no other field of the run's ledger already holds.
+      own.unclaimed = (
+        rows,
+        item,
+        book = JobsFormPipeline.ledgerFor?.(root),
+      ) =>
+        item.fieldKey
+          ? rows.filter((row) => {
+              if (
+                JobsControlFields.fieldKey(row) !== item.fieldKey ||
+                own.items.has(row.node)
+              )
+                return false;
+              const record = book?.peek(row.node);
+              return !record || record === item.record;
+            })
+          : [];
+      // A reviewed control that left the page with no such field left (a
+      // removed repeated section whose twin is its own field, a follow-up
+      // whose parent answer changed): nothing is left to settle for it here;
+      // the page's current content and validation decide. While such a field
+      // remains and cannot be told apart, the item waits for the person.
+      own.gone = (rows, node, item) =>
+        !node.isConnected &&
+        !rows.some((row) => holds(row, node)) &&
+        !own.unclaimed(rows, item).length;
+      // An item the person still has to settle; given a field it cannot tell
+      // from another, such an item takes it first.
+      const waits = (item) =>
+        !(item.reviewed || item.userAnswered) &&
+        !!(item.needsConfirmation || item.needsInput || item.failure);
+      // Follow a re-mounted control to the field it now is (see own.rows).
+      const followTo = (book, node, item, row, guessed) => {
+        if (
+          book &&
+          book.peek(row.node) !== item.record &&
+          !book.adopt?.(item.record, row.node)
+        )
+          return;
+        own.items = new Map(
+          [...own.items].map(([key, value]) => [
+            key === node ? row.node : key,
+            value,
+          ]),
+        );
+        item.signature = null;
+        item.schema = null;
+        // What the person reviewed was the earlier control: a replacement with
+        // other options or another requiredness, or one told apart from
+        // another field only by position that shows something else, waits for
+        // them again.
+        const reshaped = fieldShape(row) !== item.fieldShape;
+        if (
+          reshaped ||
+          (guessed &&
+            item.seenRaw !== undefined &&
+            stableStringify(row.raw) !== item.seenRaw)
+        ) {
+          item.fieldShape = fieldShape(row);
+          item.reviewed = item.userAnswered = false;
+          item.needsConfirmation = true;
+          // Confirmation accepts it only once the person has reviewed it.
+          const card = book?.peek(row.node)?.card;
+          if (card) card.shape = "";
+        }
+        if (reader.response(row)?.response !== item.originalResponse)
+          item.needsConfirmation = true;
+        node.removeAttribute("data-jobs-ai-review");
+        row.node.setAttribute("data-jobs-ai-review", reviewMark(item));
+        JobsAnswerMemory?.followReview?.(node, row.node);
+        JobsDiagnostics?.note("auto_review_field_followed", row.node, item.id);
+      };
+      // Reviewed controls the page re-mounted, followed by field identity to
+      // the fields no other item and no other ledger record holds: the one
+      // the ledger moved an item's own record to; then the fields still
+      // showing what an item last showed (equal ones in page order, to the
+      // items still waiting for the person first); then the rest in page
+      // order. Only the one replacement of the one control of its identity
+      // that left the page keeps what was reviewed whatever it shows (a
+      // reshaped one still waits); any other follow that shows something else
+      // waits for the person again. Items left without a field are gone.
       own.rows = () => {
         const rows = reader.scan();
         if (!root.isConnected || location.href !== own.url) return rows;
         const book = JobsFormPipeline.ledgerFor?.(root);
-        for (const [node, item] of [...own.items]) {
-          if (node.isConnected) continue;
-          const row = JobsControlFields.follow(rows, node, item.fieldKey);
-          if (
-            !row ||
-            fieldShape(row) !== item.fieldShape ||
-            own.items.has(row.node) ||
-            (book && book.peek(row.node) !== item.record)
-          )
-            continue;
-          // Follow the scanner's unique field and the run's existing ledger.
-          // A replacement always retires drafts for the old DOM revision.
-          own.items = new Map(
-            [...own.items].map(([key, value]) => [
-              key === node ? row.node : key,
-              value,
-            ]),
+        const lost = new Map();
+        for (const [node, item] of own.items)
+          if (!node.isConnected && item.fieldKey)
+            lost.set(item.fieldKey, [
+              ...(lost.get(item.fieldKey) || []),
+              [node, item],
+            ]);
+        for (const [key, entries] of lost) {
+          const records = new Set(entries.map(([, item]) => item.record));
+          let free = rows.filter((row) => {
+            if (
+              JobsControlFields.fieldKey(row) !== key ||
+              own.items.has(row.node)
+            )
+              return false;
+            const record = book?.peek(row.node);
+            return !record || records.has(record);
+          });
+          const guessed =
+            entries.length !== 1 ||
+            free.length !== 1 ||
+            !!book?.lost?.(key).some((record) => !records.has(record));
+          const pairs = [];
+          let left = [];
+          const take = (entry, row) => {
+            pairs.push([entry, row]);
+            free = free.filter((value) => value !== row);
+          };
+          for (const entry of entries) {
+            const row = book
+              ? free.find((row) => book.peek(row.node) === entry[1].record)
+              : null;
+            if (row) take(entry, row);
+            else left.push(entry);
+          }
+          const shown = (row) => stableStringify(row.raw);
+          for (const value of new Set(left.map(([, item]) => item.seenRaw))) {
+            if (value === undefined) continue;
+            const same = free.filter((row) => shown(row) === value),
+              alike = left
+                .filter(([, item]) => item.seenRaw === value)
+                .sort((a, b) => Number(waits(b[1])) - Number(waits(a[1])));
+            alike
+              .slice(0, same.length)
+              .forEach((entry, index) => take(entry, same[index]));
+          }
+          left = left.filter(
+            (entry) => !pairs.some(([taken]) => taken === entry),
           );
-          item.signature = null;
-          item.schema = null;
-          if (reader.response(row)?.response !== item.originalResponse)
-            item.needsConfirmation = true;
-          node.removeAttribute("data-jobs-ai-review");
-          row.node.setAttribute("data-jobs-ai-review", reviewMark(item));
-          JobsAnswerMemory?.followReview?.(node, row.node);
-          JobsDiagnostics?.note(
-            "auto_review_field_followed",
-            row.node,
-            item.id,
-          );
+          left.slice(0, free.length).forEach((entry) => take(entry, free[0]));
+          for (const [[node, item], row] of pairs)
+            followTo(book, node, item, row, guessed);
         }
         return reviewRows(rows, own.items);
       };
@@ -168,9 +356,19 @@ export function initializeAiReview() {
           const row = rows.find((row) => row.node === node),
             record =
               row && !restingCheckbox(row, item) ? reader.response(row) : null,
-            incomplete = row && JobsControlFields.blocksCompletion(row.public);
-          item.members = row ? [node, ...(row.group || [])] : [node];
-          if ((!record && !item.omitted) || incomplete) unresolved++;
+            incomplete = row && JobsControlFields.blocksCompletion(row.public),
+            // Fields a re-mounted control may now be; the person's edits there
+            // refresh the item like its own.
+            free = row || node.isConnected ? [] : own.unclaimed(rows, item),
+            gone = !row && !node.isConnected && !free.length;
+          if (row) item.seenRaw = stableStringify(row.raw);
+          item.members = row
+            ? [node, ...(row.group || [])]
+            : [
+                node,
+                ...free.flatMap((row) => [row.node, ...(row.group || [])]),
+              ];
+          if (((!record && !item.omitted) || incomplete) && !gone) unresolved++;
           if (!record && item.omitted) omitted++;
           // A write judged lost (a slow or background page) that later shows
           // exactly the answer chosen for it landed after all; it is not the
@@ -241,8 +439,15 @@ export function initializeAiReview() {
             item.schema = schema;
             item.schemaVersion = (item.schemaVersion || 0) + 1;
           }
-          if (signature !== item.signature) {
+          // The 以后所有公司都这样答 choice the surfaces show is part of what
+          // an answer is sent against: a surface that showed another choice
+          // (one changed on the page or elsewhere since) is refused as stale
+          // and shown the current one, so a missing scope withdraws only a
+          // choice the person saw.
+          const scope = chosenGlobal(node, item) ? "global" : "";
+          if (signature !== item.signature || scope !== item.scopeShown) {
             item.signature = signature;
+            item.scopeShown = scope;
             item.version = (item.version || 0) + 1;
           }
           let editor;
@@ -308,6 +513,7 @@ export function initializeAiReview() {
                 schemaVersion: item.schemaVersion,
                 valid: !!record && !row.public.invalid,
                 disabled: own.confirming || !own.onConfirm,
+                ...(scope ? { scope: "global" } : {}),
               });
           }
           items.push({
@@ -318,14 +524,21 @@ export function initializeAiReview() {
             originalQuestion: item.question,
             evidence: item.evidence,
             // Only a value that was already there and then changed is news;
-            // filling a blank or answering in this card is not.
-            reason: unchanged
-              ? item.reason
-              : item.answerOrigin
-                ? ""
-                : item.originalResponse === undefined
-                  ? "已在网页填写，请核对"
-                  : "网页答案已变化，请核对当前内容",
+            // filling a blank or answering in this card is not. A withdrawn
+            // all-companies answer the website still holds is named first.
+            reason:
+              (!scope && item.scopeNotice) ||
+              (unchanged
+                ? item.reason
+                : item.answerOrigin
+                  ? ""
+                  : item.originalResponse === undefined
+                    ? "已在网页填写，请核对"
+                    : "网页答案已变化，请核对当前内容"),
+            // Shown on every surface, also where reasons are not.
+            ...(!scope && item.scopeNotice
+              ? { scopeNotice: item.scopeNotice }
+              : {}),
             answer: response
               ? (unchanged && item.answerZh) ||
                 { Yes: "是", No: "否" }[response] ||
@@ -336,7 +549,9 @@ export function initializeAiReview() {
                   : item.failure
                     ? item.failureLabel || "填写失败"
                     : "待补充"
-                : "控件已变化，请检查",
+                : gone
+                  ? "控件已变化，以网页当前内容为准"
+                  : "控件已变化，请在网页核对这一题",
             source:
               item.answerOrigin === "agent" || item.answerOrigin === "page-tool"
                 ? "AI 补答"
@@ -345,16 +560,25 @@ export function initializeAiReview() {
                   : response && !unchanged
                     ? "已手动修改"
                     : basis,
-            reviewState:
-              !row ||
-              incomplete ||
-              item.error ||
-              (!record && !(item.omitted && !row.public.required)) ||
-              (!(item.reviewed || item.userAnswered) &&
-                (item.needsConfirmation || !unchanged))
+            reviewState: gone
+              ? "ready"
+              : !row ||
+                  incomplete ||
+                  item.error ||
+                  (!record && !(item.omitted && !row.public.required)) ||
+                  (!(item.reviewed || item.userAnswered) &&
+                    (item.needsConfirmation || !unchanged))
                 ? "pending"
                 : "ready",
             editor,
+            // An optional question can be settled blank (保持留空).
+            ...(editor &&
+            !record &&
+            !row.public.required &&
+            row.public.requiredKnown !== false &&
+            !row.public.invalid
+              ? { canKeepBlank: true }
+              : {}),
             error:
               item.error ||
               (incomplete &&
@@ -400,7 +624,12 @@ export function initializeAiReview() {
             ? "提交前核对草稿"
             : filled || omitted
               ? `AI 补填 · ${filled} 项${omitted ? ` · 留空 ${omitted} 项` : ""}${unresolved ? ` · 待补 ${unresolved} 项` : ""}`
-              : `需要你补充 · ${own.items.size} 项`,
+              : own.items.size
+                ? `需要你补充 · ${own.items.size} 项`
+                : // Nothing to answer: the review is the step itself.
+                  actionOf(own) === "submit"
+                  ? "确认提交申请"
+                  : "确认这一步",
           // Fields outside the card are listed from `blockers`; the line only
           // carries what the list cannot say.
           status:
@@ -408,10 +637,11 @@ export function initializeAiReview() {
             (own.summary.length
               ? "统一检查这些草稿；需修改前面步骤时可先返回。"
               : own.status),
-          action: own.action || "",
+          action: actionOf(own),
           canConfirm: own.canConfirm,
           blockers: completionIssues(rows, JobsControlFields.blocksCompletion),
           items,
+          keyAnswers: keyAnswers(own, rows, items),
           expand,
         });
         return rows;
@@ -433,6 +663,7 @@ export function initializeAiReview() {
           recoveryShape = undefined,
           intended = undefined,
           intendedConfirmation = true,
+          reconfirm = undefined,
         } = {},
       ) => {
         if ([...own.items.keys()].some((node) => !node.isConnected)) own.rows();
@@ -460,6 +691,9 @@ export function initializeAiReview() {
           needsConfirmation: needsConfirmation !== false,
           recoveryOptions,
           recoveryShape,
+          // Kept with the page's review journal, so a card recovered after a
+          // restart can still renew its stale saved answer.
+          ...(reconfirm ? { reconfirm } : {}),
         });
         row.node.setAttribute(
           "data-jobs-ai-review",
@@ -471,14 +705,19 @@ export function initializeAiReview() {
         if (!root.isConnected || location.href !== own.url)
           return { error: "这份补答已过期，请检查当前页面。" };
         const rows = own.rows();
-        const node = [...own.items].find(([, item]) => item.id === id)?.[0];
+        const [node, item] =
+          [...own.items].find(([, item]) => item.id === id) || [];
         const outside = own.presentation?.blockers?.some(
           (issue) => issue.fieldId === id,
         );
         return locateField(
           rows.find(
             (row) => row.node === node || (outside && row.public.id === id),
-          ),
+          ) ||
+            // A re-mounted control not yet told apart: where it may be now.
+            (node && !node.isConnected
+              ? own.unclaimed(rows, item)[0]
+              : undefined),
         );
       };
       let queued = false;
@@ -531,6 +770,11 @@ export function initializeAiReview() {
       };
       document.addEventListener("input", refresh, true);
       document.addEventListener("change", refresh, true);
+      // A field's 以后所有公司都这样答 choice changed on another surface (beside
+      // 生成回答, a confirmed answer): the card and console show it.
+      const stopScope = JobsAnswerMemory?.onScopeChange?.((node) => {
+        if (affected(node)) refresh();
+      });
       // Workday can commit/remove a pill without an input/change event.
       const observer = new MutationObserver((records) => {
         if (
@@ -562,6 +806,7 @@ export function initializeAiReview() {
       own.dispose = () => {
         own.recovery.clear();
         observer.disconnect();
+        stopScope?.();
         document.removeEventListener("input", refresh, true);
         document.removeEventListener("change", refresh, true);
         for (const node of own.items.keys())
@@ -639,7 +884,17 @@ export function initializeAiReview() {
         own.refresh();
         return { error: item.error };
       }
-      const expected = item.signature;
+      const expected = item.signature,
+        // The 以后所有公司都这样答 choice the surface showed for this answer.
+        shownGlobal = chosenGlobal(node, item);
+      // 以后所有公司都这样答 is the person's explicit choice for this answer.
+      const memory = {
+        requireReview: true,
+        learn: origin === "person",
+        origin,
+        scope: payload?.scope === "global" ? "global" : undefined,
+        via: "review",
+      };
       const reviewed = (currentRow) => {
         const card = JobsFormPipeline.ledgerFor(own.root)?.peek(node)?.card;
         if (card) card.shape = reviewShape(currentRow);
@@ -662,15 +917,68 @@ export function initializeAiReview() {
         // draft. Keep freshness/context validation and ordinary confirmation.
         if (payload.acceptCurrent === true) {
           row = own.reader.scan().find((row) => row.node === node);
+          // The card's 以后所有公司都这样答 toggle alone (scopeOnly) changes
+          // only where the answer is saved; it never accepts the answer.
+          const scopeOnly = payload.scopeOnly === true;
+          // An optional question the person keeps blank (保持留空) is settled
+          // as it is; there is no answer to save.
+          if (
+            !scopeOnly &&
+            row &&
+            !row.public.invalid &&
+            !row.public.required &&
+            row.public.requiredKnown !== false &&
+            !own.reader.response(row)
+          ) {
+            reviewed(row);
+            item.omitted = true;
+            return { ok: true };
+          }
           if (!row || row.public.invalid || !own.reader.response(row))
             throw Error("网页当前答案仍需检查，请先完成该题。");
-          if (
-            origin === "person" &&
-            own.reader.response(row)?.response !== item.originalResponse
-          )
-            captureCorpusPage(node);
-          reviewed(row);
-          return { ok: true };
+          if (!scopeOnly) {
+            if (
+              origin === "person" &&
+              own.reader.response(row)?.response !== item.originalResponse
+            )
+              captureCorpusPage(node);
+            reviewed(row);
+          }
+          // Choosing 以后所有公司都这样答 for the page's answer saves it, once
+          // confirmed, like an answer written from this card; it keeps the
+          // entry it replaced (not one a choice made here wrote). Withdrawing
+          // the choice the surface showed undoes whichever surface made it:
+          // this card's answer is saved for this company again, a choice made
+          // here for the page's answer gives back the entry it replaced, and
+          // one made beside 生成回答 is withdrawn as there. An all-companies
+          // answer already saved for the field is named on every path. The
+          // choice the page already holds stays as it is.
+          const shown = chosenGlobal(node, item);
+          if (memory.scope && memory.learn) {
+            if (!shown) {
+              const entry = JobsAnswerMemory?.peekReview?.(node) ?? null;
+              if (!(entry?.learn && entry.scope === "global"))
+                item.heldReview = entry;
+              JobsAnswerMemory?.remember(item.question, node, memory);
+              item.globalChosen = true;
+            }
+            item.scopeNotice = "";
+          } else if (shown) {
+            const entry = JobsAnswerMemory?.peekReview?.(node);
+            if (entry && item.personWrote)
+              JobsAnswerMemory?.remember(item.question, node, memory);
+            else if (entry)
+              JobsAnswerMemory?.restoreReview?.(node, item.heldReview);
+            else JobsAnswerMemory?.withdrawGlobal?.(node);
+            if (JobsAnswerMemory?.savedGlobal?.(node))
+              item.scopeNotice = withdrawnGlobal;
+            item.globalChosen = false;
+            item.heldReview = null;
+          }
+          return {
+            ok: true,
+            ...(item.scopeNotice ? { notice: item.scopeNotice } : {}),
+          };
         }
         // The person's answer goes through the run's one write, as decider "user".
         const written = await JobsFormPipeline.write(
@@ -698,11 +1006,18 @@ export function initializeAiReview() {
           captureCorpusPage(node);
         // Recovery options belong to the editor; review the live readback.
         reviewed(after);
-        JobsAnswerMemory?.remember(item.question, node, {
-          requireReview: true,
-          learn: origin === "person",
-          origin,
-        });
+        // An answer written here without the choice the surface showed
+        // withdraws it; an all-companies answer already saved is named.
+        if (
+          !memory.scope &&
+          shownGlobal &&
+          JobsAnswerMemory?.releaseGlobal?.(node)
+        )
+          item.scopeNotice = withdrawnGlobal;
+        JobsAnswerMemory?.remember(item.question, node, memory);
+        item.personWrote = memory.learn;
+        item.globalChosen = !!memory.scope && memory.learn;
+        if (item.globalChosen) item.scopeNotice = "";
         note(
           source === "remote"
             ? "auto_review_remote_answer"
@@ -724,10 +1039,15 @@ export function initializeAiReview() {
         if (active === own) own.refresh();
       }
     }
-    async function confirm({ canProceed = () => true, source = "user" } = {}) {
+    async function confirm({
+      canProceed = () => true,
+      source = "user",
+      step = undefined,
+    } = {}) {
       const own = active;
       if (!own || own.confirming || !own.onConfirm) return false;
       own.confirmationError = "";
+      own.stepChanged = "";
       own.confirming = own.draining = true;
       own.refresh();
       try {
@@ -737,13 +1057,31 @@ export function initializeAiReview() {
         if (active !== own || own.busy || !own.onConfirm) return false;
         if (!canProceed()) throw Error("补答命令已过期或页面已变化");
         own.busy = true;
+        const rows = own.rows();
         const result = await own.onConfirm(
-          [...own.items.keys()],
+          [...own.items]
+            .filter(([node, item]) => !own.gone(rows, node, item))
+            .map(([node]) => node),
           () => own.dispose(),
           {
             canProceed,
+            // The step the person confirmed, pinned through to the click: a
+            // different one adopted meanwhile is shown again, not taken, and
+            // the review says why it waits for another confirmation.
+            ...(step
+              ? {
+                  step: {
+                    ...step,
+                    changed: (action) => {
+                      own.stepChanged = action;
+                      own.confirmationError = stepChange(action);
+                    },
+                  },
+                }
+              : {}),
           },
         );
+        if (own.stepChanged) return false;
         return result !== false || active !== own;
       } catch (error) {
         own.confirmationError = error.message || "无法确认，请检查页面。";
@@ -755,6 +1093,35 @@ export function initializeAiReview() {
         own.confirming = own.draining = false;
         if (active === own) own.refresh();
       }
+    }
+    const stepChange = (next) =>
+      next === "submit"
+        ? "下一步会提交申请，请核对后用鼠标点击确认。"
+        : "下一步已变化，请核对后再确认。";
+    // The person confirms the step a surface showed them (`action`; `keyboard`
+    // when a key press sent it). A step adopted since then (a submit attached
+    // to a fill review) is shown first, never taken, and a key press never
+    // confirms a submit. Questions the page revealed during confirmation join
+    // this review; the reply says how many, so the console can queue them.
+    async function confirmStep(payload) {
+      const own = active;
+      if (!own) return { error: "这份补答已过期，请检查当前页面。" };
+      const before = own.items.size,
+        shown = payload?.action,
+        next = actionOf(own) || "fill",
+        keyboard = payload?.keyboard === true;
+      if (
+        (typeof shown === "string" && shown !== next) ||
+        (keyboard && next === "submit")
+      ) {
+        own.refresh();
+        return { error: stepChange(next) };
+      }
+      const ok = await confirm({ step: { action: next, keyboard } });
+      if (own.stepChanged) return { error: stepChange(own.stepChanged) };
+      return !ok && active === own && own.items.size > before
+        ? { ok, added: own.items.size - before }
+        : { ok };
     }
     function block(event) {
       if (
@@ -815,7 +1182,7 @@ export function initializeAiReview() {
         return;
       }
       if (message.action === "confirm") {
-        confirm().then((ok) => reply({ ok }));
+        confirmStep(message.payload).then(reply);
         return true;
       }
       if (message.action === "options") {
@@ -844,7 +1211,7 @@ export function initializeAiReview() {
         return {
           id: own.id,
           ready: !own.busy && !!own.onConfirm,
-          action: own.action || "fill",
+          action: actionOf(own) || "fill",
           items: [...own.items].map(([node, item]) => ({
             itemId: item.id,
             fieldId: rows.find((row) => row.node === node)?.public.id || "",
@@ -860,7 +1227,11 @@ export function initializeAiReview() {
       },
       async remoteConfirm(root, reviewId, canProceed) {
         if (!onPage(root) || active.id !== reviewId) return false;
-        return confirm({ canProceed, source: "remote" });
+        return confirm({
+          canProceed,
+          source: "remote",
+          step: { action: actionOf(active) || "fill", keyboard: false },
+        });
       },
       add(root, reader, row, options) {
         if (active && active.root !== root)
@@ -896,6 +1267,18 @@ export function initializeAiReview() {
       release(root) {
         if (active?.root === root) active.dispose();
       },
+      // The run changed what confirming leads to (adoptNavigation): show it.
+      update(root) {
+        if (onPage(root) && !active.hidden) active.refresh();
+      },
+      // A review shown again for a step the run adopted after the person
+      // confirmed another one says so until its own confirmation.
+      stepChanged(root, action) {
+        if (!onPage(root)) return;
+        active.confirmationError = stepChange(action);
+        if (!active.hidden) active.refresh();
+      },
+      // `action` is the click confirming leads to, or a function reading it.
       ready(onConfirm, action, { validate = undefined } = {}) {
         if (!active) return;
         active.hidden = false;

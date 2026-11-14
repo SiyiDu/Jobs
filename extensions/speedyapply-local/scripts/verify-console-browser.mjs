@@ -19,6 +19,8 @@ const browser = await chromium.launch({
   headless: true,
 });
 const errors = [];
+// Digits and Enter wait until an item has been shown for a moment.
+const ARMED = 750;
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
@@ -27,10 +29,12 @@ try {
   await page.route(/^https?:/, (route) => route.abort());
   await page.addInitScript(() => {
     const listeners = new Set(),
+      removedListeners = new Set(),
       closed = new Set();
     const event = { addListener() {}, removeListener() {} };
     const item = (id, question, editor) => ({
       id,
+      fieldId: "field-" + id,
       question,
       originalQuestion: question,
       answer: "待补充",
@@ -48,89 +52,122 @@ try {
       valid: false,
       disabled: false,
     });
+    const tab = (tabId, title, company, extra) => ({
+      tabId,
+      windowId: 3,
+      index: tabId,
+      title,
+      jobTitle: title,
+      company,
+      url: "https://example.invalid/job/" + tabId,
+      operator: "person",
+      profileName: "Synthetic Intern",
+      profileId: "synthetic-intern",
+      reviewPending: false,
+      review: null,
+      ...extra,
+    });
+    const review = (id, action, items, extra = {}) => ({
+      reviewPending: true,
+      status: { id: "s" + id, phase: "ai-review", text: "等待审核" },
+      review: {
+        id: "r" + id,
+        documentId: "d" + id,
+        data: {
+          id: "r" + id,
+          title: "检查回答",
+          status: "",
+          action,
+          canConfirm: true,
+          items,
+          ...extra,
+        },
+      },
+    });
     const rows = [
-      {
-        tabId: 1,
-        windowId: 3,
-        index: 1,
-        title: "Example · Software Engineer Intern",
-        url: "https://example.invalid/job/1",
-        operator: "person",
-        profileName: "Synthetic Intern",
-        status: { phase: "ai-review", text: "等待审核" },
-        reviewPending: true,
-        review: {
-          id: "r1",
-          documentId: "d1",
-          data: {
-            id: "r1",
-            canConfirm: true,
-            items: [
-              item("0", "介绍你的项目", editor("textarea", "")),
-              item(
-                "1",
-                "选择一个地区",
-                editor(
-                  "select",
-                  "",
-                  Array.from({ length: 25 }, (_, i) => ({
-                    value: String(i),
-                    label: "Synthetic region " + i,
-                  })),
-                ),
+      tab(
+        1,
+        "Software Engineer Intern",
+        "Example One",
+        review(
+          1,
+          "next",
+          [
+            item("0", "介绍你的项目", editor("textarea", "")),
+            item(
+              "1",
+              "选择一个地区",
+              editor(
+                "select",
+                "",
+                Array.from({ length: 25 }, (_, i) => ({
+                  value: String(i),
+                  label: "Synthetic region " + i,
+                })),
               ),
+            ),
+            {
+              ...item("summary-0", "提交前核对项目说明", null),
+              answer:
+                "This is a synthetic draft for reading before confirmation.",
+              source: "提交前核对的草稿",
+            },
+          ],
+          {
+            keyAnswers: [
               {
-                ...item("summary-0", "提交前核对项目说明", null),
-                answer:
-                  "This is a synthetic draft for reading before confirmation.",
-                source: "提交前核对的草稿",
+                fieldId: "field-9",
+                question: "Will you require sponsorship?",
+                answer: "否",
+                source: "依据档案",
+                onCard: false,
               },
             ],
           },
+        ),
+      ),
+      tab(
+        2,
+        "Developer Tools Engineer",
+        "Example Two",
+        review(2, "submit", [
+          item(
+            "0",
+            "选择希望参与的方向",
+            editor(
+              "multiple",
+              [],
+              [
+                { value: "dev", label: "Developer tools" },
+                { value: "infra", label: "Infrastructure" },
+              ],
+            ),
+          ),
+        ]),
+      ),
+      tab(3, "Completed application", "Example Three", {
+        status: { id: "s3", phase: "confirmed", text: "投递成功" },
+      }),
+      // Stopped for missing answers on a started run: prepared once.
+      tab(5, "Data Engineer Intern", "Example Five", {
+        status: {
+          id: "s5",
+          phase: "complete-required",
+          text: "有必填未答，请在网页补全",
+          canFill: true,
+          run: "started",
         },
-      },
-      {
-        tabId: 2,
-        windowId: 4,
-        index: 2,
-        title: "Example · Developer Tools Engineer",
-        url: "https://example.invalid/job/2",
-        operator: "agent",
-        profileName: "Synthetic Newgrad",
-        status: { phase: "ai-review", text: "等待审核" },
-        reviewPending: true,
-        review: {
-          id: "r2",
-          documentId: "d2",
-          data: {
-            id: "r2",
-            canConfirm: true,
-            items: [
-              item(
-                "0",
-                "选择希望参与的方向",
-                editor(
-                  "multiple",
-                  [],
-                  [
-                    { value: "dev", label: "Developer tools" },
-                    { value: "infra", label: "Infrastructure" },
-                  ],
-                ),
-              ),
-            ],
-          },
+      }),
+      // Paused by the person: never prepared by the console.
+      tab(6, "Paused application", "Example Six", {
+        status: {
+          id: "s6",
+          phase: "complete-required",
+          text: "有必填未答，请在网页补全",
+          canFill: true,
+          run: "paused",
         },
-      },
-      {
-        tabId: 3,
-        windowId: 3,
-        index: 3,
-        title: "Example · Completed application",
-        url: "https://example.invalid/job/3",
-        status: { phase: "confirmed", text: "投递成功" },
-        review: null,
-      },
+      }),
     ];
     const notify = (tabId) =>
       listeners.forEach((fn) =>
@@ -139,38 +176,41 @@ try {
     const fixture = {
       commands: [],
       reads: [],
-      emptyChoices() {
-        rows[1].review.data.items = [
-          item("empty", "需要加载的选项", editor("options", "")),
-        ];
+      // Another page changes while the person answers here.
+      grow() {
+        rows[1].review.data.items.push(
+          item("1", "另一页新出现的问题", editor("textarea", "")),
+        );
         notify(2);
       },
+      // The page changes the current question's options under the person.
       bump() {
-        rows[0].review.data.items[0].editor.version++;
+        rows[0].review.data.items[1].editor.version++;
         notify(1);
+      },
+      // The page reloads: its records disappear for a moment.
+      reload(id, ms) {
+        closed.add(id);
+        notify();
+        setTimeout(() => {
+          closed.delete(id);
+          notify();
+        }, ms);
       },
       close(id) {
         closed.add(id);
-        notify(id);
-      },
-      add() {
-        rows.push({
-          ...structuredClone(rows[1]),
-          tabId: 4,
-          index: 4,
-          title: "Example · New questions",
-          review: {
-            ...structuredClone(rows[1].review),
-            id: "r4",
-            documentId: "d4",
-          },
-        });
-        notify(4);
+        removedListeners.forEach((fn) => fn(id));
       },
     };
     globalThis.fixture = fixture;
     const chrome = {
-      tabs: { onRemoved: event, onUpdated: event },
+      tabs: {
+        onRemoved: {
+          addListener: (fn) => removedListeners.add(fn),
+          removeListener: (fn) => removedListeners.delete(fn),
+        },
+        onUpdated: event,
+      },
       runtime: {
         id: "fixture",
         onMessage: {
@@ -196,26 +236,11 @@ try {
           if (message.type === "jobs:console-focus")
             return { data: { ok: true, located: true } };
           const row = rows.find((entry) => entry.tabId === message.tabId);
+          if (message.type === "jobs:panel-status-action") return { ok: true };
           if (message.type === "jobs:review-action") {
-            if (message.action === "options") {
-              const item = row.review.data.items.find(
-                (entry) => entry.id === message.itemId,
-              );
-              if (message.payload.version !== item.editor.version)
-                return { error: "题目已变化" };
-              if (message.payload.query !== "Example")
-                return { error: "暂未找到选项，可输入更具体的关键词再加载。" };
-              item.editor = {
-                ...item.editor,
-                kind: "buttons",
-                version: item.editor.version + 1,
-                options: [
-                  { value: "north", label: "Example North" },
-                  { value: "south", label: "Example South" },
-                ],
-              };
-            } else if (message.action === "answer") {
-              const item = row.review.data.items.find(
+            const data = row.review.data;
+            if (message.action === "answer") {
+              const item = data.items.find(
                 (entry) => entry.id === message.itemId,
               );
               if (message.payload.version !== item.editor.version)
@@ -225,14 +250,14 @@ try {
               item.editor.valid = true;
               item.reviewState = "ready";
               item.answer = String(message.payload.value);
-              item.source = row.operator === "person" ? "你的回答" : "AI 补答";
+              item.source = "你的回答";
             } else if (message.action === "confirm") {
               row.review = null;
               row.reviewPending = false;
-              row.status = {
-                phase: "page-complete",
-                text: "请检查后点下一步或提交",
-              };
+              row.status =
+                data.action === "submit"
+                  ? { id: "done", phase: "confirmed", text: "投递成功" }
+                  : { id: "next", phase: "in-progress", text: "正在填写" };
             }
             notify(row.tabId);
             return { ok: true };
@@ -247,67 +272,114 @@ try {
     });
   });
   await page.goto(pathToFileURL(path.join(stage, "console.html")).href);
+  const card = page.locator(".console-card");
+  const commands = (filter) =>
+    page.evaluate(
+      (filter) =>
+        fixture.commands.filter(
+          (cmd) => !filter || cmd.action === filter || cmd.type === filter,
+        ),
+      filter,
+    );
   const text = page.getByRole("textbox", { name: "介绍你的项目" });
   await text.waitFor();
-  await text.fill("Synthetic draft retained between pages.");
-  const selectPage = (title) =>
-    page.locator(".console-list-item").filter({ hasText: title }).click();
-  await selectPage("Developer Tools Engineer");
-  await page
-    .getByRole("button", { name: "Developer tools", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Developer tools（已选）", exact: true })
-    .waitFor();
-  await selectPage("Software Engineer Intern");
+  await card.getByText("本页第 1/2 题").waitFor();
+  // Automatic preparation: once for the started page, never for the paused.
+  await page.waitForTimeout(400);
+  const prepared = await commands("jobs:panel-status-action");
+  assert.deepEqual(
+    prepared.map((cmd) => cmd.tabId),
+    [5],
+  );
+
+  // Refreshes and other pages never move the current item or the focus.
+  await text.click();
+  await text.fill("Synthetic draft written in the console.");
+  await page.evaluate(() => fixture.grow());
+  await page.evaluate(() => fixture.reload(1, 400));
+  await card.getByText("页面正在加载…").waitFor();
+  await card.getByText("页面正在加载…").waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    ),
+    "介绍你的项目",
+    "focus stays in the answer being typed",
+  );
   assert.equal(
     await text.inputValue(),
-    "Synthetic draft retained between pages.",
+    "Synthetic draft written in the console.",
   );
-  await selectPage("Developer Tools Engineer");
+  await page.waitForTimeout(ARMED);
+  await text.press("ControlOrMeta+Enter");
+  const search = page.getByRole("textbox", { name: "筛选选项" });
+  await search.waitFor();
+  await card.getByText("本页第 2/2 题").waitFor();
+
+  // A change under the person is said, never skipped.
+  await page.evaluate(() => fixture.bump());
+  await card.getByText("这道题在网页上已变化").waitFor();
+  await page.waitForTimeout(ARMED);
+  await search.press("Enter");
+  await card.getByText("这道题在网页上已变化").waitFor({ state: "detached" });
+  await search.fill("region 24");
+  const before = (await commands()).length;
+  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.equal(
+    (await commands()).length,
+    before,
+    "IME confirmation never fills",
+  );
+  await page.waitForTimeout(ARMED);
+  await search.press("Enter");
+
+  // The page's confirmation: key answers, drafts to read, Enter confirms.
+  await page.locator('.console-card[data-kind="confirm"]').waitFor();
+  await card.getByText("Will you require sponsorship?").waitFor();
+  await page.waitForTimeout(ARMED);
+  await page.keyboard.press("Enter");
+  await page.getByText("请先读完草稿").first().waitFor();
+  assert.equal((await commands("confirm")).length, 0);
+  await page.getByRole("button", { name: "我已读完草稿" }).click();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.waitForTimeout(ARMED);
+  await page.keyboard.press("Enter");
+  await page.getByText("已确认「Software Engineer Intern」").waitFor();
+  assert.equal((await commands("confirm")).length, 1);
+
+  // The next page submits: Enter never confirms it, only a pointer click.
+  await card.getByText("选择希望参与的方向").waitFor();
+  await page.waitForTimeout(ARMED);
+  await page.keyboard.press("1");
   await page
     .getByRole("button", { name: "Developer tools（已选）", exact: true })
     .waitFor();
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Developer tools（已选）", exact: true })
-      .count(),
-    1,
-    "multi-choice drafts survive changing pages",
-  );
-  await selectPage("Software Engineer Intern");
-  await page.evaluate(() => fixture.bump());
-  await page.waitForTimeout(300);
-  await page.getByRole("button", { name: /^填入/ }).click();
-  await page.getByRole("alert").filter({ hasText: "页面选项已变化" }).waitFor();
-  await page.getByRole("button", { name: /^填入/ }).click();
-  assert.equal(
-    await page.evaluate(
-      () =>
-        fixture.commands.filter((cmd) => cmd.action === "answer").at(-1).payload
-          .version,
-    ),
-    1,
-    "a rejected draft is never silently rebased",
-  );
-  await text.fill("Reviewed against the new page version.");
-  await page.getByRole("button", { name: /^填入/ }).click();
-  const search = page.getByRole("textbox", { name: "筛选选项" });
-  await search.waitFor();
-  await search.fill("region 24");
-  const before = await page.evaluate(() => fixture.commands.length);
-  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true });
-  assert.equal(
-    await page.evaluate(() => fixture.commands.length),
-    before,
-    "IME confirmation never submits",
-  );
-  await search.press("Enter");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Enter");
+  // The question added while the person was elsewhere comes before the
+  // confirmation.
+  await card.getByText("另一页新出现的问题").waitFor();
+  const added = page.getByRole("textbox", { name: "另一页新出现的问题" });
+  await added.fill("A synthetic answer.");
+  await page.waitForTimeout(ARMED);
+  await added.press("ControlOrMeta+Enter");
+  await page.locator('.console-card[data-kind="confirm"]').waitFor();
+  const submit = page.getByRole("button", { name: "确认并提交" });
+  await submit.waitFor();
+  const facts = await page.locator('[aria-label="将要提交"]').textContent();
+  assert.match(facts, /Example Two/);
+  assert.match(facts, /Developer Tools Engineer/);
+  assert.match(facts, /Synthetic Intern/);
+  await page.waitForTimeout(ARMED);
+  await page.keyboard.press("Enter");
   await page
-    .locator('.console-question[data-active="true"]')
-    .filter({ hasText: "提交前核对项目说明" })
+    .locator(".console-notice", { hasText: "提交只能用鼠标点击" })
     .waitFor();
-  await page.getByText("在这里回答 · 1 项", { exact: true }).waitFor();
+  await submit.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(300);
+  assert.equal((await commands("confirm")).length, 1, "keys never submit");
   await page.screenshot({
     path: path.join(output, "desktop.png"),
     fullPage: true,
@@ -330,57 +402,42 @@ try {
     ),
     "narrow viewport has no horizontal overflow",
   );
-  await page.getByRole("button", { name: "确认这些答案", exact: true }).click();
-  await page
-    .locator(".console-card-title")
-    .filter({ hasText: "Developer Tools Engineer" })
-    .waitFor();
-  await page.getByRole("button", { name: /填入所选/ }).click();
-  await page.locator(".console-settled summary").click();
-  await page.getByText("AI 补答", { exact: true }).waitFor();
-  await page.evaluate(() => fixture.add());
-  await page
-    .locator(".console-list-item")
-    .filter({ hasText: "New questions" })
-    .waitFor();
-  await page.evaluate(() => fixture.close(4));
-  await page
-    .locator(".console-list-item")
-    .filter({ hasText: "New questions" })
-    .waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await submit.click();
+  await page.getByText("已确认「Developer Tools Engineer」").waitFor();
+  assert.equal((await commands("confirm")).length, 2);
+
+  // ← shows a finished item read-only; Enter returns.
+  await page.waitForTimeout(ARMED);
+  await page.keyboard.press("ArrowLeft");
+  await page.getByText("只能查看，不能修改。").waitFor();
+  assert.equal(await page.locator(".console-editor").count(), 0);
+  await page.waitForTimeout(ARMED);
+  await page.keyboard.press("Enter");
+  await page.getByText("只能查看，不能修改。").waitFor({ state: "detached" });
+
+  // A page without a review is one thing to do on the website; a closed page
+  // hands over to the next item with a notice.
+  await page.locator('.console-card[data-kind="status"]').waitFor();
+  assert.match(await card.textContent(), /Data Engineer Intern/);
+  await card.getByRole("button", { name: "准备本页回答" }).waitFor();
+  await page.evaluate(() => fixture.close(5));
+  await page.getByText("这一页已关闭").waitFor();
+  await card.getByText("Paused application").waitFor();
+  // The progress list only shows progress.
+  const list = page.locator('nav[aria-label="投递进度"]');
+  assert.equal(await list.locator("button").count(), 0);
+  await list.getByText("已提交").first().waitFor();
   assert(
     (await page.evaluate(() => fixture.reads)).some(
       (ids) => Array.isArray(ids) && ids.length === 1,
     ),
     "announcements refresh only the changed tab",
   );
-  await page.evaluate(() => fixture.emptyChoices());
-  await selectPage("Developer Tools Engineer");
-  const optionsInput = page.getByRole("textbox", {
-    name: "需要加载的选项 搜索选项",
-  });
-  await optionsInput.waitFor();
-  const priorCommands = await page.evaluate(() => fixture.commands.length);
-  await page.getByRole("button", { name: "加载选项", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "暂未找到选项" }).waitFor();
-  await optionsInput.fill("Example");
-  await optionsInput.press("Enter");
-  await page
-    .getByRole("button", { name: "Example North", exact: true })
-    .waitFor();
-  assert.deepEqual(
-    await page.evaluate(
-      (start) => fixture.commands.slice(start).map((x) => x.action),
-      priorCommands,
-    ),
-    ["options", "options"],
-  );
-  await page
-    .getByRole("button", { name: "Example North", exact: true })
-    .click();
   assert.equal(
-    await page.evaluate(() => fixture.commands.at(-1).action),
-    "answer",
+    (await commands("jobs:panel-status-action")).length,
+    1,
+    "automatic preparation never repeats",
   );
   assert.deepEqual(errors, []);
   console.log(
@@ -388,14 +445,18 @@ try {
       ok: true,
       screenshots: output,
       checks: [
-        "empty-options-retry-without-answer-or-confirm",
-        "drafts",
-        "stale-version",
+        "auto-prepare-once",
+        "pinned-item-and-focus",
+        "reload-keeps-item",
+        "change-notice",
         "IME",
         "long-options",
-        "read-only-drafts",
-        "next-page",
-        "live-tabs",
+        "key-answers",
+        "drafts-before-confirm",
+        "conditional-question-before-confirm",
+        "submit-pointer-only",
+        "read-only-back",
+        "progress-list",
         "targeted-refresh",
         "desktop",
         "narrow",

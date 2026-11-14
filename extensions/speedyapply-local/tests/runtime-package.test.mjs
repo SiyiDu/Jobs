@@ -1151,6 +1151,45 @@ test("temporary job context retains the title through form steps and resets for 
   }
 });
 
+test("configuration tells a page to wait for a Profile choice only when autofill is on and its job has no binding", async () => {
+  const h = fixture();
+  let bound = null,
+    enabled = true,
+    asked = 0;
+  try {
+    h.w.chrome.runtime.id = "jobs";
+    h.w.chrome.runtime.onMessage = { addListener() {} };
+    h.w.chrome.runtime.onConnect = { addListener() {} };
+    h.w.chrome.storage = {
+      local: { get: async () => ({ autofillEnabled: enabled }) },
+    };
+    // needsChoice reads the binding itself, in the tab's turn: a binding of
+    // the tab's previous job does not count.
+    h.w.JobsTabProfiles = {
+      selected: async () => bound,
+      ensure: async () => bound,
+      needsChoice: async () => {
+        asked++;
+        return !bound;
+      },
+    };
+    h.w.canReadAccount = canReadAccount;
+    h.w.eval(worker);
+    const url = "https://fixture.myworkdayjobs.com/apply";
+    const sender = { id: "jobs", tab: { id: 1, url }, url, frameId: 0 };
+    const read = () => h.w.handle({ type: "getAutofillConfig" }, sender);
+    assert.equal((await read()).profileChoice, "choose");
+    bound = { id: "fixture-profile", profile: {} };
+    assert.equal((await read()).profileChoice, undefined);
+    bound = null;
+    enabled = false;
+    assert.equal((await read()).profileChoice, undefined);
+    assert.equal(asked, 2, "disabled pages never ask");
+  } finally {
+    h.close();
+  }
+});
+
 test("local account configuration does not bind a Profile, while Profile email still resolves it", async () => {
   const h = fixture();
   let binds = 0,

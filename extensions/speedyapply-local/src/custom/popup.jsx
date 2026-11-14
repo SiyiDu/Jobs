@@ -24,6 +24,10 @@ const openSite = (route) =>
   window.open(JobsBrand.website + "/#" + route, "_blank", "noreferrer");
 
 const onOff = (value) => (value ? "开" : "关");
+const kindLabel = (kind) =>
+  kind === "intern" ? "实习" : kind === "newgrad" ? "全职" : "未识别";
+const tagLabel = (tag) =>
+  tag === "internship" ? "实习" : tag === "newgrad" ? "全职" : "未设标签";
 // The switches this page runs with, named as the website's 页面流程 group.
 function flowSummary(settings) {
   if (!settings) return "在网站设置页修改";
@@ -87,6 +91,8 @@ export function Popup() {
   const waiting = pages.filter((tab) => tab.reviewPending).length;
   const [versionNotice, setVersionNotice] = useState("");
   const [dialog, setDialog] = useState(null);
+  // The Profile to switch to once the person confirms stopping this run.
+  const [switchTo, setSwitchTo] = useState(null);
   const [panel, setPanel] = useState(null);
   const agent = !!panel?.operator && panel.operator.mode !== "person";
   useEffect(() => {
@@ -223,13 +229,8 @@ export function Popup() {
           <div className="popup-section-heading">
             <div className="popup-profile-text">
               <p className="popup-profile-line">
-                本页：
-                {profile.kind === "intern"
-                  ? "实习"
-                  : profile.kind === "newgrad"
-                    ? "全职"
-                    : "待识别"}
-                {profile.profileName ? `（${profile.profileName}）` : ""}
+                岗位：{kindLabel(profile.jobKind)} · 资料：
+                {profile.profileName || (profile.needsChoice ? "待选择" : "—")}
               </p>
               {profile.bound && (
                 <p
@@ -240,27 +241,72 @@ export function Popup() {
                 </p>
               )}
             </div>
-            <Button
-              size="sm"
-              variant="tertiary"
-              isDisabled={
-                profile.busy ||
-                !profile.available ||
-                !profile.choices?.[
-                  profile.kind === "intern" ? "newgrad" : "intern"
-                ]
-              }
-              onPress={() =>
-                void profiles.current.choose(
-                  profile.kind === "intern" ? "newgrad" : "intern",
-                )
-              }
-            >
-              改为{profile.kind === "intern" ? "全职" : "实习"}
-            </Button>
+            {/* Any live Profile can serve this page; the job keeps its kind. */}
+            <Dropdown>
+              <Button
+                size="sm"
+                variant={profile.needsChoice ? "primary" : "tertiary"}
+                isDisabled={
+                  profile.busy ||
+                  !profile.available ||
+                  !profile.page ||
+                  !profile.options?.length
+                }
+              >
+                {profile.needsChoice ? "选择资料" : "更换资料"}
+              </Button>
+              <Dropdown.Popover className="popup-menu">
+                <Dropdown.Menu
+                  aria-label="本页资料"
+                  selectionMode="single"
+                  selectedKeys={profile.profileId ? [profile.profileId] : []}
+                  onAction={(key) => {
+                    const id = String(key);
+                    if (id === "jobs:new-profile")
+                      openSite(
+                        "/profile/new" +
+                          (profile.jobKind
+                            ? "?tag=" +
+                              (profile.jobKind === "intern"
+                                ? "internship"
+                                : "newgrad")
+                            : ""),
+                      );
+                    else if (profile.running || profile.paused) {
+                      setSwitchTo(
+                        profile.options.find((option) => option.id === id),
+                      );
+                      setDialog("profile");
+                    } else void profiles.current.choose(id);
+                  }}
+                >
+                  {(profile.options || []).map((option) => (
+                    <Dropdown.Item
+                      key={option.id}
+                      id={option.id}
+                      textValue={option.profileName}
+                    >
+                      <div className="popup-menu-text">
+                        <Label>{option.profileName}</Label>
+                        <Description>
+                          {tagLabel(option.tag)}
+                          {option.isDefault ? " · 默认" : ""}
+                        </Description>
+                      </div>
+                    </Dropdown.Item>
+                  ))}
+                  <Dropdown.Item id="jobs:new-profile" textValue="新建资料">
+                    <Label>新建资料…</Label>
+                  </Dropdown.Item>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
           </div>
-          {/* Routine binding notes stay quiet; only an unbound or failed read needs words. */}
-          {(profile.error || !profile.available || profile.bound === false) && (
+          {/* Routine binding notes stay quiet; only an unbound, waiting or failed read needs words. */}
+          {(profile.error ||
+            !profile.available ||
+            profile.bound === false ||
+            profile.needsChoice) && (
             <p
               id="jobs-profile-hint"
               className="popup-hint"
@@ -284,12 +330,54 @@ export function Popup() {
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>
-                {dialog === "account" ? "登录账号" : "当前岗位"}
+                {dialog === "account"
+                  ? "登录账号"
+                  : dialog === "profile"
+                    ? "更换资料"
+                    : "当前岗位"}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
               {dialog === "account" ? (
                 <PopupAccount />
+              ) : dialog === "profile" ? (
+                <section className="popup-section" aria-label="更换资料">
+                  {profile.running ? (
+                    <p>
+                      本页正在填写。改用“{switchTo?.profileName}
+                      ”会停止本次填写，已填的内容保留；之后点「继续」用新资料接着填。
+                    </p>
+                  ) : (
+                    <p>
+                      本页已用“{profile.profileName}
+                      ”填了一部分，这些内容不会自动改回。改用“
+                      {switchTo?.profileName}
+                      ”后，点「继续」只用新资料填其余的题；请核对已填的答案。
+                    </p>
+                  )}
+                  <div className="panel-actions">
+                    <Button
+                      variant="secondary"
+                      onPress={() => {
+                        setDialog(null);
+                        setSwitchTo(null);
+                      }}
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      variant="primary"
+                      onPress={() => {
+                        const id = switchTo?.id;
+                        setDialog(null);
+                        setSwitchTo(null);
+                        if (id) void profiles.current.choose(id, true);
+                      }}
+                    >
+                      {profile.running ? "停止并更换" : "更换"}
+                    </Button>
+                  </div>
+                </section>
               ) : (
                 <section
                   id="jobs-current-job"

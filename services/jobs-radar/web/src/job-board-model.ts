@@ -30,12 +30,31 @@ export type Job = {
   tier_reasons: { label: string; quote: string }[];
   salary: { min: number | null; max: number | null; period: string } | null;
   review: null | {
+    reason: string;
     detail: string;
+    reviewed_at: number | null;
     manual_keep: number;
-    expires_at: number;
     evidence: Evidence[];
   };
 };
+// The rule behind each deletion, named by the reason code stored with it.
+// Short enough for the list column; the stored detail explains the case.
+const removalLabels = new Map([
+  ["manual", "手动删除"],
+  ["phd", "仅限博士"],
+  ["data_analyst", "Data Analyst"],
+  ["data_science", "Data Science"],
+  ["non_us_only", "仅限美国以外"],
+  ["no_sponsorship", "不提供担保"],
+  ["citizenship", "要求公民身份"],
+  ["clearance", "要求安全许可"],
+  ["off_target_role", "非目标岗位"],
+  ["DNE", "页面不存在"],
+  ["job_closed", "岗位已关闭"],
+  ["applications_closed", "停止接收申请"],
+]);
+export const removalLabel = (reason: string | null | undefined) =>
+  removalLabels.get(reason || "") || "其他规则";
 export type UndoTarget = { id: string; version: number };
 export type Listing = {
   groups: Record<string, number>;

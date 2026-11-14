@@ -331,3 +331,59 @@ test("the website opens the answer console only through its own window message",
     w.close();
   }
 });
+
+test("job links carry the Profile the board shows, and the opened link is marked launched", async () => {
+  const dom = new JSDOM(
+      '<a data-jobs-id="aaaaaaaaaaaaaaaaaaaaaaaa" data-jobs-kind="newgrad" data-jobs-profile="profile-one" href="https://ats.example/ng">投递</a>',
+      { url: origin, runScripts: "outside-only" },
+    ),
+    w = dom.window;
+  const links = [],
+    handlers = {};
+  const add = w.document.addEventListener.bind(w.document);
+  w.document.addEventListener = (type, fn, ...rest) => {
+    handlers[type] = fn;
+    add(type, fn, ...rest);
+  };
+  w.AbortSignal = AbortSignal;
+  w.postMessage = () => {};
+  w.fetch = async () => ({ ok: false, json: async () => ({}) });
+  w.chrome = {
+    runtime: {
+      id: "fixture",
+      sendMessage: async (message) => {
+        if (message.type === "jobs:site-links")
+          links.push(JSON.parse(JSON.stringify(message.links)));
+        return { connected: true, profilesConnected: true };
+      },
+      onMessage: { addListener() {} },
+    },
+  };
+  const row = {
+    jobId: "a".repeat(24),
+    kind: "newgrad",
+    url: "https://ats.example/ng",
+  };
+  try {
+    w.eval(code);
+    await tick();
+    assert.deepEqual(links, [[{ ...row, profileId: "profile-one" }]]);
+    const anchor = w.document.querySelector("a");
+    anchor.setAttribute("data-jobs-profile", "profile-two");
+    await tick();
+    await tick();
+    assert.deepEqual(links.at(-1), [{ ...row, profileId: "profile-two" }]);
+    handlers.click({ isTrusted: true, button: 0, target: anchor });
+    await tick();
+    assert.deepEqual(links.at(-1), [
+      { ...row, profileId: "profile-two", launched: true },
+    ]);
+    // A link without a Profile (no tagged Profile yet) is published as before.
+    anchor.removeAttribute("data-jobs-profile");
+    await tick();
+    await tick();
+    assert.deepEqual(links.at(-1), [row]);
+  } finally {
+    w.close();
+  }
+});
