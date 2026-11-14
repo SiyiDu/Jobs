@@ -220,4 +220,4 @@ demanding current salary/funding evidence. The owner requests later Codex review
 to research borderline cases; this is not a scheduled daily override. Unknown employers
 are conservatively not selected; selection is a preference heuristic, not a
 verified employer rating. Source FAANG+ labels and received OAs are not selection
-criteria. Explicit owner exclusions in the UI remain separate saved preferences.
+criteria.

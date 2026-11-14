@@ -23,9 +23,9 @@ function storage(values = {}) {
   };
 }
 const old = "radar-filters-shared-v8";
-const retired = ["region", "company_newgrad", "company_internship", "compact", "status", "group"];
+const retired = ["region", "company_newgrad", "company_internship", "compact", "status", "group", "exclude_companies"];
 const dropped = (filters) => retired.filter((name) => name in filters);
-test("migration unions exclusions, drops retired switches and leaves legacy records alone", () => {
+test("migration drops retired switches and exclusions and leaves legacy records alone", () => {
   const records = {
     [old + ":newgrad"]: {
       region: "ca",
@@ -50,7 +50,6 @@ test("migration unions exclusions, drops retired switches and leaves legacy reco
   assert.equal(ng.added_date, "today");
   assert.equal(ng.text, "");
   assert.equal(ng.page, 1);
-  assert.equal(ng.exclude_companies.toLowerCase(), "acme, example, intern co");
   const intern = readBoardFilters(s, "internship");
   assert.deepEqual(dropped(intern), []);
   assert.equal(intern.added_date, "today");
@@ -68,10 +67,8 @@ test("migration unions exclusions, drops retired switches and leaves legacy reco
   const after = readBoardFilters(s, "internship");
   assert.deepEqual(dropped(after), []);
   assert.equal(after.added_date, "last7");
-  assert.equal(after.exclude_companies, "");
   assert.deepEqual(Object.keys(JSON.parse(s.getItem(sharedFilterKey))).sort(), [
     "added_date",
-    "exclude_companies",
   ]);
 });
 test("first migration follows current kind and persisted v9 choices always win on later reads", () => {
@@ -84,7 +81,7 @@ test("first migration follows current kind and persisted v9 choices always win o
   s.setItem(old + ":internship", JSON.stringify({ added_date: "today" }));
   assert.equal(readBoardFilters(s, "newgrad").added_date, "last7");
 });
-test("existing v9 snapshots discard retired status and search while keeping active choices", () => {
+test("existing v9 snapshots discard retired status, search and exclusions while keeping the date", () => {
   for (const status of ["recent", "submitted", "unsubmitted", ""]) {
     const s = storage({
       [sharedFilterKey]: {
@@ -98,13 +95,11 @@ test("existing v9 snapshots discard retired status and search while keeping acti
     for (const kind of ["newgrad", "internship"]) {
       const filters = readBoardFilters(s, kind);
       assert.equal(filters.added_date, "last7");
-      assert.equal(filters.exclude_companies, "Keep Co");
       assert.equal(filters.text, "");
       assert.deepEqual(dropped(filters), []);
     }
     assert.deepEqual(JSON.parse(s.getItem(sharedFilterKey)), {
       added_date: "last7",
-      exclude_companies: "Keep Co",
     });
   }
 });

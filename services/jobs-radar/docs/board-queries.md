@@ -7,9 +7,8 @@ The underlying submission ledger, confirmation requirements and undo checks
 are unchanged by this presentation boundary.
 
 The board toolbar has date/search, an unsubmitted-only toggle, and independent
-region/company toggles. Excluded companies are edited separately. Retired fine
-filters are removed when loading saved preferences, without dropping company
-exclusions or explicit region choices. Today and last-seven-day presets use local
+region/company toggles. Retired fine filters and company exclusions are removed
+when loading saved preferences. Today and last-seven-day presets use local
 calendar days; custom ranges include their end date.
 
 Opening an application link no longer writes tracking data. The recent-opened

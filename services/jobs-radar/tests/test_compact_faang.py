@@ -20,7 +20,7 @@ def test_target_direction_companies_rank_first_without_narrowing_the_list(tmp_pa
     assert [r['tier'] for r in jobs[2:]]==[2,2]
     assert jobs[0]['company_direction']=={'direction':'consumer_internet','label':'消费互联网','target':True,'ai':False,'set_by':'owner'}
     assert all(r['company_direction'] is None for r in jobs[2:])
-    assert board.list(kind='internship',exclude_companies='xAI')['total']==3
+    assert board.list(kind='internship',exclude_companies='xAI')['total']==4
     before=store.progress()
     origin='http://127.0.0.1:8796'
     with TestClient(create_server(store,origin).streamable_http_app(),headers={'X-Jobs-Protocol':'2'},base_url=origin) as client:

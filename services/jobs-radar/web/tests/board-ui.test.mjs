@@ -58,11 +58,6 @@ async function page(actionFailures=0,jobState={},saved={},applications=[],profil
  catch(error){const details=JSON.stringify({errors,requests,text:w.document.body.textContent});w.close();throw Error(error.message+' '+details);}
  return {w,dom,requests,errors,actions,writes};
 }
-async function toolbarAction(h,label){
- h.w.document.querySelector('[aria-label="列表更多操作"]').click();
- await until(()=>[...h.w.document.querySelectorAll('[role=menuitem]')].some(n=>n.textContent.startsWith(label)));
- [...h.w.document.querySelectorAll('[role=menuitem]')].find(n=>n.textContent.startsWith(label)).click();
-}
 async function menuAction(h,label){
  const trigger=h.w.document.querySelector('td button[aria-haspopup]');
  trigger.click();
@@ -153,10 +148,10 @@ test('tier reasons show on the row and the owner keeps the role in one action',a
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
-test('legacy preferences preserve explicit exclusions and drop retired switches during migration',async()=>{
+test('legacy preferences drop retired switches and exclusions during migration',async()=>{
  const h=await page(0,{}, {'radar-filters-shared-v8':{region:'ca',compact:false,intern_companies:'1',exclude_companies:'Custom Employer',status:'submitted'}});
  try{
-  const p=lastJobs(h);assert(!p.has('region'));assert.equal(p.get('exclude_companies'),'Custom Employer');
+  const p=lastJobs(h);assert(!p.has('region'));assert(!p.has('exclude_companies'));
   assert.equal(p.get('status'),'unsubmitted');assert(!p.has('company_newgrad'));assert(!p.has('company_internship'));
   assert(!p.has('compact'));assert(!p.has('intern_companies'));
   assert(!h.w.document.body.textContent.includes('仅加州，不使用公司豁免'));
@@ -224,21 +219,15 @@ test('failed manual marking remains retryable with the same idempotency key',asy
  }finally{h.dom.window.close();}
 });
 
-test('simplified filters preserve exclusions and clear retired hidden criteria',async()=>{
+test('simplified filters clear retired hidden criteria and exclusions',async()=>{
  const h=await page(0,{}, {'radar-filters-shared-v8':{exclude_companies:'TikTok',company_newgrad:'1',region:'focus_remote',status:'submitted',group:'faang',screening:'keep',category:'engineering',location:'CA'}});
  try{
-  const p=lastJobs(h);assert.equal(p.get('exclude_companies'),'TikTok');
-  for(const name of ['group','screening','category','location','roles','exclude_titles','company_newgrad','region'])assert(!p.has(name));
+  const p=lastJobs(h);
+  for(const name of ['exclude_companies','group','screening','category','location','roles','exclude_titles','company_newgrad','region'])assert(!p.has(name));
   assert.equal(p.get('status'),'unsubmitted');
   const button=label=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute('aria-label')===label);
   assert(!button('仅看未投递'));
   assert(!button('筛选设置'));assert(!h.w.document.body.textContent.includes('FAANG+ 或精选公司'));
-  await toolbarAction(h,'排除公司');await until(()=>h.w.document.querySelector('[role="dialog"] input'));
-  assert.equal(h.w.document.querySelector('[role="dialog"] input').value,'TikTok');
-  button('清空').click();button('取消').click();await until(()=>!h.w.document.querySelector('[role="dialog"]'));
-  assert.equal(lastJobs(h).get('exclude_companies'),'TikTok');
-  await toolbarAction(h,'排除公司');await until(()=>h.w.document.querySelector('[role="dialog"] input'));
-  button('清空').click();await until(()=>h.w.document.querySelector('[role="dialog"] input').value==='');button('保存').click();await until(()=>lastJobs(h).get('exclude_companies')==='');
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
@@ -311,7 +300,7 @@ test('jobs always requests unsubmitted across kind changes while trash remains u
   const button=label=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute('aria-label')===label);
   button('实习').click();await until(()=>lastJobs(h).get('kind')==='internship');
   assert.equal(lastJobs(h).get('status'),'unsubmitted');
-  assert.equal(lastJobs(h).get('exclude_companies'),'Preserved');
+  assert(!lastJobs(h).has('exclude_companies'));
   assert(!('status' in JSON.parse(h.w.localStorage.getItem('radar-filters-shared-v9'))));
   button('已删除').click();await until(()=>lastJobs(h).get('view')==='trash');
   assert.equal(lastJobs(h).get('status'),'');

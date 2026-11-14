@@ -5,7 +5,6 @@ import type { BoardProps } from "./JobWorkspace";
 import {
   Alert,
   Button,
-  Input,
   Label,
   Modal,
   TextArea,
@@ -31,7 +30,6 @@ import { ListToolbar, ListPagination } from "./ListControls";
 import {
   api,
   defaults,
-  splitCompanies,
   type Job,
   type UndoTarget,
   type Listing,
@@ -52,7 +50,6 @@ export function JobsBoard({
   const [data, setData] = useState<Listing | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [exclusionsOpen, setExclusionsOpen] = useState(false),
     [notice, setNotice] = useState("");
   // The deleted view can open on this week's automatic deletions.
   const [weekOnly, setWeekOnly] = useState(() => trash && weekRemovalsRequested());
@@ -67,7 +64,6 @@ export function JobsBoard({
       };
     return { ...readBoardFilters(localStorage, kind), text: query, page: readBoardPosition(kind, "jobs").page };
   });
-  const [excludedCompanies, setExcludedCompanies] = useState("");
   const [action, setAction] = useState<{ type: "trash"; job: Job } | null>(
       null,
     ),
@@ -349,7 +345,7 @@ export function JobsBoard({
             )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
-            menu={trash ? [] : [{ id: "exclude", label: `排除公司${filters.exclude_companies ? `（${splitCompanies(filters.exclude_companies).length}）` : ""}`, onAction: () => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); } }, ...(extension ? [{ id: "console", label: "打开答题台（所有投递页的待答问题）", onAction: openAnswerConsole }] : [])]}
+            menu={trash || !extension ? [] : [{ id: "console", label: "打开答题台（所有投递页的待答问题）", onAction: openAnswerConsole }]}
           />
           {!data && !error && <p className="text-muted">正在读取岗位…</p>}
           {data?.jobs.length === 0 && (
@@ -400,48 +396,6 @@ export function JobsBoard({
           )}
         </Alert>
       )}
-      <Modal.Backdrop isOpen={exclusionsOpen} onOpenChange={setExclusionsOpen}>
-        <Modal.Container>
-          <Modal.Dialog className="sm:max-w-sm">
-            <Modal.CloseTrigger />
-            <Modal.Header>
-              <Modal.Heading>排除公司</Modal.Heading>
-            </Modal.Header>
-            <Modal.Body>
-              <TextField
-                value={excludedCompanies}
-                onChange={setExcludedCompanies}
-              >
-                <Label>公司名称</Label>
-                <Input placeholder="例如 TikTok, Amazon" variant="secondary" />
-              </TextField>
-              <p className="mt-2 text-xs text-muted">多家公司用逗号分隔。</p>
-            </Modal.Body>
-            <Modal.Footer>
-              <Button variant="secondary" onPress={() => setExcludedCompanies("")}>
-                清空
-              </Button>
-              <Button
-                variant="secondary"
-                onPress={() => setExclusionsOpen(false)}
-              >
-                取消
-              </Button>
-              <Button
-                onPress={() => {
-                  filter(
-                    "exclude_companies",
-                    splitCompanies(excludedCompanies).join(", "),
-                  );
-                  setExclusionsOpen(false);
-                }}
-              >
-                保存
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
       <Modal.Backdrop
         isOpen={!!action}
         onOpenChange={(open) => {
