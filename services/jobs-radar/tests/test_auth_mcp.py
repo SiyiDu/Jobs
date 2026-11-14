@@ -172,7 +172,7 @@ def test_readonly_scope_rejects_write(tmp_path):
         result = rpc(client, token["access_token"], "tools/call", {"name": "change_application_record", "arguments": {"change": {"action": "delete", "application_id": "x", "expected_version": 0}, "idempotency_key": "test-change"}}).json()["result"]
         assert result["isError"] is True
         assert "required scope" in str(result)
-        denied = rpc(client, token['access_token'], 'tools/call', {'name':'set_company_preference','arguments':{'company':'Example','selected':True,'expected_version':0}}).json()['result']
+        denied = rpc(client, token['access_token'], 'tools/call', {'name':'set_company_direction','arguments':{'company':'Example','direction':'other','expected_version':0}}).json()['result']
         assert denied['isError'] is True
 
 

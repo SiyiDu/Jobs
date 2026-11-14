@@ -31,10 +31,7 @@ def main():
     collect.add_argument("--stream", action="append")
     screening = commands.add_parser('screen')
     screening.add_argument('--max-batches',type=int,default=20)
-    screening.add_argument('--backfill-company', action='store_true', help='Reevaluate existing unprocessed jobs and fill employer preference labels')
-    companies=commands.add_parser('screen-companies')
-    companies.add_argument('--max-batches',type=int,default=20)
-    companies.add_argument('--include-history',action='store_true',help='Include submitted and closed historical companies')
+    screening.add_argument('--backfill-company', action='store_true', help='Reevaluate existing unprocessed jobs')
     details=commands.add_parser('job-details')
     details.add_argument('--max-fetch',type=int,default=200)
     details.add_argument('--max-batches',type=int,default=20)
@@ -73,7 +70,7 @@ def main():
             print(json.dumps(replay(items, client), ensure_ascii=False, indent=2))
         return
     from .maintenance import paused
-    if args.command in {'collect', 'screen', 'screen-companies', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
+    if args.command in {'collect', 'screen', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
         print(json.dumps({'status': 'release_maintenance'}))
         return
     if args.command == 'posting-removals':
@@ -125,14 +122,6 @@ def main():
             print(json.dumps(read_details(store,max_fetch=args.max_fetch,max_batches=args.max_batches)),flush=True)
         except Exception as exc:
             print(json.dumps(details_failure(exc)),flush=True)
-            raise SystemExit(1)
-    elif args.command == 'screen-companies':
-        from .company_screening import run_companies
-        from .luna_screening import failure_summary
-        try:
-            print(json.dumps(run_companies(store,max_batches=args.max_batches,include_history=args.include_history)),flush=True)
-        except Exception as exc:
-            print(json.dumps(failure_summary(exc)),flush=True)
             raise SystemExit(1)
     elif args.command == 'rebuild-search-index':
         print(json.dumps(store.rebuild_search_index()))

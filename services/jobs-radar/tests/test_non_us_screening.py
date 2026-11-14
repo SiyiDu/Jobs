@@ -141,8 +141,6 @@ def test_board_keeps_us_and_unclear_but_not_foreign(tmp_path):
         if not non_us_only(row['locations']):
             board.review(row['id'],'internship','keep','eligible','Matching role',[],row['fingerprint'],0,
                          row['id'])
-    from jobs_radar.company_screening import set_preference
-    for company in {r['company'] for r in board._rows('internship')}:set_preference(store,company,True,0)
     result=board.list(kind='internship')
     assert {r['apply_url'].rsplit('/',1)[-1] for r in result['jobs']}=={'us','mixed','unknown'}
 

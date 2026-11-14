@@ -10,8 +10,7 @@ def test_target_direction_companies_rank_first_without_narrowing_the_list(tmp_pa
     store,board=seed(tmp_path)
     judge_families(store)
     for kind in ('newgrad','internship'):
-        for row in board._rows(kind): mark(board,row,row['company']=='General Motors')
-    # The selection list no longer ranks roles; the companies' directions do.
+        for row in board._rows(kind): mark(board,row)
     set_direction(store,'Duolingo','consumer_internet',0)
     set_direction(store,'xAI','ai_products_infrastructure',0)
     jobs=board.list(kind='internship')['jobs']

@@ -1,7 +1,7 @@
 # Job screening
 
-One policy (`jobs_radar/screening-policy.json`) defines initial screening and
-company preference. Initial screening applies the same occupation, geography,
+One policy (`jobs_radar/screening-policy.json`) defines initial screening.
+Initial screening applies the same occupation, geography,
 clearance, citizenship and sponsorship exclusions to both employment kinds.
 Missing information is not a rejection. Front-end roles are allowed; initial
 screening has no employer blacklist or salary, experience or graduation-date
@@ -43,10 +43,8 @@ review validator rejected degree evidence. It was incorrectly kept. The parser
 to provider contract and degree screening tests cover this case, mixed-degree
 alternatives, cross-source conflicts and protected application history.
 
-Initial screening is evaluated per job. The company selection list
-(`company_preferences`) no longer ranks roles and scheduled screening no longer
-asks the model for it; its table, data, the owner tools `get_company_preferences`
-and `set_company_preference` and the explicit `screen-companies` command remain.
+Initial screening is evaluated per job. The company selection list is retired;
+its table `company_preferences` and data are kept but no longer read or written.
 Company directions, described under Ranking, rank roles instead. Case and
 whitespace variants of a company name share a key; subsidiaries and merely
 similar names are not guessed to be the same employer. The previous per-job
@@ -186,38 +184,3 @@ once on the application (`applications.ranking_snapshot`) and never rewritten.
 Records from before this change and records for postings not on the board keep
 it empty. The website's application records and `list_application_states` return
 it as `ranking_snapshot`.
-
-The rest of this section describes the company selection list, which no longer
-ranks roles. For owner-requested historical company backfill, run
-`screen-companies --include-history --max-batches 100`. This includes closed
-submitted jobs and company names in standalone application records, without
-changing job reviews, application states or recruiting events. It does not
-reopen closed jobs. Blank company names remain unresolved rather than guessed.
-`get_company_preferences` reads the common list and its versions. No per-company
-reason, score or tier is shown or stored.
-
-Company selection prioritizes credible positioning in the high-paying technology
-talent market and software/AI/quant career value. Exact pay disclosure is not a
-prerequisite: core products, engineering importance and known employer standing
-support the judgment. Internet products, fintech/payments, quant, software/cloud/
-data infrastructure, substantive AI and mainstream advanced computing are the
-target. NVIDIA, AMD, Cerebras, SpaceX, Whatnot, TensorWave, Niantic Spatial and
-Pure Storage are positive reference points. Kikoff and Gecko Robotics are also
-owner-confirmed positives: smaller fintech and substantive industrial AI/software
-platforms can qualify. Hardware is not a blanket exclusion.
-Ordinary contractors, niche industrial/medical manufacturers, research labs and
-traditional businesses do not qualify merely by hiring engineers, using AI or
-having funding. Sector labels alone do not establish pay, funding or quality.
-Dandy, Space Dynamics Laboratory and Mach Industries are owner-negative examples.
-Company membership ignores sponsorship, citizenship, clearance and job eligibility;
-SpaceX can be selected while a specific job is excluded on explicit source facts.
-Known company choices stay cached; changing this prompt does not reclassify them.
-The owner's requested review is a separate version-fenced preference update.
-
-Luna provides a name-only first pass using existing knowledge, with no browsing
-tools. It should retain reasonably credible matches in the target market without
-demanding current salary/funding evidence. The owner requests later Codex reviews
-to research borderline cases; this is not a scheduled daily override. Unknown employers
-are conservatively not selected; selection is a preference heuristic, not a
-verified employer rating. Source FAANG+ labels and received OAs are not selection
-criteria.

@@ -289,20 +289,6 @@ def create_server(store, origin=None):
         return set_direction(store,company,direction,expected_version)
 
     @server.tool(annotations=read)
-    def get_company_preferences(query: str = '', limit: int = 100, cursor: str = '') -> dict[str, Any]:
-        """Read the one shared selected-company set, including evaluated non-members and version numbers. The set no longer ranks roles; company directions do."""
-        require('jobs:read')
-        from .company_screening import list_preferences
-        return list_preferences(store,query,limit,cursor)
-
-    @server.tool(annotations=write)
-    def set_company_preference(company: str, selected: bool, expected_version: int) -> dict[str, Any]:
-        """Record an explicit owner company preference in the shared set, which no longer ranks roles. Use version from get_company_preferences, or 0 for a new company. Autonomous daily screening must not use this owner override."""
-        require('applications:write')
-        from .company_screening import set_preference
-        return set_preference(store,company,selected,expected_version)
-
-    @server.tool(annotations=read)
     def search_jobs(text: str = "", location: str = "", kind: Literal["newgrad", "internship"] | None = None,
                     sources: list[Literal["simplify", "speedyapply", "vanshb03"]] | None = None,
                     categories: list[str] | None = None, posted_within_hours: float | None = None,

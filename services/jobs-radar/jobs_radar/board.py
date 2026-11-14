@@ -95,13 +95,11 @@ class Board:
         selected = queue(self.store, kind, limit + 1, cursor)
         return {'jobs':selected[:limit],'next_cursor':selected[limit-1]['id'] if len(selected)>limit else None,'rules':RULES}
 
-    def review(self, job_id, kind, decision, reason, detail, evidence, expected_fingerprint, expected_version, key, actor='gpt-work', role_family=None, role_evidence=None, company_recommended=None, expected_company_fingerprint=None):
+    def review(self, job_id, kind, decision, reason, detail, evidence, expected_fingerprint, expected_version, key, actor='gpt-work', role_family=None, role_evidence=None):
         if kind not in KINDS or decision not in {'keep','review','trash','restore'}:
             raise ValueError('Invalid screening decision')
         if not detail.strip() or len(detail)>2000 or len(evidence)>5:
             raise ValueError('A concise reason and at most five evidence items are required')
-        if company_recommended is not None or expected_company_fingerprint is not None:
-            raise ValueError('Company decisions belong to the shared company list; use set_company_preference')
         if decision=='trash':
             if reason not in REASONS or (reason=='manual' and actor!='web-owner'):
                 raise ValueError('Not an authorized removal reason')
