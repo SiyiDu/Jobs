@@ -364,7 +364,8 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
             renew(c, owner)
             screened = posting_requirements.apply(c, POLICY)
         return {'details': 'complete', 'titles': titles, 'families': families, 'fetched': fetched, 'extracted': extracted,
-                'unreadable': unreadable, 'companies': companies, 'requirements': requirements, **screened}
+                'unreadable': unreadable, 'companies': companies, 'requirements': requirements,
+                'removal_enabled': posting_requirements.enabled(), **screened}
     finally:
         if owned_client and client is not None: client.close()
         if owned_model and model_client is not None: model_client.close()

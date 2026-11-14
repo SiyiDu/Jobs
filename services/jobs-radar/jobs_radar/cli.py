@@ -6,6 +6,22 @@ import os
 from .store import Store
 
 
+def posting_removals(path):
+    """Read the database without opening the Store, whose startup may write."""
+    import sqlite3
+    from pathlib import Path
+    from urllib.parse import quote
+    from .job_details import POLICY
+    from .posting_requirements import preview
+    c = sqlite3.connect('file:' + quote(str(Path(path).resolve())) + '?mode=ro', uri=True)
+    try:
+        c.row_factory = sqlite3.Row
+        c.execute('PRAGMA query_only=ON')
+        return preview(c, POLICY)
+    finally:
+        c.close()
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description="Private Jobs administration")
@@ -23,6 +39,7 @@ def main():
     details.add_argument('--max-fetch',type=int,default=200)
     details.add_argument('--max-batches',type=int,default=20)
     commands.add_parser("status")
+    commands.add_parser('posting-removals', help='List read-only what posting-based removal would delete now')
     commands.add_parser('rebuild-search-index')
     history = commands.add_parser('compact-management-history')
     history.add_argument('--limit', type=int, default=100)
@@ -45,6 +62,9 @@ def main():
     from .maintenance import paused
     if args.command in {'collect', 'screen', 'screen-companies', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
         print(json.dumps({'status': 'release_maintenance'}))
+        return
+    if args.command == 'posting-removals':
+        print(json.dumps(posting_removals(args.db), ensure_ascii=False, indent=2))
         return
     store = Store(args.db)
     if os.name != "nt":

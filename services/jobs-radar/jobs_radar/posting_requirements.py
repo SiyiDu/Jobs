@@ -9,9 +9,14 @@ its source, and the quote is confirmed with at least THRESHOLD confidence. An
 unconfirmed requirement stays a tier-3 caution. Roles the owner kept or that were
 started are never removed. A removal is reopened when its facts, the confirmation
 or the role's source no longer support it.
+
+Removal runs only while the server environment sets SWITCH to 1. While it is off
+nothing is removed, the rule's earlier removals are reopened, and `preview` lists
+read-only what removal would do. Quotes are still confirmed either way.
 """
 import hashlib
 import json
+import os
 import time
 
 from . import decisions
@@ -20,6 +25,7 @@ from .job_priority import SPONSORSHIP_CAUTIONS
 from .luna_screening import MODEL
 from .scope import discovery_scope
 
+SWITCH = 'JOBS_POSTING_REMOVAL_ENABLED'
 JUDGMENT = 'sponsorship_requirement'
 THRESHOLD = 0.9
 ACTOR = 'posting-sponsorship-rule'
@@ -45,7 +51,8 @@ _STATED = '''json_extract(d.facts,'$.sponsorship') IN ('no_sponsorship','citizen
 _UNTOUCHED = "a.status='not_started' AND a.version=0"
 # Waiting roles that removal may apply to. These conditions, with a confirmed
 # quote, are the whole rule.
-_CANDIDATES = f'''SELECT b.job_id,b.kind,d.url,json_extract(d.facts,'$.sponsorship') AS sponsorship,
+_CANDIDATES = f'''SELECT b.job_id,b.kind,b.title,json_extract(b.payload,'$.company') AS company,d.url,
+    json_extract(d.facts,'$.sponsorship') AS sponsorship,
     json_extract(d.facts,'$.sponsorship_quote') AS quote,q.version AS review_version
     FROM board_jobs b JOIN applications a ON a.job_id=b.job_id JOIN job_details d ON d.job_id=b.job_id
     LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
@@ -63,6 +70,15 @@ _REMOVED = f'''SELECT q.job_id,q.kind,q.version,d.url,
     WHERE q.state='trash' AND q.manual_keep=0 AND {_UNTOUCHED}
       AND (SELECT actor FROM audit WHERE job_id=q.job_id AND event='screening'
            AND json_extract(payload,'$[1]')=q.kind ORDER BY id DESC LIMIT 1)=?'''
+
+
+def enabled():
+    """Whether removal is on: the server environment sets SWITCH to 1."""
+    return os.environ.get(SWITCH) == '1'
+
+
+def _confirmed(choice, confidence):
+    return choice == REQUIREMENT and confidence is not None and confidence >= THRESHOLD
 
 
 def undecided(store, facts_policy, limit):
@@ -116,25 +132,31 @@ def _write(c, row, state, reason, detail, evidence, now):
               (row['job_id'], ACTOR, now, json.dumps(payload, ensure_ascii=False)))
 
 
-def apply(c, facts_policy, now=None):
-    """Reopen removals no longer supported, then remove confirmed roles. Uses the
+def apply(c, facts_policy, now=None, on=None):
+    """Reopen removals no longer supported, then remove confirmed roles. While
+    removal is off, reopen all of this rule's removals and remove none. Uses the
     caller's transaction."""
     now = time.time() if now is None else now
+    on = enabled() if on is None else on
     answers = {row['input']: (row['choice'], row['confidence']) for row in c.execute(
         'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=?', (JUDGMENT, POLICY))}
 
     def confirmed(quote):
         """True or False once judged under the current policy, else None."""
-        if quote not in answers: return None
-        choice, confidence = answers[quote]
-        return choice == REQUIREMENT and confidence is not None and confidence >= THRESHOLD
+        return _confirmed(*answers[quote]) if quote in answers else None
 
     reopened = 0
     for row in c.execute(_REMOVED, (ACTOR,)).fetchall():
         if not row['listed']: continue
-        if row['sponsorship'] and row['current_source'] and confirmed(row['quote']) is not False: continue
-        _write(c, row, 'pending', '', '自动删除的依据已变化（JD 事实、确认结果或来源），重新初筛。', [], now)
+        if not on:
+            _write(c, row, 'pending', '', '按 JD 删除的规则已关闭，重新初筛。', [], now)
+        elif row['sponsorship'] and row['current_source'] and confirmed(row['quote']) is not False:
+            continue
+        else:
+            _write(c, row, 'pending', '', '自动删除的依据已变化（JD 事实、确认结果或来源），重新初筛。', [], now)
         reopened += 1
+    if not on:
+        return {'removed': 0, 'reopened': reopened}
     observed_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
     removed = 0
     for row in c.execute(_CANDIDATES, (facts_policy,)).fetchall():
@@ -145,3 +167,21 @@ def apply(c, facts_policy, now=None):
         _write(c, {**dict(row), 'version': row['review_version']}, 'trash', REASONS[row['sponsorship']], detail, evidence, now)
         removed += 1
     return {'removed': removed, 'reopened': reopened}
+
+
+def preview(c, facts_policy):
+    """What removal would do now, without writing: every waiting role whose
+    posting states a requirement, with its confirmation. A role is listed as
+    would_remove when its quote is confirmed with at least THRESHOLD."""
+    roles = []
+    for row in c.execute(f'''SELECT r.*,j.choice,j.confidence FROM ({_CANDIDATES}) r
+            LEFT JOIN decisions j ON j.judgment=? AND j.policy=? AND j.input=r.quote''',
+            (facts_policy, JUDGMENT, POLICY)):
+        roles.append({'job_id': row['job_id'], 'kind': row['kind'], 'company': row['company'], 'title': row['title'],
+                      'url': row['url'], 'reason': REASONS[row['sponsorship']],
+                      'label': SPONSORSHIP_CAUTIONS[row['sponsorship']], 'quote': row['quote'],
+                      'confirmation': row['choice'], 'confidence': row['confidence'],
+                      'would_remove': _confirmed(row['choice'], row['confidence'])})
+    roles.sort(key=lambda r: (not r['would_remove'], -(r['confidence'] or 0), r['company'] or '', r['title'] or '', r['kind']))
+    return {'enabled': enabled(), 'threshold': THRESHOLD, 'would_remove': sum(r['would_remove'] for r in roles),
+            'not_confirmed_yet': sum(r['confirmation'] is None for r in roles), 'roles': roles}

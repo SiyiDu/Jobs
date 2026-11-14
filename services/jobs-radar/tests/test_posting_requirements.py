@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from jobs_radar import posting_requirements
 from jobs_radar.board import Board
 from jobs_radar.job_details import POLICY as FACTS, run
@@ -11,6 +13,12 @@ CITIZEN = 'Must be a US citizen to be considered for this role'
 CITIZEN_POSTING = POSTING.replace(NO_VISA, CITIZEN)
 CONFIRMED = ('requirement', 0.97)
 NO_VISA_FACTS = item(sponsorship='no_sponsorship', sponsorship_quote=NO_VISA)
+
+
+@pytest.fixture(autouse=True)
+def removal_on(monkeypatch):
+    """These tests describe removal while its server switch is on."""
+    monkeypatch.setenv(posting_requirements.SWITCH, '1')
 
 
 def reviews(store):

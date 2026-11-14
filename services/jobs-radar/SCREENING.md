@@ -140,7 +140,16 @@ caution; a role without posting facts is ranked as usual. A deletion is reopened
 for screening when the role's facts no longer state the requirement, a changed
 confirmation no longer supports it, or the role's apply URL changes; the new
 posting is read on the next run. The run output counts `requirements` (quotes
-judged), `removed` and `reopened`.
+judged), `removed` and `reopened`, and reports `removal_enabled`.
+
+Removal is off by default. It runs only while the server environment sets
+`JOBS_POSTING_REMOVAL_ENABLED=1`; `compose.yaml` reads it from the `.env` in the
+service directory, which releases leave in place, so the next scheduled run uses
+a change without a release. While it is off, quotes are still confirmed, nothing
+is removed and the rule's earlier removals are reopened for screening.
+`docker compose run --rm admin posting-removals` prints, without writing, what
+removal would delete now: each role's job ID, kind, company, title, posting URL,
+reason, quote, confirmation and confidence, with `would_remove` and the counts.
 
 `job_priority.py` assigns three tiers with the same rules for full-time roles and
 internships. Clearly early-career means an internship, a title judged intern or
