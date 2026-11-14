@@ -177,14 +177,31 @@ def test_choices_that_always_lead_to_the_same_existing_type_form_one_group():
                                  {'choice': 'legal', 'confidence': 0.6, 'probabilities': {'legal': 0.6}}) == ('legal', 0.6)
 
 
+# The types the extension answers from one general yes-or-no fact of the Profile.
+GENERAL_FACTS = {'currently_student', 'graduated', 'internship_experience', 'weekly_hours', 'relocation', 'onsite', 'travel',
+                 'work_relationships'}
+
+
+def test_every_type_answered_from_a_general_fact_has_the_one_condition_detail_that_leads_to_the_answer_service():
+    limits = {type_id: detail_of(type_id, 'condition') for type_id in GENERAL_FACTS}
+    assert all(limit == limits['onsite'] for limit in limits.values())
+    for type_id in GENERAL_FACTS:
+        assert question_tree.TYPES[type_id]['maps'][0] == [{'condition': 'condition'}, None], type_id
+        assert question_tree.groups(type_id, limits[type_id]) == [['none', 'not_stated'], ['condition']], type_id
+
+
 def test_a_field_with_a_condition_a_named_school_or_a_named_place_goes_to_the_answer_service(tmp_path):
     store = Store(tmp_path / 'tree.sqlite')
     question_tree.set_enabled(store, True)
     asked = {
         'Can you work from our downtown office three days a week?': ('onsite', {'condition': 'condition'}, None),
         'Are you willing to work onsite?': ('onsite', {'condition': 'none'}, 'onsite'),
-        'Are you a current student at Example University?': ('currently_student', {'school': 'named'}, None),
-        'Are you currently enrolled in a degree program?': ('currently_student', {'school': 'any'}, 'education_attending'),
+        'Are you a current student at Example University?': ('currently_student', {'condition': 'condition'}, None),
+        'Are you currently enrolled in a degree program?': ('currently_student', {'condition': 'none'}, 'education_attending'),
+        'Are you willing to travel up to half of the time?': ('travel', {'condition': 'condition'}, None),
+        'Are you willing to travel for this role?': ('travel', {}, 'travel'),
+        'Would you relocate at your own cost?': ('relocation', {'asks': 'willing', 'condition': 'condition'}, None),
+        'Do you have a relative in our finance team?': ('work_relationships', {'condition': 'condition'}, None),
         'Do you live in either of the two states named above?': ('address', {'part': 'named_place'}, None),
         'Where are you based?': ('address', {'part': 'not_stated'}, 'current_location'),
         'Home address': ('address', {'part': 'full'}, 'full_address'),
@@ -420,7 +437,8 @@ def test_the_replay_lists_the_fields_only_the_tree_asks_and_where_it_stopped():
     items = [
         {'id': 'a', 'question': 'Your last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
         {'id': 'b', 'question': 'Your first name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
-        {'id': 'c', 'question': 'Relocation', 'kind': 'common', 'expected': {'type': 'relocation', 'details': {'asks': 'willing to relocate'}}},
+        {'id': 'c', 'question': 'Relocation', 'kind': 'common',
+         'expected': {'type': 'relocation', 'details': {'asks': 'willing to relocate', 'condition': 'no condition'}}},
         {'id': 'd', 'question': 'What is your veteran status?', 'options': veteran_options, 'control_type': 'select', 'kind': 'common',
          'expected': {'type': 'self_identification', 'details': {'item': 'protected veteran'}}}]
     types = {'Your last name': ('name', 0.8, {'name': 0.8, 'other': 0.2}), 'Your first name': ('name', 0.99), 'Relocation': ('relocation', 0.99),
@@ -439,8 +457,9 @@ def test_the_replay_lists_the_fields_only_the_tree_asks_and_where_it_stopped():
     assert rows['a']['stuck'] == {'at': 'type'} and rows['a']['single'] == {'type': 'last_name', 'confidence': 0.99}
     assert rows['b']['stuck'] == {'at': 'detail', 'detail': 'name.form', 'choice': 'legal', 'groupConfidence': 0.6,
                                   'top': [['legal', 0.6], ['preferred', 0.4]]}
-    assert rows['c']['stuck'] == {'at': 'map', 'details': {'asks': 'assistance'}}
-    assert rows['c']['expected'] == ['relocation'] and rows['c']['labelDetails'] == {'asks': 'willing to relocate'}
+    assert rows['c']['stuck'] == {'at': 'map', 'details': {'asks': 'assistance', 'condition': 'not_stated'}}
+    assert rows['c']['expected'] == ['relocation']
+    assert rows['c']['labelDetails'] == {'asks': 'willing to relocate', 'condition': 'no condition'}
 
 
 def test_a_field_the_extension_answers_by_its_exact_label_is_counted_apart():
@@ -475,7 +494,7 @@ def test_the_unlabelled_comparison_reports_where_the_two_modes_send_each_field()
     with provider(types, details, calls, singles) as client:
         result = compare(items, client)
     # The exact label is never judged; round 2 asks only the deciding details.
-    assert len(calls) == 3 and len(calls[0]['questions']) == 5 and len(calls[2]['questions']) == 4
+    assert len(calls) == 3 and len(calls[0]['questions']) == 5 and len(calls[2]['questions']) == 5
     assert {key: result[key] for key in ('questions', 'compared', 'same', 'sameCode', 'bothAsk', *('singleCodeTreeAsks', 'treeCodeSingleAsks', 'differentCode'))} == {
         'questions': 6, 'compared': 5, 'same': 2, 'sameCode': 1, 'bothAsk': 1,
         'singleCodeTreeAsks': 2, 'treeCodeSingleAsks': 0, 'differentCode': 1}
@@ -489,7 +508,8 @@ def test_the_unlabelled_comparison_reports_where_the_two_modes_send_each_field()
         'at': 'detail', 'detail': 'link.site', 'choice': 'website', 'groupConfidence': 0.56,
         'top': [['website', 0.56], ['not_stated', 0.41], ['other_site', 0.03]]}
     relocation = result['differences'][2]
-    assert relocation['tree']['final'] == 'relocation_or_nearby' and relocation['tree']['route'] == {'at': 'map', 'details': {'asks': 'willing_or_nearby'}}
+    assert relocation['tree']['final'] == 'relocation_or_nearby'
+    assert relocation['tree']['route'] == {'at': 'map', 'details': {'asks': 'willing_or_nearby', 'condition': 'not_stated'}}
     assert relocation['description'] == 'Are you local to or willing to relocate?'
 
 

@@ -73,12 +73,14 @@
      "maps": [[{}, "education_type"]]},
     {"id": "currently_student", "question": "Whether the applicant is a student now: enrolled in, attending or pursuing a school, a degree program or further education.",
      "details": [
-       {"id": "school", "question": "Which school or program the field asks about.", "choices": [["any", "any school or program, or a kind of school such as a university", ["any school"]], ["named", "one school, college or program the field names by its name", ["a named school"]], ["not_stated", "not stated"]]}
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{"school": "named"}, null], [{}, "education_attending"]]},
-    {"id": "graduated", "question": "Whether the applicant has graduated.",
-     "details": [],
-     "maps": [[{}, "graduated"]]},
+     "maps": [[{"condition": "condition"}, null], [{}, "education_attending"]]},
+    {"id": "graduated", "question": "Whether the applicant has graduated from a school or degree program.",
+     "details": [
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
+     ],
+     "maps": [[{"condition": "condition"}, null], [{}, "graduated"]]},
     {"id": "education_date", "question": "When the applicant started, completed or graduated from a college or university program, or expects to: a date or its month, year or term, or whether it falls in a named range. A high-school date is other.",
      "details": [
        {"id": "which", "question": "Which date the field asks for.", "choices": [["start", "start"], ["graduation", "graduation"], ["not_stated", "not stated"]]},
@@ -96,11 +98,12 @@
        {"id": "time", "question": "Whether the field asks about the current or the most recent job.", "choices": [["current", "the current job only", ["current"]], ["recent", "the most recent job, or the current or most recent one", ["most recent"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"item": "employer", "time": "current"}, "current_employer"], [{"item": "employer"}, "recent_employer"], [{"item": "title", "time": ["current", "not_stated"]}, "current_job_title"]]},
-    {"id": "internship_experience", "question": "Whether or how many internships the applicant has done, in general or in a named field.",
+    {"id": "internship_experience", "question": "Whether or how many internships the applicant has done.",
      "details": [
-       {"id": "asks", "question": "What the field asks about internships.", "choices": [["whether", "whether they have done one"], ["how_many", "how many"], ["named_field", "one in a named field or kind"], ["not_stated", "not stated"]]}
+       {"id": "asks", "question": "What the field asks about internships.", "choices": [["whether", "whether they have done one"], ["how_many", "how many"], ["not_stated", "not stated"]]},
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{"asks": ["whether", "not_stated"]}, "internship_experience"]]},
+     "maps": [[{"condition": "condition"}, null], [{"asks": ["whether", "not_stated"]}, "internship_experience"]]},
     {"id": "skills", "question": "The applicant's skills, or the programming languages they know. How well or how long they have used a named skill or tool is other.",
      "details": [
        {"id": "scope", "question": "Which skills the field asks for.", "choices": [["languages", "programming languages only"], ["all", "all skills"], ["not_stated", "not stated"]]}
@@ -147,28 +150,34 @@
      "maps": [[{"which": "until"}, "available_until"], [{"which": ["start", "not_stated"]}, "start_date"]]},
     {"id": "weekly_hours", "question": "How many hours per week the applicant can work, or whether they can work a named number.",
      "details": [
-       {"id": "asks", "question": "What the field asks about weekly hours.", "choices": [["at_least", "whether at least a named number"], ["not_stated", "not stated"]]}
+       {"id": "asks", "question": "What the field asks about weekly hours.", "choices": [["at_least", "whether at least a named number"], ["not_stated", "not stated"]]},
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{"asks": "at_least"}, "weekly_hours_minimum"], [{"asks": "not_stated"}, "weekly_hours"]]},
-    {"id": "relocation", "question": "Whether the applicant is willing to relocate, already lives nearby, or needs relocation assistance.",
+     "maps": [[{"condition": "condition"}, null], [{"asks": "at_least"}, "weekly_hours_minimum"], [{"asks": "not_stated"}, "weekly_hours"]]},
+    {"id": "relocation", "question": "Whether the applicant is willing to relocate to where the job is, already lives nearby, or needs relocation assistance.",
      "details": [
-       {"id": "asks", "question": "What the field asks about relocation.", "choices": [["willing", "whether they are willing to relocate", ["willing to relocate"]], ["willing_or_nearby", "whether they are willing to relocate or already live nearby: the field also asks about living nearby or being local", ["willing to relocate or already nearby"]], ["assistance", "needs relocation assistance"], ["not_stated", "not stated"]]}
+       {"id": "asks", "question": "What the field asks about relocation.", "choices": [["willing", "whether they are willing to relocate", ["willing to relocate"]], ["willing_or_nearby", "whether they are willing to relocate or already live nearby: the field also asks about living nearby or being local", ["willing to relocate or already nearby"]], ["assistance", "needs relocation assistance"], ["not_stated", "not stated"]]},
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{"asks": ["willing", "not_stated"]}, "relocation"], [{"asks": "willing_or_nearby"}, "relocation_or_nearby"]]},
-    {"id": "onsite", "question": "Whether the applicant is willing or able to work onsite, in an office or on a hybrid schedule. A field that also asks them to accept other terms of the job, such as full-time hours, is other.",
+     "maps": [[{"condition": "condition"}, null], [{"asks": ["willing", "not_stated"]}, "relocation"], [{"asks": "willing_or_nearby"}, "relocation_or_nearby"]]},
+    {"id": "onsite", "question": "Whether the applicant is willing or able to work onsite, fully or on a hybrid schedule, in an office or in person. A field that also asks them to accept other terms of the job, such as full-time hours, is other.",
      "details": [
-       {"id": "condition", "question": "Whether the field adds a condition to working onsite.", "choices": [["none", "no condition: working onsite, fully or on a hybrid schedule, in an office or in person", ["no condition"]], ["condition", "a condition: an office, city or location the field names or refers to, such as the location of the job; a number of days or days of the week; or a date", ["a condition"]], ["not_stated", "not stated"]]}
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"condition": "condition"}, null], [{}, "onsite"]]},
     {"id": "travel", "question": "Whether the applicant is willing to travel for the job.",
-     "details": [],
-     "maps": [[{}, "travel"]]},
+     "details": [
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
+     ],
+     "maps": [[{"condition": "condition"}, null], [{}, "travel"]]},
     {"id": "preferred_work_location", "question": "Which offices, cities or countries the applicant prefers to work in.",
      "details": [],
      "maps": [[{}, null]]},
     {"id": "work_relationships", "question": "Whether the applicant has relatives or close relationships with people who work at the company or deal with it.",
-     "details": [],
-     "maps": [[{}, "work_relationships"]]},
+     "details": [
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
+     ],
+     "maps": [[{"condition": "condition"}, null], [{}, "work_relationships"]]},
     {"id": "self_identification", "question": "A voluntary self-identification question: gender, gender identity, sexual orientation, LGBTQ+, race, ethnicity, veteran or disability status.",
      "details": [
        {"id": "item", "question": "Which item of self-identification the field asks for.", "choices": [["gender", "gender"], ["gender_identity", "gender identity"], ["sexual_orientation", "sexual orientation"], ["transgender", "transgender"], ["lgbtq", "LGBTQ+"], ["race", "race (or race and ethnicity)"], ["ethnicity", "ethnicity only"], ["hispanic", "Hispanic or Latino"], ["veteran", "veteran status"], ["protected_veteran", "protected veteran"], ["disability", "disability"], ["several", "several of these items, or communities, in one field"], ["not_stated", "not stated"]]}
