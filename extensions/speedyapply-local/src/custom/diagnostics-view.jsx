@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Button, Card, Dropdown, Label } from "@heroui/react";
-import { NativeSelect } from "@heroui-pro/react";
+import { NativeSelect } from "@agile-avocation/ui-pro";
 
 function More({ items, label }) {
   return (

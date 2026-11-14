@@ -24,6 +24,8 @@
 
 开发扩展使用独立浏览器 profile；日常安装保留固定 `dist`。私人配置、数据库、附件、现有回滚包和未解决故障证据不按缓存处理。换机器时先拉取 `main`，另行恢复不进 Git 的 `.env`、私钥、数据库和网站的 `services/jobs-radar/web/vendor`（私有 HeroUI Pro 包），再按锁文件安装依赖；路径与密钥位置见 [AGENTS.md](AGENTS.md)。
 
+HeroUI Pro 现使用授权仓库 `Agile-Avocation/herouipro-v3` 的 `@agile-avocation/ui-pro@1.0.0-beta.11`，源码版本为 `6f26e76d9538f523d71c41bb74b82fe081f09d83`。按该仓库的 Yarn 构建流程生成组件库，再用 `npm pack --ignore-scripts` 打包到上述私有 `vendor` 目录；网站和扩展各自的 npm 锁文件校验同一份归档。MCP 与 Skills 使用本机配置的 Proxy Hub，不再依赖 CollectUI 安装器。
+
 ## 两种操作模式
 
 本人使用侧边栏；AI 使用申请页面上的 Jobs 卡片。AI 操作前先点「AI 接手」，页面持续显示「AI 操作中」。读取状态不会切换模式。双方共用准备回答、补答编辑和整批确认的执行逻辑；准备回答只处理当前页，不点击下一步或提交。条件字段、上传和网站校验仍需通过后才能继续。

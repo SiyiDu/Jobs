@@ -10,14 +10,18 @@
     "build:management": "npm run build"
   },
   "dependencies": {
-    "@heroui-pro/react": "file:vendor/heroui-pro-react-1.0.0-beta.8.tgz",
-    "@heroui/react": "3.2.6",
-    "@heroui/styles": "3.2.6",
+    "@agile-avocation/ui-pro": "file:vendor/agile-avocation-ui-pro-1.0.0-beta.11.tgz",
+    "@heroui/react": "3.2.7",
+    "@heroui/styles": "3.2.7",
     "@internationalized/date": "^3.12.4",
+    "@react-aria/utils": "3.34.1",
     "react": "^19.2.8",
-    "react-aria-components": "^1.21.1",
+    "react-aria": "3.53.1",
+    "react-aria-components": "1.22.1",
     "react-dom": "^19.2.8",
-    "recharts": "^3.10.1"
+    "react-stately": "3.51.0",
+    "recharts": "^3.10.1",
+    "tailwind-variants": "3.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",

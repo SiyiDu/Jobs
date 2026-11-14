@@ -13,7 +13,7 @@ import {
   TextField,
   Switch,
 } from "@heroui/react";
-import { DropZone } from "@heroui-pro/react";
+import { DropZone } from "@agile-avocation/ui-pro";
 import { store } from "./store";
 import { CalendarField, MonthField } from "./DateFields";
 

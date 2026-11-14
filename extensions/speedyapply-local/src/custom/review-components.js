@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Button, Input, TextArea } from "@heroui/react";
-import { NativeSelect } from "@heroui-pro/react";
+import { NativeSelect } from "@agile-avocation/ui-pro";
 const roots = new WeakMap();
 // Stable React roots provide HeroUI controls without replacing the editor draft.
 // Native commit handlers retain the existing trusted-event and version checks.

@@ -5,13 +5,13 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 export function stageLockedVendor(root, source) {
-  const name = 'heroui-pro-react-1.0.0-beta.8.tgz';
+  const name = 'agile-avocation-ui-pro-1.0.0-beta.11.tgz';
   const relative = 'web/vendor/' + name;
   const expected = 'file:vendor/' + name;
   const manifest = JSON.parse(fs.readFileSync(path.join(source, 'web/package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(source, 'web/package-lock.json'), 'utf8'));
-  const pinned = lock.packages?.['node_modules/@heroui-pro/react'];
-  if (manifest.dependencies?.['@heroui-pro/react'] !== expected || pinned?.resolved !== expected
+  const pinned = lock.packages?.['node_modules/@agile-avocation/ui-pro'];
+  if (manifest.dependencies?.['@agile-avocation/ui-pro'] !== expected || pinned?.resolved !== expected
       || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(pinned?.integrity || ''))
     throw new Error('Local website dependency must be pinned by the committed npm lock');
   const original = path.resolve(root, 'services/jobs-radar', relative);

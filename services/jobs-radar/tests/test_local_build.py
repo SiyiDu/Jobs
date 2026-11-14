@@ -82,14 +82,14 @@ def test_local_licensed_dependency_requires_exact_committed_integrity(tmp_path, 
     local = module('local_build')
     source = tmp_path / 'context'
     (source / 'web').mkdir(parents=True)
-    relative = Path('web/vendor/heroui-pro-react-1.0.0-beta.8.tgz')
+    relative = Path('web/vendor/agile-avocation-ui-pro-1.0.0-beta.11.tgz')
     dependency = tmp_path / local.SERVICE / relative
     dependency.parent.mkdir(parents=True)
     data = b'synthetic licensed package'
     dependency.write_bytes(data)
     integrity = 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode('ascii')
     reference = 'file:vendor/' + relative.name
-    (source / 'web/package.json').write_text(json.dumps({'dependencies': {'@heroui-pro/react': reference}}))
+    (source / 'web/package.json').write_text(json.dumps({'dependencies': {'@agile-avocation/ui-pro': reference}}))
     locked = {'resolved': reference, 'integrity': integrity}
     if fault == 'changed': dependency.write_bytes(b'changed')
     elif fault == 'missing': dependency.unlink()
@@ -98,7 +98,7 @@ def test_local_licensed_dependency_requires_exact_committed_integrity(tmp_path, 
         dependency.unlink(); dependency.symlink_to(outside)
     elif fault == 'unpinned': locked.pop('integrity')
     elif fault == 'redirect': locked['resolved'] = 'file:../../private'
-    (source / 'web/package-lock.json').write_text(json.dumps({'packages': {'node_modules/@heroui-pro/react': locked}}))
+    (source / 'web/package-lock.json').write_text(json.dumps({'packages': {'node_modules/@agile-avocation/ui-pro': locked}}))
     if fault:
         with pytest.raises(ValueError): local.stage_locked_vendor(tmp_path, source)
         assert not (source / relative).exists()

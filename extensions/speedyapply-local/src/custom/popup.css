@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "@heroui/styles";
-@import "@heroui-pro/react/css";
+@import "@agile-avocation/ui-pro/css";
 
 /* Components own color, interaction states and shape; this file owns layout. */
 html,

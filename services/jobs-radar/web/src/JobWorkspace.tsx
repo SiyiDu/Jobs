@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { Segment } from "@heroui-pro/react";
+import { Segment } from "@agile-avocation/ui-pro";
 import { Alert, Button, Spinner } from "@heroui/react";
 const AppliedView = lazy(() =>
   import("./manage/AppliedView").then((m) => ({ default: m.AppliedView })),
