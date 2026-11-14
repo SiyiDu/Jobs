@@ -5,7 +5,7 @@
     {"id": "name", "question": "The applicant's name or a part of it (full, first, middle or last name, a title or a suffix), legal or preferred, or whether they have a preferred name.",
      "details": [
        {"id": "part", "question": "Which part of the name the field asks for.", "choices": [["full", "full name"], ["first", "first name"], ["middle", "middle name"], ["last", "last name"], ["prefix", "a title or prefix, such as Mr. or Dr.", ["prefix or title"]], ["suffix", "a suffix, such as Jr. or III", ["suffix"]], ["has_preferred", "whether they have a preferred name"], ["not_stated", "not stated"]]},
-       {"id": "form", "question": "Whether the field asks for the legal name or the preferred name.", "choices": [["legal", "legal name"], ["preferred", "preferred name"], ["not_stated", "not stated"]]}
+       {"id": "form", "question": "Whether the field asks for the legal name or the preferred name.", "choices": [["legal", "the legal name, which the field calls legal or official", ["legal name"]], ["preferred", "the preferred name, which the field calls preferred, chosen or a nickname", ["preferred name"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"part": ["prefix", "suffix", "has_preferred"]}, null], [{"part": "middle", "form": "preferred"}, null], [{"part": ["full", "not_stated"], "form": "preferred"}, "preferred_name"], [{"part": "first", "form": "preferred"}, "preferred_first_name"], [{"part": "last", "form": "preferred"}, "preferred_last_name"], [{"part": ["full", "not_stated"]}, "full_name"], [{"part": "first"}, "first_name"], [{"part": "middle"}, "middle_name"], [{"part": "last"}, "last_name"]]},
     {"id": "email", "question": "The applicant's email address.",
@@ -23,16 +23,16 @@
      "maps": [[{"part": "full"}, "full_address"], [{"part": "line1"}, "address_line1"], [{"part": "line2"}, "address_line2"], [{"part": "city"}, "city"], [{"part": "state"}, "state"], [{"part": "postal"}, "postal_code"], [{"part": "country"}, "country_of_residence"], [{"part": ["city_state", "city_state_country"]}, "current_location"], [{"part": "city_state_postal"}, "moving_from_location"]]},
     {"id": "link", "question": "A link to the applicant's LinkedIn, GitHub, personal website or portfolio, or to another profile such as Twitter or Facebook.",
      "details": [
-       {"id": "site", "question": "Which site the link is for.", "choices": [["linkedin", "LinkedIn"], ["github", "GitHub"], ["website", "personal website or portfolio"], ["other_site", "another site, such as Twitter or Facebook", ["another site"]], ["not_stated", "not stated"]]}
+       {"id": "site", "question": "Which site the link is for.", "choices": [["linkedin", "LinkedIn"], ["github", "GitHub"], ["website", "a personal website or portfolio, or a website the field does not name", ["personal website or portfolio"]], ["other_site", "a named site other than LinkedIn and GitHub, such as Twitter, X, Facebook or Instagram", ["another site"]], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{"site": "linkedin"}, "linkedin"], [{"site": "github"}, "github"], [{"site": ["website", "not_stated"]}, "personal_website"]]},
+     "maps": [[{"site": "linkedin"}, "linkedin"], [{"site": "github"}, "github"], [{"site": "website"}, "personal_website"]]},
     {"id": "pronouns", "question": "The applicant's pronouns.",
      "details": [],
      "maps": [[{}, "pronouns"]]},
     {"id": "work_authorization", "question": "Whether the applicant is legally authorized or eligible to work in a country, or can show proof of it. A question about working without sponsorship is a sponsorship question.",
      "details": [
        {"id": "country", "question": "Which country the field asks about.", "choices": [["us", "United States"], ["another", "another country"], ["several", "several countries or any posted location"], ["job_country", "the country of the job"], ["not_stated", "not stated"]]},
-       {"id": "condition", "question": "Which condition the field adds to the authorization.", "choices": [["proof", "can show proof"], ["any_employer", "for any employer or without restriction"], ["another", "another condition, such as without sponsorship or full time", ["another condition"]], ["not_stated", "not stated"]]}
+       {"id": "condition", "question": "Which condition the field adds to the authorization.", "choices": [["proof", "whether they can show documents that prove it", ["can show proof"]], ["any_employer", "for any employer or without restriction"], ["another", "another condition they must meet, such as without sponsorship or full time", ["another condition"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"condition": ["proof", "any_employer", "another"]}, null], [{"country": "several"}, null], [{}, "work_authorization"]]},
     {"id": "sponsorship", "question": "Whether the applicant needs or will need visa or employer sponsorship to work, or can work or is authorized to work without it.",
@@ -80,12 +80,12 @@
     {"id": "education_date", "question": "When the applicant started, graduated or expects to graduate from a college or university program: a date, month, year or term, or whether it falls in a named range. A high-school date is other.",
      "details": [
        {"id": "which", "question": "Which date the field asks for.", "choices": [["start", "start"], ["graduation", "graduation"], ["not_stated", "not stated"]]},
-       {"id": "precision", "question": "In what form the field asks for the date.", "choices": [["exact", "exact date"], ["month_year", "month and year"], ["year", "year only"], ["month", "month only"], ["term", "academic term"], ["within_range", "whether within a named range"], ["not_stated", "not stated"]]}
+       {"id": "precision", "question": "In what form the field asks for the date.", "choices": [["exact", "an exact date, including a date control", ["exact date"]], ["month_year", "month and year"], ["year", "year only"], ["month", "month only"], ["term", "academic term"], ["within_range", "whether within a named range"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"precision": "within_range"}, null], [{"which": "start"}, "education_start"], [{"which": "graduation", "precision": "term"}, "graduation_term"], [{"which": "graduation"}, "graduation_date"]]},
     {"id": "gpa", "question": "The applicant's GPA or grades: the score, its scale, the score converted to a named scale, or whether it meets a named score.",
      "details": [
-       {"id": "form", "question": "In what form the field asks for the GPA.", "choices": [["score", "score"], ["score_scale", "score and scale"], ["scale", "scale only"], ["converted", "score converted to a named scale"], ["meets", "whether at or above a named score"], ["not_stated", "not stated"]]}
+       {"id": "form", "question": "In what form the field asks for the GPA.", "choices": [["score", "the score, entered as it is or chosen from the offered options", ["score"]], ["score_scale", "the score together with its scale, both given by the applicant", ["score and scale"]], ["scale", "the scale alone", ["scale only"]], ["converted", "the score converted to a scale the question or description names, such as on a 4.0 scale", ["score converted to a named scale"]], ["meets", "whether the score is at or above a score the field names", ["whether at or above a named score"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"form": ["score", "score_scale", "not_stated"]}, "gpa"], [{"form": "scale"}, "gpa_scale"], [{"form": "converted"}, "gpa_converted"]]},
     {"id": "employment", "question": "The applicant's current or most recent employer or job title.",
@@ -99,7 +99,7 @@
        {"id": "asks", "question": "What the field asks about internships.", "choices": [["whether", "whether they have done one"], ["how_many", "how many"], ["named_field", "one in a named field or kind"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"asks": ["whether", "not_stated"]}, "internship_experience"]]},
-    {"id": "skills", "question": "The applicant's skills, or the programming languages they know.",
+    {"id": "skills", "question": "The applicant's skills, or the programming languages they know. How well or how long they have used a named skill or tool is other.",
      "details": [
        {"id": "scope", "question": "Which skills the field asks for.", "choices": [["languages", "programming languages only"], ["all", "all skills"], ["not_stated", "not stated"]]}
      ],
@@ -110,7 +110,7 @@
     {"id": "language", "question": "The languages the applicant speaks: their level, whether they are fluent, or which languages.",
      "details": [
        {"id": "language", "question": "Which language the field asks about.", "choices": [["english", "English"], ["other_than_english", "languages other than English"], ["named", "another named language"], ["not_stated", "not stated"]]},
-       {"id": "asks", "question": "What the field asks about the language.", "choices": [["level", "level"], ["fluent", "whether fluent"], ["which", "which languages"], ["not_stated", "not stated"]]}
+       {"id": "asks", "question": "What the field asks about the language.", "choices": [["level", "the level or proficiency in a language", ["level"]], ["fluent", "whether they are fluent or proficient in a language the field names, yes or no", ["whether fluent"]], ["which", "which languages they speak or are fluent in", ["which languages"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"language": "english", "asks": ["level", "not_stated"]}, "english_proficiency"], [{"language": "english", "asks": "fluent"}, "english_fluent"]]},
     {"id": "prior_relationship", "question": "Whether the applicant has applied to, worked for, or works now for this employer, or their employee ID with it.",
@@ -133,14 +133,14 @@
      "maps": [[{}, null]]},
     {"id": "salary", "question": "The applicant's expected pay: an amount or range, its minimum or maximum, currency or pay period.",
      "details": [
-       {"id": "item", "question": "Which part of the pay the field asks for.", "choices": [["not_stated", "the expected amount or range, or not stated which", ["expected amount or range", "not stated"]], ["minimum", "minimum"], ["maximum", "maximum"], ["currency", "currency"], ["period", "pay period"], ["something_else", "something else (current pay, bonus, equity, a given range)"]]},
+       {"id": "item", "question": "Which part of the pay the field asks for.", "choices": [["not_stated", "the expected or desired amount or range, in whatever currency or pay period it names, or not stated which", ["expected amount or range", "not stated"]], ["minimum", "the lowest amount they would accept", ["minimum"]], ["maximum", "the top of their range", ["maximum"]], ["currency", "the currency alone, as its own answer", ["currency"]], ["period", "the pay period alone, as its own answer", ["pay period"]], ["something_else", "something else (current pay, bonus, equity, a given range)"]]},
        {"id": "basis", "question": "On which basis the field asks for the pay.", "choices": [["hourly", "hourly"], ["annual_base", "annual base"], ["annual_total", "annual total"], ["annual", "annual, base or total not said"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"item": "minimum"}, "salary_minimum"], [{"item": "maximum"}, "salary_maximum"], [{"item": "currency"}, "salary_currency"], [{"item": "period"}, "salary_period"], [{"item": "not_stated"}, "salary_expectation"]]},
     {"id": "availability_date", "question": "When the applicant can start, or the last date they are available.",
      "details": [
        {"id": "which", "question": "Which date the field asks for.", "choices": [["start", "earliest start"], ["until", "last available date"], ["not_stated", "not stated"]]},
-       {"id": "precision", "question": "In what form the field asks for the date.", "choices": [["exact", "exact date"], ["month_year", "month and year"], ["not_stated", "not stated"]]}
+       {"id": "precision", "question": "In what form the field asks for the date.", "choices": [["exact", "an exact date, including a date control", ["exact date"]], ["month_year", "month and year"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"which": "until"}, "available_until"], [{"which": ["start", "not_stated"]}, "start_date"]]},
     {"id": "weekly_hours", "question": "How many hours per week the applicant can work, or whether they can work a named number.",
@@ -167,7 +167,7 @@
      "maps": [[{}, "work_relationships"]]},
     {"id": "self_identification", "question": "A voluntary self-identification question: gender, gender identity, sexual orientation, LGBTQ+, race, ethnicity, veteran or disability status.",
      "details": [
-       {"id": "item", "question": "Which item of self-identification the field asks for.", "choices": [["gender", "gender"], ["gender_identity", "gender identity"], ["sexual_orientation", "sexual orientation"], ["transgender", "transgender"], ["lgbtq", "LGBTQ+"], ["race", "race (or race and ethnicity)"], ["ethnicity", "ethnicity only"], ["hispanic", "Hispanic or Latino"], ["veteran", "veteran status"], ["protected_veteran", "protected veteran"], ["disability", "disability"], ["not_stated", "not stated"]]}
+       {"id": "item", "question": "Which item of self-identification the field asks for.", "choices": [["gender", "gender"], ["gender_identity", "gender identity"], ["sexual_orientation", "sexual orientation"], ["transgender", "transgender"], ["lgbtq", "LGBTQ+"], ["race", "race (or race and ethnicity)"], ["ethnicity", "ethnicity only"], ["hispanic", "Hispanic or Latino"], ["veteran", "veteran status"], ["protected_veteran", "protected veteran"], ["disability", "disability"], ["several", "several of these items, or communities, in one field"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"item": "gender"}, "gender"], [{"item": "gender_identity"}, "gender_identity"], [{"item": "sexual_orientation"}, "sexual_orientation"], [{"item": "transgender"}, "transgender"], [{"item": "lgbtq"}, "lgbtq"], [{"item": ["race", "ethnicity"]}, "ethnicity"], [{"item": "hispanic"}, "hispanic"], [{"item": "veteran"}, "veteran"], [{"item": "protected_veteran"}, "protected_veteran"], [{"item": "disability"}, "disability"]]},
     {"id": "age", "question": "The applicant's age, or whether they are above or below an age or of legal working age.",
@@ -185,7 +185,7 @@
      "maps": [[{}, "consent"]]},
     {"id": "signature", "question": "The applicant's signature, given by typing their name, with or without today's date, or the date signed.",
      "details": [
-       {"id": "fill", "question": "What the field asks the applicant to enter.", "choices": [["name", "name"], ["name_date", "name and date"], ["date", "date signed"], ["not_stated", "not stated"]]}
+       {"id": "fill", "question": "What the field asks the applicant to enter.", "choices": [["name", "the name alone", ["name"]], ["name_date", "the name and the date together in this field", ["name and date"]], ["date", "the date of signing alone", ["date signed"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"fill": ["name", "not_stated"]}, "signature"], [{"fill": "name_date"}, "signature_and_date"], [{"fill": "date"}, "signing_date"]]}
   ]

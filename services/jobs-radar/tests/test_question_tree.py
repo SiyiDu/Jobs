@@ -12,7 +12,7 @@ from jobs_radar import cli, question_tree, question_types
 from jobs_radar.answer_context import normalized
 from jobs_radar.extension_sync import EXTENSION_ID, ExtensionSync
 from jobs_radar.profiles import Profiles
-from jobs_radar.question_tree_replay import replay
+from jobs_radar.question_tree_replay import expected_final, outcome_of, replay
 from jobs_radar.server import create_server
 from jobs_radar.store import Store
 
@@ -20,9 +20,10 @@ DETAILS = {(item['question'], detail['question']): (item['id'], detail['id'])
            for item in question_tree.TREE['types'] for detail in item['details']}
 
 
-def provider(types, details=None, calls=None):
+def provider(types, details=None, calls=None, singles=None):
     """Round 1 names each field by its question line from `types`: (type, confidence).
-    Round 2 answers {(question, detail id): (value, confidence)}; unlisted details are not stated."""
+    Round 2 answers {(question, detail id): (value, confidence)}; unlisted details are not stated.
+    The single round answers from `singles` when given, else from `types`."""
     details = details or {}
 
     def handler(request):
@@ -37,6 +38,8 @@ def provider(types, details=None, calls=None):
                 kind = next(line.removeprefix('Type: ') for line in lines if line.startswith('Type: '))
                 judged = next(line.removeprefix('Judge: ') for line in lines if line.startswith('Judge: '))
                 chosen, confidence = details.get((asked, DETAILS[kind, judged][1]), ('not_stated', 0.97))
+            elif singles is not None and guidance == question_types.GUIDANCE:
+                chosen, confidence = singles.get(asked, ('other', 0.99))
             else:
                 chosen, confidence = types.get(asked, ('other', 0.99))
             answers.append({'type': 'choice', 'name': question['name'], 'choice': chosen, 'confidence': confidence})
@@ -232,37 +235,80 @@ SET = [
     {'id': 4, 'question': 'Are you a veteran spouse?', 'kind': 'gap', 'expected': {'type': 'military_service', 'details': {'time': '+military spouse'}}},
     {'id': 5, 'question': 'Export countries', 'kind': 'similar', 'expected': {'type': 'legal_other', 'details': {}}},
     {'id': 6, 'question': 'Why us?', 'kind': 'fallback', 'expected': {'type': 'other', 'details': {}}},
+    {'id': 7, 'question': 'Last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
+    {'id': 8, 'question': 'First name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
+    {'id': 9, 'question': 'School you attend now', 'kind': 'common', 'expected': {'type': 'school', 'details': {}}},
 ]
 
 
 def replay_provider(calls):
     types = {'Will you require sponsorship now or in the future?': ('sponsorship', 0.97), 'Can you work without sponsorship?': ('sponsorship', 0.8),
              'Twitter': ('link', 0.95), 'Are you a veteran spouse?': ('military_service', 0.93),
-             'Export countries': ('citizenship', 0.95), 'Why us?': ('other', 0.99)}
+             'Export countries': ('citizenship', 0.95), 'Why us?': ('other', 0.99), 'Last name': ('name', 0.99),
+             'First name': ('name', 0.99), 'School you attend now': ('school', 0.99)}
     details = {('Will you require sponsorship now or in the future?', 'time'): ('now_or_future', 0.99),
                ('Will you require sponsorship now or in the future?', 'direction'): ('needed', 0.99),
                ('Can you work without sponsorship?', 'direction'): ('needed', 0.9),
-               ('Twitter', 'site'): ('website', 0.9), ('Are you a veteran spouse?', 'asks'): ('spouse', 0.95)}
-    return provider(types, details, calls)
+               ('Twitter', 'site'): ('website', 0.9), ('Are you a veteran spouse?', 'asks'): ('spouse', 0.95),
+               ('Last name', 'part'): ('first', 0.95), ('First name', 'part'): ('first', 0.99), ('First name', 'form'): ('legal', 0.95)}
+    singles = {'Will you require sponsorship now or in the future?': ('sponsorship', 0.95),
+               'Can you work without sponsorship?': ('sponsorship', 0.96), 'Twitter': ('personal_website', 0.93),
+               'Are you a veteran spouse?': ('veteran', 0.91), 'Export countries': ('citizenship', 0.94), 'Why us?': ('other', 0.99),
+               'Last name': ('last_name', 0.99), 'First name': ('first_name', 0.6), 'School you attend now': ('current_school', 0.97)}
+    return provider(types, details, calls, singles)
 
 
-def test_the_replay_reports_agreement_confident_disagreements_and_details_only():
+def test_the_replay_scores_both_rounds_against_the_labels():
     calls = []
     with replay_provider(calls) as client:
         metrics = replay(SET, client)
     assert metrics['round1'] | {'disagreementsAtThreshold': None} == {
-        'questions': 6, 'typeAgreement': round(5 / 6, 3), 'agreeAtThreshold': round(4 / 6, 3), 'confidentDisagreements': 1,
+        'questions': 9, 'typeAgreement': round(8 / 9, 3), 'agreeAtThreshold': round(7 / 9, 3), 'confidentDisagreements': 1,
         'disagreementsAtThreshold': None}
     assert metrics['round1']['disagreementsAtThreshold'] == [
         {'id': 5, 'expected': 'legal_other', 'chosen': 'citizenship', 'confidence': 0.95, 'question': 'Export countries'}]
     assert metrics['round1ByKind']['inverted'] == {'questions': 1, 'typeAgreement': 1.0, 'agreeAtThreshold': 0.0, 'confidentDisagreements': 0}
-    # Round 2 asks every detail of an agreeing type: 3 + 3 + 1 + 1 questions.
-    assert len(calls) == 2 and len(calls[1]['questions']) == 8
+    # Tree round 1, the single round, then round 2: every detail of each agreeing type
+    # (3 + 3 + 1 + 1 + 2 + 2) and the deciding detail of the confident disagreement.
+    assert [call['input'][0]['content'] for call in calls] == [question_tree.GUIDANCE, question_types.GUIDANCE, question_tree.DETAIL_GUIDANCE]
+    assert len(calls[2]['questions']) == 13
     second = metrics['round2']
-    # Compared: q1 time, direction, country (not stated agrees); q2 direction; q3 site; q4 asks (renamed detail).
-    assert second['compared'] == 6 and second['detailAgreement'] == round(4 / 6, 3) and second['skippedExpectations'] == 0
-    assert second['judged'] == 8 and second['notStatedShare'] == round(3 / 8, 3)
+    assert second['judged'] == 12 and second['notStatedShare'] == round(4 / 12, 3)
+    assert second['compared'] == 10 and second['detailAgreement'] == 0.6 and second['skippedExpectations'] == 0
     assert second['byDetail']['military_service.asks'] == {'judged': 1, 'notStatedShare': 0.0, 'compared': 1, 'detailAgreement': 1.0}
+    # A detail that differs but reaches the same final type is marked as agreeing in the end.
+    assert {(row['id'], row['detail'], row['chosen'], row['finalAgrees']) for row in second['disagreements']} == {
+        (2, 'sponsorship.direction', 'needed', True), (3, 'link.site', 'website', False),
+        (7, 'name.part', 'first', False), (8, 'name.form', 'legal', True)}
+
+
+def test_the_replay_compares_where_each_mode_sends_every_field():
+    with replay_provider([]) as client:
+        final = replay(SET, client)['final']
+    assert {key: final['tree'][key] for key in ('questions', 'agree', 'moreAsked', 'codeNotExpected', 'differentCode', 'undetermined')} == {
+        'questions': 9, 'agree': 7, 'moreAsked': 0, 'codeNotExpected': 1, 'differentCode': 1, 'undetermined': 0}
+    assert final['tree']['agreeShare'] == round(7 / 9, 3)
+    # The single round: a type with the same rule agrees; an unsure one is asked.
+    assert {key: final['single'][key] for key in ('agree', 'moreAsked', 'codeNotExpected', 'differentCode')} == {
+        'agree': 4, 'moreAsked': 1, 'codeNotExpected': 4, 'differentCode': 0}
+    assert final['pairs'] == {'agree/agree': 3, 'agree/codeNotExpected': 3, 'agree/moreAsked': 1,
+                              'codeNotExpected/codeNotExpected': 1, 'differentCode/agree': 1}
+    rows = {row['id']: row for row in final['differences']}
+    assert sorted(rows) == [2, 3, 4, 5, 7]
+    assert rows[7]['expected'] == ['last_name'] and rows[7]['tree'] == {'final': 'first_name', 'outcome': 'differentCode', 'type': 'name'}
+    assert rows[2]['single'] == {'final': 'sponsorship', 'outcome': 'codeNotExpected', 'type': 'sponsorship'}
+    assert rows[3]['expected'] == [None] and rows[3]['tree']['final'] == 'personal_website'
+    assert final['tree']['byKind']['gap'] == {'questions': 2, 'agree': 1, 'moreAsked': 0, 'codeNotExpected': 1, 'differentCode': 0,
+                                              'undetermined': 0, 'agreeShare': 0.5}
+
+
+def test_an_expected_final_type_a_left_out_detail_decides_is_undetermined():
+    label = lambda details: {'question': 'q', 'expected': {'type': 'sponsorship', 'details': details}}
+    assert expected_final(label({'direction': 'whether sponsorship is needed'})) is None
+    assert expected_final(label({'direction': 'whether they can work without sponsorship'})) == {None}
+    assert expected_final(label({'direction': 'whether sponsorship is needed', 'time': 'now', 'country': 'United States'})) == {'sponsorship'}
+    assert expected_final({'question': 'q', 'expected': {'type': 'other', 'details': {}}}) == {None}
+    assert outcome_of('sponsorship', None) == 'undetermined'
 
 
 def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypatch):
@@ -273,9 +319,10 @@ def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypa
     monkeypatch.setattr(httpx, 'Client', lambda **options: replay_provider(calls) if 'transport' not in options else real(**options))
     path = tmp_path / 'never.sqlite'
     metrics = run_cli(monkeypatch, '--db', str(path), 'question-tree-replay', stdin=json.dumps(SET))
-    assert metrics['round1']['questions'] == 6 and len(calls) == 2
+    assert metrics['round1']['questions'] == 9 and len(calls) == 3
     assert not path.exists()
-    assert set(metrics) == {'policy', 'round1', 'round1ByKind', 'round2'}
+    assert set(metrics) == {'policy', 'round1', 'round1ByKind', 'round2', 'final'}
+    assert set(metrics['policy']) == {'types', 'details', 'single', 'threshold'}
 
 
 def test_a_provider_failure_in_round_two_keeps_round_one(tmp_path):
