@@ -6,7 +6,9 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { Segment } from "@heroui-pro/react";
 import { Alert, Button, Spinner } from "@heroui/react";
@@ -21,6 +23,7 @@ export type JobKind = "newgrad" | "internship";
 export type BoardProps = {
   kind: JobKind;
   trash: boolean;
+  // The 已删除 switch between the job list and its deleted roles.
   navigation: ReactNode;
   // 全职/实习, shown only when the person has Profiles of both kinds.
   kindFilter?: ReactNode;
@@ -57,6 +60,9 @@ export function KindFilter({
     </Segment>
   );
 }
+// Counts per kind and view ("newgradjobs", "internshipapplied", …), shown in
+// the site navigation and on the 已删除 switch.
+export type ViewCounts = Record<string, number>;
 export function JobWorkspace({
   Board,
   kind,
@@ -64,6 +70,8 @@ export function JobWorkspace({
   chosenKind,
   setKind,
   route,
+  counts,
+  setCounts,
 }: {
   Board: ComponentType<BoardProps>;
   kind: JobKind;
@@ -71,10 +79,12 @@ export function JobWorkspace({
   chosenKind: JobKind;
   setKind: (kind: JobKind) => void;
   route: string;
+  counts: ViewCounts;
+  setCounts: Dispatch<SetStateAction<ViewCounts>>;
 }) {
   const { error, loading, docs } = useManagement();
   // The kind the 已投递 view shows (the person's last choice when it has a
-  // Profile or records); its tab count reads the same kind.
+  // Profile or records); its count reads the same kind.
   const applied = appliedKinds(
     kinds,
     docs.appliedList?.value || [],
@@ -88,7 +98,6 @@ export function JobWorkspace({
         : "jobs";
   const activeView = useRef(view);
   activeView.current = view;
-  const [counts, setCounts] = useState<Record<string, number>>({});
   useEffect(() => {
     const controller = new AbortController();
     const refresh = () => {
@@ -128,8 +137,7 @@ export function JobWorkspace({
       clearInterval(timer);
       window.removeEventListener("jobs:applications-changed", refresh);
     };
-  }, [kind]);
-  const shownKind = (id: string) => (id === "applied" ? applied : kind);
+  }, [kind, setCounts]);
   const onTotal = useCallback(
     (total: number) => {
       const key = (view === "applied" ? applied : kind) + view;
@@ -137,29 +145,23 @@ export function JobWorkspace({
         current[key] === total ? current : { ...current, [key]: total },
       );
     },
-    [kind, view, applied],
+    [kind, view, applied, setCounts],
   );
-  const navigation = (
-    <Segment
-      aria-label="岗位视图"
-      selectedKey={view}
-      onSelectionChange={(v) => {
-        location.hash = v === "jobs" ? "/" : "/" + v;
+  const deleted = (
+    <Button
+      size="sm"
+      variant="secondary"
+      aria-label="已删除"
+      aria-pressed={view === "trash"}
+      onPress={() => {
+        location.hash = view === "trash" ? "/" : "/trash";
       }}
     >
-      {[
-        ["jobs", "岗位"],
-        ["applied", "已投递"],
-        ["trash", "已删除"],
-      ].map(([id, label]) => (
-        <Segment.Item id={id} key={id} aria-label={label}>
-          {label}
-          <span className="view-count">
-            {counts[shownKind(id) + id]?.toLocaleString() ?? "—"}
-          </span>
-        </Segment.Item>
-      ))}
-    </Segment>
+      已删除
+      <span className="view-count">
+        {counts[kind + "trash"]?.toLocaleString() ?? "—"}
+      </span>
+    </Button>
   );
   return (
     <div className="space-y-5">
@@ -193,7 +195,6 @@ export function JobWorkspace({
             kinds={kinds}
             setKind={setKind}
             onTotal={onTotal}
-            navigation={navigation}
           />
         </Suspense>
       ) : (
@@ -202,7 +203,7 @@ export function JobWorkspace({
           key={`${view}:${kind}`}
           kind={kind}
           trash={view === "trash"}
-          navigation={navigation}
+          navigation={deleted}
           kindFilter={
             kinds.length > 1 && <KindFilter kind={kind} onChange={setKind} />
           }

@@ -172,8 +172,14 @@ test('job submission badges and application progress stay on their respective pa
   assert(h.w.document.body.textContent.includes('今日 2 · 本周 5'));
   h.w.location.hash='/applications';
   await until(()=>h.w.document.body.textContent.includes('面试 · 第 2 轮'));
-  await menuAction(h,'更新进展');
-  await until(()=>h.w.document.body.textContent.includes('投递进展'));
+  const items=()=>[...h.w.document.querySelectorAll('[role="menuitem"]')].map(n=>n.textContent);
+  h.w.document.querySelector('td button[aria-haspopup]').click();await until(()=>items().length);
+  assert.deepEqual(items(),['编辑','删除'],'one 编辑 replaces 归类, 更新进展 and 编辑');
+  [...h.w.document.querySelectorAll('[role="menuitem"]')].find(n=>n.textContent==='编辑').click();
+  await until(()=>h.w.document.querySelector('[role="dialog"]')?.textContent.includes('岗位类型'));
+  assert(!h.requests.some(url=>url.startsWith('/api/manage/progress?')),'the progress history waits for its tab');
+  [...h.w.document.querySelectorAll('[role="tab"]')].find(n=>n.textContent==='进展').click();
+  await until(()=>h.w.document.querySelector('[role="dialog"]').textContent.includes('变更历史'));
   assert(h.requests.some(url=>url.startsWith('/api/manage/progress?')));
   assert.deepEqual(h.errors,[]);
  } finally {h.dom.window.close();}
@@ -486,6 +492,34 @@ test('kinds follow Profile tags: one tag hides the filter, none shows a prompt',
   assert(button(h,'打开资料'));assert(!button(h,'实习'));
   assert.equal(lastJobs(h).get('kind'),'newgrad');
   assert.equal(h.w.document.querySelector('.job-profile'),null);
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+
+test('the site navigation is 岗位、已投递、资料 and the job toolbar keeps only its filters',async()=>{
+ const h=await page();
+ const nav=()=>[...h.w.document.querySelectorAll('nav[aria-label="jobs 主导航"] button')];
+ try{
+  assert.deepEqual(nav().map(b=>b.getAttribute('aria-label')),['岗位','已投递','资料']);
+  assert.equal(nav()[0].getAttribute('aria-current'),'page');
+  await until(()=>nav()[0].querySelector('.view-count')?.textContent==='100');
+  assert(!h.w.document.querySelector('[aria-label="岗位视图"]'),'the job page has no second view switch');
+  const toolbar=h.w.document.querySelector('.list-toolbar');
+  assert(toolbar.querySelector('[aria-label="岗位类型"]'));
+  assert.equal(toolbar.querySelector('button[aria-label="已删除"]').getAttribute('aria-pressed'),'false');
+  assert(toolbar.querySelector('input[aria-label="搜索公司或岗位"]'));
+  assert(!toolbar.querySelector('[aria-label="列表更多操作"]'),'the answer console opens from the side panel');
+  toolbar.querySelector('button[aria-label="已删除"]').click();
+  await until(()=>lastJobs(h).get('view')==='trash');
+  assert.equal(nav()[0].getAttribute('aria-current'),'page','the deleted roles stay under 岗位');
+  assert.equal(h.w.document.querySelector('button[aria-label="已删除"]').getAttribute('aria-pressed'),'true');
+  h.w.document.querySelector('button[aria-label="已删除"]').click();
+  await until(()=>lastJobs(h).get('view')==='jobs'&&h.w.location.hash==='#/');
+  nav()[1].click();
+  await until(()=>h.w.location.hash==='#/applied'&&h.w.document.querySelector('section[aria-label="已投递"]'));
+  assert.equal(nav()[1].getAttribute('aria-current'),'page');
+  assert.equal(nav()[0].getAttribute('aria-current'),null);
+  assert(!h.w.document.querySelector('button[aria-label="已删除"]'),'已删除 belongs to the job list');
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });

@@ -13,7 +13,9 @@ import {
   readKind,
   type BoardProps,
   type JobKind,
+  type ViewCounts,
 } from "./JobWorkspace";
+import { ActionMenu } from "./ListControls";
 import brand from "../../config/brand.json";
 import { ErrorBoundary } from "./manage/ErrorBoundary";
 const Management = lazy(() =>
@@ -21,7 +23,7 @@ const Management = lazy(() =>
 );
 import { store, useManagement } from "./manage/store";
 import { CLIENT_PROTOCOL_HEADERS } from "./client-protocol";
-import { profileKinds } from "./manage/profile-choice";
+import { appliedKinds, profileKinds } from "./manage/profile-choice";
 
 // Old extension links enter the same website and retain their requested view.
 if (
@@ -40,7 +42,7 @@ if (
 }
 
 export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
-  const { pending, draftDirty, profiles, loading } = useManagement();
+  const { pending, draftDirty, profiles, loading, docs } = useManagement();
   // The kinds shown are the tags of the person's Profiles; with none tagged
   // the full-time board shows. The last choice is kept per browser.
   const [chosenKind, setChosenKind] = useState<JobKind>(readKind);
@@ -53,6 +55,13 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
       localStorage.setItem("radar-kind", value);
     } catch {}
   }, []);
+  // Kept here so the navigation shows the last counts on the Profile pages.
+  const [counts, setCounts] = useState<ViewCounts>({});
+  const appliedKind = appliedKinds(
+    kinds,
+    docs.appliedList?.value || [],
+    chosenKind,
+  ).kind;
   const [route, setRoute] = useState(
     location.hash.slice(1).split("?")[0] ||
       (location.pathname === "/trash" ? "/trash" : "/"),
@@ -119,10 +128,15 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
   useEffect(() => {
     store.setApplicationsVisible(["/applied", "/applications"].includes(route));
   }, [route]);
-  const links = [
-    ["/", "岗位"],
-    ["/profile", "资料"],
-    ["/settings", "设置"],
+  const links: [string, string, string[], number | undefined][] = [
+    ["/", "岗位", ["/", "/trash"], counts[kind + "jobs"]],
+    [
+      "/applied",
+      "已投递",
+      ["/applied", "/applications"],
+      counts[appliedKind + "applied"],
+    ],
+    ["/profile", "资料", [], undefined],
   ];
   return (
     <div className="site-shell mx-auto max-w-[1440px] px-4 py-5 sm:px-8 sm:py-6">
@@ -131,16 +145,16 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
           {brand.name}
         </a>
         <nav aria-label="jobs 主导航" className="site-nav">
-          {links.map(([path, label]) => {
-            const selected =
-              path === "/"
-                ? ["/", "/applied", "/applications", "/trash"].includes(route)
-                : route.startsWith(path.split("/").slice(0, 2).join("/"));
+          {links.map(([path, label, routes, count]) => {
+            const selected = routes.length
+              ? routes.includes(route)
+              : route.startsWith(path);
             return (
               <Button
                 key={path}
                 variant={selected ? "secondary" : "ghost"}
                 size="sm"
+                aria-label={label}
                 isDisabled={pending > 0 || draftDirty}
                 aria-current={selected ? "page" : undefined}
                 onPress={() => {
@@ -148,10 +162,41 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
                 }}
               >
                 {label}
+                {count !== undefined && (
+                  <span className="view-count">{count.toLocaleString()}</span>
+                )}
               </Button>
             );
           })}
         </nav>
+        {session?.authenticated && (
+          <div className="site-menu">
+            <ActionMenu
+              label="设置与账号"
+              items={[
+                {
+                  id: "settings",
+                  label: "设置",
+                  disabled: pending > 0 || draftDirty,
+                  onAction: () => {
+                    location.hash = "/settings";
+                  },
+                },
+                {
+                  id: "logout",
+                  label: "退出登录",
+                  onAction: async () => {
+                    await fetch("/api/session", {
+                      method: "DELETE",
+                      credentials: "same-origin",
+                    });
+                    location.reload();
+                  },
+                },
+              ]}
+            />
+          </div>
+        )}
       </header>
       <main>
         {error && (
@@ -200,6 +245,8 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
                 chosenKind={chosenKind}
                 setKind={setKind}
                 route={route}
+                counts={counts}
+                setCounts={setCounts}
               />
             ) : (
               <Suspense fallback={<Spinner aria-label="正在读取资料" />}>

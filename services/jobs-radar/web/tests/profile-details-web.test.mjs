@@ -29,16 +29,16 @@ async function choose(h,label,text){const b=h.w.document.querySelector(`button[a
 function dateControl(h,label){const l=[...h.w.document.querySelectorAll('[data-slot=label]')].find(l=>l.textContent.trim()===label);return l?.closest('[data-slot="date-picker"]');}
 async function fillDate(h,label,value){const control=dateControl(h,label);assert(control,'date picker '+label);for(const [kind,part] of [['year',value.slice(0,4)],['month',value.slice(5,7)],['day',value.slice(8,10)]]){const segment=control.querySelector('[data-type="'+kind+'"]');assert(segment,'segment '+kind);segment.focus();segment.dispatchEvent(new h.w.InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'insertText',data:part}));await tick();}control.querySelector('button')?.focus();await tick();}
 
-test('new Profile fields and explicit false save without touching old fields',async()=>{const h=await fixture();try{const prior=structuredClone(h.store.state.current.profile);await click(h,'偏好');await fillDate(h,'最早到岗日期','2027-06-01');await fillDate(h,'可工作至','2027-08-31');await fill(h,'得知岗位的渠道','Company website');await click(h,'个人');await choose(h,'签证或身份','F-1 OPT');await choose(h,'现在需要雇主担保','否');await choose(h,'未来需要雇主担保','是');await choose(h,'未来需要雇主担保','未填写');await click(h,'保存更改');await until(()=>h.writes.length===1);const p=h.writes[0].profile;assert.equal(p.applicationData.sponsorshipNow,false);assert.equal(p.applicationData.sponsorshipFuture,undefined);assert.equal(p.applicationData.visaStatus,'F-1 OPT');assert.equal(p.applicationData.availableUntil,'2027-08-31');assert.deepEqual(p.educationData,prior.educationData);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('new Profile fields and explicit false save without touching old fields',async()=>{const h=await fixture();try{const prior=structuredClone(h.store.state.current.profile);await click(h,'求职条件');await fillDate(h,'最早到岗日期','2027-06-01');await fillDate(h,'可工作至','2027-08-31');await click(h,'答法');await fill(h,'得知岗位的渠道','Company website');await click(h,'事实');await choose(h,'签证或身份','F-1 OPT');await choose(h,'现在需要雇主担保','否');await choose(h,'未来需要雇主担保','是');await choose(h,'未来需要雇主担保','未填写');await click(h,'保存更改');await until(()=>h.writes.length===1);const p=h.writes[0].profile;assert.equal(p.applicationData.sponsorshipNow,false);assert.equal(p.applicationData.sponsorshipFuture,undefined);assert.equal(p.applicationData.visaStatus,'F-1 OPT');assert.equal(p.applicationData.availableUntil,'2027-08-31');assert.deepEqual(p.educationData,prior.educationData);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 test('education month stays imprecise unless exact day is supplied',async()=>{const h=await fixture();try{assert.equal(h.w.document.querySelector('input[aria-label="毕业日期年份"]').value,'2027');assert(!dateControl(h,'毕业日期'));assert.equal(h.store.state.current.profile.educationData[0].graduationDate,undefined);const toggle=[...h.w.document.querySelectorAll('[role="switch"]')].find(x=>x.closest('label')?.textContent.includes('只知道月份'));toggle.click();await tick();assert(dateControl(h,'毕业日期'));assert.equal(dateControl(h,'毕业日期').querySelector('[data-type="day"]').getAttribute('data-placeholder'),'true');await fillDate(h,'毕业日期','2027-05-26');await click(h,'保存更改');await until(()=>h.writes.length===1);assert.equal(h.writes[0].profile.educationData[0].endDate,'2027-05');assert.equal(h.writes[0].profile.educationData[0].graduationDate,'2027-05-26');assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
-test('default answer categories require explicit enabling',async()=>{const h=await fixture();try{await click(h,'个人');const toggle=[...h.w.document.querySelectorAll('[role="switch"]')].find(x=>x.closest('label')?.textContent.includes('政府任职'));assert(toggle);assert.equal(toggle.checked,false);toggle.click();await tick();await click(h,'保存更改');await until(()=>h.writes.length===1);assert.deepEqual(h.writes[0].profile.applicationData.defaultAnswers,['government']);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
-test('salary stays unsaved until a range is chosen',async()=>{const h=await fixture();try{await click(h,'偏好');await choose(h,'薪资要求','指定区间');await click(h,'保存更改');await tick();assert.equal(h.writes.length,0);await choose(h,'全职年基本工资','$140k–160k');await choose(h,'实习时薪','$50–70/小时');await click(h,'保存更改');await until(()=>h.writes.length===1);const a=h.writes[0].profile.applicationData;assert.equal(a.salaryCurrency,'USD');assert.equal(a.salaryBaseRange,'140000-160000');assert.equal(a.salaryHourlyRange,'50-70');assert.equal(a.salaryTotalRange,undefined);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
-test('answering options save as fixed choices',async()=>{const h=await fixture();try{await click(h,'偏好');await choose(h,'经历题','一律正向（年限、证书、学历等硬性事实除外）');await choose(h,'营销邮件和人才社区订阅','不订阅（不影响申请沟通和保留资料）');await choose(h,'证书或执照','没有');await choose(h,'首选联系方式','邮件');await click(h,'个人');await choose(h,'本人服役情况','从未服役');await choose(h,'已满 18 岁','是');await click(h,'保存更改');await until(()=>h.writes.length===1);const p=h.writes[0].profile;assert.equal(p.applicationData.experienceAnswers,'positive');assert.equal(p.applicationData.marketingConsent,'no');assert.equal(p.applicationData.certificationStatus,'none');assert.equal(p.applicationData.contactMethod,'email');assert.equal(p.employmentData.militaryService,'never');assert.equal(p.employmentData.atLeast18,true);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('default answer categories require explicit enabling',async()=>{const h=await fixture();try{await click(h,'答法');const toggle=[...h.w.document.querySelectorAll('[role="switch"]')].find(x=>x.closest('label')?.textContent.includes('政府任职'));assert(toggle);assert.equal(toggle.checked,false);toggle.click();await tick();await click(h,'保存更改');await until(()=>h.writes.length===1);assert.deepEqual(h.writes[0].profile.applicationData.defaultAnswers,['government']);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('salary stays unsaved until a range is chosen',async()=>{const h=await fixture();try{await click(h,'求职条件');await choose(h,'薪资要求','指定区间');await click(h,'保存更改');await tick();assert.equal(h.writes.length,0);await choose(h,'全职年基本工资','$140k–160k');await choose(h,'实习时薪','$50–70/小时');await click(h,'保存更改');await until(()=>h.writes.length===1);const a=h.writes[0].profile.applicationData;assert.equal(a.salaryCurrency,'USD');assert.equal(a.salaryBaseRange,'140000-160000');assert.equal(a.salaryHourlyRange,'50-70');assert.equal(a.salaryTotalRange,undefined);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('answering options save as fixed choices',async()=>{const h=await fixture();try{await click(h,'答法');await choose(h,'经历题','一律正向（年限、证书、学历等硬性事实除外）');await choose(h,'营销邮件和人才社区订阅','不订阅（不影响申请沟通和保留资料）');await choose(h,'首选联系方式','邮件');await click(h,'事实');await choose(h,'证书或执照','没有');await choose(h,'本人服役情况','从未服役');await choose(h,'已满 18 岁','是');await click(h,'保存更改');await until(()=>h.writes.length===1);const p=h.writes[0].profile;assert.equal(p.applicationData.experienceAnswers,'positive');assert.equal(p.applicationData.marketingConsent,'no');assert.equal(p.applicationData.certificationStatus,'none');assert.equal(p.applicationData.contactMethod,'email');assert.equal(p.employmentData.militaryService,'never');assert.equal(p.employmentData.atLeast18,true);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 
 test('clearance history replaces ambiguous default and eligibility remains independent',async()=>{
  const h=await fixture({applicationData:{defaultAnswers:['government','clearance','terms']},employmentData:{canObtainUsSecurityClearance:false}});
  try {
-  await click(h,'个人');
+  await click(h,'事实');
   assert(h.w.document.body.textContent.includes('没有明确历史'));
   assert.equal(h.store.state.current.profile.employmentData.usSecurityClearanceStatus,undefined);
   await choose(h,'能否取得','可以取得');
@@ -65,7 +65,7 @@ const toggleFor=(h,text)=>[...h.w.document.querySelectorAll('[role="switch"]')].
 test('the unrecorded-circumstances switch groups the categories it covers and keeps their stored choices',async()=>{
  const h=await fixture({applicationData:{defaultAnswers:['government','terms']}});
  try {
-  await click(h,'个人');
+  await click(h,'答法');
   const master=()=>toggleFor(h,'资料里没写的特殊情况');
   assert(master());assert.equal(master().checked,false);
   assert.equal(toggleFor(h,'政府任职或政府官员关系').checked,true);
@@ -88,7 +88,7 @@ test('the unrecorded-circumstances switch groups the categories it covers and ke
 test('the clearance notice and replacement stay the same under the unrecorded-circumstances switch',async()=>{
  const h=await fixture({applicationData:{defaultAnswers:['clearance','unrecorded']}});
  try {
-  await click(h,'个人');
+  await click(h,'事实');
   assert(h.w.document.body.textContent.includes('没有明确历史'));
   await choose(h,'持有状态','从未持有');
   await click(h,'保存更改');await until(()=>h.writes.length===1);
@@ -117,6 +117,32 @@ test('notes are written per section and earlier notes stay in the unsorted secti
   await fill(h,'偏好与安排','');
   await click(h,'保存更改');await until(()=>h.writes.length===3);
   assert.deepEqual(h.writes[2].profile.applicationData,{pronouns:'They/them'});
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('the Profile page groups the same fields as 事实、求职条件、答法、备注',async()=>{
+ const h=await fixture();
+ try {
+  assert.deepEqual([...h.w.document.querySelectorAll('[role=tab]')].map(t=>t.textContent.trim()),['事实','求职条件','答法','备注','答过的题']);
+  const groups={
+   personal:['名','邮箱','使用常用名','国家'],
+   eligibility:['签证或身份','目前有美国工作许可','未来需要雇主担保','存在需披露的关系人任职','持有状态'],
+   experience:['工作经历','教育经历','已取得最高学历','证书或执照','项目经历','语言'],
+   links:['LinkedIn','其他链接','简历'],
+   disclosure:['性别','族裔','本人服役情况','代词'],
+   conditions:['首选工作地点（按优先顺序添加）','愿意搬迁','最早到岗日期','每周可工作时长','薪资要求','首选面试编程语言'],
+   answering:['经历题','营销邮件和人才社区订阅','首选联系方式','得知岗位的渠道','默认答案'],
+  };
+  for(const [id,labels] of Object.entries(groups)){
+   const card=h.w.document.getElementById(id);assert(card,id);
+   for(const label of labels) assert(card.textContent.includes(label),id+': '+label);
+  }
+  const panel=id=>h.w.document.getElementById(id).closest('[data-slot=tabs-panel]');
+  for(const id of ['eligibility','experience','links','disclosure']) assert.equal(panel(id),panel('personal'),id+' is a fact');
+  assert.notEqual(panel('conditions'),panel('personal'));
+  assert.notEqual(panel('answering'),panel('conditions'));
+  assert(!h.w.document.getElementById('answering').textContent.includes('薪资要求'));
+  assert(!h.w.document.getElementById('conditions').textContent.includes('经历题'));
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });

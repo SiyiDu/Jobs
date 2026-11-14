@@ -11,7 +11,7 @@ import {
   TextField,
 } from "@heroui/react";
 import "./style.css";
-import { ExtensionSync, openAnswerConsole } from "./ExtensionSync";
+import { ExtensionSync } from "./ExtensionSync";
 import { createBoardLoader } from "./board-loader";
 import { DateWindowFilter } from "./DateWindowFilter";
 import { readBoardPosition, saveBoardPosition } from "./view-preferences";
@@ -71,7 +71,6 @@ export function JobsBoard({
     [actionError, setActionError] = useState(""),
     [saving, setSaving] = useState(false);
   const [undo, setUndo] = useState<UndoTarget | null>(null);
-  const [extension, setExtension] = useState(false);
   const mutation = useRef(false),
     keys = useRef(new Map<string, string>());
   const serial = useRef(0),
@@ -330,11 +329,11 @@ export function JobsBoard({
     <section aria-label={trash ? "已删除岗位" : "岗位列表"}>
       {
         <>
-          {!trash && <ExtensionSync onSynced={load} onInstalled={setExtension} />}
+          {!trash && <ExtensionSync onSynced={load} />}
+          {/* 全职/实习, 已删除 with this week's automatic deletions, date and search. */}
           <ListToolbar
-            navigation={navigation}
             totals={<span title={stale ? "部分来源待更新" : busy ? "正在更新" : undefined}><ApplicationTotals key={kind} kind={kind}/></span>}
-            filters={<>{kindFilter}{trash ? (
+            filters={<>{kindFilter}{navigation}{trash ? (
               <WeeklyRemovals kind={kind} pressed={weekOnly} onPress={() => {
                 history.replaceState(null, "", "#" + (weekOnly ? "/trash" : weekRemovalsRoute));
                 setWeekOnly(!weekOnly);
@@ -345,7 +344,6 @@ export function JobsBoard({
             )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
-            menu={trash || !extension ? [] : [{ id: "console", label: "打开答题台（所有投递页的待答问题）", onAction: openAnswerConsole }]}
           />
           {!data && !error && <p className="text-muted">正在读取岗位…</p>}
           {data?.jobs.length === 0 && (

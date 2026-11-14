@@ -52,7 +52,7 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
 }
 const findButton=(h,text)=>[...h.w.document.querySelectorAll('button, [role=tab]')].find(b=>b.textContent.trim()===text||b.getAttribute('aria-label')===text);
 
-async function click(h,text){let button=findButton(h,text);if(!button&&['导出 CSV','手动补录','投递进展图','编辑','更新进展','归类'].includes(text)){const menu=['编辑','更新进展','归类'].includes(text)?h.w.document.querySelector('td button[aria-haspopup]'):findButton(h,'列表更多操作');menu.click();await tick();await tick();button=[...h.w.document.querySelectorAll('[role=menuitem]')].find(n=>n.textContent===text);}assert(button,'button '+text);button.click();await tick();await tick();}
+async function click(h,text){let button=findButton(h,text);if(!button&&['导出 CSV','手动补录','投递进展图','编辑'].includes(text)){const menu=['编辑'].includes(text)?h.w.document.querySelector('td button[aria-haspopup]'):findButton(h,'列表更多操作');menu.click();await tick();await tick();button=[...h.w.document.querySelectorAll('[role=menuitem]')].find(n=>n.textContent===text);}assert(button,'button '+text);button.click();await tick();await tick();}
 function fill(h,label,value){const labels=[...h.w.document.querySelectorAll('label')],node=labels.find(l=>l.textContent.replace('*','').trim()===label);const input=node?h.w.document.getElementById(node.htmlFor):h.w.document.querySelector(`[aria-label="${label}"]`);assert(input,'field '+label);const proto=input.tagName==='TEXTAREA'?h.w.HTMLTextAreaElement.prototype:h.w.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new h.w.Event('input',{bubbles:true}));}
 async function until(predicate){for(let i=0;i<60;i++){if(predicate())return;await tick();}assert(predicate(),'condition did not become true');}
 
@@ -192,11 +192,13 @@ test('highest-stage chart counts external and rejected applications once within 
 test('settings keep only the page flow switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===4);const [start,next]=h.w.document.querySelectorAll('[role="switch"]');assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 const cardTitles=h=>[...h.w.document.querySelectorAll('[id^="settings-"]')].map(card=>card.id+':'+card.querySelector('.card__title')?.textContent);
 const switchNamed=(h,label)=>[...h.w.document.querySelectorAll('[role="switch"]')].find(node=>node.closest('label')?.textContent.startsWith(label));
+// The site menu holds 设置 and 退出登录; the navigation is 岗位、已投递、资料.
+async function siteMenu(h){findButton(h,'设置与账号').click();await tick();await tick();return [...h.w.document.querySelectorAll('[role=menuitem]')];}
 test('settings group every switch and entry by purpose, with automatic closing beside the other page flow switches',async()=>{
   const settings={autofillSettings:{autoStart:false,autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};
   const h=await fixture('/settings',true,false,undefined,settings);
   try{
-    assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-connection:连接与诊断','settings-account:账号']);
+    assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-connection:连接与诊断']);
     const flow=h.w.document.getElementById('settings-flow');
     assert.deepEqual([...flow.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false,false,false,true]);
     assert.match(flow.textContent,/自动开始.*自动下一页.*自动提交.*自动关闭已结束页面/s);
@@ -212,28 +214,27 @@ test('settings group every switch and entry by purpose, with automatic closing b
     assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);
     await until(()=>switchNamed(h,'自动关闭已结束页面').checked===false);
     assert.match(h.w.document.getElementById('settings-connection').textContent,/更多 → 填写诊断/);
-    const account=h.w.document.getElementById('settings-account');
-    assert.match(account.textContent,/更多\s*→ 登录账号/);
-    assert([...account.querySelectorAll('button')].some(node=>node.textContent==='退出登录'));
+    assert.deepEqual((await siteMenu(h)).map(node=>node.textContent),['设置','退出登录'],'退出登录 moved into the site menu');
     assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[],'the plain settings address does not jump to a group');
     await tick();assert.equal(saved.length,1,'one saved change tells the extension once');
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });
 test('a settings group address opens the settings page at that group',async()=>{
-  for(const [route,target] of [['/settings/flow','settings-flow'],['/settings/connection','settings-connection'],['/settings/account','settings-account']]){
+  for(const [route,target] of [['/settings/flow','settings-flow'],['/settings/connection','settings-connection']]){
     const h=await fixture(route);
     try{
       assert.equal(h.w.document.querySelector('h1')?.textContent,'设置',route);
-      assert.equal(findButton(h,'设置').getAttribute('aria-current'),'page',route);
+      assert.deepEqual([...h.w.document.querySelectorAll('nav[aria-label="jobs 主导航"] button')].map(b=>b.getAttribute('aria-label')),['岗位','已投递','资料']);
+      assert.equal(h.w.document.querySelector('nav [aria-current="page"]'),null,'the settings page is not in the navigation');
       assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[target],route);
       assert.deepEqual(h.errors,[]);
     }finally{h.dom.window.close();}
   }
   const h=await fixture('/settings/flow');
   try{
-    h.w.location.hash='/settings/account';
-    await until(()=>h.scrolled.includes('settings-account'));
+    h.w.location.hash='/settings/connection';
+    await until(()=>h.scrolled.includes('settings-connection'));
     h.w.location.hash='/settings/platforms';await tick();await tick();
     assert.equal(h.w.document.getElementById('settings-platforms'),null,'the platform group stays hidden while it has no switch');
     assert.equal(h.w.document.querySelector('h1')?.textContent,'设置');
@@ -247,7 +248,7 @@ test('a registered platform switch appears in its own group and writes the same 
   const h=await fixture('/settings/platforms',true,false,undefined,{autofillSettings:{autoClickNextPage:true}},{bundle:platformBundle});
   try{
     await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===5);
-    assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-platforms:平台','settings-connection:连接与诊断','settings-account:账号']);
+    assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-platforms:平台','settings-connection:连接与诊断']);
     assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),['settings-platforms']);
     const control=h.w.document.getElementById('settings-platforms').querySelector('[role="switch"]');
     assert.equal(control.checked,false);
@@ -259,8 +260,8 @@ test('a registered platform switch appears in its own group and writes the same 
 });
 test('unauthenticated page never reads private documents',async()=>{const h=await fixture('/',false);try{assert.equal(h.requests.length,1);assert.match(h.w.document.body.textContent,/有服务器访问权限的助手/);}finally{h.dom.window.close();}});
 test('editing one application retains its Profile and uses row mutation',async()=>{const h=await fixture();try{await click(h,'编辑');fill(h,'岗位名称','Edited Intern');await tick();await click(h,'保存');await until(()=>h.docs.appliedList.value[0].jobTitle==='Edited Intern');assert.equal(h.docs.appliedList.value[0].profileName,'Intern');assert(h.requests.some(r=>r.url==='/api/manage/applications'));assert(!h.requests.some(r=>r.url==='/api/manage/state'&&r.body&&JSON.parse(r.body).changes.some(c=>c.key==='appliedList')));assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
-test('inline Profile edit saves bound revision and preserves attachments',async()=>{const h=await fixture('/profile/'+ng);try{await until(()=>h.w.document.getElementById('personal'));await click(h,'个人');fill(h,'名','Changed');await tick();await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Changed');const write=h.requests.find(r=>r.url==='/api/manage/profiles/'+ng&&r.body);assert.equal(JSON.parse(write.body).expected_sync,'v1');assert.deepEqual(h.records[ng].profile.resumeData,{resumeBase64:'',fileName:'',fileSize:0,dateUploaded:''});assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
-test('failed inline save retains draft and blocks navigation until retry succeeds',async()=>{const h=await fixture('/profile/'+ng);try{await until(()=>h.w.document.getElementById('personal'));await click(h,'个人');h.setFailProfile(true);fill(h,'名','Keep my draft');await tick();assert(findButton(h,'设置').disabled);await click(h,'保存更改');await until(()=>h.w.document.body.textContent.includes('Profile version conflict'));assert([...h.w.document.querySelectorAll('input')].some(i=>i.value==='Keep my draft'));const unsaved=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(unsaved);assert(unsaved.defaultPrevented);h.setFailProfile(false);await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Keep my draft');await tick();const saved=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(saved);assert(!saved.defaultPrevented);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('inline Profile edit saves bound revision and preserves attachments',async()=>{const h=await fixture('/profile/'+ng);try{await until(()=>h.w.document.getElementById('personal'));await click(h,'事实');fill(h,'名','Changed');await tick();await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Changed');const write=h.requests.find(r=>r.url==='/api/manage/profiles/'+ng&&r.body);assert.equal(JSON.parse(write.body).expected_sync,'v1');assert.deepEqual(h.records[ng].profile.resumeData,{resumeBase64:'',fileName:'',fileSize:0,dateUploaded:''});assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('failed inline save retains draft and blocks navigation until retry succeeds',async()=>{const h=await fixture('/profile/'+ng);try{await until(()=>h.w.document.getElementById('personal'));await click(h,'事实');h.setFailProfile(true);fill(h,'名','Keep my draft');await tick();assert(findButton(h,'已投递').disabled);await click(h,'保存更改');await until(()=>h.w.document.body.textContent.includes('Profile version conflict'));assert([...h.w.document.querySelectorAll('input')].some(i=>i.value==='Keep my draft'));const unsaved=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(unsaved);assert(unsaved.defaultPrevented);h.setFailProfile(false);await click(h,'保存更改');await until(()=>h.records[ng].profile.nameData.firstName==='Keep my draft');await tick();const saved=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(saved);assert(!saved.defaultPrevented);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 
 async function choose(h,label,text){
  const button=h.w.document.querySelector(`button[aria-label="${label}"]`)||[...h.w.document.querySelectorAll('button')].find(b=>b.getAttribute('aria-labelledby')?.split(' ').some(id=>h.w.document.getElementById(id)?.textContent===label));
@@ -272,7 +273,7 @@ test('new Profile blocks navigation and unloading until saved or explicitly disc
  const h=await fixture('/profile/new');
  try {
   fill(h,'资料名称','Unsaved profile');await tick();
-  assert(findButton(h,'设置').disabled);
+  assert(findButton(h,'岗位').disabled);
   const before=new h.w.Event('beforeunload',{cancelable:true});h.w.dispatchEvent(before);assert(before.defaultPrevented);
   h.w.location.hash='/settings';await until(()=>h.w.location.hash==='#/profile/new');
   assert([...h.w.document.querySelectorAll('input')].some(i=>i.value==='Unsaved profile'));
@@ -283,14 +284,14 @@ test('new Profile blocks navigation and unloading until saved or explicitly disc
  }finally{h.dom.window.close();}
 });
 
-test('unknown applications remain reachable and classification preserves the record with version checking',async()=>{
+test('unknown applications remain reachable and the one 编辑 classifies the record with version checking',async()=>{
  const unknown={id:'unknown-1',version:7,kind:'unknown',jobTitle:'Unclassified engineer',jobLink:'https://jobs.example/unknown',companyName:'Example',companyLink:'',date:new Date().toISOString(),status:'interview',profileName:'Historical Profile'};
  const h=await fixture('/',true,false,[unknown]);
  try {
   assert(!h.w.document.querySelector('.job-list-desktop').textContent.includes('Unclassified engineer'));
   await click(h,'未分类 · 1');await until(()=>h.w.document.querySelector('.job-list-desktop').textContent.includes('Unclassified engineer'));
-  await click(h,'归类');await click(h,'保存分类');assert(h.w.document.body.textContent.includes('请选择全职或实习'));
-  await choose(h,'岗位类型','实习');await click(h,'保存分类');await until(()=>h.docs.appliedList.value[0].kind==='internship');
+  await click(h,'编辑');assert(h.w.document.querySelector('[role=dialog]').textContent.includes('岗位类型'));
+  await choose(h,'岗位类型','实习');await click(h,'保存');await until(()=>h.docs.appliedList.value[0].kind==='internship');
   const request=h.requests.find(r=>r.url==='/api/manage/applications'&&r.body);const change=JSON.parse(request.body).changes[0];
   assert.equal(change.expected_version,7);assert.equal(change.value.profileName,'Historical Profile');assert.equal(change.value.status,'interview');
   await click(h,'实习');await until(()=>h.w.document.querySelector('.job-list-desktop').textContent.includes('Unclassified engineer'));
@@ -310,7 +311,7 @@ test('applied controls restore independently by employment kind after navigation
   await click(h,'实习');await until(()=>h.w.document.body.textContent.includes('Intern role'));
   assert.equal(h.w.document.querySelector('[aria-label="搜索投递"]').value,'');
   await click(h,'全职');await until(()=>h.w.document.body.textContent.includes('Engineer 30'));
-  await click(h,'设置');await until(()=>h.w.location.hash==='#/settings');
+  await click(h,'资料');await until(()=>h.w.location.hash==='#/profile');
   h.w.location.hash='/applied';await until(()=>h.w.document.body.textContent.includes('Engineer 30'));
   const persisted=JSON.parse(h.w.sessionStorage.getItem('jobs:view:applied:newgrad'));
   assert.equal(persisted.status,'interview');assert.equal(persisted.from,'2026-10-01');assert.equal(persisted.to,'2026-10-22');assert.equal(persisted.page,2);

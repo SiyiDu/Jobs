@@ -10,6 +10,7 @@ import {
 } from "./settings-switches";
 
 // #/settings/<group> opens the page at that group; the extension links here.
+// The page is opened from the site menu, which also holds 退出登录.
 const groupOf = (route = "") => route.split("/")[2] || "";
 
 export function Settings({ route }: { route?: string }) {
@@ -100,31 +101,6 @@ export function Settings({ route }: { route?: string }) {
         <Card.Footer>
           <Button variant="secondary" onPress={refresh}>
             重新检测
-          </Button>
-        </Card.Footer>
-      </Card>
-      <Card id="settings-account">
-        <Card.Header>
-          <Card.Title>账号</Card.Title>
-        </Card.Header>
-        <Card.Content className="gap-3">
-          <p className="text-sm text-muted">
-            投递网站的登录邮箱和默认密码只保存在装了插件的浏览器里，在插件侧栏「更多
-            → 登录账号」里设置。
-          </p>
-        </Card.Content>
-        <Card.Footer>
-          <Button
-            variant="secondary"
-            onPress={async () => {
-              await fetch("/api/session", {
-                method: "DELETE",
-                credentials: "same-origin",
-              });
-              location.reload();
-            }}
-          >
-            退出登录
           </Button>
         </Card.Footer>
       </Card>

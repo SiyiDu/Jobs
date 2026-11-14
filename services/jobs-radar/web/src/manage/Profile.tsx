@@ -11,7 +11,14 @@ import {
 import { Choice, Dialog, Field, Menu, Upload, Toggle, download } from "./components";
 import { Tags } from "./ProfileWidgets";
 import { HistoryFields, readResume } from "./ProfileEditors";
-import { ProfilePersonal, ProfilePreferences } from "./ProfilePreferences";
+import {
+  ProfileAnswerChoices,
+  ProfileConditions,
+  ProfileDefaultAnswers,
+  ProfileDisclosure,
+  ProfileEligibility,
+  ProfileQualifications,
+} from "./ProfilePreferences";
 import { ProfileNotes } from "./ProfileNotes";
 import { ProfileAnswers } from "./ProfileAnswers";
 export { NewProfile } from "./NewProfile";
@@ -211,14 +218,14 @@ function ProfileForm({
           ]}
         />
       </div>
-      <Tabs defaultSelectedKey="experience">
+      <Tabs defaultSelectedKey="facts">
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-background py-3">
           <Tabs.ListContainer className="w-fit">
             <Tabs.List aria-label="资料分区">
               {[
-                ["experience", "经历"],
-                ["personal", "个人"],
-                ["preferences", "偏好"],
+                ["facts", "事实"],
+                ["conditions", "求职条件"],
+                ["answering", "答法"],
                 ["notes", "备注"],
                 ["answers", "答过的题"],
               ].map(([id, label]) => (
@@ -240,46 +247,242 @@ function ProfileForm({
             </Button>
           )}
         </div>
+        {/* 事实 are what is true of the person; 求职条件 what they want; 答法
+            how they choose to answer. Only the grouping changed, not a field. */}
         <Tabs.Panel
-          id="experience"
+          id="facts"
           shouldForceMount
           className="data-[inert=true]:hidden"
         >
-          <Card id="experience">
-            <Card.Content className="gap-6">
-              {(["jobData", "educationData"] as const).map((kind) => (
-                <section key={kind} className="space-y-4">
+          <div className="space-y-6">
+            <Card id="personal">
+              <Card.Header>
+                <Card.Title>姓名与联系方式</Card.Title>
+              </Card.Header>
+              <Card.Content className="gap-5">
+                {textGroup("nameData", {
+                  firstName: "名",
+                  middleName: "中间名",
+                  lastName: "姓",
+                  prefix: "称谓",
+                  suffix: "姓名后缀",
+                  preferredFirstName: "常用名",
+                  preferredMiddleName: "常用中间名",
+                  preferredLastName: "常用姓",
+                  nativeName: "母语姓名（如中文名）",
+                })}
+                <Toggle
+                  label="使用常用名"
+                  value={!!p.nameData.preferredName}
+                  onChange={(v) =>
+                    part("nameData", { ...p.nameData, preferredName: v })
+                  }
+                />
+                {textGroup("contactData", {
+                  email: "邮箱",
+                  phoneCountryCode: "电话国家代码",
+                  phoneNumber: "电话",
+                })}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Choice
+                    label="电话类型"
+                    value={p.contactData.phoneDeviceType}
+                    options={{ "": "未填写", Mobile: "手机", Home: "家庭电话", Work: "工作电话" }}
+                    onChange={(v) =>
+                      part("contactData", { ...p.contactData, phoneDeviceType: v })
+                    }
+                  />
+                </div>
+                {textGroup("addressData", {
+                  line1: "街道地址",
+                  line2: "公寓或门牌补充",
+                  city: "城市",
+                  state: "州或省",
+                  postalCode: "邮编",
+                  country: "国家",
+                })}
+              </Card.Content>
+            </Card>
+            <Card id="eligibility">
+              <Card.Header>
+                <Card.Title>身份与工作许可</Card.Title>
+              </Card.Header>
+              <Card.Content className="gap-5">
+                <ProfileEligibility p={p} onChange={setP} />
+              </Card.Content>
+            </Card>
+            <Card id="experience">
+              <Card.Header>
+                <Card.Title>经历</Card.Title>
+              </Card.Header>
+              <Card.Content className="gap-6">
+                {(["jobData", "educationData"] as const).map((kind) => (
+                  <section key={kind} className="space-y-4">
+                    <div className="flex justify-between">
+                      <h3 className="font-medium">
+                        {kind === "jobData" ? "工作经历" : "教育经历"}
+                      </h3>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() =>
+                          part(kind, [
+                            ...p[kind],
+                            structuredClone(
+                              kind === "jobData" ? blankJob : blankEducation,
+                            ),
+                          ])
+                        }
+                      >
+                        添加
+                      </Button>
+                    </div>
+                    {p[kind].map((item, i) => (
+                      <div
+                        key={i}
+                        className="border-b border-separator pb-4 space-y-2"
+                      >
+                        <HistoryFields
+                          kind={kind}
+                          item={item}
+                          onChange={(v) =>
+                            part(
+                              kind,
+                              p[kind].map((old, n) => (n === i ? v : old)),
+                            )
+                          }
+                        />
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() =>
+                            part(
+                              kind,
+                              p[kind].filter((_, n) => n !== i),
+                            )
+                          }
+                        >
+                          移除这条经历
+                        </Button>
+                      </div>
+                    ))}
+                  </section>
+                ))}
+                <ProfileQualifications p={p} onChange={setP} />
+                <section className="space-y-4">
                   <div className="flex justify-between">
-                    <h3 className="font-medium">
-                      {kind === "jobData" ? "工作经历" : "教育经历"}
-                    </h3>
+                    <h3 className="font-medium">项目经历</h3>
                     <Button
                       size="sm"
                       variant="secondary"
                       onPress={() =>
-                        part(kind, [
-                          ...p[kind],
-                          structuredClone(
-                            kind === "jobData" ? blankJob : blankEducation,
-                          ),
+                        part("projectData", [
+                          ...(p.projectData || []),
+                          {
+                            name: "",
+                            link: "",
+                            startDate: "",
+                            endDate: "",
+                            description: "",
+                          },
                         ])
                       }
                     >
-                      添加
+                      添加项目
                     </Button>
                   </div>
-                  {p[kind].map((item, i) => (
+                  {(p.projectData || []).map((project, i) => (
                     <div
                       key={i}
-                      className="border-b border-separator pb-4 space-y-2"
+                      className="grid gap-4 sm:grid-cols-2 border-b border-separator pb-4"
                     >
-                      <HistoryFields
-                        kind={kind}
-                        item={item}
+                      {Object.entries({
+                        name: "名称",
+                        link: "链接",
+                        startDate: "开始月份",
+                        endDate: "结束月份",
+                        description: "描述",
+                      }).map(([key, label]) => (
+                        <div
+                          key={key}
+                          className={
+                            key === "description" ? "sm:col-span-2" : "min-w-0"
+                          }
+                        >
+                          <Field
+                            label={label}
+                            type={key.endsWith("Date") ? "month" : "text"}
+                            multiline={key === "description"}
+                            value={(project as any)[key]}
+                            onChange={(v) =>
+                              part(
+                                "projectData",
+                                p.projectData!.map((old, n) =>
+                                  n === i ? { ...old, [key]: v } : old,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                      ))}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() =>
+                          part(
+                            "projectData",
+                            p.projectData!.filter((_, n) => n !== i),
+                          )
+                        }
+                      >
+                        移除项目
+                      </Button>
+                    </div>
+                  ))}
+                </section>
+                <Tags
+                  label="技能"
+                  value={p.skillsData || []}
+                  onChange={(v) => part("skillsData", v)}
+                  limit={25}
+                />
+                <section className="space-y-3">
+                  <h3 className="font-medium">语言</h3>
+                  {p.languageData.map((item, i) => (
+                    <div className="grid grid-cols-2 items-end gap-4" key={i}>
+                      <Field
+                        label="语言"
+                        value={item.language}
                         onChange={(v) =>
                           part(
-                            kind,
-                            p[kind].map((old, n) => (n === i ? v : old)),
+                            "languageData",
+                            p.languageData.map((old, n) =>
+                              n === i ? { ...old, language: v } : old,
+                            ),
+                          )
+                        }
+                      />
+                      <Field
+                        label="熟练程度"
+                        value={item.proficiency}
+                        onChange={(v) =>
+                          part(
+                            "languageData",
+                            p.languageData.map((old, n) =>
+                              n === i ? { ...old, proficiency: v } : old,
+                            ),
+                          )
+                        }
+                      />
+                      <Toggle
+                        label="流利"
+                        value={!!item.fluent}
+                        onChange={(v) =>
+                          part(
+                            "languageData",
+                            p.languageData.map((old, n) =>
+                              n === i ? { ...old, fluent: v } : old,
+                            ),
                           )
                         }
                       />
@@ -288,247 +491,90 @@ function ProfileForm({
                         variant="secondary"
                         onPress={() =>
                           part(
-                            kind,
-                            p[kind].filter((_, n) => n !== i),
+                            "languageData",
+                            p.languageData.filter((_, n) => n !== i),
                           )
                         }
                       >
-                        移除这条经历
+                        移除
                       </Button>
                     </div>
                   ))}
-                </section>
-              ))}
-              <section className="space-y-4">
-                <div className="flex justify-between">
-                  <h3 className="font-medium">项目经历</h3>
                   <Button
                     size="sm"
                     variant="secondary"
                     onPress={() =>
-                      part("projectData", [
-                        ...(p.projectData || []),
-                        {
-                          name: "",
-                          link: "",
-                          startDate: "",
-                          endDate: "",
-                          description: "",
-                        },
+                      part("languageData", [
+                        ...p.languageData,
+                        { language: "", proficiency: "" },
                       ])
                     }
                   >
-                    添加项目
+                    添加语言
                   </Button>
-                </div>
-                {(p.projectData || []).map((project, i) => (
-                  <div
-                    key={i}
-                    className="grid gap-4 sm:grid-cols-2 border-b border-separator pb-4"
-                  >
-                    {Object.entries({
-                      name: "名称",
-                      link: "链接",
-                      startDate: "开始月份",
-                      endDate: "结束月份",
-                      description: "描述",
-                    }).map(([key, label]) => (
-                      <div
-                        key={key}
-                        className={
-                          key === "description" ? "sm:col-span-2" : "min-w-0"
-                        }
-                      >
-                        <Field
-                          label={label}
-                          type={key.endsWith("Date") ? "month" : "text"}
-                          multiline={key === "description"}
-                          value={(project as any)[key]}
-                          onChange={(v) =>
-                            part(
-                              "projectData",
-                              p.projectData!.map((old, n) =>
-                                n === i ? { ...old, [key]: v } : old,
-                              ),
-                            )
-                          }
-                        />
-                      </div>
-                    ))}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onPress={() =>
-                        part(
-                          "projectData",
-                          p.projectData!.filter((_, n) => n !== i),
-                        )
-                      }
-                    >
-                      移除项目
-                    </Button>
-                  </div>
-                ))}
-              </section>
-              <Tags
-                label="技能"
-                value={p.skillsData || []}
-                onChange={(v) => part("skillsData", v)}
-                limit={25}
-              />
-              <section className="space-y-3">
-                <h3 className="font-medium">语言</h3>
-                {p.languageData.map((item, i) => (
-                  <div className="grid grid-cols-2 items-end gap-4" key={i}>
-                    <Field
-                      label="语言"
-                      value={item.language}
-                      onChange={(v) =>
-                        part(
-                          "languageData",
-                          p.languageData.map((old, n) =>
-                            n === i ? { ...old, language: v } : old,
-                          ),
-                        )
-                      }
-                    />
-                    <Field
-                      label="熟练程度"
-                      value={item.proficiency}
-                      onChange={(v) =>
-                        part(
-                          "languageData",
-                          p.languageData.map((old, n) =>
-                            n === i ? { ...old, proficiency: v } : old,
-                          ),
-                        )
-                      }
-                    />
-                    <Toggle
-                      label="流利"
-                      value={!!item.fluent}
-                      onChange={(v) =>
-                        part(
-                          "languageData",
-                          p.languageData.map((old, n) =>
-                            n === i ? { ...old, fluent: v } : old,
-                          ),
-                        )
-                      }
-                    />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onPress={() =>
-                        part(
-                          "languageData",
-                          p.languageData.filter((_, n) => n !== i),
-                        )
-                      }
-                    >
-                      移除
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onPress={() =>
-                    part("languageData", [
-                      ...p.languageData,
-                      { language: "", proficiency: "" },
-                    ])
-                  }
-                >
-                  添加语言
-                </Button>
-              </section>
-              {textGroup("websiteData", {
-                linkedin: "LinkedIn",
-                github: "GitHub",
-                portfolio: "作品集",
-              })}
-              <Tags
-                label="其他链接"
-                value={p.websiteData.websites || []}
-                onChange={(v) =>
-                  part("websiteData", { ...p.websiteData, websites: v })
-                }
-              />
-              <section className="space-y-2">
-                <h3 className="font-medium">简历</h3>
-                <p className="text-sm text-muted">
-                  {p.resumeData.fileName || "未上传"}
-                </p>
-                <Upload
-                  label="上传 PDF"
-                  accept=".pdf"
-                  onFile={async (f) => part("resumeData", await readResume(f))}
-                />
-              </section>
-            </Card.Content>
-          </Card>
-        </Tabs.Panel>
-        <Tabs.Panel
-          id="personal"
-          shouldForceMount
-          className="data-[inert=true]:hidden"
-        >
-          <Card id="personal">
-            <Card.Content className="gap-5">
-              {textGroup("nameData", {
-                firstName: "名",
-                middleName: "中间名",
-                lastName: "姓",
-                prefix: "称谓",
-                suffix: "姓名后缀",
-                preferredFirstName: "常用名",
-                preferredMiddleName: "常用中间名",
-                preferredLastName: "常用姓",
-                nativeName: "母语姓名（如中文名）",
-              })}
-              <Toggle
-                label="使用常用名"
-                value={!!p.nameData.preferredName}
-                onChange={(v) =>
-                  part("nameData", { ...p.nameData, preferredName: v })
-                }
-              />
-              {textGroup("contactData", {
-                email: "邮箱",
-                phoneCountryCode: "电话国家代码",
-                phoneNumber: "电话",
-              })}
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Choice
-                  label="电话类型"
-                  value={p.contactData.phoneDeviceType}
-                  options={{ "": "未填写", Mobile: "手机", Home: "家庭电话", Work: "工作电话" }}
+                </section>
+              </Card.Content>
+            </Card>
+            <Card id="links">
+              <Card.Header>
+                <Card.Title>链接与简历</Card.Title>
+              </Card.Header>
+              <Card.Content className="gap-6">
+                {textGroup("websiteData", {
+                  linkedin: "LinkedIn",
+                  github: "GitHub",
+                  portfolio: "作品集",
+                })}
+                <Tags
+                  label="其他链接"
+                  value={p.websiteData.websites || []}
                   onChange={(v) =>
-                    part("contactData", { ...p.contactData, phoneDeviceType: v })
+                    part("websiteData", { ...p.websiteData, websites: v })
                   }
                 />
-              </div>
-              {textGroup("addressData", {
-                line1: "街道地址",
-                line2: "公寓或门牌补充",
-                city: "城市",
-                state: "州或省",
-                postalCode: "邮编",
-                country: "国家",
-              })}
-              <ProfilePersonal p={p} onChange={setP} />
+                <section className="space-y-2">
+                  <h3 className="font-medium">简历</h3>
+                  <p className="text-sm text-muted">
+                    {p.resumeData.fileName || "未上传"}
+                  </p>
+                  <Upload
+                    label="上传 PDF"
+                    accept=".pdf"
+                    onFile={async (f) => part("resumeData", await readResume(f))}
+                  />
+                </section>
+              </Card.Content>
+            </Card>
+            <Card id="disclosure">
+              <Card.Header>
+                <Card.Title>自愿披露</Card.Title>
+              </Card.Header>
+              <Card.Content className="gap-5">
+                <ProfileDisclosure p={p} onChange={setP} />
+              </Card.Content>
+            </Card>
+          </div>
+        </Tabs.Panel>
+        <Tabs.Panel
+          id="conditions"
+          shouldForceMount
+          className="data-[inert=true]:hidden"
+        >
+          <Card id="conditions">
+            <Card.Content>
+              <ProfileConditions p={p} onChange={setP} />
             </Card.Content>
           </Card>
         </Tabs.Panel>
         <Tabs.Panel
-          id="preferences"
+          id="answering"
           shouldForceMount
           className="data-[inert=true]:hidden"
         >
-          <Card id="preferences">
-            <Card.Content>
-              <ProfilePreferences p={p} onChange={setP} />
+          <Card id="answering">
+            <Card.Content className="gap-5">
+              <ProfileAnswerChoices p={p} onChange={setP} />
+              <ProfileDefaultAnswers p={p} onChange={setP} />
             </Card.Content>
           </Card>
         </Tabs.Panel>

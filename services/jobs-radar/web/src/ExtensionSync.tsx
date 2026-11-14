@@ -1,8 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 
 type Status={installed:boolean;connected:boolean;disabled?:boolean;queued:number;error?:string;lastSynced:number|null};
-// The extension's answer console lists every open application's questions.
-export const openAnswerConsole=()=>window.postMessage({type:'jobs:open-console'},location.origin);
 export function ExtensionSync({onSynced,onInstalled}:{onSynced:()=>Promise<void>;onInstalled?:(installed:boolean)=>void}){
  const [launchError,setLaunchError]=useState('');
  const reload=useRef(onSynced),installed=useRef(onInstalled),last=useRef<number|null>(null);reload.current=onSynced;installed.current=onInstalled;

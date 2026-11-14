@@ -4,10 +4,9 @@ import {
   useEffect,
   useMemo,
   useState,
-  type ReactNode,
 } from "react";
 import { Button, Chip, Dropdown, Label, Spinner } from "@heroui/react";
-import { ApplicationEditor, ProgressEditor } from "./application-editors";
+import { ApplicationEditor, RecordEditor } from "./application-editors";
 import { store, useManagement } from "./store";
 import {
   appRows,
@@ -25,7 +24,7 @@ const ApplicationFlow = lazy(() =>
   import("./ApplicationFlow").then((m) => ({ default: m.ApplicationFlow })),
 );
 import { dateLabel } from "./application-format";
-import { Choice, Dialog, download, Field } from "./components";
+import { Dialog, download, Field } from "./components";
 import {
   appliedKinds,
   defaultProfile,
@@ -41,7 +40,6 @@ type AppliedProps = {
   kind: ProfileTag;
   kinds: ProfileTag[];
   setKind: (kind: ProfileTag) => void;
-  navigation: ReactNode;
   onTotal?: (value: number) => void;
 };
 export function AppliedView(props: AppliedProps) {
@@ -56,7 +54,6 @@ function AppliedRecords({
   kind,
   shown,
   setKind,
-  navigation,
   onTotal,
 }: AppliedProps & { shown: ProfileTag[] }) {
   const { docs, profiles, applicationsLoading } = useManagement();
@@ -112,7 +109,6 @@ function AppliedRecords({
   return (
     <section aria-label="已投递">
       <ListToolbar
-        navigation={navigation}
         totals={
           unclassified ? (
             <span className="text-muted">未分类 {unknown.length} 条</span>
@@ -287,16 +283,6 @@ function AppliedRecords({
               label={`${r.job?.title || r.jobTitle}的操作`}
               items={[
                 {
-                  id: "classify",
-                  label: "归类",
-                  onAction: () => setDialog({ type: "classify", row: r }),
-                },
-                {
-                  id: "progress",
-                  label: "更新进展",
-                  onAction: () => setDialog({ type: "progress", row: r }),
-                },
-                {
                   id: "edit",
                   label: "编辑",
                   onAction: () => setDialog({ type: "edit", row: r }),
@@ -313,12 +299,11 @@ function AppliedRecords({
         }))}
       />
       <ListPagination page={active} pages={pages} onPage={setPage} />
-      {dialog?.type === "progress" && (
-        <ProgressEditor row={dialog.row!} onClose={close} />
+      {dialog?.type === "edit" && (
+        <RecordEditor row={dialog.row!} onClose={close} />
       )}
-      {(dialog?.type === "edit" || dialog?.type === "add") && (
+      {dialog?.type === "add" && (
         <ApplicationEditor
-          row={dialog.row}
           kind={kind}
           profiles={profiles}
           profileId={defaultProfile(profiles, kind)?.id}
@@ -352,9 +337,6 @@ function AppliedRecords({
       )}
       {dialog?.type === "reviews" && (
         <ProgressReviews reviews={reviews} applications={all} onClose={close} />
-      )}
-      {dialog?.type === "classify" && (
-        <Classification row={dialog.row!} onClose={close} />
       )}
       {dialog?.type === "delete" && (
         <Dialog
@@ -476,48 +458,6 @@ function DateFilter({
       >
         不限日期
       </Button>
-    </Dialog>
-  );
-}
-
-function Classification({
-  row,
-  onClose,
-}: {
-  row: AppRow;
-  onClose: () => void;
-}) {
-  const [kind, setKind] = useState(
-    row.kind === "unknown" ? "" : row.kind || "",
-  );
-  return (
-    <Dialog
-      title="归类投递记录"
-      onClose={onClose}
-      saveLabel="保存分类"
-      onSave={async () => {
-        if (kind !== "newgrad" && kind !== "internship")
-          throw Error("请选择全职或实习");
-        const { key, ...value } = row;
-        await store.mutateApplications([
-          {
-            action: "update",
-            application_id: row.id,
-            expected_version: row.version,
-            value: { ...value, kind },
-          },
-        ]);
-      }}
-    >
-      <p>
-        {row.companyName} · {row.jobTitle}
-      </p>
-      <Choice
-        label="岗位类型"
-        value={kind}
-        onChange={setKind}
-        options={{ newgrad: "全职", internship: "实习" }}
-      />
     </Dialog>
   );
 }

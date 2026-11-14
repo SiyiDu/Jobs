@@ -119,27 +119,24 @@ function Search({
 }
 
 export function ListToolbar({
-  navigation,
   totals,
   filters,
   date,
   query,
   onQuery,
-  menu,
+  menu = [],
   searchLabel = "搜索公司或岗位",
 }: {
-  navigation: ReactNode;
   totals: ReactNode;
   filters?: ReactNode;
   date?: ReactNode;
   query: string;
   onQuery: (value: string) => void;
-  menu: MenuAction[];
+  menu?: MenuAction[];
   searchLabel?: string;
 }) {
   return (
     <div className="list-toolbar">
-      <div className="list-views">{navigation}</div>
       <div className="list-totals">{totals}</div>
       <div className="list-filters">{filters}</div>
       <div className="list-date">{date}</div>
