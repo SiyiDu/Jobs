@@ -32,16 +32,7 @@ function shared(prior: Partial<Filters>) {
 }
 
 export function readBoardFilters(storage: Storage, kind: Kind): Filters {
-  const legacy =
-    [
-      filterKey,
-      "radar-filters-shared-v7",
-      "radar-filters-shared-v5",
-      "radar-filters-shared-v4",
-      "radar-filters-shared-v3",
-    ]
-      .map((key) => read(storage, key))
-      .find(Boolean) || {};
+  const legacy = read(storage, filterKey) || {};
   const oldKind = read(storage, `${filterKey}:${kind}`);
   const otherKind = read(
     storage,

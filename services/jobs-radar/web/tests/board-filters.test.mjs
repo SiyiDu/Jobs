@@ -84,22 +84,6 @@ test("first migration follows current kind and persisted v9 choices always win o
   s.setItem(old + ":internship", JSON.stringify({ added_date: "today" }));
   assert.equal(readBoardFilters(s, "newgrad").added_date, "last7");
 });
-test("malformed newest storage falls back to older explicit choices and ignores retired filters", () => {
-  const s = storage({
-    "radar-filters-shared-v5": {
-      compact: false,
-      company_newgrad: "1",
-      exclude_companies: "Legacy",
-      status: "submitted",
-      group: "hidden",
-    },
-  });
-  s.setItem(old, "{broken");
-  const f = readBoardFilters(s, "newgrad");
-  assert.equal(f.exclude_companies, "Legacy");
-  assert.deepEqual(dropped(f), []);
-});
-
 test("existing v9 snapshots discard retired status and search while keeping active choices", () => {
   for (const status of ["recent", "submitted", "unsubmitted", ""]) {
     const s = storage({

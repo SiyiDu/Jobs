@@ -154,7 +154,7 @@ test('tier reasons show on the row and the owner keeps the role in one action',a
  }finally{h.dom.window.close();}
 });
 test('legacy preferences preserve explicit exclusions and drop retired switches during migration',async()=>{
- const h=await page(0,{}, {'radar-filters-shared-v5':{region:'ca',compact:false,intern_companies:'1',exclude_companies:'Custom Employer',status:'submitted'}});
+ const h=await page(0,{}, {'radar-filters-shared-v8':{region:'ca',compact:false,intern_companies:'1',exclude_companies:'Custom Employer',status:'submitted'}});
  try{
   const p=lastJobs(h);assert(!p.has('region'));assert.equal(p.get('exclude_companies'),'Custom Employer');
   assert.equal(p.get('status'),'unsubmitted');assert(!p.has('company_newgrad'));assert(!p.has('company_internship'));
@@ -225,7 +225,7 @@ test('failed manual marking remains retryable with the same idempotency key',asy
 });
 
 test('simplified filters preserve exclusions and clear retired hidden criteria',async()=>{
- const h=await page(0,{}, {'radar-filters-shared-v7':{exclude_companies:'TikTok',company_newgrad:'1',region:'focus_remote',status:'submitted',group:'faang',screening:'keep',category:'engineering',location:'CA'}});
+ const h=await page(0,{}, {'radar-filters-shared-v8':{exclude_companies:'TikTok',company_newgrad:'1',region:'focus_remote',status:'submitted',group:'faang',screening:'keep',category:'engineering',location:'CA'}});
  try{
   const p=lastJobs(h);assert.equal(p.get('exclude_companies'),'TikTok');
   for(const name of ['group','screening','category','location','roles','exclude_titles','company_newgrad','region'])assert(!p.has(name));
