@@ -7,7 +7,7 @@ import uuid
 from datetime import date, datetime, timezone
 import httpx
 import sqlite3
-from . import ai_answers, decision_answers, question_translation
+from . import ai_answers, decision_answers, question_translation, question_types
 from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
@@ -116,7 +116,8 @@ class SimpleAnswers:
                 if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
                 decided = [f for f in pending if decision_answers.eligible(f)]
                 modeled = [f for f in pending if not decision_answers.eligible(f)]
-                shared = {'profile':readable,'pastAnswers':memory.candidates(),'job':context,
+                kinds = await database(question_types.asked_types,self.store)
+                shared = {'profile':readable,'pastAnswers':memory.candidates(pending,kinds),'job':context,
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
                 if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))
                 def unavailable(field, failure):
@@ -134,7 +135,7 @@ class SimpleAnswers:
                         except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
                             failures.append(record_failure(error,rid,'simple'))
                     for field in modeled:
-                        sources = readable + '\n'.join(r['answer'] for r in memory.candidates(field))
+                        sources = readable + '\n'.join(r['answer'] for r in shared['pastAnswers'])
                         dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                         raw = generated.get(field['fieldId'])
                         answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)

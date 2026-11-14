@@ -92,6 +92,36 @@ def test_all_historical_origins_are_model_inputs(tmp_path):
     past=json.loads(c.calls[0]['input'])['pastAnswers']
     assert {r['origin'] for r in past}=={'person','agent','legacy'}
 
+def test_the_answer_service_reads_saved_answers_from_this_company_or_of_the_same_question_type(tmp_path):
+    from jobs_radar import decisions, question_types
+    a,p=setup(tmp_path)
+    here='https://jobs.ashbyhq.com/example/11111111-1111-1111-1111-111111111111/application'
+    there='https://jobs.ashbyhq.com/elsewhere/22222222-2222-2222-2222-222222222222/application'
+    asked=field('visa',question='Will you require visa sponsorship?')
+    def saved(question, url, response='No'):
+        context=request_context({'jobUrl':url,'jobCountry':'US'})
+        return {'key':question+url,'question':question,'response':response,'origin':'person','scope':'company',
+                'jobKey':context['jobKey'],'context':{**context,'capturedAt':'2026-10-01T00:00:00Z'}}
+    rows=[saved('Do you prefer remote meetings?',here),                 # this company
+          saved('Will you require visa sponsorship?',there),            # the same question elsewhere
+          saved('Do you need an employer to sponsor your visa?',there), # the same type elsewhere
+          saved('Are you a protected veteran?',there),                  # another type elsewhere
+          saved('Do you like hiking?',there),                           # unrecognized elsewhere
+          saved('Do you need sponsorship later?',there)]                # recognized without confidence
+    document(a,p,rows)
+    judged={'Will you require visa sponsorship?':('sponsorship',0.97),'Do you need an employer to sponsor your visa?':('sponsorship',0.95),
+            'Are you a protected veteran?':('protected_veteran',0.99),'Do you need sponsorship later?':('sponsorship',0.6)}
+    with a.store.connect(True) as c:
+        decisions.remember(c,question_types.JUDGMENT,question_types.POLICY,
+                           {question_types.field_text({'question':q,'type':'radio','options':['No','Yes']}):v for q,v in judged.items()})
+    c=Client([answer('visa',value='n')]);run(a,p,c,[asked],jobUrl=here,jobCountry='US')
+    past=json.loads(c.calls[0]['input'])['pastAnswers']
+    assert sorted(r['question'] for r in past)==['Do you need an employer to sponsor your visa?','Do you prefer remote meetings?',
+                                                  'Will you require visa sponsorship?']
+    # With no recognized type, only this company's answers and the same question are read.
+    c=Client([answer('hobby',value='Yes')]);run(a,p,c,[field('hobby',question='Do you like hiking?',type='text',options=[])],jobUrl=here,jobCountry='US')
+    assert sorted(r['question'] for r in json.loads(c.calls[0]['input'])['pastAnswers'])==['Do you like hiking?','Do you prefer remote meetings?']
+
 def test_person_exact_after_profile_needs_no_provider_and_invalidates(tmp_path):
     a,p=setup(tmp_path);url='https://jobs.ashbyhq.com/example/11111111-1111-1111-1111-111111111111/application'
     context=request_context({'jobUrl':url,'jobCountry':'US'})

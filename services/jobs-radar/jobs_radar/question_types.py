@@ -78,6 +78,20 @@ def remembered(store, texts):
             (JUDGMENT, POLICY, *texts))}
 
 
+def asked_types(store):
+    """{normalized question: {type}} from the confident remembered judgments, so
+    a saved answer can be matched to the type of question it answered."""
+    from .answer_context import normalized
+    kinds = {}
+    with store.connect() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone(): return kinds
+        for row in c.execute('SELECT input,choice FROM decisions WHERE judgment=? AND policy=? AND choice IS NOT NULL AND choice!=? '
+                             'AND confidence>=?', (JUDGMENT, POLICY, OTHER, THRESHOLD)):
+            match = re.match(r'Question: (.*?)\n(?:Description|Section|Control): ', row['input'], re.S)
+            if match: kinds.setdefault(normalized(match[1]), set()).add(row['choice'])
+    return kinds
+
+
 def recognize(store, fields, client=None):
     """{fieldId: {'type': id or None, 'confidence': number or None}}.
 
@@ -105,4 +119,4 @@ def recognize(store, fields, client=None):
     return result
 
 
-__all__ = ['recognize', 'field_text', 'CATALOG', 'THRESHOLD', 'ScreeningError']
+__all__ = ['recognize', 'asked_types', 'field_text', 'CATALOG', 'THRESHOLD', 'ScreeningError']

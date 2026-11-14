@@ -9,7 +9,7 @@ from .profile_text import ENUM_TEXT
 
 INSTRUCTIONS = '''You answer job-application questions for one applicant, as the applicant would answer them.
 You receive readable Profile facts, the applicant's answering settings and standard declarations, notes,
-all saved answers (with context, scope, applicability and origin), and the job.
+saved answers from this company or to the same type of question (with context, scope, applicability and origin), and the job.
 For each field return exactly one kind:
 answer: offered option value(s), checkbox boolean, or text supported by applicant facts, answering settings, declarations or filling preferences;
 draft: concise open motivation, preference or experience text grounded in real experience;

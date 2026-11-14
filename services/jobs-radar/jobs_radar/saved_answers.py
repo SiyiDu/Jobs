@@ -33,8 +33,8 @@ class SavedAnswers:
         return (row['revision'], json.loads(row['value'])) if row else (0, [])
 
     def fingerprint(self, field):
-        # The model sees every saved answer, but only applicable content and the
-        # exact match can decide this field. Saves for other jobs or companies,
+        # The model sees related saved answers, but only applicable content and
+        # the exact match can decide this field. Saves for other jobs or companies,
         # reordering and re-confirmation keep both in-flight batches and the cache.
         return digest([applicable_content(context_records(self.rows, self.key, self.context, self.since)), self.exact(field)])
 
@@ -49,8 +49,28 @@ class SavedAnswers:
         finally:
             self.rows = snapshot
 
-    def candidates(self, field=None):
-        return [{**row, 'answer': row['response']} for row in context_records(self.rows, self.key, self.context, self.since)]
+    def candidates(self, fields=None, kinds=None):
+        """Saved answers the answer service reads for these fields: those given
+        at this company, and those to the same question or to a question of the
+        same recognized type elsewhere. `kinds` maps a normalized question to
+        the types it was recognized as. Without fields, every saved answer.
+        Exact reuse does not depend on this."""
+        if fields is None:
+            return [{**row, 'answer': row['response']} for row in context_records(self.rows, self.key, self.context, self.since)]
+        kinds = kinds or {}
+        company = self.context.get('companyKey')
+        questions = {normalized(field['question']) for field in fields}
+        wanted = set().union(*(kinds.get(question, set()) for question in questions))
+        def related(row):
+            if not isinstance(row, dict): return False
+            captured = row.get('context') if isinstance(row.get('context'), dict) else {}
+            key = captured.get('jobKey') or row.get('jobKey') or ''
+            if company and (captured.get('companyKey') or company_key(key)) == company: return True
+            question = row.get('question') or row.get('key')
+            if not isinstance(question, str): return False
+            return normalized(question) in questions or bool(kinds.get(normalized(question), set()) & wanted)
+        rows = [row for row in self.rows if related(row)]
+        return [{**row, 'answer': row['response']} for row in context_records(rows, self.key, self.context, self.since)]
 
     def exact(self, field):
         """The most specific, then newest, applicable person answer to this exact question.
