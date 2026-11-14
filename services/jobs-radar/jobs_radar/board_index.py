@@ -75,7 +75,7 @@ def pending(c):
 
 
 def refresh(c):
-    from .board import fingerprint, engineering_title, safe_url
+    from .board import fingerprint, safe_url
     now = time.time()
     ids = [r[0] for r in c.execute('SELECT job_id FROM board_refresh WHERE due<=?', (now,))]
     if not ids:
@@ -146,7 +146,7 @@ def refresh(c):
                     # ca, ca_remote and focus_remote are retired. Their columns
                     # stay so an older image can roll back onto this database.
                     0,0,0,
-                    engineering_title(title),0,  # data_engineering, likewise retired
+                    0,0,  # engineering and data_engineering, likewise retired
                     # family and basis are retired: the board query reads judged source titles.
                     'unknown','unknown',token,added,added,json.dumps(payload,ensure_ascii=False)))
                 c.executemany('INSERT INTO board_source_companies VALUES(?,?,?)',

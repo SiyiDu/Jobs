@@ -21,12 +21,6 @@ def safe_url(value):
     return p.scheme in {'https', 'http'} and bool(p.hostname) and not p.username and not p.password
 
 
-def engineering_title(title):
-    # Optional title-based browsing filter, never an eligibility or deletion rule.
-    if re.search(r'\b(?:salesforce|cobol|mainframe|support|field service|sales|marketing|pricer|business analyst|data analytics|data governance|reporting|gis|geospatial)\b',title,re.I):
-        return False
-    return bool(re.search(r'\b(?:software|developer|development|devops|sre|site reliability|backend|frontend|full[ -]?stack|quantitative|quant|trading|machine learning)\b|\bAI\b.*\b(?:engineer|engineering|frameworks|applications|development)\b|\bdata[\s-]+engineer(?:ing|s)?\b',title,re.I))
-
 def fingerprint(sources):
     # Ages, sync timestamps and source ordering must not requeue unchanged roles.
     fields = ['title','company','locations','description','degrees','sponsorship','h1b','apply_url','category']

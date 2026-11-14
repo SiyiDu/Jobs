@@ -1,20 +1,7 @@
-import pytest
-from jobs_radar.board import Board, engineering_title
+from jobs_radar.board import Board
 from jobs_radar.store import Store
 from judged import judge_families
 from test_store import observation
-
-
-@pytest.mark.parametrize('title,expected',[
-    ('AI Merchandise Pricer',False),('Developer Support Associate',False),
-    ('MedTech Field Service Software Tech',False),('Salesforce Developer',False),
-    ('Software Engineer - AI & Data Systems',True),('AI Frameworks Engineer',True),
-    ('Quantitative Trading Summer Analyst',True),('Machine Learning Intern',True),
-    ('Data Engineering Intern',True),('Engineering Intern',False),
-    ('PhD Research Intern - Generative AI',False),
-])
-def test_title_filter_is_explicit_and_not_source_category(title,expected):
-    assert engineering_title(title) is expected
 
 
 def test_data_engineering_roles_stay_listed_and_listing_preserves_state(tmp_path):
