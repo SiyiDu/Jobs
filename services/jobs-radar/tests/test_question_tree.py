@@ -1,0 +1,298 @@
+import io
+import json
+import sqlite3
+import sys
+import uuid
+from contextlib import redirect_stdout
+
+import httpx
+from starlette.testclient import TestClient
+
+from jobs_radar import cli, question_tree, question_types
+from jobs_radar.answer_context import normalized
+from jobs_radar.extension_sync import EXTENSION_ID, ExtensionSync
+from jobs_radar.profiles import Profiles
+from jobs_radar.question_tree_replay import replay
+from jobs_radar.server import create_server
+from jobs_radar.store import Store
+
+DETAILS = {(item['question'], detail['question']): (item['id'], detail['id'])
+           for item in question_tree.TREE['types'] for detail in item['details']}
+
+
+def provider(types, details=None, calls=None):
+    """Round 1 names each field by its question line from `types`: (type, confidence).
+    Round 2 answers {(question, detail id): (value, confidence)}; unlisted details are not stated."""
+    details = details or {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        if calls is not None: calls.append(body)
+        guidance = body['input'][0]['content']
+        answers = []
+        for question in body['questions']:
+            lines = question['instructions'].split('\n')
+            asked = lines[0].removeprefix('Question: ')
+            if guidance == question_tree.DETAIL_GUIDANCE:
+                kind = next(line.removeprefix('Type: ') for line in lines if line.startswith('Type: '))
+                judged = next(line.removeprefix('Judge: ') for line in lines if line.startswith('Judge: '))
+                chosen, confidence = details.get((asked, DETAILS[kind, judged][1]), ('not_stated', 0.97))
+            else:
+                chosen, confidence = types.get(asked, ('other', 0.99))
+            answers.append({'type': 'choice', 'name': question['name'], 'choice': chosen, 'confidence': confidence})
+        return httpx.Response(200, json={'answers': answers})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def field(field_id, question, kind='text', **extra):
+    return {'fieldId': field_id, 'question': question, 'type': kind, 'description': '', 'section': '', 'options': []} | extra
+
+
+def rows(store):
+    with store.connect() as c:
+        return {row['judgment']: row['n'] for row in c.execute('SELECT judgment,count(*) AS n FROM decisions GROUP BY judgment')}
+
+
+def test_the_tree_is_one_closed_choice_whose_details_can_be_not_stated_and_name_existing_rules():
+    existing = {item['id']: item for item in question_types.CATALOG['types']}
+    assert 40 <= len(question_tree.CHOICES) <= 45 and 'other' in question_tree.CHOICES
+    for item in question_tree.TREE['types']:
+        assert item['question'].endswith('.') and item['id'] != 'other', item['id']
+        ids = {detail['id']: {choice[0] for choice in detail['choices']} for detail in item['details']}
+        for detail in item['details']:
+            assert 'not_stated' in ids[detail['id']] and detail['question'].endswith('.'), (item['id'], detail['id'])
+        for when, target in item['maps']:
+            # A target is an existing type with a rule; a guard type (rule null) is never named.
+            assert target is None or existing[target]['rule'] is not None, (item['id'], target)
+            for name, value in when.items():
+                assert set(value if isinstance(value, list) else [value]) <= ids[name], (item['id'], name)
+
+
+def test_while_off_recognition_is_the_single_round_as_before(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    calls = []
+    assert question_tree.enabled(store) is False
+    with provider({'Name of your university': ('school', 0.97)}, calls=calls) as client:
+        result = question_tree.recognize_active(store, [field('a', 'Name of your university')], client)
+    assert result == {'a': {'type': 'school', 'confidence': 0.97}}
+    assert len(calls) == 1 and calls[0]['input'][0]['content'] == question_types.GUIDANCE
+    assert rows(store) == {question_types.JUDGMENT: 1}
+
+
+def test_while_on_round_two_names_the_existing_type_from_the_details(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+    calls = []
+    types = {'Preferred First Name': ('name', 0.98), 'Will you now or in the future require visa sponsorship?': ('sponsorship', 0.97),
+             'Mobile phone': ('phone', 0.99), 'Email address': ('email', 0.99), 'Gender': ('self_identification', 0.99)}
+    details = {('Preferred First Name', 'part'): ('first', 0.96), ('Preferred First Name', 'form'): ('preferred', 0.95),
+               ('Will you now or in the future require visa sponsorship?', 'time'): ('now_or_future', 0.98),
+               ('Will you now or in the future require visa sponsorship?', 'direction'): ('needed', 0.99),
+               ('Mobile phone', 'part'): ('number', 0.97), ('Gender', 'item'): ('gender', 0.99)}
+    fields = [field('a', 'Preferred First Name'), field('b', 'Will you now or in the future require visa sponsorship?', 'radio',
+                                                        options=['Yes', 'No']),
+              field('c', 'Mobile phone'), field('d', 'Email address'), field('e', 'Gender', 'select', options=['Male', 'Female'])]
+    with provider(types, details, calls) as client:
+        result = question_tree.recognize_active(store, fields, client)
+    assert {key: value['type'] for key, value in result.items()} == {
+        'a': 'preferred_first_name', 'b': 'sponsorship', 'c': 'phone', 'd': 'email', 'e': 'gender'}
+    assert result['a']['confidence'] == 0.95 and result['b']['confidence'] == 0.97
+    # Round 1 offers the tree; round 2 asks only the details deciding a rule, each with not stated.
+    assert len(calls) == 2
+    assert {choice['value'] for choice in calls[0]['questions'][0]['choices']} == set(question_tree.CHOICES)
+    assert calls[1]['input'][0]['content'] == question_tree.DETAIL_GUIDANCE
+    assert len(calls[1]['questions']) == 2 + 3 + 1 + 1
+    assert all('not_stated' in {choice['value'] for choice in question['choices']} for question in calls[1]['questions'])
+
+
+def test_questions_whose_answer_would_change_or_that_are_new_go_to_the_answer_service(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+    calls = []
+    asked = {
+        'Can you work in the United States without visa sponsorship?': ('sponsorship', {'direction': 'without'}),
+        'Will you require sponsorship after your OPT ends?': ('sponsorship', {'time': 'another', 'direction': 'needed'}),
+        'If hired, can you provide proof of eligibility to work?': ('work_authorization', {'condition': 'proof'}),
+        'Are you authorized to work for any employer?': ('work_authorization', {'condition': 'any_employer'}),
+        'Are you currently on F-1 OPT?': ('visa_status', {'asks': 'named'}),
+        'Is your spouse serving in the military?': ('military_service', {}),
+        'Have you previously applied to this company?': ('prior_relationship', {}),
+        'Twitter': ('link', {'site': 'other_site'}),
+        'Minor': ('field_of_study', {'which': 'minor'}),
+        'Are you a national of any of the following countries: A, B or C?': ('legal_other', {}),
+        'Country of citizenship or permanent residence': ('citizenship', {'asks': 'citizenship_or_residence'}),
+        'Is your GPA 3.0 or higher?': ('gpa', {'form': 'meets'}),
+        'Are you of legal working age?': ('age', {'asks': 'legal'}),
+        'Preferred work location': ('preferred_work_location', {}),
+        'Do you agree to the privacy notice?': ('consent', {}),
+    }
+    types = {question: (kind, 0.98) for question, (kind, _) in asked.items()}
+    details = {(question, name): (value, 0.97) for question, (_, values) in asked.items() for name, value in values.items()}
+    fields = [field(f'f{index}', question, 'radio', options=['Yes', 'No']) for index, question in enumerate(asked)]
+    with provider(types, details, calls) as client:
+        result = question_tree.recognize(store, fields, client)
+    named = {question: result[f'f{index}']['type'] for index, question in enumerate(asked)}
+    # Consent keeps its existing type, whose rule leaves it to the answer service; the rest name none.
+    assert named.pop('Do you agree to the privacy notice?') == 'consent'
+    assert set(named.values()) == {None}
+    # New types and types with one result are not asked a second round.
+    judged = {question['instructions'].split('\n')[0].removeprefix('Question: ') for question in calls[1]['questions']}
+    assert not judged & {'Is your spouse serving in the military?', 'Have you previously applied to this company?',
+                         'Preferred work location', 'Do you agree to the privacy notice?',
+                         'Are you a national of any of the following countries: A, B or C?'}
+
+
+def test_an_unsure_type_or_detail_leaves_the_whole_field_to_the_answer_service(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+    calls = []
+    types = {'Phone': ('phone', 0.85), 'Current Company': ('employment', 0.97)}
+    details = {('Current Company', 'item'): ('employer', 0.98), ('Current Company', 'time'): ('current', 0.8)}
+    with provider(types, details, calls) as client:
+        result = question_tree.recognize(store, [field('a', 'Phone'), field('b', 'Current Company')], client)
+    assert result == {'a': {'type': None, 'confidence': 0.85}, 'b': {'type': None, 'confidence': 0.8}}
+    assert len(calls[1]['questions']) == 2
+
+
+def test_each_mode_keeps_its_own_records_across_switching(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    calls = []
+    fields = [field('a', 'Middle Name')]
+    with provider({'Middle Name': ('middle_name', 0.98)}, calls=calls) as client:
+        old = question_tree.recognize_active(store, fields, client)
+    question_tree.set_enabled(store, True)
+    with provider({'Middle Name': ('name', 0.99)}, {('Middle Name', 'part'): ('middle', 0.99)}, calls) as client:
+        new = question_tree.recognize_active(store, fields, client)
+    assert old == {'a': {'type': 'middle_name', 'confidence': 0.98}} and new == {'a': {'type': 'middle_name', 'confidence': 0.97}}
+    count = len(calls)
+    for on in (False, True, False, True):
+        question_tree.set_enabled(store, on)
+        with provider({}, calls=calls) as client:
+            assert question_tree.recognize_active(store, fields, client) == (new if on else old)
+    # Switching back and forth asks nothing again; each mode reads its own records.
+    assert len(calls) == count == 3
+    # Round 2 judged both name details (part, form).
+    assert rows(store) == {question_types.JUDGMENT: 1, question_tree.TYPE_JUDGMENT: 1, question_tree.DETAIL_JUDGMENT: 2}
+
+
+def test_saved_answers_are_related_by_the_active_modes_types(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    with provider({'Gender': ('gender', 0.99)}) as client:
+        question_tree.recognize_active(store, [field('a', 'Gender')], client)
+    question_tree.set_enabled(store, True)
+    with provider({'Gender': ('self_identification', 0.99)}, {('Gender', 'item'): ('gender', 0.99)}) as client:
+        question_tree.recognize_active(store, [field('a', 'Gender')], client)
+    assert question_tree.asked_types_active(store) == {normalized('Gender'): {'self_identification'}}
+    question_tree.set_enabled(store, False)
+    assert question_tree.asked_types_active(store) == {normalized('Gender'): {'gender'}}
+
+
+def test_the_route_follows_the_switch_on_each_request(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'routes.sqlite')
+    origin = 'https://radar.test'
+    server = create_server(store, origin)
+    device = str(uuid.uuid4())
+    ExtensionSync(store).pair(device, EXTENSION_ID)
+    headers = {'Authorization': 'Bearer ' + Profiles(store).grant(device)}
+    monkeypatch.setattr(question_types, 'recognize', lambda store, fields, client=None: {'a': {'type': 'first_name', 'confidence': 0.9}})
+    monkeypatch.setattr(question_tree, 'recognize', lambda store, fields, client=None: {'a': {'type': None, 'confidence': 0.5}})
+    body = {'fields': [field('a', 'First Name')]}
+    with TestClient(server.streamable_http_app(), headers={'X-Jobs-Protocol': '2'}, base_url=origin) as client:
+        assert client.post('/api/manage/question-types', json=body, headers=headers).json()['types']['a']['type'] == 'first_name'
+        question_tree.set_enabled(store, True)
+        assert client.post('/api/manage/question-types', json=body, headers=headers).json()['types']['a']['type'] is None
+        question_tree.set_enabled(store, False)
+        assert client.post('/api/manage/question-types', json=body, headers=headers).json()['types']['a']['type'] == 'first_name'
+
+
+def run_cli(monkeypatch, *args, stdin=''):
+    monkeypatch.setattr(sys, 'argv', ['jobs-radar', *args])
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+    output = io.StringIO()
+    with redirect_stdout(output):
+        cli.main()
+    return json.loads(output.getvalue())
+
+
+def test_the_switch_command_shows_and_sets_the_mode(tmp_path, monkeypatch):
+    path = str(tmp_path / 'cli.sqlite')
+    assert run_cli(monkeypatch, '--db', path, 'question-tree') == {'questionTree': 'off'}
+    assert run_cli(monkeypatch, '--db', path, 'question-tree', 'on') == {'questionTree': 'on'}
+    assert question_tree.enabled(Store(path)) is True
+    assert run_cli(monkeypatch, '--db', path, 'question-tree', 'off') == {'questionTree': 'off'}
+
+
+SET = [
+    {'id': 1, 'question': 'Will you require sponsorship now or in the future?', 'control_type': 'radio', 'options': ['Yes', 'No'],
+     'kind': 'common', 'expected': {'type': 'sponsorship', 'details': {'time': 'now or in the future', 'direction': 'whether sponsorship is needed',
+                                                                     'country': ['not stated', 'United States']}}},
+    {'id': 2, 'question': 'Can you work without sponsorship?', 'control_type': 'radio', 'options': ['Yes', 'No'],
+     'kind': 'inverted', 'expected': {'type': 'sponsorship', 'details': {'direction': 'whether they can work without sponsorship'}}},
+    {'id': 3, 'question': 'Twitter', 'kind': 'gap', 'expected': {'type': 'link', 'details': {'site': '+another site'}}},
+    {'id': 4, 'question': 'Are you a veteran spouse?', 'kind': 'gap', 'expected': {'type': 'military_service', 'details': {'time': '+military spouse'}}},
+    {'id': 5, 'question': 'Export countries', 'kind': 'similar', 'expected': {'type': 'legal_other', 'details': {}}},
+    {'id': 6, 'question': 'Why us?', 'kind': 'fallback', 'expected': {'type': 'other', 'details': {}}},
+]
+
+
+def replay_provider(calls):
+    types = {'Will you require sponsorship now or in the future?': ('sponsorship', 0.97), 'Can you work without sponsorship?': ('sponsorship', 0.8),
+             'Twitter': ('link', 0.95), 'Are you a veteran spouse?': ('military_service', 0.93),
+             'Export countries': ('citizenship', 0.95), 'Why us?': ('other', 0.99)}
+    details = {('Will you require sponsorship now or in the future?', 'time'): ('now_or_future', 0.99),
+               ('Will you require sponsorship now or in the future?', 'direction'): ('needed', 0.99),
+               ('Can you work without sponsorship?', 'direction'): ('needed', 0.9),
+               ('Twitter', 'site'): ('website', 0.9), ('Are you a veteran spouse?', 'asks'): ('spouse', 0.95)}
+    return provider(types, details, calls)
+
+
+def test_the_replay_reports_agreement_confident_disagreements_and_details_only():
+    calls = []
+    with replay_provider(calls) as client:
+        metrics = replay(SET, client)
+    assert metrics['round1'] | {'disagreementsAtThreshold': None} == {
+        'questions': 6, 'typeAgreement': round(5 / 6, 3), 'agreeAtThreshold': round(4 / 6, 3), 'confidentDisagreements': 1,
+        'disagreementsAtThreshold': None}
+    assert metrics['round1']['disagreementsAtThreshold'] == [
+        {'id': 5, 'expected': 'legal_other', 'chosen': 'citizenship', 'confidence': 0.95, 'question': 'Export countries'}]
+    assert metrics['round1ByKind']['inverted'] == {'questions': 1, 'typeAgreement': 1.0, 'agreeAtThreshold': 0.0, 'confidentDisagreements': 0}
+    # Round 2 asks every detail of an agreeing type: 3 + 3 + 1 + 1 questions.
+    assert len(calls) == 2 and len(calls[1]['questions']) == 8
+    second = metrics['round2']
+    # Compared: q1 time, direction, country (not stated agrees); q2 direction; q3 site; q4 asks (renamed detail).
+    assert second['compared'] == 6 and second['detailAgreement'] == round(4 / 6, 3) and second['skippedExpectations'] == 0
+    assert second['judged'] == 8 and second['notStatedShare'] == round(3 / 8, 3)
+    assert second['byDetail']['military_service.asks'] == {'judged': 1, 'notStatedShare': 0.0, 'compared': 1, 'detailAgreement': 1.0}
+
+
+def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypatch):
+    import jobs_radar.luna_screening as screening
+    calls = []
+    real = httpx.Client
+    monkeypatch.setattr(screening, 'api_key', lambda: 'test-key')
+    monkeypatch.setattr(httpx, 'Client', lambda **options: replay_provider(calls) if 'transport' not in options else real(**options))
+    path = tmp_path / 'never.sqlite'
+    metrics = run_cli(monkeypatch, '--db', str(path), 'question-tree-replay', stdin=json.dumps(SET))
+    assert metrics['round1']['questions'] == 6 and len(calls) == 2
+    assert not path.exists()
+    assert set(metrics) == {'policy', 'round1', 'round1ByKind', 'round2'}
+
+
+def test_a_provider_failure_in_round_two_keeps_round_one(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+
+    def handler(request):
+        body = json.loads(request.content)
+        if body['input'][0]['content'] == question_tree.DETAIL_GUIDANCE: return httpx.Response(500, json={})
+        return httpx.Response(200, json={'answers': [{'type': 'choice', 'name': q['name'], 'choice': 'phone', 'confidence': 0.99}
+                                                     for q in body['questions']]})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        try:
+            question_tree.recognize(store, [field('a', 'Phone')], client)
+            raise AssertionError('expected a provider failure')
+        except question_tree.ScreeningError:
+            pass
+    assert rows(store) == {question_tree.TYPE_JUDGMENT: 1}
+    with sqlite3.connect(store.path) as c:
+        assert c.execute('SELECT choice FROM decisions').fetchone()[0] == 'phone'

@@ -1,0 +1,208 @@
+"""Two-round question recognition by the Decisions API, behind a server switch.
+
+While the switch is off (the default), question_types.py names the question
+each field asks, as before. While it is on, round 1 names the type of question
+among the types of question-tree.json and other, and round 2 judges the details
+of that type that decide which existing rule answers it (which part, which
+time, which country...); every detail can be not stated. A field is named only
+when every judgment is at least THRESHOLD. Its type and details then name one
+type of question-types.json, so the extension answers it with that type's
+existing rule, or none, so it goes to the answer service. The reply has the
+same shape in both modes.
+
+Each round is judged once per field text and policy and remembered under its
+own judgment, apart from the single-round judgments, so switching back and
+forth keeps both sets of records. Only the employer's question, description,
+section, control and option labels are judged, never the applicant's
+information. The switch is a service setting read on every request: the
+`question-tree on|off` command changes it without a release or an extension
+update.
+"""
+import hashlib
+import json
+import re
+import time
+from pathlib import Path
+
+import httpx
+
+from . import decisions, question_types
+from .luna_screening import MODEL, ScreeningError, api_key
+
+SWITCH = 'question_tree'
+TYPE_JUDGMENT = 'question_tree'
+DETAIL_JUDGMENT = 'question_tree_detail'
+THRESHOLD = question_types.THRESHOLD
+OTHER = 'other'
+NOT_STATED = 'not_stated'
+BATCH = 100
+TREE = json.loads(Path(__file__).with_name('question-tree.json').read_text(encoding='utf-8'))
+TYPES = {item['id']: item for item in TREE['types']}
+CHOICES = {item['id']: item['question'] for item in TREE['types']} | {
+    OTHER: 'A question none of the other choices names, a question that asks two things, or a request for an explanation or details.'}
+GUIDANCE = ('You read one field of a job application form at a time and name the type of question it asks. '
+            'Choose the choice whose description covers what the field asks, whatever its wording or language. '
+            "The field's description, section, control and options show what it asks. "
+            'Which part, time, country or form of it the field asks for is judged separately, so such a field belongs to its type.')
+SUBJECT = question_types.SUBJECT
+DETAIL_GUIDANCE = ('You read one field of a job application form and the type of question it asks, and judge one thing '
+                   'about what the field asks. Choose the choice the field states through its question, description, '
+                   'section, control and options. When the field does not state it, choose not stated.')
+DETAIL_SUBJECT = 'Each question gives one form field, the type of question it asks, and what to judge about it.'
+POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, CHOICES], sort_keys=True).encode()).hexdigest()[:16]
+# What round 2 shows the model; the maps and replay labels are not part of it.
+_SHOWN = [[item['id'], item['question'], [[detail['id'], detail['question'], [choice[:2] for choice in detail['choices']]]
+                                          for detail in item['details']]] for item in TREE['types']]
+DETAIL_POLICY = hashlib.sha256(json.dumps([MODEL, DETAIL_GUIDANCE, DETAIL_SUBJECT, _SHOWN], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def enabled(store):
+    """Whether two-round recognition is on. Off when never set."""
+    with store.connect() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='service_switches'").fetchone(): return False
+        row = c.execute('SELECT enabled FROM service_switches WHERE name=?', (SWITCH,)).fetchone()
+    return bool(row and row['enabled'])
+
+
+def set_enabled(store, on):
+    with store.connect(True) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS service_switches(name TEXT PRIMARY KEY,'
+                  'enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),changed REAL NOT NULL)')
+        c.execute('INSERT OR REPLACE INTO service_switches VALUES(?,?,?)', (SWITCH, int(bool(on)), time.time()))
+
+
+def _values(value):
+    return value if isinstance(value, list) else [value]
+
+
+def deciding(type_id):
+    """The details whose values the type's existing rule depends on."""
+    used = {name for when, _ in TYPES[type_id]['maps'] for name in when}
+    return [detail for detail in TYPES[type_id]['details'] if detail['id'] in used]
+
+
+def mapped(type_id, values):
+    """The question-types.json type for this type and detail values, or None."""
+    for when, target in TYPES[type_id]['maps']:
+        if all(values.get(name) in _values(value) for name, value in when.items()): return target
+    return None
+
+
+def detail_text(text, type_id, detail):
+    """The text judged for one detail of a field, which is also its remembered input."""
+    return f"{text}\nType: {TYPES[type_id]['question']}\nJudge: {detail['question']}"
+
+
+def _detail_choices(detail):
+    return {choice[0]: choice[1] for choice in detail['choices']}
+
+
+def _remembered(store, judgment, policy, inputs):
+    known = {}
+    with store.connect() as c:
+        for start in range(0, len(inputs), 500):
+            part = inputs[start:start + 500]
+            marks = ','.join('?' * len(part))
+            known |= {row['input']: (row['choice'], row['confidence']) if row['choice'] else None for row in c.execute(
+                f'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=? AND input IN ({marks})',
+                (judgment, policy, *part))}
+    return known
+
+
+def _ask(client, guidance, subject, questions):
+    """{input: answer} for [(input, choices)], BATCH questions per request."""
+    answers = {}
+    for start in range(0, len(questions), BATCH):
+        part = questions[start:start + BATCH]
+        asked = [decisions.choice(f'q{index}', text, choices) for index, (text, choices) in enumerate(part)]
+        answers |= dict(zip((text for text, _ in part), decisions.ask(client, guidance, subject, asked)))
+    return answers
+
+
+def ask_types(client, texts):
+    return _ask(client, GUIDANCE, SUBJECT, [(text, CHOICES) for text in texts])
+
+
+def ask_details(client, items):
+    """{detail input: answer} for [(field text, type id, detail)]."""
+    return _ask(client, DETAIL_GUIDANCE, DETAIL_SUBJECT,
+                [(detail_text(text, type_id, detail), _detail_choices(detail)) for text, type_id, detail in items])
+
+
+def _judged(store, judgment, policy, inputs, ask):
+    known = _remembered(store, judgment, policy, inputs)
+    missing = [text for text in inputs if text not in known]
+    if missing:
+        answers = ask(missing)
+        with store.connect(True) as c:
+            decisions.remember(c, judgment, policy, answers)
+        known |= answers
+    return known
+
+
+def _confident(answer):
+    return answer is not None and answer[1] >= THRESHOLD
+
+
+def recognize(store, fields, client=None):
+    """{fieldId: {'type': question-types.json id or None, 'confidence': lowest confidence or None}}.
+
+    Provider failures raise ScreeningError; a round already answered stays remembered."""
+    texts = {field['fieldId']: question_types.field_text(field) for field in fields}
+    owned = client is None
+
+    def provider():
+        nonlocal client
+        if client is None: client = httpx.Client(timeout=30, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
+        return client
+    try:
+        types = _judged(store, TYPE_JUDGMENT, POLICY, sorted(set(texts.values())), lambda missing: ask_types(provider(), missing))
+        named = {text: answer[0] for text, answer in types.items() if _confident(answer) and answer[0] != OTHER}
+        wanted = {detail_text(text, type_id, detail): (text, type_id, detail)
+                  for text, type_id in named.items() for detail in deciding(type_id)}
+        details = _judged(store, DETAIL_JUDGMENT, DETAIL_POLICY, sorted(wanted),
+                          lambda missing: ask_details(provider(), [wanted[text] for text in missing])) if wanted else {}
+    finally:
+        if owned and client is not None: client.close()
+    result = {}
+    for field_id, text in texts.items():
+        answer = types.get(text)
+        confidence = answer[1] if answer else None
+        target = None
+        if text in named:
+            values = {}
+            for detail in deciding(named[text]):
+                judged = details.get(detail_text(text, named[text], detail))
+                confidence = min(confidence, judged[1]) if judged else None
+                if not _confident(judged): break
+                values[detail['id']] = judged[0]
+            else:
+                target = mapped(named[text], values)
+        result[field_id] = {'type': target, 'confidence': confidence}
+    return result
+
+
+def asked_types(store):
+    """{normalized question: {type}} from the confident remembered round-1 judgments."""
+    from .answer_context import normalized
+    kinds = {}
+    with store.connect() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone(): return kinds
+        for row in c.execute('SELECT input,choice FROM decisions WHERE judgment=? AND policy=? AND choice IS NOT NULL AND choice!=? '
+                             'AND confidence>=?', (TYPE_JUDGMENT, POLICY, OTHER, THRESHOLD)):
+            match = re.match(r'Question: (.*?)\n(?:Description|Section|Control): ', row['input'], re.S)
+            if match: kinds.setdefault(normalized(match[1]), set()).add(row['choice'])
+    return kinds
+
+
+def recognize_active(store, fields, client=None):
+    """The recognition of the mode the switch selects."""
+    return (recognize if enabled(store) else question_types.recognize)(store, fields, client)
+
+
+def asked_types_active(store):
+    return (asked_types if enabled(store) else question_types.asked_types)(store)
+
+
+__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding',
+           'TREE', 'THRESHOLD', 'ScreeningError']

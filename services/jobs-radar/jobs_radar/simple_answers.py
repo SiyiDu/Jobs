@@ -7,7 +7,7 @@ import uuid
 from datetime import date, datetime, timezone
 import httpx
 import sqlite3
-from . import ai_answers, decision_answers, question_translation, question_types
+from . import ai_answers, decision_answers, question_translation, question_tree
 from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
@@ -116,7 +116,7 @@ class SimpleAnswers:
                 if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
                 decided = [f for f in pending if decision_answers.eligible(f)]
                 modeled = [f for f in pending if not decision_answers.eligible(f)]
-                kinds = await database(question_types.asked_types,self.store)
+                kinds = await database(question_tree.asked_types_active,self.store)
                 shared = {'profile':readable,'pastAnswers':memory.candidates(pending,kinds),'job':context,
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
                 if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))

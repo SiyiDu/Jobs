@@ -58,7 +58,20 @@ def main():
     commands.add_parser("pending-auth")
     web = commands.add_parser('approve-web')
     web.add_argument('request_id')
+    tree = commands.add_parser('question-tree', help='Show, or turn on or off, two-round question recognition (off by default)')
+    tree.add_argument('state', nargs='?', choices=['on', 'off'])
+    commands.add_parser('question-tree-replay', help='Judge a labelled question list from stdin with two-round recognition; '
+                        'prints metrics only and opens no database')
     args = parser.parse_args()
+    if args.command == 'question-tree-replay':
+        import sys
+        import httpx
+        from .luna_screening import api_key
+        from .question_tree_replay import replay
+        items = json.load(sys.stdin)
+        with httpx.Client(timeout=120, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()}) as client:
+            print(json.dumps(replay(items, client), ensure_ascii=False, indent=2))
+        return
     from .maintenance import paused
     if args.command in {'collect', 'screen', 'screen-companies', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
         print(json.dumps({'status': 'release_maintenance'}))
@@ -126,6 +139,10 @@ def main():
     elif args.command == 'compact-management-history':
         from .management import Management
         print(json.dumps(Management(store).compact_history(args.limit,args.after)))
+    elif args.command == 'question-tree':
+        from . import question_tree
+        if args.state: question_tree.set_enabled(store, args.state == 'on')
+        print(json.dumps({'questionTree': 'on' if question_tree.enabled(store) else 'off'}))
     elif args.command == "status":
         print(json.dumps({**store.health(), **store.progress()}, ensure_ascii=False, indent=2))
     elif args.command == "backup":

@@ -175,7 +175,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
 
     # Which supported question each field asks, for the extension's own Profile
     # answers. Only employer questions travel; the judgment is shared by all Profiles.
-    from . import question_types
+    # The server switch selects single-round or two-round recognition per request.
+    from . import question_tree, question_types
     from .luna_screening import ScreeningError
 
     def question_types_failed(error):
@@ -185,7 +186,7 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     @api.route('/api/manage/question-types', ['POST'], management_access, QuestionTypeRequest, max_bytes=1024*1024,
                error_response=question_types_failed)
     def management_question_types(request, payload, principal):
-        return {'types': question_types.recognize(store, question_types.fields_input(payload.model_dump()))}
+        return {'types': question_tree.recognize_active(store, question_types.fields_input(payload.model_dump()))}
 
     # Large native selects carry their complete offered choices, alongside the
     # bounded form context. The generic 120 KB limit rejects valid answer batches
