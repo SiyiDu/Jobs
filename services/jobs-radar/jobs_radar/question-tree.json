@@ -4,26 +4,26 @@
   "types": [
     {"id": "name", "question": "The applicant's name or a part of it (full, first, middle or last name, a title or a suffix), legal or preferred, or whether they have a preferred name.",
      "details": [
-       {"id": "part", "question": "Which part of the name the field asks for.", "choices": [["full", "full name"], ["first", "first name"], ["middle", "middle name"], ["last", "last name"], ["prefix", "a title or prefix, such as Mr. or Dr.", ["prefix or title"]], ["suffix", "a suffix, such as Jr. or III", ["suffix"]], ["has_preferred", "whether they have a preferred name, yes or no", ["whether they have a preferred name"]], ["not_stated", "not stated"]]},
+       {"id": "part", "question": "Which part of the name the field asks for.", "choices": [["full", "full name"], ["first", "first name"], ["middle", "middle name"], ["last", "last name"], ["prefix", "a title or prefix, such as Mr. or Dr.", ["prefix or title"]], ["suffix", "a suffix, such as Jr. or III", ["suffix"]], ["has_preferred", "whether they have a preferred name at all: a yes-or-no question or a checkbox", ["whether they have a preferred name"]], ["not_stated", "not stated"]]},
        {"id": "form", "question": "Whether the field asks for the legal name or the preferred name.", "choices": [["legal", "the legal name, which the field calls legal or official", ["legal name"]], ["preferred", "the preferred name, which the field calls preferred, chosen or a nickname", ["preferred name"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"part": ["prefix", "suffix", "has_preferred"]}, null], [{"part": "middle", "form": "preferred"}, null], [{"part": ["full", "not_stated"], "form": "preferred"}, "preferred_name"], [{"part": "first", "form": "preferred"}, "preferred_first_name"], [{"part": "last", "form": "preferred"}, "preferred_last_name"], [{"part": ["full", "not_stated"]}, "full_name"], [{"part": "first"}, "first_name"], [{"part": "middle"}, "middle_name"], [{"part": "last"}, "last_name"]]},
     {"id": "email", "question": "The applicant's email address.",
      "details": [],
      "maps": [[{}, "email"]]},
-    {"id": "phone", "question": "The applicant's phone number or a part of it: country code, phone type or extension.",
+    {"id": "phone", "question": "The applicant's phone: the number or a part of it (country code, extension), or the type of phone or device, such as mobile, home or work.",
      "details": [
-       {"id": "part", "question": "Which part of the phone number the field asks for.", "choices": [["number", "number"], ["country_code", "country code"], ["phone_type", "phone type"], ["extension", "extension"], ["not_stated", "not stated"]]}
+       {"id": "part", "question": "Which part of the phone number the field asks for.", "choices": [["number", "number"], ["country_code", "country code"], ["phone_type", "the type of phone or device, such as mobile, home or work", ["phone type"]], ["extension", "extension"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"part": ["number", "not_stated"]}, "phone"], [{"part": "country_code"}, "phone_country_code"], [{"part": "phone_type"}, "phone_device_type"]]},
     {"id": "address", "question": "Where the applicant lives: the full address or a part of it (street, city, state, postal code, country), or their current location.",
      "details": [
-       {"id": "part", "question": "Which part of the address the field asks for.", "choices": [["full", "full address"], ["line1", "street line 1"], ["line2", "street line 2"], ["city", "city"], ["state", "state or province"], ["postal", "postal code"], ["country", "country"], ["city_state", "city and state"], ["city_state_country", "city, state and country"], ["city_state_postal", "city, state and postal code"], ["something_else", "something else (county, time zone)"], ["not_stated", "not stated"]]}
+       {"id": "part", "question": "Which part of the address the field asks for.", "choices": [["full", "the full address: the field asks for an address", ["full address"]], ["line1", "street line 1"], ["line2", "street line 2"], ["city", "city"], ["state", "state or province"], ["postal", "postal code"], ["country", "country"], ["city_state", "city and state"], ["city_state_country", "city, state and country"], ["city_state_postal", "city, state and postal code"], ["something_else", "something else about where they live, such as county, district or time zone", ["something else (county, time zone)"]], ["named_place", "whether they live in a place or one of the places the field names, yes or no", ["whether they live in a named place"]], ["not_stated", "where they live or are located, the field naming no part of an address", ["not stated"]]]}
      ],
-     "maps": [[{"part": "full"}, "full_address"], [{"part": "line1"}, "address_line1"], [{"part": "line2"}, "address_line2"], [{"part": "city"}, "city"], [{"part": "state"}, "state"], [{"part": "postal"}, "postal_code"], [{"part": "country"}, "country_of_residence"], [{"part": ["city_state", "city_state_country"]}, "current_location"], [{"part": "city_state_postal"}, "moving_from_location"]]},
+     "maps": [[{"part": "full"}, "full_address"], [{"part": "line1"}, "address_line1"], [{"part": "line2"}, "address_line2"], [{"part": "city"}, "city"], [{"part": "state"}, "state"], [{"part": "postal"}, "postal_code"], [{"part": "country"}, "country_of_residence"], [{"part": ["city_state", "city_state_country", "not_stated"]}, "current_location"], [{"part": "city_state_postal"}, "moving_from_location"]]},
     {"id": "link", "question": "A link to the applicant's LinkedIn, GitHub, personal website or portfolio, or to another profile such as Twitter or Facebook.",
      "details": [
-       {"id": "site", "question": "Which site the link is for.", "choices": [["linkedin", "LinkedIn"], ["github", "GitHub"], ["website", "a personal website, portfolio or personal site: the field uses such a word, or asks for a website without naming which", ["personal website or portfolio"]], ["other_site", "a named site other than LinkedIn and GitHub, such as Twitter, X, Facebook or Instagram", ["another site"]], ["not_stated", "no site and no kind of page: the field asks only for a link", ["not stated"]]]}
+       {"id": "site", "question": "Which site the link is for.", "choices": [["linkedin", "LinkedIn: the field names LinkedIn", ["LinkedIn"]], ["github", "GitHub: the field names GitHub", ["GitHub"]], ["website", "a personal website, portfolio or personal site: the field uses such a word, or asks for a website without naming which", ["personal website or portfolio"]], ["other_site", "a named site other than LinkedIn and GitHub, such as Twitter, X, Facebook or Instagram", ["another site"]], ["not_stated", "no site and no kind of page: the field asks only for a link", ["not stated"]]]}
      ],
      "maps": [[{"site": "linkedin"}, "linkedin"], [{"site": "github"}, "github"], [{"site": "website"}, "personal_website"]]},
     {"id": "pronouns", "question": "The applicant's pronouns.",
@@ -63,7 +63,7 @@
        {"id": "which", "question": "Whether the field asks for the major or the minor.", "choices": [["major", "major"], ["minor", "minor"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"which": ["major", "not_stated"]}, "field_of_study"]]},
-    {"id": "degree", "question": "The applicant's degree or level of education: being pursued, completed, or the highest.",
+    {"id": "degree", "question": "Which degree or level of education the applicant holds or is pursuing: the one being pursued, the highest completed, or the highest.",
      "details": [
        {"id": "scope", "question": "Which degree the field asks for.", "choices": [["enrolled", "the degree or program being pursued now", ["being pursued now"]], ["completed", "the highest completed so far", ["highest completed"]], ["including_current", "the highest counting one being pursued: the field names both pursued and completed, or asks for the level they will hold once they graduate", ["highest including one being pursued"]], ["highest", "the highest, when the field says highest and nothing about one being pursued", ["highest"]], ["not_stated", "the degree, when the field says nothing of highest, completed or being pursued", ["not stated"]]]}
      ],
@@ -71,13 +71,15 @@
     {"id": "education_type", "question": "The type of school or education, such as university, community college or high school.",
      "details": [],
      "maps": [[{}, "education_type"]]},
-    {"id": "currently_student", "question": "Whether the applicant is a student now: enrolled in or attending a school or degree program.",
-     "details": [],
-     "maps": [[{}, "education_attending"]]},
+    {"id": "currently_student", "question": "Whether the applicant is a student now: enrolled in, attending or pursuing a school, a degree program or further education.",
+     "details": [
+       {"id": "school", "question": "Which school or program the field asks about.", "choices": [["any", "any school or program, or a kind of school such as a university", ["any school"]], ["named", "one school, college or program the field names by its name", ["a named school"]], ["not_stated", "not stated"]]}
+     ],
+     "maps": [[{"school": "named"}, null], [{}, "education_attending"]]},
     {"id": "graduated", "question": "Whether the applicant has graduated.",
      "details": [],
      "maps": [[{}, "graduated"]]},
-    {"id": "education_date", "question": "When the applicant started, graduated or expects to graduate from a college or university program: a date, month, year or term, or whether it falls in a named range. A high-school date is other.",
+    {"id": "education_date", "question": "When the applicant started, completed or graduated from a college or university program, or expects to: a date or its month, year or term, or whether it falls in a named range. A high-school date is other.",
      "details": [
        {"id": "which", "question": "Which date the field asks for.", "choices": [["start", "start"], ["graduation", "graduation"], ["not_stated", "not stated"]]},
        {"id": "precision", "question": "In what form the field asks for the date.", "choices": [["exact", "an exact date, including a date control", ["exact date"]], ["month_year", "month and year"], ["year", "year only"], ["month", "month only"], ["term", "academic term"], ["within_range", "whether within a named range"], ["not_stated", "not stated"]]}
@@ -85,13 +87,13 @@
      "maps": [[{"precision": "within_range"}, null], [{"which": "start"}, "education_start"], [{"which": "graduation", "precision": "term"}, "graduation_term"], [{"which": "graduation"}, "graduation_date"]]},
     {"id": "gpa", "question": "The applicant's GPA or grades: the score, its scale, the score converted to a named scale, or whether it meets a named score.",
      "details": [
-       {"id": "form", "question": "In what form the field asks for the GPA.", "choices": [["score", "the score as the applicant has it, including the score for a part of their education the field names, such as undergraduate or graduate", ["score"]], ["score_scale", "the score together with its scale, both given by the applicant", ["score and scale"]], ["scale", "the scale alone", ["scale only"]], ["converted", "the score converted to a scale the field gives as a number, such as on a 4.0 scale", ["score converted to a named scale"]], ["meets", "whether the score is at or above a score the field names", ["whether at or above a named score"]], ["not_stated", "not stated"]]}
+       {"id": "form", "question": "In what form the field asks for the GPA.", "choices": [["score", "the score as the applicant has it, entered or chosen among the scores or ranges of scores the options list, including the score for a part of their education the field names, such as undergraduate or graduate", ["score"]], ["score_scale", "the score together with its scale, both given by the applicant", ["score and scale"]], ["scale", "the scale alone", ["scale only"]], ["converted", "the score converted to a scale the field's question or description gives as a number, such as on a 4.0 scale", ["score converted to a named scale"]], ["meets", "whether the score is at or above a score the field names", ["whether at or above a named score"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"form": ["score", "score_scale", "not_stated"]}, "gpa"], [{"form": "scale"}, "gpa_scale"], [{"form": "converted"}, "gpa_converted"]]},
     {"id": "employment", "question": "The applicant's current or most recent employer or job title.",
      "details": [
-       {"id": "item", "question": "Whether the field asks for the employer or the job title.", "choices": [["employer", "employer"], ["title", "job title"], ["not_stated", "not stated"]]},
-       {"id": "time", "question": "Whether the field asks about the current or the most recent job.", "choices": [["current", "current"], ["recent", "most recent"], ["not_stated", "not stated"]]}
+       {"id": "item", "question": "Whether the field asks for the employer or the job title.", "choices": [["employer", "the employer, which the field may call the company, organization or employer", ["employer"]], ["title", "job title"], ["not_stated", "not stated"]]},
+       {"id": "time", "question": "Whether the field asks about the current or the most recent job.", "choices": [["current", "the current job only", ["current"]], ["recent", "the most recent job, or the current or most recent one", ["most recent"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"item": "employer", "time": "current"}, "current_employer"], [{"item": "employer"}, "recent_employer"], [{"item": "title", "time": ["current", "not_stated"]}, "current_job_title"]]},
     {"id": "internship_experience", "question": "Whether or how many internships the applicant has done, in general or in a named field.",
@@ -154,8 +156,10 @@
      ],
      "maps": [[{"asks": ["willing", "not_stated"]}, "relocation"], [{"asks": "willing_or_nearby"}, "relocation_or_nearby"]]},
     {"id": "onsite", "question": "Whether the applicant is willing or able to work onsite, in an office or on a hybrid schedule. A field that also asks them to accept other terms of the job, such as full-time hours, is other.",
-     "details": [],
-     "maps": [[{}, "onsite"]]},
+     "details": [
+       {"id": "condition", "question": "Whether the field adds a condition to working onsite.", "choices": [["none", "no condition: working onsite, fully or on a hybrid schedule, in an office or in person", ["no condition"]], ["condition", "a condition: an office, city or location the field names or refers to, such as the location of the job; a number of days or days of the week; or a date", ["a condition"]], ["not_stated", "not stated"]]}
+     ],
+     "maps": [[{"condition": "condition"}, null], [{}, "onsite"]]},
     {"id": "travel", "question": "Whether the applicant is willing to travel for the job.",
      "details": [],
      "maps": [[{}, "travel"]]},
@@ -183,7 +187,7 @@
        {"id": "covers", "question": "What the consent covers.", "choices": [["application", "application, data processing or terms"], ["marketing", "marketing or talent community"], ["contact", "text or phone contact"], ["payment", "payment or financial commitment"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{}, "consent"]]},
-    {"id": "signature", "question": "The applicant's signature, given by typing their name, with or without today's date, or the date signed.",
+    {"id": "signature", "question": "The applicant's signature, given by typing their name, with or without today's date, or the date signed, also when the signature confirms a statement they certify.",
      "details": [
        {"id": "fill", "question": "What the field asks the applicant to enter.", "choices": [["name", "the name alone", ["name"]], ["name_date", "the name and the date together in this field", ["name and date"]], ["date", "the date of signing alone", ["date signed"]], ["not_stated", "not stated"]]}
      ],

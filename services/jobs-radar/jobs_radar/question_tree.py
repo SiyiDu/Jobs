@@ -5,9 +5,11 @@ each field asks, as before. While it is on, round 1 names the type of question
 among the types of question-tree.json and other, and round 2 judges the details
 of that type that decide which existing rule answers it (which part, which
 time, which country...); every detail can be not stated. Choices of a detail
-that always lead to the same existing type form one group, and a detail's
+that lead to the same existing type, whatever the other details are and as
+the extension applies it to the field, form one group, and a detail's
 confidence is its group's probability, so a judgment split between such
-choices (a part not stated or the full name, now or in the future) is not
+choices (a part not stated or the full name, now or in the future, veteran or
+protected veteran when the options name protected veterans) is not
 uncertain. A field is named only when the type and every deciding detail are
 at least THRESHOLD. Its type and details then name one type of
 question-types.json, so the extension answers it with that type's existing
@@ -26,6 +28,7 @@ import hashlib
 import json
 import re
 import time
+from itertools import product
 from pathlib import Path
 
 import httpx
@@ -40,6 +43,7 @@ THRESHOLD = question_types.THRESHOLD
 OTHER = 'other'
 NOT_STATED = 'not_stated'
 BATCH = 100
+PROTECTED = re.compile(r'\bprotected veterans?\b', re.I)
 TREE = json.loads(Path(__file__).with_name('question-tree.json').read_text(encoding='utf-8'))
 TYPES = {item['id']: item for item in TREE['types']}
 CHOICES = {item['id']: item['question'] for item in TREE['types']} | {
@@ -92,24 +96,36 @@ def mapped(type_id, values):
     return None
 
 
-def groups(type_id, detail):
-    """The detail's choices grouped by the map rows each one meets: choices of
-    one group lead to the same existing type whatever the other details are."""
+def applied(target, options=()):
+    """The type the extension applies a mapped type as for a field with these
+    options: it answers a veteran question whose options name protected
+    veterans with the protected-veteran rule (profile-answers.js)."""
+    if target == 'veteran' and any(PROTECTED.search(option) for option in options): return 'protected_veteran'
+    return target
+
+
+def groups(type_id, detail, options=()):
+    """The detail's choices grouped by where they lead: choices of one group
+    lead to the same existing type, as the extension applies it for a field
+    with these options, whatever the other deciding details are."""
+    others = [other for other in deciding(type_id) if other['id'] != detail['id']]
+    combinations = list(product(*([choice[0] for choice in other['choices']] for other in others)))
     found = {}
     for value, *_ in detail['choices']:
-        rows = tuple(value in _values(when[detail['id']]) if detail['id'] in when else None for when, _ in TYPES[type_id]['maps'])
-        found.setdefault(rows, []).append(value)
+        leads = tuple(applied(mapped(type_id, {detail['id']: value, **{other['id']: chosen for other, chosen in zip(others, combination)}}),
+                              options) for combination in combinations)
+        found.setdefault(leads, []).append(value)
     return list(found.values())
 
 
-def grouped(type_id, detail, row):
+def grouped(type_id, detail, row, options=()):
     """(choice, confidence) from a round-2 answer {'choice', 'confidence',
-    'probabilities'}: the most probable group of choices, its most probable
-    choice, and the group's probability."""
+    'probabilities'} for a field with these options: the most probable group
+    of choices, its most probable choice, and the group's probability."""
     if row is None: return None
     probabilities = row['probabilities']
     mass = lambda group: sum(probabilities.get(value, 0.0) for value in group)
-    best = max(groups(type_id, detail), key=mass)
+    best = max(groups(type_id, detail, options), key=mass)
     return max(best, key=lambda value: probabilities.get(value, 0.0)), round(min(mass(best), 1.0), 6)
 
 
@@ -118,7 +134,7 @@ def grouped(type_id, detail, row):
 _SHOWN = [[item['id'], item['question'], [[detail['id'], detail['question'], [choice[:2] for choice in detail['choices']]]
                                           for detail in item['details']]] for item in TREE['types']]
 _GROUPS = {type_id: {detail['id']: groups(type_id, detail) for detail in deciding(type_id)} for type_id in TYPES}
-DETAIL_POLICY = hashlib.sha256(json.dumps([MODEL, DETAIL_GUIDANCE, DETAIL_SUBJECT, _SHOWN, _GROUPS],
+DETAIL_POLICY = hashlib.sha256(json.dumps([MODEL, DETAIL_GUIDANCE, DETAIL_SUBJECT, _SHOWN, _GROUPS, PROTECTED.pattern],
                                           sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -169,13 +185,14 @@ def ask_detail_rows(client, items):
                     [(detail_text(text, type_id, detail), _detail_choices(detail)) for text, type_id, detail in items])
 
 
-def ask_details(client, items):
-    """{detail input: grouped answer} for [(field text, type id, deciding detail)]."""
+def ask_details(client, items, options=None):
+    """{detail input: grouped answer} for [(field text, type id, deciding detail)]
+    and the options of each field text."""
     rows = ask_detail_rows(client, items)
     answers = {}
     for text, type_id, detail in items:
         key = detail_text(text, type_id, detail)
-        answers[key] = grouped(type_id, detail, rows.get(key))
+        answers[key] = grouped(type_id, detail, rows.get(key), (options or {}).get(text, ()))
     return answers
 
 
@@ -219,6 +236,7 @@ def recognize(store, fields, client=None):
 
     Provider failures raise ScreeningError; a round already answered stays remembered."""
     texts = {field['fieldId']: question_types.field_text(field) for field in fields}
+    options = {texts[field['fieldId']]: field.get('options') or [] for field in fields}
     owned = client is None
 
     def provider():
@@ -230,7 +248,7 @@ def recognize(store, fields, client=None):
         wanted = {detail_text(text, type_id, detail): (text, type_id, detail)
                   for text, answer in types.items() if (type_id := named(answer)) for detail in deciding(type_id)}
         details = _judged(store, DETAIL_JUDGMENT, DETAIL_POLICY, sorted(wanted),
-                          lambda missing: ask_details(provider(), [wanted[text] for text in missing])) if wanted else {}
+                          lambda missing: ask_details(provider(), [wanted[text] for text in missing], options)) if wanted else {}
     finally:
         if owned and client is not None: client.close()
     result = {}
@@ -262,5 +280,5 @@ def asked_types_active(store):
     return (asked_types if enabled(store) else question_types.asked_types)(store)
 
 
-__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding', 'groups',
-           'grouped', 'outcome', 'TREE', 'THRESHOLD', 'ScreeningError']
+__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding', 'applied',
+           'groups', 'grouped', 'outcome', 'TREE', 'THRESHOLD', 'ScreeningError']

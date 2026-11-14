@@ -48,9 +48,6 @@ DIFFERENCES = 80
 SAME = {'current_school': 'school'}
 RULES = {item['id']: item['rule'] for item in question_types.CATALOG['types']}
 OUTCOMES = ('agree', 'moreAsked', 'codeNotExpected', 'differentCode', 'undetermined')
-# The extension answers a veteran question whose options name protected veterans
-# with the protected-veteran rule (profile-answers.js).
-PROTECTED = re.compile(r'\bprotected veterans?\b', re.I)
 # Labels the extension answers by itself, read as profile-answers.js classify()
 # reads them; such a field is never sent for recognition.
 LOCAL_FIELDS = frozenset(json.loads(Path(__file__).with_name('answer-vocabulary.json').read_text(encoding='utf-8'))['localFields'])
@@ -133,8 +130,12 @@ def expected_final(item):
 
 def applied(final, item):
     """The type the extension applies a final type as for this field."""
-    if final == 'veteran' and any(PROTECTED.search(option) for option in item.get('options') or []): return 'protected_veteran'
-    return final
+    return tree.applied(final, item.get('options') or [])
+
+
+def _grouped(asked, detail_rows, options):
+    return {key: tree.grouped(type_id, detail, detail_rows.get(key), options.get(text, ()))
+            for key, (text, type_id, detail) in asked.items()}
 
 
 def single_final(answer):
@@ -201,7 +202,7 @@ def compare(items, client):
     singles = {text: _pair(row) for text, row in single_rows.items()}
     asked = _deciding_asked(unique, types)
     detail_rows = tree.ask_detail_rows(client, list(asked.values())) if asked else {}
-    grouped = {key: tree.grouped(type_id, detail, detail_rows.get(key)) for key, (_, type_id, detail) in asked.items()}
+    grouped = _grouped(asked, detail_rows, {text: item.get('options') or [] for item, text in zip(items, texts)})
     counts, jobs, differences, labels = Counter(), Counter(), [], []
     for item, text, skip in zip(items, texts, exact):
         weight = item.get('distinct_job_count')
@@ -284,7 +285,7 @@ def replay(items, client):
     asked = scored | final_asked
     detail_rows = tree.ask_detail_rows(client, list(asked.values())) if asked else {}
     details = {key: _pair(row) for key, row in detail_rows.items()}
-    grouped = {key: tree.grouped(type_id, detail, detail_rows.get(key)) for key, (_, type_id, detail) in final_asked.items()}
+    grouped = _grouped(final_asked, detail_rows, {text: item.get('options') or [] for item, text in zip(items, texts)})
     compared = defaultdict(lambda: {'judged': 0, 'notStated': 0, 'compared': 0, 'agree': 0})
     for key, (_, type_id, detail) in scored.items():
         answer = details.get(key)

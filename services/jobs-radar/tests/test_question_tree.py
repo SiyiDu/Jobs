@@ -177,6 +177,42 @@ def test_choices_that_always_lead_to_the_same_existing_type_form_one_group():
                                  {'choice': 'legal', 'confidence': 0.6, 'probabilities': {'legal': 0.6}}) == ('legal', 0.6)
 
 
+def test_a_field_with_a_condition_a_named_school_or_a_named_place_goes_to_the_answer_service(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+    asked = {
+        'Can you work from our downtown office three days a week?': ('onsite', {'condition': 'condition'}, None),
+        'Are you willing to work onsite?': ('onsite', {'condition': 'none'}, 'onsite'),
+        'Are you a current student at Example University?': ('currently_student', {'school': 'named'}, None),
+        'Are you currently enrolled in a degree program?': ('currently_student', {'school': 'any'}, 'education_attending'),
+        'Do you live in either of the two states named above?': ('address', {'part': 'named_place'}, None),
+        'Where are you based?': ('address', {'part': 'not_stated'}, 'current_location'),
+        'Home address': ('address', {'part': 'full'}, 'full_address'),
+    }
+    types = {question: (kind, 0.98) for question, (kind, _, _) in asked.items()}
+    details = {(question, name): (value, 0.96) for question, (_, values, _) in asked.items() for name, value in values.items()}
+    with provider(types, details) as client:
+        result = question_tree.recognize(store, [field(question, question) for question in asked], client)
+    assert {question: result[question]['type'] for question in asked} == {question: target for question, (_, _, target) in asked.items()}
+
+
+def test_a_veteran_split_is_one_choice_when_the_options_name_protected_veterans(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+    item = detail_of('self_identification', 'item')
+    protected = ['I identify as one or more of the classifications of protected veterans', 'I am not a veteran']
+    # The extension answers a veteran question with such options by the protected-veteran rule.
+    assert ['veteran', 'protected_veteran'] in question_tree.groups('self_identification', item, protected)
+    assert ['veteran'] in question_tree.groups('self_identification', item, ['Yes', 'No'])
+    split = ('protected_veteran', 0.7, {'protected_veteran': 0.7, 'veteran': 0.27, 'gender': 0.03})
+    fields = [field('a', 'Veteran status (see the definitions above)', 'select', options=protected),
+              field('b', 'Veteran status (choose one)', 'select', options=['Yes', 'No'])]
+    with provider({row['question']: ('self_identification', 0.98) for row in fields},
+                  {(row['question'], 'item'): split for row in fields}) as client:
+        result = question_tree.recognize(store, fields, client)
+    assert result == {'a': {'type': 'protected_veteran', 'confidence': 0.97}, 'b': {'type': None, 'confidence': 0.7}}
+
+
 def test_a_detail_split_between_choices_of_one_group_is_sure_and_other_splits_are_not(tmp_path):
     store = Store(tmp_path / 'tree.sqlite')
     question_tree.set_enabled(store, True)
