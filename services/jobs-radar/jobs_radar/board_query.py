@@ -125,6 +125,7 @@ def queue(store, kind, limit, cursor):
 
 def listing(store, *, kind, view, status, text,
             page, page_size, added_since, added_before,
+            excluded_companies,
             removal='', removed_since=None):
     now = time.time()
     base, values = scope(kind,view=='jobs' and status not in {'not_started','recent','unsubmitted'},view=='trash')
@@ -137,6 +138,9 @@ def listing(store, *, kind, view, status, text,
     else:
         conditions += ["coalesce(review_state,'')!='trash'",
                        "NOT (foreign_only=1 AND status='not_started' AND application_version=0 AND coalesce(manual_keep,0)=0)"]
+        if excluded_companies:
+            conditions.append('NOT EXISTS (SELECT 1 FROM board_source_companies sc WHERE sc.job_id=board.job_id AND sc.kind=board.kind AND sc.company_key IN ('+','.join('?' for _ in excluded_companies)+'))')
+            values.extend(sorted(excluded_companies))
         if added_since is not None: conditions.append('added_at>=?');values.append(added_since)
         if added_before is not None: conditions.append('added_at<?');values.append(added_before)
         if status in STAGES: conditions.append('progress_stage=?');values.append(status)

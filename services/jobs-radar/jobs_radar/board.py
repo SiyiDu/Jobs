@@ -2,12 +2,14 @@
 import hashlib
 import json
 import math
+import re
 import time
 from urllib.parse import urlsplit
 
 from .scope import discovery_scope
 from .geography import non_us_only, screening_locations
 from .role_families import FAMILIES
+from .intern_companies import normalize_company
 
 KINDS = {'newgrad', 'internship'}
 REASONS = {'phd', 'data_analyst', 'data_science', 'off_target_role', 'non_us_only', 'no_sponsorship', 'citizenship', 'clearance', 'manual'}
@@ -27,7 +29,7 @@ def fingerprint(sources):
 
 # Older pages keep working until refreshed; ranking replaced these filters.
 RETIRED_FILTERS = {'region', 'compact', 'intern_companies', 'exclude_data_engineering',
-                   'company_filter', 'company_newgrad', 'company_internship', 'exclude_companies'}
+                   'company_filter', 'company_newgrad', 'company_internship'}
 
 
 def current(filters):
@@ -62,7 +64,10 @@ class Board:
     def list(self, *args, **filters):
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, removal='', removed_since=None):
+    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, exclude_companies='', removal='', removed_since=None):
+        if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
+        excluded_companies={normalize_company(v) for v in re.split('[,，;；\n]',exclude_companies) if v.strip()}
+        if len(excluded_companies)>20: raise ValueError('Use at most 20 excluded companies')
         if view not in {'jobs','trash'} or page < 1 or not 1 <= page_size <= 100:
             raise ValueError('Invalid page or view')
         if any(t is not None and (not math.isfinite(t) or t<0) for t in (added_since,added_before)):
@@ -80,7 +85,7 @@ class Board:
         from .board_query import listing
         result = listing(self.store,kind=kind,view=view,status=status,text=text,
             page=page,page_size=page_size,
-            added_since=added_since,added_before=added_before,
+            added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
             removal=removal,removed_since=removed_since)
         result.update(rules=RULES,source_health=self.store.source_health())
         return result

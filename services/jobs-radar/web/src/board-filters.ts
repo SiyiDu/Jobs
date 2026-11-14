@@ -1,6 +1,7 @@
 import {
   defaults,
   filterKey,
+  splitCompanies,
   type Filters,
   type Kind,
 } from "./job-board-model";
@@ -23,6 +24,10 @@ function read(storage: Storage, key: string): Partial<Filters> | undefined {
 function shared(prior: Partial<Filters>) {
   return {
     added_date: normalizeDateWindow(prior.added_date),
+    exclude_companies:
+      typeof prior.exclude_companies === "string"
+        ? prior.exclude_companies
+        : "",
   };
 }
 
@@ -35,9 +40,21 @@ export function readBoardFilters(storage: Storage, kind: Kind): Filters {
   );
   let common = read(storage, sharedFilterKey);
   if (!common) {
-    // Prefer the current kind's date and leave the legacy records intact.
-    // Status is fixed by the view, never a preference.
-    common = shared({ ...legacy, ...otherKind, ...oldKind });
+    // Prefer the current kind's date, retain every exclusion, and leave the
+    // legacy records intact. Status is fixed by the view, never a preference.
+    const prior = { ...legacy, ...otherKind, ...oldKind };
+    const exclusions = [oldKind, otherKind].filter(Boolean);
+    common = shared({
+      ...prior,
+      exclude_companies: splitCompanies(
+        (exclusions.length ? exclusions : [legacy])
+          .map(
+            (value) =>
+              value?.exclude_companies ?? legacy.exclude_companies ?? "",
+          )
+          .join(", "),
+      ).join(", "),
+    });
   }
   // Also strip retired status/search fields from any earlier v9 snapshot.
   storage.setItem(sharedFilterKey, JSON.stringify(shared(common)));

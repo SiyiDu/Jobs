@@ -6,10 +6,12 @@ applications view. Its row labels describe progress (“等待回复”, “面�
 The underlying submission ledger, confirmation requirements and undo checks
 are unchanged by this presentation boundary.
 
-The board toolbar has date/search, an unsubmitted-only toggle, and independent
-region/company toggles. Retired fine filters and company exclusions are removed
-when loading saved preferences. Today and last-seven-day presets use local
-calendar days; custom ranges include their end date.
+The board toolbar has the kind filter, the deleted view, date, search and the
+owner's excluded companies, which both kinds share and only the job list applies
+(`exclude_companies`, at most 20 names, matched by normalized company name on
+every source of a role). Retired fine filters are removed when loading saved
+preferences, keeping the excluded companies. Today and last-seven-day presets use
+local calendar days; custom ranges include their end date.
 
 Opening an application link no longer writes tracking data. The recent-opened
 card, batch mark/undo UI, opened action and browsing queries for opened history

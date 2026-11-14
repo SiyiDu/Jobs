@@ -1,4 +1,4 @@
-"""Company-name normalization for company keys."""
+"""Company-name normalization for company keys and the owner's excluded companies."""
 import re
 import unicodedata
 

@@ -70,6 +70,7 @@ export type Listing = {
   source_health: { last_success: number; stale: boolean }[];
 };
 export type Filters = {
+  exclude_companies: string;
   text: string;
   added_date: string;
   page: number;
@@ -82,7 +83,18 @@ export const names: Record<string, string> = {
 };
 export type Kind = "newgrad" | "internship";
 
+export const splitCompanies = (value: string) =>
+  Array.from(
+    new Map(
+      value
+        .split(/[,，;；\n]/)
+        .map((v) => v.trim())
+        .filter(Boolean)
+        .map((v) => [v.normalize("NFKC").toLowerCase(), v]),
+    ).values(),
+  );
 export const defaults: Filters = {
+  exclude_companies: "",
   text: "",
   added_date: "",
   page: 1,
