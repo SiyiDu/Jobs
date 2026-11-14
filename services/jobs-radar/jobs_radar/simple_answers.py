@@ -6,7 +6,8 @@ import time
 import uuid
 from datetime import date, datetime, timezone
 import httpx
-from . import ai_answers, decision_answers
+import sqlite3
+from . import ai_answers, decision_answers, question_translation
 from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
@@ -86,6 +87,30 @@ class SimpleAnswers:
             else: pending.append(field)
         add('preparationMs',time.monotonic()-started)
         rid = str(uuid.uuid4()); failures = []
+        async def chinese(active, decided, decision_rows):
+            """A choice left for the person reads in Chinese. Only such a batch
+            asks for a translation; other Decisions choices use remembered ones.
+            A failed translation leaves the answers as they are."""
+            asked = [f for f in pending if question_translation.translatable(f)
+                     and answers[f['fieldId']]['kind'] == 'unknown' and not answers[f['fieldId']].get('interruptionReason')]
+            ids = {f['fieldId'] for f in asked}
+            shown = asked + [f for f in decided if f['fieldId'] not in ids]
+            try:
+                texts = (await question_translation.translate(active,self.store,shown) if asked and active
+                         else await database(question_translation.remembered,self.store,shown))
+            except (ValueError,sqlite3.Error) as error:
+                record_failure(error,rid,'translation'); return
+            for field in shown:
+                text, row = texts.get(field['fieldId']), answers[field['fieldId']]
+                if not text: continue
+                row['questionZh'] = row.get('questionZh') or text['questionZh']
+                row['optionsZh'] = question_translation.option_labels(field,text)
+                lean = decision_answers.leaning(decision_rows.get(field['fieldId']),field)
+                if row['kind'] == 'unknown' and lean and not row.get('interruptionReason'):
+                    zh = dict(zip((o['value'] for o in field['options']),text['optionsZh']))[lean[0]['value']]
+                    row['reasonZh'] = decision_answers.lean_reason(lean[0]['label'],lean[1],zh)
+                if row['kind'] == 'answer' and row.get('source') == 'decision' and not row.get('answerZh'):
+                    row['answerZh'] = dict(zip((o['value'] for o in field['options']),text['optionsZh'])).get(row['value'],'')
         async def run(active):
             if pending:
                 if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
@@ -113,16 +138,19 @@ class SimpleAnswers:
                         dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                         raw = generated.get(field['fieldId'])
                         answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)
+                decision_rows = {}
                 async def decide():
                     if not decided: return
                     rows = None
                     if active:
                         try: rows = await decision_answers.decide(active,MODEL,decided,shared)
                         except ValueError as error: failures.append(record_failure(error,rid,'decisions'))
+                    decision_rows.update(rows or {})
                     for field in decided:
                         answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
                 await asyncio.gather(model(),decide())
+                await chinese(active,decided,decision_rows)
                 for field in pending:
                     await bookkeeping(cache.put,field,job,answers[field['fieldId']],memory.fingerprint(field))
             for field in fields:

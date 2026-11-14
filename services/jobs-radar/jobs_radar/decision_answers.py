@@ -96,5 +96,20 @@ def checked(raw, field, pid, version, threshold=THRESHOLD):
     option = field['options'][int(match[1])]
     if confidence >= threshold:
         return result(field, pid, version, 'answer', option['value'], **answered)
-    label = option['label'] if len(option['label']) <= 80 else option['label'][:79] + '…'
-    return result(field, pid, version, reasonZh=f'AI 没有把握，倾向「{label}」（{round(confidence * 100)}%），请你选择')
+    return result(field, pid, version, reasonZh=lean_reason(option['label'], confidence))
+
+
+def leaning(raw, field, threshold=THRESHOLD):
+    """(option, confidence) of an unsure choice shown to the person as a hint, or None."""
+    raw = raw if isinstance(raw, dict) else {}
+    match = re.fullmatch(r'c(\d+)', str(raw.get('choice') or ''))
+    confidence = _number(raw.get('confidence'))
+    if not field['options'] or not match or confidence is None or confidence >= threshold or int(match[1]) >= len(field['options']):
+        return None
+    return field['options'][int(match[1])], confidence
+
+
+def lean_reason(label, confidence, zh=''):
+    short = lambda text: text if len(text) <= 80 else text[:79] + '…'
+    shown = f'{short(zh)}（{short(label)}）' if zh and zh != label else short(label)
+    return f'AI 没有把握，倾向「{shown}」（{round(confidence * 100)}%），请你选择'

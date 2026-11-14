@@ -366,6 +366,36 @@ test("clearing an old document cannot remove its successor's review context", as
   );
 });
 
+test("a card's Chinese option labels are kept with its recovery text and checked", async () => {
+  const store = worker(),
+    first = await seeded(store);
+  first.close();
+  const put = store.packets.find((message) => message.action === "put");
+  const optionsZh = [
+    { label: "No", zh: "否" },
+    { label: "Yes", zh: "是" },
+  ];
+  await store.send({
+    ...put,
+    items: [{ ...put.items[0], meta: { ...put.items[0].meta, optionsZh } }],
+  });
+  const read = await store.send({ ...put, action: "read" });
+  assert.deepEqual(read.items[0].meta.optionsZh, optionsZh);
+  for (const invalid of [[], [{ label: "No" }], [{ label: "No", zh: 3 }]])
+    await assert.rejects(
+      store.send({
+        ...put,
+        items: [
+          {
+            ...put.items[0],
+            meta: { ...put.items[0].meta, optionsZh: invalid },
+          },
+        ],
+      }),
+      /Invalid/,
+    );
+});
+
 test("closing a tab clears its recovery text; sibling frame loading does not", async () => {
   const store = worker(),
     first = await seeded(store);

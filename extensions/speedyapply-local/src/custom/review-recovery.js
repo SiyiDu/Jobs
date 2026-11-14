@@ -1,5 +1,19 @@
 import { stableStringify } from "./stable-value.js";
 
+// The service's Chinese for a choice question's options, by each option's own
+// label.
+export const validOptionsZh = (value) =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.length <= 60 &&
+  value.every(
+    (option) =>
+      typeof option?.label === "string" &&
+      option.label.length <= 2000 &&
+      typeof option.zh === "string" &&
+      option.zh.length > 0 &&
+      option.zh.length <= 300,
+  );
 // Display context only. Website values remain the authority and are never
 // replayed from this journal. Hashes bind explanations to the observed value.
 const shape = (row) =>
@@ -24,6 +38,7 @@ const metadata = (item) =>
     [
       "questionZh",
       "answerZh",
+      "optionsZh",
       "reason",
       "source",
       "failure",

@@ -1,5 +1,9 @@
 import { loadReviewOptions } from "./review-options.js";
-import { createReviewRecovery, reviewRows } from "./review-recovery.js";
+import {
+  createReviewRecovery,
+  reviewRows,
+  validOptionsZh,
+} from "./review-recovery.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsReviewPresenter } from "./review-presenter.js";
@@ -47,6 +51,20 @@ const deciderLabels = {
   agent: "AI 补答",
   remote: "AI 补答",
   "page-tool": "AI 补答",
+};
+// An option shows 「中文（原文）」 so the page's wording stays visible; Yes and
+// No already read 是 and 否 on every surface.
+const withChinese = (options, optionsZh) => {
+  if (!validOptionsZh(optionsZh)) return options;
+  const zh = new Map(optionsZh.map((option) => [option.label, option.zh]));
+  return options.map((option) => {
+    const text = zh.get(option.label);
+    return text &&
+      text !== option.label &&
+      !["Yes", "No"].includes(option.label)
+      ? { ...option, label: `${text}（${option.label}）` }
+      : option;
+  });
 };
 // The page keeps each card field's state, so a restarted script (extension
 // reload) restores which answers awaited the person and which were settled.
@@ -352,7 +370,7 @@ export function initializeAiReview() {
                     : options.length <= 4
                       ? "buttons"
                       : "select",
-                options,
+                options: withChinese(options, item.optionsZh),
                 value: kind === "search-choice" ? row.raw[0] || "" : row.raw,
               };
             else if (
@@ -534,6 +552,7 @@ export function initializeAiReview() {
           source = "unknown",
           questionZh = "",
           answerZh = "",
+          optionsZh = undefined,
           evidence = [],
           reason = "",
           failure = false,
@@ -556,6 +575,7 @@ export function initializeAiReview() {
           question: row.public.question,
           questionZh,
           answerZh,
+          ...(validOptionsZh(optionsZh) ? { optionsZh } : {}),
           intended,
           intendedConfirmation,
           evidence,

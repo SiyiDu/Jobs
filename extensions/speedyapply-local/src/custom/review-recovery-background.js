@@ -1,4 +1,5 @@
 import { JobsPrivateSession } from "./private-session.js";
+import { validOptionsZh } from "./review-recovery.js";
 
 const prefix = "jobsReviewRecovery:";
 let queue = Promise.resolve();
@@ -39,8 +40,10 @@ const validItems = (items) =>
           ? typeof value === "string" && value.length <= 2000
           : key === "reconfirm"
             ? validReconfirm(value)
-            : ["failure", "omitted", "needsConfirmation"].includes(key) &&
-              typeof value === "boolean",
+            : key === "optionsZh"
+              ? validOptionsZh(value)
+              : ["failure", "omitted", "needsConfirmation"].includes(key) &&
+                typeof value === "boolean",
       ),
   );
 

@@ -179,6 +179,48 @@ test("review locates fields outside its editable cards and reports missing targe
     h.close();
   }
 });
+test("a choice left for the person shows each option in Chinese beside the page's own label", async () => {
+  const h = setup(
+    '<label>Which schedule do you prefer?*<select required><option value="">Choose</option><option value="F">Full-time</option><option value="P">Part-time</option><option value="Y">Yes</option></select></label>',
+  );
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (msg) => {
+    if (msg.type !== "jobs:auto-answers") return send(msg);
+    return {
+      data: {
+        answers: msg.fields.map((field) =>
+          confirmedAnswer(field, {
+            fieldId: field.fieldId,
+            state: "needs_input",
+            value: null,
+            source: "unknown",
+            questionZh: "你偏好哪种工作时间？",
+            reasonZh: "AI 没有把握，倾向「全职（Full-time）」（60%），请你选择",
+            optionsZh: [
+              { label: "Full-time", zh: "全职" },
+              { label: "Part-time", zh: "兼职" },
+              { label: "Yes", zh: "是" },
+            ],
+          }),
+        ),
+      },
+    };
+  };
+  try {
+    assert.equal(await h.run(), false);
+    const choices = [...h.shadow().querySelectorAll(".choice")];
+    assert.deepEqual(
+      choices.map((node) => node.textContent),
+      ["全职（Full-time）", "兼职（Part-time）", "是"],
+    );
+    assert.match(h.shadow().textContent, /你偏好哪种工作时间/);
+    // The page's own values are what a choice writes.
+    choices[1].onclick({ isTrusted: true });
+    await until(() => h.w.document.querySelector("select").value === "P");
+  } finally {
+    h.close();
+  }
+});
 test("review Yes/No buttons write the original select and only confirmation continues", async () => {
   const h = setup(
     '<label>Do you agree?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',

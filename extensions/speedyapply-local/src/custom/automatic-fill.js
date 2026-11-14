@@ -1135,6 +1135,7 @@ export function initializeAutomaticFill() {
               leave(row, answer.interruptionReason || "answer_unknown", {
                 source: undefined,
                 questionZh: answer.questionZh,
+                optionsZh: answer.optionsZh,
                 reason: answer.reasonZh,
               });
               continue;
@@ -1246,6 +1247,7 @@ export function initializeAutomaticFill() {
 
               questionZh: answer.questionZh,
               answerZh: answer.answerZh,
+              optionsZh: answer.optionsZh,
               needsConfirmation,
               ...(answer.source === "saved" &&
               answer.needsConfirmation === true &&

@@ -11,17 +11,24 @@ from test_simple_answers import keyed, answer
 
 
 class Provider:
-    """Decisions replies by fieldId; the answer model replies with rows."""
-    def __init__(self, decisions=None, rows=(), fail=None):
+    """Decisions replies by fieldId; the answer model replies with rows; a
+    translation request replies with the given translations by fieldId."""
+    def __init__(self, decisions=None, rows=(), fail=None, translations=None):
         self.decisions, self.rows, self.fail, self.calls = decisions or {}, list(rows), fail, []
+        self.translations = translations or {}
 
     async def post(self, url, json):
-        kind = 'decisions' if url == decision_answers.ENDPOINT else 'model'
+        kind = ('decisions' if url == decision_answers.ENDPOINT else
+                'translate' if json.get('text', {}).get('format', {}).get('name') == 'question_translations' else 'model')
         self.calls.append((kind, json))
         if self.fail == kind: raise httpx.ReadTimeout('fixture')
         if kind == 'decisions':
             return httpx.Response(200, json={'answers': [{'name': q['name'], 'type': q['type'], **self.decisions[q['name']]}
                                                          for q in json['questions'] if q['name'] in self.decisions]})
+        if kind == 'translate':
+            asked = [item['fieldId'] for item in __import__('json').loads(json['input'])]
+            text = __import__('json').dumps({'translations': {fid: self.translations[fid] for fid in asked if fid in self.translations}})
+            return httpx.Response(200, json={'status': 'completed', 'output': [{'content': [{'type': 'output_text', 'text': text}]}]})
         text = __import__('json').dumps({'answers': keyed(self.rows)})
         return httpx.Response(200, json={'status': 'completed', 'output': [{'content': [{'type': 'output_text', 'text': text}]}]})
 
@@ -65,6 +72,55 @@ def test_uncertain_choices_are_left_for_the_person_with_a_hint(tmp_path):
     assert rows['b']['kind'] == 'unknown' and '没有' in rows['b']['reasonZh']
     assert rows['c']['kind'] == 'unknown'
     assert not any(r.get('interruptionReason') for r in rows.values())
+
+
+YES_NO = {'questionZh': '你是否有在美国合法工作的许可？', 'optionsZh': ['否', '是']}
+
+
+def test_choices_left_for_the_person_read_in_chinese_from_question_text_only(tmp_path):
+    a, p = setup(tmp_path)
+    fields = [field('a'), field('b', question='Have you worked here before?'), field('d', question='Are you 18 or older?')]
+    client = Provider({'a': {'choice': 'c1', 'confidence': 0.62}, 'b': {'choice': 'unknown', 'confidence': 0.95},
+                       'd': {'choice': 'c1', 'confidence': 0.99}},
+                      translations={'a': YES_NO, 'b': {'questionZh': '你以前在这里工作过吗？', 'optionsZh': ['否', '是']},
+                                    'd': {'questionZh': '你是否年满 18 岁？', 'optionsZh': ['否', '是']}})
+    result = run(a, p, client, fields)
+    rows = {r['fieldId']: r for r in result['answers']}
+    assert rows['a']['kind'] == 'unknown' and '「是（Yes）」（62%）' in rows['a']['reasonZh']
+    assert rows['a']['questionZh'] == YES_NO['questionZh']
+    assert rows['a']['optionsZh'] == [{'label': 'No', 'zh': '否'}, {'label': 'Yes', 'zh': '是'}]
+    assert rows['b']['reasonZh'] == '资料里没有这道题需要的信息，请你选择' and rows['b']['optionsZh'][1]['zh'] == '是'
+    # The confident choice in the same batch is translated along and shows its Chinese answer.
+    assert rows['d']['kind'] == 'answer' and rows['d']['answerZh'] == '是' and rows['d']['questionZh'] == '你是否年满 18 岁？'
+    translated = [body for kind, body in client.calls if kind == 'translate']
+    assert len(translated) == 1 and 'answerDiagnostics' not in result
+    sent = json.loads(translated[0]['input'])
+    assert sent == [{'fieldId': f['fieldId'], 'question': f['question'], 'description': '', 'options': ['No', 'Yes']} for f in fields]
+    assert 'Synthetic' not in translated[0]['input'] and 'Synthetic' not in translated[0]['instructions']
+    assert result['answerUsage']['modelCalls'] == 1
+
+
+def test_translations_are_remembered_and_only_a_choice_left_for_the_person_asks_for_one(tmp_path):
+    a, p = setup(tmp_path)
+    run(a, p, Provider({'a': {'choice': 'c0', 'confidence': 0.4}}, translations={'a': YES_NO}), [field('a')])
+    again = Provider({'a': {'choice': 'c0', 'confidence': 0.4}})
+    row = run(a, p, again, [field('a')])['answers'][0]
+    assert [kind for kind, _ in again.calls] == ['decisions'] and '「否（No）」' in row['reasonZh']
+    # A confident batch never asks for a translation, but uses a remembered one.
+    confident = Provider({'a': {'choice': 'c1', 'confidence': 0.99}, 'n': {'choice': 'c1', 'confidence': 0.99}})
+    rows = {r['fieldId']: r for r in run(a, p, confident, [field('a'), field('n', question='New question?')])['answers']}
+    assert [kind for kind, _ in confident.calls] == ['decisions']
+    assert rows['a']['answerZh'] == '是' and rows['n']['answerZh'] == '' and 'optionsZh' not in rows['n']
+
+
+def test_failed_or_malformed_translation_leaves_the_answers_unchanged(tmp_path):
+    a, p = setup(tmp_path)
+    failed = run(a, p, Provider({'a': {'choice': 'c1', 'confidence': 0.6}}, fail='translate'), [field('a')])
+    assert '「Yes」（60%）' in failed['answers'][0]['reasonZh'] and 'optionsZh' not in failed['answers'][0]
+    assert 'answerDiagnostics' not in failed
+    wrong = run(a, p, Provider({'a': {'choice': 'c1', 'confidence': 0.6}},
+                               translations={'a': {'questionZh': 'Still English', 'optionsZh': ['否']}}), [field('a')])
+    assert '「Yes」（60%）' in wrong['answers'][0]['reasonZh'] and 'optionsZh' not in wrong['answers'][0]
 
 
 def test_confident_decisions_are_cached_and_uncertain_ones_are_asked_again(tmp_path):
