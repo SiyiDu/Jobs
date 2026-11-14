@@ -1,6 +1,8 @@
 // The answer console follows every application tab. Each page change is
 // announced by the worker (jobs:panel-changed); tab lifecycle events and a slow
-// heartbeat cover pages that change without a status report.
+// heartbeat cover pages that change without a status report. Closed tabs are
+// reported with the rows, so the view can tell a closed page from one whose
+// records are briefly cleared while it reloads.
 export function createConsoleController(api, changed) {
   let disposed = false,
     timer,
@@ -10,7 +12,9 @@ export function createConsoleController(api, changed) {
     full = false,
     rows = [];
   const dirty = new Set(),
-    actions = new Map();
+    actions = new Map(),
+    /** @type {number[]} */
+    removed = [];
   function refresh(tabIds) {
     if (reading) {
       if (tabIds) {
@@ -31,13 +35,14 @@ export function createConsoleController(api, changed) {
         rows = tabIds
           ? [...rows.filter((row) => !tabIds.includes(row.tabId)), ...incoming]
           : incoming;
-        changed({ rows, error: "", loaded: true });
+        changed({ rows, error: "", loaded: true, removed: [...removed] });
       } catch (error) {
         if (!disposed)
           changed({
             rows,
             error: error.message || "无法读取投递页面",
             loaded: true,
+            removed: [...removed],
           });
       } finally {
         reading = undefined;
@@ -72,7 +77,11 @@ export function createConsoleController(api, changed) {
       schedule();
     }
   };
-  const tabRemoved = () => {
+  const tabRemoved = (/** @type {number} */ tabId) => {
+    if (Number.isInteger(tabId) && !removed.includes(tabId)) {
+      removed.push(tabId);
+      if (removed.length > 200) removed.shift();
+    }
     full = true;
     schedule(60);
   };

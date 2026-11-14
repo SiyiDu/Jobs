@@ -1,8 +1,8 @@
 """Profile-scoped exact reuse and labelled retrieval of historical answers."""
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from .answer_cache import digest
-from .answer_context import context_records, applicable_content, applies, normalized, request_context as request_context
+from .answer_context import context_records, applicable_content, applies, captured_time, normalized, request_context as request_context
 from .answer_context import company_key as company_key  # Read by the corpus replay tool.
 
 def timestamp(value):
@@ -11,10 +11,19 @@ def timestamp(value):
         return stamp.timestamp() if stamp.tzinfo else None
     except (ValueError, TypeError, AttributeError): return None
 
+# The most specific applicable answer wins: a company exception beats a later
+# global answer, a job exception beats both.
+SPECIFICITY = {'job': 2, 'company': 1, 'global': 0}
+
 class SavedAnswers:
-    def __init__(self, store, pid, version, context):
+    def __init__(self, store, pid, version, context, since=None):
         self.store, self.key, self.context = store, 'jobsResponses:' + pid, context
-        self.profile_time = timestamp(version)
+        if since is None:
+            from .profiles import Profiles
+            since = Profiles(store).answer_version(pid, version)['since']
+        # Answers confirmed before the Profile's answer content last changed are stale.
+        self.since = since
+        self.profile_time = timestamp(since)
         self.revision, self.rows = self.read()
 
     def read(self):
@@ -27,7 +36,7 @@ class SavedAnswers:
         # The model sees every saved answer, but only applicable content and the
         # exact match can decide this field. Saves for other jobs or companies,
         # reordering and re-confirmation keep both in-flight batches and the cache.
-        return digest([applicable_content(context_records(self.rows, self.key, self.context)), self.exact(field)])
+        return digest([applicable_content(context_records(self.rows, self.key, self.context, self.since)), self.exact(field)])
 
     def current(self, field):
         revision, rows = self.read()
@@ -41,16 +50,17 @@ class SavedAnswers:
             self.rows = snapshot
 
     def candidates(self, field=None):
-        return [{**row, 'answer': row['response']} for row in context_records(self.rows, self.key, self.context)]
+        return [{**row, 'answer': row['response']} for row in context_records(self.rows, self.key, self.context, self.since)]
 
     def exact(self, field):
+        """The most specific, then newest, applicable person answer to this exact question.
+        `stale` marks one confirmed before the Profile's answer content last changed."""
         matches = []
         for row in self.rows:
             if not isinstance(row, dict) or row.get('origin') != 'person': continue
             if not isinstance(row.get('question'), str) or normalized(row['question']) != normalized(field['question']): continue
-            context = row.get('context') if isinstance(row.get('context'), dict) else {}; captured = timestamp(context.get('capturedAt'))
-            if not captured or not self.profile_time or captured <= self.profile_time or captured > datetime.now(timezone.utc).timestamp() + 300: continue
-            if not applies(row, self.context): continue
+            captured = captured_time(row)
+            if captured is None or not applies(row, self.context): continue
             options = field['options']; value = row.get('response')
             if options:
                 captured_options = row.get('options')
@@ -64,5 +74,8 @@ class SavedAnswers:
                 if value not in ('true', 'false', 'Yes', 'No'): continue
                 value = value in ('true', 'Yes')
             if isinstance(value, (str, list, bool)) and value != '':
-                matches.append((captured, {'value':value, **{k:row[k] for k in ('questionZh','answerZh') if isinstance(row.get(k),str)}}))
+                stale = not self.profile_time or captured <= self.profile_time
+                matches.append(((SPECIFICITY[row.get('scope', 'job')], captured), {'value':value, 'stale':stale,
+                    **({'savedKey':row['key']} if isinstance(row.get('key'),str) else {}),
+                    **{k:row[k] for k in ('questionZh','answerZh') if isinstance(row.get(k),str)}}))
         return max(matches, key=lambda row: row[0])[1] if matches else None

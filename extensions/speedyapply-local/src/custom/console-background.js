@@ -77,6 +77,7 @@ export async function consoleSnapshot({
       stored[submitAttemptKey(tab.id)],
       tab.url,
     );
+    const profile = await JobsTabProfiles?.selected?.(tab.id).catch(() => null);
     return {
       tabId: tab.id,
       windowId: tab.windowId,
@@ -91,11 +92,10 @@ export async function consoleSnapshot({
       review,
       reviewPending: !!liveRoute,
       operator: (await readOperator(tab.id)).mode,
-      // Which Profile fills this page, so a wrong kind binding is visible.
-      profileName: String(
-        (await JobsTabProfiles?.selected?.(tab.id).catch(() => null))
-          ?.profileName || "",
-      ).slice(0, 120),
+      // Which Profile fills this page, so a wrong kind binding is visible and
+      // a submit confirmation names it. Only its id and name leave the worker.
+      profileName: String(profile?.profileName || "").slice(0, 120),
+      profileId: String(profile?.id || "").slice(0, 120),
     };
   }
   await Promise.all(

@@ -42,6 +42,21 @@ def current(filters):
     return {k: v for k, v in filters.items() if k not in RETIRED_FILTERS}
 
 
+
+def restore_posting(c, job_id, kind):
+    """The other deleted rows of a posting being restored: its other kind and the
+    source aliases job_match.resolve groups with it (the same posting identity)."""
+    from .job_match import job_index, posting_key
+    group, index = {job_id}, None
+    for (url,) in c.execute("SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations WHERE job_id=?", (job_id,)):
+        key = posting_key(url, c) if url else None
+        if key:
+            index = index if index is not None else job_index(c)
+            group |= index.get(key, set())
+    marks = ','.join('?' for _ in group)
+    return [dict(r) for r in c.execute(f"SELECT * FROM job_screening WHERE job_id IN ({marks}) AND state='trash'", sorted(group))
+            if not (r['job_id'] == job_id and r['kind'] == kind)]
+
 class Board:
     def __init__(self, store):
         self.store = store
@@ -57,7 +72,7 @@ class Board:
             raise ValueError('Unsupported list option')
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', summary_only=False):
+    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', summary_only=False, removal='', removed_since=None):
         selected_roles = set(roles.split(',')) if roles else FAMILIES
         if selected_roles - (FAMILIES | {'none'}): raise ValueError('Invalid role family')
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
@@ -73,13 +88,20 @@ class Board:
             raise ValueError('Invalid added date timestamp')
         if added_since is not None and added_before is not None and added_before<=added_since:
             raise ValueError('Invalid added date range')
+        if removal not in {'','automatic','manual'}:
+            raise ValueError('Invalid removal filter')
+        if removed_since is not None and (not math.isfinite(removed_since) or removed_since<0):
+            raise ValueError('Invalid removal date timestamp')
+        if view!='trash' and (removal or removed_since is not None):
+            raise ValueError('Removal filters apply only to the deleted view')
         if kind not in KINDS:
             raise ValueError('Choose full-time or internship')
         from .board_query import listing
         result = listing(self.store,kind=kind,view=view,status=status,text=text,location=location,
             category=category,group=group,screening=screening,page=page,page_size=page_size,
             added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
-            selected_roles=selected_roles,title_patterns=title_patterns,summary_only=summary_only)
+            selected_roles=selected_roles,title_patterns=title_patterns,summary_only=summary_only,
+            removal=removal,removed_since=removed_since)
         if not summary_only:
             result.update(rules=RULES,source_health=self.store.source_health())
         return result
@@ -134,13 +156,14 @@ class Board:
             previous = c.execute('SELECT * FROM job_screening WHERE job_id=? AND kind=?',(job_id,kind)).fetchone()
             if not app or (previous['version'] if previous else 0)!=expected_version: raise ValueError('Screening version changed; reload')
             if previous and previous['state']=='trash' and decision!='restore':
-                raise ValueError('Deleted tag is persistent; use an explicit restore within 24 hours')
+                raise ValueError('Deleted tag is persistent; use an explicit restore')
             scope, scope_values = discovery_scope()
             source_rows = c.execute(f"SELECT o.payload FROM observations o JOIN search_index s USING(stream,source_id) WHERE o.job_id=? AND s.kind=? AND o.present=1 AND s.active=1 AND s.visible=1 AND {scope}",(job_id,kind,*scope_values)).fetchall()
             sources = [json.loads(r[0]) for r in source_rows]
             current_fp = fingerprint(sources)
             if decision=='restore':
-                if not previous or previous['state']!='trash' or previous['expires_at']<=time.time(): raise ValueError('Restore window expired')
+                # expires_at only bounds the extension's own undo; a board restore has no deadline.
+                if not previous or previous['state']!='trash': raise ValueError('Nothing to restore')
                 current_fp = current_fp if sources else previous['fingerprint']
             elif not sources or current_fp!=expected_fingerprint:
                 raise ValueError('Source content changed; inspect the latest job')
@@ -198,15 +221,31 @@ class Board:
                 reviewed_at=excluded.reviewed_at,expires_at=excluded.expires_at,version=excluded.version,manual_keep=excluded.manual_keep''',
                 (job_id,kind,state,reason,detail,json.dumps(evidence),current_fp,now,now+86400 if state=='trash' else None,version,manual_keep))
             c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening',?,?,?)",(job_id,actor,now,json.dumps(payload)))
+            if decision=='restore':
+                # The kept row replaces the removal; keep which rule the person overrode.
+                c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening_restore',?,?,?)",
+                    (job_id,actor,now,json.dumps({'kind':kind,'overridden_reason':previous['reason'],
+                        'overridden_detail':previous['detail'],'deleted_at':previous['reviewed_at']})))
+                # A restore brings back the posting, as the extension's undo and
+                # 已投递 do: its other kind and the source aliases that resolve to
+                # the same posting, which the extension reads as one job.
+                for other in restore_posting(c, job_id, kind):
+                    c.execute("UPDATE job_screening SET state='keep',manual_keep=1,expires_at=NULL,version=version+1 WHERE job_id=? AND kind=?",
+                              (other['job_id'],other['kind']))
+                    c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening_restore',?,?,?)",
+                        (other['job_id'],actor,now,json.dumps({'kind':other['kind'],'overridden_reason':other['reason'],
+                            'overridden_detail':other['detail'],'deleted_at':other['reviewed_at'],'restored_with':job_id})))
             if role_family is not None:
                 c.execute('INSERT OR REPLACE INTO job_role_family VALUES(?,?,?,?,?,?)',(job_id,kind,role_family,current_fp,json.dumps(role_evidence),now))
             result={'job_id':job_id,'kind':kind,'state':state,'version':version,'expires_at':now+86400 if state=='trash' else None}
             c.execute('INSERT INTO idempotency VALUES(?,?,?)',(key,checksum,json.dumps(result)))
             return result
 
-    def mark_submitted(self, job_id, version, reference='', key=None):
+    def mark_submitted(self, job_id, version, reference='', key=None, kind=None):
         # Explicit owner attestation; clicking an Apply link is never a submission.
         if not isinstance(reference,str) or len(reference)>1000: raise ValueError('Invalid confirmation reference')
+        # The board row's kind picks the default Profile the record names.
+        if kind is not None and kind not in KINDS: raise ValueError('Invalid job kind')
         with self.store.connect(True) as c:
             checksum, old=self.store._idem(c,key,['owner-submitted',job_id,version,reference])
             if old is not None: return old
@@ -222,7 +261,7 @@ class Board:
             c.execute("UPDATE job_screening SET state='keep',manual_keep=1,expires_at=NULL,version=version+1 WHERE job_id=? AND state='trash'",(job_id,))
             c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'owner_submission','web-owner',?,?)",(job_id,time.time(),json.dumps(evidence)))
             from .application_records import add_manual
-            add_manual(c,job_id)
+            add_manual(c,job_id,kind)
             result={'job_id':job_id,'status':'submitted','version':version+1}
             c.execute('INSERT INTO idempotency VALUES(?,?,?)',(key,checksum,json.dumps(result)))
             return result

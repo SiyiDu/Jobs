@@ -9,7 +9,13 @@ from .profiles import ProfileConflict, Profiles
 from . import management_history
 
 
+TAG_OF_KIND = {'newgrad': 'newgrad', 'intern': 'internship'}
+
+
 class Management:
+    # jobsKindProfiles is the compatibility projection of the Profile tag
+    # defaults (profiles.normalize_tags). Client allowlists: management-model.js,
+    # document-store.js, management-sync.js and the website's model.ts/store.ts (parity test).
     KEYS = {'settings', 'jobsKindProfiles'}
 
     def __init__(self, store):
@@ -20,6 +26,9 @@ class Management:
               CREATE TABLE IF NOT EXISTS management_revisions(key TEXT,revision INTEGER,value TEXT NOT NULL,created REAL,PRIMARY KEY(key,revision));
             ''')
             management_history.initialize(c)
+        # Profile tags (and their one-time migration from jobsKindProfiles) exist
+        # before any document write is validated against them.
+        Profiles(store)
 
     @classmethod
     def valid_key(cls, key):
@@ -59,10 +68,15 @@ class Management:
             raise ValueError('Expected an object')
         if key == 'jobsKindProfiles':
             if set(value)-{'intern','newgrad'}: raise ValueError('Invalid job kind')
-            for pid in value.values():
+            if len(value) == 2 and len(set(value.values())) == 1: raise ValueError('A Profile has one job kind')
+            for kind, pid in value.items():
                 Profiles.identifier(pid)
                 with self.store.connect() as c:
                     if not c.execute('SELECT 1 FROM owner_profiles WHERE id=? AND deleted=0',(pid,)).fetchone(): raise ValueError('Profile unavailable')
+                    tag = c.execute('SELECT tag FROM profile_tags WHERE id=?',(pid,)).fetchone()
+                    # A write from an older client sets that kind's default; it never
+                    # moves a Profile that carries the other tag.
+                    if tag and tag['tag'] not in {None, TAG_OF_KIND[kind]}: raise ValueError('Profile has the other job kind')
         return raw
 
     def snapshot(self, *, include_applications=True, keys=None, revisions=None):
@@ -137,6 +151,14 @@ class Management:
             for key,raw,rev in checked:
                 old=c.execute('SELECT * FROM management_documents WHERE key=?',(key,)).fetchone()
                 if old and old['value']==raw: continue
+                if key == 'jobsKindProfiles':
+                    # Applied as the tags' defaults; the stored document is then
+                    # rewritten from them, so it never disagrees with the Profiles.
+                    from .profiles import _set_tag, normalize_tags
+                    for kind, pid in json.loads(raw).items():
+                        _set_tag(c, pid, TAG_OF_KIND[kind], True)
+                    normalize_tags(c)
+                    continue
                 if old:
                     management_history.save(c,key,old['revision'],old['value'])
                 c.execute('INSERT INTO management_documents VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,revision=excluded.revision',(key,raw,rev+1))

@@ -1,16 +1,17 @@
 const labels = {
-  ready: "删除会停止该岗位的自动填写，可在 24 小时内撤销。",
+  ready:
+    "删除会停止该岗位的自动填写；24 小时内可在这里撤销，之后可在网站「已删除」中恢复。",
   pending: "删除待同步，连接恢复后自动重试",
   removed: "已从岗位列表移除",
-  already_removed: "该岗位已在回收站",
+  already_removed: "该岗位已在网站「已删除」中",
   restoring: "正在撤销删除…",
   restored: "岗位已恢复；不会自动继续填写。",
   unmatched: "未匹配到 jobs 岗位，未删除",
   expired: "操作已过期，请重新删除",
   protected:
     "此岗位有提交记录或提交结果待核实，未删除；若尚未提交，请检查服务是否已更新。",
-  restore_expired: "已超过 24 小时恢复期限",
-  restore_conflict: "岗位状态已变化，请到回收站查看",
+  restore_expired: "撤销期限已过，可到网站「已删除」恢复",
+  restore_conflict: "岗位状态已变化，请到网站「已删除」查看",
 };
 export function createPopupJob(api, changed) {
   let windowId,

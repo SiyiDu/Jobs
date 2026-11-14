@@ -1,5 +1,7 @@
 // Run transitions and the non-replayable navigation latch.
-export function adoptNavigation(record, options, note) {
+// `adopted` runs once the run's next click changed, so a pending review shows
+// what confirming now does before anyone confirms.
+export function adoptNavigation(record, options, note, adopted = () => {}) {
   if (record.action === "fill" && ["next", "submit"].includes(options.action)) {
     record.navigation = {
       action: options.action,
@@ -9,6 +11,7 @@ export function adoptNavigation(record, options, note) {
     };
     record.action = options.action;
     note("auto_navigation_attached", null, options.action);
+    adopted();
   }
   return record.task;
 }

@@ -30,6 +30,11 @@ export function createReviewView({
 } = {}) {
   let slot, view, last;
   async function confirmReview(owner) {
+    // The page takes only the step this card showed when the person clicked
+    // (ai-review confirmStep). Writing the card's unsent answers can let the
+    // run attach another step (a submit) meanwhile; that one is shown for its
+    // own click, never confirmed by this one.
+    const shown = last.data.action || "fill";
     owner.confirming = true;
     owner.confirmError = "";
     render(last.data, last.act);
@@ -40,7 +45,7 @@ export function createReviewView({
         if (!result?.ok) throw Error(result?.error || "请检查尚未保存的答案。");
       }
       if (view !== owner) return;
-      const result = await owner.act("confirm");
+      const result = await owner.act("confirm", undefined, { action: shown });
       if (view !== owner) return;
       if (result?.error) throw Error(result.error);
       owner.confirmed = result === true || result?.ok === true;
@@ -82,6 +87,7 @@ export function createReviewView({
       box.className = "editor";
       item.append(box);
     }
+    scopeChoice(item, row.editor?.kind === "options" ? null : row.editor);
     if (row.editor?.kind === "options") {
       item.reviewRow = row;
       if (item.editorKey !== "options") {
@@ -145,7 +151,7 @@ export function createReviewView({
     // One write path and one button: an edit is written to the page when it
     // is committed (a choice, Enter, leaving the field) and at the latest by
     // Confirm, which never discards an answer typed in the card.
-    const submit = (value, version, acceptCurrent = false) =>
+    const submit = (value, version, acceptCurrent = false, scopeOnly = false) =>
       (item.writing = (async () => {
         if (!view || item.reviewRow.editor?.disabled)
           return { error: "当前不能修改，请稍候。" };
@@ -171,6 +177,8 @@ export function createReviewView({
             value,
             version,
             ...(acceptCurrent ? { acceptCurrent: true } : {}),
+            ...(scopeOnly ? { scopeOnly: true } : {}),
+            ...(item.globalScope ? { scope: "global" } : {}),
           });
           if (
             control &&
@@ -183,6 +191,9 @@ export function createReviewView({
             return { error: "卡片中的答案已更改，请重新确认。" };
           if (result?.error)
             item.querySelector(".error").textContent = result.error;
+          // What the page says about the withdrawn choice (scopeNotice).
+          if (result?.notice)
+            item.querySelector(".input-hint").textContent = result.notice;
           return result || { error: "填入失败，请重试。" };
         } catch (error) {
           item.querySelector(".error").textContent =
@@ -214,8 +225,15 @@ export function createReviewView({
         stableStringify(draft(control)) === stableStringify(value)
       )
         return submit(value, current.version, true);
-      return control && control.draftVersion != null
-        ? submit(draft(control), control.draftVersion)
+      if (control && control.draftVersion != null)
+        return submit(draft(control), control.draftVersion);
+      // 以后所有公司都这样答 changed on this card alone changes where the
+      // page's current answer is saved; it does not accept that answer. A
+      // choice made elsewhere (the console) is the page's, never resent.
+      return current?.valid === true &&
+        item.scopeToggled &&
+        !!item.globalScope !== (current.scope === "global")
+        ? submit(value, current.version, true, true)
         : { ok: true };
     };
     if (item.editorKey !== key) {
@@ -361,6 +379,43 @@ export function createReviewView({
     box
       .querySelectorAll("button,input,select,textarea")
       .forEach((node) => (node.disabled = editor.disabled));
+  }
+  // 以后所有公司都这样答 is the person's explicit, default-off choice to save
+  // this row's answer for every company: a toggle with the card's own trusted
+  // click handling. It goes with the row's next answer; changing it alone
+  // resends the page's current answer with the choice. The page's editor
+  // holds the current choice, whichever surface made it: the card shows it on
+  // every render, except while a toggle made here is not yet on the page.
+  function scopeChoice(item, editor) {
+    if (editor && !item.scopeChoice) {
+      const holder = document.createElement("div");
+      holder.className = "scope-choice";
+      item.append(holder);
+      const button = createReviewControl(holder, "button", {
+        variant: "ghost",
+      });
+      button.type = "button";
+      button.textContent = "以后所有公司都这样答";
+      button.onclick = (event) => {
+        if (!event.isTrusted || button.disabled) return;
+        item.globalScope = !item.globalScope;
+        item.scopeToggled = true;
+        button.setAttribute("aria-pressed", String(item.globalScope));
+        void item.flush?.();
+      };
+      item.scopeChoice = button;
+    }
+    if (editor) {
+      const held = editor.scope === "global";
+      // The page shows this card's toggle: the choice is the page's again.
+      if (item.scopeToggled && held === !!item.globalScope)
+        item.scopeToggled = false;
+      if (!item.scopeToggled) item.globalScope = held;
+    }
+    if (!item.scopeChoice) return;
+    item.scopeChoice.setAttribute("aria-pressed", String(!!item.globalScope));
+    item.scopeChoice.closest(".scope-choice").hidden = !editor;
+    item.scopeChoice.disabled = !editor || !!editor.disabled || !!item.pending;
   }
   function render(data, act) {
     if (!slot) return;
@@ -509,10 +564,13 @@ export function createReviewView({
         evidence.hidden = !evidence.textContent;
       }
       item.querySelector(".error").textContent = row.error || "";
+      // A withdrawn all-companies answer the website still holds is named
+      // where the person withdrew it, whether or not reasons are shown.
       item.querySelector(".input-hint").textContent =
-        row.editor?.inputType === "number"
+        row.scopeNotice ||
+        (row.editor?.inputType === "number"
           ? "请填写具体数字；这个字段不接受文字说明。"
-          : "";
+          : "");
       editorFor(item, row);
     }
     for (const row of data.items) {

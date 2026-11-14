@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Card } from "@heroui/react";
 import { store, useManagement } from "./store";
-import { act, Choice, Toggle, Dialog } from "./components";
-import { defaultKindProfiles, type KindProfiles } from "./kind-profiles";
-import { same } from "./model";
+import { act, Toggle } from "./components";
 import {
   flowSwitches,
   platformSwitches,
@@ -58,7 +56,6 @@ export function Settings({ route }: { route?: string }) {
   return (
     <div className="max-w-2xl space-y-6">
       <h1 className="text-base font-semibold">设置</h1>
-      <ProfileBindings />
       <SwitchCard
         id="flow"
         title="页面流程"
@@ -167,90 +164,6 @@ function SwitchCard({
           />
         ))}
       </Card.Content>
-    </Card>
-  );
-}
-
-function ProfileBindings() {
-  const { profiles, docs, pending, unsaved } = useManagement();
-  const [editing, setEditing] = useState(false);
-  const saved = docs.jobsKindProfiles?.value || {};
-  const effective = defaultKindProfiles(profiles, saved);
-  const [draft, setDraft] = useState<{
-    value: KindProfiles;
-    base: KindProfiles;
-  }>();
-  const value = draft?.value || effective;
-  const options = Object.fromEntries(
-    profiles.map((p) => [p.id, p.profileName]),
-  );
-  const valid = Object.values(value).every((id) => id && options[id]);
-  return (
-    <Card id="settings-profiles">
-      <Card.Header>
-        <Card.Title>投递资料对应</Card.Title>
-        <Card.Description>
-          顶部切换全职 / 实习时，查看和投递均使用对应资料。
-        </Card.Description>
-      </Card.Header>
-      <Card.Content className="grid gap-3 sm:grid-cols-2">
-        <p>全职 · {options[effective.newgrad || ""] || "未设置"}</p>
-        <p>实习 · {options[effective.intern || ""] || "未设置"}</p>
-      </Card.Content>
-      <Card.Footer>
-        <Button
-          variant="secondary"
-          isDisabled={pending > 0 || unsaved > 0}
-          onPress={() => setEditing(true)}
-        >
-          设置对应
-        </Button>
-      </Card.Footer>
-      {editing && (
-        <Dialog
-          title="投递资料对应"
-          onClose={() => {
-            setEditing(false);
-            setDraft(undefined);
-          }}
-          onSave={async () => {
-            if (!valid) throw Error("请选择全职与实习对应的资料");
-            if (!same(value, saved))
-              await store.write(
-                { jobsKindProfiles: value },
-                { jobsKindProfiles: draft?.base || saved },
-              );
-            setDraft(undefined);
-          }}
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            {(
-              [
-                ["newgrad", "全职资料"],
-                ["intern", "实习资料"],
-              ] as const
-            ).map(([key, label]) => (
-              <div key={key} className="min-w-0 space-y-2">
-                <Choice
-                  label={label}
-                  value={options[value[key] || ""] ? value[key] : undefined}
-                  options={options}
-                  disabled={pending > 0 || unsaved > 0}
-                  onChange={(id) =>
-                    setDraft({
-                      value: { ...value, [key]: id },
-                      base: draft?.base || structuredClone(saved),
-                    })
-                  }
-                />
-                {!options[value[key] || ""] && (
-                  <p className="text-sm text-muted">请选择对应资料。</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </Dialog>
-      )}
     </Card>
   );
 }

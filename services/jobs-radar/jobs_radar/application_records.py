@@ -4,6 +4,7 @@ Metadata, submission state and recruiting progress live together. No caller can
 replace another device's entire inventory; edits require a per-record version.
 """
 import json
+import re
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -15,6 +16,12 @@ from .application_kind import resolve as application_kind, KINDS
 
 STATUSES = {'applied','assessment','phone_screen','screen','interview','offer','accepted','rejected','withdrawn','offer_declined','archived'}
 FIELDS = ('jobTitle','jobLink','companyName','companyLink','date','status','profileName')
+# The Profile an application was submitted with, as it was then. Written once;
+# renames, later receipts, default changes, owner edits and deletion keep it.
+SNAPSHOT_LIMITS = {'profileId': 36, 'profileName': 200, 'profileVersion': 100, 'resumeName': 300, 'resumeSha256': 64,
+                   # 'marked': assumed when the person marked the job 已投递 on the
+                   # board (the job's Profile then); a receipt's snapshot replaces it.
+                   'profileSource': 20}
 
 
 STATE_COLUMNS={'status','detail','evidence','owner_run_id','record','progress','attempted_at','confirmed_at','submission_error','deleted','updated'}
@@ -138,7 +145,52 @@ def validate(row):
             raise ValueError('Invalid company URL')
     if 'kind' in row and row['kind'] not in KINDS:
         raise ValueError('Invalid application kind')
-    return {**{k:row[k] for k in FIELDS}, **({'kind': row['kind']} if 'kind' in row else {})}
+    snapshot = row.get('profileSnapshot')
+    if snapshot is not None:
+        if not isinstance(snapshot, dict) or not snapshot.get('profileId') or set(snapshot) - set(SNAPSHOT_LIMITS) or any(
+                not isinstance(v, str) or len(v) > SNAPSHOT_LIMITS[k] for k, v in snapshot.items()):
+            raise ValueError('Invalid Profile snapshot')
+        from .profiles import Profiles
+        Profiles.identifier(snapshot['profileId'])
+        if 'resumeSha256' in snapshot and not re.fullmatch(r'[a-f0-9]{64}', snapshot['resumeSha256']):
+            raise ValueError('Invalid Profile snapshot')
+        if snapshot.get('profileSource', 'marked') != 'marked':
+            raise ValueError('Invalid Profile snapshot')
+    return {**{k:row[k] for k in FIELDS}, **({'kind': row['kind']} if 'kind' in row else {}),
+            **({'profileSnapshot': dict(snapshot)} if snapshot is not None else {})}
+
+
+def keep_snapshot(value, old):
+    """The first snapshot stays; a later one for the same Profile only fills fields it lacked.
+    An assumed snapshot (marked on the board) gives way to one a receipt reports."""
+    before = old.get('profileSnapshot') if isinstance(old, dict) else None
+    if not before:
+        return value
+    after = value.get('profileSnapshot')
+    if assumed(before) and after and not assumed(after):
+        return value
+    return {**value, 'profileSnapshot': {**after, **before} if after and after.get('profileId') == before.get('profileId') else before}
+
+
+def assumed(snapshot):
+    return isinstance(snapshot, dict) and snapshot.get('profileSource') == 'marked'
+
+
+def replace_assumed(c, current, value):
+    """A receipt that changes nothing else still names the Profile the page was
+    actually filled with: it replaces a snapshot assumed when the person marked
+    the job 已投递 first. The record's Profile name follows unless the person
+    edited it."""
+    old = json.loads(current['record'])
+    before, after = old.get('profileSnapshot'), value.get('profileSnapshot')
+    if not assumed(before) or not after or assumed(after):
+        return current
+    updated = {**old, 'profileSnapshot': after}
+    if after.get('profileName') and old.get('profileName') == before.get('profileName'):
+        updated['profileName'] = after['profileName']
+    c.execute('UPDATE applications SET record=?,record_version=record_version+1 WHERE application_id=?',
+              (json.dumps(updated, ensure_ascii=False), current['application_id']))
+    return c.execute('SELECT * FROM applications WHERE application_id=?', (current['application_id'],)).fetchone()
 
 
 def seed_progress(aid, stage='applied', source='owner'):
@@ -200,7 +252,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
         if (owner_edited or receipt_proof=='submit_validation_error'
                 or observed_timestamp(value['date']) <= latest
                 or current['confirmed_at'] is not None and receipt_proof!='ats_confirmation'):
-            return record(current)
+            return record(replace_assumed(c, current, value))
     if current and current['record']:
         # Existing progress never comes from an uploaded metadata copy.
         old=json.loads(current['record'])
@@ -212,6 +264,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
         old=json.loads(current['record'])
         for field in FIELDS:
             if not value[field]:value[field]=old.get(field,'')
+        value=keep_snapshot(value,old)
     old_kind = json.loads(current['record']).get('kind') if current and current['record'] else None
     if old_kind in KINDS:
         value['kind'] = old_kind
@@ -263,7 +316,7 @@ def reconcile(c,job_ids=None):
 def manual_id(jid):return str(uuid.uuid5(uuid.NAMESPACE_URL,'jobs-board:'+jid))
 
 
-def add_manual(c,jid):
+def add_manual(c,jid,kind=None):
     app=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
     if not app:return
     if app['record']: return record(app)
@@ -277,8 +330,13 @@ def add_manual(c,jid):
     existing=[r for r in matching_applications(c,source_key) if r['record'] is not None]
     if len(existing)>1:raise ValueError('Multiple applications share the posting identity; review required')
     if existing:return record(existing[0])
+    # Its kind's default Profile, as it is now.
+    from .profiles import effective_profile, snapshot
+    chosen=effective_profile(c,kind or source.get('kind'))
     return upsert(c,dict(id=manual_id(jid),jobTitle=source['title'],jobLink=source['apply_url'],companyName=source.get('company',''),companyLink='',
-        profileName='Intern' if source.get('kind') in {'intern','internship'} else 'Newgrad',date=datetime.fromtimestamp(app['updated'],timezone.utc).isoformat(),status='applied'))
+        profileName=json.loads(chosen['profile']).get('profileName','') if chosen else '',
+        **({'profileSnapshot':{**snapshot(chosen),'profileSource':'marked'}} if chosen else {}),
+        date=datetime.fromtimestamp(app['updated'],timezone.utc).isoformat(),status='applied'))
 
 
 class ApplicationRecords:
@@ -317,6 +375,9 @@ class ApplicationRecords:
                         value=validate(change.get('value'))
                         if posting_key(value['jobLink'], c)!=canonical_key(app['job_key'], c):raise ValueError('Posting identity cannot be changed by a metadata edit')
                         old_value=json.loads(app['record']);value['status']=old_value['status']
+                        # The submitted-with snapshot is history, not editable metadata.
+                        value.pop('profileSnapshot',None)
+                        if old_value.get('profileSnapshot'):value['profileSnapshot']=old_value['profileSnapshot']
                         value['kind'] = value.get('kind', application_kind(c, app['job_id'], old_value))
                         c.execute('UPDATE applications SET record=?,record_version=record_version+1,version=version+1 WHERE application_id=?',(json.dumps(value,ensure_ascii=False),aid))
                     else:

@@ -1,7 +1,5 @@
 import { useSyncExternalStore } from "react";
 import { CLIENT_PROTOCOL_HEADERS } from "../client-protocol";
-import type { JobKind } from "../JobWorkspace";
-import { defaultKindProfiles, profileForKind } from "./kind-profiles";
 import {
   allowed,
   assertProfile,
@@ -132,7 +130,6 @@ export class ManagementStore {
   async start(
     existingSession?: { authenticated: boolean },
     applicationsVisible = true,
-    kind: JobKind = "newgrad",
   ) {
     clearInterval(this.timer);
     const lifecycle = ++this.lifecycle;
@@ -156,23 +153,9 @@ export class ManagementStore {
         this.profileAPI(),
       ]);
       if (lifecycle !== this.lifecycle) return;
-      this.set({ profiles });
-      const saved = this.state.docs.jobsKindProfiles?.value || {};
-      const bindings = defaultKindProfiles(profiles, saved);
-      // Materialize name-based defaults once so a later rename keeps the same
-      // identity. Existing explicit choices are preserved, never inferred anew.
-      if (
-        !same(saved, bindings) &&
-        Object.values(bindings).every((id) =>
-          profiles.some((p: ProfileSummary) => p.id === id),
-        )
-      )
-        await this.write({ jobsKindProfiles: bindings });
-      if (lifecycle !== this.lifecycle) return;
-      const id = profileForKind(kind, profiles, bindings);
-      if (id) await this.selectProfile(id);
-      if (lifecycle !== this.lifecycle) return;
-      this.set({ loading: false, notice: "已连接 jobs" });
+      // Tags and defaults live on the server; the Profile editor opens a
+      // Profile by its own route (#/profile/<id>).
+      this.set({ profiles, loading: false, notice: "已连接 jobs" });
       this.timer = setInterval(() => {
         if (!document.hidden) void this.refresh();
       }, 15000);
@@ -440,6 +423,7 @@ export class ManagementStore {
     profile: Profile,
     record: ProfileRecord | null = this.state.current ?? null,
     createId = crypto.randomUUID(),
+    meta: { tag?: ProfileSummary["tag"]; default?: boolean } = {},
   ) {
     const value = JSON.parse(JSON.stringify(profile)) as Profile;
     const target = record
@@ -452,7 +436,9 @@ export class ManagementStore {
         target ? "/" + encodeURIComponent(target.id) : "",
         target ? "PUT" : "POST",
         {
-          ...(target ? { expected_sync: target.last_sync } : { id: createId }),
+          ...(target
+            ? { expected_sync: target.last_sync }
+            : { id: createId, ...(meta.tag ? meta : {}) }),
           profile: value,
         },
       );
@@ -488,11 +474,68 @@ export class ManagementStore {
       check();
       const profiles = await this.profileAPI();
       check();
+      // Deleting moves the tag's default.
+      const docs = await this.readDocuments();
+      check();
       if (this.state.current?.id === id || !this.state.current) {
-        this.set({ profiles, current });
+        this.set({ profiles, current, docs });
         sessionStorage.setItem("jobs:manage-profile", current.id);
-      } else this.set({ profiles });
+      } else this.set({ profiles, docs });
+      this.announce();
     });
+  }
+  /** Profiles created or changed elsewhere (another tab, the extension). */
+  async refreshProfiles() {
+    if (this.state.pending) return;
+    const lifecycle = this.lifecycle;
+    const profiles: ProfileSummary[] = await this.profileAPI();
+    if (lifecycle === this.lifecycle && !this.state.pending)
+      this.set({ profiles });
+  }
+  /** Change a Profile's tag and/or make it its tag's default. */
+  setProfileMeta(
+    id: string,
+    meta: { tag?: ProfileSummary["tag"]; default?: true },
+  ) {
+    return this.task("profile-meta:" + id, async (check) => {
+      const profiles: ProfileSummary[] = await this.profileAPI(
+        "/" + encodeURIComponent(id) + "/meta",
+        "PUT",
+        meta,
+      );
+      check();
+      const docs = await this.readDocuments();
+      check();
+      this.set({ profiles, docs });
+      this.announce();
+    });
+  }
+  /** A rename is a Profile edit (new version); history keeps the old name. */
+  renameProfile(id: string, profileName: string) {
+    return this.task("profile:" + id, async (check) => {
+      const record = await this.profileAPI("/" + encodeURIComponent(id));
+      check();
+      const value = { ...record.profile, profileName };
+      assertProfile(value);
+      const result = await this.profileAPI("/" + encodeURIComponent(id), "PUT", {
+        expected_sync: record.last_sync,
+        profile: value,
+      });
+      check();
+      const profiles = await this.profileAPI();
+      check();
+      this.set({
+        profiles,
+        ...(this.state.current?.id === id
+          ? { current: { ...result, profile: value } }
+          : {}),
+      });
+    });
+  }
+  // The extension mirrors Profile tags; its bridge refreshes them now.
+  private announce() {
+    if (typeof window !== "undefined")
+      window.postMessage({ type: "jobs:website-saved" }, location.origin);
   }
 }
 export const store = new ManagementStore();

@@ -30,6 +30,7 @@ const metadata = (item) =>
       "failureLabel",
       "omitted",
       "needsConfirmation",
+      "reconfirm",
     ]
       .filter((key) => item[key] !== undefined)
       .map((key) => [key, item[key]]),

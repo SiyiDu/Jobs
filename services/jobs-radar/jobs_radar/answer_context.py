@@ -70,27 +70,79 @@ def applies(record, context):
         return False
     if scope == 'company' and (not company or company != context['companyKey']):
         return False
+    # One country rule for every scope: an answer confirmed under a country
+    # applies where the asking form names the same country or names none, and
+    # one confirmed where none was named applies under any. Precedence (job,
+    # then company, then global) therefore holds wherever the form names no
+    # country: a company's exception is never skipped there while the global
+    # answer it overrides applies.
     country = captured.get('country', '')
     current = context['country']
     if country == 'MIXED' or current == 'MIXED':
         return False
     if country and current and normalized(country) != normalized(current):
         return False
-    # Unknown jurisdiction cannot expand a scoped answer onto another job whose
-    # country differs in precision. Explicit global records retain global scope.
-    if not same_job and country != current and (country or scope != 'global'):
-        return False
+    return captured_time(record) is not None
+
+
+def moment(value):
     try:
-        stamp = datetime.fromisoformat(captured.get('capturedAt', '').replace('Z', '+00:00'))
-        if stamp.tzinfo is None or stamp.timestamp() > datetime.now(timezone.utc).timestamp() + 300:
-            return False
-    except (TypeError, ValueError):
-        return False
-    return True
+        stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return stamp.timestamp() if stamp.tzinfo else None
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
-def context_records(rows, key, context):
-    """One provenance-preserving input format for both answer engines."""
+def captured_time(record):
+    """When the answer was last confirmed; never a time in the future."""
+    captured = record.get('context') if isinstance(record.get('context'), dict) else {}
+    stamp = moment(captured.get('capturedAt'))
+    return stamp if stamp is not None and stamp <= datetime.now(timezone.utc).timestamp() + 300 else None
+
+
+def reuse_status(row, answer_since):
+    """Why a saved answer would not fill a field directly, whatever job asks.
+    The answer service checks the same record against the asking job with applies()."""
+    try:
+        record = normalize_record({**row, 'key': row.get('key') or row.get('question')})
+    except (ValueError, TypeError, AttributeError):
+        record = None
+    if not record or not isinstance(record.get('question'), str) or not record['question'].strip():
+        return {'direct': False, 'reasons': ['invalid_record']}
+    reasons = []
+    if record.get('origin') != 'person':
+        reasons.append('not_person')
+    captured = captured_time(record)
+    since = moment(answer_since)
+    if captured is None:
+        reasons.append('missing_context')
+    elif since is None or captured <= since:
+        reasons.append('profile_changed')
+    context = record.get('context', {})
+    top, latest = record.get('jobKey'), context.get('jobKey')
+    scope = record.get('scope', 'job')
+    key = latest or top or ''
+    if scope == 'job':
+        reasons.append('job_only')
+    elif scope == 'company' and not company_key(key):
+        reasons.append('no_company')
+    if (top and latest and top != latest and (scope != 'company' or not company_key(top) or company_key(top) != company_key(latest))
+            or context.get('companyKey') and context['companyKey'] != company_key(key) or context.get('country') == 'MIXED'):
+        reasons.append('context_mismatch')
+    # Where a directly reusable answer still is not reused (applies() and the
+    # exact match): a country it was confirmed under, a choice's option list.
+    limits, country = [], context.get('country')
+    if scope != 'job' and isinstance(country, str) and country.strip() and country != 'MIXED':
+        limits.append('country_bound')
+    if isinstance(record.get('options'), list) and record['options']:
+        limits.append('options_bound')
+    return {'direct': not reasons, 'reasons': reasons, 'limits': limits,
+            **({'country': country.strip()[:100]} if 'country_bound' in limits else {})}
+
+
+def context_records(rows, key, context, since=None):
+    """One provenance-preserving input format for both answer engines. `since` is
+    when the Profile's answer content last changed."""
     result = []
     for raw in rows:
         try:
@@ -103,12 +155,8 @@ def context_records(rows, key, context):
         if not isinstance(question, str) or not question.strip():
             continue
         ident = hashlib.sha256(json.dumps([key, row], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
-        try:
-            newer = (row.get('origin') == 'person' and
-                     datetime.fromisoformat(row.get('context', {}).get('capturedAt', '').replace('Z', '+00:00')) >
-                     datetime.fromisoformat(context.get('profileVersion', '').replace('Z', '+00:00')))
-        except (ValueError, TypeError):
-            newer = False
+        captured, began = captured_time(row), moment(since)
+        newer = row.get('origin') == 'person' and captured is not None and began is not None and captured > began
         result.append({'savedResponse': ident, 'question': question, 'response': row['response'],
                        'origin': row.get('origin', 'legacy'), 'scope': row.get('scope', 'job'),
                        'context': row.get('context', {}), 'applicable': applies(row, context),

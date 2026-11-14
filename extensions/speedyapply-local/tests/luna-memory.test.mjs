@@ -322,7 +322,7 @@ test("Luna worker sends the initiating tab Profile reference and version without
       prompt: "Question",
       additionalContext: "Context",
     });
-    assert.equal(payloads[0].answerProtocol, 3);
+    assert.equal(payloads[0].answerProtocol, 4);
     assert.equal(
       payloads[0].jobUrl,
       "https://jobs.ashbyhq.com/example/role/application",

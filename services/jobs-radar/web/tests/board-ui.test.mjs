@@ -6,22 +6,28 @@ const entry=new URL('../src/main.tsx',import.meta.url).pathname.replace(/^\/(\w:
 const bundle=(await build({entryPoints:[entry],bundle:true,write:false,format:'iife',platform:'browser',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
 const tick=()=>new Promise(r=>setTimeout(r,20));
 async function until(check){for(let i=0;i<100;i++){if(check())return;await tick();}assert(check(),'Board did not reach expected state');}
-async function page(actionFailures=0,jobState={},saved={},applications=[]){
+const NG='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',INTERN='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+const summary=(id,profileName,tag,isDefault)=>({id,profileName,tag,isDefault,resumeFileName:null,last_sync:'v1'});
+const bothKinds=[summary(NG,'Newgrad','newgrad',true),summary(INTERN,'Intern','internship',true)];
+async function page(actionFailures=0,jobState={},saved={},applications=[],profiles=bothKinds,hash=''){
  const errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));vc.on('error',e=>errors.push(String(e)));
- const dom=new JSDOM('<body><div id="root"></div></body>',{url:'https://fixture.test/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc}),w=dom.window,requests=[],actions=[];
+ const dom=new JSDOM('<body><div id="root"></div></body>',{url:'https://fixture.test/'+hash,runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc}),w=dom.window,requests=[],actions=[],writes=[];
  jobState={...jobState};
  const NativeDate=w.Date;w.Date=class extends NativeDate {constructor(...args){super(...(args.length?args:["2026-10-10T19:00:00Z"]));}static now(){return new NativeDate("2026-10-10T19:00:00Z").getTime();}};
  w.matchMedia=()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});
  w.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};w.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};
- w.HTMLElement.prototype.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{};w.HTMLElement.prototype.getAnimations=()=>[];
+ w.structuredClone=structuredClone;w.HTMLElement.prototype.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{};w.HTMLElement.prototype.getAnimations=()=>[];
  w.CSS={escape:value=>String(value).replace(/[^\w-]/g,c=>'\\'+c),supports:()=>false};
  w.fetch=async(path,options={})=>{
   const u=new URL(path,w.location.href);requests.push(u.pathname+u.search);let value;
   if(u.pathname==='/api/session')value={authenticated:true};
-  else if(u.pathname==='/api/manage/state')value=u.searchParams.get('applications')==='0'?{}:{appliedList:{value:applications,revision:0}};
+  else if(u.pathname==='/api/manage/state'){
+   if(options.body)for(const c of JSON.parse(options.body).changes)writes.push(c);
+   value=u.searchParams.get('applications')==='0'?{}:{appliedList:{value:applications,revision:0}};
+  }
   else if(u.pathname==='/api/application-overview')value={highest_stage_counts:{newgrad:{no_answer:applications.length}}};
   else if(u.pathname==='/api/application-counts')value={today:2,week:5};
-  else if(u.pathname==='/api/manage/profiles')value=[];
+  else if(u.pathname==='/api/manage/profiles')value=profiles;
   else if(u.pathname==='/api/manage/progress')value={applications:[{history:[]}]};
   else if(u.pathname==='/api/extension/status')value={pending:0};
   else if(u.pathname==='/api/actions'){
@@ -36,7 +42,7 @@ async function page(actionFailures=0,jobState={},saved={},applications=[]){
    value={version:jobState.application_version};
    }
   }
-  else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('view')==='not_recommended'?2:100,not_recommended:2,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
+  else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('removal')==='automatic'?3:u.searchParams.get('view')==='not_recommended'?2:100,not_recommended:2,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
    tier:u.searchParams.get('view')==='not_recommended'?4:1,salary:{min:120000,max:150000,period:'year'},
    tier_reasons:u.searchParams.get('view')==='not_recommended'?[{label:'JD 写明不担保',quote:'We do not sponsor visas'}]:[],
    id:'fixture-'+u.searchParams.get('page'),company:'Fixture Employer',title:'Fixture Engineer Page '+u.searchParams.get('page'),
@@ -46,11 +52,11 @@ async function page(actionFailures=0,jobState={},saved={},applications=[]){
   else throw Error('Unexpected URL '+path);
   return {ok:true,json:async()=>structuredClone(value)};
  };
- for(const [key,value] of Object.entries(saved))w.localStorage.setItem(key,JSON.stringify(value));
+ for(const [key,value] of Object.entries(saved))w.localStorage.setItem(key,typeof value==='string'?value:JSON.stringify(value));
  w.eval(bundle);
  try{await until(()=>w.document.body.textContent.includes('Fixture Engineer Page 1'));}
  catch(error){const details=JSON.stringify({errors,requests,text:w.document.body.textContent});w.close();throw Error(error.message+' '+details);}
- return {w,dom,requests,errors,actions};
+ return {w,dom,requests,errors,actions,writes};
 }
 async function toolbarAction(h,label){
  h.w.document.querySelector('[aria-label="列表更多操作"]').click();
@@ -332,6 +338,167 @@ test('each board kind and view retains its own search and page through navigatio
   button('已删除').click();await until(()=>h.w.document.body.textContent.includes('Fixture Engineer Page 1'));
   button('岗位').click();await until(()=>h.w.document.body.textContent.includes('Fixture Engineer Page 2'));
   assert.equal(JSON.parse(h.w.sessionStorage.getItem('jobs:view:jobs:newgrad')).page,2);
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+
+const weekRequests=h=>h.requests.filter(p=>p.startsWith('/api/jobs?')&&p.includes('removal=automatic')&&p.includes('page_size=1')).map(p=>new URL(p,'https://fixture.test').searchParams);
+const weekEntry=h=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent.startsWith('本周自动删除'));
+const openDeleted=h=>[...h.w.document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='已删除').click();
+test('the jobs page counts this week\'s automatic deletions and opens them in the deleted view',async()=>{
+ const h=await page();
+ const count=()=>h.w.document.querySelector('[aria-label="已删除"] .view-count').textContent;
+ try{
+  await until(()=>weekEntry(h)?.textContent==='本周自动删除 3 个');
+  assert(!weekEntry(h).hasAttribute('aria-pressed'));
+  const p=weekRequests(h).at(-1);
+  assert.equal(p.get('view'),'trash');assert.equal(p.get('status'),'');assert.equal(p.get('kind'),'newgrad');
+  const monday=new Date(Number(p.get('removed_since'))*1000);
+  assert.deepEqual([monday.getMonth(),monday.getDate(),monday.getDay(),monday.getHours(),monday.getMinutes()],[9,5,1,0,0]);
+  await until(()=>count()==='100');
+  weekEntry(h).click();
+  await until(()=>lastJobs(h).get('view')==='trash'&&lastJobs(h).get('removal')==='automatic');
+  assert.equal(lastJobs(h).get('removed_since'),p.get('removed_since'));
+  assert.equal(h.w.location.hash,'#/trash?removed=week');
+  await until(()=>weekEntry(h)?.getAttribute('aria-pressed')==='true');
+  await tick();assert.equal(count(),'100','the filtered total leaves the 已删除 count alone');
+  weekEntry(h).click();
+  await until(()=>lastJobs(h).get('view')==='trash'&&!lastJobs(h).has('removal'));
+  assert.equal(h.w.location.hash,'#/trash');assert.equal(weekEntry(h).getAttribute('aria-pressed'),'false');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('the 已删除 count stays the whole view\'s total while this week\'s filter is on, also on a reload',async()=>{
+ const h=await page(0,{},{},[],bothKinds,'#/trash?removed=week');
+ const count=()=>h.w.document.querySelector('button[aria-label="已删除"] .view-count').textContent;
+ try{
+  await until(()=>lastJobs(h).get('view')==='trash'&&lastJobs(h).get('removal')==='automatic');
+  await until(()=>count()==='100');
+  assert(h.requests.some(p=>p.startsWith('/api/jobs?')&&p.includes('view=trash')&&!p.includes('removal=')&&p.includes('page_size=1')),
+   'the unfiltered total is read separately');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('editing the address between 已删除 and this week\'s deletions changes the list',async()=>{
+ const h=await page();
+ try{
+  openDeleted(h);
+  await until(()=>lastJobs(h).get('view')==='trash'&&!lastJobs(h).has('removal'));
+  h.w.location.hash='#/trash?removed=week';
+  await until(()=>lastJobs(h).get('removal')==='automatic');
+  await until(()=>weekEntry(h)?.getAttribute('aria-pressed')==='true');
+  h.w.location.hash='#/trash';
+  await until(()=>lastJobs(h).get('view')==='trash'&&!lastJobs(h).has('removal'));
+  await until(()=>weekEntry(h)?.getAttribute('aria-pressed')==='false');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+test('deleted rows show when and by which rule, without a retention countdown',async()=>{
+ const removed=new Date(2026,8,28,12).getTime()/1000;
+ for(const [reason,label,active] of [['off_target_role','非目标岗位',false],['manual','手动删除',true],['retired_rule','其他规则',true]]){
+  const review={state:'trash',reason,detail:'Synthetic deletion detail',reviewed_at:removed,manual_keep:0,version:1,
+   evidence:[{url:'https://example.test/job',quote:'Fixture Engineer',observed_at:'2026-09-28T12:00:00Z'}]};
+  const h=await page(0,{active,review,screening:'trash',review_version:1});
+  try{
+   assert(!h.w.document.body.textContent.includes('24 小时'));
+   openDeleted(h);
+   await until(()=>lastJobs(h).get('view')==='trash'&&h.w.document.querySelector('[aria-label="已删除岗位列表"]')
+    &&[...h.w.document.querySelectorAll('th')].some(n=>n.textContent==='删除时间')&&h.w.document.querySelector('tbody tr .job-extra span'));
+   const headers=[...h.w.document.querySelectorAll('th')].map(n=>n.textContent);
+   assert(headers.includes('删除时间')&&headers.includes('删除规则')&&!headers.includes('收录日期'));
+   const row=h.w.document.querySelector('tbody tr');
+   assert.equal(row.querySelector('.job-date').textContent,'9/28');
+   assert.equal(row.querySelector('.job-extra span').textContent,label);
+   assert.equal(row.querySelector('.job-extra span').title,'Synthetic deletion detail');
+   assert.equal(row.textContent.includes('来源已下架'),!active);
+   assert(!h.w.document.querySelector('[aria-label="列表更多操作"]'));
+   row.querySelector('button[aria-label^="查看岗位详情"]').click();
+   await until(()=>h.w.document.querySelector('[role="dialog"] dl'));
+   const dialog=h.w.document.querySelector('[role="dialog"]');
+   const dd=name=>[...dialog.querySelectorAll('dt')].find(n=>n.textContent===name).nextElementSibling.textContent;
+   assert.equal(dd('删除时间'),'9/28');assert.equal(dd('删除规则'),label);
+   assert.equal(dd('来源').includes('已下架'),!active);
+   assert(dialog.textContent.includes('Synthetic deletion detail'));
+   for(const text of ['24 小时','小时可恢复','回收站'])assert(!h.w.document.body.textContent.includes(text),text);
+   assert.deepEqual(h.errors,[]);
+  }finally{h.dom.window.close();}
+ }
+});
+test('restoring a deleted job whose source closed explains where it went',async()=>{
+ const review={state:'trash',reason:'job_closed',detail:'This job has been closed.',reviewed_at:1790000000,manual_keep:0,version:1,evidence:[]};
+ const h=await page(0,{active:false,review,screening:'trash',review_version:1});
+ try{
+  openDeleted(h);
+  await until(()=>h.w.document.querySelector('[aria-label="已删除岗位列表"]')&&h.w.document.querySelector('tbody .job-extra span'));
+  assert.equal(h.w.document.querySelector('tbody .job-extra span').textContent,'岗位已关闭');
+  [...h.w.document.querySelectorAll('tbody button')].find(b=>b.textContent==='恢复').click();
+  await until(()=>h.actions.length===1);
+  assert.equal(h.actions[0].decision,'restore');assert.equal(h.actions[0].expected_version,1);
+  await until(()=>h.w.document.body.textContent.includes('已恢复。来源已下架'));
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+
+test('each job names its kind\'s default Profile and offers no per-job switch',async()=>{
+ const SECOND='cccccccc-cccc-4ccc-cccc-cccccccccccc';
+ const h=await page(0,{},{},[],[...bothKinds,summary(SECOND,'Second NG','newgrad',false)]);
+ try{
+  await until(()=>h.w.document.querySelector('.job-profile'));
+  assert.match(h.w.document.querySelector('.job-profile').textContent,/Newgrad/);
+  // The extension picks a page's Profile by the job's kind only.
+  assert.equal(h.w.document.querySelector('[data-jobs-profile]'),null);
+  h.w.document.querySelector('td button[aria-haspopup]').click();
+  await until(()=>h.w.document.querySelector('[role="menuitem"]'));
+  const items=[...h.w.document.querySelectorAll('[role="menuitem"]')];
+  assert(!items.some(n=>n.textContent.startsWith('改用资料')));
+  items.find(n=>n.textContent==='标记已投递').click();
+  await until(()=>h.actions.length===1);
+  assert.equal(h.actions[0].kind,'newgrad');
+  assert.deepEqual(h.writes,[]);
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+
+test('the list toolbar holds the kind filter only with two tags, beside this week\'s automatic deletions',async()=>{
+ const filters=h=>h.w.document.querySelector('.list-filters');
+ const labels=h=>[...filters(h).querySelectorAll('button')].map(b=>b.textContent);
+ let h=await page();
+ try{
+  await until(()=>weekEntry(h)?.textContent==='本周自动删除 3 个');
+  assert(filters(h).querySelector('[aria-label="岗位类型"]'),'two tags show the kind filter');
+  assert(labels(h).includes('全职')&&labels(h).includes('实习'));
+  assert(labels(h).some(t=>t.startsWith('不建议')));
+  assert(filters(h).contains(weekEntry(h)));
+  openDeleted(h);
+  await until(()=>weekEntry(h)?.hasAttribute('aria-pressed'));
+  assert(filters(h).querySelector('[aria-label="岗位类型"]'),'the deleted view keeps the kind filter');
+  assert(!labels(h).some(t=>t.startsWith('不建议')));
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+ h=await page(0,{},{},[],[summary(NG,'Newgrad','newgrad',true)]);
+ try{
+  await until(()=>weekEntry(h)?.textContent==='本周自动删除 3 个');
+  assert(!filters(h).querySelector('[aria-label="岗位类型"]'),'one tag hides the kind filter');
+  assert(filters(h).contains(weekEntry(h)));
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+
+test('kinds follow Profile tags: one tag hides the filter, none shows a prompt',async()=>{
+ const button=(h,label)=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent===label);
+ let h=await page(0,{},{'radar-kind':'internship'},[],[summary(NG,'Newgrad','newgrad',true)]);
+ try{
+  await until(()=>h.w.document.querySelector('.job-profile')?.textContent==='Newgrad');
+  assert(!button(h,'实习'),'no kind filter for a single tag');
+  assert.equal(lastJobs(h).get('kind'),'newgrad','a remembered kind without Profiles falls back');
+  assert(!h.w.document.body.textContent.includes('还没有标为全职或实习的资料'));
+ }finally{h.dom.window.close();}
+ h=await page(0,{},{},[],[{...summary(NG,'Untagged','newgrad',false),tag:null}]);
+ try{
+  await until(()=>h.w.document.body.textContent.includes('还没有标为全职或实习的资料'));
+  assert(button(h,'打开资料'));assert(!button(h,'实习'));
+  assert.equal(lastJobs(h).get('kind'),'newgrad');
+  assert.equal(h.w.document.querySelector('.job-profile'),null);
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });

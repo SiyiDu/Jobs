@@ -7,6 +7,15 @@ const serial = (action) => {
   queue = task.catch(() => {});
   return task;
 };
+// A stale saved answer the card offers for renewal: its record and the value
+// the page was given.
+const validReconfirm = (value) =>
+  !!value &&
+  typeof value === "object" &&
+  Object.keys(value).every((key) => ["savedKey", "value"].includes(key)) &&
+  typeof value.savedKey === "string" &&
+  value.savedKey.length <= 5000 &&
+  JSON.stringify(value.value ?? null).length <= 5000;
 const validItems = (items) =>
   Array.isArray(items) &&
   items.length <= 90 &&
@@ -28,8 +37,10 @@ const validItems = (items) =>
           key,
         )
           ? typeof value === "string" && value.length <= 2000
-          : ["failure", "omitted", "needsConfirmation"].includes(key) &&
-            typeof value === "boolean",
+          : key === "reconfirm"
+            ? validReconfirm(value)
+            : ["failure", "omitted", "needsConfirmation"].includes(key) &&
+              typeof value === "boolean",
       ),
   );
 

@@ -290,7 +290,38 @@ test("the controller routes answers to the page document that showed them and re
   assert.equal(api.listeners.message.length, 0);
 });
 
-async function worker({ tabs, session = {}, operator = "person" }) {
+test("the controller reports closed tabs with the rows, so a page reloading is not a closed one", async () => {
+  let tabs = [reviewRow(4, []), reviewRow(5, [])];
+  const api = fakeApi((message) =>
+    message.type === "jobs:console-read" ? { data: { tabs } } : { ok: true },
+  );
+  const views = [];
+  const controller = createConsoleController(api, (view) => views.push(view));
+  await controller.start();
+  assert.deepEqual(views.at(-1).removed, []);
+  const until = async (check) => {
+    for (let i = 0; i < 50 && !check(); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert(check());
+  };
+  // A reload clears the tab's records for a moment; the tab stays open.
+  tabs = [reviewRow(5, [])];
+  api.listeners.message[0]({ type: "jobs:panel-changed" }, { id: "jobs" });
+  await until(() => views.at(-1).rows.length === 1);
+  assert.deepEqual(views.at(-1).removed, []);
+  tabs = [];
+  api.listeners.removed[0](5, { windowId: 1, isWindowClosing: false });
+  await until(() => views.at(-1).rows.length === 0);
+  assert.deepEqual(views.at(-1).removed, [5]);
+  controller.dispose();
+});
+
+async function worker({
+  tabs,
+  session = {},
+  operator = "person",
+  profiles = null,
+}) {
   const sent = [],
     focused = [],
     created = [],
@@ -347,6 +378,7 @@ async function worker({ tabs, session = {}, operator = "person" }) {
     setTimeout,
     clearTimeout,
     readOperator: async () => ({ mode: operator }),
+    JobsTabProfiles: profiles,
   });
   vm.runInContext(panelState, context);
   vm.runInContext(source, context);
@@ -398,6 +430,18 @@ test("the worker lists only live application records and reads review bodies onl
         text: "x",
       },
     },
+    // Which Profile fills the page: only its id and name leave the worker.
+    profiles: {
+      selected: async (tabId) =>
+        tabId === 1
+          ? {
+              id: "p9",
+              profileName: "Synthetic Profile",
+              selectionSource: "manual",
+              email: "synthetic@example.invalid",
+            }
+          : null,
+    },
   });
   const full = await h.message({ type: "jobs:console-read" }, consoleSender);
   assert.equal(full.data.tabs.length, 1);
@@ -405,6 +449,13 @@ test("the worker lists only live application records and reads review bodies onl
   assert.equal(row.tabId, 1);
   assert.equal(row.jobTitle, "Engineer");
   assert.equal(row.status.phase, "ai-review");
+  assert.equal(row.profileId, "p9");
+  assert.equal(row.profileName, "Synthetic Profile");
+  assert.equal(
+    JSON.stringify(row).includes("synthetic@example.invalid"),
+    false,
+  );
+  assert.equal(row.profileSource, undefined);
   assert.equal(row.review.data.id, "r1");
   assert.equal(row.description, undefined, "no posting text leaves the worker");
   assert.deepEqual(plain(h.sent[0][2]), { documentId: "d1" });

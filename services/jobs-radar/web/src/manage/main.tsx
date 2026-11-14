@@ -1,18 +1,20 @@
 import { lazy, Suspense } from "react";
 import { Button, Card, Spinner } from "@heroui/react";
-import type { JobKind } from "../JobWorkspace";
 const Profile = lazy(() =>
   import("./Profile").then((m) => ({ default: m.Profile })),
 );
 const NewProfile = lazy(() =>
   import("./NewProfile").then((m) => ({ default: m.NewProfile })),
 );
+const ProfileList = lazy(() =>
+  import("./ProfileList").then((m) => ({ default: m.ProfileList })),
+);
 const Settings = lazy(() =>
   import("./Settings").then((m) => ({ default: m.Settings })),
 );
 import { store, useManagement } from "./store";
 
-export function Management({ route, kind }: { route: string; kind: JobKind }) {
+export function Management({ route }: { route: string }) {
   const state = useManagement();
   return (
     <>
@@ -67,12 +69,12 @@ export function Management({ route, kind }: { route: string; kind: JobKind }) {
             </Card>
           ) : route === "/profile/new" ? (
             <NewProfile />
-          ) : route.startsWith("/profile") ? (
-            <Profile kind={kind} />
+          ) : route.startsWith("/profile/") ? (
+            <Profile id={decodeURIComponent(route.split("/")[2])} />
           ) : route.startsWith("/settings") ? (
             <Settings route={route} />
           ) : (
-            <Profile kind={kind} />
+            <ProfileList />
           )}
         </section>
       </Suspense>

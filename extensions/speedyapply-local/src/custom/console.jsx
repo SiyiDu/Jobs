@@ -1,8 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   Button,
   Card,
+  Checkbox,
   Chip,
   Input,
   Kbd,
@@ -48,6 +55,8 @@ const confirmLabels = {
   next: "确认并进入下一页",
   submit: "确认并提交",
 };
+// A confirmation that submits answers only a pointer click on its button.
+const pointerOnly = "提交只能用鼠标点击「确认并提交」。";
 const optionLabel = (label) => ({ Yes: "是", No: "否" })[label] || label;
 const same = (a, b) => a === b || (a != null && String(a) === String(b));
 const itemKey = (row, item) => `${row.tabId}:${row.review?.id}:${item.id}`;
@@ -342,6 +351,8 @@ function Question({
   active,
   state,
   draft,
+  global,
+  onGlobal,
   onSelect,
   onDraft,
   onAnswer,
@@ -411,6 +422,22 @@ function Question({
         ) : (
           <TextEditor {...editorProps} draft={draft} onDraft={onDraft} />
         ))}
+      {active && item.editor && (
+        <Checkbox
+          className="console-scope"
+          variant="secondary"
+          isSelected={global}
+          isDisabled={!!state.pending}
+          onChange={onGlobal}
+        >
+          <Checkbox.Content>
+            <Checkbox.Control>
+              <Checkbox.Indicator />
+            </Checkbox.Control>
+            以后所有公司都这样答
+          </Checkbox.Content>
+        </Checkbox>
+      )}
       {active && !item.editor && (
         <p className="console-hint">
           {item.id.startsWith("summary-")
@@ -440,21 +467,30 @@ function Question({
 }
 
 // Typed drafts live in the console, keyed by tab, review and item, so moving
-// between pages never discards an unfilled answer.
+// between pages never discards an unfilled answer. The active question and the
+// focus follow the person only: a refresh, another page's change or a reload
+// of this page leaves both where they are.
 function PageCard({
   row,
+  loading,
   controller,
   autoAdvance,
   notify,
   drafts,
   setDrafts,
+  focusIntent,
   onConfirmed,
 }) {
-  const [active, setActive] = useState(null);
+  const [active, setActive] = useState(
+    () => nextQuestion(row, null)?.id ?? null,
+  );
   const [states, setStates] = useState({});
   const [busy, setBusy] = useState("");
+  // 以后所有公司都这样答 ticked or cleared here and not yet sent, by item.
+  const [global, setGlobal] = useState({});
+  // Counts the person's own moves; only those focus the active question.
+  const [focusTick, setFocusTick] = useState(0);
   const inputRef = useRef(null);
-  const confirmRef = useRef(null);
   const answering = useRef(new Set());
   const confirming = useRef(false);
   const cardRef = useRef(null);
@@ -464,30 +500,59 @@ function PageCard({
   const editablePending = pending.filter(answerable);
   const group = pageGroup(row);
   const data = row.review?.data;
+  // The next step submits the application: only a pointer click confirms it.
+  const submit = data?.action === "submit";
+  const keyAnswers = data?.keyAnswers || [];
+  const job = jobLabel(row);
   const outside = data ? outsideIssues(data.blockers, items) : [];
   const left = pending.length + outside.length;
-  // Keep the active question while it is pending; otherwise take the next.
+  const choose = (id) => {
+    setActive(id);
+    setFocusTick((tick) => tick + 1);
+  };
+  // The active question stays while it exists, answered or not. Only when it
+  // is gone, or none is active, does the first open question take its place,
+  // without taking the focus.
   useEffect(() => {
-    if (
-      !items.some(
-        (item) => item.id === active && item.reviewState === "pending",
-      )
-    )
-      setActive(nextQuestion(row, null)?.id ?? null);
-  }, [
-    row.tabId,
-    row.review?.id,
-    items.map((item) => item.id + item.reviewState).join(),
-  ]);
+    if (active != null && items.some((item) => item.id === active)) return;
+    const next = nextQuestion(row, null)?.id ?? null;
+    if (next !== active) setActive(next);
+  }, [row.tabId, row.review?.id, items.map((item) => item.id).join("\n")]);
   useEffect(() => {
     setStates({});
   }, [row.review?.id]);
+  // The person opened this page (page list, [ ], their own confirmation).
   useEffect(() => {
+    if (!focusIntent.current) return;
+    focusIntent.current = false;
+    setFocusTick((tick) => tick + 1);
+  }, []);
+  useEffect(() => {
+    if (!focusTick) return;
     cardRef.current
       ?.querySelector('[data-active="true"]')
       ?.scrollIntoView({ block: "nearest" });
     inputRef.current?.focus?.();
-  }, [active]);
+  }, [focusTick]);
+  // 以后所有公司都这样答 is the page's choice for an answer, whichever surface
+  // made it. A tick here overrides it only until it is sent or the page shows
+  // the same choice, so a choice withdrawn elsewhere is never resent.
+  const chosenGlobal = (item) =>
+    global[itemKey(row, item)] ?? item.editor?.scope === "global";
+  const dropGlobal = (keys) =>
+    setGlobal((current) => {
+      if (!keys.some((key) => key in current)) return current;
+      const next = { ...current };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+  useEffect(() => {
+    const shown = Object.keys(global).filter((key) => {
+      const item = items.find((entry) => itemKey(row, entry) === key);
+      return !item || global[key] === (item.editor?.scope === "global");
+    });
+    if (shown.length) dropGlobal(shown);
+  });
   const patch = (key, value) =>
     setStates((current) => ({
       ...current,
@@ -496,16 +561,18 @@ function PageCard({
   async function answer(
     item,
     value,
-    { version = item.editor.version, accept = false } = {},
+    { version = item.editor.version, accept = false, advance = true } = {},
   ) {
     const key = itemKey(row, item);
-    if (answering.current.has(key) || item.editor.disabled) return false;
+    if (loading || answering.current.has(key) || item.editor.disabled)
+      return false;
     answering.current.add(key);
     patch(key, { pending: true, error: "", choice: value });
     const result = await controller.act(row, "answer", item.id, {
       value,
       version,
       ...(accept ? { acceptCurrent: true } : {}),
+      ...(chosenGlobal(item) ? { scope: "global" } : {}),
     });
     answering.current.delete(key);
     if (result?.ok) {
@@ -515,11 +582,12 @@ function PageCard({
         delete next[key];
         return next;
       });
-      if (autoAdvance) {
-        const next = nextQuestion(row, item.id);
-        setActive(next?.id ?? null);
-        if (!next) confirmRef.current?.focus?.();
-      }
+      // Sent: the page holds the 以后所有公司都这样答 choice from now on.
+      dropGlobal([key]);
+      // A withdrawn all-companies answer the website still holds.
+      if (result.notice) notify(result.notice);
+      if (autoAdvance && advance)
+        choose(nextQuestion(row, item.id)?.id ?? null);
       return true;
     }
     patch(key, {
@@ -532,7 +600,7 @@ function PageCard({
   }
   async function loadOptions(item, query) {
     const key = itemKey(row, item);
-    if (answering.current.has(key) || item.editor.disabled) return;
+    if (loading || answering.current.has(key) || item.editor.disabled) return;
     answering.current.add(key);
     patch(key, { pending: true, loadingOptions: true, error: "" });
     try {
@@ -546,7 +614,13 @@ function PageCard({
       patch(key, { pending: false, loadingOptions: false });
     }
   }
-  async function confirm() {
+  // The page is told the step the person saw and whether a key sent it; it
+  // refuses a step that changed since and any key-sent submit.
+  async function confirm({ keyboard = false } = {}) {
+    if (loading) {
+      notify("页面正在加载，请稍候再确认。", true);
+      return;
+    }
     if (confirming.current || answering.current.size) return;
     confirming.current = true;
     setBusy("confirm");
@@ -559,19 +633,25 @@ function PageCard({
           item.editor &&
           !(await answer(item, draft.values ?? draft.text, {
             version: draft.version,
+            advance: false,
           }))
         )
           return;
       }
-      const result = await controller.act(row, "confirm");
+      const result = await controller.act(row, "confirm", undefined, {
+        action: data?.action || "fill",
+        keyboard,
+      });
       if (result?.ok) {
         notify(`已确认「${pageTitle(row)}」，网页继续处理。`);
         onConfirmed(row.tabId);
       } else
         notify(
-          result?.error ||
-            data?.status ||
-            "未能确认，请查看提示或跳到网页检查。",
+          result?.added > 0
+            ? `网页新出现 ${result.added} 道题，请先作答。`
+            : result?.error ||
+                data?.status ||
+                "未能确认，请查看提示或跳到网页检查。",
           true,
         );
     } finally {
@@ -580,6 +660,7 @@ function PageCard({
     }
   }
   async function prepare() {
+    if (loading) return;
     setBusy("prepare");
     try {
       const result = await controller.prepare(row);
@@ -594,8 +675,10 @@ function PageCard({
         notify(result.error || result.data.error, true);
     });
   // Keyboard: digits choose, Enter keeps the current answer or confirms the
-  // page, J/K move between questions, G opens the question on its page.
-  useEffect(() => {
+  // page (never a submit), J/K move between questions, G opens the question
+  // on its page. The listener is replaced with the render it belongs to, so a
+  // key right after an update acts on what the card shows.
+  useLayoutEffect(() => {
     const keydown = (event) => {
       if (
         event.defaultPrevented ||
@@ -611,7 +694,12 @@ function PageCard({
         return;
       }
       const item = items.find((entry) => entry.id === active);
-      if (busy || (item && answering.current.has(itemKey(row, item)))) return;
+      if (
+        loading ||
+        busy ||
+        (item && answering.current.has(itemKey(row, item)))
+      )
+        return;
       const index = keyIndex(event.key);
       const shortcuts =
         ["buttons", "select"].includes(item?.editor?.kind) &&
@@ -634,19 +722,19 @@ function PageCard({
         ) {
           event.preventDefault();
           void answer(item, item.editor.value, { accept: true });
-        } else if (!editablePending.length && data?.canConfirm && !busy) {
+        } else if (!editablePending.length && data?.canConfirm) {
           event.preventDefault();
-          void confirm();
+          if (submit) notify(pointerOnly);
+          else void confirm({ keyboard: true });
         }
       } else if (["j", "ArrowDown"].includes(event.key)) {
         event.preventDefault();
-        setActive(nextQuestion(row, active)?.id ?? active);
+        choose(nextQuestion(row, active)?.id ?? active);
       } else if (["k", "ArrowUp"].includes(event.key)) {
         event.preventDefault();
         const list = pending;
         const at = list.findIndex((entry) => entry.id === active);
-        if (list.length)
-          setActive(list[(at - 1 + list.length) % list.length].id);
+        if (list.length) choose(list[(at - 1 + list.length) % list.length].id);
       } else if (event.key === "g") {
         event.preventDefault();
         locate(active);
@@ -665,8 +753,12 @@ function PageCard({
         active={item.id === active}
         state={states[key] || {}}
         draft={drafts[key]}
+        global={chosenGlobal(item)}
         inputRef={item.id === active ? inputRef : undefined}
-        onSelect={(id) => setActive(id === active ? null : id)}
+        onGlobal={(value) =>
+          setGlobal((current) => ({ ...current, [key]: value }))
+        }
+        onSelect={(id) => choose(id === active ? null : id)}
         onDraft={(draft) =>
           setDrafts((current) => ({ ...current, [key]: draft }))
         }
@@ -685,7 +777,7 @@ function PageCard({
         <div className="console-card-title">
           <Card.Title>{pageTitle(row)}</Card.Title>
           <Card.Description>
-            {jobLabel(row).company || pageHost(row.url)}
+            {job.company || pageHost(row.url)}
             {row.profileName ? ` · Profile：${row.profileName}` : ""}
             {row.operator && row.operator !== "person" ? " · AI 正在操作" : ""}
           </Card.Description>
@@ -701,11 +793,13 @@ function PageCard({
       </Card.Header>
       <Card.Content className="console-card-body">
         <p className="console-status" role="status">
-          {data
-            ? data.status || (left ? `还差 ${left} 项` : "已答完，确认后继续")
-            : row.status?.text || "正在读取页面状态…"}
+          {loading
+            ? "页面正在加载…"
+            : data
+              ? data.status || (left ? `还差 ${left} 项` : "已答完，确认后继续")
+              : row.status?.text || "正在读取页面状态…"}
         </p>
-        {hasReview(row) && !data && (
+        {hasReview(row) && !data && !loading && (
           <p className="console-hint">
             这一页有待确认的答案，但暂时读不到内容。页面可能正在重新加载，稍后会自动刷新，或跳到网页查看。
           </p>
@@ -757,7 +851,11 @@ function PageCard({
           </section>
         )}
         {settled.length > 0 && (
-          <details className="console-settled">
+          <details
+            className="console-settled"
+            // An answered question the person stays on remains in view.
+            open={settled.some((item) => item.id === active) || undefined}
+          >
             <summary>已填 · {settled.length} 项</summary>
             <ol className="console-questions">{settled.map(renderQuestion)}</ol>
           </details>
@@ -765,8 +863,44 @@ function PageCard({
       </Card.Content>
       {data && (
         <Card.Footer className="console-card-footer">
+          {keyAnswers.length > 0 && (
+            <section className="console-key-answers" aria-label="关键答案">
+              <h3 className="console-group-title">关键答案</h3>
+              <ul>
+                {keyAnswers.map((entry, index) => (
+                  <li key={`${entry.fieldId}:${index}`}>
+                    <span className="console-key-question">
+                      {entry.question}
+                    </span>
+                    <span aria-hidden="true">→</span>
+                    <span className="console-answer">{entry.answer}</span>
+                    {entry.source && (
+                      <span className="console-key-source">
+                        · {entry.source}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {submit && (
+            <dl className="console-submit-facts" aria-label="将要提交">
+              <div>
+                <dt>公司</dt>
+                <dd>{job.company || pageHost(row.url) || "未知"}</dd>
+              </div>
+              <div>
+                <dt>岗位</dt>
+                <dd>{job.title}</dd>
+              </div>
+              <div>
+                <dt>Profile</dt>
+                <dd>{row.profileName || "未知"}</dd>
+              </div>
+            </dl>
+          )}
           <Button
-            ref={confirmRef}
             fullWidth
             isDisabled={
               !data.canConfirm ||
@@ -774,7 +908,12 @@ function PageCard({
               Object.values(states).some((state) => state.pending)
             }
             isPending={busy === "confirm"}
-            onPress={() => void confirm()}
+            onPress={(event) => {
+              // A key press on the button never submits; a click does.
+              const keyboard = event.pointerType === "keyboard";
+              if (submit && keyboard) notify(pointerOnly);
+              else void confirm({ keyboard });
+            }}
           >
             {confirmLabels[data.action] || "确认这些答案"}
             {editablePending.length
@@ -782,9 +921,11 @@ function PageCard({
               : ""}
           </Button>
           <p className="console-hint">
-            {editablePending.length
-              ? "可以先确认已答部分；仍有缺项时网页会停下。"
-              : "全部答完。按 Enter 确认，网页随后按你的设置继续。"}
+            {submit
+              ? `${editablePending.length ? "可以先确认已答部分；仍有缺项时网页会停下。" : "全部答完。"}提交只能用鼠标点击，按键不会提交。`
+              : editablePending.length
+                ? "可以先确认已答部分；仍有缺项时网页会停下。"
+                : "全部答完。按 Enter 确认，网页随后按你的设置继续。"}
           </p>
         </Card.Footer>
       )}
@@ -836,13 +977,21 @@ function readPreference() {
 }
 
 export function ConsoleApp() {
-  const [state, setState] = useState({ rows: [], loaded: false, error: "" });
+  const [state, setState] = useState({
+    rows: [],
+    loaded: false,
+    error: "",
+    removed: [],
+  });
   const [selected, setSelected] = useState(null);
-  const [pinned, setPinned] = useState(false);
   const [autoAdvance, setAutoAdvance] = useState(readPreference);
   const [notice, setNotice] = useState(null);
   const [preparing, setPreparing] = useState(false);
   const [drafts, setDrafts] = useState({});
+  // Set when the person opens another page; that page focuses its question.
+  const focusIntent = useRef(false);
+  // The selected page as last seen, shown while a reload clears its records.
+  const lastRow = useRef(null);
   const controller = useMemo(
     () => createConsoleController(chrome, (next) => setState(next)),
     [],
@@ -852,24 +1001,29 @@ export function ConsoleApp() {
     return () => controller.dispose();
   }, [controller]);
   const { rows } = state;
+  const removed = state.removed || [];
+  // The selected page stays while its tab is open, also while a reload
+  // briefly clears its records. Only a closed tab (or none selected yet)
+  // lets the console choose.
   useEffect(() => {
-    if (pinned && rows.some((row) => row.tabId === selected)) return;
-    setSelected(choosePage(rows, selected));
-    if (pinned) setPinned(false);
-  }, [rows]);
+    if (!state.loaded) return;
+    if (selected != null && !removed.includes(selected)) return;
+    const next = choosePage(rows, selected);
+    if (next !== selected) setSelected(next);
+  }, [rows, state.loaded]);
   useEffect(() => {
     if (!state.loaded) return;
     setDrafts((current) => {
       const next = Object.fromEntries(
-        Object.entries(current).filter(([key]) =>
-          rows.some(
-            (row) =>
-              key.startsWith(`${row.tabId}:`) &&
-              (row.review
-                ? key.startsWith(`${row.tabId}:${row.review.id}:`)
-                : row.reviewPending),
-          ),
-        ),
+        Object.entries(current).filter(([key]) => {
+          const tabId = Number(key.split(":")[0]);
+          const row = rows.find((entry) => entry.tabId === tabId);
+          // A reloading page keeps the person's typing; a closed one drops it.
+          if (!row) return !removed.includes(tabId);
+          return row.review
+            ? key.startsWith(`${tabId}:${row.review.id}:`)
+            : row.reviewPending;
+        }),
       );
       return Object.keys(next).length === Object.keys(current).length
         ? current
@@ -887,13 +1041,20 @@ export function ConsoleApp() {
     setNotice({ text, error });
     clearTimeout(noticeTimer.current);
     // Confirmations fade; errors stay until the next notice.
-    if (!error) {
-      setPinned(false);
-      noticeTimer.current = setTimeout(() => setNotice(null), 6000);
-    }
+    if (!error) noticeTimer.current = setTimeout(() => setNotice(null), 6000);
+  };
+  const open = (tabId) => {
+    if (tabId === selected) return;
+    focusIntent.current = true;
+    setSelected(tabId);
   };
   const ordered = orderPages(rows);
-  const row = rows.find((entry) => entry.tabId === selected) || null;
+  const live = rows.find((entry) => entry.tabId === selected) || null;
+  useEffect(() => {
+    if (live) lastRow.current = live;
+  });
+  const row =
+    live || (lastRow.current?.tabId === selected ? lastRow.current : null);
   const summary = consoleSummary(rows);
   const candidates = rows.filter(
     (entry) =>
@@ -934,9 +1095,7 @@ export function ConsoleApp() {
       event.preventDefault();
       const at = ordered.findIndex((entry) => entry.tabId === selected);
       const step = event.key === "]" ? 1 : -1;
-      const next = ordered[(at + step + ordered.length) % ordered.length];
-      setSelected(next.tabId);
-      setPinned(true);
+      open(ordered[(at + step + ordered.length) % ordered.length].tabId);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
@@ -1020,7 +1179,7 @@ export function ConsoleApp() {
         <div className="console-empty">
           <Spinner aria-label="正在读取" />
         </div>
-      ) : !rows.length ? (
+      ) : !rows.length && !row ? (
         <div className="console-empty">
           <p>还没有打开的投递页面。</p>
           <p className="console-hint">
@@ -1029,34 +1188,30 @@ export function ConsoleApp() {
         </div>
       ) : (
         <div className="console-layout">
-          <PageList
-            rows={rows}
-            selected={selected}
-            onSelect={(tabId) => {
-              setSelected(tabId);
-              setPinned(true);
-            }}
-          />
+          <PageList rows={rows} selected={selected} onSelect={open} />
           <section className="console-main" aria-label="当前页面">
             {row ? (
               <PageCard
                 key={row.tabId}
                 row={row}
+                loading={!live}
                 controller={controller}
                 autoAdvance={autoAdvance}
                 notify={notify}
                 drafts={drafts}
                 setDrafts={setDrafts}
+                focusIntent={focusIntent}
                 onConfirmed={(tabId) => {
                   const next = orderPages(rows).find(
                     (entry) => entry.tabId !== tabId && hasReview(entry),
                   );
-                  if (next) {
-                    setSelected(next.tabId);
-                    setPinned(true);
-                  }
+                  if (next) open(next.tabId);
                 }}
               />
+            ) : selected != null ? (
+              <p className="console-status" role="status">
+                页面正在加载…
+              </p>
             ) : (
               <p className="console-hint">选择左侧的页面。</p>
             )}
@@ -1064,9 +1219,9 @@ export function ConsoleApp() {
               <summary>快捷键</summary>
               <p>
                 <Kbd>1</Kbd>–<Kbd>9</Kbd> 选择 · <Kbd>↵</Kbd>{" "}
-                保留当前答案或确认本页 · <Kbd>J</Kbd>/<Kbd>K</Kbd> 上下题 ·{" "}
-                <Kbd>[</Kbd>/<Kbd>]</Kbd> 上下页 · <Kbd>G</Kbd> 跳到网页 ·{" "}
-                <Kbd>⌥⇧J</Kbd> 从任意页面回到答题台
+                保留当前答案或确认本页（提交只能用鼠标点击） · <Kbd>J</Kbd>/
+                <Kbd>K</Kbd> 上下题 · <Kbd>[</Kbd>/<Kbd>]</Kbd> 上下页 ·{" "}
+                <Kbd>G</Kbd> 跳到网页 · <Kbd>⌥⇧J</Kbd> 从任意页面回到答题台
               </p>
             </details>
           </section>

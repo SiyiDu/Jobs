@@ -22,7 +22,10 @@ def test_crud_contract_and_restart(subject):
     first=p.save(profile())
     second=p.save(profile('ML'))
     p=Profiles(Store(s.path))
-    assert p.list()==[{'id':first['id'],'profileName':'SWE'},{'id':second['id'],'profileName':'ML'}]
+    assert [{k:row[k] for k in ('id','profileName','tag','isDefault','resumeFileName')} for row in p.list()]==[
+        {'id':first['id'],'profileName':'SWE','tag':None,'isDefault':False,'resumeFileName':None},
+        {'id':second['id'],'profileName':'ML','tag':None,'isDefault':False,'resumeFileName':None}]
+    assert [row['last_sync'] for row in p.list()]==[first['last_sync'],second['last_sync']]
     assert p.get(first['id'])['profile']==profile()
     assert p.get(first['id'])['last_sync']==first['last_sync']
     deleted=p.delete(second['id'],expected_sync=second['last_sync'])
@@ -72,3 +75,29 @@ def test_profile_http_requires_explicit_pair_scope(subject):
         created=c.post('/api/extension/profiles',json={'profile':profile()},headers=headers)
         assert created.status_code==200 and 'last_sync' in created.json()
         assert c.get('/api/jobs',headers=headers).status_code==401
+
+def test_answer_content_begins_where_facts_or_notes_last_changed(subject):
+    s,_,p=subject;first=p.save(profile())
+    since=lambda record: p.answer_version(first['id'],record['last_sync'])['since']
+    renamed=p.save(profile('Renamed'),profile_id=first['id'],expected_sync=first['last_sync'])
+    resumed=p.save({**profile('Renamed'),'resumeData':{'fileName':'synthetic.pdf'}},profile_id=first['id'],expected_sync=renamed['last_sync'])
+    assert since(renamed)==since(resumed)==first['last_sync']
+    assert p.answer_version(first['id'],first['last_sync'])['digest']==p.answer_version(first['id'],resumed['last_sync'])['digest']
+    noted=p.save({**profile('Renamed'),'resumeData':{'fileName':'synthetic.pdf'},'applicationData':{'aiNotes':'Synthetic note'}},
+                 profile_id=first['id'],expected_sync=resumed['last_sync'])
+    assert since(noted)==noted['last_sync']
+    # A pinned older revision whose answer content differs keeps its own revision as the boundary.
+    assert since(resumed)==resumed['last_sync']
+
+def test_unknown_answer_history_counts_as_the_current_revision(subject):
+    s,_,p=subject;first=p.save(profile())
+    renamed=p.save(profile('Renamed'),profile_id=first['id'],expected_sync=first['last_sync'])
+    # An older image saves without the sidecar table, or the table is new.
+    with s.connect(True) as c:c.execute('DELETE FROM profile_answer_versions')
+    p=Profiles(s)
+    assert p.answer_version(first['id'],renamed['last_sync'])['since']==renamed['last_sync']
+    with s.connect(True) as c:
+        c.execute("UPDATE owner_profiles SET last_sync='rolled-back' WHERE id=?",(first['id'],))
+    assert p.answer_version(first['id'],'rolled-back')['since']=='rolled-back'
+    again=p.save(profile('Again'),profile_id=first['id'],expected_sync='rolled-back')
+    assert p.answer_version(first['id'],again['last_sync'])['since']=='rolled-back'

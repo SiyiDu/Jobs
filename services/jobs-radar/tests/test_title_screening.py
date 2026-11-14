@@ -32,7 +32,7 @@ def test_title_exclusions_are_atomic_visible_in_recycle_and_never_resurrect(tmp_
     with store.connect(True) as c:
         c.execute('UPDATE job_screening SET expires_at=?',(time.time()-1,))
     store.ingest('simplify:internship',rows,'resync',scoped_only=True)
-    assert board.list(kind='internship',view='trash')['total']==0
+    assert board.list(kind='internship',view='trash')['total']==2
     assert board.list(kind='internship')['total']==1
     with store.connect() as c:
         assert c.execute("SELECT count(*) FROM audit WHERE actor='sync-title-rule'").fetchone()[0]==2

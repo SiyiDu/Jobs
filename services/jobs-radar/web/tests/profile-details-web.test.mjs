@@ -4,12 +4,12 @@ import {build} from 'esbuild';
 import {JSDOM,VirtualConsole} from 'jsdom';
 import {fileURLToPath} from 'node:url';
 const dir=fileURLToPath(new URL('..',import.meta.url));
-const bundle=(await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {Profile} from './src/manage/Profile';import {store} from './src/manage/store';import {defaultProfile,blankEducation} from './src/manage/model';globalThis.fixture={store,defaultProfile,blankEducation,render:()=>createRoot(document.getElementById('root')).render(<Profile/>)};`,resolveDir:dir,loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
+const bundle=(await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {Profile} from './src/manage/Profile';import {store} from './src/manage/store';import {defaultProfile,blankEducation} from './src/manage/model';globalThis.fixture={store,defaultProfile,blankEducation,render:(id)=>createRoot(document.getElementById('root')).render(<Profile id={id}/>)};`,resolveDir:dir,loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
 const tick=()=>new Promise(r=>setTimeout(r,35));
 async function until(p){for(let i=0;i<70&&!p();i++)await tick();assert(p(),'condition did not become true');}
 async function fixture(overrides={}){
  const errors=[],writes=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));vc.on('error',e=>errors.push(String(e)));
- const dom=new JSDOM('<html><body><div id="root"></div></body></html>',{url:'https://fixture.invalid/#/profile',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
+ const dom=new JSDOM('<html><body><div id="root"></div></body></html>',{url:'https://fixture.invalid/#/profile/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
  const w=dom.window;w.structuredClone=structuredClone;w.AbortSignal=AbortSignal;w.CSS={supports:()=>false,escape:v=>String(v)};w.matchMedia=()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});w.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};w.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};w.HTMLElement.prototype.scrollIntoView=()=>{};w.HTMLElement.prototype.scrollTo=()=>{};w.Element.prototype.getAnimations=()=>[];
  w.eval(bundle);const {store,defaultProfile,blankEducation}=w.fixture;
  const profile=structuredClone(defaultProfile);profile.profileName='Newgrad';profile.educationData=[{...blankEducation,school:'Example University',endDate:'2027-05',currentlyAttending:true}];
@@ -18,7 +18,7 @@ async function fixture(overrides={}){
  store.state={...store.state,loading:false,authenticated:true,current:record,profiles:[{id:record.id,profileName:'Newgrad'}]};
  w.TextEncoder=TextEncoder;
  w.fetch=async(url,init)=>{assert(url.startsWith('/api/manage/profiles'));const req=init.body?JSON.parse(init.body):{};let value,status=200;if(init.method==='PUT'){writes.push({id:record.id,...req});if(fail){status=409;value={error:'Profile version conflict'};}else value={id:record.id,last_sync:'v'+(writes.length+1)};}else value=[{id:record.id,profileName:'Newgrad'}];return{ok:status===200,status,json:async()=>value};};
- w.fixture.render();await until(()=>w.document.body.textContent.includes('默认答案'));
+ w.fixture.render(record.id);await until(()=>w.document.body.textContent.includes('默认答案'));
  return{w,dom,errors,writes,store,fail:()=>{fail=true;}};
 }
 async function click(h,text){const b=[...h.w.document.querySelectorAll('button, [role=tab]')].find(b=>b.textContent.trim()===text||b.getAttribute('aria-label')===text);assert(b,'button '+text);b.click();await tick();await tick();}

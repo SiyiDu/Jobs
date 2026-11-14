@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 process.env.TZ='America/Los_Angeles';
 const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/date-window.ts',import.meta.url))],bundle:true,write:false,format:'esm',platform:'node'});
-const {addedRange,normalizeDateWindow,dateWindowLabel}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const {addedRange,normalizeDateWindow,dateWindowLabel,weekStart}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 test('today and last seven local days retain inclusive boundaries across daylight saving',t=>{
  t.mock.timers.enable({apis:['Date'],now:new Date('2026-03-09T19:00:00Z')});
  const day=addedRange('2026-03-08');assert.equal(Number(day.added_before)-Number(day.added_since),23*3600);
@@ -22,4 +22,13 @@ test('compact labels retain the year for older and cross-year ranges',t=>{
  assert.equal(dateWindowLabel('2025-12-30/2026-01-02'),'2025/12/30 – 2026/01/02');
  assert.equal(normalizeDateWindow('2026-10-02/2026-09-29'),'');
  assert.deepEqual(addedRange(''),{});
+});
+test('a week starts on Monday at local midnight, across daylight saving',()=>{
+ for(const [now,monday] of [
+  ['2026-10-11T06:00:00Z','2026-10-05T07:00:00.000Z'],
+  ['2026-10-12T06:59:00Z','2026-10-05T07:00:00.000Z'],
+  ['2026-10-12T07:00:00Z','2026-10-12T07:00:00.000Z'],
+  ['2026-11-01T20:00:00Z','2026-10-26T07:00:00.000Z'],
+  ['2026-11-03T20:00:00Z','2026-11-02T08:00:00.000Z'],
+ ])assert.equal(weekStart(new Date(now)).toISOString(),monday,now);
 });

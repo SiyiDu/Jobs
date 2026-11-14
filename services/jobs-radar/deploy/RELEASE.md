@@ -248,6 +248,25 @@ Full database backup verification and recovery retain their row fingerprints,
 integrity and attachment checks with a 15-minute execution deadline; other
 auxiliary jobs keep the 5-minute default. CPU and memory limits are unchanged.
 
+## Extension and service order
+
+A release that adds request fields or management documents ships the service
+first, then the extension (`npm run update` in `extensions/speedyapply-local`
+and a reload), before the person uses the new website controls. Until the
+extension is reloaded, an older extension ignores what it does not know (it
+still binds a job through `jobsKindProfiles`, the tag defaults' projection). The extension tolerates an older service, so a parallel
+`npm run update` before the release, or `--rollback` after one, keeps filling:
+answer requests drop to answer protocol 3 (a stale saved answer is asked anew),
+and receipts are resent without their Profile snapshot
+(`profile_version`, `resume_name`, `resume_sha256`).
+
+What a compatible rollback does not keep: the older image rewrites an
+application record from its own fields when it records a receipt or an owner
+edit, so the record's `profileSnapshot` (the Profile version and resume a
+submission used) is dropped for those records, and after the next upgrade a
+later receipt's snapshot takes its place. Profile tags survive; kind bindings
+the older 投递资料对应 card wrote become the tags' defaults at the next startup.
+
 ## Release retention
 
 Every release writes a full pre-change database copy, a code archive, a staged

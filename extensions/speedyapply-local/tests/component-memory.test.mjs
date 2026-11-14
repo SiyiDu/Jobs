@@ -25,6 +25,7 @@ function observe(h) {
       : "/en-US/jobs/job/Test/Role_R123/apply",
   );
   const records = [],
+    renewed = [],
     handlers = {};
   const add = h.doc.addEventListener.bind(h.doc);
   h.doc.addEventListener = (type, listener, ...rest) => {
@@ -46,8 +47,12 @@ function observe(h) {
       return Promise.resolve();
     },
     () => h.root,
+    (rows) => {
+      renewed.push(...JSON.parse(JSON.stringify(rows)));
+      return Promise.resolve({ ok: true });
+    },
   );
-  return { records, handlers, memory };
+  return { records, renewed, handlers, memory };
 }
 const settle = async () => {
   await Promise.resolve();
@@ -83,6 +88,90 @@ test("automatic component multiselect does not learn intermediate or final answe
         jobKey: h.w.JobsJobMatch.key(h.w.location.href),
       },
     ]);
+  } finally {
+    h.close();
+  }
+});
+
+for (const [choice, saved] of [
+  [
+    { scope: "global", via: "review" },
+    { scope: "global", via: "review" },
+  ],
+  [{ scope: "company" }, {}],
+])
+  test(`a reviewed answer carries ${saved.scope || "no"} scope when the page asks for ${choice.scope}`, async () => {
+    const h = await fixture("eightfold-choice", { multi: true });
+    try {
+      h.w.history.replaceState(null, "", "/careers?pid=123");
+      const { records, memory } = observe(h),
+        row = h.reader.scan()[0];
+      await h.reader.apply(row, ["Daytime"]);
+      memory.remember(row.public.question, h.control, {
+        requireReview: true,
+        ...choice,
+      });
+      memory.confirmReview([h.control]);
+      await settle();
+      assert.deepEqual(
+        records.map(({ response, scope, via }) => ({ response, scope, via })),
+        [{ response: "Daytime", scope: undefined, via: undefined, ...saved }],
+      );
+    } finally {
+      h.close();
+    }
+  });
+
+test("an unchanged preselected saved answer is renewed only for the person, never learned anew", async () => {
+  const h = await fixture("eightfold-choice", { multi: true });
+  try {
+    h.w.history.replaceState(null, "", "/careers?pid=123");
+    const { records, renewed, memory } = observe(h);
+    await h.reader.apply(h.reader.scan()[0], ["Daytime"]);
+    memory.reconfirm([
+      { node: h.control, savedKey: "saved-1", value: ["Daytime"] },
+    ]);
+    await settle();
+    assert.deepEqual(renewed, [
+      {
+        savedKey: "saved-1",
+        value: ["Daytime"],
+        response: "Daytime",
+        operatorEpoch: "fixture",
+      },
+    ]);
+    h.w.JobsOperator.update({ mode: "agent", epoch: "agent-run" });
+    memory.reconfirm([
+      { node: h.control, savedKey: "saved-1", value: ["Daytime"] },
+    ]);
+    await settle();
+    assert.equal(renewed.length, 1);
+    memory.flush();
+    await settle();
+    assert.deepEqual(records, []);
+  } finally {
+    h.close();
+  }
+});
+
+test("a saved answer is renewed only while the page still shows the value it was given", async () => {
+  const h = await fixture("eightfold-choice", { multi: true });
+  try {
+    h.w.history.replaceState(null, "", "/careers?pid=123");
+    const { renewed, memory } = observe(h);
+    await h.reader.apply(h.reader.scan()[0], ["Daytime"]);
+    // The card offered Nighttime; the page now shows something else.
+    memory.reconfirm([
+      { node: h.control, savedKey: "saved-1", value: ["Nighttime"] },
+    ]);
+    await settle();
+    assert.deepEqual(renewed, []);
+    memory.reconfirm([
+      { node: h.control, savedKey: "saved-1", value: ["Daytime"] },
+    ]);
+    await settle();
+    assert.equal(renewed.length, 1);
+    assert.deepEqual(Array.from(renewed[0].value), ["Daytime"]);
   } finally {
     h.close();
   }

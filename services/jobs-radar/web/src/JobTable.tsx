@@ -1,10 +1,19 @@
 import { useState } from "react";
 import { Button, Chip, Modal, buttonVariants } from "@heroui/react";
-import { safe, names, salaryText, type Job, type UndoTarget } from "./job-board-model";
+import {
+  safe,
+  names,
+  salaryText,
+  removalLabel,
+  type Job,
+  type UndoTarget,
+} from "./job-board-model";
 import type { JobKind } from "./JobWorkspace";
 import { JobList } from "./JobList";
 import { ActionMenu, type MenuAction } from "./ListControls";
 import { listDate as date } from "./list-date";
+import { useManagement } from "./manage/store";
+import { defaultProfile } from "./manage/profile-choice";
 const sources = (job: Job) =>
   job.sources.map((source) => names[source] || source).join(" · ");
 function ScreeningBadge({ job }: { job: Job }) {
@@ -66,6 +75,9 @@ export function JobTable({
   open: (type: "trash", job: Job) => unknown;
 }) {
   const [detail, setDetail] = useState<Job | null>(null);
+  const { profiles } = useManagement();
+  // Every job uses the default Profile of this list's kind.
+  const profile = defaultProfile(profiles, kind);
   const rows = data.jobs.map((job) => {
     const items: MenuAction[] = [
       { id: "details", label: "查看详情", onAction: () => setDetail(job) },
@@ -100,16 +112,32 @@ export function JobTable({
       company: job.company,
       title: job.title,
       locations: job.locations,
-      date: date(job.added_at),
+      date: date(trash ? job.review?.reviewed_at : job.added_at),
       source: `来源：${sources(job)}`,
-      badge: trash ? undefined : (
+      badge: trash ? (
+        !job.active && (
+          <Chip size="sm" variant="soft" className="job-badge">
+            <Chip.Label>来源已下架</Chip.Label>
+          </Chip>
+        )
+      ) : (
         <>
           <TierBadge job={job} />
           <ScreeningBadge job={job} />
+          {profile && job.status !== "submitted" && (
+            <span
+              className="job-badge job-profile text-muted"
+              title={`投递时使用资料：${profile.profileName}`}
+            >
+              {profile.profileName}
+            </span>
+          )}
         </>
       ),
       extra: trash ? (
-        <span title={job.review?.detail}>{job.review?.detail || "已删除"}</span>
+        <span title={job.review?.detail || undefined}>
+          {removalLabel(job.review?.reason)}
+        </span>
       ) : advisedAgainst ? (
         <span title={job.tier_reasons.map((r) => r.quote).join("\n")}>
           {job.tier_reasons.map((r) => r.label).join("；")}
@@ -155,14 +183,14 @@ export function JobTable({
         rows={rows}
         label={
           trash
-            ? "回收站岗位列表"
+            ? "已删除岗位列表"
             : kind === "newgrad"
               ? "全职岗位列表"
               : "实习岗位列表"
         }
-        dateLabel="收录日期"
-        extraLabel={trash ? "删除原因" : advisedAgainst ? "不建议原因" : "薪资"}
-        empty={trash ? "回收站暂无岗位" : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
+        dateLabel={trash ? "删除时间" : "收录日期"}
+        extraLabel={trash ? "删除规则" : advisedAgainst ? "不建议原因" : "薪资"}
+        empty={trash ? "没有已删除的岗位" : advisedAgainst ? "没有不建议的岗位" : "当前筛选下没有岗位"}
       />
       <Modal.Backdrop
         isOpen={!!detail}
@@ -189,11 +217,26 @@ export function JobTable({
                   <dd>
                     {sources(detail)}
                     {detail.group === "faang" ? " · FAANG+" : ""}
+                    {trash && !detail.active ? " · 已下架" : ""}
                   </dd>
                   <dt className="text-muted">收录日期</dt>
                   <dd>{date(detail.added_at)}</dd>
+                  {!trash && profile && (
+                    <>
+                      <dt className="text-muted">资料</dt>
+                      <dd>{profile.profileName}</dd>
+                    </>
+                  )}
                   <dt className="text-muted">发布日期</dt>
                   <dd>{date(detail.posted_at)}</dd>
+                  {trash && (
+                    <>
+                      <dt className="text-muted">删除时间</dt>
+                      <dd>{date(detail.review?.reviewed_at)}</dd>
+                      <dt className="text-muted">删除规则</dt>
+                      <dd>{removalLabel(detail.review?.reason)}</dd>
+                    </>
+                  )}
                   {detail.salary && (
                     <>
                       <dt className="text-muted">薪资</dt>
@@ -210,19 +253,6 @@ export function JobTable({
                     <span className="block text-muted">{r.quote}</span>
                   </p>
                 ))}
-                {trash && (
-                  <p className="text-sm text-muted">
-                    剩余{" "}
-                    {Math.max(
-                      0,
-                      Math.ceil(
-                        ((detail.review?.expires_at || 0) - Date.now() / 1000) /
-                          3600,
-                      ),
-                    )}{" "}
-                    小时可恢复
-                  </p>
-                )}
                 {detail.review?.evidence?.map((e, i) => (
                   <a
                     key={i}
