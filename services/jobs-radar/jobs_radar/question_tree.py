@@ -4,11 +4,15 @@ While the switch is off (the default), question_types.py names the question
 each field asks, as before. While it is on, round 1 names the type of question
 among the types of question-tree.json and other, and round 2 judges the details
 of that type that decide which existing rule answers it (which part, which
-time, which country...); every detail can be not stated. A field is named only
-when every judgment is at least THRESHOLD. Its type and details then name one
-type of question-types.json, so the extension answers it with that type's
-existing rule, or none, so it goes to the answer service. The reply has the
-same shape in both modes.
+time, which country...); every detail can be not stated. Choices of a detail
+that always lead to the same existing type form one group, and a detail's
+confidence is its group's probability, so a judgment split between such
+choices (a part not stated or the full name, now or in the future) is not
+uncertain. A field is named only when the type and every deciding detail are
+at least THRESHOLD. Its type and details then name one type of
+question-types.json, so the extension answers it with that type's existing
+rule, or none, so it goes to the answer service. The reply has the same shape
+in both modes.
 
 Each round is judged once per field text and policy and remembered under its
 own judgment, apart from the single-round judgments, so switching back and
@@ -54,10 +58,6 @@ DETAIL_GUIDANCE = ('You read one field of a job application form and the type of
                    'section, control and options. When the field does not state it, choose not stated.')
 DETAIL_SUBJECT = 'Each question gives one form field, the type of question it asks, and what to judge about it.'
 POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, CHOICES], sort_keys=True).encode()).hexdigest()[:16]
-# What round 2 shows the model; the maps and replay labels are not part of it.
-_SHOWN = [[item['id'], item['question'], [[detail['id'], detail['question'], [choice[:2] for choice in detail['choices']]]
-                                          for detail in item['details']]] for item in TREE['types']]
-DETAIL_POLICY = hashlib.sha256(json.dumps([MODEL, DETAIL_GUIDANCE, DETAIL_SUBJECT, _SHOWN], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def enabled(store):
@@ -92,6 +92,36 @@ def mapped(type_id, values):
     return None
 
 
+def groups(type_id, detail):
+    """The detail's choices grouped by the map rows each one meets: choices of
+    one group lead to the same existing type whatever the other details are."""
+    found = {}
+    for value, *_ in detail['choices']:
+        rows = tuple(value in _values(when[detail['id']]) if detail['id'] in when else None for when, _ in TYPES[type_id]['maps'])
+        found.setdefault(rows, []).append(value)
+    return list(found.values())
+
+
+def grouped(type_id, detail, row):
+    """(choice, confidence) from a round-2 answer {'choice', 'confidence',
+    'probabilities'}: the most probable group of choices, its most probable
+    choice, and the group's probability."""
+    if row is None: return None
+    probabilities = row['probabilities']
+    mass = lambda group: sum(probabilities.get(value, 0.0) for value in group)
+    best = max(groups(type_id, detail), key=mass)
+    return max(best, key=lambda value: probabilities.get(value, 0.0)), round(min(mass(best), 1.0), 6)
+
+
+# What round 2 shows the model, and the groups its stored confidence is
+# computed over; the replay labels are not part of it.
+_SHOWN = [[item['id'], item['question'], [[detail['id'], detail['question'], [choice[:2] for choice in detail['choices']]]
+                                          for detail in item['details']]] for item in TREE['types']]
+_GROUPS = {type_id: {detail['id']: groups(type_id, detail) for detail in deciding(type_id)} for type_id in TYPES}
+DETAIL_POLICY = hashlib.sha256(json.dumps([MODEL, DETAIL_GUIDANCE, DETAIL_SUBJECT, _SHOWN, _GROUPS],
+                                          sort_keys=True).encode()).hexdigest()[:16]
+
+
 def detail_text(text, type_id, detail):
     """The text judged for one detail of a field, which is also its remembered input."""
     return f"{text}\nType: {TYPES[type_id]['question']}\nJudge: {detail['question']}"
@@ -113,24 +143,40 @@ def _remembered(store, judgment, policy, inputs):
     return known
 
 
-def ask_batched(client, guidance, subject, questions):
-    """{input: answer} for [(input, choices)], BATCH questions per request."""
-    answers = {}
+def ask_rows(client, guidance, subject, questions):
+    """{input: {'choice', 'confidence', 'probabilities'} or None} for [(input, choices)], BATCH questions per request."""
+    rows = {}
     for start in range(0, len(questions), BATCH):
         part = questions[start:start + BATCH]
         asked = [decisions.choice(f'q{index}', text, choices) for index, (text, choices) in enumerate(part)]
-        answers |= dict(zip((text for text, _ in part), decisions.ask(client, guidance, subject, asked)))
-    return answers
+        rows |= dict(zip((text for text, _ in part), decisions.answers(client, guidance, subject, asked)))
+    return rows
+
+
+def ask_batched(client, guidance, subject, questions):
+    """{input: (choice, confidence) or None} for [(input, choices)]."""
+    return {text: (row['choice'], row['confidence']) if row else None
+            for text, row in ask_rows(client, guidance, subject, questions).items()}
 
 
 def ask_types(client, texts):
     return ask_batched(client, GUIDANCE, SUBJECT, [(text, CHOICES) for text in texts])
 
 
+def ask_detail_rows(client, items):
+    """{detail input: answer row} for [(field text, type id, detail)]."""
+    return ask_rows(client, DETAIL_GUIDANCE, DETAIL_SUBJECT,
+                    [(detail_text(text, type_id, detail), _detail_choices(detail)) for text, type_id, detail in items])
+
+
 def ask_details(client, items):
-    """{detail input: answer} for [(field text, type id, detail)]."""
-    return ask_batched(client, DETAIL_GUIDANCE, DETAIL_SUBJECT,
-                       [(detail_text(text, type_id, detail), _detail_choices(detail)) for text, type_id, detail in items])
+    """{detail input: grouped answer} for [(field text, type id, deciding detail)]."""
+    rows = ask_detail_rows(client, items)
+    answers = {}
+    for text, type_id, detail in items:
+        key = detail_text(text, type_id, detail)
+        answers[key] = grouped(type_id, detail, rows.get(key))
+    return answers
 
 
 def _judged(store, judgment, policy, inputs, ask):
@@ -216,5 +262,5 @@ def asked_types_active(store):
     return (asked_types if enabled(store) else question_types.asked_types)(store)
 
 
-__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding', 'outcome',
-           'TREE', 'THRESHOLD', 'ScreeningError']
+__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding', 'groups',
+           'grouped', 'outcome', 'TREE', 'THRESHOLD', 'ScreeningError']

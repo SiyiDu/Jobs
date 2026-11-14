@@ -23,7 +23,7 @@
      "maps": [[{"part": "full"}, "full_address"], [{"part": "line1"}, "address_line1"], [{"part": "line2"}, "address_line2"], [{"part": "city"}, "city"], [{"part": "state"}, "state"], [{"part": "postal"}, "postal_code"], [{"part": "country"}, "country_of_residence"], [{"part": ["city_state", "city_state_country"]}, "current_location"], [{"part": "city_state_postal"}, "moving_from_location"]]},
     {"id": "link", "question": "A link to the applicant's LinkedIn, GitHub, personal website or portfolio, or to another profile such as Twitter or Facebook.",
      "details": [
-       {"id": "site", "question": "Which site the link is for.", "choices": [["linkedin", "LinkedIn"], ["github", "GitHub"], ["website", "a personal website or portfolio, or a website the field does not name", ["personal website or portfolio"]], ["other_site", "a named site other than LinkedIn and GitHub, such as Twitter, X, Facebook or Instagram", ["another site"]], ["not_stated", "not stated"]]}
+       {"id": "site", "question": "Which site the link is for.", "choices": [["linkedin", "LinkedIn"], ["github", "GitHub"], ["website", "a personal website or portfolio, including a field that asks for a website without naming one", ["personal website or portfolio"]], ["other_site", "a named site other than LinkedIn and GitHub, such as Twitter, X, Facebook or Instagram", ["another site"]], ["not_stated", "a link or URL that does not say what it is for", ["not stated"]]]}
      ],
      "maps": [[{"site": "linkedin"}, "linkedin"], [{"site": "github"}, "github"], [{"site": "website"}, "personal_website"]]},
     {"id": "pronouns", "question": "The applicant's pronouns.",
@@ -32,7 +32,7 @@
     {"id": "work_authorization", "question": "Whether the applicant is legally authorized or eligible to work in a country, or can show proof of it. A question about working without sponsorship is a sponsorship question.",
      "details": [
        {"id": "country", "question": "Which country the field asks about.", "choices": [["us", "United States"], ["another", "another country"], ["several", "several countries or any posted location"], ["job_country", "the country of the job"], ["not_stated", "not stated"]]},
-       {"id": "condition", "question": "Which condition the field adds to the authorization.", "choices": [["proof", "whether they can show documents that prove it", ["can show proof"]], ["any_employer", "for any employer or without restriction"], ["another", "another condition they must meet, such as without sponsorship or full time", ["another condition"]], ["not_stated", "not stated"]]}
+       {"id": "condition", "question": "Which condition the field adds to the authorization.", "choices": [["proof", "whether they can show documents that prove it", ["can show proof"]], ["any_employer", "for any employer or without restriction"], ["another", "another condition they must meet, such as without sponsorship or full time", ["another condition"]], ["not_stated", "no condition: only whether they are authorized or eligible, or hold a permit to work", ["not stated"]]]}
      ],
      "maps": [[{"condition": ["proof", "any_employer", "another"]}, null], [{"country": "several"}, null], [{}, "work_authorization"]]},
     {"id": "sponsorship", "question": "Whether the applicant needs or will need visa or employer sponsorship to work, or can work or is authorized to work without it.",
@@ -65,7 +65,7 @@
      "maps": [[{"which": ["major", "not_stated"]}, "field_of_study"]]},
     {"id": "degree", "question": "The applicant's degree or level of education: being pursued, completed, or the highest.",
      "details": [
-       {"id": "scope", "question": "Which degree the field asks for.", "choices": [["enrolled", "being pursued now"], ["completed", "highest completed"], ["including_current", "highest including one being pursued"], ["highest", "the highest, without saying whether one being pursued counts", ["highest"]], ["not_stated", "not stated"]]}
+       {"id": "scope", "question": "Which degree the field asks for.", "choices": [["enrolled", "being pursued now"], ["completed", "the highest completed so far", ["highest completed"]], ["including_current", "the highest including one being pursued, such as the level they will hold once they graduate", ["highest including one being pursued"]], ["highest", "the highest, without saying whether one being pursued counts", ["highest"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"scope": "enrolled"}, "degree_enrolled"], [{"scope": "completed"}, "completed_education"], [{"scope": "including_current"}, "degree_level_including_current"], [{"scope": "not_stated"}, "degree"]]},
     {"id": "education_type", "question": "The type of school or education, such as university, community college or high school.",
@@ -153,7 +153,7 @@
        {"id": "asks", "question": "What the field asks about relocation.", "choices": [["willing", "willing to relocate"], ["willing_or_nearby", "willing to relocate or already nearby"], ["assistance", "needs relocation assistance"], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"asks": ["willing", "not_stated"]}, "relocation"], [{"asks": "willing_or_nearby"}, "relocation_or_nearby"]]},
-    {"id": "onsite", "question": "Whether the applicant is willing or able to work onsite, in an office or on a hybrid schedule.",
+    {"id": "onsite", "question": "Whether the applicant is willing or able to work onsite, in an office or on a hybrid schedule. A field that also asks them to accept other terms of the job, such as full-time hours, is other.",
      "details": [],
      "maps": [[{}, "onsite"]]},
     {"id": "travel", "question": "Whether the applicant is willing to travel for the job.",

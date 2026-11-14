@@ -23,7 +23,8 @@ DETAILS = {(item['question'], detail['question']): (item['id'], detail['id'])
 def provider(types, details=None, calls=None, singles=None):
     """Round 1 names each field by its question line from `types`: (type, confidence).
     Round 2 answers {(question, detail id): (value, confidence)}; unlisted details are not stated.
-    The single round answers from `singles` when given, else from `types`."""
+    The single round answers from `singles` when given, else from `types`. An answer
+    may add its probabilities: (value, confidence, {choice: probability})."""
     details = details or {}
 
     def handler(request):
@@ -37,12 +38,15 @@ def provider(types, details=None, calls=None, singles=None):
             if guidance == question_tree.DETAIL_GUIDANCE:
                 kind = next(line.removeprefix('Type: ') for line in lines if line.startswith('Type: '))
                 judged = next(line.removeprefix('Judge: ') for line in lines if line.startswith('Judge: '))
-                chosen, confidence = details.get((asked, DETAILS[kind, judged][1]), ('not_stated', 0.97))
+                value = details.get((asked, DETAILS[kind, judged][1]), ('not_stated', 0.97))
             elif singles is not None and guidance == question_types.GUIDANCE:
-                chosen, confidence = singles.get(asked, ('other', 0.99))
+                value = singles.get(asked, ('other', 0.99))
             else:
-                chosen, confidence = types.get(asked, ('other', 0.99))
-            answers.append({'type': 'choice', 'name': question['name'], 'choice': chosen, 'confidence': confidence})
+                value = types.get(asked, ('other', 0.99))
+            chosen, confidence, *spread = value
+            answer = {'type': 'choice', 'name': question['name'], 'choice': chosen, 'confidence': confidence}
+            if spread: answer['probabilities'] = [{'value': choice, 'probability': share} for choice, share in spread[0].items()]
+            answers.append(answer)
         return httpx.Response(200, json={'answers': answers})
     return httpx.Client(transport=httpx.MockTransport(handler))
 
@@ -155,6 +159,52 @@ def test_an_unsure_type_or_detail_leaves_the_whole_field_to_the_answer_service(t
         result = question_tree.recognize(store, [field('a', 'Phone'), field('b', 'Current Company')], client)
     assert result == {'a': {'type': None, 'confidence': 0.85}, 'b': {'type': None, 'confidence': 0.8}}
     assert len(calls[1]['questions']) == 2
+
+
+def detail_of(type_id, detail_id):
+    return next(detail for detail in question_tree.TYPES[type_id]['details'] if detail['id'] == detail_id)
+
+
+def test_choices_that_always_lead_to_the_same_existing_type_form_one_group():
+    assert question_tree.groups('name', detail_of('name', 'form')) == [['legal', 'not_stated'], ['preferred']]
+    assert question_tree.groups('sponsorship', detail_of('sponsorship', 'time')) == [
+        ['now', 'future', 'now_or_future', 'not_stated'], ['another']]
+    assert question_tree.groups('sponsorship', detail_of('sponsorship', 'country')) == [
+        ['us', 'another', 'job_country', 'not_stated'], ['several']]
+    assert question_tree.groups('field_of_study', detail_of('field_of_study', 'which')) == [['major', 'not_stated'], ['minor']]
+    # Without probabilities the chosen choice keeps its own confidence.
+    assert question_tree.grouped('name', detail_of('name', 'form'),
+                                 {'choice': 'legal', 'confidence': 0.6, 'probabilities': {'legal': 0.6}}) == ('legal', 0.6)
+
+
+def test_a_detail_split_between_choices_of_one_group_is_sure_and_other_splits_are_not(tmp_path):
+    store = Store(tmp_path / 'tree.sqlite')
+    question_tree.set_enabled(store, True)
+    types = {'Last name': ('name', 0.99), 'First name': ('name', 0.99), 'Sponsorship (US)': ('sponsorship', 0.98),
+             'Sponsorship for any posted location': ('sponsorship', 0.98), 'Minor': ('field_of_study', 0.97)}
+    details = {('Last name', 'part'): ('last', 0.97),
+               ('Last name', 'form'): ('legal', 0.5, {'legal': 0.5, 'not_stated': 0.45, 'preferred': 0.05}),
+               ('First name', 'part'): ('first', 0.99),
+               ('First name', 'form'): ('legal', 0.5, {'legal': 0.5, 'preferred': 0.45, 'not_stated': 0.05}),
+               ('Sponsorship (US)', 'time'): ('now_or_future', 0.5, {'now_or_future': 0.5, 'future': 0.48, 'another': 0.02}),
+               ('Sponsorship (US)', 'country'): ('us', 0.5, {'us': 0.5, 'not_stated': 0.45, 'several': 0.05}),
+               ('Sponsorship (US)', 'direction'): ('needed', 0.99),
+               ('Sponsorship for any posted location', 'time'): ('now_or_future', 0.99),
+               ('Sponsorship for any posted location', 'country'): ('several', 0.6, {'several': 0.6, 'job_country': 0.35, 'us': 0.05}),
+               ('Sponsorship for any posted location', 'direction'): ('needed', 0.99),
+               ('Minor', 'which'): ('minor', 0.6, {'minor': 0.6, 'major': 0.3, 'not_stated': 0.1})}
+    with provider(types, details) as client:
+        result = question_tree.recognize(store, [field(key, key) for key in types], client)
+    assert result == {'Last name': {'type': 'last_name', 'confidence': 0.95},
+                      'First name': {'type': None, 'confidence': 0.55},
+                      'Sponsorship (US)': {'type': 'sponsorship', 'confidence': 0.95},
+                      'Sponsorship for any posted location': {'type': None, 'confidence': 0.6},
+                      'Minor': {'type': None, 'confidence': 0.6}}
+    # The remembered confidence is the group's, so the next page reads the same result.
+    with store.connect() as c:
+        stored = {row['input'].split('\n')[0]: (row['choice'], row['confidence']) for row in c.execute(
+            "SELECT input,choice,confidence FROM decisions WHERE judgment='question_tree_detail' AND input LIKE '%Judge: Whether the field asks for the legal%'")}
+    assert stored == {'Question: Last name': ('legal', 0.95), 'Question: First name': ('legal', 0.55)}
 
 
 def test_each_mode_keeps_its_own_records_across_switching(tmp_path):
@@ -323,6 +373,34 @@ def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypa
     assert not path.exists()
     assert set(metrics) == {'policy', 'round1', 'round1ByKind', 'round2', 'final'}
     assert set(metrics['policy']) == {'types', 'details', 'single', 'threshold'}
+
+
+def test_the_replay_lists_the_fields_only_the_tree_asks_and_where_it_stopped():
+    veteran_options = ['I identify as one or more of the classifications of protected veterans', 'I am not a veteran']
+    items = [
+        {'id': 'a', 'question': 'Last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
+        {'id': 'b', 'question': 'First name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
+        {'id': 'c', 'question': 'Relocation', 'kind': 'common', 'expected': {'type': 'relocation', 'details': {'asks': 'willing to relocate'}}},
+        {'id': 'd', 'question': 'Veteran status', 'options': veteran_options, 'control_type': 'select', 'kind': 'common',
+         'expected': {'type': 'self_identification', 'details': {'item': 'protected veteran'}}}]
+    types = {'Last name': ('name', 0.8, {'name': 0.8, 'other': 0.2}), 'First name': ('name', 0.99), 'Relocation': ('relocation', 0.99),
+             'Veteran status': ('self_identification', 0.99)}
+    details = {('First name', 'part'): ('first', 0.99), ('First name', 'form'): ('legal', 0.6, {'legal': 0.6, 'preferred': 0.4}),
+               ('Relocation', 'asks'): ('assistance', 0.95), ('Veteran status', 'item'): ('veteran', 0.95)}
+    singles = {'Last name': ('last_name', 0.99), 'First name': ('first_name', 0.99), 'Relocation': ('relocation', 0.97),
+               'Veteran status': ('veteran', 0.95)}
+    with provider(types, details, None, singles) as client:
+        final = replay(items, client)['final']
+    # The extension answers a veteran question with protected-veteran options by that rule.
+    assert final['pairs'] == {'agree/agree': 1, 'moreAsked/agree': 3}
+    rows = {row['id']: row for row in final['treeAskedSingleFilled']}
+    assert sorted(rows) == ['a', 'b', 'c']
+    assert rows['a']['tree'] == {'type': 'name', 'confidence': 0.8, 'top': [['name', 0.8], ['other', 0.2]]}
+    assert rows['a']['stuck'] == {'at': 'type'} and rows['a']['single'] == {'type': 'last_name', 'confidence': 0.99}
+    assert rows['b']['stuck'] == {'at': 'detail', 'detail': 'name.form', 'choice': 'legal', 'groupConfidence': 0.6,
+                                  'top': [['legal', 0.6], ['preferred', 0.4]]}
+    assert rows['c']['stuck'] == {'at': 'map', 'details': {'asks': 'assistance'}}
+    assert rows['c']['expected'] == ['relocation'] and rows['c']['labelDetails'] == {'asks': 'willing to relocate'}
 
 
 def test_a_provider_failure_in_round_two_keeps_round_one(tmp_path):

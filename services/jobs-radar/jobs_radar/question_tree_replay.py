@@ -22,8 +22,13 @@ different types. A final result that differs is one of: moreAsked (the answer
 service where code was expected: asked, never wrong), codeNotExpected (code
 where the answer service was expected) or differentCode (code of another
 type: a possible wrong fill). Details that differ but reach the same final
-type agree.
+type agree, and a final type counts as the type the extension applies it as
+(applied). treeAskedSingleFilled lists every field the tree asks while the
+single round fills it as labelled, with where the tree stopped: the type, a
+deciding detail (its group's confidence and the most probable choices) or the
+map.
 """
+import re
 from collections import Counter, defaultdict
 from itertools import product
 
@@ -36,6 +41,9 @@ DIFFERENCES = 80
 SAME = {'current_school': 'school'}
 RULES = {item['id']: item['rule'] for item in question_types.CATALOG['types']}
 OUTCOMES = ('agree', 'moreAsked', 'codeNotExpected', 'differentCode', 'undetermined')
+# The extension answers a veteran question whose options name protected veterans
+# with the protected-veteran rule (profile-answers.js).
+PROTECTED = re.compile(r'\bprotected veterans?\b', re.I)
 
 
 def _field(item):
@@ -95,10 +103,41 @@ def expected_final(item):
     return None if left_out and len(finals) > 1 else finals
 
 
+def applied(final, item):
+    """The type the extension applies a final type as for this field."""
+    if final == 'veteran' and any(PROTECTED.search(option) for option in item.get('options') or []): return 'protected_veteran'
+    return final
+
+
 def single_final(answer):
     """Where the single round sends a field: its type when named with confidence and given a rule."""
     if not answer or answer[1] < question_types.THRESHOLD or answer[0] == question_types.OTHER: return None
     return SAME.get(answer[0], answer[0]) if RULES.get(answer[0]) is not None else None
+
+
+def _pair(row):
+    return (row['choice'], row['confidence']) if row else None
+
+
+def _top(row, count=3):
+    if not row: return []
+    ranked = sorted(row['probabilities'].items(), key=lambda item: -item[1])[:count]
+    return [[choice, round(probability, 3)] for choice, probability in ranked]
+
+
+def _stuck(text, row, rows, grouped):
+    """Where the tree stopped for a field it sends to the answer service."""
+    type_id = tree.named(_pair(row))
+    if type_id is None: return {'at': 'type'}
+    values = {}
+    for detail in tree.deciding(type_id):
+        key = tree.detail_text(text, type_id, detail)
+        answer = grouped.get(key)
+        if not answer or answer[1] < tree.THRESHOLD:
+            return {'at': 'detail', 'detail': f"{type_id}.{detail['id']}", 'choice': answer[0] if answer else None,
+                    'groupConfidence': round(answer[1], 3) if answer else None, 'top': _top(rows.get(key))}
+        values[detail['id']] = answer[0]
+    return {'at': 'map', 'details': values}
 
 
 def outcome_of(final, expected):
@@ -122,9 +161,11 @@ def replay(items, client):
     if not isinstance(items, list) or not items: raise ValueError('questions')
     texts = [question_types.field_text(_field(item)) for item in items]
     unique = sorted(set(texts))
-    types = tree.ask_types(client, unique)
-    singles = tree.ask_batched(client, question_types.GUIDANCE, question_types.SUBJECT,
-                               [(text, question_types.CHOICES) for text in unique])
+    type_rows = tree.ask_rows(client, tree.GUIDANCE, tree.SUBJECT, [(text, tree.CHOICES) for text in unique])
+    single_rows = tree.ask_rows(client, question_types.GUIDANCE, question_types.SUBJECT,
+                                [(text, question_types.CHOICES) for text in unique])
+    types = {text: _pair(row) for text, row in type_rows.items()}
+    singles = {text: _pair(row) for text, row in single_rows.items()}
     rounds = defaultdict(lambda: {'questions': 0, 'agree': 0, 'agreeConfident': 0, 'confidentDisagree': 0})
     disagreements, agreed = [], []
     for item, text in zip(items, texts):
@@ -150,7 +191,9 @@ def replay(items, client):
     final_asked = {tree.detail_text(text, type_id, detail): (text, type_id, detail)
                    for text in unique if (type_id := tree.named(types.get(text))) for detail in tree.deciding(type_id)}
     asked = scored | final_asked
-    details = tree.ask_details(client, list(asked.values())) if asked else {}
+    detail_rows = tree.ask_detail_rows(client, list(asked.values())) if asked else {}
+    details = {key: _pair(row) for key, row in detail_rows.items()}
+    grouped = {key: tree.grouped(type_id, detail, detail_rows.get(key)) for key, (_, type_id, detail) in final_asked.items()}
     compared = defaultdict(lambda: {'judged': 0, 'notStated': 0, 'compared': 0, 'agree': 0})
     for key, (_, type_id, detail) in scored.items():
         answer = details.get(key)
@@ -160,11 +203,11 @@ def replay(items, client):
     skipped, detail_disagreements = 0, []
     finals = {'tree': [], 'single': []}
     by_kind = {'tree': defaultdict(list), 'single': defaultdict(list)}
-    pairs, differences = Counter(), []
+    pairs, differences, tree_asked = Counter(), [], []
     for item, text in zip(items, texts):
         expected = expected_final(item)
-        tree_final = tree.outcome(text, types.get(text), details)[0]
-        single_final_type = single_final(singles.get(text))
+        tree_final = applied(tree.outcome(text, types.get(text), grouped)[0], item)
+        single_final_type = applied(single_final(singles.get(text)), item)
         result = {'tree': outcome_of(tree_final, expected), 'single': outcome_of(single_final_type, expected)}
         for mode in ('tree', 'single'):
             finals[mode].append(result[mode])
@@ -177,6 +220,15 @@ def replay(items, client):
                                          'type': (types.get(text) or (None,))[0]},
                                 'single': {'final': single_final_type, 'outcome': result['single'],
                                            'type': (singles.get(text) or (None,))[0]}})
+        if result == {'tree': 'moreAsked', 'single': 'agree'}:
+            single = singles.get(text)
+            tree_asked.append({'id': item.get('id'), 'kind': item.get('kind'), 'question': item['question'][:160],
+                               'expected': sorted(expected, key=str), 'labelDetails': item['expected'].get('details') or {},
+                               'single': {'type': single[0], 'confidence': round(single[1], 3)},
+                               'tree': {'type': (types.get(text) or (None,))[0],
+                                        'confidence': round(types[text][1], 3) if types.get(text) else None,
+                                        'top': _top(type_rows.get(text))},
+                               'stuck': _stuck(text, type_rows.get(text), detail_rows, grouped)})
         if item['expected']['type'] in tree.TYPES and (types.get(text) or (None,))[0] == item['expected']['type']:
             found, missed = _expectations(item)
             skipped += missed
@@ -208,5 +260,6 @@ def replay(items, client):
                    'disagreements': detail_disagreements[:DISAGREEMENTS]},
         'final': {mode: _finals(finals[mode]) | {'byKind': {kind: _finals(rows) for kind, rows in sorted(by_kind[mode].items()) if kind}}
                   for mode in ('tree', 'single')}
-                 | {'pairs': dict(sorted(pairs.items())), 'differences': differences[:DIFFERENCES]},
+                 | {'pairs': dict(sorted(pairs.items())), 'differences': differences[:DIFFERENCES],
+                    'treeAskedSingleFilled': tree_asked},
     }
