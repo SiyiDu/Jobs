@@ -245,7 +245,7 @@ export function createReviewView({
           for (const option of editor.options) {
             const button =
               /** @type {HTMLButtonElement & {valueKey?:string|boolean}} */ (
-                createReviewControl(box, "button", { variant: "outline" })
+                createReviewControl(box, "button", { variant: "secondary" })
               );
             button.type = "button";
             button.classList.add("choice");

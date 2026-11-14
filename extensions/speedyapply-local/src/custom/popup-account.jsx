@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Input, Label, TextField } from "@heroui/react";
+import { Button, Checkbox, Input, Label, TextField } from "@heroui/react";
 import {
   readAccountSettings,
   saveAccountSettings,
@@ -108,24 +108,32 @@ function AccountForm({ open }) {
       </p>
       {draft && (
         <>
-          <label className="popup-account-check">
-            <input
-              type="checkbox"
-              checked={draft.useProfileEmail}
-              disabled={busy}
-              onChange={(event) =>
-                edit({ useProfileEmail: event.target.checked })
-              }
-            />
-            使用本页资料的邮箱
-          </label>
+          <Checkbox
+            className="popup-account-check"
+            variant="secondary"
+            isSelected={draft.useProfileEmail}
+            isDisabled={busy}
+            onChange={(useProfileEmail) => edit({ useProfileEmail })}
+          >
+            <Checkbox.Content>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              使用本页资料的邮箱
+            </Checkbox.Content>
+          </Checkbox>
           <TextField
             isDisabled={busy || draft.useProfileEmail}
             value={draft.accountEmail}
             onChange={(accountEmail) => edit({ accountEmail })}
           >
             <Label>登录邮箱</Label>
-            <Input id="jobs-account-email" type="email" autoComplete="off" />
+            <Input
+              variant="secondary"
+              id="jobs-account-email"
+              type="email"
+              autoComplete="off"
+            />
           </TextField>
           <TextField
             isDisabled={busy || draft.clearPassword}
@@ -143,17 +151,22 @@ function AccountForm({ open }) {
             />
           </TextField>
           {draft.hasPassword && (
-            <label className="popup-account-check">
-              <input
-                type="checkbox"
-                checked={draft.clearPassword}
-                disabled={busy}
-                onChange={(event) =>
-                  edit({ clearPassword: event.target.checked, password: "" })
-                }
-              />
-              清除已保存的密码
-            </label>
+            <Checkbox
+              className="popup-account-check"
+              variant="secondary"
+              isSelected={draft.clearPassword}
+              isDisabled={busy}
+              onChange={(clearPassword) =>
+                edit({ clearPassword, password: "" })
+              }
+            >
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                清除已保存的密码
+              </Checkbox.Content>
+            </Checkbox>
           )}
           <Button
             id="jobs-account-save"

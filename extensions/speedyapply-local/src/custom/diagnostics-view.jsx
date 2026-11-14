@@ -1,28 +1,31 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { Button, Card, Dropdown, Label } from "@heroui/react";
+import { Button, Card, Dropdown, Label, Tooltip } from "@heroui/react";
 import { NativeSelect } from "@agile-avocation/ui-pro";
 
 function More({ items, label }) {
   return (
-    <Dropdown>
-      <Button size="sm" variant="secondary" isIconOnly aria-label={label}>
-        ⋯
-      </Button>
-      <Dropdown.Popover>
-        <Dropdown.Menu
-          aria-label={label}
-          onAction={(key) => document.getElementById(String(key))?.click()}
-        >
-          {items.map(([id, text]) => (
-            <Dropdown.Item key={id} id={id} textValue={text}>
-              <Label>{text}</Label>
-            </Dropdown.Item>
-          ))}
-        </Dropdown.Menu>
-      </Dropdown.Popover>
-    </Dropdown>
+    <Tooltip delay={400}>
+      <Dropdown>
+        <Button size="sm" variant="secondary" isIconOnly aria-label={label}>
+          ⋯
+        </Button>
+        <Dropdown.Popover>
+          <Dropdown.Menu
+            aria-label={label}
+            onAction={(key) => document.getElementById(String(key))?.click()}
+          >
+            {items.map(([id, text]) => (
+              <Dropdown.Item key={id} id={id} textValue={text}>
+                <Label>{text}</Label>
+              </Dropdown.Item>
+            ))}
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
+      <Tooltip.Content>{label}</Tooltip.Content>
+    </Tooltip>
   );
 }
 function Select({ id, label, placeholder }) {
@@ -32,7 +35,6 @@ function Select({ id, label, placeholder }) {
       <NativeSelect.Trigger id={id}>
         <NativeSelect.Option value="">{placeholder}</NativeSelect.Option>
       </NativeSelect.Trigger>
-      <NativeSelect.Indicator />
     </NativeSelect>
   );
 }
@@ -72,7 +74,9 @@ export function mountDiagnosticsView() {
           <Card.Content>
             <div className="diagnostics-tools">
               <Select id="cases" label="已标记页面" placeholder="尚无标记" />
-              <Button id="capture-case">标记当前页面失败</Button>
+              <Button id="capture-case" variant="secondary">
+                标记当前页面失败
+              </Button>
               <More
                 label="案例更多操作"
                 items={[
@@ -93,28 +97,31 @@ export function mountDiagnosticsView() {
             </Card.Description>
           </Card.Header>
           <Card.Content>
-            <div className="diagnostics-table-scroll">
-              <table className="table__content">
-                <thead className="table__header">
-                  <tr>
-                    {[
-                      "控件",
-                      "题目",
-                      "类型",
-                      "状态",
-                      "填写结局",
-                      "答案匹配",
-                      "动作 / 事件",
-                    ].map((label) => (
-                      <th key={label} className="table__column">
-                        {label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody id="fields" />
-              </table>
+            <div className="table-root table-root--secondary">
+              <div className="table__scroll-container diagnostics-table-scroll">
+                <table className="table__content">
+                  <thead className="table__header">
+                    <tr>
+                      {[
+                        "控件",
+                        "题目",
+                        "类型",
+                        "状态",
+                        "填写结局",
+                        "答案匹配",
+                        "动作 / 事件",
+                      ].map((label) => (
+                        <th key={label} className="table__column">
+                          {label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody id="fields" className="table__body" />
+                </table>
+              </div>
             </div>
+            <p className="diagnostics-empty-hint">还没有读取到控件</p>
           </Card.Content>
         </Card>
         <Card>
@@ -126,6 +133,7 @@ export function mountDiagnosticsView() {
           </Card.Header>
           <Card.Content>
             <ol id="events" />
+            <p className="diagnostics-empty-hint">还没有事件记录</p>
           </Card.Content>
         </Card>
         <div hidden>

@@ -26,6 +26,7 @@ export function OtherPages({ rows, current }) {
               <button
                 type="button"
                 className="panel-page"
+                title={[job.title, job.company].filter(Boolean).join(" · ")}
                 onClick={() => void focus(row)}
               >
                 <span className="panel-page-title">

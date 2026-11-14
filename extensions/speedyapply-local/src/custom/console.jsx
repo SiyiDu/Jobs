@@ -7,15 +7,18 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Alert,
   Button,
   Card,
   Checkbox,
   Chip,
   Input,
   Kbd,
+  ScrollShadow,
   Spinner,
   TextArea,
 } from "@heroui/react";
+import { EmptyState } from "@agile-avocation/ui-pro";
 import { createConsoleController } from "./console-controller.js";
 import { calendarDate } from "./calendar-date.js";
 import {
@@ -77,7 +80,7 @@ function ChoiceEditor({ item, state, onAnswer, inputRef }) {
       {many && (
         <Input
           ref={inputRef}
-          variant="primary"
+          variant="secondary"
           fullWidth
           aria-label="筛选选项"
           placeholder={`共 ${editor.options.length} 个选项，输入关键词筛选，Enter 选第一项`}
@@ -186,6 +189,8 @@ function MultipleEditor({ item, state, draft, onDraft, onAnswer }) {
     <div className="console-editor">
       {editor.options.length > 12 && (
         <Input
+          variant="secondary"
+          fullWidth
           aria-label="筛选选项"
           placeholder="输入关键词筛选"
           value={query}
@@ -240,7 +245,7 @@ function TextEditor({ item, state, draft, onDraft, onAnswer, inputRef }) {
   };
   const common = {
     ref: inputRef,
-    variant: "primary",
+    variant: "secondary",
     fullWidth: true,
     "aria-label": item.originalQuestion || item.question,
     value,
@@ -312,34 +317,38 @@ function OptionsEditor({ item, state, onOptions, inputRef }) {
   const disabled = item.editor.disabled || state.pending;
   return (
     <div className="console-editor">
-      <Input
-        ref={inputRef}
-        aria-label={`${item.question} 搜索选项`}
-        placeholder="搜索选项，可留空"
-        value={query}
-        maxLength={500}
-        disabled={disabled}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.nativeEvent.isComposing &&
-            !disabled
-          ) {
-            event.preventDefault();
-            onOptions(query);
-          }
-        }}
-      />
-      <Button
-        size="sm"
-        variant="secondary"
-        isDisabled={disabled}
-        isPending={state.pending}
-        onPress={() => onOptions(query)}
-      >
-        加载选项
-      </Button>
+      <div className="console-search">
+        <Input
+          ref={inputRef}
+          variant="secondary"
+          fullWidth
+          aria-label={`${item.question} 搜索选项`}
+          placeholder="搜索选项，可留空"
+          value={query}
+          maxLength={500}
+          disabled={disabled}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.nativeEvent.isComposing &&
+              !disabled
+            ) {
+              event.preventDefault();
+              onOptions(query);
+            }
+          }}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          isDisabled={disabled}
+          isPending={state.pending}
+          onPress={() => onOptions(query)}
+        >
+          加载选项
+        </Button>
+      </div>
       <p className="console-hint">读取这道题的网页选项后，由你选择答案。</p>
     </div>
   );
@@ -938,32 +947,34 @@ function PageList({ rows, selected, onSelect }) {
   let lastGroup = "";
   return (
     <nav className="console-list" aria-label="投递页面">
-      {ordered.map((row) => {
-        const group = pageGroup(row);
-        const heading = group !== lastGroup ? groupLabels[group] : "";
-        lastGroup = group;
-        const count = pendingItems(row).length;
-        return (
-          <React.Fragment key={row.tabId}>
-            {heading && <p className="console-list-heading">{heading}</p>}
-            <button
-              type="button"
-              className="console-list-item"
-              aria-current={row.tabId === selected ? "true" : undefined}
-              onClick={() => onSelect(row.tabId)}
-            >
-              <span className="console-list-title">{pageTitle(row)}</span>
-              <span className="console-list-meta">
-                {jobLabel(row).company || pageHost(row.url)}
-                {hasReview(row) && count ? ` · ${count} 题` : ""}
-              </span>
-              {!hasReview(row) && row.status?.text && (
-                <span className="console-list-status">{row.status.text}</span>
-              )}
-            </button>
-          </React.Fragment>
-        );
-      })}
+      <ScrollShadow className="console-list-scroll" size={24} hideScrollBar>
+        {ordered.map((row) => {
+          const group = pageGroup(row);
+          const heading = group !== lastGroup ? groupLabels[group] : "";
+          lastGroup = group;
+          const count = pendingItems(row).length;
+          return (
+            <React.Fragment key={row.tabId}>
+              {heading && <p className="console-list-heading">{heading}</p>}
+              <button
+                type="button"
+                className="console-list-item"
+                aria-current={row.tabId === selected ? "true" : undefined}
+                onClick={() => onSelect(row.tabId)}
+              >
+                <span className="console-list-title">{pageTitle(row)}</span>
+                <span className="console-list-meta">
+                  {jobLabel(row).company || pageHost(row.url)}
+                  {hasReview(row) && count ? ` · ${count} 题` : ""}
+                </span>
+                {!hasReview(row) && row.status?.text && (
+                  <span className="console-list-status">{row.status.text}</span>
+                )}
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </ScrollShadow>
     </nav>
   );
 }
@@ -1162,30 +1173,44 @@ export function ConsoleApp() {
         </div>
       </header>
       {notice && (
-        <p
+        <Alert
           className="console-notice"
+          status={notice.error ? "danger" : "accent"}
           role={notice.error ? "alert" : "status"}
           data-error={notice.error || undefined}
         >
-          {notice.text}
-        </p>
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice.text}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {state.error && (
-        <p className="console-notice" role="alert" data-error="true">
-          {state.error}
-        </p>
+        <Alert
+          className="console-notice"
+          status="danger"
+          role="alert"
+          data-error="true"
+        >
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{state.error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {!state.loaded ? (
-        <div className="console-empty">
+        <div className="console-loading">
           <Spinner aria-label="正在读取" />
         </div>
       ) : !rows.length && !row ? (
-        <div className="console-empty">
-          <p>还没有打开的投递页面。</p>
-          <p className="console-hint">
-            打开岗位申请页后，这里会按页面列出需要你回答的问题；答完一页会自动进入下一页。
-          </p>
-        </div>
+        <EmptyState className="console-empty">
+          <EmptyState.Header>
+            <EmptyState.Title>还没有打开的投递页面</EmptyState.Title>
+            <EmptyState.Description>
+              打开岗位申请页后，这里会按页面列出需要你回答的问题；答完一页会自动进入下一页。
+            </EmptyState.Description>
+          </EmptyState.Header>
+        </EmptyState>
       ) : (
         <div className="console-layout">
           <PageList rows={rows} selected={selected} onSelect={open} />

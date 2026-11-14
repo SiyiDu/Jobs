@@ -10,6 +10,7 @@ import {
   Modal,
   TextArea,
   TextField,
+  Tooltip,
 } from "@heroui/react";
 import { JobsBrand } from "./brand.js";
 import { JobsBuildInfo } from "./build-info.js";
@@ -126,77 +127,85 @@ export function Popup() {
           >
             答题台{waiting ? ` · ${waiting}` : ""}
           </Button>
-          <Dropdown>
-            <Button
-              size="sm"
-              variant="secondary"
-              isIconOnly
-              aria-label="更多操作"
-            >
-              ⋯
-            </Button>
-            <Dropdown.Popover className="popup-menu">
-              <Dropdown.Menu
-                aria-label="扩展工具"
-                onAction={(key) => {
-                  if (key === "manage") openSite("/applications");
-                  else if (key === "flow") openSite("/settings/flow");
-                  else if (key === "operator")
-                    void panel
-                      ?.setOperator?.(agent ? "person" : "agent")
-                      .catch(() => {});
-                  else if (key === "diagnostics")
-                    window.open("diagnostics.html", "_blank");
-                  else setDialog(String(key));
-                }}
+          <Tooltip delay={400}>
+            <Dropdown>
+              <Button
+                size="sm"
+                variant="secondary"
+                isIconOnly
+                aria-label="更多操作"
               >
-                {/* Grouped by purpose: act on this page, change a setting,
-                    look something up. Settings that sync live on the website;
-                    only the sign-in account stays in this browser. */}
-                <Dropdown.Section>
-                  <Header>本页</Header>
-                  <Dropdown.Item
-                    id="operator"
-                    isDisabled={!panel?.operator}
-                    textValue={agent ? "交还给我操作" : "切换为 AI 操作"}
-                  >
-                    <Label>{agent ? "交还给我操作" : "切换为 AI 操作"}</Label>
-                  </Dropdown.Item>
-                  <Dropdown.Item
-                    id="delete"
-                    isDisabled={!job.actionable && !job.deleting}
-                    textValue="删除当前岗位"
-                  >
-                    <Label>{job.undo ? "恢复当前岗位" : "删除当前岗位"}</Label>
-                  </Dropdown.Item>
-                </Dropdown.Section>
-                <Dropdown.Section>
-                  <Header>设置</Header>
-                  <Dropdown.Item id="flow" textValue="页面流程">
-                    <div className="popup-menu-text">
-                      <Label>页面流程</Label>
-                      <Description>{flowSummary(profile.settings)}</Description>
-                    </div>
-                  </Dropdown.Item>
-                  <Dropdown.Item id="account" textValue="登录账号">
-                    <div className="popup-menu-text">
-                      <Label>登录账号</Label>
-                      <Description>默认邮箱和密码，只存在本机</Description>
-                    </div>
-                  </Dropdown.Item>
-                </Dropdown.Section>
-                <Dropdown.Section>
-                  <Header>记录与诊断</Header>
-                  <Dropdown.Item id="manage" textValue="投递管理">
-                    <Label>投递管理</Label>
-                  </Dropdown.Item>
-                  <Dropdown.Item id="diagnostics" textValue="填写诊断">
-                    <Label>填写诊断</Label>
-                  </Dropdown.Item>
-                </Dropdown.Section>
-              </Dropdown.Menu>
-            </Dropdown.Popover>
-          </Dropdown>
+                ⋯
+              </Button>
+              <Dropdown.Popover className="popup-menu">
+                <Dropdown.Menu
+                  aria-label="扩展工具"
+                  onAction={(key) => {
+                    if (key === "manage") openSite("/applications");
+                    else if (key === "flow") openSite("/settings/flow");
+                    else if (key === "operator")
+                      void panel
+                        ?.setOperator?.(agent ? "person" : "agent")
+                        .catch(() => {});
+                    else if (key === "diagnostics")
+                      window.open("diagnostics.html", "_blank");
+                    else setDialog(String(key));
+                  }}
+                >
+                  {/* Grouped by purpose: act on this page, change a setting,
+                      look something up. Settings that sync live on the website;
+                      only the sign-in account stays in this browser. */}
+                  <Dropdown.Section>
+                    <Header>本页</Header>
+                    <Dropdown.Item
+                      id="operator"
+                      isDisabled={!panel?.operator}
+                      textValue={agent ? "交还给我操作" : "切换为 AI 操作"}
+                    >
+                      <Label>{agent ? "交还给我操作" : "切换为 AI 操作"}</Label>
+                    </Dropdown.Item>
+                    <Dropdown.Item
+                      id="delete"
+                      isDisabled={!job.actionable && !job.deleting}
+                      textValue="删除当前岗位"
+                      variant={job.undo ? undefined : "danger"}
+                    >
+                      <Label>
+                        {job.undo ? "恢复当前岗位" : "删除当前岗位"}
+                      </Label>
+                    </Dropdown.Item>
+                  </Dropdown.Section>
+                  <Dropdown.Section>
+                    <Header>设置</Header>
+                    <Dropdown.Item id="flow" textValue="页面流程">
+                      <div className="popup-menu-text">
+                        <Label>页面流程</Label>
+                        <Description>
+                          {flowSummary(profile.settings)}
+                        </Description>
+                      </div>
+                    </Dropdown.Item>
+                    <Dropdown.Item id="account" textValue="登录账号">
+                      <div className="popup-menu-text">
+                        <Label>登录账号</Label>
+                        <Description>默认邮箱和密码，只存在本机</Description>
+                      </div>
+                    </Dropdown.Item>
+                  </Dropdown.Section>
+                  <Dropdown.Section>
+                    <Header>记录与诊断</Header>
+                    <Dropdown.Item id="manage" textValue="投递管理">
+                      <Label>投递管理</Label>
+                    </Dropdown.Item>
+                    <Dropdown.Item id="diagnostics" textValue="填写诊断">
+                      <Label>填写诊断</Label>
+                    </Dropdown.Item>
+                  </Dropdown.Section>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+            <Tooltip.Content>更多操作</Tooltip.Content>
+          </Tooltip>
         </div>
       </header>
       {versionNotice && (
@@ -298,7 +307,6 @@ export function Popup() {
                 >
                   {job.actionable || job.deleting ? (
                     <>
-                      <h2>当前岗位</h2>
                       <p
                         id="jobs-current-job-title"
                         className="popup-job-title"

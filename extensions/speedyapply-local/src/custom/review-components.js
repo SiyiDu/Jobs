@@ -23,24 +23,19 @@ function createReviewControl(parent, tag, props = {}) {
           ...props,
         })
       : tag === "textarea"
-        ? React.createElement(TextArea, { variant: "primary", ...props })
+        ? React.createElement(TextArea, { variant: "secondary", ...props })
         : tag === "select"
-          ? React.createElement(NativeSelect, {
-              variant: "primary",
+          ? // The trigger draws its own chevron; a second one would float loose.
+            React.createElement(NativeSelect, {
+              variant: "secondary",
               fullWidth: true,
-              children: [
-                React.createElement(NativeSelect.Trigger, {
-                  key: "control",
-                  "aria-label": "选择答案",
-                  children: null,
-                  ...props,
-                }),
-                React.createElement(NativeSelect.Indicator, {
-                  key: "indicator",
-                }),
-              ],
+              children: React.createElement(NativeSelect.Trigger, {
+                "aria-label": "选择答案",
+                children: null,
+                ...props,
+              }),
             })
-          : React.createElement(Input, { variant: "primary", ...props });
+          : React.createElement(Input, { variant: "secondary", ...props });
   flushSync(() => root.render(node));
   return mount.querySelector(tag);
 }

@@ -4,26 +4,28 @@ import { statusGroup, statusLabels } from "./status-catalog.js";
 // Self-contained so person mode never loads the full stylesheet: a quiet
 // corner mark, or a compact card while an AI operates the page.
 const styles = `:host{all:initial}
-section{box-sizing:border-box;font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#18181b;background:#fff;border:1px solid #e4e4e7;border-radius:16px;box-shadow:0 8px 28px rgba(0,0,0,.12);padding:12px;display:flex;flex-direction:column;gap:10px}
-header,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-header{justify-content:space-between}
-button{font:inherit;border:0;border-radius:999px;padding:4px 12px;background:#f4f4f5;color:#18181b;cursor:pointer}
-button:hover{background:#e4e4e7}
-button:focus-visible{outline:2px solid #0485f7;outline-offset:2px}
+section{--fg:oklch(.2103 .0059 285.89);--muted:oklch(.5517 .0138 285.94);--default:oklch(94% .001 286.375);--default-hover:color-mix(in oklab,var(--default) 96%,var(--fg) 4%);--accent:oklch(.6204 .195 253.83);--warning:oklch(.7819 .1585 72.33);--danger:oklch(.6532 .2328 25.74);--success:oklch(.7329 .1935 150.81);box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:12px;font:400 13px/20px ui-sans-serif,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-style:normal;letter-spacing:normal;word-spacing:normal;text-transform:none;text-align:start;text-indent:0;white-space:normal;color:var(--fg);background:#fff;border-radius:20px;box-shadow:0 0 1px 0 rgba(0,0,0,.12),0 2px 8px 0 rgba(0,0,0,.06),0 -6px 12px 0 rgba(0,0,0,.03),0 14px 28px 0 rgba(0,0,0,.08)}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.line{display:flex;align-items:flex-start;gap:8px;min-width:0}
+button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border:0;border-radius:999px;font:inherit;font-weight:500;white-space:nowrap;background:var(--default);color:var(--fg);cursor:pointer;transition:background-color .15s,color .15s}
+button:hover{background:var(--default-hover)}
+section>button{align-self:flex-start;background:var(--default);color:color-mix(in oklab,var(--accent) 70%,var(--fg) 30%)}
+section>button:hover{background:var(--default-hover)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button:disabled{opacity:.5;cursor:default}
-.chip{font-size:12px;padding:1px 8px;border-radius:999px;background:#f4f4f5;color:#52525b}
-.chip[data-tone="ai"]{background:#e0f2fe;color:#075985}
-.chip[data-tone="error"]{background:#fee2e2;color:#991b1b}
-.chip[data-tone="attention"]{background:#fef3c7;color:#92400e}
-.chip[data-tone="ready"]{background:#dbeafe;color:#1e40af}
-.chip[data-tone="submitted"]{background:#dcfce7;color:#166534}
-p{margin:0;color:#3f3f46}
-.review{max-height:60vh;overflow:auto}
+.chip{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap;background:var(--default);color:var(--fg)}
+.chip[data-tone="ai"],.chip[data-tone="ready"]{background:color-mix(in oklab,var(--accent) 15%,transparent);color:color-mix(in oklab,var(--accent) 70%,var(--fg) 30%)}
+.chip[data-tone="attention"]{background:color-mix(in oklab,var(--warning) 15%,transparent);color:color-mix(in oklab,var(--warning) 80%,var(--fg) 70%)}
+.chip[data-tone="error"]{background:color-mix(in oklab,var(--danger) 15%,transparent);color:color-mix(in oklab,var(--danger) 70%,var(--fg) 40%)}
+.chip[data-tone="submitted"]{background:color-mix(in oklab,var(--success) 15%,transparent);color:color-mix(in oklab,var(--success) 80%,var(--fg) 60%)}
+p{flex:1 1 auto;min-width:0;margin:0;color:var(--muted);overflow-wrap:anywhere}
+.review{max-height:60vh;overflow:auto;scrollbar-width:thin}
 .review:empty,[hidden]{display:none!important}
-section[data-mode="person"]{padding:0;gap:0;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.12);opacity:.85}
+section[data-mode="person"]{padding:0;gap:0;border-radius:999px;opacity:.85;box-shadow:0 0 1px 0 rgba(0,0,0,.16),0 2px 4px 0 rgba(0,0,0,.06),0 6px 16px 0 rgba(0,0,0,.1)}
 section[data-mode="person"]:hover,section[data-mode="person"]:focus-within{opacity:1}
-section[data-mode="person"] .toggle{min-width:32px;height:32px;padding:0 10px;background:#fff;font-weight:600;white-space:nowrap}
-section[data-mode="person"] .label{display:none;margin-inline-start:6px;font-weight:400}
+section[data-mode="person"] .toggle{min-width:32px;height:32px;padding:0 11px;background:#fff;font-weight:600}
+section[data-mode="person"] .toggle:hover{color:var(--accent)}
+section[data-mode="person"] .label{display:none;margin-inline-start:6px;font-weight:500}
 section[data-mode="person"] .toggle:hover .label,section[data-mode="person"] .toggle:focus-visible .label{display:inline}`;
 
 // Browser operators use the same editor and versioned actions as the side panel.
