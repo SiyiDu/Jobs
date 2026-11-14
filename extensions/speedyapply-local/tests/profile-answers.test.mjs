@@ -137,10 +137,15 @@ test("typed answers: school options allow a state suffix but preserve full unive
   for (const labels of [
     ["Berkeley College (NJ)"],
     ["University of California--Los Angeles (CA)"],
+    // Two state suffixes for one name are two schools.
     [correct, "University of California--Berkeley (NY)"],
-    [correct, "University of California, Berkeley"],
   ])
     assert.equal(p.select(answer, labels), null);
+  // One campus under two spellings is one answer: the one written as the answer.
+  assert.equal(
+    p.select(answer, [correct, "University of California, Berkeley"]),
+    "University of California, Berkeley",
+  );
   const campus = typedAnswer(p, "School", {
     educationData: [{ school: "Example University (North Campus)" }],
   });

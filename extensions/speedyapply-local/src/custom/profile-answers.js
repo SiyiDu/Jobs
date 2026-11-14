@@ -450,6 +450,14 @@ export function initializeProfileAnswers() {
             query: text,
             queries: schoolQueries(text),
             equals: schoolMatches,
+            // A catalog can list one campus under two spellings ("University
+            // of X Y", "University of X - Y"); either is this school. Labels
+            // that are not the same school as each other, such as one name
+            // under two different state suffixes, still refuse.
+            equivalentMatches: (labels) =>
+              labels.every((label) =>
+                labels.every((other) => schoolMatches(label, other)),
+              ),
           }
         : null;
     };

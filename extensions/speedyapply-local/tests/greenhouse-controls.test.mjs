@@ -518,20 +518,57 @@ test("typed search alone is not a filled control or a saved response, even after
 });
 
 test("missing and ambiguous school matches stay empty and never select a similar school", async () => {
-  for (const labels of [
-    ["Berkeley College"],
-    [
-      "University of California - Berkeley",
-      "University of California, Berkeley",
-    ],
+  for (const [labels, answer] of [
+    [["Berkeley College"], "University of California, Berkeley"],
+    // One name under two different state suffixes is two schools.
+    [["Columbia College (MO)", "Columbia College (SC)"], "Columbia College"],
   ]) {
     const f = fixture({ labels });
     try {
-      assert.equal(await f.choose("University of California, Berkeley"), null);
+      assert.equal(await f.choose(answer), null);
       assert.deepEqual(f.clicks, []);
       assert.equal(f.input.value, "");
       assert.equal(f.reader.state().ready, false);
       assert(!f.keys.includes("Enter"));
+    } finally {
+      f.close();
+    }
+  }
+});
+
+test("one campus listed under two spellings is the same school and is committed", async () => {
+  for (const [labels, expected] of [
+    [
+      [
+        "University of Michigan - Ann Arbor",
+        "University of Michigan, Ann Arbor",
+      ],
+      "University of Michigan, Ann Arbor",
+    ],
+    [
+      [
+        "Ann Arbor College",
+        "University of Michigan Ann Arbor",
+        "University of Michigan - Ann Arbor",
+      ],
+      "University of Michigan Ann Arbor",
+    ],
+  ]) {
+    const f = fixture({
+      // The full name finds nothing; the campus term lists both spellings.
+      filter: (query) => (query === "Ann Arbor" ? labels : []),
+    });
+    try {
+      assert.equal(
+        await f.choose("University of Michigan, Ann Arbor"),
+        f.input,
+      );
+      assert.deepEqual(
+        f.clicks,
+        [expected],
+        "the spelling written as the answer, else the first listed",
+      );
+      assert.equal(f.reader.state().ready, true);
     } finally {
       f.close();
     }

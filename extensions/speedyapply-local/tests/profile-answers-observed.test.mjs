@@ -203,7 +203,7 @@ test("typed answers: new fields handle observed prompts without turning availabi
   );
 });
 
-test("typed answers: school abbreviations retain exact campus identity and reject ambiguous catalogs", () => {
+test("typed answers: school abbreviations retain exact campus identity; one campus under two spellings is one answer", () => {
   const q = "Current University*",
     profile = {
       ...p,
@@ -224,7 +224,8 @@ test("typed answers: school abbreviations retain exact campus identity and rejec
       "UC Los Angeles",
       "University of California, Los Angeles",
     ]),
-    null,
+    "University of California, Los Angeles",
+    "both spellings are this campus; the one written as the answer is chosen",
   );
   assert.equal(
     api.select(result, [

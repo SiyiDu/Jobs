@@ -93,16 +93,25 @@ export function initializeOptionMatch() {
         policy.contains || (wanted.containsTier >= 0 ? "word" : false);
       const containsUpTo = policy.contains ? Infinity : wanted.containsTier;
       // A spec whose exact matches are interchangeable (one source offered
-      // under several categories) may take the first; others refuse a tie.
-      const interchangeable = (method) =>
-        policy.firstMatch || (wanted.equivalentMatches && method === "exact");
+      // under several categories, one campus listed under two spellings) may
+      // take one; others refuse a tie. equivalentMatches is true, or a test of
+      // the tied labels.
+      const interchangeable = (method, matches) =>
+        policy.firstMatch ||
+        (method === "exact" &&
+          (wanted.equivalentMatches === true ||
+            (typeof wanted.equivalentMatches === "function" &&
+              wanted.equivalentMatches(matches.map((item) => item.label)))));
       const resolve = (matches, method, alias, tier) => {
         if (
           matches.length === 1 ||
-          (matches.length > 1 && interchangeable(method))
+          (matches.length > 1 && interchangeable(method, matches))
         )
           return {
-            ...matches[0],
+            // Among interchangeable labels, the one written as the answer.
+            ...(matches.find(
+              (item) => alias != null && loose(item.label) === loose(alias),
+            ) || matches[0]),
             method,
             alias,
             tier,
