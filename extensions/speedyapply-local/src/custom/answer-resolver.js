@@ -1,6 +1,7 @@
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsControlFields } from "./control-fields.js";
+import { sameValue } from "./stable-value.js";
 export var JobsAnswerResolver;
 let initialized = false;
 export function initializeAnswerResolver() {
@@ -84,9 +85,10 @@ export function initializeAnswerResolver() {
     };
   }
   // Which supported question each field asks, named by the answer service
-  // for the fields an exact label did not place. A field it names none for,
-  // or a failed request, goes on to the answer service like any other.
-  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,string>>} */
+  // for the fields an exact label did not place: one type, or the types an
+  // unsure judgment is torn between. A field it names none for, or a failed
+  // request, goes on to the answer service like any other.
+  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,string[]>>} */
   async function questionTypes(asked) {
     const types = new Map();
     for (let start = 0; start < asked.length; start += 100) {
@@ -111,8 +113,14 @@ export function initializeAnswerResolver() {
         });
         if (reply?.error) throw Error(reply.error);
         for (const { index } of batch) {
-          const type = reply?.data?.types?.[String(index)]?.type;
-          if (typeof type === "string") types.set(index, type);
+          const named = reply?.data?.types?.[String(index)];
+          if (typeof named?.type === "string") types.set(index, [named.type]);
+          else if (
+            Array.isArray(named?.candidates) &&
+            named.candidates.length > 1 &&
+            named.candidates.every((type) => typeof type === "string")
+          )
+            types.set(index, named.candidates);
         }
       } catch (error) {
         JobsDiagnostics?.note?.(
@@ -150,12 +158,25 @@ export function initializeAnswerResolver() {
       )
       .map(({ index }) => ({ index, question: questions[index] }));
     const types = await questionTypes(asked);
-    for (const [index, type] of types)
-      decisions[index] = {
+    for (const [index, kinds] of types) {
+      const tried = kinds.map((type) => ({
         index,
         questionType: type,
         ...decide(questions[index], profile, contextOf(questions[index], type)),
-      };
+      }));
+      // Types the service is torn between count as one when each gives this
+      // person the same answer from these options; otherwise the field goes
+      // on to the answer service.
+      if (
+        tried.length === 1 ||
+        tried.every(
+          (decision) =>
+            decision.status === "answered" &&
+            sameValue(decision.answer, tried[0].answer),
+        )
+      )
+        decisions[index] = tried[0];
+    }
     for (const decision of decisions) {
       if (decision.status === "answered")
         decision.optionSpec = JobsProfileAnswers.answerSpec(

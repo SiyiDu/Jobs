@@ -67,6 +67,60 @@ def test_an_unsure_or_other_judgment_names_no_type_and_keeps_its_confidence(tmp_
     assert result == {'g': {'type': None, 'confidence': 0.6}, 'p': {'type': None, 'confidence': 0.99}}
 
 
+def spread_provider(spreads, calls):
+    """Name each field by its question line from `spreads`: {type: probability}."""
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        answers = []
+        for question in body['questions']:
+            asked = question['instructions'].split('\n')[0].removeprefix('Question: ')
+            spread = spreads.get(asked, {'other': 0.99})
+            chosen = max(spread, key=spread.get)
+            answers.append({'type': 'choice', 'name': question['name'], 'choice': chosen, 'confidence': spread[chosen],
+                            'probabilities': [{'value': value, 'probability': p} for value, p in spread.items()]})
+        return httpx.Response(200, json={'answers': answers})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_an_unsure_field_names_the_types_it_is_torn_between_only_when_each_has_a_rule(tmp_path):
+    store = Store(tmp_path / 'types.sqlite')
+    calls = []
+    spreads = {'Degree pursued': {'degree_enrolled': 0.66, 'degree': 0.32, 'other': 0.02},
+               'Pay expected': {'salary_expectation': 0.81, 'salary_detail': 0.11, 'salary_period': 0.08},
+               'Second email': {'email': 0.77, 'other': 0.23},
+               'University': {'school': 0.97, 'current_school': 0.03}}
+    fields = [field(key, key) for key in spreads]
+    with spread_provider(spreads, calls) as client:
+        first = question_types.recognize(store, fields, client)
+        again = question_types.recognize(store, fields, client)
+    assert first == again == {
+        'Degree pursued': {'type': None, 'confidence': 0.66, 'candidates': ['degree_enrolled', 'degree']},
+        # A set that needs a type left to the answer service, or other, names none.
+        'Pay expected': {'type': None, 'confidence': 0.81},
+        'Second email': {'type': None, 'confidence': 0.77},
+        'University': {'type': 'school', 'confidence': 0.97}}
+    assert len(calls) == 1
+
+
+def test_an_unsure_judgment_remembered_before_candidates_were_kept_is_asked_once_more(tmp_path):
+    from jobs_radar import decisions
+    store = Store(tmp_path / 'types.sqlite')
+    texts = {key: question_types.field_text(field(key, key)) for key in ('Degree pursued', 'University')}
+    with store.connect(True) as c:
+        decisions.remember(c, question_types.JUDGMENT, question_types.POLICY,
+                           {texts['Degree pursued']: ('degree_enrolled', 0.66), texts['University']: ('school', 0.97)})
+    calls = []
+    spreads = {'Degree pursued': {'degree_enrolled': 0.66, 'degree': 0.32, 'other': 0.02}}
+    with spread_provider(spreads, calls) as client:
+        first = question_types.recognize(store, [field('d', 'Degree pursued'), field('u', 'University')], client)
+        again = question_types.recognize(store, [field('d', 'Degree pursued')], client)
+    assert first['d'] == again['d'] == {'type': None, 'confidence': 0.66, 'candidates': ['degree_enrolled', 'degree']}
+    assert first['u'] == {'type': 'school', 'confidence': 0.97}
+    # Only the unsure text is asked again, and only once.
+    assert len(calls) == 1 and len(calls[0]['questions']) == 1
+
+
 def test_the_judged_text_carries_the_fields_description_section_control_and_options(tmp_path):
     store = Store(tmp_path / 'types.sqlite')
     calls = []

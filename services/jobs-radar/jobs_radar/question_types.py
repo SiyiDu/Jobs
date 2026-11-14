@@ -3,7 +3,8 @@
 The extension answers the questions in question-types.json with its own code
 from the Profile. This module only names which of them a field asks, whatever
 its wording; a field that asks none of them, or one the model is not confident
-about, has no type and goes to the answer service as before. A field's text is
+about, has no type and goes to the answer service as before, unless the types
+it is torn between all give the extension the same answer. A field's text is
 judged once under one policy (model, guidance and catalog) and remembered with
 its confidence, so the same question on another page or for another Profile is
 not asked again. The judgment reads only the employer's question, never the
@@ -20,6 +21,8 @@ from . import decisions
 from .luna_screening import MODEL, ScreeningError, api_key
 
 JUDGMENT = 'question_type'
+# The types an unsure judgment was torn between, remembered beside it.
+CANDIDATES = 'question_type_candidates'
 THRESHOLD = 0.9
 MAX_FIELDS = 100
 MAX_OPTIONS = 40
@@ -27,6 +30,7 @@ OTHER = 'other'
 CATALOG = json.loads(Path(__file__).with_name('question-types.json').read_text(encoding='utf-8'))
 CHOICES = {item['id']: item['question'] for item in CATALOG['types']} | {
     OTHER: 'A question none of the other choices names.'}
+RULES = {item['id'] for item in CATALOG['types'] if item['rule'] is not None}
 GUIDANCE = ('You read one field of a job application form at a time and name the question it asks. '
             'Choose the choice whose question means the same as the field, whatever its wording or language. '
             "The field's description, section, control and options show what it asks. "
@@ -69,13 +73,31 @@ def fields_input(payload):
     return checked
 
 
-def remembered(store, texts):
+def remembered(store, texts, judgment=JUDGMENT):
     if not texts: return {}
     with store.connect() as c:
         marks = ','.join('?' * len(texts))
         return {row['input']: (row['choice'], row['confidence']) if row['choice'] else None for row in c.execute(
             f'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=? AND input IN ({marks})',
-            (JUDGMENT, POLICY, *texts))}
+            (judgment, POLICY, *texts))}
+
+
+def unsure(answer):
+    """A judgment that names a type, but below the threshold."""
+    return answer is not None and answer[0] != OTHER and answer[1] < THRESHOLD
+
+
+def candidates(probabilities):
+    """The types an unsure judgment is torn between: the most probable ones
+    that together reach the threshold, when each is a type the extension
+    answers with its own rule. The extension answers the field only when they
+    all give the same answer for this person; a set that includes other, or a
+    type left to the answer service, names none."""
+    torn, mass = [], 0.0
+    for choice, probability in sorted(probabilities.items(), key=lambda item: -item[1]):
+        if mass >= THRESHOLD: break
+        torn.append(choice); mass += probability
+    return torn if mass >= THRESHOLD and len(torn) > 1 and all(choice in RULES for choice in torn) else None
 
 
 def asked_types(store):
@@ -93,29 +115,41 @@ def asked_types(store):
 
 
 def recognize(store, fields, client=None):
-    """{fieldId: {'type': id or None, 'confidence': number or None}}.
+    """{fieldId: {'type': id or None, 'confidence': number or None, 'candidates'?: [id, ...]}}.
 
     A type is given only at or above the threshold; the confidence is reported
-    either way. Provider failures raise ScreeningError and remember nothing."""
+    either way. An unsure field may name the candidate types it is torn
+    between instead. Provider failures raise ScreeningError and remember nothing."""
     texts = {field['fieldId']: field_text(field) for field in fields}
-    known = remembered(store, sorted(set(texts.values())))
-    missing = sorted(set(texts.values()) - set(known))
+    distinct = sorted(set(texts.values()))
+    known = remembered(store, distinct)
+    torn = remembered(store, [text for text in distinct if unsure(known.get(text))], CANDIDATES)
+    # An unsure judgment remembered before its candidates were kept is asked
+    # once more; the same input under the same policy is judged the same.
+    missing = [text for text in distinct if text not in known or (unsure(known[text]) and text not in torn)]
     if missing:
         questions = [decisions.choice(f'q{index}', text, CHOICES) for index, text in enumerate(missing)]
         owned = client is None
         client = client or httpx.Client(timeout=30, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
         try:
-            answers = dict(zip(missing, decisions.ask(client, GUIDANCE, SUBJECT, questions)))
+            rows = dict(zip(missing, decisions.answers(client, GUIDANCE, SUBJECT, questions)))
         finally:
             if owned: client.close()
+        answers = {text: (row['choice'], row['confidence']) if row else None for text, row in rows.items()}
+        spread = {text: (json.dumps(listed), None) if (listed := candidates(rows[text]['probabilities'])) else None
+                  for text, answer in answers.items() if unsure(answer)}
         with store.connect(True) as c:
             decisions.remember(c, JUDGMENT, POLICY, answers)
+            decisions.remember(c, CANDIDATES, POLICY, spread)
         known |= answers
+        torn |= spread
     result = {}
     for field_id, text in texts.items():
         choice, confidence = known.get(text) or (None, None)
         named = choice not in (None, OTHER) and confidence >= THRESHOLD
-        result[field_id] = {'type': choice if named else None, 'confidence': confidence}
+        listed = (torn.get(text) or (None,))[0] if not named else None
+        result[field_id] = {'type': choice if named else None, 'confidence': confidence,
+                            **({'candidates': json.loads(listed)} if listed else {})}
     return result
 
 
