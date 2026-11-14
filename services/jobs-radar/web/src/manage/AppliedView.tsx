@@ -5,11 +5,14 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Button, Chip, Dropdown, Label, Spinner } from "@heroui/react";
+import { Button, Chip, Dropdown, Label } from "@heroui/react";
+import { PageSpinner } from "../ListState";
 import { ApplicationEditor, RecordEditor } from "./application-editors";
 import { store, useManagement } from "./store";
 import {
   appRows,
+  displayStage,
+  displayStatuses,
   statuses,
   exportCSV,
   safeHref,
@@ -32,7 +35,8 @@ import {
   type ProfileTag,
 } from "./profile-choice";
 import { JobList } from "../JobList";
-import { ApplicationTotals } from "../ApplicationTotals";
+import { useApplicationCounts } from "../application-counts";
+import { SummaryStrip } from "../SummaryStrip";
 import { KindFilter } from "../JobWorkspace";
 import { ActionMenu, ListToolbar, ListPagination } from "../ListControls";
 
@@ -58,7 +62,7 @@ function AppliedRecords({
 }: AppliedProps & { shown: ProfileTag[] }) {
   const { docs, profiles, applicationsLoading } = useManagement();
   const all: Application[] = docs.appliedList?.value || [];
-  const totals = <ApplicationTotals key={kind} kind={kind} />;
+  const { counts, failed } = useApplicationCounts(kind);
   const [{ query, status, from, to, page, unclassified }, preferences] =
     useAppliedPreferences(kind);
   const known = useMemo(() => all.filter((r) => r.kind === kind), [all, kind]);
@@ -106,15 +110,29 @@ function AppliedRecords({
     applied: "等待回复",
     phone_screen: "HR 面试",
   };
+  // Where the listed records stand now, by the stage the server displays.
+  const standing = (stages: string[]) =>
+    applicationsLoading
+      ? undefined
+      : scoped.filter((r) => stages.includes(displayStage(r))).length;
+  const hint = failed ? "投递数暂时不可用" : undefined;
   return (
     <section aria-label="已投递">
+      <SummaryStrip
+        label="投递统计"
+        items={[
+          { title: "今日投递", value: failed ? null : counts?.today, hint },
+          { title: "本周投递", value: failed ? null : counts?.week, hint },
+          { title: displayStatuses.assessment, value: standing(["assessment"]) },
+          { title: displayStatuses.interview, value: standing(["interview"]) },
+          { title: displayStatuses.offer, value: standing(["offer", "accepted"]) },
+        ]}
+      />
       <ListToolbar
         totals={
           unclassified ? (
             <span className="text-muted">未分类 {unknown.length} 条</span>
-          ) : (
-            totals
-          )
+          ) : null
         }
         filters={
           <>
@@ -233,12 +251,10 @@ function AppliedRecords({
         label="投递记录"
         dateLabel="投递时间"
         extraLabel="进展"
-        empty={
-          applicationsLoading
-            ? "正在读取投递记录…"
-            : scoped.length
-              ? "没有符合筛选的投递"
-              : "暂无投递记录"
+        loading={applicationsLoading}
+        empty={scoped.length ? "没有符合筛选的投递" : "暂无投递记录"}
+        emptyHint={
+          scoped.length ? "换个进展、日期或关键词试试。" : undefined
         }
         rows={visible.slice((active - 1) * 30, active * 30).map((r) => ({
           id: r.key,
@@ -323,7 +339,7 @@ function AppliedRecords({
       )}
       {dialog?.type === "flow" && (
         <Dialog title="投递进展" onClose={close} wide>
-          <Suspense fallback={<Spinner aria-label="正在读取进展图" />}>
+          <Suspense fallback={<PageSpinner label="正在读取进展图" />}>
             <ApplicationFlow
               rows={rows.map((r) => ({ ...r, id: r.id || r.key }))}
               onSelect={(label, ids) => {

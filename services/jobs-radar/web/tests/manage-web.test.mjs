@@ -47,7 +47,7 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
   if(url.startsWith('/api/manage/state')&&!body&&params.has('keys')){const keys=params.get('keys').split(','),revisions=JSON.parse(params.get('since')||'{}');data=Object.fromEntries(Object.entries(data).filter(([key,doc])=>['appliedList','applicationProgressReview'].includes(key)||keys.includes(key)&&revisions[key]!==doc.revision));}
   return {ok:status===200,status,json:async()=>structuredClone(data)};
  };
- w.eval(extra.bundle||bundle);const ready=()=>!authenticated?w.document.body.textContent.includes('连接你的 jobs'):route==='/profile/new'?w.document.querySelector('h1')?.textContent==='新建资料':route==='/profile'?w.document.querySelector('[aria-label="资料列表"] li'):route.startsWith('/profile')?w.document.getElementById('personal'):route.startsWith('/settings')?w.document.querySelectorAll('[role="switch"]').length>=4:w.document.body.textContent.includes('今日 ');for(let i=0;i<100&&!ready();i++)await tick();await tick();await tick();
+ w.eval(extra.bundle||bundle);const ready=()=>!authenticated?w.document.body.textContent.includes('连接你的 jobs'):route==='/profile/new'?w.document.querySelector('h1')?.textContent==='新建资料':route==='/profile'?w.document.querySelector('[aria-label="资料列表"] li'):route.startsWith('/profile')?w.document.getElementById('personal'):route.startsWith('/settings')?w.document.querySelectorAll('[role="switch"]').length>=4:/^[0-9]/.test(w.document.querySelector('.summary-strip .kpi__value')?.textContent||'');for(let i=0;i<100&&!ready();i++)await tick();await tick();await tick();
  return {w,dom,errors,requests,docs,records,meta,scrolled,saved,setFailProfile:v=>{failProfile=v;}};
 }
 const findButton=(h,text)=>[...h.w.document.querySelectorAll('button, [role=tab]')].find(b=>b.textContent.trim()===text||b.getAttribute('aria-label')===text);
@@ -64,7 +64,7 @@ async function savedAnswersTab(rows){
  await click(h,'答过的题');await until(()=>h.w.document.querySelector('[aria-label="答过的题"]'));return h;
 }
 const savedItem=(h,key)=>h.w.document.querySelector(`[data-saved-answer="${key}"]`);
-async function savedAction(h,key,label){const menu=[...savedItem(h,key).querySelectorAll('button')].find(b=>b.textContent.trim()==='管理');menu.click();await tick();await tick();const item=[...h.w.document.querySelectorAll('[role=menuitem]')].find(n=>n.textContent===label);assert(item,'menu item '+label);assert.notEqual(item.getAttribute('aria-disabled'),'true',label+' is available');item.click();await tick();await tick();}
+async function savedAction(h,key,label){const menu=savedItem(h,key).querySelector('button[aria-label$="的操作"]');menu.click();await tick();await tick();const item=[...h.w.document.querySelectorAll('[role=menuitem]')].find(n=>n.textContent===label);assert(item,'menu item '+label);assert.notEqual(item.getAttribute('aria-disabled'),'true',label+' is available');item.click();await tick();await tick();}
 test('答过的题 shows each answer with its scope, source, time, job and why it is not reused directly',async()=>{
  const h=await savedAnswersTab([
   savedRow('global',{scope:'global',via:'review',job:{title:'Synthetic Engineer',company:'Example Co'}}),
@@ -225,7 +225,7 @@ test('a settings group address opens the settings page at that group',async()=>{
     const h=await fixture(route);
     try{
       assert.equal(h.w.document.querySelector('h1')?.textContent,'设置',route);
-      assert.deepEqual([...h.w.document.querySelectorAll('nav[aria-label="jobs 主导航"] button')].map(b=>b.getAttribute('aria-label')),['岗位','已投递','资料']);
+      assert.deepEqual([...h.w.document.querySelectorAll('nav[aria-label="jobs 主导航"] [data-slot="navbar-item"]')].map(b=>b.getAttribute('aria-label')),['岗位','已投递','资料']);
       assert.equal(h.w.document.querySelector('nav [aria-current="page"]'),null,'the settings page is not in the navigation');
       assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[target],route);
       assert.deepEqual(h.errors,[]);
@@ -288,7 +288,8 @@ test('unknown applications remain reachable and the one 编辑 classifies the re
  const unknown={id:'unknown-1',version:7,kind:'unknown',jobTitle:'Unclassified engineer',jobLink:'https://jobs.example/unknown',companyName:'Example',companyLink:'',date:new Date().toISOString(),status:'interview',profileName:'Historical Profile'};
  const h=await fixture('/',true,false,[unknown]);
  try {
-  assert(!h.w.document.querySelector('.job-list-desktop').textContent.includes('Unclassified engineer'));
+  assert(!h.w.document.body.textContent.includes('Unclassified engineer'));
+  assert.equal(h.w.document.querySelector('.empty-state__title')?.textContent,'暂无投递记录');
   await click(h,'未分类 · 1');await until(()=>h.w.document.querySelector('.job-list-desktop').textContent.includes('Unclassified engineer'));
   await click(h,'编辑');assert(h.w.document.querySelector('[role=dialog]').textContent.includes('岗位类型'));
   await choose(h,'岗位类型','实习');await click(h,'保存');await until(()=>h.docs.appliedList.value[0].kind==='internship');

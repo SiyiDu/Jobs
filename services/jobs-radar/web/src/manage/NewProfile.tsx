@@ -69,7 +69,7 @@ export function NewProfile() {
     }
   };
   return (
-    <div className="max-w-2xl space-y-5">
+    <div className="page-narrow space-y-5">
       <h1 className="text-base font-semibold">新建资料</h1>
       <Card>
         <Card.Content className="gap-4">

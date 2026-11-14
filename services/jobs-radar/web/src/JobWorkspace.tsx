@@ -11,7 +11,8 @@ import {
   type SetStateAction,
 } from "react";
 import { Segment } from "@agile-avocation/ui-pro";
-import { Alert, Button, Spinner } from "@heroui/react";
+import { Alert, Button } from "@heroui/react";
+import { PageSpinner } from "./ListState";
 const AppliedView = lazy(() =>
   import("./manage/AppliedView").then((m) => ({ default: m.AppliedView })),
 );
@@ -189,7 +190,7 @@ export function JobWorkspace({
         </Alert>
       )}
       {view === "applied" ? (
-        <Suspense fallback={<Spinner aria-label="正在读取投递记录" />}>
+        <Suspense fallback={<PageSpinner label="正在读取投递记录" />}>
           <AppliedView
             kind={chosenKind}
             kinds={kinds}

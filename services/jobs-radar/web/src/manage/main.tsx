@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
-import { Button, Card, Spinner } from "@heroui/react";
+import { Button, Card } from "@heroui/react";
+import { PageSpinner } from "../ListState";
 const Profile = lazy(() =>
   import("./Profile").then((m) => ({ default: m.Profile })),
 );
@@ -36,7 +37,7 @@ export function Management({ route }: { route: string }) {
           )}
         </div>
       )}
-      <Suspense fallback={<Spinner aria-label="正在读取资料" />}>
+      <Suspense fallback={<PageSpinner label="正在读取资料" />}>
         <section className="space-y-6" aria-label="投递管理">
           {state.error && (
             <Card>
@@ -54,9 +55,7 @@ export function Management({ route }: { route: string }) {
             </Card>
           )}
           {state.loading ? (
-            <div className="py-20 flex justify-center">
-              <Spinner aria-label="正在读取资料" />
-            </div>
+            <PageSpinner label="正在读取资料" />
           ) : !state.authenticated ? (
             <Card>
               <Card.Content>

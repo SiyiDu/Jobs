@@ -15,6 +15,7 @@ import {
 } from "@heroui/react";
 import { DropZone } from "@agile-avocation/ui-pro";
 import { store } from "./store";
+import { ActionMenu } from "../ListControls";
 import { CalendarField, MonthField } from "./DateFields";
 
 export function Field({
@@ -107,24 +108,32 @@ export function Choice({
     </Select>
   );
 }
+// A settings row (`row`) puts the switch at the end of its line.
 export function Toggle({
   label,
   value,
   onChange,
   description,
+  row,
 }: {
   label: string;
   value: boolean;
   onChange: (v: boolean) => void;
   description?: string;
+  row?: boolean;
 }) {
   return (
-    <Switch isSelected={value} onChange={onChange}>
+    <Switch
+      isSelected={value}
+      onChange={onChange}
+      className={row ? "setting-switch" : undefined}
+    >
       <Switch.Content>
+        {row && <span className="setting-switch__label">{label}</span>}
         <Switch.Control>
           <Switch.Thumb />
         </Switch.Control>
-        {label}
+        {!row && label}
       </Switch.Content>
       {description && <Description>{description}</Description>}
     </Switch>
@@ -145,13 +154,20 @@ export function Menu({
     disabled?: boolean;
   }[];
 }) {
+  // A row's menu looks like every other list's: one ⋯ button named by the row.
+  if (ariaLabel)
+    return (
+      <ActionMenu
+        label={ariaLabel}
+        items={items.map(({ action, ...item }) => ({
+          ...item,
+          onAction: action,
+        }))}
+      />
+    );
   return (
     <Dropdown>
-      <Button
-        variant="secondary"
-        aria-label={ariaLabel || label}
-        isIconOnly={!!ariaLabel}
-      >
+      <Button variant="secondary" aria-label={label}>
         {label}
       </Button>
       <Dropdown.Popover>

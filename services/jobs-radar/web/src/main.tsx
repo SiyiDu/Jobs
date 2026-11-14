@@ -18,9 +18,9 @@ import { DateWindowFilter } from "./DateWindowFilter";
 import { readBoardPosition, saveBoardPosition } from "./view-preferences";
 import { addedRange } from "./date-window";
 import { readBoardFilters, saveBoardFilters } from "./board-filters";
-import { ApplicationTotals } from "./ApplicationTotals";
+import { BoardSummary } from "./BoardSummary";
+import { ListState, PageSpinner } from "./ListState";
 import {
-  WeeklyRemovals,
   weekRemovalParams,
   weekRemovalsRequested,
   weekRemovalsRoute,
@@ -334,33 +334,39 @@ export function JobsBoard({
       {
         <>
           {!trash && <ExtensionSync onSynced={load} />}
-          {/* 全职/实习, 已删除 with this week's automatic deletions, date and search. */}
+          {/* Today's and this week's applications, and this week's automatic deletions. */}
+          <BoardSummary
+            kind={kind}
+            weekPressed={trash ? weekOnly : undefined}
+            onWeek={() => {
+              if (!trash) {
+                location.hash = weekRemovalsRoute;
+                return;
+              }
+              history.replaceState(null, "", "#" + (weekOnly ? "/trash" : weekRemovalsRoute));
+              setWeekOnly(!weekOnly);
+              setFilters((f) => ({ ...f, page: 1 }));
+            }}
+          />
+          {/* 全职/实习, 已删除, date and search. */}
           <ListToolbar
-            totals={<span title={stale ? "部分来源待更新" : busy ? "正在更新" : undefined}><ApplicationTotals key={kind} kind={kind}/></span>}
-            filters={<>{kindFilter}{navigation}{trash ? (
-              <WeeklyRemovals kind={kind} pressed={weekOnly} onPress={() => {
-                history.replaceState(null, "", "#" + (weekOnly ? "/trash" : weekRemovalsRoute));
-                setWeekOnly(!weekOnly);
-                setFilters((f) => ({ ...f, page: 1 }));
-              }}/>
-            ) : (
-              <>
-                <WeeklyRemovals kind={kind} onPress={() => { location.hash = weekRemovalsRoute; }}/>
-                {/* The owner's excluded companies, shared by both kinds. */}
-                <Button size="sm" variant="secondary" aria-label="排除公司" onPress={() => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); }}>
-                  排除公司
-                  {filters.exclude_companies && <span className="view-count">{splitCompanies(filters.exclude_companies).length}</span>}
-                </Button>
-              </>
+            totals={stale ? <span className="text-warning">部分来源待更新</span> : null}
+            filters={<>{kindFilter}{navigation}{!trash && (
+              // The owner's excluded companies, shared by both kinds.
+              <Button size="sm" variant="secondary" aria-label="排除公司" onPress={() => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); }}>
+                排除公司
+                {filters.exclude_companies && <span className="view-count">{splitCompanies(filters.exclude_companies).length}</span>}
+              </Button>
             )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
           />
-          {!data && !error && <p className="text-muted">正在读取岗位…</p>}
+          {!data && !error && <PageSpinner label="正在读取岗位" />}
           {data?.jobs.length === 0 && (
-            <div className="px-3 py-18 text-center text-muted">
-              {trash ? (weekOnly ? "本周没有自动删除的岗位" : "没有已删除的岗位") : "当前筛选下没有岗位"}
-            </div>
+            <ListState
+              title={trash ? (weekOnly ? "本周没有自动删除的岗位" : "没有已删除的岗位") : "当前筛选下没有岗位"}
+              hint={!trash && (filters.text || filters.added_date || filters.exclude_companies) ? "换个关键词、时间范围或排除的公司试试。" : undefined}
+            />
           )}
           {!!data?.jobs.length && (
             <JobTable

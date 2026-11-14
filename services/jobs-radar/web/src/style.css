@@ -3,23 +3,127 @@
 /* Keep the same component layer while loading only the Pro components used here. */
 @import "@agile-avocation/ui-pro/css/components/segment.css" layer(components);
 @import "@agile-avocation/ui-pro/css/components/drop-zone.css" layer(components);
+@import "@agile-avocation/ui-pro/css/components/navbar.css" layer(components);
+@import "@agile-avocation/ui-pro/css/components/kpi.css" layer(components);
+@import "@agile-avocation/ui-pro/css/components/kpi-group.css" layer(components);
+@import "@agile-avocation/ui-pro/css/components/empty-state.css" layer(components);
 
-.site-header {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  padding-bottom: 20px;
+/* A theme with a page gradient (glass) shows it behind the page. */
+body {
+  background-image: var(--background-gradient, none);
+  background-attachment: fixed;
+}
+/* The page and its navigation share one content width. */
+.site-shell {
+  --site-width: 1440px;
+  --site-gutter: 32px;
+  font-size: 14px;
+}
+/* The navigation is part of the page: no band or divider of its own. */
+.site-navbar {
+  background: transparent;
+}
+.site-navbar-header {
+  --navbar-max-width: var(--site-width);
+  padding-inline: var(--site-gutter);
+}
+.site-brand {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-right: 12px;
 }
 .site-nav {
+  gap: 2px;
+}
+.site-nav .navbar__item[data-current="true"] {
+  background: var(--default);
+  font-weight: 500;
+}
+.site-main {
+  max-width: var(--site-width);
+  margin-inline: auto;
+  padding: 8px var(--site-gutter) 40px;
+}
+.summary-strip {
+  margin-bottom: 16px;
+}
+.summary-strip .kpi {
+  padding-block: 14px;
+}
+.summary-strip .kpi__value {
+  font-size: 22px;
+  line-height: 32px;
+}
+.summary-strip .kpi__content .button {
+  font-size: 12px;
+}
+.page-spinner {
   display: flex;
+  justify-content: center;
+  padding-block: 80px;
+}
+.list-state {
+  padding-block: 64px;
+}
+/* Management pages: section titles stand above field labels. */
+.site-main .card__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+/* A settings row: label and description on the left, the switch at the end. */
+.setting-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 24px;
+  row-gap: 2px;
+}
+.setting-switch .switch__content {
+  display: contents;
+}
+.setting-switch__label {
+  grid-column: 1;
+  grid-row: 1;
+  font-weight: 500;
+}
+.setting-switch .switch__control {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.setting-switch .description {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  padding: 0;
+}
+/* Simple management pages share one width; the Profile form has room for two columns. */
+.page-narrow {
+  max-width: 768px;
+}
+.page-form {
+  max-width: 1040px;
+}
+/* Section cards line up with the page title and the section tabs. */
+.page-form .tabs__panel {
+  padding-inline: 0;
+}
+.connection-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
+  gap: 10px 24px;
+  margin: 0;
 }
-.site-menu {
-  margin-left: auto;
+.connection-list dt {
+  color: var(--muted);
 }
-.site-shell {
-  font-size: 14px;
+.connection-list dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
 }
 .list-toolbar {
   display: flex;
@@ -54,9 +158,6 @@
 .list-search-mobile {
   display: none;
 }
-.application-totals {
-  font-size: 12px;
-}
 .view-count {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -90,8 +191,11 @@
 .job-location-column {
   width: 160px;
 }
+.job-tier-column {
+  width: 84px;
+}
 .job-date-column {
-  width: 100px;
+  width: 88px;
 }
 .job-extra-column {
   width: 120px;
@@ -180,11 +284,6 @@
   padding-block: 14px;
   font-size: 12px;
 }
-.list-empty {
-  padding: 48px 12px;
-  text-align: center;
-  color: var(--muted);
-}
 @media (width < 1250px) {
   .list-search-desktop {
     width: 160px;
@@ -203,26 +302,53 @@
 }
 @media (width < 960px) {
   .site-shell {
-    padding: 12px;
+    --site-gutter: 12px;
   }
-  .site-header {
-    gap: 8px;
-    padding-bottom: 12px;
-    justify-content: space-between;
+  .site-navbar-header {
+    gap: 4px;
   }
-  .site-header > a {
-    font-size: 17px;
+  .site-brand {
+    font-size: 16px;
+    margin-right: 4px;
   }
-  .site-nav {
-    gap: 0;
+  .site-nav .navbar__item {
+    padding: 6px 8px;
+    font-size: 13px;
   }
-  .site-header .button {
+  .site-main {
+    padding-top: 12px;
+  }
+  .summary-strip {
+    margin-bottom: 10px;
+  }
+  .summary-strip .kpi {
+    padding: 10px 12px;
     min-width: 0;
-    padding-inline: 8px;
-    font-size: 12px;
   }
-  .site-menu {
-    margin-left: 0;
+  .summary-strip .kpi__title {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .summary-strip .kpi__value {
+    font-size: 18px;
+    line-height: 26px;
+  }
+  .summary-strip .kpi__content .button {
+    min-width: 0;
+    height: 26px;
+    padding-inline: 6px;
+  }
+  /* All five Profile sections fit one phone line. */
+  .page-form [role="tab"] {
+    padding-inline: 11px;
+  }
+  /* The resume name takes its own line; the row menu stays beside the name. */
+  .profile-row__resume {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .profile-row > :last-child {
+    margin-left: auto;
   }
   .list-toolbar {
     display: grid;
@@ -264,9 +390,6 @@
   }
   .list-toolbar .button {
     padding-inline: 10px;
-  }
-  .application-totals {
-    font-size: 10px;
   }
   .view-count {
     font-size: 10px;
@@ -355,6 +478,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+  /* A status chip keeps its full label; the location and Profile name shorten first. */
+  .job-mobile-extra:has(> .chip) {
+    flex-shrink: 0;
+    overflow: visible;
   }
   .job-mobile-detail {
     padding: 4px 2px 14px;

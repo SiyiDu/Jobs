@@ -137,6 +137,7 @@ export function JobTable({
       title: job.title,
       locations: job.locations,
       date: date(trash ? job.review?.reviewed_at : job.added_at),
+      tier: trash ? undefined : <TierBadge job={job} />,
       source: `来源：${sources(job)}`,
       badge: trash ? (
         !job.active && (
@@ -146,7 +147,6 @@ export function JobTable({
         )
       ) : (
         <>
-          <TierBadge job={job} />
           <ScreeningBadge job={job} />
           <RecentBadge job={job} />
           {profile && job.status !== "submitted" && (
@@ -215,6 +215,7 @@ export function JobTable({
         }
         dateLabel={trash ? "删除时间" : "收录日期"}
         extraLabel={trash ? "删除规则" : "薪资／原因"}
+        tierLabel={trash ? undefined : "档位"}
         empty={trash ? "没有已删除的岗位" : "当前筛选下没有岗位"}
       />
       <Modal.Backdrop

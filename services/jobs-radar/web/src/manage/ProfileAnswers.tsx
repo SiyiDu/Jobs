@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button, Chip, Spinner } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
+import { ListState, PageSpinner } from "../ListState";
 import { store } from "./store";
 import { act, Dialog, Field, Menu } from "./components";
 
@@ -144,15 +145,18 @@ export function ProfileAnswers({
     );
   if (!listing)
     return (
-      <div className="py-10 flex justify-center">
-        <Spinner aria-label="正在读取答过的题" />
-      </div>
+      <PageSpinner label="正在读取答过的题" />
     );
   const rows = [...listing.rows].sort((a, b) =>
     b.capturedAt.localeCompare(a.capturedAt),
   );
   if (!rows.length)
-    return <p className="text-sm text-muted">还没有答过的题。</p>;
+    return (
+      <ListState
+        title="还没有答过的题"
+        hint="在投递页面上确认过的回答会出现在这里。"
+      />
+    );
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">
@@ -176,7 +180,7 @@ export function ProfileAnswers({
                 </p>
               </div>
               <Menu
-                label="管理"
+                ariaLabel={`${row.questionZh || row.question || "这道题"}的操作`}
                 items={[
                   ...(["job", "company", "global"] as const).map((scope) => ({
                     id: scope,

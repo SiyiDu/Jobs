@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Accordion, Button, Table, Tooltip } from "@heroui/react";
+import { ListState, PageSpinner } from "./ListState";
 
 export type JobListRow = {
   id: string;
@@ -7,6 +8,8 @@ export type JobListRow = {
   title: string;
   locations: string[];
   date: string;
+  // The ranking tier, in its own column when the list has one.
+  tier?: ReactNode;
   badge?: ReactNode;
   extra?: ReactNode;
   details?: ReactNode;
@@ -32,14 +35,22 @@ export function JobList({
   label,
   dateLabel,
   extraLabel,
+  tierLabel,
   empty,
+  emptyHint,
+  loading,
 }: {
   rows: JobListRow[];
   label: string;
   dateLabel: string;
   extraLabel?: string;
+  tierLabel?: string;
   empty: string;
+  emptyHint?: string;
+  loading?: boolean;
 }) {
+  if (loading) return <PageSpinner label={`正在读取${label}`} />;
+  if (!rows.length) return <ListState title={empty} hint={emptyHint} />;
   return (
     <section className="job-list" aria-label={label}>
       <div className="job-list-desktop">
@@ -54,6 +65,11 @@ export function JobList({
                 公司
               </Table.Column>
               <Table.Column id="title">岗位</Table.Column>
+              {tierLabel ? (
+                <Table.Column id="tier" className="job-tier-column">
+                  {tierLabel}
+                </Table.Column>
+              ) : null}
               <Table.Column id="location" className="job-location-column">
                 地点
               </Table.Column>
@@ -69,7 +85,7 @@ export function JobList({
                 操作
               </Table.Column>
             </Table.Header>
-            <Table.Body items={rows} renderEmptyState={() => empty}>
+            <Table.Body items={rows}>
               {(row) => (
                 <Table.Row id={row.id}>
                   <Table.Cell>
@@ -102,6 +118,7 @@ export function JobList({
                       {row.badge}
                     </div>
                   </Table.Cell>
+                  {tierLabel ? <Table.Cell>{row.tier}</Table.Cell> : null}
                   <Table.Cell>
                     <Location locations={row.locations} />
                   </Table.Cell>
@@ -123,7 +140,6 @@ export function JobList({
         </Table>
       </div>
       <div className="job-list-mobile">
-        {!rows.length && <p className="list-empty">{empty}</p>}
         <Accordion aria-label={label} className="job-mobile-items">
           {rows.map((row) => (
             <Accordion.Item id={row.id} key={row.id}>
@@ -142,6 +158,7 @@ export function JobList({
                       <Location locations={row.locations} />
                       <span aria-hidden="true">·</span>
                       <span className="job-date">{row.date}</span>
+                      {row.tier}
                       {row.badge}
                       {row.extra && (
                         <span className="job-mobile-extra">{row.extra}</span>

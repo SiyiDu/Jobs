@@ -174,7 +174,7 @@ test('job submission badges and application progress stay on their respective pa
   assert(badge?.textContent.includes('已投递'));
   assert(!h.w.document.body.textContent.includes('面试 · 第 2 轮'));
   assert(!h.requests.includes('/api/manage/state'),'the jobs page does not load application history');
-  assert(h.w.document.body.textContent.includes('今日 2 · 本周 5'));
+  assert.deepEqual([figure(h,'今日投递'),figure(h,'本周投递')],['2','5']);
   h.w.location.hash='/applications';
   await until(()=>h.w.document.body.textContent.includes('面试 · 第 2 轮'));
   const items=()=>[...h.w.document.querySelectorAll('[role="menuitem"]')].map(n=>n.textContent);
@@ -347,13 +347,15 @@ test('each board kind and view retains its own search and page through navigatio
 });
 
 const weekRequests=h=>h.requests.filter(p=>p.startsWith('/api/jobs?')&&p.includes('removal=automatic')&&p.includes('page_size=1')).map(p=>new URL(p,'https://fixture.test').searchParams);
-const weekEntry=h=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent.startsWith('本周自动删除'));
+const weekEntry=h=>h.w.document.querySelector('button[aria-label="本周自动删除"]');
+// A figure of the job board's summary, by its title.
+const figure=(h,title)=>[...h.w.document.querySelectorAll('.summary-strip .kpi')].find(n=>n.querySelector('.kpi__title')?.textContent===title)?.querySelector('.kpi__value')?.textContent;
 const openDeleted=h=>[...h.w.document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='已删除').click();
 test('the jobs page counts this week\'s automatic deletions and opens them in the deleted view',async()=>{
  const h=await page();
  const count=()=>h.w.document.querySelector('[aria-label="已删除"] .view-count').textContent;
  try{
-  await until(()=>weekEntry(h)?.textContent==='本周自动删除 3 个');
+  await until(()=>figure(h,'本周自动删除')==='3'&&weekEntry(h));
   assert(!weekEntry(h).hasAttribute('aria-pressed'));
   const p=weekRequests(h).at(-1);
   assert.equal(p.get('view'),'trash');assert.equal(p.get('status'),'');assert.equal(p.get('kind'),'newgrad');
@@ -463,16 +465,16 @@ test('each job names its kind\'s default Profile and offers no per-job switch',a
  }finally{h.dom.window.close();}
 });
 
-test('the list toolbar holds the kind filter only with two tags, beside this week\'s automatic deletions',async()=>{
+test('the list toolbar holds the kind filter only with two tags; this week\'s automatic deletions sit in the summary above it',async()=>{
  const filters=h=>h.w.document.querySelector('.list-filters');
  const labels=h=>[...filters(h).querySelectorAll('button')].map(b=>b.textContent);
  let h=await page();
  try{
-  await until(()=>weekEntry(h)?.textContent==='本周自动删除 3 个');
+  await until(()=>figure(h,'本周自动删除')==='3'&&weekEntry(h));
   assert(filters(h).querySelector('[aria-label="岗位类型"]'),'two tags show the kind filter');
   assert(labels(h).includes('全职')&&labels(h).includes('实习'));
   assert(!labels(h).some(t=>t.startsWith('不建议')),'the job list has no not-recommended view');
-  assert(filters(h).contains(weekEntry(h)));
+  assert(h.w.document.querySelector('.summary-strip').contains(weekEntry(h)));
   openDeleted(h);
   await until(()=>weekEntry(h)?.hasAttribute('aria-pressed'));
   assert(filters(h).querySelector('[aria-label="岗位类型"]'),'the deleted view keeps the kind filter');
@@ -481,9 +483,9 @@ test('the list toolbar holds the kind filter only with two tags, beside this wee
  }finally{h.dom.window.close();}
  h=await page(0,{},{},[],[summary(NG,'Newgrad','newgrad',true)]);
  try{
-  await until(()=>weekEntry(h)?.textContent==='本周自动删除 3 个');
+  await until(()=>figure(h,'本周自动删除')==='3'&&weekEntry(h));
   assert(!filters(h).querySelector('[aria-label="岗位类型"]'),'one tag hides the kind filter');
-  assert(filters(h).contains(weekEntry(h)));
+  assert(h.w.document.querySelector('.summary-strip').contains(weekEntry(h)));
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
@@ -509,7 +511,7 @@ test('kinds follow Profile tags: one tag hides the filter, none shows a prompt',
 
 test('the site navigation is 岗位、已投递、资料 and the job toolbar keeps only its filters',async()=>{
  const h=await page();
- const nav=()=>[...h.w.document.querySelectorAll('nav[aria-label="jobs 主导航"] button')];
+ const nav=()=>[...h.w.document.querySelectorAll('nav[aria-label="jobs 主导航"] [data-slot="navbar-item"]')];
  try{
   assert.deepEqual(nav().map(b=>b.getAttribute('aria-label')),['岗位','已投递','资料']);
   assert.equal(nav()[0].getAttribute('aria-current'),'page');

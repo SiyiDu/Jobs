@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Card } from "@heroui/react";
+import { Button, Card, Chip } from "@heroui/react";
 import { store, useManagement } from "./store";
 import { act, Toggle } from "./components";
 import {
@@ -55,7 +55,7 @@ export function Settings({ route }: { route?: string }) {
       }),
     );
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="page-narrow space-y-6">
       <h1 className="text-base font-semibold">设置</h1>
       <SwitchCard
         id="flow"
@@ -80,15 +80,45 @@ export function Settings({ route }: { route?: string }) {
           <Card.Title>连接与诊断</Card.Title>
         </Card.Header>
         <Card.Content className="gap-3">
-          <p>网站已连接</p>
-          <p>
-            {connection
-              ? connection.connected
-                ? "扩展已连接"
-                : "扩展尚未连接"
-              : "正在检测扩展；请确认已安装并启用。"}
-          </p>
-          {connection?.queued > 0 && <p>待同步投递 {connection.queued} 条</p>}
+          <dl className="connection-list">
+            <dt>网站</dt>
+            <dd>
+              <Chip size="sm" variant="soft" color="success">
+                <Chip.Label>已连接</Chip.Label>
+              </Chip>
+            </dd>
+            <dt>扩展</dt>
+            <dd>
+              <Chip
+                size="sm"
+                variant="soft"
+                color={
+                  connection
+                    ? connection.connected
+                      ? "success"
+                      : "warning"
+                    : "default"
+                }
+              >
+                <Chip.Label>
+                  {connection
+                    ? connection.connected
+                      ? "已连接"
+                      : "尚未连接"
+                    : "正在检测"}
+                </Chip.Label>
+              </Chip>
+              {!connection?.connected && (
+                <span className="text-muted">请确认已安装并启用。</span>
+              )}
+            </dd>
+            {connection?.queued > 0 && (
+              <>
+                <dt>待同步投递</dt>
+                <dd className="tabular-nums">{connection.queued} 条</dd>
+              </>
+            )}
+          </dl>
           {connection?.error && (
             <p className="text-danger" role="alert">
               {connection.error}
@@ -132,6 +162,7 @@ function SwitchCard({
       <Card.Content className="gap-5">
         {switches.map((item) => (
           <Toggle
+            row
             key={item.key}
             label={item.label}
             description={item.description}

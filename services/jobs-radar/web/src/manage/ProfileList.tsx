@@ -73,7 +73,7 @@ export function ProfileList() {
     void store.refreshProfiles().catch(store.report);
   }, []);
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="page-narrow space-y-5">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-base font-semibold">资料</h1>
         <Button
@@ -90,13 +90,13 @@ export function ProfileList() {
         全职岗位用全职标签的默认资料，实习岗位用实习的默认资料。
       </p>
       <TagMigrationNotice />
-      <Card>
-        <Card.Content className="p-0">
+      <Card className="p-0">
+        <Card.Content>
           <ul aria-label="资料列表" className="divide-y divide-separator">
             {profiles.map((profile) => (
               <li
                 key={profile.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3"
+                className="profile-row flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3"
               >
                 <Button
                   variant="ghost"
@@ -120,7 +120,7 @@ export function ProfileList() {
                   </Chip>
                 )}
                 <span
-                  className="min-w-0 flex-1 truncate text-sm text-muted"
+                  className="profile-row__resume min-w-0 flex-1 truncate text-sm text-muted"
                   title={profile.resumeFileName || ""}
                 >
                   {profile.resumeFileName || "未上传简历"}

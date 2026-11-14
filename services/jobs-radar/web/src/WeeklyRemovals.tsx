@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Button } from "@heroui/react";
 import { api } from "./job-board-model";
 import { weekStart } from "./date-window";
 
@@ -13,15 +12,9 @@ export const weekRemovalsRequested = () =>
   new URLSearchParams(location.hash.split("?")[1] ?? "").get("removed") ===
   "week";
 
-export function WeeklyRemovals({
-  kind,
-  pressed,
-  onPress,
-}: {
-  kind: "newgrad" | "internship";
-  pressed?: boolean;
-  onPress: () => void;
-}) {
+// How many roles of one kind were deleted automatically this week; null
+// while unknown or when the last read failed.
+export function useWeeklyRemovals(kind: "newgrad" | "internship") {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
     let controller: AbortController | undefined;
@@ -56,9 +49,5 @@ export function WeeklyRemovals({
       window.removeEventListener("jobs:applications-changed", refresh);
     };
   }, [kind]);
-  return (
-    <Button size="sm" variant="secondary" aria-pressed={pressed} onPress={onPress}>
-      本周自动删除{count === null ? "" : ` ${count} 个`}
-    </Button>
-  );
+  return count;
 }

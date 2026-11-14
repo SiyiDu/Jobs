@@ -7,7 +7,9 @@ import {
   useState,
   type ComponentType,
 } from "react";
-import { Button, Spinner } from "@heroui/react";
+import { Button } from "@heroui/react";
+import { PageSpinner } from "./ListState";
+import { Navbar } from "@agile-avocation/ui-pro";
 import {
   JobWorkspace,
   readKind,
@@ -139,38 +141,39 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
     ["/profile", "资料", [], undefined],
   ];
   return (
-    <div className="site-shell mx-auto max-w-[1440px] px-4 py-5 sm:px-8 sm:py-6">
-      <header className="site-header">
-        <a href="#/" className="text-xl font-semibold tracking-tight">
-          {brand.name}
-        </a>
-        <nav aria-label="jobs 主导航" className="site-nav">
-          {links.map(([path, label, routes, count]) => {
-            const selected = routes.length
-              ? routes.includes(route)
-              : route.startsWith(path);
-            return (
-              <Button
-                key={path}
-                variant={selected ? "secondary" : "ghost"}
-                size="sm"
-                aria-label={label}
-                isDisabled={pending > 0 || draftDirty}
-                aria-current={selected ? "page" : undefined}
-                onPress={() => {
-                  location.hash = path;
-                }}
-              >
-                {label}
-                {count !== undefined && (
-                  <span className="view-count">{count.toLocaleString()}</span>
-                )}
-              </Button>
-            );
-          })}
-        </nav>
-        {session?.authenticated && (
-          <div className="site-menu">
+    <div className="site-shell">
+      <Navbar aria-label="jobs 主导航" className="site-navbar" position="static" height="4rem">
+        <Navbar.Header className="site-navbar-header">
+          <Navbar.Brand>
+            <a href="#/" className="site-brand">
+              {brand.name}
+            </a>
+          </Navbar.Brand>
+          <Navbar.Content className="site-nav">
+            {links.map(([path, label, routes, count]) => {
+              const selected = routes.length
+                ? routes.includes(route)
+                : route.startsWith(path);
+              return (
+                <Navbar.Item<"button">
+                  key={path}
+                  aria-label={label}
+                  isCurrent={selected}
+                  disabled={pending > 0 || draftDirty}
+                  onClick={() => {
+                    location.hash = path;
+                  }}
+                >
+                  {label}
+                  {count !== undefined && (
+                    <span className="view-count">{count.toLocaleString()}</span>
+                  )}
+                </Navbar.Item>
+              );
+            })}
+          </Navbar.Content>
+          <Navbar.Spacer />
+          {session?.authenticated && (
             <ActionMenu
               label="设置与账号"
               items={[
@@ -195,19 +198,17 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
                 },
               ]}
             />
-          </div>
-        )}
-      </header>
-      <main>
+          )}
+        </Navbar.Header>
+      </Navbar>
+      <main className="site-main">
         {error && (
           <p role="alert" className="text-danger">
             {error}
           </p>
         )}
         {!session ? (
-          <div className="py-20 flex justify-center">
-            <Spinner aria-label="正在连接 jobs" />
-          </div>
+          <PageSpinner label="正在连接 jobs" />
         ) : !session.authenticated ? (
           <section className="mx-auto my-16 flex max-w-md flex-col gap-5">
             <h1>连接你的 jobs</h1>
@@ -249,7 +250,7 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
                 setCounts={setCounts}
               />
             ) : (
-              <Suspense fallback={<Spinner aria-label="正在读取资料" />}>
+              <Suspense fallback={<PageSpinner label="正在读取资料" />}>
                 <Management route={route} />
               </Suspense>
             )}
