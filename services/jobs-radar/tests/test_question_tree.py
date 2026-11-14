@@ -12,7 +12,7 @@ from jobs_radar import cli, question_tree, question_types
 from jobs_radar.answer_context import normalized
 from jobs_radar.extension_sync import EXTENSION_ID, ExtensionSync
 from jobs_radar.profiles import Profiles
-from jobs_radar.question_tree_replay import expected_final, outcome_of, replay
+from jobs_radar.question_tree_replay import compare, exact_label, expected_final, outcome_of, replay
 from jobs_radar.server import create_server
 from jobs_radar.store import Store
 
@@ -285,8 +285,8 @@ SET = [
     {'id': 4, 'question': 'Are you a veteran spouse?', 'kind': 'gap', 'expected': {'type': 'military_service', 'details': {'time': '+military spouse'}}},
     {'id': 5, 'question': 'Export countries', 'kind': 'similar', 'expected': {'type': 'legal_other', 'details': {}}},
     {'id': 6, 'question': 'Why us?', 'kind': 'fallback', 'expected': {'type': 'other', 'details': {}}},
-    {'id': 7, 'question': 'Last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
-    {'id': 8, 'question': 'First name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
+    {'id': 7, 'question': 'Your last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
+    {'id': 8, 'question': 'Your first name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
     {'id': 9, 'question': 'School you attend now', 'kind': 'common', 'expected': {'type': 'school', 'details': {}}},
 ]
 
@@ -294,17 +294,17 @@ SET = [
 def replay_provider(calls):
     types = {'Will you require sponsorship now or in the future?': ('sponsorship', 0.97), 'Can you work without sponsorship?': ('sponsorship', 0.8),
              'Twitter': ('link', 0.95), 'Are you a veteran spouse?': ('military_service', 0.93),
-             'Export countries': ('citizenship', 0.95), 'Why us?': ('other', 0.99), 'Last name': ('name', 0.99),
-             'First name': ('name', 0.99), 'School you attend now': ('school', 0.99)}
+             'Export countries': ('citizenship', 0.95), 'Why us?': ('other', 0.99), 'Your last name': ('name', 0.99),
+             'Your first name': ('name', 0.99), 'School you attend now': ('school', 0.99)}
     details = {('Will you require sponsorship now or in the future?', 'time'): ('now_or_future', 0.99),
                ('Will you require sponsorship now or in the future?', 'direction'): ('needed', 0.99),
                ('Can you work without sponsorship?', 'direction'): ('needed', 0.9),
                ('Twitter', 'site'): ('website', 0.9), ('Are you a veteran spouse?', 'asks'): ('spouse', 0.95),
-               ('Last name', 'part'): ('first', 0.95), ('First name', 'part'): ('first', 0.99), ('First name', 'form'): ('legal', 0.95)}
+               ('Your last name', 'part'): ('first', 0.95), ('Your first name', 'part'): ('first', 0.99), ('Your first name', 'form'): ('legal', 0.95)}
     singles = {'Will you require sponsorship now or in the future?': ('sponsorship', 0.95),
                'Can you work without sponsorship?': ('sponsorship', 0.96), 'Twitter': ('personal_website', 0.93),
                'Are you a veteran spouse?': ('veteran', 0.91), 'Export countries': ('citizenship', 0.94), 'Why us?': ('other', 0.99),
-               'Last name': ('last_name', 0.99), 'First name': ('first_name', 0.6), 'School you attend now': ('current_school', 0.97)}
+               'Your last name': ('last_name', 0.99), 'Your first name': ('first_name', 0.6), 'School you attend now': ('current_school', 0.97)}
     return provider(types, details, calls, singles)
 
 
@@ -371,6 +371,10 @@ def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypa
     metrics = run_cli(monkeypatch, '--db', str(path), 'question-tree-replay', stdin=json.dumps(SET))
     assert metrics['round1']['questions'] == 9 and len(calls) == 3
     assert not path.exists()
+    unlabelled = [{key: item[key] for key in ('id', 'question', 'options') if key in item} for item in SET]
+    compared = run_cli(monkeypatch, '--db', str(path), 'question-tree-replay', '--compare', stdin=json.dumps(unlabelled))
+    assert compared['questions'] == 9 and compared['compared'] == 9 and len(calls) == 6
+    assert not path.exists()
     assert set(metrics) == {'policy', 'round1', 'round1ByKind', 'round2', 'final'}
     assert set(metrics['policy']) == {'types', 'details', 'single', 'threshold'}
 
@@ -378,17 +382,17 @@ def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypa
 def test_the_replay_lists_the_fields_only_the_tree_asks_and_where_it_stopped():
     veteran_options = ['I identify as one or more of the classifications of protected veterans', 'I am not a veteran']
     items = [
-        {'id': 'a', 'question': 'Last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
-        {'id': 'b', 'question': 'First name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
+        {'id': 'a', 'question': 'Your last name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}},
+        {'id': 'b', 'question': 'Your first name', 'kind': 'common', 'expected': {'type': 'name', 'details': {'part': 'first name', 'form': 'not stated'}}},
         {'id': 'c', 'question': 'Relocation', 'kind': 'common', 'expected': {'type': 'relocation', 'details': {'asks': 'willing to relocate'}}},
-        {'id': 'd', 'question': 'Veteran status', 'options': veteran_options, 'control_type': 'select', 'kind': 'common',
+        {'id': 'd', 'question': 'What is your veteran status?', 'options': veteran_options, 'control_type': 'select', 'kind': 'common',
          'expected': {'type': 'self_identification', 'details': {'item': 'protected veteran'}}}]
-    types = {'Last name': ('name', 0.8, {'name': 0.8, 'other': 0.2}), 'First name': ('name', 0.99), 'Relocation': ('relocation', 0.99),
-             'Veteran status': ('self_identification', 0.99)}
-    details = {('First name', 'part'): ('first', 0.99), ('First name', 'form'): ('legal', 0.6, {'legal': 0.6, 'preferred': 0.4}),
-               ('Relocation', 'asks'): ('assistance', 0.95), ('Veteran status', 'item'): ('veteran', 0.95)}
-    singles = {'Last name': ('last_name', 0.99), 'First name': ('first_name', 0.99), 'Relocation': ('relocation', 0.97),
-               'Veteran status': ('veteran', 0.95)}
+    types = {'Your last name': ('name', 0.8, {'name': 0.8, 'other': 0.2}), 'Your first name': ('name', 0.99), 'Relocation': ('relocation', 0.99),
+             'What is your veteran status?': ('self_identification', 0.99)}
+    details = {('Your first name', 'part'): ('first', 0.99), ('Your first name', 'form'): ('legal', 0.6, {'legal': 0.6, 'preferred': 0.4}),
+               ('Relocation', 'asks'): ('assistance', 0.95), ('What is your veteran status?', 'item'): ('veteran', 0.95)}
+    singles = {'Your last name': ('last_name', 0.99), 'Your first name': ('first_name', 0.99), 'Relocation': ('relocation', 0.97),
+               'What is your veteran status?': ('veteran', 0.95)}
     with provider(types, details, None, singles) as client:
         final = replay(items, client)['final']
     # The extension answers a veteran question with protected-veteran options by that rule.
@@ -401,6 +405,56 @@ def test_the_replay_lists_the_fields_only_the_tree_asks_and_where_it_stopped():
                                   'top': [['legal', 0.6], ['preferred', 0.4]]}
     assert rows['c']['stuck'] == {'at': 'map', 'details': {'asks': 'assistance'}}
     assert rows['c']['expected'] == ['relocation'] and rows['c']['labelDetails'] == {'asks': 'willing to relocate'}
+
+
+def test_a_field_the_extension_answers_by_its_exact_label_is_counted_apart():
+    assert exact_label({'question': 'Veteran Status'}) and exact_label({'question': 'Preferred First Name*'})
+    assert exact_label({'question': 'Portfolio (optional)', 'description': 'Portfolio'})
+    assert not exact_label({'question': 'Portfolio URL'}) and not exact_label({'question': 'Veteran Status', 'description': 'Select one.'})
+    items = [{'id': 'a', 'question': 'Veteran Status', 'kind': 'common', 'expected': {'type': 'self_identification', 'details': {'item': 'veteran status'}}},
+             {'id': 'b', 'question': 'Your last name', 'kind': 'common',
+              'expected': {'type': 'name', 'details': {'part': 'last name', 'form': 'not stated'}}}]
+    types = {'Veteran Status': ('self_identification', 0.6), 'Your last name': ('name', 0.99)}
+    with provider(types, {('Your last name', 'part'): ('last', 0.99)}, None, {'Your last name': ('last_name', 0.99)}) as client:
+        final = replay(items, client)['final']
+    assert final['tree']['questions'] == 1 and final['pairs'] == {'agree/agree': 1} and final['treeAskedSingleFilled'] == []
+    assert final['exactLabels'] == {'questions': 1, 'items': [{'id': 'a', 'question': 'Veteran Status', 'tree': 'moreAsked', 'single': 'moreAsked'}]}
+
+
+def test_the_unlabelled_comparison_reports_where_the_two_modes_send_each_field():
+    items = [{'id': 1, 'question': 'Your last name', 'distinct_job_count': 40},
+             {'id': 2, 'question': 'Portfolio URL', 'distinct_job_count': 31},
+             {'id': 3, 'question': 'Are you a veteran or active member of the armed forces?', 'options': ['Yes', 'No'], 'distinct_job_count': 5},
+             {'id': 4, 'question': 'Relocation', 'description': 'Are you local to or willing to relocate?', 'distinct_job_count': 3},
+             {'id': 5, 'question': 'Why us?', 'distinct_job_count': 2},
+             {'id': 6, 'question': 'LinkedIn URL', 'distinct_job_count': 50}]
+    types = {'Your last name': ('name', 0.99), 'Portfolio URL': ('link', 0.99),
+             'Are you a veteran or active member of the armed forces?': ('military_service', 0.97), 'Relocation': ('relocation', 0.99)}
+    details = {('Your last name', 'part'): ('last', 0.99),
+               ('Portfolio URL', 'site'): ('website', 0.56, {'website': 0.56, 'not_stated': 0.41, 'other_site': 0.03}),
+               ('Relocation', 'asks'): ('willing_or_nearby', 0.95)}
+    singles = {'Your last name': ('last_name', 0.99), 'Portfolio URL': ('personal_website', 0.96),
+               'Are you a veteran or active member of the armed forces?': ('veteran', 0.95), 'Relocation': ('relocation', 0.93)}
+    calls = []
+    with provider(types, details, calls, singles) as client:
+        result = compare(items, client)
+    # The exact label is never judged; round 2 asks only the deciding details.
+    assert len(calls) == 3 and len(calls[0]['questions']) == 5 and len(calls[2]['questions']) == 4
+    assert {key: result[key] for key in ('questions', 'compared', 'same', 'sameCode', 'bothAsk', *('singleCodeTreeAsks', 'treeCodeSingleAsks', 'differentCode'))} == {
+        'questions': 6, 'compared': 5, 'same': 2, 'sameCode': 1, 'bothAsk': 1,
+        'singleCodeTreeAsks': 2, 'treeCodeSingleAsks': 0, 'differentCode': 1}
+    assert result['exactLabels'] == {'questions': 1, 'items': [{'id': 6, 'question': 'LinkedIn URL'}]}
+    assert result['jobs'] == {'sameCode': 40, 'bothAsk': 2, 'singleCodeTreeAsks': 36, 'treeCodeSingleAsks': 0, 'differentCode': 3}
+    assert [(row['id'], row['difference']) for row in result['differences']] == [
+        (2, 'singleCodeTreeAsks'), (3, 'singleCodeTreeAsks'), (4, 'differentCode')]
+    portfolio = result['differences'][0]
+    assert portfolio['single'] == {'type': 'personal_website', 'confidence': 0.96, 'final': 'personal_website'}
+    assert portfolio['tree']['final'] is None and portfolio['tree']['route'] == {
+        'at': 'detail', 'detail': 'link.site', 'choice': 'website', 'groupConfidence': 0.56,
+        'top': [['website', 0.56], ['not_stated', 0.41], ['other_site', 0.03]]}
+    relocation = result['differences'][2]
+    assert relocation['tree']['final'] == 'relocation_or_nearby' and relocation['tree']['route'] == {'at': 'map', 'details': {'asks': 'willing_or_nearby'}}
+    assert relocation['description'] == 'Are you local to or willing to relocate?'
 
 
 def test_a_provider_failure_in_round_two_keeps_round_one(tmp_path):

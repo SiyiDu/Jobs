@@ -57,17 +57,19 @@ def main():
     web.add_argument('request_id')
     tree = commands.add_parser('question-tree', help='Show, or turn on or off, two-round question recognition (off by default)')
     tree.add_argument('state', nargs='?', choices=['on', 'off'])
-    commands.add_parser('question-tree-replay', help='Judge a labelled question list from stdin with two-round recognition; '
-                        'prints metrics only and opens no database')
+    replay_command = commands.add_parser('question-tree-replay', help='Judge a labelled question list from stdin with two-round '
+                                         'recognition; prints metrics only and opens no database')
+    replay_command.add_argument('--compare', action='store_true',
+                                help='Compare both modes on an unlabelled question list instead of scoring labels')
     args = parser.parse_args()
     if args.command == 'question-tree-replay':
         import sys
         import httpx
         from .luna_screening import api_key
-        from .question_tree_replay import replay
+        from .question_tree_replay import compare, replay
         items = json.load(sys.stdin)
         with httpx.Client(timeout=120, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()}) as client:
-            print(json.dumps(replay(items, client), ensure_ascii=False, indent=2))
+            print(json.dumps((compare if args.compare else replay)(items, client), ensure_ascii=False, indent=2))
         return
     from .maintenance import paused
     if args.command in {'collect', 'screen', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
