@@ -27,7 +27,10 @@ try {
   await page.route(/^https?:/, (route) => route.abort());
   await page.addInitScript(() => {
     const listeners = new Set(),
-      closed = new Set();
+      removedListeners = new Set(),
+      closed = new Set(),
+      // Tabs whose records a reload clears for a moment.
+      loading = new Set();
     const event = { addListener() {}, removeListener() {} };
     const item = (id, question, editor) => ({
       id,
@@ -151,7 +154,81 @@ try {
       },
       close(id) {
         closed.add(id);
+        removedListeners.forEach((fn) => fn(id, { isWindowClosing: false }));
+      },
+      // A reload clears the tab's records; it comes back under a new review.
+      unload(id) {
+        loading.add(id);
         notify(id);
+      },
+      reload(id) {
+        loading.delete(id);
+        const row = rows.find((entry) => entry.tabId === id);
+        if (row.review) {
+          row.review.id += "-reloaded";
+          row.review.data.id = row.review.id;
+        }
+        notify(id);
+      },
+      // Another page gains a question.
+      grow(id) {
+        const row = rows.find((entry) => entry.tabId === id);
+        row.review.data.items.push(
+          item("grown", "合成的新问题", editor("text", "")),
+        );
+        notify(id);
+      },
+      // The next step of this page submits the application.
+      addSubmit() {
+        rows.push({
+          tabId: 5,
+          windowId: 5,
+          index: 5,
+          title: "Example · Submit role",
+          url: "https://example.invalid/job/5",
+          company: "Example Corp",
+          jobTitle: "Synthetic Submit Role",
+          operator: "person",
+          profileName: "Synthetic Newgrad",
+          status: { phase: "ai-review", text: "等待审核" },
+          reviewPending: true,
+          review: {
+            id: "r5",
+            documentId: "d5",
+            data: {
+              id: "r5",
+              canConfirm: true,
+              action: "submit",
+              items: [
+                item(
+                  "0",
+                  "是否同意合成条款",
+                  editor("buttons", null, [
+                    { value: "Yes", label: "Yes" },
+                    { value: "No", label: "No" },
+                  ]),
+                ),
+              ],
+              keyAnswers: [
+                {
+                  fieldId: "sponsor",
+                  question: "Will you require sponsorship? (synthetic)",
+                  answer: "否",
+                  source: "依据档案",
+                  onCard: false,
+                },
+                {
+                  fieldId: "authorized",
+                  question: "Are you authorized to work? (synthetic)",
+                  answer: "是",
+                  source: "AI 填写",
+                  onCard: false,
+                },
+              ],
+            },
+          },
+        });
+        notify(5);
       },
       add() {
         rows.push({
@@ -170,7 +247,13 @@ try {
     };
     globalThis.fixture = fixture;
     const chrome = {
-      tabs: { onRemoved: event, onUpdated: event },
+      tabs: {
+        onRemoved: {
+          addListener: (fn) => removedListeners.add(fn),
+          removeListener: (fn) => removedListeners.delete(fn),
+        },
+        onUpdated: event,
+      },
       runtime: {
         id: "fixture",
         onMessage: {
@@ -186,6 +269,7 @@ try {
                   rows.filter(
                     (row) =>
                       !closed.has(row.tabId) &&
+                      !loading.has(row.tabId) &&
                       (!message.tabIds || message.tabIds.includes(row.tabId)),
                   ),
                 ),
@@ -227,6 +311,14 @@ try {
               item.answer = String(message.payload.value);
               item.source = row.operator === "person" ? "你的回答" : "AI 补答";
             } else if (message.action === "confirm") {
+              // The page refuses a step that changed and any key-sent submit.
+              if (
+                message.payload?.action !==
+                  (row.review.data.action || "fill") ||
+                (message.payload?.keyboard &&
+                  message.payload.action === "submit")
+              )
+                return { error: "下一步已变化，请核对后再确认。" };
               row.review = null;
               row.reviewPending = false;
               row.status = {
@@ -250,8 +342,20 @@ try {
   const text = page.getByRole("textbox", { name: "介绍你的项目" });
   await text.waitFor();
   await text.fill("Synthetic draft retained between pages.");
+  // The active question carries the 以后所有公司都这样答 choice, off by default.
+  const scope = page.getByRole("checkbox", { name: "以后所有公司都这样答" });
+  await scope.waitFor({ state: "attached" });
+  assert.equal(await scope.isChecked(), false);
+  await page.screenshot({
+    path: path.join(output, "question.png"),
+    animations: "disabled",
+  });
   const selectPage = (title) =>
     page.locator(".console-list-item").filter({ hasText: title }).click();
+  const cardTitle = (title) =>
+    page.locator(".console-card-title").filter({ hasText: title });
+  const noOverflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   await selectPage("Developer Tools Engineer");
   await page
     .getByRole("button", { name: "Developer tools", exact: true })
@@ -343,11 +447,16 @@ try {
     .locator(".console-list-item")
     .filter({ hasText: "New questions" })
     .waitFor();
+  // Closing the selected tab hands the console to another page.
+  await selectPage("New questions");
+  await cardTitle("New questions").waitFor();
   await page.evaluate(() => fixture.close(4));
   await page
     .locator(".console-list-item")
     .filter({ hasText: "New questions" })
     .waitFor({ state: "detached" });
+  await cardTitle("New questions").waitFor({ state: "detached" });
+  await page.locator(".console-card-title").waitFor();
   assert(
     (await page.evaluate(() => fixture.reads)).some(
       (ids) => Array.isArray(ids) && ids.length === 1,
@@ -382,6 +491,137 @@ try {
     await page.evaluate(() => fixture.commands.at(-1).action),
     "answer",
   );
+  // Another page's change, a new page and a reload keep the selected page and
+  // the focus.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await cardTitle("Developer Tools Engineer").waitFor();
+  const jump = page.getByRole("button", { name: /跳到网页/ });
+  await jump.focus();
+  const kept = async (step) => {
+    assert.equal(
+      await page.locator(".console-card-title").count(),
+      1,
+      step + ": one page is shown",
+    );
+    assert.match(
+      await page.locator(".console-card-title").textContent(),
+      /Developer Tools Engineer/,
+      step + ": the selected page stays",
+    );
+    assert(
+      await page.evaluate(() =>
+        document.activeElement?.textContent?.includes("跳到网页"),
+      ),
+      step + ": the focus stays",
+    );
+  };
+  await page.evaluate(() => fixture.addSubmit());
+  await page
+    .locator(".console-list-item")
+    .filter({ hasText: "Synthetic Submit Role" })
+    .waitFor();
+  await kept("new page");
+  await page.evaluate(() => fixture.grow(5));
+  await page
+    .locator(".console-list-item")
+    .filter({ hasText: "Synthetic Submit Role" })
+    .filter({ hasText: "2 题" })
+    .waitFor();
+  await kept("another page's change");
+  await page.evaluate(() => fixture.unload(2));
+  await page
+    .locator(".console-status")
+    .filter({ hasText: "页面正在加载…" })
+    .waitFor();
+  await kept("reload in progress");
+  await page.evaluate(() => fixture.reload(2));
+  await page
+    .locator(".console-status")
+    .filter({ hasText: "页面正在加载…" })
+    .waitFor({ state: "detached" });
+  await kept("reloaded");
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.match(
+    await page.locator(".console-card-title").textContent(),
+    /Developer Tools Engineer/,
+    "a refresh keeps the selected page",
+  );
+
+  // A confirmation that submits answers only a pointer click.
+  await selectPage("Synthetic Submit Role");
+  await cardTitle("Synthetic Submit Role").waitFor();
+  const confirms = () =>
+    page.evaluate(() =>
+      fixture.commands.filter((entry) => entry.action === "confirm"),
+    );
+  const confirmed = (await confirms()).length;
+  await page.keyboard.press("1");
+  await page.getByText("已填 · 1 项", { exact: true }).waitFor();
+  await page.getByRole("textbox", { name: "合成的新问题" }).click();
+  await page.keyboard.type("Synthetic text");
+  await page.keyboard.press("Enter");
+  await page.getByText("已填 · 2 项", { exact: true }).waitFor();
+  assert(
+    await page.evaluate(
+      () => !document.activeElement?.closest(".console-card-footer"),
+    ),
+    "the last answer never focuses the confirm button",
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Enter");
+  await page
+    .locator(".console-notice")
+    .filter({ hasText: "提交只能用鼠标点击" })
+    .waitFor();
+  const submit = page.getByRole("button", { name: "确认并提交", exact: true });
+  await submit.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(300);
+  assert.equal((await confirms()).length, confirmed, "keys never submit");
+  const facts = await page.locator('[aria-label="将要提交"]').textContent();
+  assert.match(facts, /Example Corp/);
+  assert.match(facts, /Synthetic Submit Role/);
+  assert.match(facts, /Synthetic Newgrad/);
+  const keyAnswers = await page
+    .locator('[aria-label="关键答案"]')
+    .textContent();
+  assert.match(
+    keyAnswers,
+    /Will you require sponsorship\? \(synthetic\)\s*→\s*否\s*· 依据档案/,
+  );
+  assert.match(keyAnswers, /Are you authorized to work\? \(synthetic\)/);
+  assert.doesNotMatch(
+    await page.locator(".console-card-footer").textContent(),
+    /按 Enter 确认/,
+  );
+  await page.evaluate(() => {
+    document.activeElement?.blur();
+    window.scrollTo(0, 0);
+  });
+  await page.screenshot({
+    path: path.join(output, "submit-desktop.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+  assert(await noOverflow(), "desktop viewport has no horizontal overflow");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  await page.screenshot({
+    path: path.join(output, "submit-narrow.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+  assert(await noOverflow(), "narrow submit page has no horizontal overflow");
+  await submit.click();
+  await page
+    .locator(".console-notice")
+    .filter({ hasText: "已确认「Synthetic Submit Role」" })
+    .waitFor();
+  const sent = await confirms();
+  assert.equal(sent.length, confirmed + 1);
+  assert.deepEqual(sent.at(-1).payload, { action: "submit", keyboard: false });
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -399,6 +639,14 @@ try {
         "targeted-refresh",
         "desktop",
         "narrow",
+        "scope-choice",
+        "closed-selected-tab",
+        "selection-and-focus-kept",
+        "submit-pointer-only",
+        "submit-facts",
+        "key-answers",
+        "submit-desktop",
+        "submit-narrow",
       ],
     }),
   );

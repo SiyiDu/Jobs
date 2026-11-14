@@ -26,6 +26,7 @@ import {
 } from "./receipt-sites.js";
 import { receiptContext } from "./receipt-context.js";
 import { stableStringify } from "./stable-value.js";
+import { UNREVIEWED_ANSWER_PROTOCOL } from "./answer-proof.js";
 export var JobsSync;
 let initialized = false;
 export function initializeSync() {
@@ -33,6 +34,12 @@ export function initializeSync() {
   initialized = true;
   (() => {
     const ORIGIN = JobsBrand.origin;
+    // The Profile snapshot a receipt carries (see record).
+    const RECEIPT_SNAPSHOT = [
+      "profile_version",
+      "resume_name",
+      "resume_sha256",
+    ];
     const KEY = "jobsSyncV1";
     let queue = Promise.resolve(),
       flushing;
@@ -185,6 +192,17 @@ export function initializeSync() {
         if (source.profileId) payload.profile_id = source.profileId;
         if (application.profileName)
           payload.profile_name = application.profileName;
+        // The Profile version and resume this application used. The record
+        // keeps the first receipt that names them.
+        if (source.profileId && source.profileVersion)
+          payload.profile_version = String(source.profileVersion).slice(0, 100);
+        if (source.profileId && source.resumeName)
+          payload.resume_name = String(source.resumeName).slice(0, 300);
+        if (
+          source.profileId &&
+          /^[a-f0-9]{64}$/.test(source.resumeSha256 || "")
+        )
+          payload.resume_sha256 = source.resumeSha256;
         await serial(async () => {
           JobsPrivateSession.assertCurrent(epoch);
           const state = await read();
@@ -499,6 +517,7 @@ export function initializeSync() {
         const entry = snapshot.outbox.find((item) => item.next <= Date.now());
         if (!entry) break;
         let result,
+          refused = "",
           code = 0;
         try {
           const response = await fetch(ORIGIN + "/api/extension/events", {
@@ -518,6 +537,10 @@ export function initializeSync() {
           if (response.status === 503)
             await checkRecoveryPause(response, epoch);
           if (response.ok) result = await response.json();
+          else if (response.status === 400)
+            refused = String(
+              (await response.json().catch(() => null))?.error || "",
+            );
         } catch {
           /* Persist the receipt and retry on the next alarm. */
         }
@@ -528,9 +551,24 @@ export function initializeSync() {
             (item) => item.payload.event_id === entry.payload.event_id,
           );
           if (!current) return;
+          const snapshotFields = RECEIPT_SNAPSHOT.filter(
+            (key) => key in current.payload,
+          );
           if (code === 426) {
             state.error = "插件版本需要更新，请重新加载最新插件";
             current.next = Date.now() + 86400000;
+          } else if (
+            code === 400 &&
+            snapshotFields.length &&
+            ["Invalid request fields", "Unexpected receipt fields"].includes(
+              refused,
+            )
+          ) {
+            // A server older than the receipt's Profile snapshot (a rolled-back
+            // service, or an extension updated before the release) still
+            // records the submission itself; the snapshot is left out.
+            for (const key of snapshotFields) delete current.payload[key];
+            current.next = 0;
           } else if (code === 401) {
             delete state.token;
             state.error = "连接已过期，请打开 jobs 网站重新连接";
@@ -961,20 +999,26 @@ export function initializeSync() {
           }
           if (response?.status === 503)
             await checkRecoveryPause(response, epoch);
-          // Older servers reject the optional whole-form envelope before
-          // creating an answer task. Keep their existing field/context path
-          // working during rollout, with the same durable request identity.
+          // Older servers reject newer request fields before creating an
+          // answer task: answer protocol 4 (a rolled-back service, or an
+          // extension updated before the release), then the optional
+          // whole-form envelope. Each is dropped once, in that order, with the
+          // same durable request identity; with protocol 3 a stale saved
+          // answer is asked anew.
           if (
             method === "POST" &&
             response?.status === 400 &&
-            body.formDocument
+            (body.answerProtocol > UNREVIEWED_ANSWER_PROTOCOL ||
+              body.formDocument)
           ) {
             const rejected = await response
               .clone()
               .json()
               .catch(() => null);
             if (rejected?.error === "Invalid request fields") {
-              delete body.formDocument;
+              if (body.answerProtocol > UNREVIEWED_ANSWER_PROTOCOL)
+                body.answerProtocol = UNREVIEWED_ANSWER_PROTOCOL;
+              else delete body.formDocument;
               continue;
             }
           }

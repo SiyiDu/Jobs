@@ -30,7 +30,7 @@ def answer(fid='eligible', **patch):
     return dict(fieldId=fid,kind='answer',value='y',questionZh='是否有工作许可',answerZh='是',reasonZh='根据当前资料',jobSpecific=False,signingDate=False)|patch
 
 def run(a,p,client=None,fields=None,**patch):
-    return asyncio.run(Answers(a.store).generate(dict(**p,answerProtocol=3,fields=fields or [field()],**patch),client))
+    return asyncio.run(Answers(a.store).generate({**p,'answerProtocol':3,'fields':fields or [field()],**patch},client))
 
 def document(a,p,rows,revision=1):
     Management(a.store)
@@ -102,6 +102,74 @@ def test_person_exact_after_profile_needs_no_provider_and_invalidates(tmp_path):
     row['context']['capturedAt']='2020-01-01T00:00:00Z';document(a,p,[row])
     c=Client([answer(value='n')]);assert run(a,p,c,jobUrl=url,jobCountry='US')['answers'][0]['value']=='n'
 
+ASHBY='https://jobs.ashbyhq.com/example/11111111-1111-1111-1111-111111111111/application'
+
+def person(url, captured, **patch):
+    context=request_context({'jobUrl':url,'jobCountry':'US'})
+    return {'key':'person-'+captured,'question':field()['question'],'response':'Yes','origin':'person','scope':'company',
+            'options':['No','Yes'],'jobKey':context['jobKey'],'context':{**context,'capturedAt':captured}}|patch
+
+def test_rename_or_resume_change_keeps_saved_answers_and_the_cache(tmp_path):
+    a,p=setup(tmp_path);other=field('other',question='Do you prefer remote meetings?')
+    document(a,p,[person(ASHBY,datetime.now(timezone.utc).isoformat())])
+    first=run(a,p,Client([answer('other')]),[field(),other],jobUrl=ASHBY,jobCountry='US')
+    assert first['answers'][0]['source']=='saved' and first['answerUsage']['modelCalls']==1
+    for parts in [{'profileName':'Renamed'},{'resumeData':{'fileName':'synthetic.pdf'}}]:
+        p=save(a,p,**parts)
+        again=run(a,p,None,[field(),other],jobUrl=ASHBY,jobCountry='US')
+        assert again['answers'][0]['source']=='saved' and 'needsConfirmation' not in again['answers'][0]
+        assert again['answers'][0]['binding']['profileVersion']==p['profileVersion']
+        assert again['answerUsage']=={'fieldCount':2,'cacheHits':1,'modelFields':0,'modelCalls':0}
+
+def test_a_fact_change_preselects_the_old_answer_for_protocol_4_and_asks_anew_for_3(tmp_path):
+    a,p=setup(tmp_path);row=person(ASHBY,datetime.now(timezone.utc).isoformat())
+    document(a,p,[row]);changed=save(a,p,employmentData={'eligibilityUS':True})
+    stale=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
+    assert stale['answerUsage']['modelCalls']==0
+    assert {k:stale['answers'][0][k] for k in ('kind','value','source','needsConfirmation','savedKey')}=={
+        'kind':'answer','value':'y','source':'saved','needsConfirmation':True,'savedKey':row['key']}
+    assert '资料' in stale['answers'][0]['reasonZh']
+    asked=run(a,changed,Client([answer(value='n')]),jobUrl=ASHBY,jobCountry='US')
+    assert asked['answers'][0]['value']=='n' and asked['answerUsage']['modelCalls']==1
+    # The person's one confirmation refreshes the capture; the answer is direct again.
+    document(a,changed,[{**row,'context':{**row['context'],'capturedAt':datetime.now(timezone.utc).isoformat()}}],revision=2)
+    for protocol in (3,4):
+        direct=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=protocol)['answers'][0]
+        assert direct['value']=='y' and direct['source']=='saved' and 'needsConfirmation' not in direct
+
+@pytest.mark.parametrize('parts',[{'contactData':{'phoneNumber':'555-0100'}},{'contactData':{'email':'new@example.test'}}])
+def test_a_contact_detail_change_preselects_the_old_answer_instead_of_refilling_it(tmp_path,parts):
+    # Regression: contact details were outside the answer digest, so an answer
+    # repeating an old phone number or email was refilled with no review.
+    a,p=setup(tmp_path);row=person(ASHBY,datetime.now(timezone.utc).isoformat())
+    document(a,p,[row]);changed=save(a,p,**parts)
+    stale=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
+    assert stale['answers'][0]['needsConfirmation'] is True and stale['answers'][0]['savedKey']==row['key']
+
+
+def test_a_free_text_prompt_asks_anew_instead_of_preselecting_a_stale_answer(tmp_path):
+    a,p=setup(tmp_path);question='Why do you want this role?'
+    row={k:v for k,v in person(ASHBY,datetime.now(timezone.utc).isoformat(),question=question,response='Saved text').items() if k!='options'}
+    document(a,p,[row])
+    prompt=lambda bound,client: asyncio.run(Answers(a.store).generate(
+        {**bound,'answerProtocol':4,'prompt':question,'jobUrl':ASHBY,'jobCountry':'US'},client))
+    assert prompt(p,None)['text']=='Saved text'
+    changed=save(a,p,employmentData={'eligibilityUS':True});c=Client([answer('text',kind='draft',value='New draft')])
+    assert prompt(changed,c)['text']=='New draft' and len(c.calls)==1
+
+def test_the_most_specific_scope_wins_then_the_newest(tmp_path):
+    from test_answer_context import THIRD
+    a,p=setup(tmp_path);now=datetime.now(timezone.utc)
+    at=lambda seconds: (now+timedelta(seconds=seconds)).isoformat()
+    company=person(ASHBY,at(1),response='No')
+    newer_global=person(ASHBY,at(2),scope='global')
+    document(a,p,[company,newer_global])
+    sibling=ASHBY.replace('11111111','22222222')
+    assert run(a,p,None,jobUrl=sibling,jobCountry='US')['answers'][0]['value']=='n'
+    assert run(a,p,None,jobUrl=THIRD,jobCountry='US')['answers'][0]['value']=='y'
+    document(a,p,[company,newer_global,person(sibling,at(0),scope='job',key='job-exception')],revision=2)
+    assert run(a,p,None,jobUrl=sibling,jobCountry='US')['answers'][0]['value']=='y'
+
 def test_exact_dates_do_not_use_answer_capture_timestamp(tmp_path):
     a,p=setup(tmp_path);f=field(type='date',options=[],question='Availability date')
     document(a,p,[{'question':'Availability date','response':'May 2027','context':{'capturedAt':'2027-05-21T12:00:00Z'}}])
@@ -145,6 +213,17 @@ def test_unrelated_reordered_or_reconfirmed_saved_answers_keep_the_batch_and_cac
     assert row['kind']=='answer' and row['value']=='y'
     document(a,p,after()+[elsewhere(key='later')],revision=3)
     assert run(a,p,None)['answerUsage']['modelCalls']==0
+
+
+def test_renewing_a_stale_answer_retires_the_batch_of_its_scope(tmp_path):
+    # The model sees whether each answer is newer than the Profile's answer
+    # content, so a renewal of a stale answer is a change for its scope.
+    a,p=setup(tmp_path);p.update(jobUrl=OTHER,jobCountry='US');document(a,p,before())
+    now=datetime.now(timezone.utc).isoformat()
+    renewed=lambda: [record(context={**record()['context'],'capturedAt':now}),before()[1]]
+    fields=[field('one'),field('two',question='Do you prefer remote meetings?')]
+    rows=run(a,p,Saving([answer('one'),answer('two')],a,p,renewed),fields)['answers']
+    assert all(row['kind']=='unknown' and row['interruptionReason']=='saved_answer_changed' for row in rows)
 
 
 def test_changed_saved_context_invalidates_the_batch_that_read_it(tmp_path):

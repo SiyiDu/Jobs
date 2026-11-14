@@ -260,6 +260,25 @@ body {
   gap: 8px;
   margin-block-start: 8px;
 }
+.scope-choice {
+  margin-block-start: 6px;
+}
+.scope-choice[hidden] {
+  display: none;
+}
+.scope-choice button {
+  height: auto;
+  min-height: 28px;
+  font-size: 12px;
+  white-space: normal;
+}
+.scope-choice button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+}
+.scope-choice button[aria-pressed="true"]::before {
+  content: "✓ ";
+}
 /* A search box and its button share one line. */
 .editor > [data-review-control="input"] {
   flex: 1 1 140px;
@@ -791,6 +810,41 @@ select[multiple].answer-input {
 .console-keys p {
   margin: 6px 0 0;
 }
+.console-key-answers ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.console-key-answers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-size: 13px;
+}
+.console-key-question,
+.console-key-source {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.console-submit-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.console-submit-facts dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.console-submit-facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .console-empty {
   padding: 64px 16px;
   text-align: center;
@@ -818,5 +872,8 @@ select[multiple].answer-input {
   }
   .console-card-tools {
     justify-content: flex-start;
+  }
+  .console-submit-facts {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

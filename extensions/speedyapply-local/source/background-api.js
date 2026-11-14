@@ -1,7 +1,7 @@
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
 import { ANSWER_PROTOCOL } from "../src/custom/answer-proof.js";
-import { saveResponses } from "./saved-responses.js";
+import { saveResponses, reconfirmResponses } from "./saved-responses.js";
 // Packaged worker protocol. Content senders may only act on their own tab.
 import { JobsTabProfiles } from "../src/custom/tab-profiles.js";
 import { JobsPrivateSession } from "../src/custom/private-session.js";
@@ -162,6 +162,8 @@ export async function handle(message, sender) {
   }
   if (message.type === "saveResponses")
     return saveResponses(message.data, sender);
+  if (message.type === "jobs:responses-reconfirm")
+    return reconfirmResponses(message.data, sender);
   if (message.type === "saveApplication") {
     const embedded = await embeddedPosting(sender);
     const bound = await JobsTabProfiles.ensure(sender, false);
@@ -186,6 +188,9 @@ export async function handle(message, sender) {
         proof: message.jobsSyncProof,
         embeddedSourceUrl: embedded?.sourceUrl,
         profileId: bound?.id,
+        profileVersion: bound?.lastSync,
+        resumeName: bound?.profile?.resumeData?.fileName,
+        resumeSha256: bound?.resumeRef,
       },
     );
     return { ok: true };
@@ -291,6 +296,7 @@ const types = new Set([
   "storeJobDetails",
   "saveApplication",
   "saveResponses",
+  "jobs:responses-reconfirm",
   "jobs:application-status",
   "jobs:application-run",
   "jobs:sign-in-attempt",

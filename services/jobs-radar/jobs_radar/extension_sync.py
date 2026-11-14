@@ -12,6 +12,18 @@ from .submission_events import blocked_by_owner_undo
 EXTENSION_ID = 'ccohapahbamkcbgkpegidkpknoeikiko'
 
 
+def receipt_snapshot(payload):
+    """The Profile a receipt's page was filled with; old extensions send only its ID and name."""
+    from .profiles import Profiles
+    try:
+        profile_id = Profiles.identifier(payload.get('profile_id'))
+    except ValueError:
+        return None
+    names = {'profile_name': ('profileName', 200), 'profile_version': ('profileVersion', 100),
+             'resume_name': ('resumeName', 300), 'resume_sha256': ('resumeSha256', 64)}
+    return {'profileId': profile_id, **{field: payload[name][:limit] for name, (field, limit) in names.items() if payload.get(name)}}
+
+
 class ExtensionSync:
     def __init__(self, store):
         self.store = store
@@ -53,7 +65,8 @@ class ExtensionSync:
     def validate(payload):
         if not isinstance(payload, dict):
             raise ValueError('Invalid receipt')
-        allowed = {'event_id', 'job_url', 'job_title', 'company', 'observed_at', 'proof', 'website_job_id', 'profile_id', 'profile_name', 'run_id', 'detail', 'embedded_source_url'}
+        allowed = {'event_id', 'job_url', 'job_title', 'company', 'observed_at', 'proof', 'website_job_id', 'profile_id', 'profile_name', 'run_id', 'detail', 'embedded_source_url',
+                   'profile_version', 'resume_name', 'resume_sha256'}
         if set(payload) - allowed:
             raise ValueError('Unexpected receipt fields')
         for name, limit in [('event_id', 80), ('job_url', 2000), ('job_title', 500), ('company', 250), ('observed_at', 80), ('proof', 40)]:
@@ -67,6 +80,12 @@ class ExtensionSync:
             raise ValueError('Invalid website job ID')
         if 'embedded_source_url' in payload and (not isinstance(payload['embedded_source_url'], str) or len(payload['embedded_source_url']) > 2000):
             raise ValueError('Invalid embedded source URL')
+        # The submitted-with Profile version and resume identity (history snapshot).
+        for name, limit in [('profile_version', 100), ('resume_name', 300)]:
+            if name in payload and (not isinstance(payload[name], str) or len(payload[name]) > limit):
+                raise ValueError('Invalid ' + name)
+        if 'resume_sha256' in payload and (not isinstance(payload['resume_sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', payload['resume_sha256'])):
+            raise ValueError('Invalid resume_sha256')
         canonical = identity(payload.get('job_url', ''))
         parsed = urlsplit(payload['job_url'])
         if parsed.hostname in {'localhost', '127.0.0.1', '::1'}:
@@ -114,7 +133,8 @@ class ExtensionSync:
                 before=receipt_application(c,jid,posting_key(payload['job_url'], c))
                 if before is not None:jid=before['job_id']
                 value=upsert(c,dict(job_id=jid,jobTitle=payload.get('job_title',''),jobLink=payload['job_url'],companyName=payload.get('company',''),
-                    companyLink='',date=payload['observed_at'],status='applied',profileName=payload.get('profile_name','')),receipt_proof=payload['proof'])
+                    companyLink='',date=payload['observed_at'],status='applied',profileName=payload.get('profile_name',''),
+                    **({'profileSnapshot':receipt_snapshot(payload)} if receipt_snapshot(payload) else {})),receipt_proof=payload['proof'])
                 application_id=value['id'];jid=value['job_id']
                 app=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
                 if payload['proof']=='submit_validation_error' and app['attempted_at'] is None:

@@ -395,3 +395,61 @@ test("an unavailable recovery cache leaves the website value alone and makes mis
     h.close();
   }
 });
+
+test("a stale saved answer offered for renewal keeps that offer through a content-script restart", async () => {
+  const store = worker(),
+    first = page(store);
+  await first.reader.readOptions(first.reader.scan()[0]);
+  first.add(first.reader.scan()[0], {
+    questionZh: "是否同意？",
+    answerZh: "否",
+    reason: "资料改动前你确认过这个回答，请确认是否仍然适用",
+    source: "saved",
+    needsConfirmation: true,
+    reconfirm: { savedKey: "saved-synthetic", value: "No" },
+  });
+  await until(() => Object.values(store.local)[0]?.items?.length === 1);
+  const html = first.root.outerHTML;
+  first.close();
+  store.restart();
+  const h = page(store, html);
+  try {
+    const offered = [];
+    await h.w.restoreReview(
+      h.root,
+      { reviewScope: () => "profile-v1", assertCurrent() {} },
+      h.reader,
+      (row, options) => offered.push(options),
+    );
+    assert.equal(offered.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(offered[0].reconfirm)), {
+      savedKey: "saved-synthetic",
+      value: "No",
+    });
+  } finally {
+    h.close();
+  }
+});
+
+test("the recovery journal refuses a malformed renewal offer", async () => {
+  const store = worker();
+  const scope = "a".repeat(64);
+  const item = (reconfirm) => ({
+    shape: "shape",
+    valueHash: "b".repeat(64),
+    options: [],
+    meta: { source: "saved", reconfirm },
+  });
+  const put = (reconfirm) =>
+    store.send({
+      type: "jobs:review-recovery",
+      action: "put",
+      scope,
+      owner: "fixture",
+      items: [item(reconfirm)],
+    });
+  const accepted = await put({ savedKey: "saved-synthetic", value: "No" });
+  assert.equal(accepted.ok, true);
+  await assert.rejects(put({ savedKey: 7, value: "No" }));
+  await assert.rejects(put({ savedKey: "saved", value: "No", extra: 1 }));
+});

@@ -29,7 +29,7 @@ const memoryCode = await readWithDependencies(
   new URL("../src/custom/answer-memory.js", import.meta.url),
   "utf8",
 );
-function setup(html, answer) {
+function setup(html, answer, { listeners = null } = {}) {
   const dom = new JSDOM(
     "<form>" + html + '</form><button id="submit">Submit</button>',
     {
@@ -59,6 +59,13 @@ function setup(html, answer) {
       },
     },
     runtime: {
+      // Opt-in: side-panel and console commands reach the page's listeners.
+      ...(listeners
+        ? {
+            id: "extension-fixture",
+            onMessage: { addListener: (fn) => listeners.push(fn) },
+          }
+        : {}),
       sendMessage: async (message) => {
         if (message.type === "jobs:tab-profile")
           return {
@@ -991,6 +998,186 @@ test("review card shows human choice labels, locates fields, learns corrected an
     h.close();
   }
 });
+
+test("以后所有公司都这样答 in the card saves the page answer for every company once confirmed; withdrawing it restores the card", async () => {
+  const h = setup(
+    "<label>Motivation*<textarea required></textarea></label>",
+    async (message) => message.fields.map((f) => reply(f, "AI draft")),
+  );
+  const discarded = [],
+    restored = [],
+    held = { question: "Motivation", learn: true, via: "suggestion" };
+  h.w.JobsAnswerMemory.discardReview = (nodes) => discarded.push(...nodes);
+  h.w.JobsAnswerMemory.peekReview = () => held;
+  h.w.JobsAnswerMemory.restoreReview = (node, item) =>
+    restored.push([node, item]);
+  try {
+    await h.run();
+    const shadow = h.w.document.querySelector("#jobs-ai-review").shadowRoot,
+      text = h.w.document.querySelector("textarea"),
+      choice = () => shadow.querySelector(".scope-choice button"),
+      settle = () => new Promise((resolve) => setTimeout(resolve, 0)),
+      toggle = async (pressed) => {
+        choice().onclick({ isTrusted: true });
+        assert.equal(choice().getAttribute("aria-pressed"), String(pressed));
+        await settle();
+        await settle();
+      },
+      chosen = () =>
+        h.saved
+          .filter(([, node, options]) => node === text && options.via)
+          .map(([, , options]) => options.scope);
+    assert.equal(choice().getAttribute("aria-pressed"), "false");
+    const source = () => shadow.querySelector(".source")?.textContent;
+    const before = source();
+    await toggle(true);
+    assert.equal(text.value, "AI draft", "the page answer is kept");
+    assert.deepEqual(chosen(), ["global"]);
+    // The scope alone never accepts the AI answer: it is still to confirm.
+    assert.equal(source(), before);
+    await toggle(false);
+    // Withdrawing restores the entry the card held before the choice.
+    assert.deepEqual(restored, [[text, held]]);
+    assert.deepEqual(discarded, []);
+    assert.equal(source(), before, "still the AI's answer to confirm");
+    // An answer the person wrote in the card keeps its ordinary scope.
+    const input = shadow.querySelector(".editor textarea");
+    input.value = "My own words";
+    input.oninput();
+    await toggle(true);
+    assert.equal(text.value, "My own words");
+    await toggle(false);
+    assert.deepEqual(chosen(), ["global", "global", undefined]);
+    assert.equal(restored.length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test("the answer console's 以后所有公司都这样答 reaches the page as a global answer for the person", async () => {
+  const listeners = [];
+  const h = setup(
+    "<label>Motivation*<textarea required></textarea></label>",
+    async (message) => message.fields.map((f) => reply(f, "AI draft")),
+    { listeners },
+  );
+  // review-background.js relays the console's command to the page unchanged.
+  const command = (message) =>
+    new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          { type: "jobs:review-command", ...message },
+          { id: "extension-fixture" },
+          (value) => resolve(JSON.parse(JSON.stringify(value))),
+        );
+    });
+  try {
+    await h.run();
+    const text = h.w.document.querySelector("textarea"),
+      state = h.w.JobsAIReview.remoteState(h.w.document.querySelector("form")),
+      [item] = state.items,
+      saved = () =>
+        h.saved
+          .filter(([, node, options]) => node === text && options.via)
+          .map(([, , options]) => [options.scope, options.via]);
+    // The console's Enter on the page's own value, without the choice.
+    assert.deepEqual(
+      await command({
+        id: state.id,
+        action: "answer",
+        itemId: item.itemId,
+        payload: {
+          value: "AI draft",
+          version: item.version,
+          acceptCurrent: true,
+        },
+      }),
+      { ok: true },
+    );
+    assert.deepEqual(saved(), [], "no choice saves no global answer");
+    // The same answer with 以后所有公司都这样答, exactly as console.jsx sends it.
+    assert.deepEqual(
+      await command({
+        id: state.id,
+        action: "answer",
+        itemId: item.itemId,
+        payload: {
+          value: "AI draft",
+          version: item.version,
+          acceptCurrent: true,
+          scope: "global",
+        },
+      }),
+      { ok: true },
+    );
+    assert.deepEqual(saved(), [["global", "review"]]);
+    assert.equal(text.value, "AI draft");
+  } finally {
+    h.close();
+  }
+});
+
+for (const operator of ["person", "agent"])
+  test(`a saved answer confirmed before the Profile changed is preselected for review; the ${operator}'s unchanged confirmation ${operator === "person" ? "renews" : "does not renew"} it`, async () => {
+    const h = setup(
+      '<label>Previously employed here?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',
+      async (message) =>
+        message.fields.map((field) =>
+          confirmedAnswer(field, {
+            fieldId: field.fieldId,
+            kind: "answer",
+            value: "N",
+            source: "saved",
+            needsConfirmation: true,
+            savedKey: "saved-1",
+            questionZh: "是否曾在该公司工作",
+            answerZh: "否",
+            reasonZh: "资料改动前你确认过这个回答，请确认是否仍然适用",
+          }),
+        ),
+    );
+    const learned = [],
+      renewed = [];
+    h.w.eval(memoryCode);
+    h.w.JobsAnswerMemory.start(
+      h.w.document,
+      true,
+      (rows) => learned.push(...rows),
+      undefined,
+      (rows) => {
+        renewed.push(...JSON.parse(JSON.stringify(rows)));
+        return { ok: true };
+      },
+    );
+    try {
+      await h.run({ autoConfirm: true });
+      const shadow = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
+      assert.equal(h.w.document.querySelector("select").value, "N");
+      assert.match(shadow.textContent, /待你确认/);
+      assert.equal(h.clicks(), 0, "a stale answer is never accepted silently");
+      if (operator === "agent")
+        h.w.JobsOperator.update({ mode: "agent", epoch: "agent", since: 2 });
+      assert.equal(await h.w.JobsAIReview.confirm(), true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(
+        renewed,
+        operator === "person"
+          ? [
+              {
+                savedKey: "saved-1",
+                value: "N",
+                response: "No",
+                operatorEpoch: "fixture",
+              },
+            ]
+          : [],
+      );
+      assert.deepEqual(learned, [], "a renewal is not a new answer");
+      assert.equal(h.calls(), 1);
+    } finally {
+      h.close();
+    }
+  });
 
 test("confirmation hands required gaps back without learning; changed Profile cannot confirm", async () => {
   for (const scenario of ["manual", "gap", "profile"]) {
@@ -2281,4 +2468,875 @@ test("navigation keys and a radio member edit act on the canonical field only", 
   } finally {
     h.close();
   }
+});
+
+test("以后所有公司都这样答 on an AI choice accepted unchanged reaches the saved-answer writer as a global answer", async () => {
+  const h = setup(
+    '<label>Synthetic preference*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',
+    async (message) => message.fields.map((f) => reply(f, "Y")),
+  );
+  const learned = [];
+  h.w.eval(memoryCode);
+  h.w.JobsAnswerMemory.start(
+    h.w.document,
+    true,
+    (rows) => {
+      learned.push(...JSON.parse(JSON.stringify(rows)));
+      return Promise.resolve();
+    },
+    () => h.w.document.querySelector("form"),
+    () => ({ ok: true }),
+  );
+  try {
+    await h.run();
+    const shadow = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
+    shadow.querySelector(".scope-choice button").onclick({ isTrusted: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    h.w.JobsAnswerMemory.flush?.();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The AI decided the field, but the person chose to keep it for every
+    // company: the automatic-decision exclusion does not drop it.
+    assert.deepEqual(
+      learned.map(({ scope, via }) => [scope, via]),
+      [["global", "review"]],
+    );
+  } finally {
+    h.close();
+  }
+});
+
+// The page's answer memory with the person's trusted edits, and 生成回答's
+// end as manual-answer.js runs it (STREAM_END): the write, then the save
+// for this company and the held all-companies choice.
+function pageMemory(h) {
+  const learned = [],
+    handlers = {},
+    add = h.w.document.addEventListener.bind(h.w.document);
+  h.w.eval(memoryCode);
+  h.w.JobsOperator.update({ mode: "person", epoch: "fixture", since: 1 });
+  h.w.document.addEventListener = (type, listener, ...rest) => {
+    handlers[type] = listener;
+    return add(type, listener, ...rest);
+  };
+  h.w.JobsAnswerMemory.start(
+    h.w.document,
+    true,
+    (rows) => {
+      learned.push(...JSON.parse(JSON.stringify(rows)));
+      return Promise.resolve();
+    },
+    () => h.w.document.querySelector("form"),
+    () => ({ ok: true }),
+  );
+  h.w.document.addEventListener = add;
+  // The page sees the event too (the review refreshes); answer memory reads
+  // it as the person's.
+  const person = (type, target) => {
+    if (type === "input")
+      target.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+    handlers[type]({
+      type,
+      isTrusted: true,
+      target,
+      composedPath: () => [target],
+    });
+  };
+  const generate = async (node, text, { held = false } = {}) => {
+    const root = h.w.document.querySelector("form");
+    node.value = text;
+    node.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+    const written = await h.w.JobsFormPipeline.write(
+      node,
+      { value: text },
+      {
+        root,
+        ledger:
+          h.w.JobsFormPipeline.ledgerFor(root) ||
+          h.w.JobsFormPipeline.ledger(root),
+        decider: "user",
+        source: "suggestion",
+        reason: "manual_generation",
+        replace: true,
+        canProceed: () => true,
+      },
+    );
+    assert.equal(written.ok, true);
+    h.w.JobsAnswerMemory.remember("Motivation*", node, {
+      learn: true,
+      via: "generated",
+    });
+    if (held)
+      h.w.JobsAnswerMemory.holdGlobal("Motivation*", node, {
+        via: "generated",
+      });
+  };
+  return { learned, person, generate };
+}
+const settled = async () => {
+  for (let i = 0; i < 3; i++)
+    await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+test("a choice made beside 生成回答 reaches the console before its accept, and the console's accept keeps it", async () => {
+  // Regression: the review was not shown the held choice, so the console
+  // showed the box unticked and its 保留网页当前答案 (sent without a scope)
+  // withdrew the choice the page button still promised.
+  const listeners = [];
+  const h = setup(
+    "<label>Motivation*<textarea required></textarea></label>",
+    async (message) =>
+      message.fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          state: "needs_input",
+          value: null,
+        }),
+      ),
+    { listeners },
+  );
+  const { learned, generate } = pageMemory(h);
+  let shown;
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show(data, act) {
+      shown = data;
+      return view.show(data, act);
+    },
+  };
+  try {
+    await h.run();
+    const form = h.w.document.querySelector("form"),
+      text = h.w.document.querySelector("textarea"),
+      state = h.w.JobsAIReview.remoteState(form);
+    const answer = (payload) =>
+      new Promise((resolve) => {
+        for (const fn of listeners)
+          fn(
+            {
+              type: "jobs:review-command",
+              id: state.id,
+              action: "answer",
+              itemId: "0",
+              payload,
+            },
+            { id: "extension-fixture" },
+            (value) => resolve(JSON.parse(JSON.stringify(value))),
+          );
+      });
+    const before = JSON.parse(JSON.stringify(shown)).items[0].editor;
+    await generate(text, "Generated draft", { held: true });
+    await settled();
+    const editor = JSON.parse(JSON.stringify(shown)).items[0].editor;
+    assert.equal(editor.scope, "global", "the console shows the page's choice");
+    // An accept sent against the earlier presentation is refused as stale.
+    assert.ok(
+      (
+        await answer({
+          value: editor.value,
+          version: before.version,
+          acceptCurrent: true,
+        })
+      ).error,
+    );
+    assert.equal(h.w.JobsAnswerMemory.scopeOf(text), "global");
+    // 保留网页当前答案 as console.jsx sends it for the box it shows.
+    const current = JSON.parse(JSON.stringify(shown)).items[0].editor;
+    assert.equal(
+      (
+        await answer({
+          value: current.value,
+          version: current.version,
+          acceptCurrent: true,
+          scope: "global",
+        })
+      ).ok,
+      true,
+    );
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    h.w.JobsAnswerMemory.flush();
+    await settled();
+    assert.deepEqual(
+      learned
+        .filter((row) => row.scope === "global")
+        .map((row) => row.response),
+      ["Generated draft"],
+    );
+  } finally {
+    h.close();
+  }
+});
+
+for (const page of [true, false])
+  test(`a card withdrawal after a page generation (${page ? "with" : "without"} its choice) restores no stale entry, so the person's later edit is saved`, async () => {
+    // Regression: the card restored the review entry it held before its
+    // own choice although a generation had replaced it; the person's later
+    // page edits were then never saved.
+    const h = setup(
+      "<label>Motivation*<textarea required></textarea></label>",
+      async (message) =>
+        message.fields.map((field) =>
+          confirmedAnswer(field, {
+            fieldId: field.fieldId,
+            kind: "answer",
+            value: "Saved answer text",
+            source: "saved",
+          }),
+        ),
+    );
+    const { learned, person, generate } = pageMemory(h);
+    try {
+      await h.run();
+      const text = h.w.document.querySelector("textarea"),
+        shadow = h.w.document.querySelector("#jobs-ai-review").shadowRoot,
+        choice = () => shadow.querySelector(".scope-choice button"),
+        toggle = async () => {
+          choice().onclick({ isTrusted: true });
+          await settled();
+        };
+      assert.equal(text.value, "Saved answer text");
+      await toggle();
+      assert.equal(h.w.JobsAnswerMemory.scopeOf(text), "global");
+      await generate(text, "Generated draft", { held: page });
+      await settled();
+      assert.equal(
+        choice().getAttribute("aria-pressed"),
+        String(page),
+        "the card shows the generation's choice",
+      );
+      // Without the page's choice the person ticks the card again first.
+      if (!page) await toggle();
+      await toggle();
+      assert.equal(h.w.JobsAnswerMemory.scopeOf(text), "");
+      text.value = "My edited answer";
+      person("input", text);
+      person("focusout", text);
+      await h.w.JobsAIReview.confirm();
+      h.w.JobsAnswerMemory.flush();
+      await settled();
+      assert.ok(
+        learned.some(
+          (row) => row.response === "My edited answer" && !row.scope,
+        ),
+        "the person's edit is saved for this company",
+      );
+      assert.deepEqual(
+        learned.filter((row) => row.scope === "global"),
+        [],
+      );
+    } finally {
+      h.close();
+    }
+  });
+
+test("withdrawing on the card or console a saved all-companies answer made beside 生成回答 names the website", async () => {
+  // Regression: the withdrawal discarded that an all-companies answer was
+  // already saved, and kept the edited answer only in that global row.
+  const listeners = [];
+  const h = setup(
+    "<label>Motivation*<textarea required></textarea></label>",
+    async (message) =>
+      message.fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          state: "needs_input",
+          value: null,
+        }),
+      ),
+    { listeners },
+  );
+  const { learned, person, generate } = pageMemory(h);
+  let shown;
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show(data, act) {
+      shown = data;
+      return view.show(data, act);
+    },
+  };
+  try {
+    await h.run();
+    const form = h.w.document.querySelector("form"),
+      text = h.w.document.querySelector("textarea"),
+      state = h.w.JobsAIReview.remoteState(form);
+    await generate(text, "Generated draft", { held: true });
+    text.value = "Edited by the person";
+    person("input", text);
+    person("focusout", text);
+    await settled();
+    assert.deepEqual(
+      learned
+        .filter((row) => row.scope === "global")
+        .map((row) => row.response),
+      ["Edited by the person"],
+    );
+    const editor = JSON.parse(JSON.stringify(shown)).items[0].editor;
+    assert.equal(editor.scope, "global");
+    // The console's or card's box unticked, sent with the page's answer.
+    const reply = await new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          {
+            type: "jobs:review-command",
+            id: state.id,
+            action: "answer",
+            itemId: "0",
+            payload: {
+              value: editor.value,
+              version: editor.version,
+              acceptCurrent: true,
+            },
+          },
+          { id: "extension-fixture" },
+          (value) => resolve(JSON.parse(JSON.stringify(value))),
+        );
+    });
+    assert.equal(reply.ok, true);
+    assert.match(reply.notice, /网站「答过的题」删除/);
+    await settled();
+    const item = JSON.parse(JSON.stringify(shown)).items[0];
+    assert.equal(item.editor.scope, undefined);
+    assert.match(item.reason, /网站「答过的题」删除/);
+    h.w.JobsAnswerMemory.flush();
+    await settled();
+    // The current answer is this company's again.
+    assert.deepEqual(
+      learned.at(-1) && [learned.at(-1).scope, learned.at(-1).response],
+      [undefined, "Edited by the person"],
+    );
+  } finally {
+    h.close();
+  }
+});
+
+// The page's needs_input textarea under review, with an all-companies
+// answer already saved from the person's edit beside 生成回答.
+async function savedGlobalReview() {
+  const listeners = [];
+  const h = setup(
+    "<label>Motivation*<textarea required></textarea></label>",
+    async (message) =>
+      message.fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          state: "needs_input",
+          value: null,
+        }),
+      ),
+    { listeners },
+  );
+  const { learned, person, generate } = pageMemory(h);
+  let shown;
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show(data, act) {
+      shown = data;
+      return view.show(data, act);
+    },
+  };
+  await h.run();
+  const form = h.w.document.querySelector("form"),
+    text = h.w.document.querySelector("textarea"),
+    state = h.w.JobsAIReview.remoteState(form);
+  await generate(text, "Generated draft", { held: true });
+  text.value = "Edited by the person";
+  person("input", text);
+  person("focusout", text);
+  await settled();
+  assert.deepEqual(
+    learned.filter((row) => row.scope === "global").map((row) => row.response),
+    ["Edited by the person"],
+  );
+  const answer = (payload) =>
+    new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          {
+            type: "jobs:review-command",
+            id: state.id,
+            action: "answer",
+            itemId: "0",
+            payload,
+          },
+          { id: "extension-fixture" },
+          (value) => resolve(JSON.parse(JSON.stringify(value))),
+        );
+    });
+  return {
+    h,
+    text,
+    learned,
+    answer,
+    item: () => JSON.parse(JSON.stringify(shown)).items[0],
+  };
+}
+
+test("a card or console answer that carries the choice still names the saved all-companies answer when the choice is withdrawn", async () => {
+  // Regression: the answer under the choice forgot that an all-companies
+  // answer was already saved, so the later withdrawal named no website and
+  // that answer stayed for other companies unannounced.
+  const r = await savedGlobalReview();
+  try {
+    let { editor } = r.item();
+    assert.equal(editor.scope, "global");
+    assert.equal(
+      (
+        await r.answer({
+          value: "Card answer",
+          version: editor.version,
+          scope: "global",
+        })
+      ).ok,
+      true,
+    );
+    await settled();
+    ({ editor } = r.item());
+    assert.equal(editor.scope, "global");
+    const reply = await r.answer({
+      value: editor.value,
+      version: editor.version,
+      acceptCurrent: true,
+      scopeOnly: true,
+    });
+    assert.equal(reply.ok, true);
+    assert.match(reply.notice, /网站「答过的题」删除/);
+    await settled();
+    assert.equal(r.item().editor.scope, undefined);
+    assert.match(r.item().reason, /网站「答过的题」删除/);
+  } finally {
+    r.h.close();
+  }
+});
+
+test("withdrawing a saved all-companies answer on the person's side-panel card shows the website there", async () => {
+  // Regression: the card the person uses hides reasons and ignored the
+  // reply's notice, so the withdrawal looked complete.
+  const r = await savedGlobalReview();
+  try {
+    const shadow = r.h.w.document.querySelector("#jobs-ai-review").shadowRoot,
+      choice = shadow.querySelector(".scope-choice button");
+    assert.equal(shadow.querySelector(".evidence"), null, "reasons hidden");
+    assert.equal(choice.getAttribute("aria-pressed"), "true");
+    choice.onclick({ isTrusted: true });
+    await settled();
+    await settled();
+    assert.equal(r.h.w.JobsAnswerMemory.scopeOf(r.text), "");
+    assert.match(
+      shadow.querySelector(".input-hint").textContent,
+      /网站「答过的题」删除/,
+    );
+  } finally {
+    r.h.close();
+  }
+});
+
+test("the page refuses a console confirmation whose next step changed, and a keyboard confirmation of a submit", async () => {
+  const listeners = [];
+  const h = setup(
+    "<label>Motivation*<textarea required></textarea></label>",
+    async (message) => message.fields.map((f) => reply(f, "AI draft")),
+    { listeners },
+  );
+  const command = (message) =>
+    new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          { type: "jobs:review-command", ...message },
+          { id: "extension-fixture" },
+          (value) => resolve(JSON.parse(JSON.stringify(value))),
+        );
+    });
+  try {
+    await h.run();
+    const state = h.w.JobsAIReview.remoteState(
+      h.w.document.querySelector("form"),
+    );
+    // The console showed "fill" while the page's next step submits.
+    const stale = await command({
+      id: state.id,
+      action: "confirm",
+      payload: { action: "fill" },
+    });
+    assert.match(stale.error, /下一步/);
+    const keyed = await command({
+      id: state.id,
+      action: "confirm",
+      payload: { action: "submit", keyboard: true },
+    });
+    assert.match(keyed.error, /鼠标/);
+    assert.equal(h.clicks(), 0, "nothing was submitted");
+    assert.equal(h.w.JobsAIReview.pending(), true);
+  } finally {
+    h.close();
+  }
+});
+
+test("an optional blank can be kept on a submit review; a reviewed control gone from the page hands the step back", async () => {
+  // An optional question the AI left blank can be accepted blank. An answered
+  // control that left the page stays on the review as 控件已变化, and
+  // confirming returns the step to the person instead of clicking.
+  const listeners = [];
+  const h = setup(
+    '<label>Previously employed here?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label><label>Anything else you want us to know?<input></label><label id="team">If yes, which team?*<input required></label>',
+    async (message) =>
+      message.fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          kind: "answer",
+          value: /employed/.test(field.question)
+            ? "N"
+            : /team/.test(field.question)
+              ? "Platform"
+              : "",
+          source: "ai",
+          reasonZh: "选填，可以不写",
+        }),
+      ),
+    { listeners },
+  );
+  const command = (message) =>
+    new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          { type: "jobs:review-command", ...message },
+          { id: "extension-fixture" },
+          (value) => resolve(JSON.parse(JSON.stringify(value))),
+        );
+    });
+  const form = () => h.w.document.querySelector("form");
+  // What the console and the card are shown.
+  let shown;
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show(data, act) {
+      shown = data;
+      return view.show(data, act);
+    },
+  };
+  const item = (pattern) => {
+    h.w.JobsAIReview.update(form());
+    return shown.items.find((value) => pattern.test(value.question));
+  };
+  try {
+    await h.run();
+    const state = h.w.JobsAIReview.remoteState(form());
+    assert.equal(state.action, "submit");
+    const blank = item(/Anything else/);
+    assert.equal(blank.reviewState, "pending");
+    assert.equal(blank.canKeepBlank, true);
+    assert.equal(item(/employed/).canKeepBlank, undefined);
+    const kept = await command({
+      id: state.id,
+      action: "answer",
+      itemId: blank.id,
+      payload: {
+        value: "",
+        version: blank.editor.version,
+        acceptCurrent: true,
+      },
+    });
+    assert.equal(kept.ok, true);
+    assert.equal(item(/Anything else/).reviewState, "ready");
+    // A required blank is still the person's to answer.
+    const employed = item(/employed/);
+    h.w.document.querySelector("select").value = "";
+    h.w.document
+      .querySelector("select")
+      .dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const refused = await command({
+      id: state.id,
+      action: "answer",
+      itemId: employed.id,
+      payload: {
+        value: "",
+        version: item(/employed/).editor.version,
+        acceptCurrent: true,
+      },
+    });
+    assert.match(refused.error, /请先完成该题/);
+    h.w.document.querySelector("select").value = "N";
+    h.w.document
+      .querySelector("select")
+      .dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    // The follow-up leaves the page.
+    h.w.document.querySelector("#team").remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const gone = item(/which team/);
+    assert.equal(gone.reviewState, "pending");
+    assert.equal(gone.answer, "控件已变化，请检查");
+    await command({
+      id: state.id,
+      action: "confirm",
+      payload: { action: "submit" },
+    });
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("a submit adopted while a fill confirmation is processed is shown for its own pointer confirmation, not clicked", async () => {
+  // Regression: the step was checked only when the confirmation arrived; a
+  // submit the run adopted during approve was then clicked.
+  const listeners = [];
+  const h = setup(
+    '<label>Previously employed here?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>',
+    async (message) =>
+      message.fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          kind: "answer",
+          value: "N",
+          source: "ai",
+        }),
+      ),
+    { listeners },
+  );
+  const command = (message) =>
+    new Promise((resolve) => {
+      for (const fn of listeners)
+        fn(
+          { type: "jobs:review-command", ...message },
+          { id: "extension-fixture" },
+          (value) => resolve(JSON.parse(JSON.stringify(value))),
+        );
+    });
+  const form = () => h.w.document.querySelector("form");
+  let shown;
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show(data, act) {
+      shown = data;
+      return view.show(data, act);
+    },
+  };
+  try {
+    await h.run({ action: "fill", review: true });
+    const state = h.w.JobsAIReview.remoteState(form());
+    assert.equal(state.action, "fill");
+    // The adapter's own run attaches a submit while approve records answers.
+    h.w.JobsAnswerMemory.confirmReview = () => {
+      h.w.JobsAnswerMemory.confirmReview = () => {};
+      void h.run({ action: "submit" });
+    };
+    const keyed = await command({
+      id: state.id,
+      action: "confirm",
+      payload: { action: "fill", keyboard: true },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.match(keyed.error, /鼠标/);
+    assert.equal(h.clicks(), 0, "nothing was submitted");
+    const again = h.w.JobsAIReview.remoteState(form());
+    assert.equal(again.action, "submit", "the submit step is shown");
+    // The review the person confirmed stays, now for the submit, and says
+    // why it waits (side panel and page card show its status).
+    assert.equal(again.id, state.id);
+    assert.equal(shown.action, "submit");
+    assert.match(shown.status, /下一步会提交申请/);
+    // Only its own pointer confirmation submits.
+    const submitted = await command({
+      id: again.id,
+      action: "confirm",
+      payload: { action: "submit" },
+    });
+    assert.equal(submitted.ok, true);
+    assert.equal(h.clicks(), 1);
+  } finally {
+    h.close();
+  }
+});
+
+// The page card with the side panel's view (review-view), sending what the
+// person clicked to the page, plus every command it sent.
+function cardOf(h) {
+  const sent = [];
+  const view = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...view,
+    show: (data, act) =>
+      view.show(data, (...args) => {
+        sent.push(JSON.parse(JSON.stringify(args)));
+        return act(...args);
+      }),
+  };
+  const shadow = () => h.w.document.querySelector("#jobs-ai-review").shadowRoot;
+  return {
+    sent,
+    shadow,
+    status: () => shadow().querySelector("#status").textContent,
+    button: () => shadow().querySelector("#confirm"),
+  };
+}
+const settleCard = () => new Promise((resolve) => setTimeout(resolve, 1500));
+
+test("the card confirms the fill it showed when a submit is adopted while its typed answer is written", async () => {
+  // Regression: the card read the step after writing its unsent answers, so
+  // a submit the run adopted meanwhile was confirmed and clicked.
+  const h = setup(
+    "<label>Why this team?*<textarea required></textarea></label>",
+    async (message) => message.fields.map((f) => reply(f, "Synthetic draft")),
+  );
+  const card = cardOf(h);
+  let adopt = false;
+  h.w.JobsAnswerMemory.remember = () => {
+    if (!adopt) return;
+    adopt = false;
+    void h.run({ action: "submit" });
+  };
+  try {
+    await h.run({ action: "fill", review: true });
+    assert.equal(card.button().textContent, "确认答案");
+    const box = card.shadow().querySelector(".editor textarea");
+    box.value = "Typed by the person";
+    box.oninput();
+    adopt = true;
+    card.button().onclick({ isTrusted: true });
+    await settleCard();
+    assert.deepEqual(
+      card.sent
+        .filter(([type]) => type === "confirm")
+        .map(([, , payload]) => payload),
+      [{ action: "fill" }],
+      "the clicked step is what the card confirms",
+    );
+    assert.equal(h.clicks(), 0, "nothing was submitted");
+    const form = h.w.document.querySelector("form");
+    assert.equal(h.w.JobsAIReview.remoteState(form).action, "submit");
+    assert.equal(card.status(), "下一步会提交申请，请核对后用鼠标点击确认。");
+    assert.equal(card.button().textContent, "确认并提交");
+  } finally {
+    h.close();
+  }
+});
+
+test("a submit adopted while the card's confirmation is processed keeps that review, titled and explained for the submit", async () => {
+  // Regression: the page released the review and republished an empty one
+  // titled 需要你补充 · 0 项, with an enabled 确认并提交 and no reason.
+  const h = setup(
+    "<label>Why this team?*<textarea required></textarea></label>",
+    async (message) => message.fields.map((f) => reply(f, "Synthetic draft")),
+  );
+  const card = cardOf(h);
+  const form = () => h.w.document.querySelector("form");
+  try {
+    await h.run({ action: "fill", review: true });
+    const before = h.w.JobsAIReview.remoteState(form());
+    h.w.JobsAnswerMemory.confirmReview = () => {
+      h.w.JobsAnswerMemory.confirmReview = () => {};
+      void h.run({ action: "submit" });
+    };
+    card.button().onclick({ isTrusted: true });
+    await settleCard();
+    assert.equal(h.clicks(), 0, "nothing was submitted");
+    const after = h.w.JobsAIReview.remoteState(form());
+    assert.equal(after.id, before.id, "the confirmed review stays");
+    assert.equal(after.action, "submit");
+    assert.doesNotMatch(
+      card.shadow().querySelector("h2").textContent,
+      /需要你补充 · 0/,
+    );
+    assert.equal(card.status(), "下一步会提交申请，请核对后用鼠标点击确认。");
+    assert.equal(card.button().textContent, "确认并提交");
+    // Its own pointer click submits.
+    card.button().onclick({ isTrusted: true });
+    await settleCard();
+    assert.equal(h.clicks(), 1);
+  } finally {
+    h.close();
+  }
+});
+
+test("a reviewed control that leaves the page or cannot be told from its twin stays on the review, and confirming hands the step back", async (t) => {
+  // A control is followed only to its one replacement. Otherwise its item
+  // stays pending as 控件已变化 and a confirmation returns the step to the
+  // person instead of clicking.
+  const submitReview = async (html, change) => {
+    const listeners = [];
+    const h = setup(
+      html,
+      async (message) =>
+        message.fields.map((field) =>
+          confirmedAnswer(field, {
+            fieldId: field.fieldId,
+            kind: "answer",
+            value: field.type === "select-one" ? "a" : "Synthetic team",
+            source: "ai",
+          }),
+        ),
+      { listeners },
+    );
+    t.after(() => h.close());
+    let shown;
+    const view = h.w.JobsReviewPresenter;
+    h.w.JobsReviewPresenter = {
+      ...view,
+      show(data, act) {
+        shown = data;
+        return view.show(data, act);
+      },
+    };
+    const form = h.w.document.querySelector("form");
+    const command = (message) =>
+      new Promise((resolve) => {
+        for (const fn of listeners)
+          fn(
+            { type: "jobs:review-command", ...message },
+            { id: "extension-fixture" },
+            (value) => resolve(JSON.parse(JSON.stringify(value))),
+          );
+      });
+    await h.run();
+    const state = h.w.JobsAIReview.remoteState(form);
+    assert.equal(state.action, "submit");
+    change(h.w);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    h.w.JobsAIReview.update(form);
+    return {
+      h,
+      state,
+      shown: () => JSON.parse(JSON.stringify(shown)),
+      command,
+    };
+  };
+  const twins =
+    '<div id="s1"><label>Team name*<input required></label></div><div id="s2"><label>Team name*<input required></label></div>';
+  const confirmSubmit = (run) =>
+    run.command({
+      id: run.state.id,
+      action: "confirm",
+      payload: { action: "submit" },
+    });
+
+  // (a) A repeated section removed.
+  const removed = await submitReview(twins, (w) =>
+    w.document.querySelector("#s2").remove(),
+  );
+  const gone = removed.shown().items[1];
+  assert.equal(gone.reviewState, "pending");
+  assert.equal(gone.answer, "控件已变化，请检查");
+  await confirmSubmit(removed);
+  assert.equal(removed.h.clicks(), 0);
+
+  // (b) One of two fields asking the same question re-mounted with its value.
+  const remounted = await submitReview(twins, (w) => {
+    const old = w.document.querySelector("#s1 input"),
+      fresh = w.document.createElement("input");
+    fresh.required = true;
+    fresh.value = old.value;
+    old.replaceWith(fresh);
+  });
+  const first = remounted.shown().items[0];
+  assert.equal(first.reviewState, "pending");
+  assert.equal(first.answer, "控件已变化，请检查");
+  await confirmSubmit(remounted);
+  assert.equal(remounted.h.clicks(), 0);
 });

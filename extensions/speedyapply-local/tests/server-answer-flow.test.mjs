@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as temp:
  store=Store(Path(temp)/'test.sqlite')
  p=dict(profileName='Synthetic',nameData={},contactData={},addressData={},jobData=[],educationData=[],languageData=[],resumeData={},websiteData={},skillsData=[],employmentData={'eligibilityUS':True})
  record=Profiles(store).save(p)
- reply=asyncio.run(Answers(store).generate(dict(profileId=record['id'],profileVersion=record['last_sync'],fields=payload['fields'],answerProtocol=3,jobCountry='US'),Client()))
+ reply=asyncio.run(Answers(store).generate(dict(profileId=record['id'],profileVersion=record['last_sync'],fields=payload['fields'],answerProtocol=4,jobCountry='US'),Client()))
  print(__import__('json').dumps(dict(reply=reply,bound={'id':record['id'],'lastSync':record['last_sync']})))
 `;
 test("actual Python reply fills through the extension and continues", async (t) => {

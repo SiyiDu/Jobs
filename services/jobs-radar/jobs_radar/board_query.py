@@ -22,6 +22,7 @@ BASE = '''WITH board AS (
         CASE WHEN q.job_id IS NULL OR (q.fingerprint IS NOT b.fingerprint AND q.state!='trash' AND coalesce(q.manual_keep,0)=0)
             THEN 'pending' ELSE q.state END AS screening,
         q.state AS review_state,q.expires_at,q.manual_keep,q.version AS review_version,
+        q.reason AS review_reason,q.reviewed_at,
         CASE WHEN q.job_id IS NOT NULL THEN json_object('job_id',q.job_id,'kind',q.kind,'state',q.state,
             'reason',q.reason,'detail',q.detail,'evidence',q.evidence,'fingerprint',q.fingerprint,
             'reviewed_at',q.reviewed_at,'expires_at',q.expires_at,'version',q.version,'manual_keep',q.manual_keep) END AS review,
@@ -45,9 +46,9 @@ RANK = (f'board_rank(kind,title,title_level,role_family,company_direction,direct
 
 
 def scope(kind, include_history=False, trash=False):
+    # Deleted jobs stay listed and restorable whatever their age or source state.
     return ('kind=? AND (active=1' + (' OR application_version>0' if include_history else '')
-            + (" OR (review_state='trash' AND expires_at>?)" if trash else '') + ')',
-            [kind,*([time.time()] if trash else [])])
+            + (" OR review_state='trash'" if trash else '') + ')', [kind])
 
 
 def hydrate(rows, c, *, public=False, recent=None):
@@ -127,12 +128,16 @@ def queue(store, kind, limit, cursor):
 
 def listing(store, *, kind, view, status, text, location, category, group, screening,
             page, page_size, added_since, added_before,
-            excluded_companies, selected_roles, title_patterns, summary_only):
+            excluded_companies, selected_roles, title_patterns, summary_only,
+            removal='', removed_since=None):
     now = time.time()
     base, values = scope(kind,view=='jobs' and status not in {'not_started','recent','unsubmitted'},view=='trash')
     conditions = [base]
     if view=='trash':
-        conditions.append("review_state='trash' AND expires_at>?");values.append(now)
+        conditions.append("review_state='trash'")
+        # Everything the person did not delete themselves is an automatic removal.
+        if removal: conditions.append("coalesce(review_reason,'')"+('=' if removal=='manual' else '!=')+"'manual'")
+        if removed_since is not None: conditions.append('reviewed_at>=?');values.append(removed_since)
     else:
         conditions += ["coalesce(review_state,'')!='trash'",
                        "NOT (foreign_only=1 AND status='not_started' AND application_version=0 AND coalesce(manual_keep,0)=0)"]
@@ -174,7 +179,8 @@ def listing(store, *, kind, view, status, text, location, category, group, scree
             groups[row['board_group']]+=row['n']
         result = {'total':sum(groups.values()),'application_counts':application_counts}
         if summary_only: return result
-        ordering = (RANK+',' if ranked else '')+'added_at DESC,job_id'
+        ordering = ('reviewed_at IS NULL,reviewed_at DESC,job_id' if view=='trash'
+                    else (RANK+',' if ranked else '')+'added_at DESC,job_id')
         selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',
                              [*params,page_size,(page-1)*page_size]).fetchall()
         result.update(jobs=hydrate(selected,c,public=True,recent=recent),groups=groups,page=page,page_size=page_size)

@@ -8,7 +8,6 @@ import {
   type ComponentType,
 } from "react";
 import { Button, Spinner } from "@heroui/react";
-import { Segment } from "@heroui-pro/react";
 import {
   JobWorkspace,
   readKind,
@@ -22,7 +21,7 @@ const Management = lazy(() =>
 );
 import { store, useManagement } from "./manage/store";
 import { CLIENT_PROTOCOL_HEADERS } from "./client-protocol";
-import { profileForKind } from "./manage/kind-profiles";
+import { profileKinds } from "./manage/profile-choice";
 
 // Old extension links enter the same website and retain their requested view.
 if (
@@ -41,9 +40,19 @@ if (
 }
 
 export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
-  const { draftDirty, pending, unsaved, docs, current, profiles, loading } =
-    useManagement();
-  const [kind, setKind] = useState<JobKind>(readKind);
+  const { pending, draftDirty, profiles, loading } = useManagement();
+  // The kinds shown are the tags of the person's Profiles; with none tagged
+  // the full-time board shows. The last choice is kept per browser.
+  const [chosenKind, setChosenKind] = useState<JobKind>(readKind);
+  const kinds = profileKinds(profiles);
+  const kind =
+    loading || kinds.includes(chosenKind) ? chosenKind : kinds[0] || "newgrad";
+  const setKind = useCallback((value: JobKind) => {
+    setChosenKind(value);
+    try {
+      localStorage.setItem("radar-kind", value);
+    } catch {}
+  }, []);
   const [route, setRoute] = useState(
     location.hash.slice(1).split("?")[0] ||
       (location.pathname === "/trash" ? "/trash" : "/"),
@@ -94,7 +103,6 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
     void store.start(
       { authenticated: true },
       ["/applied", "/applications"].includes(activeRoute.current),
-      kind,
     );
     const before = (e: BeforeUnloadEvent) => {
       if (store.state.pending || store.state.unsaved) {
@@ -111,25 +119,6 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
   useEffect(() => {
     store.setApplicationsVisible(["/applied", "/applications"].includes(route));
   }, [route]);
-  const boundProfileId = profileForKind(
-    kind,
-    profiles,
-    docs.jobsKindProfiles?.value,
-  );
-  useEffect(() => {
-    localStorage.setItem("radar-kind", kind);
-    if (loading || pending || unsaved || draftDirty) return;
-    if (boundProfileId !== current?.id)
-      void store.selectProfile(boundProfileId).catch(store.report);
-  }, [
-    kind,
-    loading,
-    boundProfileId,
-    current?.id,
-    pending,
-    unsaved,
-    draftDirty,
-  ]);
   const links = [
     ["/", "岗位"],
     ["/profile", "资料"],
@@ -163,19 +152,6 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
             );
           })}
         </nav>
-        {session?.authenticated && (
-          <Segment
-            aria-label="岗位类型"
-            selectedKey={kind}
-            isDisabled={pending > 0 || store.state.unsaved > 0 || draftDirty}
-            onSelectionChange={(v) => {
-              if (v === "newgrad" || v === "internship") setKind(v);
-            }}
-          >
-            <Segment.Item id="newgrad">全职</Segment.Item>
-            <Segment.Item id="internship">实习</Segment.Item>
-          </Segment>
-        )}
       </header>
       <main>
         {error && (
@@ -217,10 +193,17 @@ export function SiteApp({ Board }: { Board: ComponentType<BoardProps> }) {
         ) : (
           <ErrorBoundary>
             {["/", "/applied", "/applications", "/trash"].includes(route) ? (
-              <JobWorkspace Board={Board} kind={kind} route={route} />
+              <JobWorkspace
+                Board={Board}
+                kind={kind}
+                kinds={kinds}
+                chosenKind={chosenKind}
+                setKind={setKind}
+                route={route}
+              />
             ) : (
               <Suspense fallback={<Spinner aria-label="正在读取资料" />}>
-                <Management route={route} kind={kind} />
+                <Management route={route} />
               </Suspense>
             )}
           </ErrorBoundary>

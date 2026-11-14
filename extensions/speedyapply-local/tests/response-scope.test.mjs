@@ -176,3 +176,172 @@ test("a confirmed choice keeps the option labels it was answered against", async
   assert.equal(stored().response, "Written answer");
   assert.equal(stored().options, undefined);
 });
+
+// Synthetic job keys name their company as "<company>/<job>"; "plain-…" keys
+// have no company identity.
+function companies(h) {
+  h.c.JobsJobMatch = {
+    key: () => "acme/1",
+    companyFromKey: (key) =>
+      /^[a-z]+\/\d+$/.test(key || "") ? key.split("/")[0] : null,
+  };
+  const rows = () => h.session["jobsResponses:" + A] || [];
+  return {
+    rows,
+    at: (jobKey, response, extra = {}) =>
+      h.save(response, 1, { jobKey, ...extra }),
+    scopes: () =>
+      rows().map(({ scope, response, jobKey }) => [scope, response, jobKey]),
+  };
+}
+
+test("a record without a scope is a job answer and never moves to the company", async () => {
+  const h = setup(),
+    s = companies(h);
+  h.session["jobsResponses:" + A] = [
+    {
+      key: "legacy-plain",
+      question,
+      response: "Old",
+      origin: "person",
+      jobKey: "plain-1",
+    },
+    {
+      key: "legacy-company",
+      question,
+      response: "Old at Acme",
+      origin: "person",
+      jobKey: "acme/1",
+    },
+  ];
+  await s.at("acme/2", "New at Acme");
+  await s.at("plain-1", "Renewed");
+  await s.at("plain-2", "Elsewhere");
+  assert.deepEqual(s.scopes(), [
+    ["job", "Renewed", "plain-1"],
+    [undefined, "Old at Acme", "acme/1"],
+    ["company", "New at Acme", "acme/2"],
+    ["job", "Elsewhere", "plain-2"],
+  ]);
+});
+
+test("global only when the person chose it; a different answer at a company becomes its exception", async () => {
+  const h = setup(),
+    s = companies(h);
+  await s.at("acme/1", "Yes", { scope: "global", via: "review" });
+  assert.deepEqual(s.scopes(), [["global", "Yes", "acme/1"]]);
+  assert.equal(s.rows()[0].via, "review");
+  // The same answer at another company renews the global answer.
+  await s.at("beta/1", "Yes");
+  assert.deepEqual(s.scopes(), [["global", "Yes", "beta/1"]]);
+  assert.equal(s.rows()[0].via, undefined, "given on the page itself");
+  // A different answer is this company's exception.
+  await s.at("acme/2", "No");
+  assert.deepEqual(s.scopes(), [
+    ["global", "Yes", "beta/1"],
+    ["company", "No", "acme/2"],
+  ]);
+  // A new global answer elsewhere keeps Acme's exception.
+  await s.at("beta/2", "Maybe", { scope: "global" });
+  assert.deepEqual(s.scopes(), [
+    ["company", "No", "acme/2"],
+    ["global", "Maybe", "beta/2"],
+  ]);
+  // Chosen for every company at Acme, it also replaces Acme's exception.
+  await s.at("acme/3", "Sure", { scope: "global", via: "generated" });
+  assert.deepEqual(
+    s
+      .rows()
+      .map(({ scope, response, via }) => [scope, response, via])
+      .sort(),
+    [
+      ["company", "Sure", "generated"],
+      ["global", "Sure", "generated"],
+    ],
+  );
+  // The page cannot claim another source or scope.
+  await s.at("gamma/1", "Other", { scope: "company", via: "website" });
+  assert.deepEqual(s.scopes().at(-1), ["company", "Other", "gamma/1"]);
+  assert.equal(s.rows().at(-1).via, undefined);
+});
+
+test("renewing a global answer from a page with a country keeps it for every country", async () => {
+  const h = setup(),
+    s = companies(h);
+  await s.at("acme/1", "Yes", { scope: "global" });
+  assert.equal(s.rows()[0].context.country, "");
+  await s.at("beta/1", "Yes", { context: { country: "Canada" } });
+  assert.deepEqual(s.scopes(), [["global", "Yes", "beta/1"]]);
+  assert.equal(s.rows()[0].context.country, "");
+  // An answer for the company alone still records where it was given.
+  await s.at("gamma/1", "No", { context: { country: "Canada" } });
+  assert.equal(s.rows().at(-1).scope, "company");
+  assert.equal(s.rows().at(-1).context.country, "Canada");
+});
+
+test("an unchanged confirmation of a preselected saved answer renews only its capture time", async () => {
+  const h = setup(),
+    s = companies(h),
+    old = "2026-01-01T00:00:00.000Z",
+    row = (key, response, extra = {}) => ({
+      key,
+      question,
+      response,
+      origin: "person",
+      scope: "company",
+      jobKey: "acme/1",
+      context: { jobKey: "acme/1", companyKey: "acme", capturedAt: old },
+      ...extra,
+    });
+  h.session["jobsResponses:" + A] = [
+    row("text", "Ten years"),
+    row("yes", "Yes"),
+    row("agent", "Agent answer", { origin: "agent" }),
+    row("twice", "One"),
+    row("twice", "Two"),
+  ];
+  const renew = (entries, sender = { id: "extension", tab: { id: 1 } }) =>
+    h.c.reconfirmResponses(
+      entries.map((entry) => ({ operatorEpoch: "fixture", ...entry })),
+      sender,
+    );
+  const captured = (key) =>
+    s.rows().find((row) => row.key === key).context.capturedAt;
+  assert.equal(
+    (await renew([{ savedKey: "text", response: "Eleven years" }])).renewed,
+    0,
+    "a changed answer is captured as a new answer instead",
+  );
+  for (const entry of [
+    { savedKey: "agent", response: "Agent answer" },
+    { savedKey: "twice", response: "One" },
+    { savedKey: "missing", response: "Yes" },
+    { savedKey: "text", response: "Ten years", operatorEpoch: "previous" },
+  ])
+    assert.equal((await renew([entry])).renewed, 0);
+  await assert.rejects(
+    renew([{ savedKey: "text", response: "Ten years" }], {
+      id: "other-extension",
+      tab: { id: 1 },
+    }),
+    /Application tab required/,
+  );
+  h.c.readOperator = async () => ({ mode: "agent", epoch: "fixture" });
+  assert.equal(
+    (await renew([{ savedKey: "text", response: "Ten years" }])).renewed,
+    0,
+  );
+  h.c.readOperator = async () => ({ mode: "person", epoch: "fixture" });
+  assert.equal(captured("text"), old);
+  const result = await renew([
+    { savedKey: "text", response: "Ten years" },
+    { savedKey: "yes", response: "Checked", value: true },
+  ]);
+  assert.equal(result.renewed, 2);
+  assert(captured("text") > old && captured("yes") > old);
+  const renewed = s.rows().find((row) => row.key === "text");
+  assert.deepEqual(
+    [renewed.scope, renewed.jobKey, renewed.response, renewed.context.jobKey],
+    ["company", "acme/1", "Ten years", "acme/1"],
+  );
+});

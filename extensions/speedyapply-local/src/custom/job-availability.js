@@ -25,14 +25,14 @@ export function initializeJobAvailability() {
     const labels = {
       pending: "岗位已失效，待同步移除…",
       removed: "岗位已失效，已从列表移除",
-      already_removed: "该岗位已在回收站",
+      already_removed: "该岗位已在网站「已删除」中",
       protected: "岗位已失效，已保留现有记录",
       unmatched: "岗位已失效，未匹配到列表记录",
       expired: "失效记录已过期，未移除岗位",
       restoring: "正在恢复岗位…",
       restored: "岗位已恢复，不会再次自动移除",
-      restore_expired: "恢复期限已过，请到岗位列表查看",
-      restore_conflict: "岗位状态已变化，请到回收站查看",
+      restore_expired: "撤销期限已过，可到网站「已删除」恢复",
+      restore_conflict: "岗位状态已变化，请到网站「已删除」查看",
     };
     const currentReceipt = () => !dismissed && seen?.url === location.href;
     function scheduleReceiptRead() {
@@ -120,7 +120,7 @@ export function initializeJobAvailability() {
               url,
             );
           } catch {
-            present({ error: "恢复尚未确认，请稍后到回收站查看" }, url);
+            present({ error: "恢复尚未确认，请稍后到网站「已删除」查看" }, url);
           }
         },
       });

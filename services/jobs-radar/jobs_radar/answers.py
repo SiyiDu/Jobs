@@ -12,7 +12,8 @@ class Answers:
         if isinstance(payload,dict) and 'fields' in payload: return await engine.generate(payload,client)
         prompt = payload.get('prompt')
         if not isinstance(prompt,str) or not 1 <= len(prompt) <= 8000: raise ValueError('题目为空或过长')
-        response = await engine.generate({**payload,'fields':[{
+        # A free-text prompt has no review card: a stale saved answer is asked anew.
+        response = await engine.generate({**payload,'answerProtocol':3,'fields':[{
             'fieldId':'text','question':prompt[:2000],'description':prompt[2000:],
             'type':'textarea','required':True,'options':[]}]},client)
         row = response['answers'][0]

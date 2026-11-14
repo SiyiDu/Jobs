@@ -38,7 +38,8 @@ def test_agent_reads_each_profiles_supplemental_facts_without_attachment_bytes(t
             {'name': 'get_profiles', 'arguments': {}}).json()['result']
         assert not metadata.get('isError'), metadata
         assert metadata['structuredContent']['profiles'] == [
-            {'id': record['id'], 'profileName': value['profileName']} for record, value in saved]
+            {'id': record['id'], 'profileName': value['profileName'], 'tag': None, 'isDefault': False,
+             'resumeFileName': value['resumeData']['fileName'], 'last_sync': record['last_sync']} for record, value in saved]
         for record, value in saved:
             result = rpc(client, token['access_token'], 'tools/call',
                 {'name': 'get_profiles', 'arguments': {'profile_id': record['id']}}).json()['result']

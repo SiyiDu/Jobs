@@ -11,7 +11,14 @@ export function initializeManualAnswer() {
   if (initialized) return;
   initialized = true;
   (() => {
-    const active = new WeakMap();
+    const active = new WeakMap(),
+      // The generation still writing into each field; a finished one with a
+      // form dependency stays in active to watch that dependency.
+      running = new WeakMap(),
+      // The question the field's last finished generation was asked under
+      // (null when it saved nothing); a generation cancelled or failed
+      // leaves the one before it.
+      generated = new WeakMap();
     function context(node, prompt) {
       const description = JobsControlFields.describeQuestions([
         { node, question: prompt },
@@ -52,7 +59,14 @@ export function initializeManualAnswer() {
     }
     function start(
       node,
-      { prompt, additionalContext, onState, onError, onComplete },
+      {
+        prompt,
+        additionalContext,
+        onState,
+        onError,
+        onComplete,
+        answerScope = () => undefined,
+      },
     ) {
       active.get(node)?.disconnect();
       const dependency = context(node, prompt);
@@ -104,6 +118,7 @@ export function initializeManualAnswer() {
         scope.removeEventListener("change", dependencyChanged);
         observer?.disconnect();
         if (active.get(node) === port) active.delete(node);
+        if (running.get(node) === port) running.delete(node);
         node.style.boxShadow = style;
         node.placeholder = placeholder;
         disconnect();
@@ -194,6 +209,7 @@ export function initializeManualAnswer() {
         onState("idle");
       };
       active.set(node, port);
+      running.set(node, port);
       JobsAnswerMemory?.cancel(node);
       JobsDiagnostics?.note("luna_started", node);
       events.forEach((type) => node.addEventListener(type, edit));
@@ -263,13 +279,27 @@ export function initializeManualAnswer() {
             node,
             message.source || "unknown",
           );
+          // The draft is saved for this company. 以后所有公司都这样答, when
+          // the person chose it here, applies to the answer once they have
+          // seen it (answer-memory.js holdGlobal), never to the unread draft.
+          const saved = message.source === "suggestion",
+            held = saved && answerScope() === "global";
           JobsAnswerMemory?.remember(answerPrompt, node, {
-            learn: message.source === "suggestion",
+            learn: saved,
+            via: "generated",
           });
+          if (held)
+            JobsAnswerMemory?.holdGlobal?.(answerPrompt, node, {
+              via: "generated",
+            });
+          // A later change of that choice resaves the field's answer (see
+          // rescope); an answer that is not saved has no choice to make.
+          generated.set(node, saved ? answerPrompt : null);
           finished = true;
+          if (running.get(node) === port) running.delete(node);
           if (dependency) disconnect();
           else stop();
-          onComplete(message.responseId);
+          onComplete(message.responseId, { saved, held });
           onState("finished");
         }
       });
@@ -288,8 +318,41 @@ export function initializeManualAnswer() {
       });
       return port;
     }
+    // The person changed 以后所有公司都这样答 after a saved generation, with
+    // the answer in view: save the field's current answer again with that
+    // choice. False when nothing was saved for this field; otherwise whether
+    // an all-companies answer had already been saved (hadGlobal), which only
+    // the website can delete.
+    function rescope(node, scope) {
+      const question = generated.get(node);
+      if (!question || !node?.isConnected) return false;
+      // While another generation is under way the field shows its unread
+      // text: a withdrawal ends the earlier answer's choice without saving
+      // that text, and a new choice waits for the generation (answerScope).
+      if (running.has(node))
+        return scope !== "global" &&
+          JobsAnswerMemory?.scopeOf?.(node) === "global"
+          ? { hadGlobal: !!JobsAnswerMemory?.releaseGlobal?.(node) }
+          : false;
+      // Withdrawn here or on the review card and console alike
+      // (answer-memory.js withdrawGlobal).
+      if (scope !== "global")
+        return (
+          JobsAnswerMemory?.withdrawGlobal?.(node, {
+            question,
+            via: "generated",
+          }) ?? { hadGlobal: false }
+        );
+      const hadGlobal = !!JobsAnswerMemory?.releaseGlobal?.(node);
+      JobsAnswerMemory?.remember(question, node, {
+        scope: "global",
+        via: "generated",
+      });
+      return { hadGlobal };
+    }
     JobsManualAnswer = {
       start,
+      rescope,
       cancel: (node) => active.get(node)?.disconnect(),
     };
   })();

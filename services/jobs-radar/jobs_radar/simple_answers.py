@@ -32,6 +32,10 @@ class SimpleAnswers:
         fields = validated['fields']
         pid = Profiles.identifier(payload.get('profileId')); version = payload.get('profileVersion')
         profile = await database(lambda: Profiles(self.store).at_version(pid,version))
+        # Renames, attachments and Profile tags never change what an answer depends on.
+        answer_version = await database(lambda: Profiles(self.store).answer_version(pid,version,profile))
+        # Protocol 4 clients review a stale exact answer; protocol 3 clients ask anew.
+        confirm_stale = payload.get('answerProtocol') == 4
         context = request_context(payload)
         for key, limit in [('additionalContext',6000),('jobTitle',500),('jobDescription',18000)]:
             value = payload.get(key,'')
@@ -43,8 +47,8 @@ class SimpleAnswers:
             supplied = local.get('currentLocalDate')
             if _exact_date(supplied): today = supplied
         except (ValueError,TypeError,AttributeError): pass
-        memory = await database(SavedAnswers,self.store,pid,version,context)
-        cache = await database(AnswerCache,self.store,[pid,version,digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
+        memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
+        cache = await database(AnswerCache,self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
             decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
             academic_year(date.fromisoformat(today))])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
@@ -63,14 +67,17 @@ class SimpleAnswers:
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
         for field in fields:
             saved = memory.exact(field)
-            if saved is not None:
+            if saved is not None and (not saved['stale'] or confirm_stale):
                 row = ai_answers.checked({'kind':'answer', **saved,
                     'questionZh':saved.get('questionZh') or '沿用适用范围内已保存的回答',
                     'answerZh':saved.get('answerZh') or '你上次确认的答案',
-                    'reasonZh':'复用资料更新后你已确认、且适用于本次申请的回答'},
+                    'reasonZh':'资料改动前你确认过这个回答，请确认是否仍然适用' if saved['stale']
+                        else '复用资料更新后你已确认、且适用于本次申请的回答'},
                     field,pid,version,{saved['value']} if isinstance(saved['value'],str) else set(),today)
                 if row['kind'] == 'answer':
-                    answers[field['fieldId']] = {**row,'source':'saved'}
+                    # A stale answer is preselected and waits for one confirmation; no model call.
+                    answers[field['fieldId']] = {**row,'source':'saved',**({'needsConfirmation':True,
+                        **({'savedKey':saved['savedKey']} if 'savedKey' in saved else {})} if saved['stale'] else {})}
                     continue
             cached = await database(cache.get,field,job,memory.fingerprint(field))
             if cached and not (cached.get('signingDate') and cached['value'] != today):

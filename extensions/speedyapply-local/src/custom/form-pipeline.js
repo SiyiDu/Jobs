@@ -54,6 +54,10 @@ export function initializeFormPipeline() {
     //   hint     the rules' decision, for reading the field's options later
     //   confirm  a missing explicit fact requires review of an AI proposal
     //   card     {shape} while the field is on the review card
+    //   questionType, theme, profileField
+    //            which question the rules judged the field to ask (a
+    //            question-types.json id), its Profile theme and the Profile
+    //            field read; the review lists key answers from them
     function ledger(root) {
       const records = new Map(),
         takenNodes = new WeakMap();
@@ -75,6 +79,9 @@ export function initializeFormPipeline() {
           from: null,
           revision: 0,
           taken: false,
+          questionType: null,
+          theme: null,
+          profileField: null,
         };
         records.set(node, record);
         return record;

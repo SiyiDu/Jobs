@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./job-board-model";
+import { weekStart } from "./date-window";
 
 export function ApplicationTotals({ kind }: { kind: 'newgrad' | 'internship' }) {
   const [counts, setCounts] = useState<{ today: number; week: number }>();
@@ -12,8 +13,7 @@ export function ApplicationTotals({ kind }: { kind: 'newgrad' | 'internship' }) 
       const request = (controller = new AbortController());
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const week = new Date(today);
-      week.setDate(week.getDate() - ((week.getDay() + 6) % 7));
+      const week = weekStart(today);
       void api(`/api/application-counts?kind=${kind}&today=${+today / 1000}&week=${+week / 1000}`, { signal: request.signal })
         .then(value => { if (!request.signal.aborted) { setCounts(value); setFailed(false); } })
         .catch(() => { if (!request.signal.aborted) setFailed(true); });

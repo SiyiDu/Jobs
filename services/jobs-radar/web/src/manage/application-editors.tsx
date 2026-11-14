@@ -10,8 +10,10 @@ import {
   chineseProgress,
   type Application,
   type AppRow,
+  type ProfileSummary,
 } from "./model";
 import { Choice, Dialog, Field } from "./components";
+import { profileSnapshot } from "./profile-choice";
 
 export function ApplicationEditor({
   row,
@@ -22,7 +24,8 @@ export function ApplicationEditor({
 }: {
   row?: AppRow;
   kind: "newgrad" | "internship";
-  profiles: { id: string; profileName: string }[];
+  profiles: ProfileSummary[];
+  // The default Profile of this kind, recorded with a manual entry.
   profileId?: string;
   onClose: () => void;
 }) {
@@ -35,11 +38,10 @@ export function ApplicationEditor({
       companyLink: "",
       date: new Date().toISOString(),
       status: "applied",
-      profileName:
-        profiles.find((p) => p.id === profileId)?.profileName || "Default",
+      profileName: profiles.find((p) => p.id === profileId)?.profileName || "",
     },
   );
-  const profile = profileId || profiles[0]?.id || "";
+  const profile = profiles.find((p) => p.id === profileId);
   const update = (key: string, value: string) =>
     setDraft((d) => ({ ...d, [key]: value }));
   return (
@@ -66,9 +68,10 @@ export function ApplicationEditor({
                 action: "create",
                 value: {
                   ...value,
-                  profileName:
-                    profiles.find((p) => p.id === profile)?.profileName ||
-                    "Default",
+                  profileName: profile?.profileName || "",
+                  ...(profile
+                    ? { profileSnapshot: profileSnapshot(profile) }
+                    : {}),
                 },
               },
         ]);

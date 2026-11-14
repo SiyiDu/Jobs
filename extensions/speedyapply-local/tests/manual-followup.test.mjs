@@ -36,6 +36,7 @@ async function fixture(
     options = ["Another category", "A protected individual", "Other"],
     separateCard = false,
     greenhouse = false,
+    person = false,
   } = {},
 ) {
   const parent = item(parentQuestion, radios(options));
@@ -88,6 +89,13 @@ async function fixture(
     },
   };
   modules.forEach((code) => w.eval(code));
+  if (person) {
+    w.JobsOperator.update({ mode: "person", epoch: "fixture", since: 1 });
+    w.JobsJobMatch = {
+      companyFromKey: () => "fixture-company",
+      key: () => JSON.stringify(["lever", "fixture", "1"]),
+    };
+  }
   w.JobsAnswerMemory.start(doc, true, (rows) => saved.push(...rows));
   w.jobsFindAllXPath = () => [node];
   w.jobsFindXPath = () => ({ textContent: actualPrompt });
@@ -159,6 +167,330 @@ test("manual generation sends the current parent label and selected option, with
     );
     assert.match(h.status.textContent, /已生成/);
   }
+});
+
+// The person's own trusted events, delivered to a fresh memory session.
+function personEvents(h) {
+  const handlers = {};
+  const add = h.doc.addEventListener.bind(h.doc);
+  h.doc.addEventListener = (type, listener, ...rest) => {
+    handlers[type] = listener;
+    return add(type, listener, ...rest);
+  };
+  h.w.JobsAnswerMemory.start(h.doc, true, (rows) => h.saved.push(...rows));
+  return (type, target) =>
+    handlers[type]({
+      type,
+      isTrusted: true,
+      target,
+      composedPath: () => [target],
+    });
+}
+async function generate(h, text) {
+  h.select("Other");
+  h.button.click();
+  await h.ports.at(-1).receive({ type: "STREAM_UPDATE", text });
+  await h.ports.at(-1).receive({ type: "STREAM_END", source: "suggestion" });
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+}
+const draft = "A fixture explanation the person has not read yet.";
+
+for (const everywhere of [false, true])
+  test(`a generated answer is saved ${everywhere ? "for all companies once the person continues the page they have seen" : "without a global scope by default"}`, async (t) => {
+    const h = await fixture(t, { person: true }),
+      choice = h.doc.querySelectorAll("button")[1],
+      person = personEvents(h),
+      next = h.doc.createElement("button");
+    next.textContent = "Next";
+    h.doc.querySelector("form").append(next);
+    assert.equal(choice.getAttribute("aria-pressed"), "false");
+    assert.equal(choice.textContent, "以后所有公司都这样答");
+    choice.onclick({ isTrusted: false });
+    assert.equal(choice.getAttribute("aria-pressed"), "false");
+    if (everywhere) {
+      choice.onclick({ isTrusted: true });
+      assert.equal(choice.getAttribute("aria-pressed"), "true");
+    }
+    await generate(h, draft);
+    // The unread draft is this company's answer only.
+    assert.deepEqual(
+      h.saved.map(({ scope, via }) => ({ scope, via })),
+      [{ scope: undefined, via: "generated" }],
+    );
+    assert.match(
+      h.status.textContent,
+      everywhere ? /点下一步后存为所有公司通用/ : /^已生成，请检查答案$/,
+    );
+    // Leaving the page unconfirmed saves nothing for all companies.
+    h.w.dispatchEvent(new h.w.Event("pagehide"));
+    await new Promise(setImmediate);
+    assert.equal(h.saved.length, 1);
+    person("click", next);
+    await new Promise(setImmediate);
+    assert.deepEqual(
+      h.saved
+        .slice(1)
+        .map(({ scope, via, response }) => ({ scope, via, response })),
+      everywhere
+        ? [{ scope: "global", via: "generated", response: draft }]
+        : [],
+    );
+  });
+
+test("the person's correction of a generated answer is the answer saved for all companies", async (t) => {
+  // Regression: the unread draft was saved for all companies at once and the
+  // person's correction became only this company's exception.
+  const h = await fixture(t, { person: true }),
+    choice = h.doc.querySelectorAll("button")[1],
+    person = personEvents(h);
+  choice.onclick({ isTrusted: true });
+  await generate(h, draft);
+  const corrected = "The person's corrected explanation.";
+  h.node.value = corrected;
+  person("input", h.node);
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    h.saved.map(({ scope, response }) => ({ scope, response })),
+    [
+      { scope: undefined, response: draft },
+      { scope: "global", response: corrected },
+    ],
+  );
+  // Later edits keep updating the all-companies answer.
+  h.node.value = corrected + " Updated.";
+  person("input", h.node);
+  person("focusout", h.node);
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    h.saved.slice(2).map(({ scope, response }) => ({ scope, response })),
+    [{ scope: "global", response: corrected + " Updated." }],
+  );
+  // Withdrawing the choice now names the saved answer the website holds.
+  choice.onclick({ isTrusted: true });
+  assert.match(h.status.textContent, /网站「答过的题」删除/);
+});
+
+test("withdrawing 以后所有公司都这样答 before the person saw the answer saves nothing for all companies", async (t) => {
+  const h = await fixture(t, { person: true }),
+    choice = h.doc.querySelectorAll("button")[1],
+    person = personEvents(h);
+  choice.onclick({ isTrusted: true });
+  await generate(h, draft);
+  choice.onclick({ isTrusted: true });
+  assert.equal(h.status.textContent, "已改为只用于本公司");
+  person("focusout", h.node);
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert(h.saved.every((row) => row.scope === undefined));
+});
+
+for (const ending of ["cancelled", "failed"])
+  test(`withdrawing 以后所有公司都这样答 after a ${ending} regeneration saves nothing for all companies`, async (t) => {
+    // Regression: the regeneration dropped the field's saved generation, so
+    // the page button showed the choice withdrawn while the earlier answer's
+    // held choice still saved it for all companies on Next.
+    const h = await fixture(t, { person: true }),
+      choice = h.doc.querySelectorAll("button")[1],
+      person = personEvents(h),
+      next = h.doc.createElement("button");
+    next.textContent = "Next";
+    h.doc.querySelector("form").append(next);
+    choice.onclick({ isTrusted: true });
+    await generate(h, draft);
+    assert.equal(h.w.JobsAnswerMemory.scopeOf(h.node), "global");
+    h.button.click();
+    if (ending === "cancelled") h.button.click();
+    else
+      await h.ports
+        .at(-1)
+        .receive({ type: "STREAM_ERROR", error: "fixture failure" });
+    assert.equal(h.node.value, draft, "the earlier answer stays");
+    assert.equal(
+      choice.getAttribute("aria-pressed"),
+      String(h.w.JobsAnswerMemory.scopeOf(h.node) === "global"),
+      "the button shows the earlier answer's choice",
+    );
+    if (choice.getAttribute("aria-pressed") === "true")
+      choice.onclick({ isTrusted: true });
+    assert.equal(choice.getAttribute("aria-pressed"), "false");
+    assert.equal(h.w.JobsAnswerMemory.scopeOf(h.node), "");
+    person("click", next);
+    h.w.JobsAnswerMemory.flush();
+    await new Promise(setImmediate);
+    assert.deepEqual(
+      h.saved.filter((row) => row.scope === "global"),
+      [],
+      "nothing is saved for all companies",
+    );
+  });
+
+test("the page's latest 以后所有公司都这样答 choice for a field under review is the one its confirmation saves", async (t) => {
+  // Regression: a review entry from an earlier card answer kept its own scope
+  // through a generation on the page, so confirming dropped the page's held
+  // choice (or saved a withdrawn one).
+  const generated = "A fixture explanation generated on the page.";
+  for (const [card, page, expected] of [
+    [undefined, true, [generated]],
+    ["global", false, []],
+  ]) {
+    const h = await fixture(t, { person: true }),
+      choice = h.doc.querySelectorAll("button")[1];
+    // The person answered this field on the review card (ai-review write).
+    h.node.value = "The person's card answer.";
+    h.w.JobsAnswerMemory.remember(prompt, h.node, {
+      requireReview: true,
+      learn: true,
+      origin: "person",
+      scope: card,
+      via: "review",
+    });
+    assert.equal(h.w.JobsAnswerMemory.scopeOf(h.node), card ? "global" : "");
+    if (page) choice.onclick({ isTrusted: true });
+    await generate(h, generated);
+    assert.equal(h.w.JobsAnswerMemory.scopeOf(h.node), page ? "global" : "");
+    // The person confirms the page in the console or on the card.
+    h.w.JobsAnswerMemory.confirmReview([h.node]);
+    h.w.JobsAnswerMemory.flush();
+    await new Promise(setImmediate);
+    assert.deepEqual(
+      h.saved
+        .filter((row) => row.scope === "global")
+        .map((row) => row.response),
+      expected,
+    );
+  }
+});
+
+test("a choice beside 生成回答 withdrawn on the review card or in the console shows on the page and holds for the next generation", async (t) => {
+  // Regression: the page button kept showing the withdrawn choice and its
+  // promise, the next generation held it again, and the edited answer stayed
+  // only in the all-companies row.
+  const h = await fixture(t, { person: true }),
+    choice = h.doc.querySelectorAll("button")[1],
+    person = personEvents(h);
+  choice.onclick({ isTrusted: true });
+  await generate(h, draft);
+  h.node.value = "Edited by the person";
+  person("input", h.node);
+  person("focusout", h.node);
+  await new Promise(setImmediate);
+  assert.equal(h.w.JobsAnswerMemory.scopeOf(h.node), "global");
+  // The card's and the console's withdrawal (ai-review.js write).
+  assert.deepEqual(
+    { ...h.w.JobsAnswerMemory.withdrawGlobal(h.node) },
+    { hadGlobal: true },
+  );
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    [h.saved.at(-1).scope, h.saved.at(-1).response],
+    [undefined, "Edited by the person"],
+    "the current answer is this company's again",
+  );
+  assert.equal(choice.getAttribute("aria-pressed"), "false");
+  assert.equal(choice.textContent, "以后所有公司都这样答");
+  // The answer already saved for all companies stays on the website.
+  assert.match(h.status.textContent, /网站「答过的题」删除/);
+  // The next generation follows the withdrawn choice.
+  const count = h.saved.length;
+  await generate(h, "A second generated explanation.");
+  assert.equal(h.w.JobsAnswerMemory.scopeOf(h.node), "");
+  h.node.value = "A second edit.";
+  person("input", h.node);
+  person("focusout", h.node);
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert(h.saved.slice(count).every((row) => row.scope === undefined));
+  // A choice the card makes for the generated answer shows here too.
+  h.w.JobsAnswerMemory.remember(prompt, h.node, {
+    requireReview: true,
+    learn: true,
+    origin: "person",
+    scope: "global",
+    via: "review",
+  });
+  assert.equal(choice.getAttribute("aria-pressed"), "true");
+});
+
+test("an all-companies answer edited and then cleared on the page saves nothing for all companies", async (t) => {
+  // Regression: the held choice's capture skipped dropping the value an
+  // earlier edit had queued, so text the person removed was saved.
+  const h = await fixture(t, { person: true }),
+    choice = h.doc.querySelectorAll("button")[1],
+    person = personEvents(h);
+  choice.onclick({ isTrusted: true });
+  await generate(h, draft);
+  h.node.value = draft + " Edited";
+  person("input", h.node);
+  h.node.value = "D";
+  person("input", h.node);
+  h.node.value = "";
+  person("input", h.node);
+  person("focusout", h.node);
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    h.saved.filter((row) => row.scope === "global"),
+    [],
+    "nothing on the page is saved for all companies",
+  );
+  // The choice stays for the person's next answer.
+  h.node.value = "The person's new explanation.";
+  person("input", h.node);
+  person("focusout", h.node);
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    h.saved.filter((row) => row.scope === "global").map((row) => row.response),
+    ["The person's new explanation."],
+  );
+});
+
+test("choosing 以后所有公司都这样答 after a saved generation saves that answer again for all companies", async (t) => {
+  const h = await fixture(t, { person: true }),
+    choice = h.doc.querySelectorAll("button")[1];
+  h.select("Other");
+  h.button.click();
+  await h.ports[0].receive({
+    type: "STREAM_UPDATE",
+    text: "A fixture explanation the person accepted.",
+  });
+  await h.ports[0].receive({ type: "STREAM_END", source: "suggestion" });
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert.equal(h.saved.length, 1);
+  assert.equal(h.saved[0].scope, undefined);
+  assert.equal(choice.disabled, false);
+  choice.onclick({ isTrusted: true });
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert.equal(h.saved.length, 2);
+  assert.equal(h.saved[1].scope, "global");
+  assert.equal(h.saved[1].via, "generated");
+  assert.equal(
+    h.saved[1].response,
+    "A fixture explanation the person accepted.",
+  );
+  assert.match(h.status.textContent, /所有公司通用/);
+});
+
+test("a generation that saves nothing leaves 以后所有公司都这样答 unavailable", async (t) => {
+  const h = await fixture(t, { person: true }),
+    choice = h.doc.querySelectorAll("button")[1];
+  h.select("Other");
+  h.button.click();
+  await h.ports[0].receive({
+    type: "STREAM_UPDATE",
+    text: "A fixture explanation from recorded facts.",
+  });
+  await h.ports[0].receive({ type: "STREAM_END", source: "profile" });
+  h.w.JobsAnswerMemory.flush();
+  await new Promise(setImmediate);
+  assert.equal(h.saved.length, 0);
+  assert.equal(choice.disabled, true);
+  assert.equal(h.w.JobsManualAnswer.rescope(h.node, "global"), false);
+  assert.equal(h.saved.length, 0);
 });
 
 test("inapplicable or unanswered parents do not request a fabricated follow-up or erase existing text", async (t) => {

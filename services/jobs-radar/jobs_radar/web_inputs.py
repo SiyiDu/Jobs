@@ -68,6 +68,9 @@ class ReceiptRequest(RequestModel):
     website_job_id: str | None = None
     profile_id: str | None = None
     profile_name: str | None = None
+    profile_version: str | None = None
+    resume_name: str | None = None
+    resume_sha256: str | None = None
     run_id: str | None = None
     detail: str | None = None
     code: str | None = None
@@ -79,7 +82,7 @@ class AnswerJobRequest(RequestModel):
     requestId: str
     profileId: str
     profileVersion: str
-    answerProtocol: Literal[3]
+    answerProtocol: Literal[3, 4]  # 4 reviews stale saved answers instead of asking anew.
     prompt: str | None = None
     fields: list[dict[str, Any]] | None = None
     formContext: list[dict[str, str]] | None = None

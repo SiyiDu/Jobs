@@ -134,8 +134,8 @@ deletions when its facts were read under the current extraction rules from the
 posting that is still its apply URL and the quote is confirmed with at least
 `posting_requirements.THRESHOLD` (0.9) confidence. The screening row records
 reason `no_sponsorship` or `citizenship`, a detail and evidence that carry the
-quote, and audit actor `posting-sponsorship-rule`. The owner can restore it
-within 24 hours, which keeps it from then on. An unconfirmed quote stays a tier-3
+quote, and audit actor `posting-sponsorship-rule`. The owner can restore it from
+the deleted view, which keeps it from then on. An unconfirmed quote stays a tier-3
 caution; a role without posting facts is ranked as usual. A deletion is reopened
 for screening when the role's facts no longer state the requirement, a changed
 confirmation no longer supports it, or the role's apply URL changes; the new

@@ -134,9 +134,15 @@ export async function gapReason(reader, canProceed, assertCurrent) {
   return saved ? "readiness_timeout" : "page_unconfirmed";
 }
 
+// A saved answer confirmed before the Profile's answer content changed comes
+// back (answerProtocol 4) marked for confirmation: it is written as a
+// preselection and waits for the person. Other answers do not carry the flag.
 export function answerNeedsReview(answer, row, record, field) {
   return (
-    !field || answer.kind !== "answer" || !matchesAnswerRequest(answer, field)
+    !field ||
+    answer.kind !== "answer" ||
+    (answer.source === "saved" && answer.needsConfirmation === true) ||
+    !matchesAnswerRequest(answer, field)
   );
 }
 

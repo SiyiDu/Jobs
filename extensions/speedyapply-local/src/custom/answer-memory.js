@@ -6,6 +6,7 @@ import { JobsJobMatch } from "./job-match.js";
 import { JobsPageSession } from "./control-content.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsOperator } from "./operator-state.js";
+import { sameValue } from "./stable-value.js";
 export var JobsAnswerMemory;
 let initialized = false;
 export function initializeAnswerMemory() {
@@ -13,6 +14,27 @@ export function initializeAnswerMemory() {
   initialized = true;
   (() => {
     let session;
+    // Surfaces showing a field's 以后所有公司都这样答 choice (the review card
+    // and console through ai-review, the control beside 生成回答) are told
+    // when it changes, whichever surface changed it.
+    const scopeListeners = new Set();
+    const watched = (node, change) => {
+      const before = session?.scopeOf(node);
+      const result = change();
+      const after = session?.scopeOf(node);
+      if (node && after !== before) {
+        // A withdrawn choice whose all-companies answer the website already
+        // holds: only the website can delete that answer.
+        const detail = {
+          hadGlobal: after !== "global" && !!session?.savedGlobal(node),
+        };
+        for (const listener of scopeListeners)
+          try {
+            listener(node, detail);
+          } catch {}
+      }
+      return result;
+    };
     const note = (type, node) => {
       try {
         JobsDiagnostics?.note(type, node);
@@ -28,7 +50,21 @@ export function initializeAnswerMemory() {
           result?.error || "Saved Responses did not acknowledge the write",
         );
     };
-    function start(root, enabled, save = send, scope = () => root) {
+    const reconfirmed = async (data) => {
+      const result = await chrome.runtime.sendMessage({
+        type: "jobs:responses-reconfirm",
+        data,
+      });
+      if (!result?.ok)
+        throw Error(result?.error || "Saved Responses did not renew");
+    };
+    function start(
+      root,
+      enabled,
+      save = send,
+      scope = () => root,
+      renew = reconfirmed,
+    ) {
       session?.stop();
       session = null;
       if (!enabled) return;
@@ -41,6 +77,17 @@ export function initializeAnswerMemory() {
         timers = new Map(),
         inFlight = new Set(),
         userChoices = new WeakSet(),
+        // 以后所有公司都这样答 chosen for a generated answer (manual-answer.js):
+        // node -> {question, via, saved}. The all-companies answer is the
+        // field's value once the person has seen it: saved at their first
+        // edit, when they leave the field, continue the page or confirm its
+        // review; later edits keep updating it. Until then the draft is only
+        // this company's answer.
+        globalChoice = new Map(),
+        // Fields whose all-companies answer this session sent to be saved:
+        // it stays on the website whatever the field's choice is later, so
+        // every withdrawal names the website (hadGlobal).
+        globalSaved = new WeakSet(),
         disposers = [];
       const isChoice = (row) =>
         ["checkbox", "custom-checkbox"].includes(row.public.type) ||
@@ -112,12 +159,12 @@ export function initializeAnswerMemory() {
           record.question.length > 4000 ||
           record.response.length > 4000
         )
-          return;
+          return false;
         if (!record.jobKey) {
           const jobKey = JobsJobMatch?.key(doc.location.href);
           if (!jobKey || JSON.parse(jobKey)[1] === "exact") {
             note("memory_job_scope_unavailable", node);
-            return;
+            return false;
           }
           record = { ...record, jobKey };
         }
@@ -142,9 +189,15 @@ export function initializeAnswerMemory() {
           },
         };
         const scopeRoot = scope();
-        if (JobsFormPipeline?.answered(scopeRoot)?.has(node)) {
+        // An automatic answer is not the person's own, except when the person
+        // chose 以后所有公司都这样答 for it: that explicit choice (only from
+        // remember(), after their confirmation) saves the page's answer.
+        if (
+          record.scope !== "global" &&
+          JobsFormPipeline?.answered(scopeRoot)?.has(node)
+        ) {
           pending.delete(key(record));
-          return;
+          return false;
         }
         const id = key(record);
         // Replace intermediate edits immediately, but evaluate Profile coverage
@@ -153,6 +206,7 @@ export function initializeAnswerMemory() {
         view.clearTimeout(timers.get(id));
         if (immediate) flush();
         else timers.set(id, view.setTimeout(flush, 500));
+        return true;
       }
       function rowsFor(target) {
         if (!target?.closest) return [];
@@ -181,10 +235,36 @@ export function initializeAnswerMemory() {
         lastRows = reader.scan();
         return lastRows.filter(matches);
       }
+      // Save the field's current value with its held all-companies choice;
+      // true when a save was queued.
+      function commitGlobal(node, immediate = true) {
+        const item = globalChoice.get(node);
+        if (!item || !node.isConnected) return false;
+        return own.remember(item.question, node, {
+          scope: "global",
+          via: item.via,
+          immediate,
+        });
+      }
+      const commitHeld = () => {
+        for (const [node, item] of globalChoice)
+          if (!item.saved) commitGlobal(node);
+      };
       function capture(rows, immediate, operator = JobsOperator?.read()) {
         for (const row of rows) {
           // Even a user correction of an AI draft waits for the same confirmation.
           if (review.has(row.node)) continue;
+          // The person's edit of a generated answer is the all-companies
+          // answer they chose for it, not this company's exception. An edit
+          // that leaves nothing to save (cleared, invalid) also drops the
+          // value an earlier edit queued; the choice stays for the next one.
+          if (globalChoice.has(row.node)) {
+            if (!commitGlobal(row.node, immediate)) {
+              own.cancel(row.node);
+              note("memory_not_captured", row.node);
+            }
+            continue;
+          }
           const record = reader.response(row);
           if (record) queue(record, row.node, immediate, operator);
           else {
@@ -204,6 +284,7 @@ export function initializeAnswerMemory() {
           return;
         }
         if (event.type === "focusout") {
+          if (globalChoice.get(target)?.saved === false) commitGlobal(target);
           flush();
           return;
         }
@@ -281,6 +362,8 @@ export function initializeAnswerMemory() {
               for (const row of candidates) userChoices.delete(row.node);
             }
           });
+          // The person continues the page they have seen.
+          if (JobsControlFields.continuation(target)) commitHeld();
           if (target?.closest?.('button,input[type="submit"],[role="button"]'))
             flush();
         }
@@ -310,6 +393,7 @@ export function initializeAnswerMemory() {
             pending.clear();
             review.clear();
             inFlight.clear();
+            globalChoice.clear();
           } else flush();
           active = false;
           for (const dispose of disposers) dispose();
@@ -321,14 +405,32 @@ export function initializeAnswerMemory() {
             requireReview = false,
             learn = true,
             origin = JobsOperator?.read().mode,
+            // "global" only when the person chose 以后所有公司都这样答;
+            // the worker otherwise saves for this company or this job.
+            scope = undefined,
+            // How the person gave it, when not on the page itself.
+            via = undefined,
+            immediate = true,
           } = {},
         ) {
           learn = learn && origin === "person" && JobsOperator?.canLearn();
+          scope = scope === "global" ? scope : undefined;
+          // A field has one all-companies choice: its latest answer's. An
+          // answer saved from the page (a generation, its choice changed, a
+          // confirmation) replaces what a review card held for the field; an
+          // answer awaiting review replaces a choice held from the page.
+          if (!requireReview) {
+            review.delete(node);
+            // Saving the field for this company ends its all-companies choice.
+            if (!scope) globalChoice.delete(node);
+          } else globalChoice.delete(node);
           if (requireReview && active && question && node?.isConnected) {
             review.set(node, {
               question,
               learn,
               operatorEpoch: JobsOperator?.read().epoch,
+              scope,
+              via,
             });
             note(
               learn
@@ -370,8 +472,60 @@ export function initializeAnswerMemory() {
               note("memory_job_scope_unavailable", node);
               return;
             }
-            queue({ question, response, jobKey }, node, true);
+            if (scope) globalChoice.set(node, { question, via, saved: true });
+            const queued = queue(
+              {
+                question,
+                response,
+                jobKey,
+                ...(scope ? { scope } : {}),
+                ...(via ? { via } : {}),
+              },
+              node,
+              immediate,
+            );
+            if (scope && queued) globalSaved.add(node);
+            return queued;
           }
+        },
+        // The person chose 以后所有公司都这样答 for an answer they have not
+        // seen yet: it becomes the all-companies answer once they have.
+        holdGlobal(question, node, { via = undefined } = {}) {
+          if (active && question && node?.isConnected)
+            globalChoice.set(node, { question, via, saved: false });
+        },
+        // The field's current all-companies choice, which every surface shows
+        // and confirmation saves: "global" or "".
+        scopeOf(node) {
+          const item = review.get(node);
+          return (
+            item
+              ? item.learn && item.scope === "global"
+              : globalChoice.has(node)
+          )
+            ? "global"
+            : "";
+        },
+        // Whether this session saved an all-companies answer for the field
+        // (it stays on the website until the person deletes it there).
+        savedGlobal: (node) => globalSaved.has(node),
+        // Ends a field's all-companies choice held from the page; true when
+        // an all-companies answer was already saved for it.
+        releaseGlobal(node) {
+          globalChoice.delete(node);
+          return globalSaved.has(node);
+        },
+        // The person withdrew 以后所有公司都这样答 from an answer saved from the
+        // page (beside 生成回答), on any surface: the field's current answer
+        // is saved again for this company. hadGlobal says an all-companies
+        // answer was already saved, which only the website can delete.
+        withdrawGlobal(node, { question = undefined, via = undefined } = {}) {
+          const held = globalChoice.get(node);
+          globalChoice.delete(node);
+          const asked = question || held?.question;
+          if (asked && node?.isConnected)
+            own.remember(asked, node, { via: via || held?.via });
+          return { hadGlobal: globalSaved.has(node) };
         },
         followReview(node, replacement) {
           if (!review.has(node) || review.has(replacement)) return;
@@ -384,12 +538,78 @@ export function initializeAnswerMemory() {
             if (review.has(node)) {
               const item = review.get(node);
               if (item.learn && JobsOperator?.canLearn(item.operatorEpoch))
-                own.remember(item.question, node);
+                own.remember(item.question, node, {
+                  scope: item.scope,
+                  via: item.via,
+                });
               review.delete(node);
             }
+          // The person confirmed the page they saw, generated answers included.
+          commitHeld();
+        },
+        // A saved answer confirmed before the Profile changed came back as a
+        // preselection. answered() keeps that automatic write out of learning,
+        // so the person's confirmation of it unchanged only renews the saved
+        // record's capture time (same person operator, worker-checked).
+        reconfirm(items) {
+          const operator = JobsOperator?.read();
+          if (
+            !active ||
+            operator?.mode !== "person" ||
+            !JobsOperator?.canLearn(operator.epoch) ||
+            !items?.length
+          )
+            return;
+          const rows = reader.scan();
+          // Only while the page still shows exactly the value it was given,
+          // read in the control's own shape: a search choice with no listed
+          // options is given its saved text and shows it as one selection.
+          // The worker then compares what the page shows with the record.
+          const shows = (raw, value) =>
+            sameValue(raw, value) ||
+            (Array.isArray(raw) &&
+              raw.length === 1 &&
+              typeof value === "string" &&
+              sameValue(raw[0], value));
+          const data = items.flatMap(({ node, savedKey, value }) => {
+            const row = rows.find((item) => item.node === node),
+              response = row && reader.response(row)?.response;
+            return typeof savedKey === "string" &&
+              typeof response === "string" &&
+              shows(row.raw, value)
+              ? [
+                  {
+                    savedKey,
+                    value: row.raw,
+                    response,
+                    operatorEpoch: operator.epoch,
+                  },
+                ]
+              : [];
+          });
+          if (!data.length) return;
+          let task;
+          try {
+            task = renew(data);
+          } catch (error) {
+            task = Promise.reject(error);
+          }
+          void Promise.resolve(task).catch(() =>
+            note("memory_reconfirm_failed", items[0].node),
+          );
         },
         discardReview(nodes) {
           for (const node of nodes) review.delete(node);
+        },
+        // What confirmation would save for a field, so a withdrawn choice can
+        // put it back exactly.
+        peekReview(node) {
+          const item = review.get(node);
+          return item ? { ...item } : null;
+        },
+        restoreReview(node, item) {
+          if (item && node?.isConnected) review.set(node, { ...item });
+          else review.delete(node);
         },
         cancel(node) {
           for (const [id, item] of pending)
@@ -426,11 +646,33 @@ export function initializeAnswerMemory() {
         session = null;
       },
       remember: (question, node, options) =>
-        session?.remember(question, node, options),
+        watched(node, () => session?.remember(question, node, options)),
+      holdGlobal: (question, node, options) =>
+        watched(node, () => session?.holdGlobal(question, node, options)),
+      releaseGlobal: (node) =>
+        watched(node, () => session?.releaseGlobal(node) ?? false),
+      withdrawGlobal: (node, options) =>
+        watched(
+          node,
+          () => session?.withdrawGlobal(node, options) ?? { hadGlobal: false },
+        ),
+      scopeOf: (node) => session?.scopeOf(node),
+      savedGlobal: (node) => !!session?.savedGlobal(node),
+      // Calls `listener(node, {hadGlobal})` when a field's choice changed
+      // (hadGlobal: withdrawn from an all-companies answer already saved);
+      // returns the function that stops it.
+      onScopeChange(listener) {
+        scopeListeners.add(listener);
+        return () => scopeListeners.delete(listener);
+      },
       confirmReview: (nodes) => session?.confirmReview(nodes),
+      reconfirm: (items) => session?.reconfirm(items),
       followReview: (node, replacement) =>
         session?.followReview(node, replacement),
       discardReview: (nodes) => session?.discardReview(nodes),
+      peekReview: (node) => session?.peekReview(node) ?? null,
+      restoreReview: (node, item) =>
+        watched(node, () => session?.restoreReview(node, item)),
       cancel: (node) => session?.cancel(node),
       flush: () => session?.flush(),
     });
