@@ -1,22 +1,41 @@
-"""Offline replay of two-round recognition against a labelled question set.
+"""Offline replay of question recognition against a labelled question set.
 
-Reads a JSON list of questions with their expected type and details, judges
-round 1 for every question and round 2 (every detail of the type) for each
-question whose round-1 type agrees, through the service's configured Decisions
-API, and returns metrics only. Nothing is remembered and no database is opened.
+Reads a JSON list of labelled questions and judges each one through the
+service's configured Decisions API in both modes: two-round recognition
+(question_tree.py) and the single round that runs while the switch is off
+(question_types.py). Returns metrics only; nothing is remembered and no
+database is opened.
 
 A question is {id, question, description?, control_type?, options?, kind?,
 expected: {type, details: {detail: label or [labels]}}}. A label names a
 choice by its description or replay label, case-insensitively; a leading "+"
 is ignored. An expected detail the tree does not have is compared with the
 one detail of that type whose choices it names, or skipped.
+
+round1 and round2 compare the tree's judgments with the labels; round 2 is
+scored on every detail of a type that round 1 named as labelled. final
+compares where each mode sends the field: the existing type whose rule fills
+it, or the answer service (null). The expected final type is the label's type
+and details through the tree's maps, as the live service maps a judgment; it
+is undetermined when a deciding detail the label leaves out leads to
+different types. A final result that differs is one of: moreAsked (the answer
+service where code was expected: asked, never wrong), codeNotExpected (code
+where the answer service was expected) or differentCode (code of another
+type: a possible wrong fill). Details that differ but reach the same final
+type agree.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
+from itertools import product
 
 from . import question_tree as tree
-from .question_types import field_text
+from . import question_types
 
-DISAGREEMENTS = 50
+DISAGREEMENTS = 60
+DIFFERENCES = 80
+# Existing types whose rule fills exactly as the type the tree names.
+SAME = {'current_school': 'school'}
+RULES = {item['id']: item['rule'] for item in question_types.CATALOG['types']}
+OUTCOMES = ('agree', 'moreAsked', 'codeNotExpected', 'differentCode', 'undetermined')
 
 
 def _field(item):
@@ -53,15 +72,59 @@ def _expected_detail(type_id, name, labels):
     return (matches[0], _named(matches[0], labels)) if len(matches) == 1 else None
 
 
+def _expectations(item):
+    """[(detail, accepted values)] for the label's details the tree can compare, and how many it cannot."""
+    found, skipped = [], 0
+    type_id = item['expected']['type']
+    for name, labels in (item['expected'].get('details') or {}).items():
+        expectation = _expected_detail(type_id, name, labels if isinstance(labels, list) else [labels])
+        if expectation: found.append(expectation)
+        else: skipped += 1
+    return found, skipped
+
+
+def expected_final(item):
+    """The final types the label allows (None is the answer service), or None when undetermined."""
+    type_id = item['expected']['type']
+    if type_id not in tree.TYPES: return {None}
+    given = {detail['id']: accepted for detail, accepted in _expectations(item)[0]}
+    deciding = tree.deciding(type_id)
+    values = [sorted(given.get(detail['id']) or {choice[0] for choice in detail['choices']}) for detail in deciding]
+    finals = {tree.mapped(type_id, dict(zip((detail['id'] for detail in deciding), combo))) for combo in product(*values)}
+    left_out = any(detail['id'] not in given for detail in deciding)
+    return None if left_out and len(finals) > 1 else finals
+
+
+def single_final(answer):
+    """Where the single round sends a field: its type when named with confidence and given a rule."""
+    if not answer or answer[1] < question_types.THRESHOLD or answer[0] == question_types.OTHER: return None
+    return SAME.get(answer[0], answer[0]) if RULES.get(answer[0]) is not None else None
+
+
+def outcome_of(final, expected):
+    if expected is None: return 'undetermined'
+    if final in expected: return 'agree'
+    if final is None: return 'moreAsked'
+    return 'codeNotExpected' if expected == {None} else 'differentCode'
+
+
 def _share(part, whole):
     return round(part / whole, 3) if whole else None
 
 
+def _finals(rows):
+    counts = Counter(rows)
+    decided = len(rows) - counts['undetermined']
+    return {'questions': len(rows), **{name: counts[name] for name in OUTCOMES}, 'agreeShare': _share(counts['agree'], decided)}
+
+
 def replay(items, client):
     if not isinstance(items, list) or not items: raise ValueError('questions')
-    fields = [_field(item) for item in items]
-    texts = [field_text(field) for field in fields]
-    types = tree.ask_types(client, sorted(set(texts)))
+    texts = [question_types.field_text(_field(item)) for item in items]
+    unique = sorted(set(texts))
+    types = tree.ask_types(client, unique)
+    singles = tree.ask_batched(client, question_types.GUIDANCE, question_types.SUBJECT,
+                               [(text, question_types.CHOICES) for text in unique])
     rounds = defaultdict(lambda: {'questions': 0, 'agree': 0, 'agreeConfident': 0, 'confidentDisagree': 0})
     disagreements, agreed = [], []
     for item, text in zip(items, texts):
@@ -80,33 +143,60 @@ def replay(items, client):
                                   'confidence': round(confidence, 3), 'question': item['question'][:160]})
         if agree and expected in tree.TYPES:
             agreed.append((text, expected, item))
-    asked = {tree.detail_text(text, type_id, detail): (text, type_id, detail)
-             for text, type_id, _ in agreed for detail in tree.TYPES[type_id]['details']}
+    # Round 2: every detail of a type named as labelled (scored), and the deciding
+    # details of every type named with confidence (the final result, as live).
+    scored = {tree.detail_text(text, type_id, detail): (text, type_id, detail)
+              for text, type_id, _ in agreed for detail in tree.TYPES[type_id]['details']}
+    final_asked = {tree.detail_text(text, type_id, detail): (text, type_id, detail)
+                   for text in unique if (type_id := tree.named(types.get(text))) for detail in tree.deciding(type_id)}
+    asked = scored | final_asked
     details = tree.ask_details(client, list(asked.values())) if asked else {}
     compared = defaultdict(lambda: {'judged': 0, 'notStated': 0, 'compared': 0, 'agree': 0})
-    for key, (_, type_id, detail) in asked.items():
+    for key, (_, type_id, detail) in scored.items():
         answer = details.get(key)
         row = compared[f"{type_id}.{detail['id']}"]
         row['judged'] += 1
         row['notStated'] += bool(answer) and answer[0] == tree.NOT_STATED
-    skipped = 0
-    for text, type_id, item in agreed:
-        for name, labels in (item['expected'].get('details') or {}).items():
-            expectation = _expected_detail(type_id, name, labels if isinstance(labels, list) else [labels])
-            if not expectation:
-                skipped += 1
-                continue
-            detail, accepted = expectation
-            answer = details.get(tree.detail_text(text, type_id, detail))
-            row = compared[f"{type_id}.{detail['id']}"]
-            row['compared'] += 1
-            row['agree'] += bool(answer) and answer[0] in accepted
+    skipped, detail_disagreements = 0, []
+    finals = {'tree': [], 'single': []}
+    by_kind = {'tree': defaultdict(list), 'single': defaultdict(list)}
+    pairs, differences = Counter(), []
+    for item, text in zip(items, texts):
+        expected = expected_final(item)
+        tree_final = tree.outcome(text, types.get(text), details)[0]
+        single_final_type = single_final(singles.get(text))
+        result = {'tree': outcome_of(tree_final, expected), 'single': outcome_of(single_final_type, expected)}
+        for mode in ('tree', 'single'):
+            finals[mode].append(result[mode])
+            by_kind[mode][str(item.get('kind') or '')].append(result[mode])
+        pairs[f"{result['tree']}/{result['single']}"] += 1
+        if {'codeNotExpected', 'differentCode'} & set(result.values()):
+            differences.append({'id': item.get('id'), 'kind': item.get('kind'), 'question': item['question'][:160],
+                                'expected': sorted(expected, key=str) if expected else None,
+                                'tree': {'final': tree_final, 'outcome': result['tree'],
+                                         'type': (types.get(text) or (None,))[0]},
+                                'single': {'final': single_final_type, 'outcome': result['single'],
+                                           'type': (singles.get(text) or (None,))[0]}})
+        if item['expected']['type'] in tree.TYPES and (types.get(text) or (None,))[0] == item['expected']['type']:
+            found, missed = _expectations(item)
+            skipped += missed
+            for detail, accepted in found:
+                answer = details.get(tree.detail_text(text, item['expected']['type'], detail))
+                row = compared[f"{item['expected']['type']}.{detail['id']}"]
+                row['compared'] += 1
+                matched = bool(answer) and answer[0] in accepted
+                row['agree'] += matched
+                if not matched:
+                    detail_disagreements.append({
+                        'id': item.get('id'), 'detail': f"{item['expected']['type']}.{detail['id']}", 'expected': sorted(accepted),
+                        'chosen': answer[0] if answer else None, 'confidence': round(answer[1], 3) if answer else None,
+                        'finalAgrees': result['tree'] == 'agree', 'question': item['question'][:120]})
     total = {key: sum(row[key] for row in compared.values()) for key in ('judged', 'notStated', 'compared', 'agree')}
     summary = lambda row: {'questions': row['questions'], 'typeAgreement': _share(row['agree'], row['questions']),
                            'agreeAtThreshold': _share(row['agreeConfident'], row['questions']),
                            'confidentDisagreements': row['confidentDisagree']}
     return {
-        'policy': {'types': tree.POLICY, 'details': tree.DETAIL_POLICY, 'threshold': tree.THRESHOLD},
+        'policy': {'types': tree.POLICY, 'details': tree.DETAIL_POLICY, 'single': question_types.POLICY, 'threshold': tree.THRESHOLD},
         'round1': summary(rounds['all']) | {'disagreementsAtThreshold': disagreements[:DISAGREEMENTS]},
         'round1ByKind': {kind: summary(row) for kind, row in sorted(rounds.items()) if kind not in ('all', '')},
         'round2': {'judged': total['judged'], 'notStatedShare': _share(total['notStated'], total['judged']),
@@ -114,5 +204,9 @@ def replay(items, client):
                    'skippedExpectations': skipped,
                    'byDetail': {name: {'judged': row['judged'], 'notStatedShare': _share(row['notStated'], row['judged']),
                                        'compared': row['compared'], 'detailAgreement': _share(row['agree'], row['compared'])}
-                                for name, row in sorted(compared.items())}},
+                                for name, row in sorted(compared.items())},
+                   'disagreements': detail_disagreements[:DISAGREEMENTS]},
+        'final': {mode: _finals(finals[mode]) | {'byKind': {kind: _finals(rows) for kind, rows in sorted(by_kind[mode].items()) if kind}}
+                  for mode in ('tree', 'single')}
+                 | {'pairs': dict(sorted(pairs.items())), 'differences': differences[:DIFFERENCES]},
     }

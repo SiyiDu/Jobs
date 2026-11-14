@@ -43,7 +43,11 @@ CHOICES = {item['id']: item['question'] for item in TREE['types']} | {
 GUIDANCE = ('You read one field of a job application form at a time and name the type of question it asks. '
             'Choose the choice whose description covers what the field asks, whatever its wording or language. '
             "The field's description, section, control and options show what it asks. "
-            'Which part, time, country or form of it the field asks for is judged separately, so such a field belongs to its type.')
+            'Which part, time, country or form of it the field asks for is judged separately, so such a field belongs to its type. '
+            "A type covers the applicant's current information as its description states. A field that asks for more "
+            'is other: a previous or former email, phone number, address or name; the names, dates or details behind a '
+            'yes-or-no question; how the applicant prefers to be contacted; or a second question besides its type, '
+            'such as a date or an explanation.')
 SUBJECT = question_types.SUBJECT
 DETAIL_GUIDANCE = ('You read one field of a job application form and the type of question it asks, and judge one thing '
                    'about what the field asks. Choose the choice the field states through its question, description, '
@@ -109,7 +113,7 @@ def _remembered(store, judgment, policy, inputs):
     return known
 
 
-def _ask(client, guidance, subject, questions):
+def ask_batched(client, guidance, subject, questions):
     """{input: answer} for [(input, choices)], BATCH questions per request."""
     answers = {}
     for start in range(0, len(questions), BATCH):
@@ -120,13 +124,13 @@ def _ask(client, guidance, subject, questions):
 
 
 def ask_types(client, texts):
-    return _ask(client, GUIDANCE, SUBJECT, [(text, CHOICES) for text in texts])
+    return ask_batched(client, GUIDANCE, SUBJECT, [(text, CHOICES) for text in texts])
 
 
 def ask_details(client, items):
     """{detail input: answer} for [(field text, type id, detail)]."""
-    return _ask(client, DETAIL_GUIDANCE, DETAIL_SUBJECT,
-                [(detail_text(text, type_id, detail), _detail_choices(detail)) for text, type_id, detail in items])
+    return ask_batched(client, DETAIL_GUIDANCE, DETAIL_SUBJECT,
+                       [(detail_text(text, type_id, detail), _detail_choices(detail)) for text, type_id, detail in items])
 
 
 def _judged(store, judgment, policy, inputs, ask):
@@ -144,6 +148,26 @@ def _confident(answer):
     return answer is not None and answer[1] >= THRESHOLD
 
 
+def named(answer):
+    """The tree type a round-1 answer names with confidence, or None."""
+    return answer[0] if _confident(answer) and answer[0] != OTHER else None
+
+
+def outcome(text, answer, details):
+    """(question-types.json type or None, lowest confidence or None) for a field
+    text, from its round-1 answer and the round-2 answers {detail input: answer}."""
+    confidence = answer[1] if answer else None
+    type_id = named(answer)
+    if type_id is None: return None, confidence
+    values = {}
+    for detail in deciding(type_id):
+        judged = details.get(detail_text(text, type_id, detail))
+        confidence = min(confidence, judged[1]) if judged else None
+        if not _confident(judged): return None, confidence
+        values[detail['id']] = judged[0]
+    return mapped(type_id, values), confidence
+
+
 def recognize(store, fields, client=None):
     """{fieldId: {'type': question-types.json id or None, 'confidence': lowest confidence or None}}.
 
@@ -157,27 +181,15 @@ def recognize(store, fields, client=None):
         return client
     try:
         types = _judged(store, TYPE_JUDGMENT, POLICY, sorted(set(texts.values())), lambda missing: ask_types(provider(), missing))
-        named = {text: answer[0] for text, answer in types.items() if _confident(answer) and answer[0] != OTHER}
         wanted = {detail_text(text, type_id, detail): (text, type_id, detail)
-                  for text, type_id in named.items() for detail in deciding(type_id)}
+                  for text, answer in types.items() if (type_id := named(answer)) for detail in deciding(type_id)}
         details = _judged(store, DETAIL_JUDGMENT, DETAIL_POLICY, sorted(wanted),
                           lambda missing: ask_details(provider(), [wanted[text] for text in missing])) if wanted else {}
     finally:
         if owned and client is not None: client.close()
     result = {}
     for field_id, text in texts.items():
-        answer = types.get(text)
-        confidence = answer[1] if answer else None
-        target = None
-        if text in named:
-            values = {}
-            for detail in deciding(named[text]):
-                judged = details.get(detail_text(text, named[text], detail))
-                confidence = min(confidence, judged[1]) if judged else None
-                if not _confident(judged): break
-                values[detail['id']] = judged[0]
-            else:
-                target = mapped(named[text], values)
+        target, confidence = outcome(text, types.get(text), details)
         result[field_id] = {'type': target, 'confidence': confidence}
     return result
 
@@ -204,5 +216,5 @@ def asked_types_active(store):
     return (asked_types if enabled(store) else question_types.asked_types)(store)
 
 
-__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding',
+__all__ = ['recognize', 'recognize_active', 'asked_types_active', 'enabled', 'set_enabled', 'mapped', 'deciding', 'outcome',
            'TREE', 'THRESHOLD', 'ScreeningError']
