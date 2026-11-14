@@ -303,7 +303,7 @@ def create_server(store, origin=None):
         return set_preference(store,company,selected,expected_version)
 
     @server.tool(annotations=read)
-    def search_jobs(text: str = "", location: str = "CA", kind: Literal["newgrad", "internship"] | None = None,
+    def search_jobs(text: str = "", location: str = "", kind: Literal["newgrad", "internship"] | None = None,
                     sources: list[Literal["simplify", "speedyapply", "vanshb03"]] | None = None,
                     categories: list[str] | None = None, posted_within_hours: float | None = None,
                     active_only: bool = True,

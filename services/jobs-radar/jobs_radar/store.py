@@ -313,7 +313,7 @@ class Store:
                 job['all_sources'].append(value)
             return [jobs[jid] for jid in canonical if jid in jobs]
 
-    def search(self, *, text="", location="CA", kind=None, sources=None, categories=None,
+    def search(self, *, text="", location="", kind=None, sources=None, categories=None,
                posted_within_hours=None, active_only=True,
                statuses=None, limit=25, cursor=None):
         if not 1 <= limit <= 100:
@@ -364,7 +364,7 @@ class Store:
                         WHERE o.present=1 AND s.active=1 AND s.visible=1
                         AND {scope} AND NOT EXISTS (SELECT 1 FROM job_screening q WHERE q.job_id=s.job_id AND q.kind=s.kind AND q.state='trash')
                         GROUP BY s.source,s.kind,s.category ORDER BY s.source,s.kind,s.category""", values)],
-                    "application_statuses": sorted(STATES), "default_filters": {"sources": ["simplify", "speedyapply", "vanshb03"], "posted_within_hours": None, "location": "CA", "active_only": True}}
+                    "application_statuses": sorted(STATES), "default_filters": {"sources": ["simplify", "speedyapply", "vanshb03"], "posted_within_hours": None, "location": "", "active_only": True}}
 
     def prune_simplify(self, stream, dry_run=False):
         """Discard unused retired source data after a successful scoped collection.
