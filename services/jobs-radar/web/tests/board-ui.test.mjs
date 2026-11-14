@@ -42,12 +42,12 @@ async function page(actionFailures=0,jobState={},saved={},applications=[],profil
    value={version:jobState.application_version};
    }
   }
-  else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('removal')==='automatic'?3:100,groups:{other:100},application_counts:{submitted:0},source_health:[],jobs:[{
+  else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('removal')==='automatic'?3:100,application_counts:{submitted:0},source_health:[],jobs:[{
    tier:1,salary:{min:120000,max:150000,period:'year'},tier_reasons:[],company_recent_applications:0,
    company_direction:{direction:'fintech_payments',label:'金融科技或支付',target:true,ai:false,set_by:'model'},
    id:'fixture-'+u.searchParams.get('page'),company:'Fixture Employer',title:'Fixture Engineer Page '+u.searchParams.get('page'),
    kind:'newgrad',locations:['California'],sources:['simplify'],apply_url:'https://example.test/job',status:'not_started',
-   review:null,screening:'pending',review_version:0,application_version:0,fingerprint:'fixture',group:'other',active:true,posted_at:1,added_at:1,...jobState
+   review:null,screening:'pending',review_version:0,application_version:0,fingerprint:'fixture',active:true,posted_at:1,added_at:1,...jobState
   }]};
   else throw Error('Unexpected URL '+path);
   return {ok:true,json:async()=>structuredClone(value)};

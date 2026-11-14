@@ -24,7 +24,7 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
  const saved=extra.savedAnswers||{revision:1,answerSince:'2026-10-01T00:00:00+00:00',rows:[]};
  w.fetch=async(url,init={})=>{const rawURL=url,params=new URL(url,w.location.href).searchParams;if(url.startsWith('/api/manage/state?'))url='/api/manage/state'+(params.get('applications')==='0'?'?applications=0':'');requests.push({url,rawURL,body:init.body});let data,status=200;const body=init.body?JSON.parse(init.body):null;
   if(url==='/api/session')data={authenticated};
-  else if(url.startsWith('/api/jobs?'))data={groups:{},jobs:[],application_counts:{submitted:0},total:0,source_health:[]};
+  else if(url.startsWith('/api/jobs?'))data={jobs:[],application_counts:{submitted:0},total:0,source_health:[]};
   else if(url==='/api/application-overview')data={highest_stage_counts:{newgrad:{no_answer:docs.appliedList.value.filter(r=>r.kind==='newgrad').length},internship:{no_answer:docs.appliedList.value.filter(r=>r.kind==='internship').length}}};
   else if(url.startsWith('/api/application-counts?'))data={today:1,week:1};
   else if(url==='/api/manage/state'||url==='/api/manage/state?applications=0'){if(body){for(const c of body.changes){if((docs[c.key]?.revision||0)!==c.revision){status=409;break;}}if(status===200)for(const c of body.changes)docs[c.key]={value:c.value,revision:c.revision+1};}data=status===409?{error:'Conflict'}:docs;if(status===200&&url.endsWith('applications=0')){const {appliedList,applicationProgressReview,...rest}=data;data=rest;}}

@@ -241,7 +241,6 @@ export function JobTable({
                   <dt className="text-muted">来源</dt>
                   <dd>
                     {sources(detail)}
-                    {detail.group === "faang" ? " · FAANG+" : ""}
                     {trash && !detail.active ? " · 已下架" : ""}
                   </dd>
                   <dt className="text-muted">收录日期</dt>

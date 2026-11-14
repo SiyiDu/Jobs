@@ -10,24 +10,20 @@ from test_store import observation
 ORIGIN='http://127.0.0.1:8796'
 
 
-def test_chronological_mixed_list_and_independent_faang_filter(tmp_path):
+def test_chronological_mixed_list(tmp_path):
     store=Store(tmp_path/'group-pages.sqlite');board=Board(store);now=time.time()
     rows=[{**observation(company='Google' if i<19 else 'Other Employer',url=f'https://example.org/group-{i}'),
            'source_id':str(i),'kind':'internship','posted_at':now-86400*(i%7)-i}
           for i in range(146)]
     store.ingest('simplify:internship',rows,'test',scoped_only=True)
     first=board.list(kind='internship',status='recent',page_size=50)
-    assert first['groups']=={'faang':19,'other':127}
-    assert {r['group'] for r in first['jobs']}=={'faang','other'}
+    assert first['total']==146
     dates=[r['added_at'] for r in first['jobs']]
     assert dates==sorted(dates,reverse=True)
     pages=[board.list(kind='internship',status='recent',page=p,page_size=50) for p in (1,2,3)]
     assert len({r['id'] for page in pages for r in page['jobs']})==146
     assert sum(len(page['jobs']) for page in pages)==146
-    assert all(page['groups']==first['groups'] for page in pages)
-    faang=board.list(kind='internship',status='recent',group='faang',page_size=50)
-    assert faang['total']==19 and len(faang['jobs'])==19
-    assert all(r['company']=='Google' for r in faang['jobs'])
+    assert all(page['total']==146 for page in pages)
 
 @pytest.fixture
 def board(tmp_path):

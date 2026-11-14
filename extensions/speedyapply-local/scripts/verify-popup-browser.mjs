@@ -173,7 +173,6 @@ try {
     apply_url: "https://fixture.invalid/job/" + index,
     screening: "keep",
     review: null,
-    group: "other",
     posted_at: Date.now() / 1000,
     added_at: Date.now() / 1000,
   }));
@@ -198,7 +197,6 @@ try {
       value = {
         total: 3,
         jobs,
-        groups: { other: 3 },
         source_health: [],
         application_counts: { submitted: 0 },
       };

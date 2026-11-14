@@ -83,7 +83,7 @@ restore an earlier view's history or overwrite newer edits.
 ## Verification
 
 `tests/test_board_queries.py` covers repeated reads, unchanged ingestion,
-cross-connection writes, rollback, future sources, expiry, company exceptions
+cross-connection writes, rollback, future sources, expiry
 and event-loop responsiveness. Existing board,
 geography, screening, title and application tests retain their business rules.
 Browser tests cover submission-only badges, progress labels, navigation races,

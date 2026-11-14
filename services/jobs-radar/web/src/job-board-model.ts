@@ -10,7 +10,6 @@ export type Job = {
   role_family: string;
   role_basis: string;
   id: string;
-  group: string;
   company: string;
   title: string;
   locations: string[];
@@ -65,7 +64,6 @@ export const removalLabel = (reason: string | null | undefined) =>
   removalLabels.get(reason || "") || "其他规则";
 export type UndoTarget = { id: string; version: number };
 export type Listing = {
-  groups: Record<string, number>;
   jobs: Job[];
   application_counts: Record<string, number>;
   total: number;

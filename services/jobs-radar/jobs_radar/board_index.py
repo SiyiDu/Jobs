@@ -41,9 +41,6 @@ def initialize(c):
     # Each role's distinct source titles, which the title family judgment reads.
     c.execute('''CREATE TABLE IF NOT EXISTS board_source_titles(
         job_id TEXT, kind TEXT, title TEXT, PRIMARY KEY(job_id,kind,title))''')
-    c.execute('''CREATE TABLE IF NOT EXISTS board_faang_sources(
-        stream TEXT, source_id TEXT, company_fold TEXT, PRIMARY KEY(stream,source_id))''')
-    c.execute('CREATE INDEX IF NOT EXISTS board_faang_company ON board_faang_sources(company_fold)')
     c.execute('CREATE TABLE IF NOT EXISTS board_refresh(job_id TEXT PRIMARY KEY,due REAL NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS board_refresh_due ON board_refresh(due)')
     c.execute('CREATE TABLE IF NOT EXISTS board_index_version(version TEXT PRIMARY KEY)')
@@ -67,7 +64,6 @@ def initialize(c):
         c.execute('DELETE FROM board_jobs')
         c.execute('DELETE FROM board_source_companies')
         c.execute('DELETE FROM board_source_titles')
-        c.execute('DELETE FROM board_faang_sources')
         c.execute('INSERT INTO board_refresh SELECT id,0 FROM jobs WHERE true ON CONFLICT(job_id) DO UPDATE SET due=0')
         c.execute('DELETE FROM board_index_version')
         c.execute('INSERT INTO board_index_version VALUES(?)', (VERSION,))
@@ -84,9 +80,6 @@ def refresh(c):
     ids = [r[0] for r in c.execute('SELECT job_id FROM board_refresh WHERE due<=?', (now,))]
     if not ids:
         return
-    c.execute('''DELETE FROM board_faang_sources WHERE NOT EXISTS (
-        SELECT 1 FROM observations o WHERE o.stream=board_faang_sources.stream
-        AND o.source_id=board_faang_sources.source_id)''')
     c.execute('''INSERT OR IGNORE INTO stream_starts
         SELECT stream,MIN(first_seen) FROM observations GROUP BY stream''')
     starts = dict(c.execute('SELECT stream,first_seen FROM stream_starts').fetchall())
@@ -100,8 +93,6 @@ def refresh(c):
                 FROM observations o LEFT JOIN search_index s USING(stream,source_id)
                 WHERE o.job_id IN ({marks}) ORDER BY o.stream,o.source_id''', batch):
             grouped[row['job_id']].append(dict(row))
-        # FAANG membership is global and live; a source disappearing must also
-        # remove the employer exception from other jobs at that company.
         for jid, observations in grouped.items():
             c.execute('DELETE FROM board_jobs WHERE job_id=?', (jid,))
             c.execute('DELETE FROM board_source_companies WHERE job_id=?', (jid,))
@@ -110,9 +101,6 @@ def refresh(c):
             future = []
             for item in observations:
                 item['source'] = json.loads(item['payload'])
-                c.execute('DELETE FROM board_faang_sources WHERE stream=? AND source_id=?', (item['stream'],item['source_id']))
-                if item['present'] and item['source'].get('section') == 'FAANG+':
-                    c.execute('INSERT INTO board_faang_sources VALUES(?,?,?)', (item['stream'],item['source_id'],item['source'].get('company','').casefold()))
                 if (item['stream'] in STREAM_IDS and item['present'] and item['active'] and item['visible']
                         and item['posted_at'] is not None and item['posted_at'] > now):
                     future.append(item['posted_at'])

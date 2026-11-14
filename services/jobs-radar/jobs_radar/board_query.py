@@ -16,9 +16,6 @@ BASE = '''WITH board AS (
         CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE ''' + title_families.COLUMN + ''' END AS role_family,
         CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties'
             WHEN ''' + title_families.COLUMN + '''!='unknown' THEN 'title' ELSE 'unknown' END AS role_basis,
-        CASE WHEN b.company_fold IN ('google','alphabet','meta','facebook','apple','amazon','netflix')
-            OR EXISTS (SELECT 1 FROM board_faang_sources bf WHERE bf.company_fold=b.company_fold)
-            THEN 'faang' ELSE 'other' END AS board_group,
         CASE WHEN q.job_id IS NULL OR (q.fingerprint IS NOT b.fingerprint AND q.state!='trash' AND coalesce(q.manual_keep,0)=0)
             THEN 'pending' ELSE q.state END AS screening,
         q.state AS review_state,q.expires_at,q.manual_keep,q.version AS review_version,
@@ -58,7 +55,7 @@ def hydrate(rows, c, *, public=False, recent=None):
         item = json.loads(row['payload'])
         item.update({name:row[name] for name in ('status','application_version','application_detail',
                     'role_family','role_basis','screening')})
-        item.update(group=row['board_group'],can_undo_submission=bool(row['can_undo_submission']),
+        item.update(can_undo_submission=bool(row['can_undo_submission']),
                     review_version=row['review_version'] or 0,
                     review=json.loads(row['review']) if row['review'] else None,
                     progress=job_progress_value(row['job_id'],row['progress']))
@@ -126,7 +123,7 @@ def queue(store, kind, limit, cursor):
         return source_evidence(c,hydrate(selected,c),kind)
 
 
-def listing(store, *, kind, view, status, text, location, category, group, screening,
+def listing(store, *, kind, view, status, text, location, category, screening,
             page, page_size, added_since, added_before,
             excluded_companies, selected_roles, title_patterns,
             removal='', removed_since=None):
@@ -156,7 +153,6 @@ def listing(store, *, kind, view, status, text, location, category, group, scree
     if category=='engineering': conditions.append('engineering=1')
     elif category:
         conditions.append("EXISTS (SELECT 1 FROM json_each(board.payload,'$.categories') WHERE value=?)");values.append(category)
-    if group: conditions.append('board_group=?');values.append(group)
     if screening: conditions.append('screening=?');values.append(screening)
     candidates = ' AND '.join(conditions)
     ranked = view!='trash' and status in {'not_started','unsubmitted'}
@@ -170,17 +166,15 @@ def listing(store, *, kind, view, status, text, location, category, group, scree
             return order(priority(kind, title, level, family, direction, probabilities, kept, started, facts)[0],
                          direction, recent.get(company, 0))
         c.create_function('board_rank',10,rank,deterministic=True)
-        totals = c.execute(BASE+'SELECT status,board_group,count(*) AS n FROM board WHERE '
-                           +candidates+' GROUP BY status,board_group',params).fetchall()
+        totals = c.execute(BASE+'SELECT status,count(*) AS n FROM board WHERE '
+                           +candidates+' GROUP BY status',params).fetchall()
         application_counts = {'submitted':0,'not_started':0}
-        groups = {'faang':0,'other':0}
         for row in totals:
-            application_counts[row['status']]=application_counts.get(row['status'],0)+row['n']
-            groups[row['board_group']]+=row['n']
-        result = {'total':sum(groups.values()),'application_counts':application_counts}
+            application_counts[row['status']]=row['n']
+        result = {'total':sum(row['n'] for row in totals),'application_counts':application_counts}
         ordering = ('reviewed_at IS NULL,reviewed_at DESC,job_id' if view=='trash'
                     else (RANK+',' if ranked else '')+'added_at DESC,job_id')
         selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',
                              [*params,page_size,(page-1)*page_size]).fetchall()
-        result.update(jobs=hydrate(selected,c,public=True,recent=recent),groups=groups,page=page,page_size=page_size)
+        result.update(jobs=hydrate(selected,c,public=True,recent=recent),page=page,page_size=page_size)
     return result

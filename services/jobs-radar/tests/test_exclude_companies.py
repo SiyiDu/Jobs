@@ -31,8 +31,7 @@ def test_company_exclusion_before_counts_pagination_and_without_mutation(tmp_pat
     origin='http://127.0.0.1:8796'
     with TestClient(create_server(store,origin).streamable_http_app(),headers={'X-Jobs-Protocol': '2'}, base_url=origin) as client:
         WebAccess(store,origin).approve(client.get('/api/session').json()['request_id'])
-        params={**filters,'kind':'internship','group':'faang'}
+        params={**filters,'kind':'internship'}
         result=client.get('/api/jobs',params=params)
-        assert result.status_code==200 and result.json()['total']==1
-        assert result.json()['jobs'][0]['company']=='Apple'
+        assert result.status_code==200 and result.json()['total']==2
     with pytest.raises(ValueError):board.list(exclude_companies=','.join('company'+str(i) for i in range(21)))

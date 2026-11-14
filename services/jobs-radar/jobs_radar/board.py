@@ -70,7 +70,7 @@ class Board:
     def list(self, *args, **filters):
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', group='', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', removal='', removed_since=None):
+    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', removal='', removed_since=None):
         selected_roles = set(roles.split(',')) if roles else FAMILIES
         if selected_roles - (FAMILIES | {'none'}): raise ValueError('Invalid role family')
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
@@ -96,7 +96,7 @@ class Board:
             raise ValueError('Choose full-time or internship')
         from .board_query import listing
         result = listing(self.store,kind=kind,view=view,status=status,text=text,location=location,
-            category=category,group=group,screening=screening,page=page,page_size=page_size,
+            category=category,screening=screening,page=page,page_size=page_size,
             added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
             selected_roles=selected_roles,title_patterns=title_patterns,
             removal=removal,removed_since=removed_since)
