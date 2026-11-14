@@ -42,9 +42,6 @@ carries `tier`, `tier_reasons`, `company_direction` (chosen category, label,
 whether it is a target or AI company, and whether the owner or the model set it,
 or null) and `company_recent_applications`. There is no separate not-recommended
 view: roles with cautions are tier 3 in the same list.
-The optional `category` parameter of `/api/jobs` matches the source track labels
-in each row's `categories` (Simplify and SpeedyApply publish them; vanshb03 does
-not); the website does not send it.
 Counts and rows in a list response share a read transaction. Screening tools can
 still explicitly request full source evidence through `Board._rows`.
 

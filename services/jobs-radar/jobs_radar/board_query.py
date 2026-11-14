@@ -123,9 +123,9 @@ def queue(store, kind, limit, cursor):
         return source_evidence(c,hydrate(selected,c),kind)
 
 
-def listing(store, *, kind, view, status, text, location, category, screening,
+def listing(store, *, kind, view, status, text,
             page, page_size, added_since, added_before,
-            excluded_companies, selected_roles, title_patterns,
+            excluded_companies,
             removal='', removed_since=None):
     now = time.time()
     base, values = scope(kind,view=='jobs' and status not in {'not_started','recent','unsubmitted'},view=='trash')
@@ -146,19 +146,11 @@ def listing(store, *, kind, view, status, text, location, category, screening,
         if status in STAGES: conditions.append('progress_stage=?');values.append(status)
         elif status=='unsubmitted': conditions.append("status NOT IN ('submitted','submitted_unconfirmed')")
         elif status not in {'','recent'}: conditions.append('status=?');values.append(status)
-        conditions.append('role_family IN ('+','.join('?' for _ in selected_roles)+')');values.extend(sorted(selected_roles))
-        if title_patterns: conditions.append('board_title_allowed(title)')
     if text: conditions.append('instr(text_search,?)>0');values.append(text.casefold())
-    if location: conditions.append('instr(location_search,?)>0');values.append(location.casefold())
-    if category=='engineering': conditions.append('engineering=1')
-    elif category:
-        conditions.append("EXISTS (SELECT 1 FROM json_each(board.payload,'$.categories') WHERE value=?)");values.append(category)
-    if screening: conditions.append('screening=?');values.append(screening)
     candidates = ' AND '.join(conditions)
     ranked = view!='trash' and status in {'not_started','unsubmitted'}
     params = [now,*values]
     with store.connect() as c:
-        c.create_function('board_title_allowed',1,lambda title:not any(p.search(title) for p in title_patterns),deterministic=True)
         # Counts and page rows see the same committed data, even during a scrape.
         c.execute('BEGIN')
         recent = recent_by_company(c, now)

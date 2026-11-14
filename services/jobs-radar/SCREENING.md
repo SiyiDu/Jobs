@@ -57,8 +57,8 @@ After collection, Luna screens new/changed jobs in bounded batches.
 ## Ranking
 
 The board ranks open roles and removes as little as possible. Foreign-only
-exclusion belongs to initial screening. There are no region or company filters;
-the location search remains. All jobs of one company read the same direction.
+exclusion belongs to initial screening. There are no region or company filters.
+All jobs of one company read the same direction.
 
 `job-details` runs after Luna in `collect`. It first judges the level each
 full-time title names (`title_levels.py`): one Decisions choice per title among

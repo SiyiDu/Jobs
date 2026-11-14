@@ -70,16 +70,10 @@ class Board:
     def list(self, *args, **filters):
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', category='', location='', status='not_started', screening='', page=1, page_size=50, added_since=None, added_before=None, exclude_titles='', roles='', exclude_companies='', removal='', removed_since=None):
-        selected_roles = set(roles.split(',')) if roles else FAMILIES
-        if selected_roles - (FAMILIES | {'none'}): raise ValueError('Invalid role family')
+    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, exclude_companies='', removal='', removed_since=None):
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
         excluded_companies={normalize_company(v) for v in re.split('[,，;；\n]',exclude_companies) if v.strip()}
         if len(excluded_companies)>20: raise ValueError('Use at most 20 excluded companies')
-        if len(exclude_titles)>256: raise ValueError('Excluded keywords are too long')
-        keywords=[v.strip() for v in re.split('[,，;；\n]',exclude_titles) if v.strip()]
-        if len(keywords)>12: raise ValueError('Use at most 12 excluded keywords')
-        title_patterns=[re.compile(r'(?<!\w)'+re.escape(v)+r'(?!\w)',re.I) for v in keywords]
         if view not in {'jobs','trash'} or page < 1 or not 1 <= page_size <= 100:
             raise ValueError('Invalid page or view')
         if any(t is not None and (not math.isfinite(t) or t<0) for t in (added_since,added_before)):
@@ -95,10 +89,9 @@ class Board:
         if kind not in KINDS:
             raise ValueError('Choose full-time or internship')
         from .board_query import listing
-        result = listing(self.store,kind=kind,view=view,status=status,text=text,location=location,
-            category=category,screening=screening,page=page,page_size=page_size,
+        result = listing(self.store,kind=kind,view=view,status=status,text=text,
+            page=page,page_size=page_size,
             added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
-            selected_roles=selected_roles,title_patterns=title_patterns,
             removal=removal,removed_since=removed_since)
         result.update(rules=RULES,source_health=self.store.source_health())
         return result

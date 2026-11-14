@@ -17,7 +17,7 @@ def test_title_filter_is_explicit_and_not_source_category(title,expected):
     assert engineering_title(title) is expected
 
 
-def test_optional_keyword_filters_apply_before_pagination_and_preserve_state(tmp_path):
+def test_data_engineering_roles_stay_listed_and_listing_preserves_state(tmp_path):
     s=Store(tmp_path/'keywords.sqlite');b=Board(s)
     titles=['Data Engineer Intern','Data Engineering Intern','Data-Engineer',
             'AI Software Engineer','Paid Software Engineer','Software Engineer - AI & Data Systems']
@@ -29,14 +29,10 @@ def test_optional_keyword_filters_apply_before_pagination_and_preserve_state(tmp
     for kind in ['newgrad','internship']:
         result=b.list(kind=kind,page_size=1)
         assert result['total']==6 and len(result['jobs'])==1
-        # Literal whole words: AI must not match the substring in Paid.
-        result=b.list(kind=kind,exclude_titles='AI，C++')
-        assert sorted(r['title'] for r in result['jobs'])==sorted(['Data Engineer Intern','Data Engineering Intern','Data-Engineer','Paid Software Engineer'])
+        result=b.list(kind=kind)
         # Data engineering roles stay listed in tier 3 with their reason.
         assert {r['title'] for r in result['jobs'] if [x['label'] for x in r['tier_reasons']]==['数据工程岗位']}=={
             'Data Engineer Intern','Data Engineering Intern','Data-Engineer'}
-        assert b.list(kind=kind,category='engineering')['total']==6
     with s.connect() as c:
         assert c.execute("SELECT count(*) FROM applications WHERE version>0").fetchone()[0]==0
         assert c.execute("SELECT count(*) FROM job_screening WHERE state='trash'").fetchone()[0]==0
-    with pytest.raises(ValueError):b.list(exclude_titles='x'*257)
