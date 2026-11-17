@@ -177,7 +177,8 @@ var jobsAdapterRoutes = [
   {
     id: "dover",
     script: doverRunApplication,
-    pattern: RegExp(`^https://app\\.dover\\.(io|com)/apply/.+`),
+    pattern:
+      /^https:\/\/(?:app\.dover\.(?:io|com)\/apply\/.+|jobs\.dover\.com\/[^/?#]+\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/?(?:[?#].*)?)$/,
   },
   {
     id: "pinpoint",

@@ -70,6 +70,12 @@ const domReceipts = [
     "track",
   ],
   [
+    "dover",
+    "<div>Thanks for applying!</div>",
+    "https://jobs.dover.com/fixture/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa?src=app",
+    "track",
+  ],
+  [
     "eightfold",
     '<h2 id="form-submission-success-message">Application sent</h2>',
     "https://fixture.eightfold.ai/careers?pid=123",

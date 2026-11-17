@@ -27,6 +27,7 @@ export const applicationMatches = [
   "*://*.freshteam.com/*",
   "*://app.dover.io/*",
   "*://app.dover.com/*",
+  "https://jobs.dover.com/*",
   "*://*.pinpointhq.com/*",
   "*://*.comeet.co/*",
   "*://*.comeet.com/*",

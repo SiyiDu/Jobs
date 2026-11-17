@@ -871,6 +871,64 @@ test("Comeet sharing frames never enter the application flow or publish competin
   }
 });
 
+test("packaged Dover jobs domain injects and fills through the existing adapter", async (t) => {
+  const url =
+    "https://jobs.dover.com/fixture/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa?src=app";
+  const directory =
+    process.env.JOBS_ROUTING_PACKAGE_DIR || (await nativePackage()).stage;
+  const manifest = JSON.parse(
+    await fs.readFile(directory + "/manifest.json", "utf8"),
+  );
+  assert(
+    manifest.content_scripts.some(
+      (row) =>
+        row.js?.includes("custom/runtime-bundle.js") &&
+        row.matches.includes("https://jobs.dover.com/*"),
+    ),
+    "the new host must receive the runtime without relying on the jobs opener",
+  );
+  const h = await fixture(t, {
+    url,
+    html: `<title>Apply for Engineer at Fixture</title>
+      <section><a href="https://fixture.invalid"><img></a><div><div>Engineer</div></div></section>
+      <div>Apply</div><form novalidate>
+        <label>First Name *<input name="firstName" required></label>
+        <label>Last Name *<input name="lastName" required></label>
+        <label>Email *<input name="email" type="email" required></label>
+        <label>Phone Number *<input name="phoneNumber"></label>
+        <label>LinkedIn Profile URL<input name="linkedinUrl"></label>
+        <button type="submit">Apply</button></form>`,
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.w.document.querySelector('[name="phoneNumber"]').value ===
+        profile.contactData.phoneNumber,
+      { timeout: 5000 },
+    ),
+    "the packaged adapter must actually start, not only match a URL",
+  );
+  assert.equal(
+    h.w.document.querySelector('[name="lastName"]').value,
+    "Applicant",
+  );
+  assert.equal(
+    h.w.document.querySelector('[name="email"]').value,
+    profile.contactData.email,
+  );
+  const route = h.api.jobsAdapterRoutes.find((row) => row.id === "dover");
+  for (const excluded of [
+    "https://jobs.dover.com/fixture/careers",
+    "https://jobs.dover.com/fixture/careers/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa/audit",
+    "https://jobs.dover.com.attacker.test/fixture/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+  ])
+    assert.equal(route.pattern.test(excluded), false, excluded);
+  assert.equal(
+    h.sent.some((m) => m.type === "saveApplication"),
+    false,
+  );
+});
+
 test("all 30 packaged routes preserve names and dispatch fixed IDs even after function renaming", async (t) => {
   const h = await fixture(t),
     { jobsAdapterRoutes: routes, JobsPageSession: session } = h.api;

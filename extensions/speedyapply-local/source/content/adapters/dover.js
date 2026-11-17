@@ -105,7 +105,7 @@ async function doverTrackApplication(setMessage, record = true) {
       : board.href;
   const jobLink =
     window.location.href.match(
-      /(https:\/\/app\.dover\.(io|com)\/apply\/[^/]+\/[a-f0-9-]+)/,
+      /^(https:\/\/(?:app\.dover\.(?:io|com)\/apply|jobs\.dover\.com)\/[^/?#]+\/[a-f0-9-]+)(?:[/?#]|$)/,
     )?.[1] || ``;
   void jobsReportJobTitle(jobTitle, titleUrl);
   if (!record) return;
