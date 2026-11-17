@@ -1,3 +1,4 @@
+import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsOperator } from "../../src/custom/operator-state.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
 import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
@@ -519,7 +520,11 @@ export async function startPage(
   // A receipt-capable URL can also be the posting itself. Observe both
   // outcomes there without starting a filling session or loading a Profile.
   const workdayReceipt = isWorkdayReceipt(location.href);
-  if (receiptJobUrl(location.href) || workdayReceipt) {
+  // Receipt-only hosts may gain a supported form. An observed, visible form
+  // owns filling; a posting/confirmation without that structure stays read-only.
+  const structuredForm =
+    route?.selector && JobsPlatformConfig.root(document, route.id);
+  if ((receiptJobUrl(location.href) && !structuredForm) || workdayReceipt) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
     if (workdayReceipt) restoreSubmissionStatus(context, present);

@@ -12,6 +12,8 @@ import { JobsWorkdayControls } from "./workday-controls.js";
 import { JobsOracleControls } from "./oracle-controls.js";
 import { JobsTagControls } from "./tag-controls.js";
 import { JobsLegacySelectControls } from "./legacy-select-controls.js";
+import { JobsRichTextControls } from "./rich-text-controls.js";
+import { JobsSelect2MultipleControls } from "./select2-multiple-controls.js";
 import { JobsMenuControls } from "./menu-controls.js";
 import { JobsATSChoiceControls } from "./ats-choice-controls.js";
 import { JobsShadowControls } from "./shadow-controls.js";
@@ -175,6 +177,8 @@ export function initializeControlFields() {
         ["oracle-grid", JobsOracleControls],
         ["tags", JobsTagControls],
         ["legacy-select", JobsLegacySelectControls],
+        ["rich-text-controls", JobsRichTextControls],
+        ["select2-multiple-controls", JobsSelect2MultipleControls],
         ["menu", JobsMenuControls],
         ["ats-choice", JobsATSChoiceControls],
         ["shadow", JobsShadowControls],
@@ -2576,6 +2580,8 @@ export function initializeControlFields() {
     // Primitive component operations do not emit answer traces. The shared
     // chooseSpec transaction records the complete answer and final page result.
     JobsControlFields = {
+      eventRoots: (scope) =>
+        registry().flatMap(([, api]) => api.eventRoots?.(scope) || []),
       create,
       beginEntry: (scope) => entryScopes.set(scope, {}),
       entryScope,

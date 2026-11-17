@@ -666,6 +666,15 @@ export function initializePlatformConfig() {
     // All full-form roots and step navigation selectors live here. Adapters refer
     // to these declarations; field-specific bindings remain in their adapter.
     const structure = {
+      avature: {
+        root: "form.tpt_wizard",
+        nextXPath:
+          "//form[contains(concat(' ',normalize-space(@class),' '),' tpt_wizard ')]//button[@name='next' and normalize-space(.)='Continue']",
+        records: ".datasetField",
+        row: ".datasetField__row:not(.datasetField__row--sample)",
+        add: ".action--add",
+        remove: ".action--remove",
+      },
       adp: {
         confirmation: "#vdlContainerFluid .success-message-container",
         root: "#vdlContainerFluid",
@@ -993,7 +1002,35 @@ export function initializePlatformConfig() {
       ...greenhouse,
       ...greenhouseHostedFeatures,
     });
+    const avature = Object.freeze({
+      id: "avature",
+      defaultChoice: (node) => node.matches("select.WizardFieldInput"),
+      optionalSupplement: false,
+      questionBox: ".fieldSpec",
+      descriptionBox: ".fieldSpec",
+      questionTitle: ".WizardFieldLabel",
+      fieldScope: (node) => node.closest(".datasetField__row"),
+      question(node, grouped, ctx) {
+        const field = node.closest(".fieldSpec");
+        return (
+          ctx.textOnly(field?.querySelector(".WizardFieldLabel")) || undefined
+        );
+      },
+      questionContext(row) {
+        const entry = row.node.closest(".datasetField__row");
+        const section = row.node.closest("fieldset.Section");
+        const heading = text(
+          section?.querySelector(".Separator .WizardFieldLabel")?.textContent,
+        );
+        return entry && heading
+          ? { question: heading + " — " + row.public.question }
+          : {};
+      },
+      skip: (node) => !!node.closest(".datasetField__row--sample"),
+    });
     function detect(doc) {
+      if (doc?.querySelector("form.tpt_wizard .WizardFieldInput"))
+        return avature;
       if (doc?.querySelector(greenhouseHostedRoot)) return hostedGreenhouse;
       const hostname = doc?.location?.hostname || "";
       return (

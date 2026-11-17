@@ -24,6 +24,8 @@ import { initializeGreenhouseControls } from "../../src/custom/greenhouse-contro
 import { initializeWorkdayControls } from "../../src/custom/workday-controls.js";
 import { initializeIcimsControls } from "../../src/custom/icims-controls.js";
 import { initializeSuccessfactorsControls } from "../../src/custom/successfactors-controls.js";
+import { initializeRichTextControls } from "../../src/custom/rich-text-controls.js";
+import { initializeSelect2MultipleControls } from "../../src/custom/select2-multiple-controls.js";
 import { initializeMenuControls } from "../../src/custom/menu-controls.js";
 import { initializeLegacySelectControls } from "../../src/custom/legacy-select-controls.js";
 import { initializeAtsChoiceControls } from "../../src/custom/ats-choice-controls.js";
@@ -68,6 +70,8 @@ if (!globalThis.__jobsNativePage) {
   initializeWorkdayControls();
   initializeIcimsControls();
   initializeSuccessfactorsControls();
+  initializeRichTextControls();
+  initializeSelect2MultipleControls();
   initializeMenuControls();
   initializeLegacySelectControls();
   initializeAtsChoiceControls();

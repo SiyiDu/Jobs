@@ -16,6 +16,8 @@ import { successfactorsFixture } from "./helpers/successfactors-fixture.mjs";
 import { withQuestionTypes } from "./helpers/question-types.mjs";
 
 const names = [
+  "rich-text-controls",
+  "select2-multiple-controls",
   "ashby-controls",
   "greenhouse-controls",
   "workday-controls",

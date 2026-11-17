@@ -288,10 +288,10 @@ test("an entry paused while waiting for its claim cannot click after the reply",
   assert.equal(clicked, 0);
 });
 
-test("all 30 routes retain their adapter; no unobserved entry is guessed for the report gaps", async (t) => {
+test("all 31 routes retain their adapter; no unobserved entry is guessed for the report gaps", async (t) => {
   const p = await adapterPage(t, { html: "" });
   p.w.eval(routing);
-  assert.equal(p.w.jobsAdapterRoutes.length, 30);
+  assert.equal(p.w.jobsAdapterRoutes.length, 31);
   assert.deepEqual(
     Array.from(
       p.w.jobsAdapterRoutes.filter((row) => row.entry),

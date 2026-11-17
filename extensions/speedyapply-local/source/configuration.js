@@ -3,6 +3,7 @@ import { receiptMatches } from "../src/custom/receipt-sites.js";
 // domains are resolved and injected by the worker when a tab completes.
 export const applicationMatches = [
   ...receiptMatches,
+  "https://careers.mantech.com/*",
   "https://account.amazon.jobs/*",
   "https://amazon.jobs/*",
   "https://www.amazon.jobs/*",

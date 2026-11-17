@@ -16,6 +16,7 @@ import { updateDraftJournal } from "../src/custom/draft-journal.js";
 import { hostedForm } from "./helpers/greenhouse-hosted-fixture.mjs";
 
 const entries = [
+  ["avature", null],
   ["workday", "https://fixture.myworkdayjobs.com/apply"],
   ["greenhouse", "https://job-boards.greenhouse.io/fixture/jobs/123"],
   ["lever", "https://jobs.lever.co/fixture/123/apply"],
@@ -929,11 +930,11 @@ test("packaged Dover jobs domain injects and fills through the existing adapter"
   );
 });
 
-test("all 30 packaged routes preserve names and dispatch fixed IDs even after function renaming", async (t) => {
+test("all 31 packaged routes preserve names and dispatch fixed IDs even after function renaming", async (t) => {
   const h = await fixture(t),
     { jobsAdapterRoutes: routes, JobsPageSession: session } = h.api;
   assert.equal(routes.length, entries.length);
-  assert.equal(new Set(routes.map((route) => route.id)).size, 30);
+  assert.equal(new Set(routes.map((route) => route.id)).size, 31);
   const realRun = session.run,
     calls = [],
     result = {};
@@ -944,7 +945,11 @@ test("all 30 packaged routes preserve names and dispatch fixed IDs even after fu
   try {
     for (const [id, url] of entries)
       await t.test(id, () => {
-        if (!url) h.w.document.head.setAttribute("data-ph-id", "fixture");
+        if (id === "phenom")
+          h.w.document.head.setAttribute("data-ph-id", "fixture");
+        if (id === "avature")
+          h.w.document.body.innerHTML =
+            '<form class="tpt_wizard"><input class="WizardFieldInput"></form>';
         const route = url
           ? routes.find((row) => row.pattern?.test(url))
           : routes.find(
@@ -969,6 +974,7 @@ test("all 30 packaged routes preserve names and dispatch fixed IDs even after fu
           assert.equal(calls.at(-1).options.autofillSettings, settings);
         } finally {
           Object.defineProperty(route.script, "name", { value: name });
+          if (id === "avature") h.w.document.body.replaceChildren();
         }
       });
   } finally {
@@ -1109,5 +1115,70 @@ test("queued account page reads no password and writes no credential fields", as
         m.type === "jobs:sign-in-attempt" ||
         m.type === "jobs:tab-profile",
     ),
+  );
+});
+
+test("packaged Avature injects on ManTech and starts the real native field pipeline", async (t) => {
+  const directory =
+    process.env.JOBS_ROUTING_PACKAGE_DIR || (await nativePackage()).stage;
+  const manifest = JSON.parse(
+    await fs.readFile(directory + "/manifest.json", "utf8"),
+  );
+  assert(
+    manifest.content_scripts.some(
+      (row) =>
+        row.js?.includes("custom/runtime-bundle.js") &&
+        row.matches.includes("https://careers.mantech.com/*"),
+    ),
+  );
+  let continued = 0;
+  const h = await fixture(t, {
+    url: "https://careers.mantech.com/en_US/careers/Register?jobId=67115",
+    html: `<h2 class="banner__text__title">Fixture Developer</h2><form class="tpt_wizard" novalidate>
+    <div class="fieldSpec"><label for="first" class="WizardFieldLabel">First name</label><input class="WizardFieldInput" id="first" required></div>
+    <div class="fieldSpec"><label for="last" class="WizardFieldLabel">Last name</label><input class="WizardFieldInput" id="last" required></div>
+    <div class="fieldSpec"><label for="email" class="WizardFieldLabel">Email</label><input class="WizardFieldInput" id="email" type="email" required></div>
+    <input type="password" autocomplete="new-password" required><input type="password" autocomplete="new-password" required><button name="next" type="submit">Continue</button></form>`,
+    setup(w) {
+      const send = w.chrome.runtime.sendMessage;
+      w.chrome.runtime.sendMessage = async (message) => {
+        const reply = await send(message);
+        if (message.type === "getAutofillConfig") {
+          reply.data.accountSettings = { canReadLocal: true };
+          reply.data.autofillSettings.autoClickNextPage = true;
+        }
+        return reply;
+      };
+      w.chrome.storage.local = {
+        get: async (key) => {
+          assert.equal(key, "autofillAccount");
+          return { autofillAccount: { accountPassword: "SyntheticLocal!123" } };
+        },
+      };
+      w.document.querySelector("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        continued++;
+      });
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.w.document.getElementById("email").value ===
+        profile.contactData.email,
+      { timeout: 5000 },
+    ),
+    JSON.stringify(h.sent.slice(-12)),
+  );
+  assert.equal(h.w.document.getElementById("first").value, "Example");
+  assert.equal(h.w.document.getElementById("last").value, "Applicant");
+  assert.equal(continued, 0);
+  for (const field of h.w.document.querySelectorAll('input[type="password"]'))
+    assert.equal(field.value, "SyntheticLocal!123");
+  assert.equal(JSON.stringify(h.sent).includes("SyntheticLocal!123"), false);
+  assert.equal(h.api.JobsPlatformConfig.detect(h.w.document).id, "avature");
+  assert.equal(
+    h.sent.some((message) => message.type === "saveApplication"),
+    false,
   );
 });

@@ -18,9 +18,9 @@ function setup(html) {
     config: dom.window.JobsPlatformConfig,
   };
 }
-test("all 30 adapters have centrally declared form structure", () => {
+test("all 31 adapters have centrally declared form structure", () => {
   const { dom, config } = setup("");
-  assert.equal(Object.keys(config.structure).length, 30);
+  assert.equal(Object.keys(config.structure).length, 31);
   for (const [name, row] of Object.entries(config.structure))
     assert.ok(row.root || row.rootXPath, name);
   dom.window.close();

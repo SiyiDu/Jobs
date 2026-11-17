@@ -91,7 +91,10 @@ export function initializeOperationContext() {
           !event.isTrusted ||
           (writing &&
             !["pointerdown", "keydown", "paste"].includes(event.type)) ||
-          !root.contains(target) ||
+          !(
+            root.contains(target) ||
+            root.contains(target.ownerDocument?.defaultView?.frameElement)
+          ) ||
           (event.type === "keydown" && passive.has(event.key))
         )
           return;
@@ -108,21 +111,49 @@ export function initializeOperationContext() {
         if (book && !control.closest(pressable)) return;
         cancel("填写时用户输入已变化，停止继续", "user_input");
       };
+      // Same-origin rich-text editors dispatch in their own document. Listen
+      // only to documents declared by a registered field component.
+      const eventDocs = new Set([doc]);
+      const types = ["pointerdown", "keydown", "paste", "input", "change"];
+      const syncDocuments = () => {
+        const wanted = new Set([
+          doc,
+          ...(JobsControlFields?.eventRoots?.(root) || []),
+        ]);
+        for (const current of eventDocs)
+          if (!wanted.has(current)) {
+            for (const type of types)
+              current.removeEventListener(type, changed, true);
+            eventDocs.delete(current);
+          }
+        for (const current of wanted)
+          if (!eventDocs.has(current)) {
+            eventDocs.add(current);
+            if (watching)
+              for (const type of types)
+                current.addEventListener(type, changed, true);
+          }
+      };
+      const editorObserver = new win.MutationObserver(syncDocuments);
       const listen = (enabled) => {
         if (watching === enabled) return;
         watching = enabled;
-        for (const type of [
-          "pointerdown",
-          "keydown",
-          "paste",
-          "input",
-          "change",
-        ])
-          doc[enabled ? "addEventListener" : "removeEventListener"](
-            type,
-            changed,
-            true,
-          );
+        syncDocuments();
+        for (const current of eventDocs)
+          for (const type of types)
+            current[enabled ? "addEventListener" : "removeEventListener"](
+              type,
+              changed,
+              true,
+            );
+        if (enabled)
+          editorObserver.observe(root, { subtree: true, childList: true });
+        else editorObserver.disconnect();
+        root[enabled ? "addEventListener" : "removeEventListener"](
+          "load",
+          syncDocuments,
+          true,
+        );
       };
       const hidden = () => cancel("页面已离开，停止继续", "page_left");
       const storageChanged = (changes, area) => {

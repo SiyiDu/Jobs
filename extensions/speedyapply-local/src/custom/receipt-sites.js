@@ -75,7 +75,7 @@ export function receiptSite(value) {
     p = url.pathname;
   if (
     /(^|\.)avature\.net$/.test(h) ||
-    ["jobs.ea.com", "jobs.intuit.com"].includes(h)
+    ["jobs.ea.com", "jobs.intuit.com", "careers.mantech.com"].includes(h)
   )
     return "avature";
   if (/(^|\.)taleo\.net$/.test(h) && p.startsWith("/careersection/"))
@@ -135,7 +135,7 @@ export function receiptPosting(value) {
   if (site === "avature") {
     const detail = p.match(/^(.*\/)(?:JobDetail)\/(?:[^/]+\/)?(\d+)\/?$/i);
     const application = p.match(
-      /^(.*\/)(?:Application\w*|JobApplication)\/?$/i,
+      /^(.*\/)(?:Application\w*|JobApplication|Register)\/?$/i,
     );
     id = detail?.[2] || q.get("jobId") || q.get("pipelineId") || "";
     if (detail) jobUrl = url.origin + p;

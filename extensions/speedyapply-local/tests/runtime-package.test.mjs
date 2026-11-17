@@ -13,6 +13,10 @@ const worker = await readModule(
   new URL("../source/background-api.js", import.meta.url),
   "utf8",
 );
+const platformConfig = await readModule(
+  new URL("../src/custom/platform-config.js", import.meta.url),
+  "utf8",
+);
 const shell = await readModule(
   new URL("../source/content/shell.js", import.meta.url),
   "utf8",
@@ -234,6 +238,7 @@ function fixture(
   w.eval(titleMessages);
   w.eval(profileContract);
   w.eval(profileReader);
+  w.eval(platformConfig);
   w.eval(shell);
   return {
     w,
@@ -1354,4 +1359,27 @@ test("a failed queue read cannot fall through into autofill", async () => {
   } finally {
     h.close();
   }
+});
+
+test("ManTech registration can read local account settings only on its same HTTPS origin", () => {
+  const url = "https://careers.mantech.com/en_US/careers/Register?jobId=67115";
+  assert.equal(canReadAccount({ url, tab: { url }, frameId: 0 }), true);
+  for (const page of [
+    "https://careers.mantech.com.attacker.invalid/en_US/careers/Register?jobId=67115",
+    "http://careers.mantech.com/en_US/careers/Register?jobId=67115",
+    "https://unrelated.avature.net/careers/Register?jobId=67115",
+  ])
+    assert.equal(
+      canReadAccount({ url: page, tab: { url: page }, frameId: 0 }),
+      false,
+    );
+  assert.equal(
+    canReadAccount({
+      url,
+      tab: { url: "https://unrelated.invalid/" },
+      frameId: 1,
+      origin: new URL(url).origin,
+    }),
+    false,
+  );
 });

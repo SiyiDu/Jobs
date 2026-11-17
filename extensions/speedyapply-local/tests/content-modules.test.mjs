@@ -21,8 +21,8 @@ test("every registered ATS has one imported maintained adapter entry", async () 
   const entries = registry.elements.map(
     (n) => n.properties.find((p) => p.key.name === "script").value.name,
   );
-  assert.equal(entries.length, 30);
-  assert.equal(new Set(entries).size, 30);
+  assert.equal(entries.length, 31);
+  assert.equal(new Set(entries).size, 31);
   const imports = new Map(
     ast.program.body
       .filter((n) => n.type === "ImportDeclaration")
@@ -42,7 +42,7 @@ test("every registered ATS has one imported maintained adapter entry", async () 
     );
   }
 });
-test("native build input includes all thirty maintained adapters and no upstream template", async () => {
+test("native build input includes all 31 maintained adapters and no upstream template", async () => {
   const result = await nativePackage();
   const inputs = JSON.parse(
     await fs.readFile(result.stage + "/content-modules.json", "utf8"),
@@ -50,7 +50,7 @@ test("native build input includes all thirty maintained adapters and no upstream
   assert.equal(
     inputs.filter((name) => /^source\/content\/adapters\/.+\.js$/.test(name))
       .length,
-    30,
+    31,
   );
   assert(
     !inputs.some((name) =>

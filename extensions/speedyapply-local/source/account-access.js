@@ -15,6 +15,7 @@ const domains = [
   "careers.tiktok.com",
   "lifeattiktok.com",
   "dayforcehcm.com",
+  "careers.mantech.com",
 ];
 export function canReadAccount(sender) {
   try {

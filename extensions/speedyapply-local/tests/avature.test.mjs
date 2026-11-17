@@ -1,0 +1,423 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { format, parse } from "date-fns";
+import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readModule } from "./helpers/module-source.mjs";
+import { receiptSite, receiptPosting } from "../src/custom/receipt-sites.js";
+const sources = await Promise.all(
+  [
+    "control-fields",
+    "form-pipeline",
+    "menu-controls",
+    "aria-controls",
+    "rich-text-controls",
+    "select2-multiple-controls",
+    "operation-context",
+  ].map((name) =>
+    readWithDependencies(
+      new URL(`../src/custom/${name}.js`, import.meta.url),
+      "utf8",
+    ),
+  ),
+);
+const profileFormat = await readModule(
+  new URL("../source/content/shared/profile-format.js", import.meta.url),
+  "utf8",
+);
+const selectState = await readModule(
+  new URL("../src/custom/select-state.js", import.meta.url),
+  "utf8",
+);
+const adapter = await readModule(
+  new URL("../source/content/adapters/avature.js", import.meta.url),
+  "utf8",
+);
+const field = (label, control) =>
+  `<div class="fieldSpec"><label class="WizardFieldLabel">${label}</label>${control}</div>`;
+const native = (label, type = "text") =>
+  field(label, `<input class="WizardFieldInput" type="${type}" required>`);
+const rich = (id = "summary") =>
+  `<div class="fieldSpec"><label class="WizardFieldLabel" for="${id}">Responsibilities *</label><textarea id="${id}" class="WizardFieldInput" aria-required="true" style="display:none"></textarea><div class="tox-tinymce"><div class="tox-edit-area"><iframe></iframe></div></div></div>`;
+const multi = `<div class="fieldSpec"><label class="WizardFieldLabel" for="communication">Preferred method of communication</label><select id="communication" class="select2-hidden-accessible" aria-hidden="true" multiple></select><span class="select2-container"><span class="select2-selection--multiple" role="combobox" aria-expanded="false" aria-required="true"><ul class="select2-selection__rendered"><li><input class="select2-search__field" type="search"></li></ul></span></span></div>`;
+function fixture(t, html) {
+  const dom = new JSDOM(`<form class="tpt_wizard">${html}</form>`, {
+    url: "https://careers.mantech.com/en_US/careers/Register?jobId=67115",
+    runScripts: "outside-only",
+  });
+  const w = dom.window,
+    doc = w.document,
+    root = doc.querySelector("form");
+  w.eval(selectState);
+  w.JobsSelectState.observe(doc, { fromStart: true });
+  for (const code of sources) w.eval(code);
+  w.format = format;
+  w.parse = parse;
+  w.eval(profileFormat);
+  w.eval(adapter);
+  const wait = w.JobsDOMWait.until;
+  w.JobsDOMWait.until = (read, options) =>
+    wait(read, { ...options, timeout: 100, interval: 5 });
+  for (const frame of root.querySelectorAll("iframe"))
+    frame.contentDocument.body.setAttribute("contenteditable", "true");
+  t.after(() => w.close());
+  return {
+    w,
+    doc,
+    root,
+    reader: w.JobsControlFields.create(doc, () => root, { write: true }),
+  };
+}
+function installMenu(f, { commit = true, cancel } = {}) {
+  const { doc, w } = f,
+    node = doc.querySelector('[role="combobox"]'),
+    input = node.querySelector("input"),
+    select = doc.querySelector("select");
+  const labels = ["Email", "SMS", "Phone"];
+  const clicks = [];
+  const close = () => {
+    doc.getElementById("communication-results")?.remove();
+    input.removeAttribute("aria-controls");
+    node.setAttribute("aria-expanded", "false");
+  };
+  const open = () => {
+    doc.getElementById("communication-results")?.remove();
+    const menu = doc.createElement("ul");
+    menu.id = "communication-results";
+    menu.className = "select2-results__options";
+    menu.setAttribute("role", "tree");
+    for (const label of labels.filter(
+      (label) =>
+        !input.value || label.toLowerCase().includes(input.value.toLowerCase()),
+    )) {
+      const option = doc.createElement("li");
+      option.className = "select2-results__option";
+      option.setAttribute("aria-selected", "false");
+      option.textContent = label;
+      option.addEventListener("mouseup", () => {
+        clicks.push(label);
+        if (commit) {
+          select.append(new w.Option(label, label, true, true));
+          select.dispatchEvent(new w.Event("change", { bubbles: true }));
+        }
+        close();
+      });
+      menu.append(option);
+    }
+    doc.body.append(menu);
+    input.setAttribute("aria-controls", menu.id);
+    node.setAttribute("aria-expanded", "true");
+    cancel?.();
+  };
+  node.addEventListener("keydown", (event) => {
+    if (event.which === 13) open();
+    if (event.which === 27) close();
+  });
+  input.addEventListener("input", open);
+  return { node, input, select, clicks };
+}
+test("Avature discovery scopes native fields and ignores template records", (t) => {
+  const f = fixture(
+    t,
+    native("First name") +
+      `<fieldset class="Section"><div class="Separator"><legend class="WizardFieldLabel">Work Experience</legend></div><div class="datasetField"><fieldset class="datasetField__row datasetField__row--sample" hidden>${native("Company")}</fieldset><fieldset class="datasetField__row">${native("Company")}${rich()}</fieldset></div></fieldset>`,
+  );
+  assert.equal(f.w.JobsPlatformConfig.detect(f.doc).id, "avature");
+  const rows = f.reader.scan();
+  assert.equal(rows.length, 3);
+  assert.deepEqual(
+    Array.from(rows, (row) => row.public.question),
+    ["Responsibilities *", "First name", "Company"],
+  );
+  assert(
+    rows.find((row) => row.public.question === "Responsibilities *").public
+      .supported,
+  );
+  assert.equal(
+    f.w.JobsPlatformConfig.navigation(f.doc, "avature", "submit"),
+    null,
+  );
+});
+test("TinyMCE has one readable field, writes plain multiline text and preserves existing edits", async (t) => {
+  const f = fixture(t, rich()),
+    frame = f.doc.querySelector("iframe"),
+    body = frame.contentDocument.body;
+  const answer = "First <script>literal</script> line\nSecond line";
+  assert(await f.w.JobsControlFields.chooseSpec(frame, answer));
+  assert.equal(body.querySelectorAll("p").length, 2);
+  assert.equal(body.querySelector("script"), null);
+  assert.equal(f.reader.scan().length, 1);
+  assert.equal(f.reader.scan()[0].public.filled, true);
+  assert.equal(
+    await f.w.JobsControlFields.chooseSpec(frame, "Replacement"),
+    null,
+  );
+  assert.equal(
+    body.firstChild.textContent,
+    "First <script>literal</script> line",
+  );
+  assert.equal(
+    await f.w.JobsRichTextControls.chooseFrom(frame, () => "Replacement", {
+      replace: true,
+      canProceed: () => false,
+    }),
+    null,
+  );
+});
+test("TinyMCE rejects page-reverted writes and canceled beforeinput", async (t) => {
+  const f = fixture(t, rich()),
+    frame = f.doc.querySelector("iframe"),
+    body = frame.contentDocument.body;
+  const prevent = (event) => event.preventDefault();
+  body.addEventListener("beforeinput", prevent);
+  assert.equal(
+    await f.w.JobsRichTextControls.chooseFrom(frame, () => "Answer"),
+    null,
+  );
+  assert.equal(body.textContent, "");
+  body.removeEventListener("beforeinput", prevent);
+  body.addEventListener("input", () => body.replaceChildren());
+  assert.equal(
+    await f.w.JobsRichTextControls.chooseFrom(frame, () => "Answer"),
+    null,
+  );
+  assert.equal(f.reader.scan()[0].public.filled, false);
+});
+test("Select2 multiple scans once, reads the linked async menu and commits all selections", async (t) => {
+  const f = fixture(t, multi),
+    m = installMenu(f);
+  assert.equal(f.reader.scan().length, 1);
+  assert.equal(f.reader.scan()[0].public.type, "select-multiple");
+  const options = await f.w.JobsSelect2MultipleControls.readOptions(m.node);
+  assert.deepEqual(
+    Array.from(options, (item) => item.label),
+    ["Email", "SMS", "Phone"],
+  );
+  assert.equal(m.select.selectedOptions.length, 0);
+  assert(
+    await f.w.JobsControlFields.chooseSpec(
+      m.node,
+      { tiers: [], selections: [{ tiers: [["Email"]] }, { tiers: [["SMS"]] }] },
+      { replace: true },
+    ),
+  );
+  assert.deepEqual(m.clicks, ["Email", "SMS"]);
+  assert.deepEqual(Array.from(f.reader.scan()[0].raw), ["Email", "SMS"]);
+  assert.equal(f.reader.scan()[0].public.filled, true);
+  assert.equal(f.doc.getElementById("communication-results"), null);
+  assert.equal(
+    await f.w.JobsControlFields.chooseSpec(m.node, {
+      tiers: [],
+      selections: [{ tiers: [["Phone"]] }],
+    }),
+    null,
+  );
+  assert.deepEqual(m.clicks, ["Email", "SMS"]);
+});
+test("Select2 search text and clicks without a backing commit never count as an answer", async (t) => {
+  const f = fixture(t, multi),
+    m = installMenu(f, { commit: false });
+  assert.equal(
+    await f.w.JobsControlFields.chooseSpec(m.node, {
+      tiers: [],
+      selections: [{ tiers: [["Email"]] }],
+    }),
+    null,
+  );
+  assert.equal(f.reader.scan()[0].public.filled, false);
+  assert.equal(m.select.selectedOptions.length, 0);
+});
+test("Select2 stops if its run is canceled after opening", async (t) => {
+  const f = fixture(t, multi);
+  let live = true;
+  const m = installMenu(f, {
+    cancel: () => {
+      live = false;
+    },
+  });
+  assert.equal(
+    await f.w.JobsSelect2MultipleControls.chooseFrom(m.node, () => ["Email"], {
+      canProceed: () => live,
+    }),
+    null,
+  );
+  assert.equal(m.clicks.length, 0);
+});
+const work = () =>
+  `<fieldset class="datasetField__row">${native("Company")}${native("Position title")}${field("Is current position?", '<select class="WizardFieldInput"><option selected>No</option><option>Yes</option></select>')}${native("Start date", "month")}${native("End date", "month")}${rich()}</fieldset>`;
+const education = () =>
+  `<fieldset class="datasetField__row">${field("Type of degree", '<select class="WizardFieldInput"><option value="">Select</option><option>Bachelor of Science</option></select>')}${native("Field of Study")}${native("University")}${native("Year Received")}</fieldset>`;
+test("Avature binds two employment records by row and only awarded education", async (t) => {
+  const f = fixture(
+    t,
+    `<div class="datasetField" id="work">${work()}<button class="action--add" type="button">Add another</button></div><div class="datasetField" id="education">${education()}</div>`,
+  );
+  f.doc.querySelector(".action--add").onclick = () => {
+    const row = f.doc.createElement("div");
+    row.innerHTML = work();
+    const entry = row.firstElementChild;
+    f.doc
+      .querySelector("#work")
+      .insertBefore(entry, f.doc.querySelector(".action--add"));
+    entry.querySelector("textarea").id = "summary-2";
+    entry.querySelector('label[for="summary"]').htmlFor = "summary-2";
+    entry
+      .querySelector("iframe")
+      .contentDocument.body.setAttribute("contenteditable", "true");
+  };
+  const profile = {
+    jobData: [
+      {
+        company: "Example One",
+        jobTitle: "Developer",
+        currentlyWorkHere: false,
+        startDate: "2021-02",
+        endDate: "2022-05",
+        description: "Built fixtures.",
+      },
+      {
+        company: "Example Two",
+        jobTitle: "Engineer",
+        currentlyWorkHere: true,
+        startDate: "2023-03",
+        description: "Maintains systems.",
+      },
+    ],
+    educationData: [
+      {
+        school: "Future College",
+        degree: "Bachelor of Science",
+        fieldOfStudy: "Physics",
+        endDate: "2099-05",
+      },
+      {
+        school: "Example College",
+        degree: "Bachelor of Science",
+        fieldOfStudy: "Physics",
+        endDate: "2020-06",
+      },
+    ],
+  };
+  const book = f.w.JobsFormPipeline.ledger(f.root);
+  await f.w.JobsFormPipeline.within({ root: f.root, ledger: book }, () =>
+    f.w.avatureFillApplication(profile, f.root),
+  );
+  const rows = f.doc.querySelectorAll("#work .datasetField__row");
+  assert.equal(rows.length, 2);
+  for (let i = 0; i < rows.length; i++) {
+    assert.equal(
+      f.w.avatureField(rows[i], "Company").value,
+      profile.jobData[i].company,
+    );
+    assert.equal(
+      f.w.avatureField(rows[i], "Start date").value,
+      profile.jobData[i].startDate,
+    );
+    assert.equal(
+      f.w.JobsRichTextControls.describe(rows[i].querySelector("iframe")).value,
+      profile.jobData[i].description,
+    );
+  }
+  assert.equal(f.w.avatureField(rows[1], "Is current position?").value, "Yes");
+  assert.equal(f.w.avatureField(rows[1], "End date").value, "");
+  assert.equal(
+    f.w.avatureField(f.doc.querySelector("#education"), "University").value,
+    "Example College",
+  );
+  assert.equal(
+    f.w.avatureField(f.doc.querySelector("#education"), "Year Received").value,
+    "2020",
+  );
+  assert.equal(
+    book.get(f.w.avatureField(rows[0], "Company")).decider,
+    "binding:company",
+  );
+});
+test("Avature registration resolves to the same posting without establishing a receipt", () => {
+  const url = "https://careers.mantech.com/en_US/careers/Register?jobId=67115";
+  assert.equal(receiptSite(url), "avature");
+  assert.equal(
+    receiptPosting(url)?.jobUrl,
+    "https://careers.mantech.com/en_US/careers/JobDetail/67115",
+  );
+  assert.equal(
+    receiptSite(
+      "https://careers.mantech.com.evil.test/en_US/careers/Register?jobId=67115",
+    ),
+    "",
+  );
+});
+
+test("a trusted edit inside TinyMCE transfers that field and its later writes stay preserved", async (t) => {
+  const f = fixture(t, rich()),
+    frame = f.doc.querySelector("iframe"),
+    doc = frame.contentDocument,
+    body = doc.body;
+  const listeners = new Map(),
+    add = doc.addEventListener.bind(doc),
+    remove = doc.removeEventListener.bind(doc);
+  doc.addEventListener = (type, handler, ...args) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(handler);
+    return add(type, handler, ...args);
+  };
+  doc.removeEventListener = (type, handler, ...args) => {
+    listeners.get(type)?.delete(handler);
+    return remove(type, handler, ...args);
+  };
+  f.w.JobsOperator = { read: () => ({ mode: "person" }) };
+  body.removeAttribute("contenteditable");
+  assert.equal(f.reader.scan()[0].public.supported, false);
+  assert.equal(f.reader.scan()[0].public.required, true);
+  assert.equal(f.reader.scan()[0].public.filled, false);
+  const book = f.w.JobsFormPipeline.ledger(f.root);
+  const operation = f.w.JobsOperationContext.create({
+    root: f.root,
+    profile: {},
+  });
+  // TinyMCE may initialize the body after its iframe load event.
+  body.setAttribute("contenteditable", "true");
+  for (const handler of listeners.get("keydown") || [])
+    handler({ isTrusted: true, target: body, type: "keydown", key: "x" });
+  assert.equal(book.get(frame).decider, "user");
+  assert.equal(operation.current(), true);
+  body.textContent = "User's own explanation";
+  await f.w.JobsFormPipeline.within({ root: f.root, ledger: book }, () =>
+    f.w.JobsFormPipeline.bind([
+      { name: "summary", find: () => frame, answer: "Automatic explanation" },
+    ]),
+  );
+  assert.equal(body.textContent, "User's own explanation");
+  operation.release();
+  assert.equal(listeners.get("keydown").size, 0);
+});
+
+test("future-only education removes an untouched awarded-degree row but preserves manual education", async (t) => {
+  for (const manual of [false, true]) {
+    const f = fixture(t, `<div class="datasetField">${education()}</div>`),
+      row = f.doc.querySelector(".datasetField__row");
+    const remove = f.doc.createElement("button");
+    remove.type = "button";
+    remove.className = "action--remove";
+    remove.onclick = () => row.remove();
+    row.append(remove);
+    if (manual)
+      f.w.avatureField(row, "University").value = "Manually entered college";
+    await f.w.avatureFillApplication(
+      { educationData: [{ school: "Future College", endDate: "2099-05" }] },
+      f.root,
+    );
+    assert.equal(row.isConnected, manual);
+  }
+});
+
+test("the current-position default can be corrected, while an explicitly chosen No is preserved", async (t) => {
+  const f = fixture(t, `<div class="datasetField">${work()}</div>`),
+    select = f.doc.querySelector("select");
+  select.dispatchEvent(new f.w.Event("change", { bubbles: true }));
+  await f.w.avatureFillApplication(
+    { jobData: [{ company: "Example", currentlyWorkHere: true }] },
+    f.root,
+  );
+  assert.equal(select.value, "No");
+});

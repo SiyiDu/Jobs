@@ -2,6 +2,7 @@ import { JobsPageSession } from "../../src/custom/control-content.js";
 import { jobsBindLifecycle } from "./shared/dom-controls.js";
 import { jobsOpenApplication } from "./shared/application-steps.js";
 import { greenhouseHostedRoot } from "../../src/custom/greenhouse-hosted-form.js";
+import { avatureRunApplication } from "./adapters/avature.js";
 import { adpRunApplication } from "./adapters/adp.js";
 import { ashbyRunApplication } from "./adapters/ashby.js";
 import { bamboohrRunApplication } from "./adapters/bamboohr.js";
@@ -45,6 +46,11 @@ function jobsRunAdapter({ id, script, entry = undefined }, options) {
   return JobsPageSession.run(script, { ...options, jobsAdapterId: id });
 }
 var jobsAdapterRoutes = [
+  {
+    id: "avature",
+    script: avatureRunApplication,
+    selector: "form.tpt_wizard .WizardFieldInput",
+  },
   {
     id: "workday",
     script: workdayRunApplication,
