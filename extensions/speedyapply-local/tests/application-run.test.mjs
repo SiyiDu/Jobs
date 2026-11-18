@@ -8,6 +8,7 @@ import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch } from "../src/custom/job-match.js";
 import {
   applicationRun as realApplicationRun,
+  finishApplication,
   initializeApplicationRuns,
   signInAttempt as runSignInAttempt,
 } from "../src/custom/application-run.js";
@@ -133,6 +134,36 @@ test("Apply and sign-in claims are atomic across frames and tabs, and identifica
     /Unknown/,
   );
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
+});
+
+test("SmartRecruiters keeps only the form linked by the claimed posting in its application", async () => {
+  const listing =
+    "https://jobs.smartrecruiters.com/Fixture/744000000000001-engineer";
+  const form =
+    "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.opened({ id: 2, openerTabId: 1 });
+  await applicationRun(2, listing, "start");
+  const before = await realApplicationRun(2, listing, "read");
+  assert.ok(before.id);
+  for (const wrong of [
+    form.replace("/Fixture/", "/Other/"),
+    listing,
+    form + "/success",
+  ])
+    await assert.rejects(realApplicationRun(2, listing, "enter", wrong));
+  assert.equal((await realApplicationRun(2, listing, "enter", form)).ok, true);
+  assert.deepEqual(
+    await realApplicationRun(2, form + "/screening", "read"),
+    before,
+  );
+  assert.equal((await realApplicationRun(2, listing, "enter", form)).ok, false);
+  const other = form.replace("aaaaaaaa-", "bbbbbbbb-");
+  assert.equal(await finishApplication(2, other), false);
+  assert.equal(await finishApplication(2, form + "/success"), true);
+  assert.equal((await realApplicationRun(2, other, "read")).fromJobs, false);
 });
 
 test("Lever's receipt retains the Jobs application and another posting clears it", async () => {

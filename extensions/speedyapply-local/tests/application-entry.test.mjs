@@ -110,6 +110,11 @@ const entries = [
     "<button>Apply for this Job</button>",
   ],
   [
+    "smartrecruiters",
+    "https://jobs.smartrecruiters.com/Fixture/744000000000001-engineer",
+    '<a class="js-oneclick" data-sr-track="apply">Loading</a><a class="js-oneclick" data-sr-track="applyWithSmartr">Sign in</a><a class="js-oneclick" data-sr-track="apply" href="https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa">I\'m interested</a>',
+  ],
+  [
     "paylocity",
     "https://recruiting.paylocity.com/Recruiting/Jobs/Details/123",
     '<a href="/Recruiting/Jobs/Apply/123">Apply</a>',
@@ -194,6 +199,8 @@ for (const [site, url, html] of entries) {
     p.w.chrome.runtime.sendMessage = async (message) => {
       assert.equal(message.type, "jobs:application-run");
       assert.equal(message.action, "enter");
+      if (site === "smartrecruiters")
+        assert.equal(message.entryTarget, button.href);
       return { data: { ok: ++claims === 1 } };
     };
     const button = p.w.jobsStepControl(route.entry.steps[0]);
@@ -303,7 +310,6 @@ test("all 31 routes retain their adapter; no unobserved entry is guessed for the
     "greenhouse",
     "jazzhr",
     "successfactors",
-    "smartrecruiters",
     "freshteam",
     "dover",
     "polymer",
@@ -318,8 +324,13 @@ test("all 31 routes retain their adapter; no unobserved entry is guessed for the
     );
 });
 
-test("Gusto, Tesla and Eightfold application pages stay form pages of the same route", async (t) => {
+test("SmartRecruiters, Gusto, Tesla and Eightfold application pages stay form pages of the same route", async (t) => {
   for (const [site, url, html] of [
+    [
+      "smartrecruiters",
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa/screening",
+      "<oc-screening-questions></oc-screening-questions>",
+    ],
     [
       "gusto",
       "https://jobs.gusto.com/postings/example-engineer-11111111-1111-4111-8111-111111111111/applicants/new",

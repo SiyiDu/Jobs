@@ -62,7 +62,17 @@ export async function handle(message, sender) {
     return observeReceiptContext(message, sender);
   if (message.type === "jobs:application-run") {
     const page = await chrome.tabs.get(id);
-    const result = await applicationRun(id, page.url, message.action);
+    if (
+      message.entryTarget &&
+      (sender.frameId !== 0 || sender.url !== page.url)
+    )
+      throw Error("申请入口页面已改变");
+    const result = await applicationRun(
+      id,
+      page.url,
+      message.action,
+      message.entryTarget,
+    );
     return result;
   }
   if (message.type === "jobs:sign-in-memory")

@@ -94,8 +94,17 @@ export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
       return;
     }
     if (!claimed) {
-      const result = await request("jobs:application-run", "enter");
+      const target = entry.followLink && found.node.href;
+      const result = await request(
+        "jobs:application-run",
+        "enter",
+        target ? { entryTarget: target } : {},
+      );
       if (!active()) return;
+      if (target && (!found.node.isConnected || found.node.href !== target)) {
+        setMessage("entry-unavailable");
+        return;
+      }
       if (!result.ok) {
         setMessage("entry-opened");
         break;

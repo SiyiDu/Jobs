@@ -78,18 +78,45 @@ function sameApplication(record, current) {
           accountSite(record.host) === accountSite(current.host));
 }
 
-/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action */
-export async function applicationRun(tabId, url, action) {
-  await opening.get(tabId);
-  return serialize("applications", () => changeApplication(tabId, url, action));
+// The SmartRecruiters posting links to a form with a different publication ID.
+// Only the claimed same-employer link can carry this run to that form.
+function linkedFormJob(source, target) {
+  const form = new URL(target);
+  const job = JobsJobMatch.key(target);
+  const company = JobsJobMatch.companyFromKey(job);
+  if (
+    !/^https:\/\/jobs\.smartrecruiters\.com\/[^/?#]+\/\d{6,}(?:-[^/?#]*)?\/?(?:[?#].*)?$/.test(
+      source,
+    ) ||
+    form.origin !== "https://jobs.smartrecruiters.com" ||
+    form.username ||
+    form.password ||
+    !/^\/oneclick-ui\/company\/[^/]+\/(?:job|publication)\/[^/]+\/?$/.test(
+      form.pathname,
+    ) ||
+    !company ||
+    company !== JobsJobMatch.companyFromKey(JobsJobMatch.key(source))
+  )
+    throw Error("申请入口与岗位不匹配");
+  return job;
 }
-async function changeApplication(tabId, url, action) {
+function differentJob(record, job) {
+  return !!(record?.job && job && record.job !== job && record.entered !== job);
+}
+/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action @param {string} [entryTarget] */
+export async function applicationRun(tabId, url, action, entryTarget) {
+  await opening.get(tabId);
+  return serialize("applications", () =>
+    changeApplication(tabId, url, action, entryTarget),
+  );
+}
+async function changeApplication(tabId, url, action, entryTarget) {
   const key = storageKey(tabId);
   const current = scope(url);
   const stored = /** @type {ApplicationRecord | undefined} */ (
     (await applicationStorage.get(key))[key]
   );
-  const newJob = stored?.job && current.job && stored.job !== current.job;
+  const newJob = differentJob(stored, current.job);
   let record =
     stored && sameApplication(stored, current) && !newJob ? stored : null;
   if (stored && !record) {
@@ -125,7 +152,11 @@ async function changeApplication(tabId, url, action) {
       throw Error("申请尚未开始");
     if (record.entered === posting(url)) return { ok: false };
     await applicationStorage.set({
-      [key]: { ...record, entered: posting(url) },
+      [key]: {
+        ...record,
+        entered: posting(url),
+        ...(entryTarget ? { job: linkedFormJob(url, entryTarget) } : {}),
+      },
     });
     return { ok: true };
   }
@@ -230,7 +261,7 @@ export async function finishApplication(tabId, url) {
     );
     if (!record || !sameApplication(record, scope(url))) return false;
     const job = scope(url).job;
-    if (job && record.job && job !== record.job) return false;
+    if (differentJob(record, job)) return false;
     if (record.state === "finished") return false;
     await applicationStorage.set({
       [key]: { ...record, state: "finished" },

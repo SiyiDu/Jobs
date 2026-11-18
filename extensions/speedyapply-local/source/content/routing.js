@@ -158,9 +158,15 @@ var jobsAdapterRoutes = [
   {
     id: "smartrecruiters",
     script: smartrecruitersRunApplication,
-    pattern: RegExp(
-      `^https://jobs\\.smartrecruiters\\.com/oneclick-ui/company/[^/]+/(publication|job)/.*`,
-    ),
+    entry: {
+      page: /^https:\/\/jobs\.smartrecruiters\.com\/[^/?#]+\/\d{6,}(?:-[^/?#]*)?\/?(?:[?#].*)?$/,
+      followLink: true,
+      steps: [
+        'a.js-oneclick[data-sr-track="apply"]:is([href^="/oneclick-ui/company/"],[href^="https://jobs.smartrecruiters.com/oneclick-ui/company/"])',
+      ],
+    },
+    pattern:
+      /^https:\/\/jobs\.smartrecruiters\.com\/(?:oneclick-ui\/company\/[^/]+\/(?:publication|job)\/.*|[^/?#]+\/\d{6,}(?:-[^/?#]*)?\/?(?:[?#].*)?)$/,
   },
   {
     id: "paylocity",
