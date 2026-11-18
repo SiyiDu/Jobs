@@ -37,6 +37,8 @@ export function initializeJobMatch() {
         const host = normalizedHost(u.hostname);
         for (const rule of rules) {
           if (!new RegExp(rule.host).test(host)) continue;
+          if (rule.path && !new RegExp(rule.path, "i").test(u.pathname))
+            continue;
           let parts = [];
           if (rule.name === "greenhouse") {
             parts = u.pathname.includes("/embed")
@@ -56,7 +58,14 @@ export function initializeJobMatch() {
             );
           if ((!parts.length || !parts.every(Boolean)) && rule.pattern)
             parts = u.pathname.match(new RegExp(rule.pattern))?.slice(1) || [];
-          if (parts.length && parts.every(Boolean))
+          if (
+            parts.length &&
+            parts.every(
+              (part) =>
+                part &&
+                (!rule.partPattern || new RegExp(rule.partPattern).test(part)),
+            )
+          )
             return JSON.stringify([
               host,
               rule.name,
@@ -149,6 +158,8 @@ export function initializeJobMatch() {
           ) &&
           !/^(?:www|jobs|careers|apply|app|ats)\./.test(host)
         )
+          return company(host);
+        if (kind === "avature" && host === "careers.mantech.com")
           return company(host);
         if (
           kind === "oracle" &&

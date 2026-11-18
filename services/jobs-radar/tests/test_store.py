@@ -85,3 +85,41 @@ def test_snapshot_retention_preserves_current_payload(store):
     assert store.prune_snapshots() == 1
     with store.connect() as c:
         assert c.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+
+
+def test_avature_receipt_matches_detail_and_legacy_exact_keys(tmp_path):
+    from jobs_radar.job_match import job_key, resolve
+    from jobs_radar.verified_postings import equivalent_keys
+    import json
+    path=tmp_path/'avature.sqlite'
+    host='careers.mantech.com'
+    prefix='/en_US/careers/'
+    url='https://'+host+prefix
+    detail=url+'JobDetail/Example/123'
+    register=url+'Register?jobId=123'
+    canonical=job_key(detail)
+    assert canonical==job_key(register)==job_key(url+'JobDetail/123')
+    assert canonical!=job_key(url+'Register?jobId=456')
+    assert json.loads(job_key(url+'Search?jobId=123'))[1]=='exact'
+    s=Store(path)
+    s.ingest('simplify:newgrad',[observation(url=detail)],'test')
+    legacy=json.dumps([host,'exact',prefix+'JobDetail/Example/123','',''],separators=(',',':'))
+    with s.connect(True) as c:
+        job,=c.execute('select id from jobs').fetchone()
+        c.execute('UPDATE jobs SET job_key=?',(legacy,))
+        c.execute('UPDATE applications SET job_key=?',(legacy,))
+        c.execute("DELETE FROM schema_migrations WHERE name='mantech-avature-urls-v1'")
+    s=Store(path)
+    with s.connect() as c:
+        assert resolve(c,register)[0]==[job]
+        assert legacy in equivalent_keys(canonical,c)
+
+    from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
+    from test_application_model_v2 import receipt
+    import uuid
+    sync=ExtensionSync(s)
+    device=str(uuid.uuid4())
+    sync.pair(device,EXTENSION_ID)
+    sync.receive(device,{**receipt('ats_confirmation'),'job_url':url+'JobDetail/123'})
+    with s.connect() as c:
+        assert [(r['job_id'],r['status']) for r in c.execute('select * from applications')]==[(job,'submitted')]

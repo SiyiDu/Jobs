@@ -86,6 +86,10 @@ const urls = [
   "https://jobs.smartrecruiters.com/oneclick-ui/company/Other/publication/a22945f0-59b6-4c3f-87f1-43c05b535677",
   "https://jobs.smartrecruiters.com/oneclick-ui/company/SmithsGroup2/job/123456789",
   "https://jobs.smartrecruiters.com/SmithsGroup2/123456789-engineer",
+  "https://careers.mantech.com/en_US/careers/JobDetail/Example/123",
+  "https://careers.mantech.com/en_US/careers/Register?jobId=123",
+  "https://careers.mantech.com/en_US/careers/Register?jobId=456",
+  "https://careers.mantech.com/en_US/careers/Search?jobId=123",
 ];
 urls.push(
   "https://www.comeet.co/jobs/01.ABC/12.DEF/apply",

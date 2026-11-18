@@ -24,6 +24,8 @@
   {"host":"(^|\\.)taleo\\.net$","query":[["job"]],"name":"taleo"},
   {"host":"^amazon\\.jobs$","pattern":"/jobs/(\\d+)(?:/|$)","name":"amazon"},
   {"host":"^google\\.com$","pattern":"/careers/applications/(?:[^/]+/)*(?:results|apply)/(\\d{8,})","name":"google"},
+  {"host":"^careers\\.mantech\\.com$","pattern":"/JobDetail/(?:[^/]+/)?(\\d+)/?$","name":"avature","fallthrough":true},
+  {"host":"^careers\\.mantech\\.com$","path":"/(?:Application\\w*|JobApplication|Register)/?$","query":[["jobId","pipelineId"]],"partPattern":"^[0-9]+$","name":"avature","fallthrough":true},
   {"host":"(^|\\.)avature\\.net$","query":[["jobId"]],"pattern":"/JobDetail/(?:[^/]+/)?(\\d+)(?:/|$)","name":"avature"},
   {"host":"^jobs\\.bytedance\\.com$","pattern":"/position/(\\d+)(?:/|$)","name":"bytedance"},
   {"host":"^jobs\\.apple\\.com$","pattern":"/(?:details|apply)/(\\d+(?:-\\d+)?)(?:/|$)","name":"apple"},

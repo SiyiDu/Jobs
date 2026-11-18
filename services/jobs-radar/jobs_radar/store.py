@@ -96,6 +96,8 @@ class Store:
             initialize_cross_platform(c)
             from .ashby_identity import initialize as initialize_ashby
             initialize_ashby(c)
+            from .job_match import link_legacy_avature_keys
+            link_legacy_avature_keys(c)
         if new_database:
             from .release_compatibility import SUBMISSIONS, DIAGNOSTICS
             with self.connect(True) as c:
