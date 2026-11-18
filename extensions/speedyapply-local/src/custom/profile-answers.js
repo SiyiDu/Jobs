@@ -712,8 +712,12 @@ export function initializeProfileAnswers() {
       const result = literalSpec("country", value);
       if (!result) return null;
       const loose = JobsOptionMatch?.loose || normalize;
-      result.equals = (label, alias) =>
-        loose(countryLabel(label)) === loose(alias);
+      result.equals = (label, alias) => {
+        const name = loose(countryLabel(label));
+        return (
+          !!name && (loose(label) === loose(alias) || name === loose(alias))
+        );
+      };
       const known = countryCatalog.find(
         ([code]) => code === country(value, { exact: true }),
       );

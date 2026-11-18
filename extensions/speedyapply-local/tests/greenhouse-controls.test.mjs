@@ -109,6 +109,7 @@ function fixture({
   multi = false,
   question,
   display = (label) => label,
+  optionContent = (label) => label,
   placeholderDescription = false,
 } = {}) {
   const root = createRoot(w.document.getElementById("root")),
@@ -155,7 +156,7 @@ function fixture({
             React.createElement(
               "div",
               { role: "option", key: index, onClick: () => choose(label) },
-              label,
+              optionContent(label),
             ),
           ),
       );
@@ -1237,7 +1238,7 @@ test("a phone country picker longer than the option limit is filtered by the ans
     "United States Minor Outlying Islands +1",
     "Canada +1",
   ];
-  // Like the real page, the chosen country displays only its dialing code.
+  // The menu may show a flag even when the compact display contains only digits.
   const f = fixture({
     id: "country",
     question: "Country*",
@@ -1248,6 +1249,14 @@ test("a phone country picker longer than the option limit is filtered by the ans
         label.toLowerCase().includes(query.toLowerCase()),
       ),
     display: (label) => label.split(" ").at(-1),
+    optionContent: (label) =>
+      React.createElement(
+        React.Fragment,
+        null,
+        label === "United States +1" &&
+          React.createElement("span", { className: "iti__flag iti__us" }),
+        label,
+      ),
   });
   try {
     assert.equal(
@@ -1273,6 +1282,89 @@ test("a phone country picker longer than the option limit is filtered by the ans
       f.input,
     );
     assert.deepEqual(f.clicks, ["United States +1"]);
+  } finally {
+    f.close();
+  }
+});
+
+function phoneCountryFixture({ initial = "", commit = true } = {}) {
+  const labels = ["United States +1", "Canada +1", "Brazil +55"];
+  const render = (label, text) =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement("div", {
+        className:
+          "iti__flag iti__" + ["us", "ca", "br"][labels.indexOf(label)],
+      }),
+      text,
+    );
+  return fixture({
+    id: "country",
+    question: "Country*",
+    labels,
+    initial,
+    commit,
+    finite: true,
+    display: (label) => render(label, label.split(" ").at(-1)),
+    optionContent: (label) => render(label, label),
+  });
+}
+
+test("a reviewed phone country writes the complete menu label; a dial code alone does not identify it", async () => {
+  const f = phoneCountryFixture();
+  try {
+    const writer = w.JobsControlFields.create(w.document, () => w.document, {
+      write: true,
+    });
+    const row = () => writer.scan()[0];
+    assert.equal(
+      (await writer.readOptions(row()))[0].label,
+      "United States +1",
+    );
+    await assert.rejects(writer.apply(row(), "+1"));
+    await assert.rejects(writer.apply(row(), "Canada +55"));
+    assert.deepEqual(f.clicks, []);
+    await writer.apply(row(), "United States +1");
+    assert.equal(row().raw, "United States +1");
+    assert.deepEqual(f.clicks, ["United States +1"]);
+  } finally {
+    f.close();
+  }
+});
+
+test("same-dial-code country replacement reads the selected flag and invalidates a stale country label", async () => {
+  const f = phoneCountryFixture();
+  try {
+    const choose = (name, replace = false) =>
+      w.JobsControlFields.chooseSpec(
+        f.input,
+        w.JobsProfileAnswers.countrySpec(name),
+        { replace },
+      );
+    assert.ok((await choose("United States")) === f.input);
+    assert.ok((await choose("Canada", true)) === f.input);
+    assert.equal(f.reader.scan()[0].raw, "Canada +1");
+    f.input
+      .closest(".select")
+      .querySelector(".select__single-value .iti__flag").className =
+      "iti__flag iti__us";
+    assert.equal(f.reader.scan()[0].raw, "+1");
+  } finally {
+    f.close();
+  }
+});
+
+test("an unchanged country flag cannot confirm a refused same-code replacement", async () => {
+  const f = phoneCountryFixture({ initial: "United States +1", commit: false });
+  try {
+    const result = await w.JobsControlFields.chooseSpec(
+      f.input,
+      w.JobsProfileAnswers.countrySpec("Canada"),
+      { replace: true },
+    );
+    assert.equal(result, null);
+    assert.equal(f.reader.scan()[0].raw, "+1");
   } finally {
     f.close();
   }

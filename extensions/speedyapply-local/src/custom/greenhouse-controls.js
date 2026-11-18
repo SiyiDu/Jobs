@@ -41,10 +41,17 @@ export function initializeGreenhouseControls() {
     const cache = new WeakMap();
     const committedLabels = new WeakMap();
     const watched = new WeakSet();
+    const flagCode = (container) =>
+      [...(container?.querySelector(".iti__flag")?.classList || [])].find(
+        (name) => /^iti__[a-z]{2}$/.test(name),
+      );
+    const selection = (node) =>
+      node?.closest(".select")?.querySelector(".select__single-value");
     function rememberSelection(node, label) {
       committedLabels.set(node, {
         label,
         shown: selected(node),
+        flag: flagCode(selection(node)),
         title: title(node),
         url: node.ownerDocument.location.href,
       });
@@ -63,11 +70,7 @@ export function initializeGreenhouseControls() {
       !!node
         .closest(".select")
         .querySelector(".select__value-container--is-multi");
-    const selected = (node) =>
-      node
-        ?.closest(".select")
-        ?.querySelector(".select__single-value")
-        ?.textContent?.trim() || "";
+    const selected = (node) => selection(node)?.textContent?.trim() || "";
     const value = (node) => {
       const pills = [
         ...node
@@ -81,6 +84,7 @@ export function initializeGreenhouseControls() {
         shown = selected(node);
       return remembered &&
         remembered.shown === shown &&
+        remembered.flag === flagCode(selection(node)) &&
         remembered.title === title(node) &&
         remembered.url === node.ownerDocument.location.href
         ? remembered.label
@@ -383,7 +387,8 @@ export function initializeGreenhouseControls() {
           note("Matching result unavailable");
           return null;
         }
-        const label = option.textContent.trim();
+        const label = option.textContent.trim(),
+          flag = flagCode(option);
         JobsPageActions.click(option);
         const committed = await JobsDOMWait.until(
           () => {
@@ -393,11 +398,17 @@ export function initializeGreenhouseControls() {
             );
             // A compact display shows only the option's trailing part (a phone
             // country picker shows "+1" for "United States +1").
-            const shown = normalize(selected(input));
+            const display = selection(input);
+            const shown = normalize(display?.textContent || "");
+            const shownFlag = flagCode(display);
             return (
               (shown === normalize(label) ||
                 (!!shown &&
-                  shown !== normalize(previous) &&
+                  // Several countries share one code. The selected flag can
+                  // identify the clicked country even when the digits stay put.
+                  (flag && shownFlag
+                    ? shownFlag === flag
+                    : shown !== normalize(previous)) &&
                   normalize(label).endsWith(" " + shown))) &&
               input.getAttribute("aria-expanded") !== "true" &&
               input.getAttribute("aria-invalid") !== "true" &&
