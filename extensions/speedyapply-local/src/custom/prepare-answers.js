@@ -1,14 +1,11 @@
 import { JobsControlFields } from "./control-fields.js";
 import { shape } from "./automatic-field-policy.js";
 import { recordCorpusOptions } from "./corpus-observations.js";
-import { FIELD_DESCRIPTION_LIMIT } from "./field-description.js";
+import { answerContextForRow } from "./field-description.js";
 import { stableStringify } from "./stable-value.js";
 
 const choicesKey = (options) =>
   stableStringify(options.map(({ label }) => label).sort());
-const urlConstraint =
-  "This input accepts one absolute URL as its entire value.";
-
 // A search can replace its candidates while writing the model's chosen label.
 // Re-answer that new list in the next batch; never replay an unchanged failed click.
 export function handleAnswerWriteFailure(
@@ -125,12 +122,6 @@ export async function prepareAnswerBatch(
       record.choiceAttempts ||= new Set();
       record.choiceAttempts.add(choicesKey(options));
     }
-    const description = [
-      row.description,
-      row.public.type === "url" && urlConstraint,
-    ]
-      .filter(Boolean)
-      .join("\n");
     submitted.push({
       row,
       shape: shape(row),
@@ -144,10 +135,8 @@ export async function prepareAnswerBatch(
             : row.public.type,
         required: row.public.required,
         options,
-        description:
-          description.length <= FIELD_DESCRIPTION_LIMIT
-            ? description
-            : row.description,
+        description: "",
+        ...answerContextForRow(row),
       },
     });
   }

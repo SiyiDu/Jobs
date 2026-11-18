@@ -96,3 +96,19 @@ export function fieldDescription(node, group, scope, platform, visible) {
     ? { description: "", descriptionIncomplete: true }
     : { description };
 }
+
+export function answerContextForRow(row) {
+  const raw = row.description || "";
+  const withType =
+    row.public.type === "url"
+      ? [raw, "This input accepts one absolute URL as its entire value."]
+          .filter(Boolean)
+          .join("\n")
+      : raw;
+  const description =
+    withType.length <= FIELD_DESCRIPTION_LIMIT ? withType : raw;
+  return {
+    ...(description ? { description } : {}),
+    ...(row.public.section ? { section: row.public.section } : {}),
+  };
+}

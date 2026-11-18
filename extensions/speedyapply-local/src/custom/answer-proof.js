@@ -24,6 +24,7 @@ export function bindAnswerEvidence(answer, field, bound) {
     binding?.profileId === bound.id &&
     binding.profileVersion === bound.lastSync &&
     answer.fieldId === field.fieldId &&
+    (!binding.field?.section || binding.field.section === field.section) &&
     sameValue(evidenceField(binding.field || {}), evidenceField(field));
   return {
     ...answer,

@@ -163,6 +163,7 @@ export function reviewShape(row) {
 export function shape(row) {
   return stableStringify([
     ...identity(row),
+    ...(row.public.section ? [row.public.section] : []),
     row.description,
     row.descriptionIncomplete,
   ]);

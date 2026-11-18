@@ -688,3 +688,32 @@ test("saving a person answer preserves an unknown legacy record without promotin
   assert.equal(data[responseKey][1].origin, "person");
   h.dom.window.close();
 });
+
+test("manual answers to matching captions retain each field's instructions in a single save batch", async () => {
+  const data = {},
+    a = setup(data, "company-a");
+  try {
+    a.doc.body.innerHTML = ["Monthly travel", "Daily travel"]
+      .map(
+        (help, i) =>
+          `<label for="q${i}">Can you meet this requirement?</label><span id="help${i}">${help}</span><textarea id="q${i}" aria-describedby="help${i}"></textarea>`,
+      )
+      .join("");
+    a.memory.start(a.doc, true, a.save);
+    [...a.doc.querySelectorAll("textarea")].forEach((node, i) => {
+      node.value = i ? "No" : "Yes";
+      a.handlers.input({ type: "input", isTrusted: true, target: node });
+    });
+    a.memory.flush();
+    await a.settle();
+    assert.deepEqual(
+      data[responseKey].map((r) => [r.description, r.response]),
+      [
+        ["Monthly travel", "Yes"],
+        ["Daily travel", "No"],
+      ],
+    );
+  } finally {
+    a.dom.window.close();
+  }
+});

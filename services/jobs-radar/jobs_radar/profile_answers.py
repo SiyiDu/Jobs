@@ -5,7 +5,7 @@ import copy
 import re
 from datetime import datetime, timezone
 
-from .answer_context import company_key, normalized, request_context, reuse_status
+from .answer_context import question_qualifiers, company_key, normalized, request_context, reuse_status
 from .management import Management
 from .profiles import Profiles, ProfileConflict
 
@@ -254,6 +254,7 @@ class ProfileAnswers:
                 continue
             if (other.get('scope') or 'job') != target or not isinstance(other.get('question'), str):
                 continue
+            if question_qualifiers(other) != question_qualifiers(row): continue
             if normalized(other['question']) != normalized(question) or other.get('response') == row.get('response'):
                 continue
             captured = other.get('context') if isinstance(other.get('context'), dict) else {}

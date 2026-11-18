@@ -1,3 +1,4 @@
+import { answerContextForRow } from "./field-description.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -94,7 +95,11 @@ export function initializeAnswerMemory() {
         JobsControlFields.choiceTypes.includes(row.public.type);
       let active = true;
       const key = (record) =>
-        record.question.normalize("NFKC").trim().toLowerCase();
+        JSON.stringify(
+          [record.question, record.section || "", record.description || ""].map(
+            (text) => text.normalize("NFKC").trim().toLowerCase(),
+          ),
+        );
       function flush() {
         for (const timer of timers.values()) view.clearTimeout(timer);
         timers.clear();
@@ -265,7 +270,13 @@ export function initializeAnswerMemory() {
             continue;
           }
           const record = reader.response(row);
-          if (record) queue(record, row.node, immediate, operator);
+          if (record && !row.descriptionIncomplete)
+            queue(
+              { ...record, ...answerContextForRow(row) },
+              row.node,
+              immediate,
+              operator,
+            );
           else {
             own.cancel(row.node);
             note("memory_not_captured", row.node);
@@ -453,6 +464,7 @@ export function initializeAnswerMemory() {
           )
             return;
           const row = reader.scan().find((item) => item.node === node);
+          if (row?.descriptionIncomplete) return;
           const record = row && reader.response(row);
           if (row?.public.conditional) {
             if (!record) return;
@@ -476,6 +488,7 @@ export function initializeAnswerMemory() {
               {
                 question,
                 response,
+                ...(row ? answerContextForRow(row) : {}),
                 jobKey,
                 // An answer given on a review card or the console was never
                 // touched on the page, so no interaction read its row; the

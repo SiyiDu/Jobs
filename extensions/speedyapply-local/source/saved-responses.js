@@ -62,6 +62,9 @@ export async function saveResponses(entries, sender) {
         row.origin === "person" &&
         typeof row.question === "string" &&
         normalize(row.question) === normalized &&
+        ["description", "section"].every(
+          (key) => normalize(row[key] || "") === normalize(entry[key] || ""),
+        ) &&
         (!row.context?.country ||
           !entry.context?.country ||
           row.context.country === entry.context.country);
@@ -107,6 +110,8 @@ export async function saveResponses(entries, sender) {
       const metadata = (previous, scope) => ({
         origin: "person",
         ruleVersion: 3,
+        ...(entry.description ? { description: entry.description } : {}),
+        ...(entry.section ? { section: entry.section } : {}),
         scope,
         ...(VIA.has(entry.via) ? { via: entry.via } : {}),
         // A company answer confirmed on another of its jobs moves with its
