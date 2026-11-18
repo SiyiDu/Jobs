@@ -274,3 +274,22 @@ test("multi-section Breezy advances through current visible page before submitti
   assert.equal(nextCount, 101);
   assert.equal(f.aiCalls(), 0);
 });
+
+test("two roles at the same employer stay distinct after the ATS restores a draft", async (t) => {
+  const html = (title) =>
+    `<li ng-repeat="candidatePosition in candidate.work_history"><input ng-model="candidatePosition.company_name" value="Company"><input ng-model="candidatePosition.title" value="${title}"><textarea ng-model="candidatePosition.summary"></textarea></li>`;
+  const f = fixture(
+    t,
+    `<ul>${html("Second")}${html("First")}</ul><a ng-click="addPosition()">Add</a>`,
+  );
+  const entries = ["First", "Second"].map((jobTitle) => ({
+    company: "Company",
+    jobTitle,
+    description: "Duties of " + jobTitle,
+  }));
+  for (let i = 0; i < 2; i++) await f.w.breezyFillEmploymentHistory(entries);
+  assert.deepEqual(
+    [...f.doc.querySelectorAll("textarea")].map((node) => node.value),
+    ["Duties of Second", "Duties of First"],
+  );
+});

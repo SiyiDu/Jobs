@@ -1,3 +1,5 @@
+import { fillHistoryRows } from "../shared/history-rows.js";
+import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -12,8 +14,7 @@ import {
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import {
   jobsWaitForConfirmation,
-  jobsClick,
-  jobsClickAllXPath,
+  jobsFindAllXPath,
   jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
@@ -98,7 +99,9 @@ function successfactorsDate(container) {
 async function successfactorsFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  await section(`resume`, () => successfactorsUploadResume(profile.resumeData));
+  const resume = await section(`resume`, () =>
+    successfactorsUploadResume(profile.resumeData, canProceed),
+  );
   await section(`personal`, () =>
     successfactorsFillPersonalInformation(profile),
   );
@@ -107,7 +110,7 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
   const lower = jobsLowercaseXPath(`.`),
     answers = JobsProfileAnswers,
     iso = (date) => date && jobsFormatProfileMonth(date, `yyyy-MM-dd`);
-  await section(`employment`, () =>
+  const employment = await section(`employment`, () =>
     successfactorsAddRows(
       `(contains(${jobsLowercaseXPath(`span/text()`)}, 'work') or contains(${jobsLowercaseXPath(`span/text()`)}, 'employment')) and not(contains(${jobsLowercaseXPath(`span/text()`)}, 'within'))`,
       profile.jobData,
@@ -149,10 +152,11 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
           answer: entry.currentlyWorkHere ? undefined : iso(entry.endDate),
         },
       ],
+      { company: "company", jobTitle: "title" },
       canProceed,
     ),
   );
-  await section(`education`, () =>
+  const education = await section(`education`, () =>
     successfactorsAddRows(
       `contains(${jobsLowercaseXPath(`span/text()`)}, 'education')`,
       profile.educationData,
@@ -218,10 +222,11 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
             ),
         },
       ],
+      { school: "school", fieldOfStudy: "major" },
       canProceed,
     ),
   );
-  await section(`languages`, () =>
+  const languages = await section(`languages`, () =>
     successfactorsAddRows(
       `contains(span/text(), 'Language')`,
       profile.languageData,
@@ -239,40 +244,65 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
           }),
         ),
       ],
+      { language: "language" },
       canProceed,
     ),
   );
   await section(`questions`, () => successfactorsFillJobQuestions(profile));
+  return [resume, employment, education, languages].find(
+    (result) => result?.hold,
+  );
 }
-async function successfactorsUploadResume(resume) {
+async function successfactorsUploadResume(resume, canProceed = () => true) {
   if (!resume?.resumeBase64) return;
-  // An earlier attachment is removed first; the page confirms the removal.
-  if (
-    jobsClick(
-      `//label[contains(., 'Resume')]/following-sibling::div//span[@role='button' and contains(@class,'removeAttachments')]`,
-      true,
-    )
-  )
-    await jobsWaitAndClick(
-      `//button[@type='button' and contains(., 'OK')]`,
-      true,
+  const lower = jobsLowercaseXPath(".");
+  const slots = jobsFindAllXPath(
+    `//label[contains(${lower}, 'resume') or contains(${lower}, 'cv')]/following-sibling::div[.//*[contains(@class,'addAttachments') or contains(@class,'removeAttachments') or contains(@class,'fileUpload')]][1]`,
+  );
+  if (!slots.length) return;
+  const review = { hold: "Review the resume attachment" };
+  if (slots.length !== 1 || !JobsPageActions.live(canProceed)) return review;
+  const slot = slots[0],
+    selector = 'input.fileUpload[type="file"]';
+  const live = () => slot.isConnected && JobsPageActions.live(canProceed);
+  const attached = () =>
+    slot.querySelector('[role="button"][class*="removeAttachments"]');
+  const accepted = () =>
+    attached() &&
+    [...slot.querySelectorAll("*")].some(
+      (el) =>
+        el.title === resume.fileName ||
+        (!el.childElementCount && el.textContent.trim() === resume.fileName),
     );
-  await jobsWaitAndClick(
-    `//label[contains(${jobsLowercaseXPath(`.`)}, 'resume') or contains(${jobsLowercaseXPath(`.`)}, 'cv')]/following-sibling::div//span[@role='button' and contains(@class,'addAttachments')]`,
-    true,
-  );
-  if (
-    !(await JobsDOMWait.until(
-      () => jobsFindXPath(`//input[contains(@class, "fileUpload")]`),
+  if (attached())
+    return accepted() ? undefined : { ...review, manualReview: true };
+  let input = slot.querySelector(selector);
+  if (!input) {
+    const previous = new Set(document.querySelectorAll(selector));
+    if (
+      !JobsPageActions.click(
+        slot.querySelector('[role="button"][class*="addAttachments"]'),
+      )
+    )
+      return review;
+    input = await JobsDOMWait.until(
+      () => {
+        if (!live()) return { stopped: true };
+        if (slot.querySelector(selector)) return slot.querySelector(selector);
+        const added = [...document.querySelectorAll(selector)].filter(
+          (node) => !previous.has(node),
+        );
+        return added.length === 1 && added[0];
+      },
       { timeout: 10000 },
-    ))
-  )
-    return;
-  jobsUploadResume(resume, `//input[contains(@class, "fileUpload")]`, true);
-  await JobsDOMWait.until(
-    () => jobsFindXPath(`//div[contains(@class,'successBG')]`),
-    { timeout: 30000 },
-  );
+    );
+  }
+  if (!input?.isConnected || !live()) return review;
+  await jobsUploadResume(resume, () => input);
+  const result = await JobsDOMWait.until(() => !live() || accepted(), {
+    timeout: 30000,
+  });
+  return result && live() ? undefined : review;
 }
 async function successfactorsFillPersonalInformation(profile) {
   const profileSection = `//button[contains(span/text(), 'Profile') and contains(@class, 'topBar')]/../following-sibling::div[contains(@id, 'sectionContent')]`;
@@ -352,37 +382,52 @@ async function successfactorsFillPersonalInformation(profile) {
     },
   ]);
 }
-// Structure: a section's existing rows are cleared, then one row per
-// Profile entry is added with the section's Add button.
 async function successfactorsAddRows(
   title,
   entries,
   bindings,
+  identityFields,
   canProceed = () => true,
 ) {
-  const section = `//button[${title} and contains(@class, 'topBar')]/../following-sibling::div[contains(@id, 'sectionContent')]`;
-  if (!jobsFindXPath(section)) return;
-  await jobsClickAllXPath(
-    `${section}//div[@role='button' and contains(@title, 'Delete Row')]`,
+  if (!entries?.length) return;
+  const roots = jobsFindAllXPath(
+    `//button[${title} and contains(@class, 'topBar')]/../following-sibling::div[contains(@id, 'sectionContent')][1]`,
   );
-  for (
-    let index = 0;
-    index < entries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    const row = `(${section}//div[contains(@id, 'sectionComponent')])[${index + 1}]`;
-    if (!jobsFindXPath(row)) {
-      jobsClick(
-        `${section}//div[@role='button' and contains(@title, 'Add new')]`,
-        true,
+  if (!roots.length) return;
+  if (roots.length !== 1)
+    return { hold: "Review existing history sections", manualReview: true };
+  const root = roots[0];
+  const fields = (row) => JobsControlFields.create(document, () => row).scan();
+  return fillHistoryRows({
+    entries,
+    root,
+    canProceed,
+    rows: () => [...root.querySelectorAll('div[id*="sectionComponent"]')],
+    identity: (row) => {
+      const found = fields(row);
+      return Object.fromEntries(
+        Object.entries(identityFields).map(([key, name]) => {
+          const binding = bindings({}, ".").find((item) => item.name === name);
+          const node = jobsFindXPath(binding.find, row);
+          const field = found.find((item) => item.node === node);
+          return [key, field?.public.filled ? field.raw : ""];
+        }),
       );
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(row), { timeout: 5000 }))
-      )
-        break;
-    }
-    await JobsFormPipeline.bind(bindings(entries[index], row));
-  }
+    },
+    occupied: (row) => fields(row).some((item) => item.public.filled),
+    add: () =>
+      JobsPageActions.click(
+        jobsFindXPath(
+          ".//div[@role='button' and contains(@title, 'Add new')]",
+          root,
+        ),
+      ),
+    bindings: (entry, row) =>
+      bindings(entry, ".").map((item) => ({
+        ...item,
+        find: () => jobsFindXPath(item.find, row),
+      })),
+  });
 }
 // One EEO rule for every ATS; this form's own options decide the wording.
 // Age, work authorization, sponsorship and veteran status are the rules'.
@@ -516,11 +561,9 @@ async function successfactorsRunApplication({
       await successfactorsTrackApplication(
         Boolean(autofillSettings.saveApplications),
       );
-      const submit =
-        jobsFindXPath(
-          JobsPlatformConfig.structure.successfactors.submitXPath,
-        ) ||
-        jobsFindXPath(JobsPlatformConfig.structure.successfactors.saveXPath);
+      const submit = jobsFindXPath(
+        JobsPlatformConfig.structure.successfactors.submitXPath,
+      );
       await JobsAutomatic.advance({
         profile,
         setMessage,

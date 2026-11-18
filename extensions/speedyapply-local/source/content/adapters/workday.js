@@ -1,3 +1,4 @@
+import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -299,8 +300,8 @@ async function workdayFillVoluntaryDisclosures(profile) {
 async function workdayFillExperiencePage(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  await section(`employment`, () =>
-    workdayFillEmploymentHistory(profile.jobData),
+  const employment = await section(`employment`, () =>
+    workdayFillEmploymentHistory(profile.jobData, canProceed),
   );
   await section(`education`, () =>
     workdayFillEducationHistory(profile.educationData),
@@ -319,80 +320,92 @@ async function workdayFillExperiencePage(profile, canProceed = () => true) {
       profile.skillsData?.length > 0 && workdayFillSkills(profile.skillsData),
   );
   await section(`websites`, () => workdayFillWebsites(profile.websiteData));
+  return employment;
 }
-// A Workday Start/End month: the section's date wrapper (month and year).
-function workdayMonthField(section, edge) {
-  return () => {
-    const field = jobsFindXPath(
-      `${section}//div[@data-automation-id='formField-${edge}Date']`,
-    );
-    return (
-      /** @type {Element} */ (field)?.querySelector(
-        '[data-automation-id="dateInputWrapper"]',
-      ) || field
+async function workdayFillEmploymentHistory(entries, canProceed = () => true) {
+  const lower = jobsLowercaseXPath("@aria-labelledby"),
+    workSection = `(contains(${lower}, 'work') or contains(${lower}, 'experience')) and not(contains(${lower}, 'network'))`;
+  const addPath = `//button[contains(@aria-label, 'Add') and (contains(@aria-label, 'Work') or contains(@aria-label, 'Experience') or contains(@aria-label, 'Professional')) and not(@disabled)] | //div[${workSection} and contains(@aria-labelledby, 'section')]//button[@data-automation-id='add-button']`;
+  const rows = () => {
+    const candidates = jobsFindAllXPath(
+      `//div[starts-with(@data-automation-id,'workExperience-') or (${workSection} and contains(@aria-labelledby,'-panel'))]`,
+    ).filter((row) => row.querySelector(title) || row.querySelector(company));
+    return candidates.filter(
+      (row) =>
+        !candidates.some((other) => other !== row && row.contains(other)),
     );
   };
-}
-async function workdayFillEmploymentHistory(employmentEntries) {
-  const lower = jobsLowercaseXPath(`@aria-labelledby`),
-    workSection = `(contains(${lower}, 'work') or contains(${lower}, 'experience'))`;
-  if (
-    !jobsFindXPath(
-      `//button[(contains(@aria-label, 'Add') or contains(@aria-label, 'Add Another')) and (contains(@aria-label, 'Work') or contains(@aria-label, 'Experience') or contains(@aria-label, 'Professional'))] | //div[${workSection} and contains(@aria-labelledby, 'section') and not(contains(${lower}, 'network'))]`,
-    )
-  )
-    return;
-  for (const [index, entry] of employmentEntries.entries()) {
-    const section = `//div[@data-automation-id='workExperience-${index + 1}' or (${workSection} and contains(@aria-labelledby,'${index + 1}-panel'))]`;
-    if (!jobsFindXPath(section))
-      await workdayAddRepeatedSection(
-        `//button[contains(@aria-label, 'Add') and (contains(@aria-label, 'Work') or contains(@aria-label, 'Experience') or contains(@aria-label, 'Professional')) and not(@disabled)] | //div[${workSection} and contains(@aria-labelledby, 'section')]//button[@data-automation-id='add-button']`,
-        section,
-      );
-    await JobsFormPipeline.bind([
-      {
-        name: `employment-${index}-title`,
-        find: `${section}//input[@data-automation-id='jobTitle' or @name='jobTitle']`,
-        answer: entry.jobTitle,
+  const company =
+      'input[data-automation-id="company"],input[name="companyName"]',
+    title = 'input[data-automation-id="jobTitle"],input[name="jobTitle"]';
+  if (!rows().length && !jobsFindXPath(addPath)) return;
+  return fillHistoryRows({
+    entries,
+    rows,
+    root: document,
+    canProceed,
+    add: () => JobsPageActions.click(jobsFindXPath(addPath)),
+    identity: (row) => ({
+      company: row.querySelector(company)?.value,
+      jobTitle: row.querySelector(title)?.value,
+    }),
+    occupied: (row) =>
+      JobsControlFields.create(document, () => row)
+        .scan()
+        .some((field) => field.public.filled),
+    bindings: (entry, row) => {
+      const index = entries.indexOf(entry);
+      const field = (name, selector, answer) => ({
+        name: `employment-${index}-${name}`,
+        find: () => row.querySelector(selector),
+        answer,
         replace: true,
-      },
-      {
-        name: `employment-${index}-company`,
-        find: `${section}//input[@data-automation-id='company' or @name='companyName']`,
-        answer: entry.company,
-        replace: true,
-      },
-      {
-        name: `employment-${index}-location`,
-        find: `${section}//input[@data-automation-id='location' or @name='location']`,
-        answer: entry.location,
-        replace: true,
-      },
-      {
-        name: `employment-${index}-start`,
-        find: workdayMonthField(section, `start`),
-        answer: entry.startDate,
-        replace: true,
-      },
-      {
-        name: `employment-${index}-end`,
-        find: workdayMonthField(section, `end`),
-        answer: entry.endDate,
-        replace: true,
-      },
-      {
-        name: `employment-${index}-current`,
-        find: `${section}//input[@data-automation-id='currentlyWorkHere' or @name='currentlyWorkHere']`,
-        checked: entry.currentlyWorkHere ? true : undefined,
-      },
-      {
-        name: `employment-${index}-description`,
-        find: `${section}//textarea[@data-automation-id='description'] | ${section}//div[@data-automation-id='formField-roleDescription']//textarea`,
-        answer: entry.description,
-        replace: true,
-      },
-    ]);
-  }
+      });
+      const month = (edge) => {
+        const wrapper = row.querySelector(
+          `[data-automation-id="formField-${edge}Date"]`,
+        );
+        return (
+          wrapper?.querySelector('[data-automation-id="dateInputWrapper"]') ||
+          wrapper
+        );
+      };
+      return [
+        field("title", title, entry.jobTitle),
+        field("company", company, entry.company),
+        field(
+          "location",
+          'input[data-automation-id="location"],input[name="location"]',
+          entry.location,
+        ),
+        {
+          name: `employment-${index}-start`,
+          find: () => month("start"),
+          answer: entry.startDate,
+          replace: true,
+        },
+        {
+          name: `employment-${index}-end`,
+          find: () => month("end"),
+          answer: entry.endDate,
+          replace: true,
+        },
+        {
+          name: `employment-${index}-current`,
+          find: () =>
+            row.querySelector(
+              'input[data-automation-id="currentlyWorkHere"],input[name="currentlyWorkHere"]',
+            ),
+          checked: entry.currentlyWorkHere || undefined,
+        },
+        field(
+          "description",
+          'textarea[data-automation-id="description"],div[data-automation-id="formField-roleDescription"] textarea',
+          entry.description,
+        ),
+      ];
+    },
+  });
 }
 async function workdayFillEducationHistory(educationEntries) {
   if (
@@ -1049,7 +1062,6 @@ export {
   workdayUploadResume,
   workdayFillVoluntaryDisclosures,
   workdayFillExperiencePage,
-  workdayMonthField,
   workdayFillEmploymentHistory,
   workdayFillEducationHistory,
   workdayFillSkills,

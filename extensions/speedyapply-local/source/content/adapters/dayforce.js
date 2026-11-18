@@ -16,7 +16,6 @@ import {
   jobsFindXPath,
   jobsStepNavigation,
   jobsUploadResume,
-  jobsWaitAndClick,
   jobsWaitForXPathNodes,
   jobsWatchAttribute,
   jobsWatchCssPresence,
@@ -82,7 +81,7 @@ async function dayforceFillRegistration(
 async function dayforceFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  await section(`resume`, async () => {
+  const resume = await section(`resume`, async () => {
     const done = `//div[@test-id='upload-file-item-test']//div[contains(@class, 'ant-upload-list-item-done')]`;
     if (jobsFindXPath(done) || !profile.resumeData?.resumeBase64) return;
     jobsUploadResume(
@@ -90,14 +89,21 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
       `//input[@id='jobPostingApplication_files_resume']`,
       true,
     );
-    await JobsDOMWait.until(() => jobsFindXPath(done), { timeout: 30000 });
+    if (
+      !(await JobsDOMWait.until(
+        () => !JobsPageActions.live(canProceed) || jobsFindXPath(done),
+        { timeout: 30000 },
+      ))
+    )
+      return { hold: "Resume upload not confirmed" };
   });
   await section(`personal`, () => dayforceFillPersonalInformation(profile));
-  await section(`education`, () =>
-    dayforceReplaceRecords(
+  const education = await section(`education`, () =>
+    dayforceFillRecords(
       `educationHistory`,
       `educationhistory`,
       profile.educationData,
+      ["school", "fieldOfStudy"],
       (entry, index) => {
         const field = (name) =>
           `#jobPostingApplication_educationHistory_${index}_${name}`;
@@ -134,11 +140,12 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
       canProceed,
     ),
   );
-  await section(`employment`, () =>
-    dayforceReplaceRecords(
+  const employment = await section(`employment`, () =>
+    dayforceFillRecords(
       `workHistory`,
       `workhistory`,
       profile.jobData,
+      ["company", "jobTitle"],
       (entry, index) => {
         const location = JobsProfileAnswers.historyLocation(entry);
         const field = (name) =>
@@ -206,6 +213,7 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
       canProceed,
     ),
   );
+  return [resume, education, employment].find((result) => result?.hold);
 }
 async function dayforceFillPersonalInformation(profile) {
   const name = profile.nameData,
@@ -267,40 +275,80 @@ async function dayforceFillPersonalInformation(profile) {
   ]);
   jobsClick(`[test-id="personal-info-update-button"]`);
 }
-// Structure: records already on the page (resume-parsed) are removed, then
-// one record per Profile entry is added, filled and saved.
-async function dayforceReplaceRecords(
+// Read saved records before opening the editor. A record whose identity the
+// page doesn't expose needs review; removing it would discard manual details.
+async function dayforceFillRecords(
   form,
   record,
   entries,
+  keys,
   bindings,
   canProceed = () => true,
 ) {
-  for (const existing of [
-    ...document.querySelectorAll(`[test-id="${record}-record"]`),
-  ]) {
-    if (jobsClick(`[test-id="${form}-cancel-button"]`)) continue;
-    jobsClick(`#${existing.id} [test-id="${form}-delete-button"]`);
-    await jobsWaitAndClick(
-      `//div[@role='dialog']//button[contains(@class, 'ant-btn-primary') and not(contains(@class, 'ant-btn-background-ghost'))]`,
-      true,
+  if (!entries?.length) return;
+  const editor = () =>
+    [...document.querySelectorAll(`form[id^="${form}-"]`)].find((node) =>
+      node.querySelector(
+        `input:not([type="hidden"]),textarea,select,[test-id="${form}-update-button"],[test-id="${form}-cancel-button"]`,
+      ),
     );
+  const review = {
+    hold: "Review the Dayforce history section",
+    manualReview: true,
+  };
+  if (editor()) return review;
+  const saved = () => [
+    ...document.querySelectorAll(`[test-id="${record}-record"]`),
+  ];
+  const add = () => document.querySelector(`[test-id="add-${record}-record"]`);
+  if (!saved().length && !add()) return;
+  const normalize = (value) =>
+    String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+  const matched = new Set();
+  for (const row of saved()) {
+    const labels = new Set(
+      [row, ...row.querySelectorAll("*")].map((el) =>
+        normalize(el.textContent),
+      ),
+    );
+    const possible = entries.filter((entry) =>
+      keys.every((key) => entry[key] && labels.has(normalize(entry[key]))),
+    );
+    if (possible.length !== 1 || matched.has(possible[0])) return review;
+    matched.add(possible[0]);
   }
-  for (
-    let index = 0;
-    index < entries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    if (!jobsClick(`[test-id="add-${record}-record"]`)) break;
+  for (const entry of entries.filter((item) => !matched.has(item))) {
+    const before = saved().length;
+    if (
+      !JobsPageActions.live(canProceed) ||
+      editor() ||
+      !JobsPageActions.click(add())
+    )
+      return review;
+    const open = await JobsDOMWait.until(editor, { timeout: 5000 });
+    const index = open?.id.slice(form.length + 1);
+    if (!open || !/^\d+$/.test(index)) return review;
+    const current = () => canProceed() && editor() === open;
+    await JobsFormPipeline.bind(bindings(entry, index), {
+      canProceed: current,
+    });
+    if (
+      !JobsPageActions.live(current) ||
+      !JobsPageActions.click(
+        open.querySelector(`[test-id="${form}-update-button"]`),
+      )
+    )
+      return review;
     if (
       !(await JobsDOMWait.until(
-        () => document.querySelector(`form[id="${form}-${index}"]`),
+        () => editor() !== open && saved().length > before,
         { timeout: 5000 },
       ))
     )
-      break;
-    await JobsFormPipeline.bind(bindings(entries[index], index));
-    jobsClick(`form[id="${form}-${index}"] [test-id="${form}-update-button"]`);
+      return review;
   }
 }
 // One EEO rule for every ATS; this form's own options decide the wording.
@@ -480,7 +528,7 @@ export {
   dayforceFillRegistration,
   dayforceFillApplication,
   dayforceFillPersonalInformation,
-  dayforceReplaceRecords,
+  dayforceFillRecords,
   dayforceFillEqualOpportunity,
   dayforceFillDisability,
   dayforceRunApplication,

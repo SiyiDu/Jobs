@@ -1,3 +1,4 @@
+import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -140,11 +141,11 @@ async function breezyFillApplication(profile, canProceed = () => true) {
       },
     ]),
   );
-  await section(`employment`, () =>
-    breezyFillEmploymentHistory(profile.jobData),
+  const employment = await section(`employment`, () =>
+    breezyFillEmploymentHistory(profile.jobData, canProceed),
   );
-  await section(`education`, () =>
-    breezyFillEducationHistory(profile.educationData),
+  const education = await section(`education`, () =>
+    breezyFillEducationHistory(profile.educationData, canProceed),
   );
   await section(`disclosures`, () =>
     breezyFillDisclosures(profile.employmentData),
@@ -156,6 +157,7 @@ async function breezyFillApplication(profile, canProceed = () => true) {
       topic: "consent",
     },
   ]);
+  return employment || education;
 }
 async function breezyUploadResume(
   resume,
@@ -227,8 +229,11 @@ function breezyFormatAddress(address) {
   if (address.state) text += `, ${address.state}`;
   return `${text}, ${address.postalCode}, ${address.country}`;
 }
-async function breezyFillEmploymentHistory(employmentEntries) {
-  await breezyFillHistory(
+async function breezyFillEmploymentHistory(
+  employmentEntries,
+  canProceed = () => true,
+) {
+  return breezyFillHistory(
     employmentEntries,
     "candidatePosition in candidate.work_history",
     "addPosition()",
@@ -238,10 +243,14 @@ async function breezyFillEmploymentHistory(employmentEntries) {
       ["title", "jobTitle"],
       ["summary", "description"],
     ],
+    canProceed,
   );
 }
-async function breezyFillEducationHistory(educationEntries) {
-  await breezyFillHistory(
+async function breezyFillEducationHistory(
+  educationEntries,
+  canProceed = () => true,
+) {
+  return breezyFillHistory(
     educationEntries,
     "candidateSchool in candidate.education",
     "addEducation()",
@@ -250,9 +259,17 @@ async function breezyFillEducationHistory(educationEntries) {
       ["school_name", "school"],
       ["field_of_study", "fieldOfStudy"],
     ],
+    canProceed,
   );
 }
-async function breezyFillHistory(entries, repeat, add, model, fields) {
+async function breezyFillHistory(
+  entries,
+  repeat,
+  add,
+  model,
+  fields,
+  canProceed = () => true,
+) {
   const reader = JobsControlFields.create(document);
   const button = [...document.querySelectorAll("a[ng-click]")].find(
     (node) =>
@@ -263,48 +280,30 @@ async function breezyFillHistory(entries, repeat, add, model, fields) {
     ...document.querySelectorAll(`li[ng-repeat="${repeat}"]`),
   ];
   const selector = (key) => `[ng-model="${model}.${key}"]`;
-  const normalize = (value) =>
-    String(value || "")
-      .trim()
-      .toLowerCase();
-  for (const entry of entries || []) {
-    // Resume-parsed/user entries are authoritative; never delete or rewrite them.
-    const existing = rows();
-    let row = existing.find(
-      (node) =>
-        normalize(
-          /** @type {HTMLInputElement} */ (
-            node.querySelector(selector(fields[0][0]))
-          )?.value,
-        ) === normalize(entry[fields[0][1]]),
-    );
-    if (!row)
-      row = existing.find((node) =>
-        fields.every(
-          ([key]) =>
-            !(
-              /** @type {HTMLInputElement} */ (
-                node.querySelector(selector(key))
-              )?.value.trim()
-            ),
-        ),
-      );
-    if (!row) {
-      if (!JobsPageActions.click(button)) return;
-      row = await JobsDOMWait.until(
-        () => rows().find((node) => !existing.includes(node)),
-        { root: document, timeout: 2500 },
-      );
-    }
-    if (!row) throw Error("Breezy history entry did not appear");
-    await JobsFormPipeline.bind(
+  const read = (row, key) => row.querySelector(selector(key))?.value;
+  return fillHistoryRows({
+    entries,
+    rows,
+    canProceed,
+    root: document,
+    identity: (row) =>
+      Object.fromEntries(
+        fields
+          .filter(([, key]) => key !== "description")
+          .map(([control, key]) => [key, read(row, control)]),
+      ),
+    occupied: (row) =>
+      JobsControlFields.create(document, () => row)
+        .scan()
+        .some((field) => field.public.filled),
+    add: () => JobsPageActions.click(button),
+    bindings: (entry, row) =>
       fields.map(([key, field]) => ({
         name: `${model}.${key}`,
         find: () => row.querySelector(selector(key)),
         answer: entry[field],
       })),
-    );
-  }
+  });
 }
 // One EEO rule for every ATS; this form's own options decide the wording.
 async function breezyFillDisclosures(employment) {

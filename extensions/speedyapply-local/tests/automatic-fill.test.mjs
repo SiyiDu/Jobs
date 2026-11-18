@@ -3340,3 +3340,34 @@ test("a reviewed control that leaves the page or cannot be told from its twin st
   await confirmSubmit(remounted);
   assert.equal(remounted.h.clicks(), 0);
 });
+
+test("an intentional history review explains a manual stop on an otherwise ready form", async () => {
+  const h = setup(
+    '<label>First name<input value="Fixture" required></label>',
+    async () => [],
+  );
+  const phases = [],
+    prepared = [];
+  h.w.JobsSubmissionGuard = {
+    allowed: () => true,
+    guard: (check) => check,
+    verify: async () => {},
+    beforeNavigate: async (action) => {
+      prepared.push(action);
+    },
+  };
+  try {
+    await h.run({
+      fill: async () => ({
+        hold: "Review existing history rows",
+        manualReview: true,
+      }),
+      setMessage: (phase) => phases.push(phase),
+    });
+    assert.equal(phases.at(-1), "complete-manually");
+    assert.equal(h.clicks(), 0);
+    assert.deepEqual(prepared, []);
+  } finally {
+    h.w.close();
+  }
+});

@@ -1,3 +1,4 @@
+import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -12,7 +13,8 @@ import {
 } from "../shared/dom-controls.js";
 import {
   jobsFormatHistoryDate,
-  jobsIsProfileMonthInPast,
+  jobsFormatProfileDate,
+  jobsFormatToday,
 } from "../shared/profile-format.js";
 
 // Tenant schema IDs are not portable. Labels identify fields inside one dataset
@@ -40,6 +42,7 @@ async function avatureFillRecords(
   root,
   entries,
   labels,
+  identityLabels,
   bindings,
   canProceed,
   removeEmpty = false,
@@ -73,35 +76,41 @@ async function avatureFillRecords(
         }
       }
     }
-    for (
-      let index = 0;
-      index < entries.length && JobsPageActions.live(canProceed);
-      index++
-    ) {
-      let row = rows()[index];
-      if (!row) {
-        const add = dataset.querySelector(config.add);
-        if (!add || !JobsPageActions.click(add)) break;
-        row = await JobsDOMWait.until(
-          () => JobsPageActions.live(canProceed) && rows()[index],
-          { root: dataset, timeout: 5000 },
-        );
-      }
-      if (!row || !JobsPageActions.live(canProceed)) break;
-      await JobsFormPipeline.bind(bindings(entries[index], row), {
-        canProceed,
-      });
-    }
+    const result = await fillHistoryRows({
+      entries,
+      rows,
+      root: dataset,
+      canProceed,
+      bindings,
+      identity: (row) =>
+        Object.fromEntries(
+          Object.entries(identityLabels).map(([key, label]) => [
+            key,
+            avatureField(row, label)?.value,
+          ]),
+        ),
+      occupied: (row) =>
+        JobsControlFields.create(root.ownerDocument, () => row)
+          .scan()
+          .some(
+            (field) =>
+              field.public.filled &&
+              field.node !== avatureField(row, "Is current position?"),
+          ),
+      add: () => JobsPageActions.click(dataset.querySelector(config.add)),
+    });
+    if (result?.hold) return result;
   }
 }
 async function avatureFillApplication(profile, root, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  await section("employment", () =>
+  const employment = await section("employment", () =>
     avatureFillRecords(
       root,
       profile.jobData || [],
       ["Company", "Position title"],
+      { company: "Company", jobTitle: "Position title" },
       (entry, row) => {
         const field = (name, label, answer) => ({
           name,
@@ -145,16 +154,20 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
       canProceed,
     ),
   );
-  await section("education", () =>
+  const today = jobsFormatToday("yyyy-MM-dd");
+  const education = await section("education", () =>
     avatureFillRecords(
       root,
       // A Year Received record asks for awarded qualifications, not an expected date.
-      (profile.educationData || []).filter(
-        (entry) =>
-          (entry.graduationDate || entry.endDate) &&
-          jobsIsProfileMonthInPast(entry.graduationDate || entry.endDate),
-      ),
+      (profile.educationData || []).filter((entry) => {
+        const awarded = jobsFormatProfileDate(
+          entry.graduationDate,
+          "yyyy-MM-dd",
+        );
+        return !entry.currentlyAttending && awarded && awarded <= today;
+      }),
       ["Type of degree", "University", "Year Received"],
+      { school: "University", fieldOfStudy: "Field of Study" },
       (entry, row) => [
         {
           name: "degree",
@@ -177,20 +190,23 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
         {
           name: "year",
           find: () => avatureField(row, "Year Received"),
-          answer: jobsFormatHistoryDate(
-            entry.graduationDate || entry.endDate,
-            "yyyy",
-          ),
+          answer: jobsFormatHistoryDate(entry.graduationDate, "yyyy"),
         },
       ],
       canProceed,
       !!profile.educationData?.length &&
         profile.educationData.every((entry) => {
           const end = entry.graduationDate || entry.endDate;
-          return !!jobsFormatHistoryDate(end) && !jobsIsProfileMonthInPast(end);
+          return (
+            entry.currentlyAttending ||
+            (end?.length === 7
+              ? end > today.slice(0, 7)
+              : jobsFormatProfileDate(end, "yyyy-MM-dd") > today)
+          );
         }),
     ),
   );
+  return employment || education;
 }
 async function avatureRunApplication({
   getProfile,
@@ -233,7 +249,7 @@ async function avatureRunApplication({
           })),
           { canProceed },
         );
-      await avatureFillApplication(profile, root, canProceed);
+      return avatureFillApplication(profile, root, canProceed);
     },
   });
 }

@@ -319,32 +319,17 @@ function jobsPdfFileFromBase64(base64, fileName) {
 }
 /** @param {Document|Element|ShadowRoot} [root] */
 function jobsUploadResume(resume, selector, useXPath = false, root = document) {
-  const run = () => jobsUploadResumeValue(resume, selector, useXPath, root);
-  return JobsDiagnostics
-    ? JobsDiagnostics.perform(
-        "upload",
-        () =>
-          useXPath
-            ? jobsFindXPath(
-                selector,
-                jobsIsDocumentNode(root) ? root : undefined,
-              )
-            : root.querySelector(selector),
-        run,
-      )
-    : run();
+  const find = () =>
+    typeof selector === "function"
+      ? selector()
+      : useXPath
+        ? jobsFindXPath(selector, root)
+        : root.querySelector(selector);
+  const run = () => jobsUploadResumeValue(resume, find());
+  return JobsDiagnostics ? JobsDiagnostics.perform("upload", find, run) : run();
 }
-/** @param {Document|Element|ShadowRoot} [root] */
-function jobsUploadResumeValue(
-  resume,
-  selector,
-  useXPath = false,
-  root = document,
-) {
+function jobsUploadResumeValue(resume, input) {
   if (!JobsPageActions.allowed()) return null;
-  const input = useXPath
-    ? jobsFindXPath(selector, jobsIsDocumentNode(root) ? root : undefined)
-    : root.querySelector(selector);
   if (input) {
     const run = () => {
       const transfer = new DataTransfer();

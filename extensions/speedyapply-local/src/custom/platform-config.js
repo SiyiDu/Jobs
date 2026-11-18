@@ -851,7 +851,6 @@ export function initializePlatformConfig() {
         confirmation: "#applyConfirmMsg",
         root: "form",
         submitXPath: "//span[@role='button' and contains(@id, 'submitBtn')]",
-        saveXPath: "//span[@role='button' and contains(@id, 'saveBtn')]",
       },
       tesla: {
         confirmation: "//div[contains(@class, 'Confirmation_')]",

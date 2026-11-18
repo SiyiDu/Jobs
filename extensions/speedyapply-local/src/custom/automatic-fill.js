@@ -645,7 +645,8 @@ export function initializeAutomaticFill() {
         await binding();
         if (!(await reader.verify(current)))
           throw Error("页面显示的答案尚未确认保存，请检查填写诊断");
-        if (action !== "fill")
+        // A held step can finish reading fields, but has no click to reserve.
+        if (action !== "fill" && !hold && !book.handedOver())
           await JobsSubmissionGuard?.beforeNavigate(
             action,
             root,
@@ -720,8 +721,12 @@ export function initializeAutomaticFill() {
         // A field its operator took over hands the page back to them as well.
         if (hold || book.handedOver()) {
           flow.block();
-          note("auto_navigation_held", null, hold || "operator_took_field");
-          setMessage(hold ? "plugin-error" : "complete-manually");
+          note(
+            "auto_navigation_held",
+            null,
+            hold?.reason || "operator_took_field",
+          );
+          setMessage(hold?.phase || "complete-manually");
           return false;
         }
         captureCorpusPage();
@@ -938,8 +943,11 @@ export function initializeAutomaticFill() {
             ),
           );
           if (filled?.hold) {
-            hold = String(filled.hold).slice(0, 80);
-            note("auto_fill_held", null, hold);
+            hold = {
+              reason: String(filled.hold).slice(0, 80),
+              phase: filled.manualReview ? "complete-manually" : "plugin-error",
+            };
+            note("auto_fill_held", null, hold.reason);
           }
           note("auto_adapter_fill_finished", null);
           await binding();

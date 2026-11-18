@@ -294,7 +294,7 @@ test("Avature binds two employment records by row and only awarded education", a
         school: "Example College",
         degree: "Bachelor of Science",
         fieldOfStudy: "Physics",
-        endDate: "2020-06",
+        graduationDate: "2020-06-15",
       },
     ],
   };
@@ -420,4 +420,69 @@ test("the current-position default can be corrected, while an explicitly chosen 
     f.root,
   );
   assert.equal(select.value, "No");
+});
+
+test("restoring a reordered history binds each title and date to its existing employer on both runs", async (t) => {
+  const f = fixture(t, `<div class="datasetField">${work()}${work()}</div>`);
+  const rows = [...f.root.querySelectorAll(".datasetField__row")],
+    jobs = [
+      { company: "Alpha", jobTitle: "Engineer", startDate: "2020-03" },
+      { company: "Beta", jobTitle: "Analyst", startDate: "2023-10" },
+    ];
+  rows.forEach(
+    (row, i) => (f.w.avatureField(row, "Company").value = jobs[1 - i].company),
+  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await f.w.avatureFillApplication({ jobData: jobs }, f.root);
+    rows.forEach((row, i) => {
+      assert.equal(
+        f.w.avatureField(row, "Position title").value,
+        jobs[1 - i].jobTitle,
+      );
+      assert.equal(
+        f.w.avatureField(row, "Start date").value,
+        jobs[1 - i].startDate,
+      );
+    });
+  }
+});
+test("ambiguous employer and occupied unidentified rows preserve edits and stop navigation", async (t) => {
+  for (const label of ["Company", "Start date"]) {
+    const f = fixture(
+      t,
+      `<div class="datasetField">${work()}<button class="action--add" type="button">Add</button></div>`,
+    );
+    const row = f.root.querySelector(".datasetField__row");
+    f.w.avatureField(row, label).value =
+      label === "Company" ? "Same employer" : "2020-03";
+    let added = 0;
+    f.root.querySelector("button").onclick = () => added++;
+    const result = await f.w.avatureFillApplication(
+      {
+        jobData: ["First", "Second"].map((jobTitle) => ({
+          company: "Same employer",
+          jobTitle,
+        })),
+      },
+      f.root,
+    );
+    assert.ok(result.hold);
+    assert.equal(f.w.avatureField(row, "Position title").value, "");
+    assert.equal(added, 0);
+  }
+});
+test("an end of attendance or a future day this month does not supply a year received", async (t) => {
+  const f = fixture(t, `<div class="datasetField">${education()}</div>`);
+  f.w.jobsFormatToday = () => "2026-11-17";
+  await f.w.avatureFillApplication(
+    {
+      educationData: [
+        { school: "Attendance only", endDate: "2020-05" },
+        { school: "Later this month", graduationDate: "2026-11-30" },
+        { school: "Graduated today", graduationDate: "2026-11-17" },
+      ],
+    },
+    f.root,
+  );
+  assert.equal(f.w.avatureField(f.root, "University").value, "Graduated today");
 });
