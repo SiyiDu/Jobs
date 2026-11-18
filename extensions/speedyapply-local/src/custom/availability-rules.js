@@ -17,7 +17,7 @@ export function initializeAvailabilityRules() {
         "^" +
           apology +
           subject +
-          " (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?$|^(?:job(?: posting| requisition)?|position) not found[.!]?$|^Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\\.$",
+          " (?:is no longer available|has been (?:closed|filled)|has expired|does not exist|was not found)[.!]?$|^(?:job(?: posting| requisition)?|position) not found[.!]?$|^Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\\.$",
         "i",
       ),
       applications_closed: new RegExp(
