@@ -217,7 +217,6 @@ for (const [name, queue, run] of [
     w.JobsSubmissionGuard = { allowed: () => queue, guard: (check) => check };
     Object.assign(w, {
       jobsFormatFullName: () => "Ada",
-      jobsFormatToday: () => "2026-09",
       jobsProfileWebsiteEntries: () => [],
       jobsFindXPath: (path) =>
         w.document.evaluate(path, w.document, null, 9, null).singleNodeValue,
@@ -234,6 +233,7 @@ for (const [name, queue, run] of [
             employmentData: {},
           },
           () => run,
+          root,
         ),
     );
     assert.equal(removals, 0);
