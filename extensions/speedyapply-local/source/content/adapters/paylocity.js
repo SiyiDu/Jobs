@@ -1,6 +1,7 @@
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
+import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
@@ -45,7 +46,11 @@ async function paylocityFillDisclosures(employment) {
 async function paylocityFillInformationPage(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  await section(`resume`, () => paylocityUploadResume(profile.resumeData));
+  const upload = await section(`resume`, () =>
+    paylocityUploadResume(profile.resumeData, canProceed),
+  );
+  if (upload === null || upload?.hold || !JobsPageActions.live(canProceed))
+    return upload || { hold: "resume_upload_unconfirmed" };
   await section(`personal`, () => paylocityFillPersonalInformation(profile));
   await section(`employment`, () =>
     paylocityFillEmploymentHistory(profile.jobData, canProceed),
@@ -171,7 +176,23 @@ async function paylocityFillEducationHistory(
   );
 }
 // The resume is uploaded as an attachment only, not used to prefill the form.
-async function paylocityUploadResume(resume) {
+async function paylocityUploadResume(resume, canProceed = () => true) {
+  const input = /** @type {HTMLInputElement|null} */ (
+    document.querySelector("#btn-resume")
+  );
+  const widget = input || document.querySelector("#remove-resume");
+  if (!widget) return;
+  const region = widget.closest(".section-wrapper") || widget.parentElement;
+  const reader = JobsControlFields.create(document);
+  const hold = { hold: "resume_upload_unconfirmed" };
+  const rejected = () => {
+    const error = region?.querySelector(".form-error .type-footnote.show");
+    return error && reader.visible(error);
+  };
+  if (!input) return rejected() ? hold : undefined;
+  const selected = input.files?.[0];
+  if (!selected && !resume?.resumeBase64) return;
+  const filename = selected?.name || resume.fileName;
   await JobsFormPipeline.bind([
     {
       name: "fill-from-resume",
@@ -179,12 +200,28 @@ async function paylocityUploadResume(resume) {
       checked: false,
     },
   ]);
-  if (!resume?.resumeBase64) return;
-  jobsUploadResume(resume, `#btn-resume`);
-  await JobsDOMWait.until(
-    () => jobsFindXPath(`//div[contains(text(), '${resume.fileName}')]`),
+  if (!JobsPageActions.live(canProceed) || !input.isConnected) return hold;
+  if (!selected) jobsUploadResume(resume, () => input);
+  // The uploaded state replaces the picker with a filename and a Remove
+  // button. A selection or an error message containing the name is not an ACK.
+  const outcome = await JobsDOMWait.until(
+    () => {
+      if (!JobsPageActions.live(canProceed) || !region?.isConnected)
+        return hold;
+      if (rejected()) return hold;
+      const remove = region.querySelector("#remove-resume");
+      const label = remove?.closest(".rounded-box")?.querySelector(".no-wrap");
+      return remove &&
+        reader.visible(remove) &&
+        label &&
+        reader.visible(label) &&
+        label.textContent.trim() === filename
+        ? { ready: true }
+        : null;
+    },
     { timeout: 30000 },
   );
+  if (!outcome?.ready) return hold;
 }
 async function paylocityFillPersonalInformation(profile) {
   const address = profile.addressData,
