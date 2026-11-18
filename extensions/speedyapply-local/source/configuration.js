@@ -14,6 +14,7 @@ export const applicationMatches = [
   "*://*.successfactors.com/*",
   "*://*.successfactors.eu/*",
   "*://*.sapsf.com/*",
+  "*://*.sapsf.eu/*",
   "*://*.icims.com/*",
   "*://*.icims.eu/*",
   "*://apply.workable.com/*",

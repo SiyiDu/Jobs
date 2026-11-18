@@ -839,6 +839,35 @@ test("receipt-only platforms start independently, publish confirmation, and neve
     assert(script.matches.includes(pattern), pattern);
 });
 
+test("every supported SuccessFactors domain loads its packaged content script directly", async (t) => {
+  const h = await fixture(t, {
+    url: "https://career55.sapsf.eu/career?company=fixture",
+  });
+  const route = h.api.jobsAdapterRoutes.find(
+    (row) => row.id === "successfactors",
+  );
+  const directory = (await nativePackage()).stage;
+  const manifest = JSON.parse(
+    await fs.readFile(directory + "/manifest.json", "utf8"),
+  );
+  const runtime = manifest.content_scripts.find((row) =>
+    row.js.includes("custom/runtime-bundle.js"),
+  );
+  for (const domain of [
+    "successfactors.com",
+    "successfactors.eu",
+    "sapsf.com",
+    "sapsf.eu",
+  ]) {
+    assert(
+      route.pattern.test(
+        "https://career55." + domain + "/career?company=fixture",
+      ),
+    );
+    assert(runtime.matches.includes("*://*." + domain + "/*"), domain);
+  }
+});
+
 test("Comeet sharing frames never enter the application flow or publish competing progress", async (t) => {
   for (const host of ["www.comeet.co", "www.comeet.com"]) {
     const h = await fixture(t, {
