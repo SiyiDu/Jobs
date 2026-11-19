@@ -314,6 +314,7 @@ test("saved-answer confirmation shows the employer question and the change besid
     question: "已保存的回答",
     originalQuestion: "Could you legally begin work immediately?",
     source: "待你确认",
+    savedAnswerConfirmation: true,
     answer: "是",
     reviewState: "pending",
     reason: "上次确认后，工作许可资料已变动。",

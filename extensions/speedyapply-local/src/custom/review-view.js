@@ -535,7 +535,8 @@ export function createReviewView({
         wrapper.append(hint, error);
         items.set(row.id, (item = wrapper));
       }
-      const confirming = row.source === "待你确认";
+      const confirming =
+        row.savedAnswerConfirmation === true && row.source === "待你确认";
       item.querySelector(".question").textContent =
         confirming && row.originalQuestion
           ? row.originalQuestion

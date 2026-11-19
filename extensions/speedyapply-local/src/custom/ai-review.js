@@ -430,6 +430,9 @@ export function initializeAiReview() {
             question: item.questionZh || item.question,
             originalQuestion: item.question,
             evidence: item.evidence,
+            ...(item.source === "saved" && item.needsConfirmation
+              ? { savedAnswerConfirmation: true }
+              : {}),
             // Only a value that was already there and then changed is news;
             // filling a blank or answering in this card is not. A withdrawn
             // all-companies answer the website still holds is named first.
