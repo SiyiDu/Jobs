@@ -1,6 +1,7 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
+import { nativeValidationError } from "./completion-issues.js";
 
 export var JobsATSChoiceControls;
 let initialized = false;
@@ -81,6 +82,10 @@ export function initializeAtsChoiceControls() {
     }
     function labelText(node) {
       if (!node) return "";
+      const caption = node.querySelector(
+        ':scope > [data-automation-id$="-label-span"]',
+      );
+      if (caption) return text(caption.textContent);
       const clone = node.cloneNode(true);
       clone
         .querySelectorAll('input,textarea,select,ul,[role="listbox"]')
@@ -169,16 +174,17 @@ export function initializeAtsChoiceControls() {
       if (node.matches(".atsx-select")) return "tiktok-dropdown";
       if (
         node.matches(
-          '[data-automation-id^="public-site-address-"][data-automation-id$="-input-base"]',
+          '.pcty-input-select-full-container[data-automation-id$="-input-base"],[data-automation-id^="public-site-address-"][data-automation-id$="-input-base"]',
         ) &&
         node.querySelector("input")
       )
         return "paylocity-search";
       if (
         node.matches("div[id]") &&
-        /^(?:info\.|acknowledgements\.|workHistory\.mayWeContactSupervisor\.|educationHistory\.(?:type|didYouGraduate|degreeId)\.)/.test(
-          node.id,
-        ) &&
+        (node.matches('.rw-dropdownlist[role="combobox"][data-for]') ||
+          /^(?:info\.|acknowledgements\.|workHistory\.mayWeContactSupervisor\.|educationHistory\.(?:type|didYouGraduate|degreeId)\.)/.test(
+            node.id,
+          )) &&
         // react-widgets renders its list inside the control only once opened.
         (node.querySelector("ul,li") || node.matches(".rw-dropdownlist"))
       )
@@ -437,7 +443,10 @@ export function initializeAtsChoiceControls() {
         invalid: group.some(
           (item) =>
             item.getAttribute("aria-invalid") === "true" ||
-            (item.willValidate && !item.validity.valid),
+            nativeValidationError(
+              item,
+              kind === "paylocity-search" && item === searchInput(node),
+            ),
         ),
         readable: !unknownMonth,
         supported:
@@ -510,6 +519,8 @@ export function initializeAtsChoiceControls() {
           try {
             return await JobsControlFields.writeText(input, answer, {
               canProceed: current,
+              blur: false,
+              waitForRender: false,
             });
           } finally {
             entry.writing = false;
@@ -656,12 +667,14 @@ export function initializeAtsChoiceControls() {
         if (container === null) return null;
         remember(container);
         if (intent !== "options" || answer)
-          await h.write(answer, `${containerXPath}//input`, true);
+          await h.write(answer, `${containerXPath}//input`);
         if (!current()) return null;
-        h.dispatch(h.find(`${containerXPath}//input`));
-        const lists = await h.waitCss(listSelector);
-        if (!current() || !lists[0]) return null;
-        const nodes = lists[0].querySelectorAll(".ListItemEven,.ListItemOdd");
+        if (container.getAttribute("aria-expanded") !== "true")
+          h.dispatch(h.find(`${containerXPath}//input`));
+        const nodes = await h.waitCss(
+          `${listSelector} :is(.ListItemEven,.ListItemOdd,[role="option"])`,
+        );
+        if (!current()) return null;
         if (intent === "options") return optionsResult(allowed(nodes));
         return chooseOption(pick(nodes), h.dispatch);
       }

@@ -83,6 +83,10 @@ async function paylocityFillEmploymentHistory(
         find: `${group}//textarea[@data-for='Responsibilities']`,
         answer: entry.description,
       },
+      ...paylocityAddressFields(
+        `public-candidate-work-history-address-${index}`,
+        JobsProfileAnswers.historyLocation(entry),
+      ),
       {
         name: "start-date",
         find: `${group}//input[@data-automation-id='txt-workHistory-startDate-${index}']`,
@@ -99,7 +103,10 @@ async function paylocityFillEmploymentHistory(
         name: "current",
         find: () =>
           document.getElementById(`workHistory.currentlyWorkingHere.${index}`),
-        checked: entry.currentlyWorkHere === true ? true : undefined,
+        checked:
+          typeof entry.currentlyWorkHere === "boolean"
+            ? entry.currentlyWorkHere
+            : undefined,
       },
       {
         name: "contact-supervisor",
@@ -146,7 +153,7 @@ async function paylocityFillEducationHistory(
         {
           name: "gpa",
           find: `${group}//input[@data-automation-id='educationHistoryGpa${index}']`,
-          answer: entry.gpa,
+          answer: answers.resolve("GPA", { educationData: [entry] })?.answer,
         },
         {
           name: "graduated",
@@ -223,11 +230,51 @@ async function paylocityUploadResume(resume, canProceed = () => true) {
   );
   if (!outcome?.ready) return hold;
 }
-async function paylocityFillPersonalInformation(profile) {
-  const address = profile.addressData,
-    answers = JobsProfileAnswers,
+function paylocityAddressFields(prefix, address) {
+  const answers = JobsProfileAnswers,
     search = (name) =>
-      `//div[@data-automation-id='public-site-address-${name}-input-base']`;
+      `//div[@data-automation-id='${prefix}-${name}-input-base']`;
+  return [
+    {
+      name: "country",
+      find: search(`country`),
+      answer: answers.countrySpec(address.country),
+    },
+    {
+      // A street search: choosing the Profile's suggestion also fills the
+      // city, region and postal code the page derives from it.
+      name: "address1",
+      find: `[data-automation-id='${prefix}-address-1']`,
+      answer: answers.streetAddressSpec(address),
+    },
+    {
+      name: "address2",
+      find: `[data-automation-id='${prefix}-address-2']`,
+      answer: address.line2,
+    },
+    {
+      name: "city",
+      find: `//input[@data-automation-id='${prefix}-city' or @data-automation-id='${prefix}-locality']`,
+      answer: address.city,
+    },
+    {
+      name: "postal-code",
+      find: `//input[@data-automation-id='${prefix}-zip' or @data-automation-id='${prefix}-postal-code']`,
+      answer: address.postalCode,
+    },
+    {
+      name: "state",
+      find: search(`us-state`),
+      answer: answers.regionSpec(address.state, address.country),
+    },
+    {
+      name: "county",
+      find: `[data-automation-id='${prefix}-county']`,
+      answer: address.county,
+    },
+  ];
+}
+async function paylocityFillPersonalInformation(profile) {
   await JobsFormPipeline.bind([
     {
       name: "first-name",
@@ -259,38 +306,7 @@ async function paylocityFillPersonalInformation(profile) {
       find: `[data-automation-id='infoPhone']`,
       answer: profile.contactData.phoneNumber,
     },
-    {
-      name: "country",
-      find: search(`country`),
-      answer: answers.countrySpec(address.country),
-    },
-    {
-      // A street search: choosing the Profile's suggestion also fills the
-      // city, region and postal code the page derives from it.
-      name: "address1",
-      find: `[data-automation-id='public-site-address-address-1']`,
-      answer: answers.streetAddressSpec(address),
-    },
-    {
-      name: "address2",
-      find: `[data-automation-id='public-site-address-address-2']`,
-      answer: address.line2,
-    },
-    {
-      name: "city",
-      find: `//input[@data-automation-id='public-site-address-city' or @data-automation-id='public-site-address-locality']`,
-      answer: address.city,
-    },
-    {
-      name: "postal-code",
-      find: `//input[@data-automation-id='public-site-address-zip' or @data-automation-id='public-site-address-postal-code']`,
-      answer: address.postalCode,
-    },
-    {
-      name: "state",
-      find: search(`us-state`),
-      answer: answers.regionSpec(address.state, address.country),
-    },
+    ...paylocityAddressFields("public-site-address", profile.addressData),
     {
       name: "linkedin",
       find: `[data-automation-id='infoLinkedIn']`,

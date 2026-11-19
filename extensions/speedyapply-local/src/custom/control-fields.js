@@ -884,8 +884,10 @@ export function initializeControlFields() {
             ? (details.writable ?? details.supported) === true
             : supported;
           if (!label) supported = false;
+          const siteState = platform.fieldState?.(node, ctx);
           const required =
-            details?.requiredKnown === true
+            siteState?.required === true ||
+            (details?.requiredKnown === true
               ? details.required === true
               : oracle?.required === true ||
                 details?.required === true ||
@@ -899,31 +901,33 @@ export function initializeControlFields() {
                     other.getAttribute("aria-required") === "true",
                 ) ||
                 markedRequired(node, platform, label, labelled(node)) ||
-                !!platform.required?.(node, ctx);
+                !!platform.required?.(node, ctx));
           const conflictingYesNo =
             choice?.singleYesNo &&
             Array.isArray(value) &&
             value.length > 1 &&
             options.length === 2 &&
             options.every((option) => /^(yes|no)$/i.test(option.label));
-          const invalid = details
-            ? details.invalid === true
-            : oracle?.invalid === true ||
-              facts?.invalid === true ||
-              !!conflictingYesNo ||
-              !!(parts && value && !calendarDate(value)) ||
-              node.closest('[aria-invalid="true"]') != null ||
-              group.some(
-                (other) =>
-                  other.getAttribute("aria-invalid") === "true" ||
-                  nativeValidationError(
-                    other,
-                    empty(value) ||
-                      (choice?.requiredAsGroup &&
-                        Array.isArray(value) &&
-                        value.length > 0),
-                  ),
-              );
+          const invalid =
+            siteState?.invalid === true ||
+            (details
+              ? details.invalid === true
+              : oracle?.invalid === true ||
+                facts?.invalid === true ||
+                !!conflictingYesNo ||
+                !!(parts && value && !calendarDate(value)) ||
+                node.closest('[aria-invalid="true"]') != null ||
+                group.some(
+                  (other) =>
+                    other.getAttribute("aria-invalid") === "true" ||
+                    nativeValidationError(
+                      other,
+                      empty(value) ||
+                        (choice?.requiredAsGroup &&
+                          Array.isArray(value) &&
+                          value.length > 0),
+                    ),
+                ));
           // Declared optional blanks are not missing answers: a rule may fill
           // them, but they never trigger supplemental AI.
           const skipSupplement =
@@ -965,6 +969,7 @@ export function initializeControlFields() {
             ...(Number.isInteger(educationIndex) ? { educationIndex } : {}),
             requiredKnown:
               required ||
+              typeof siteState?.required === "boolean" ||
               (details
                 ? details.requiredKnown === true
                 : readable ||

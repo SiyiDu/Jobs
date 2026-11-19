@@ -118,10 +118,12 @@ export function fieldSemantics(
 ) {
   const description = fieldDescription(node, group, scope, platform, visible);
   const section =
+    platform.section?.(node) ||
     node
       .closest('section[aria-label],[role="region"][aria-label]')
       ?.getAttribute("aria-label")
-      ?.trim() || "";
+      ?.trim() ||
+    "";
   if (section)
     description.description =
       `Section: ${section}\n${description.description || ""}`.trim();

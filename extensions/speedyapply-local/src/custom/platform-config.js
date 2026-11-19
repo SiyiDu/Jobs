@@ -23,6 +23,63 @@ export function initializePlatformConfig() {
     const workdayListbox =
       'button[aria-haspopup="listbox"],button[data-jobs-component="workday-listbox"]';
     const greenhouseGroup = '[id^="question_"][id$="[]"]';
+    const paylocityRecord = (node) =>
+      node.closest(".work-history-group,.education-history-group");
+    const paylocity = {
+      fieldScope: paylocityRecord,
+      section(node) {
+        const record = paylocityRecord(node);
+        if (record) {
+          const work = record.matches(".work-history-group");
+          const heading =
+            text(record.querySelector(".section-heading")?.textContent) ||
+            (work ? "Work History" : "Education History");
+          const subject = record.querySelector(
+            work
+              ? 'input[data-automation-id^="workHistoryCompanyName"]'
+              : 'input[data-automation-id^="educationHistoryName"]',
+          )?.value;
+          return [heading, text(subject)]
+            .filter(Boolean)
+            .join(" — ")
+            .slice(0, 300);
+        }
+        if (node.closest('[data-automation-id="public-site-address"]'))
+          return "Applicant address";
+      },
+      question(node, grouped, ctx) {
+        const control = grouped
+          ? node.closest('[role="radiogroup"]') || node
+          : node;
+        const caption = control
+          .closest("label")
+          ?.querySelector(':scope > [data-automation-id$="-label-span"]');
+        const groupLabel = node
+          .closest(".form-group")
+          ?.querySelector(":scope > label");
+        return (
+          ctx.textOnly(caption) ||
+          node.getAttribute("data-for") ||
+          ctx.labelled(node) ||
+          ctx.textOnly(groupLabel) ||
+          undefined
+        );
+      },
+      fieldState(node, ctx) {
+        const group = node.closest(".form-group");
+        if (!group) return;
+        const error = group.querySelector(":scope > .type-footnote.show");
+        return {
+          required: group.classList.contains("form-required"),
+          invalid:
+            group.classList.contains("form-error") &&
+            !!error &&
+            ctx.visible(error) &&
+            !!text(error.textContent),
+        };
+      },
+      errorSelector: ".form-error > .type-footnote.show",
+    };
     const dayforceRecord = (node) =>
       node?.closest(
         'form[test-id="workhistory-record"],form[test-id="educationhistory-record"]',
@@ -953,6 +1010,7 @@ export function initializePlatformConfig() {
     Object.freeze(structure);
     const entries = /** @type {Array<[string,RegExp,object]>} */ ([
       ["dayforce", /(^|\.)dayforcehcm\.com$/, dayforce],
+      ["paylocity", /(^|\.)paylocity\.com$/, paylocity],
       ["workday", /\.(myworkdayjobs|myworkdaysite)\.com$/, workday],
       ["icims", /(^|\.)icims\.com$/, icims],
       ["jazzhr", /(^|\.)(applytojob|theresumator)\.com$/, jazzhr],
