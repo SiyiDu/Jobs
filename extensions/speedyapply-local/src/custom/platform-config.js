@@ -696,7 +696,8 @@ export function initializePlatformConfig() {
       breezy: {
         root: ".application-container",
         next: 'button[ng-click="nextSection()"]',
-        submit: 'button[ng-click="apply()"]',
+        submit:
+          'button[ng-click="apply()"], form[ng-submit="apply()"] .apply-button button[type="submit"]',
       },
       comeet: {
         confirmation:

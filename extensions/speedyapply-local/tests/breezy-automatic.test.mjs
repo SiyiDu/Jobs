@@ -19,14 +19,19 @@ const adapter = await read("source/content/adapters/breezy.js");
 const shared = await read("source/content/shared/dom-controls.js");
 const capture = await read("source/content/shared/response-capture.js");
 const question = `<div class="questionnaire-section"><li class="question"><div><h3>What excites you about Lava?<span>*</span></h3><textarea name="motivation" required></textarea></div></li><li class="question"><div class="multiplechoice"><h3>Are you willing to work onsite in New York City 4-5 days a week?<span>*</span></h3><ul class="options"><li class="option"><input type="checkbox" name="onsite" required><span>Yes</span></li><li class="option"><input type="checkbox" name="onsite" required><span>No</span></li></ul></div></li></div>`;
-function fixture(t, html = question) {
+function fixture(
+  t,
+  html = question,
+  navigation = '<button ng-click="apply()">提交申请</button>',
+) {
   const attached =
     '<div class="file-input-container"><input name="cResume" type="file" hidden><a ng-if="candidate.resume.file_name">Fixture.pdf</a></div><div class="resume"><span ng-if="!uploadingResume && candidate.resume.file_name">Attached</span></div>';
   const dom = new JSDOM(
     '<style>.ng-hide{display:none}</style><div class="application-container">' +
       html +
       attached +
-      '<button ng-click="apply()">提交申请</button></div>',
+      navigation +
+      "</div>",
     {
       url: "https://fixture.breezy.hr/p/example/apply",
       runScripts: "outside-only",
@@ -218,6 +223,46 @@ test("autoSubmit off fills required gaps without clicking Submit", async (t) => 
   assert.equal(f.submits(), 0);
   assert.equal(f.doc.querySelector("[name=cEmail]").value, "test@example.com");
 });
+for (const autoSubmit of [false, true]) {
+  test(`Breezy form-bound submission follows autoSubmit=${autoSubmit} and records only an actual attempt`, async (t) => {
+    const f = fixture(
+      t,
+      '<form ng-submit="search()"><div class="apply-button"><button type="submit">Search</button></div></form>',
+      '<form ng-submit="apply()"><label>Email<input name="cEmail" type="email" required></label><ul class="navigation-buttons"><li class="apply-button"><button type="submit">发送申请</button></li></ul></form>',
+    );
+    const form = f.doc.querySelector('form[ng-submit="apply()"]');
+    let submissions = 0;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submissions++;
+    });
+    const attempts = [];
+    const phases = [];
+    f.w.jobsFormatFullName = () => "Test Person";
+    f.w.jobsMountManualAnswerControls = async () => {};
+    f.w.jobsSaveApplicationRecord = async (record) =>
+      attempts.push(record.jobsSyncProof);
+    await f.w.breezyRunApplication({
+      getProfile: async () => f.profile,
+      setMessage: (phase) => phases.push(phase),
+      autofillSettings: {
+        autoSubmit,
+        autoClickNextPage: true,
+        saveApplications: true,
+      },
+      ctx: {},
+    });
+    assert.equal(form.elements.cEmail.value, f.profile.contactData.email);
+    assert.equal(f.submits(), 0, "the unrelated form was never clicked");
+    assert.equal(submissions, autoSubmit ? 1 : 0);
+    if (!autoSubmit) {
+      assert.equal(phases.at(-1), "ready-submit");
+      assert.deepEqual(attempts, []);
+      form.querySelector("button").click();
+    }
+    assert.deepEqual(attempts, ["submit_attempt"]);
+  });
+}
 test("localized history keeps parsed entries and dates, only repairing matching empty fields", async (t) => {
   const f = fixture(
     t,

@@ -335,12 +335,12 @@ async function breezyTrackApplication(record = true) {
       ``,
     companyLink = url.match(/^(https:\/\/[^\s]+\.breezy\.hr)/)?.[1] || ``;
   jobsTrackApplicationOnUnload(
-    `//button[@ng-click='apply()']`,
+    JobsPlatformConfig.structure.breezy.submit,
     jobTitle,
     jobLink,
     companyLink,
     ``,
-    true,
+    false,
     undefined,
     undefined,
     record,
