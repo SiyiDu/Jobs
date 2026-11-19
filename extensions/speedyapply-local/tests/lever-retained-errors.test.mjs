@@ -368,7 +368,21 @@ for (const obstacle of [
         );
       if (obstacle === "new-banner")
         f.error.textContent = "New server rejection";
-      await f.w.JobsAIReview.confirm();
+      const confirmation = f.w.JobsAIReview.confirm();
+      if (obstacle === "captcha") {
+        try {
+          assert(
+            await f.w.JobsDOMWait.until(
+              () => f.phases.includes("human-verification-submit"),
+              { timeout: 3000 },
+            ),
+          );
+          assert.equal(f.clicks(), 0);
+        } finally {
+          f.w.dispatchEvent(new f.w.Event("pagehide"));
+        }
+      }
+      await confirmation;
       assert.equal(f.clicks(), 0);
       assert.equal(
         f.messages.some((m) => m.type === "jobs:submission-attempted"),
