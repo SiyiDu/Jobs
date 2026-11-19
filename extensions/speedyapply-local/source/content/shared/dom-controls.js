@@ -81,6 +81,7 @@ async function jobsFillAccount(
     onFields = (_nodes) => {},
     overwrite = false,
     emailOnly = false,
+    allowConsent = !emailOnly,
   } = {},
 ) {
   const signal = pageLifecycle;
@@ -108,15 +109,18 @@ async function jobsFillAccount(
   for (const { node, value, checked, spec, topic } of located) {
     if (!live()) break;
     if (!node) continue;
+    if (topic === "consent") {
+      if (!allowConsent) continue;
+      node.dataset.jobsTopic = topic;
+      await fillAccountConsent(node, live);
+      continue;
+    }
     if (
       emailOnly &&
       (node.type === "password" || topic || checked !== undefined || spec)
     )
       continue;
-    if (topic === "consent") {
-      node.dataset.jobsTopic = topic;
-      await fillAccountConsent(node, live);
-    } else if (checked !== undefined)
+    if (checked !== undefined)
       await JobsControlFields.writeChecked(node, checked, { canProceed: live });
     else if (spec)
       await JobsControlFields.chooseSpec(node, spec, {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 import { storage } from "./helpers/account-flow.mjs";
 import { signInAttempt } from "../src/custom/application-run.js";
+import { bindAnswerEvidence } from "../src/custom/answer-proof.js";
 
 const account = {
   accountEmail: "applicant@example.test",
@@ -120,6 +121,54 @@ for (const scenario of [
     await p.run();
     assert.equal(p.clicks, 1);
     assert.equal(p.phases.at(-1), "ready-account");
+  });
+}
+
+for (const [scenario, authorized, autoNext, clicks] of [
+  ["authorized consent", true, true, 1],
+  ["unresolved consent", false, true, 0],
+  ["manual Next", true, false, 0],
+]) {
+  test(`iCIMS identify with a required privacy checkbox: ${scenario}`, async (t) => {
+    const p = await identifyPage(t, {
+      frame: true,
+      html: form(
+        "Next",
+        '<label><input type="checkbox" id="accept_privacy" aria-required="true">I accept the Privacy Policy</label>',
+      ),
+    });
+    const consent = p.doc.querySelector("#accept_privacy");
+    const button = p.doc.querySelector("#enterEmailSubmitButton");
+    button.disabled = true;
+    consent.addEventListener("change", () => {
+      button.disabled = !consent.checked;
+    });
+    const questions = [];
+    p.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type !== "jobs:account-consents") return p.send(message);
+      assert(!JSON.stringify(message).includes(account.accountEmail));
+      assert(!JSON.stringify(message).includes(account.accountPassword));
+      const [field] = message.fields;
+      questions.push(field.question);
+      const bound = { id: "fixture", lastSync: "v1" };
+      const answer = {
+        fieldId: field.fieldId,
+        kind: authorized ? "answer" : "unknown",
+        value: authorized ? true : null,
+        binding: { profileId: bound.id, profileVersion: bound.lastSync, field },
+      };
+      return { data: { answers: [bindAnswerEvidence(answer, field, bound)] } };
+    };
+    await p.run(autoNext);
+    assert.deepEqual(questions, ["I accept the Privacy Policy"]);
+    assert.equal(consent.checked, authorized);
+    assert.equal(p.messages.length, clicks);
+    assert.equal(p.clicks, clicks);
+    if (clicks) {
+      await p.run();
+      assert.equal(p.clicks, 1);
+      assert.equal(questions.length, 1);
+    }
   });
 }
 

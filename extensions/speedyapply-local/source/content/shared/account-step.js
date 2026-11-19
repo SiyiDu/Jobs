@@ -215,6 +215,7 @@ export async function runAccountStep({
     {
       overwrite: !!state?.flow?.force,
       emailOnly,
+      allowConsent: !emailOnly || kind === "identify",
     },
   );
   if (!live()) return;
