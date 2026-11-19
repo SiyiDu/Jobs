@@ -899,6 +899,37 @@ test("human verification completion and expiration refresh status without contin
 const verificationForm =
   '<label>Answer<input required value="Ready"></label><div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea hidden name="g-recaptcha-response"></textarea></div>';
 
+test("an otherwise automatically confirmable answer still submits once after verification", async () => {
+  const h = setup(verificationForm.replace(' value="Ready"', ""));
+  h.w.chrome.storage.local = {
+    get: async () => ({ settings: { autofillSettings: { autoSubmit: true } } }),
+  };
+  const reservations = [];
+  h.w.JobsSubmissionGuard = {
+    verify() {},
+    allowed: () => true,
+    guard: (check) => check,
+    beforeNavigate: (action) => reservations.push(action),
+    clickNavigate: (_action, button) => (button.click(), true),
+  };
+  try {
+    const task = h.run({ action: "submit" });
+    await until(() => h.requests.length === 1);
+    h.reply();
+    await until(() => h.phases.includes("human-verification-submit"));
+    assert.equal(h.w.document.querySelector("input").value, "Answer");
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.deepEqual(reservations, []);
+    h.w.document.querySelector("textarea").value = "synthetic-response";
+    assert.equal(await task, true);
+    assert.deepEqual(reservations, ["submit"]);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.clicks(), 1);
+  } finally {
+    h.close();
+  }
+});
+
 for (const scenario of [
   "verified",
   "disabled",
