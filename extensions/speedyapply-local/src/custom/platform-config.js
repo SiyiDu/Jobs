@@ -1014,6 +1014,37 @@ export function initializePlatformConfig() {
       ["workday", /\.(myworkdayjobs|myworkdaysite)\.com$/, workday],
       ["icims", /(^|\.)icims\.com$/, icims],
       ["jazzhr", /(^|\.)(applytojob|theresumator)\.com$/, jazzhr],
+      [
+        "jobvite",
+        /^jobs\.jobvite\.com$/,
+        {
+          selectors: "fieldset.jv-input-group",
+          choiceGroup(node, ctx) {
+            if (!node.matches("fieldset.jv-input-group")) return null;
+            // Jobvite shows the label and its icon; the native radio holds the value.
+            const group = Array.from(
+              node.querySelectorAll(
+                ':scope > label.jv-input-group-row > input[type="radio"]',
+              ),
+            ).filter(
+              (input) =>
+                ctx.visible(input.parentElement) &&
+                (!input.matches(":disabled") || input.checked),
+            );
+            return group.length ? { exclusive: true, group } : null;
+          },
+          section(node) {
+            for (
+              let item = node.closest(".jv-prescreen-element");
+              item;
+              item = item.previousElementSibling
+            ) {
+              if (item.matches(".jv-prescreen-element-sectiontitle"))
+                return text(item.querySelector("h4")?.textContent);
+            }
+          },
+        },
+      ],
       ["greenhouse", /(^|\.)greenhouse\.io$/, greenhouse],
       ["ashby", /^jobs\.ashbyhq\.com$/, ashby],
       ["rippling", /^ats\.rippling\.com$/, { label: ripplingFieldLabel }],

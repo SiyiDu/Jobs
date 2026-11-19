@@ -475,6 +475,100 @@ test("Jobvite numeric radio values are selected from labels, and unrelated quest
   }
 });
 
+test("Jobvite scans styled radio rows, keeps manual selections and includes revealed groups in readiness", async () => {
+  const section = (title) =>
+    `<div class="jv-prescreen-element jv-prescreen-element-sectiontitle"><h4>${title}</h4></div>`;
+  const group = (name, title, labels) =>
+    `<div class="jv-prescreen-element"><fieldset class="jv-input-group" id="${name}"><legend>${title}</legend>${labels
+      .map(
+        (label, i) => `<label class="jv-input-group-row" for="${name}-${i}">
+        <i role="radio" aria-selected="false"></i>${label}
+        <input style="display:none" id="${name}-${i}" name="${name}" type="radio" value="${i}" required>
+      </label>`,
+      )
+      .join("")}</fieldset></div>`;
+  const raceOption = "Category B - the full description shown beside the icon";
+  const h = harness(
+    section("Background") +
+      group(
+        "identity",
+        "Do you identify with this community regardless of race?",
+        ["Yes", "No", "Decline to Self Identify"],
+      ) +
+      group("category", "Which category applies?", ["Category A", raceOption]) +
+      section("Service classification") +
+      group("service", "Choose One", [
+        "Classification A",
+        "Classification B",
+        "Decline",
+      ]),
+    "https://jobs.jobvite.com/example/job/fixture/apply",
+  );
+  try {
+    const controls = h.w.JobsControlFields;
+    const reader = controls.create(h.doc, () => h.doc.querySelector("form"), {
+      write: true,
+    });
+    const category = h.doc.getElementById("category");
+    category.parentElement.hidden = true;
+    h.doc.getElementById("service-2").checked = true;
+    h.doc
+      .getElementById("service-2")
+      .parentElement.querySelector("i")
+      .setAttribute("aria-selected", "true");
+    const [identity, service] = reader.scan();
+    assert.deepEqual(
+      Array.from(reader.scan(), (r) => r.node.id),
+      ["identity", "service"],
+    );
+    assert.equal(identity.public.completion, "required-empty");
+    assert.equal(service.public.question, "Choose One");
+    assert.equal(service.public.section, "Service classification");
+    assert.equal(reader.response(service).response, "Decline");
+    assert.equal(
+      await controls.chooseSpec(service.node, "Classification A"),
+      null,
+    );
+    h.w.eval(await adapter("jobvite", "jobviteFillDisclosures"));
+    await h.w.jobviteFillDisclosures({
+      employmentData: { ethnicity: "I choose not to disclose" },
+      nameData: {},
+    });
+    assert.equal(
+      reader.read(identity).public.filled,
+      false,
+      "A mention of race in a different question must not bind the race answer",
+    );
+
+    h.doc.getElementById("identity-1").addEventListener("change", () => {
+      category.parentElement.hidden = false;
+    });
+    await reader.apply(identity, identity.public.options[1].value);
+    const rows = reader.scan();
+    assert.deepEqual(
+      Array.from(rows, (r) => r.node.id),
+      ["identity", "category", "service"],
+    );
+    const race = rows[1];
+    assert.equal(race.public.section, "Background");
+    assert.equal(controls.blocksCompletion(race.public), true);
+    assert.deepEqual(
+      Array.from(race.public.options, (o) => o.label),
+      ["Category A", raceOption],
+    );
+    await reader.apply(race, race.public.options[1].value);
+    assert.equal(h.doc.getElementById("category-1").checked, true);
+    assert.equal(reader.response(reader.field(category)).response, raceOption);
+    assert.equal(h.doc.getElementById("service-2").checked, true);
+    assert.equal(
+      reader.scan().some((r) => controls.blocksCompletion(r.public)),
+      false,
+    );
+  } finally {
+    h.close();
+  }
+});
+
 test("Phenom split ethnicity and race use separate known facts through native options", async () => {
   const h = harness(
     select('id="ethnicity"', ["Hispanic or Latino", "Not Hispanic or Latino"]) +

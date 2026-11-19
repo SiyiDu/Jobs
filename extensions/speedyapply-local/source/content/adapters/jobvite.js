@@ -177,10 +177,9 @@ async function jobviteFillDisclosures(profile) {
     },
     {
       name: "race",
-      find: first(
-        `//legend[contains(text(),'ethnicity') or contains(text(),'race')]/following-sibling::label/input`,
-        `//select[@name='input-race']`,
-      ),
+      // Custom radio legends can mention race while asking a different question.
+      // The shared resolver sees their complete question, section and options.
+      find: "select[name='input-race']",
       answer: eeo(`race`, employment),
     },
     {
