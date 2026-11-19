@@ -144,3 +144,40 @@ test("typed answers: office policy dates are distinguished from work availabilit
     "Yes",
   );
 });
+
+test("relocation resolves preferred destinations when the control reveals its choices", () => {
+  const p = {
+    applicationData: {
+      willingToRelocate: true,
+      preferredLocations: ["Portland, OR", "Madison, WI", "Reno, NV"],
+    },
+  };
+  const options = ["No", "Reno, NV", "Madison, WI", "Madison, AL"];
+  const resolve = (type, options, profile = p) =>
+    api.resolve("Which relocation option applies?", profile, {
+      questionType: "relocation",
+      inputType: type,
+      options,
+    });
+  const result = resolve("combobox", []);
+  assert.equal(api.select(result, options), "Madison, WI");
+  assert.equal(api.select(result, ["Yes", "No"]), "Yes");
+  assert.equal(api.select(result, ["No", "Madison, AL"]), null);
+  assert.equal(
+    api.select(result, ["Madison, Wisconsin, United States"]),
+    "Madison, Wisconsin, United States",
+  );
+  assert.equal(
+    api.select(
+      resolve("combobox", options, {
+        applicationData: { ...p.applicationData, willingToRelocate: false },
+      }),
+      options,
+    ),
+    "No",
+  );
+  assert.deepEqual(
+    Array.from(resolve("select-multiple", options).optionSpec.selections),
+    ["Madison, WI", "Reno, NV"],
+  );
+});

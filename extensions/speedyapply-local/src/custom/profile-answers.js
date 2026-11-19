@@ -1869,6 +1869,39 @@ export function initializeProfileAnswers() {
           return missing("missing_relationship_scope");
         if (rule.residenceAlternative && !value)
           return missing("missing_residence_context");
+        if (
+          value &&
+          rule.topic === "relocation" &&
+          !rule.residenceAlternative
+        ) {
+          const cities = (application.preferredLocations || []).map(
+            locationSpec,
+          );
+          if (cities.length) {
+            const yes = ["Yes", "是", "是的", "Yes 是的", "Yes 是"];
+            const matches = (labels) => [
+              ...new Set(
+                cities
+                  .map((city) => JobsOptionMatch.pick(labels, city)?.label)
+                  .filter(Boolean),
+              ),
+            ];
+            const multiple = context.inputType === "select-multiple";
+            const selected = multiple ? matches(context.options || []) : [];
+            if (multiple && !selected.length && !context.options?.length)
+              return missing("missing_options");
+            const optionSpec = selected.length
+              ? { tiers: [selected], selections: selected, query: "" }
+              : {
+                  tiers: [yes],
+                  query: "",
+                  select: (labels) =>
+                    matches(labels)[0] ||
+                    JobsOptionMatch.pick(labels, yes)?.label,
+                };
+            return answered(selected[0] || "Yes", yes, { optionSpec });
+          }
+        }
         return answered(
           value ? "Yes" : "No",
           value

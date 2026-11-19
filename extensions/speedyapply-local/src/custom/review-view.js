@@ -535,7 +535,11 @@ export function createReviewView({
         wrapper.append(hint, error);
         items.set(row.id, (item = wrapper));
       }
-      item.querySelector(".question").textContent = row.question;
+      const confirming = row.source === "待你确认";
+      item.querySelector(".question").textContent =
+        confirming && row.originalQuestion
+          ? row.originalQuestion
+          : row.question;
       item.querySelector(".answer").textContent = row.answer;
       item.title = row.originalQuestion || row.question;
       const source = item.querySelector(".source");
@@ -566,11 +570,17 @@ export function createReviewView({
       item.querySelector(".error").textContent = row.error || "";
       // A withdrawn all-companies answer the website still holds is named
       // where the person withdrew it, whether or not reasons are shown.
-      item.querySelector(".input-hint").textContent =
-        row.scopeNotice ||
-        (row.editor?.inputType === "number"
-          ? "请填写具体数字；这个字段不接受文字说明。"
-          : "");
+      item.querySelector(".input-hint").textContent = [
+        row.scopeNotice,
+        !showReasons &&
+          confirming &&
+          row.reason !== row.scopeNotice &&
+          row.reason,
+        row.editor?.inputType === "number" &&
+          "请填写具体数字；这个字段不接受文字说明。",
+      ]
+        .filter(Boolean)
+        .join(" ");
       editorFor(item, row);
     }
     for (const row of data.items) {

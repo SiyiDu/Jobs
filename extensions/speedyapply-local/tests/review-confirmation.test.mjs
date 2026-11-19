@@ -305,3 +305,34 @@ test("a failed response cannot override a newer page-level confirmation hold", a
   assert.equal(h.button().disabled, true);
   assert.match(h.status(), /申请页面已变化/);
 });
+
+test("saved-answer confirmation shows the employer question and the change beside the answer", (t) => {
+  const act = async () => ({ ok: true });
+  const h = fixture(t, act);
+  const item = {
+    id: "one",
+    question: "已保存的回答",
+    originalQuestion: "Could you legally begin work immediately?",
+    source: "待你确认",
+    answer: "是",
+    reviewState: "pending",
+    reason: "上次确认后，工作许可资料已变动。",
+  };
+  h.view.show({ ...h.data, items: [item] }, act);
+  assert.equal(
+    h.shadow().querySelector(".question").textContent,
+    item.originalQuestion,
+  );
+  assert.equal(
+    h.shadow().querySelector(".input-hint").textContent,
+    item.reason,
+  );
+  h.view.show(
+    {
+      ...h.data,
+      items: [{ ...item, source: "已保存回答", reviewState: "ready" }],
+    },
+    act,
+  );
+  assert.equal(h.shadow().querySelector(".input-hint").textContent, "");
+});
