@@ -15,7 +15,12 @@ import { JobsOperator } from "./operator-state.js";
 import {
   completionIssues,
   completionIssueLabels,
+  verificationIssue,
 } from "./completion-issues.js";
+import {
+  pendingVerificationWidget,
+  watchHumanVerification,
+} from "./human-verification.js";
 import { reviewShape } from "./automatic-field-policy.js";
 import { locateField } from "./field-location.js";
 import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
@@ -184,6 +189,7 @@ export function initializeAiReview() {
           .catch((error) => note("auto_review_display_failed", error.message));
     };
     function create(root, reader, profileStamp = undefined) {
+      let verificationPending = false;
       const own = {
         id: crypto.randomUUID(),
         root,
@@ -537,7 +543,10 @@ export function initializeAiReview() {
               : own.status),
           action: actionOf(own),
           canConfirm: own.canConfirm,
-          blockers: completionIssues(rows, JobsControlFields.blocksCompletion),
+          blockers: [
+            ...(verificationPending ? [verificationIssue] : []),
+            ...completionIssues(rows, JobsControlFields.blocksCompletion),
+          ],
           items,
           keyAnswers: keyAnswers(own, rows, items),
           expand,
@@ -604,6 +613,8 @@ export function initializeAiReview() {
       own.locate = (id) => {
         if (!root.isConnected || location.href !== own.url)
           return { error: "这份补答已过期，请检查当前页面。" };
+        if (id === verificationIssue.fieldId)
+          return locateField({ node: pendingVerificationWidget(root) });
         const rows = own.rows();
         const [node] = [...own.items].find(([, item]) => item.id === id) || [];
         const outside = own.presentation?.blockers?.some(
@@ -665,6 +676,14 @@ export function initializeAiReview() {
       };
       document.addEventListener("input", refresh, true);
       document.addEventListener("change", refresh, true);
+      const stopVerification = watchHumanVerification(
+        root,
+        (state) => {
+          verificationPending = state.pending;
+          if (active === own) refresh();
+        },
+        true,
+      );
       // A field's 以后所有公司都这样答 choice changed on another surface (beside
       // 生成回答, a confirmed answer): the card and console show it.
       const stopScope = JobsAnswerMemory?.onScopeChange?.((node) => {
@@ -700,6 +719,7 @@ export function initializeAiReview() {
       });
       own.dispose = () => {
         own.recovery.clear();
+        stopVerification();
         observer.disconnect();
         stopScope?.();
         document.removeEventListener("input", refresh, true);

@@ -76,6 +76,7 @@ export function readyPhase(run) {
   // Complete fields cannot resolve a failed operation. A new run or an
   // observed manual continuation owns recovery, never a passive field scan.
   if (retainFailure(run)) return run.phase;
+  if (run?.phase === "ready-submit") return run.phase;
   if (run?.action !== "fill") return "page-complete";
   if (run.stopBefore === "submit") return "ready-submit";
   if (run.stopBefore === "next") return "ready-next";

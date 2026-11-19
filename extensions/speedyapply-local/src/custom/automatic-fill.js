@@ -1,7 +1,12 @@
 import { requestAnswerBatch } from "./request-answers.js";
 import { completionIssues, optionalBlank } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
-import { watchHumanVerification } from "./human-verification.js";
+import {
+  humanVerification,
+  watchHumanVerification,
+} from "./human-verification.js";
+import { JobsDOMWait } from "./dom-wait.js";
+import { effectiveAutofillSettings } from "./autofill-settings.js";
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
 import { searchAnswerSpec } from "./search-answer.js";
 import {
@@ -139,6 +144,7 @@ export function initializeAutomaticFill() {
                 "ai-filling",
                 "checking",
                 "profile-unavailable",
+                "human-verification-submit",
               ].includes(page.phase)
             ) {
               publish(retainRunStop(record));
@@ -169,6 +175,7 @@ export function initializeAutomaticFill() {
       document.addEventListener("click", manualContinue, true);
       const stop = () => {
         active = false;
+        ownedRun?.controller.abort("page_left");
         stopWatching();
         failureObserver.disconnect();
         document.removeEventListener("click", manualContinue, true);
@@ -641,10 +648,21 @@ export function initializeAutomaticFill() {
       }
       const ready = () =>
         current() && reader.state({ review, next: action === "next" }).ready;
+      let waitedForVerification = false;
       const beforeReady = async () => {
         await binding();
         if (!(await reader.verify(current)))
           throw Error("页面显示的答案尚未确认保存，请检查填写诊断");
+        if (waitedForVerification && action === "submit") {
+          const settings = effectiveAutofillSettings(
+            await chrome.storage.local.get(["settings", "autofillEnabled"]),
+          );
+          if (!settings.enabled || !settings.autofillSettings.autoSubmit) {
+            action = "fill";
+            stopBefore = "submit";
+          }
+          assertCurrent();
+        }
         // A held step can finish reading fields, but has no click to reserve.
         if (action !== "fill" && !hold && !book.handedOver())
           await JobsSubmissionGuard?.beforeNavigate(
@@ -656,6 +674,7 @@ export function initializeAutomaticFill() {
       // The step the person confirmed (approve), pinned to the click: its
       // action, whether a key press sent it, and whom to tell if it changed.
       let confirmed = null;
+      let stopSubmitWatch = () => {};
       // A step other than the confirmed one (a submit attached to a fill or
       // next review, any submit after a key press) needs its own pointer
       // confirmation.
@@ -704,6 +723,55 @@ export function initializeAutomaticFill() {
             null,
             "Waiting for stable review and submit button",
           );
+        const waitForVerification = async () => {
+          if (action !== "submit" || hold || book.handedOver() || needsReview())
+            return false;
+          // The site or the person may submit while we wait, including via a
+          // declared link rather than a button. Retire this intent on either.
+          stopSubmitWatch();
+          const manual = (event) => {
+            const button =
+              target || (selector && document.querySelector(selector));
+            if (flow.state === "navigation-attempted") return;
+            if (
+              (event.type === "click" &&
+                button &&
+                event.composedPath().includes(button)) ||
+              (event.type === "submit" &&
+                (root.contains(event.target) ||
+                  event.target.contains(root) ||
+                  event.target === button?.form))
+            ) {
+              setMessage("submitting");
+              controller.abort("manual_navigation");
+            }
+          };
+          document.addEventListener("click", manual, true);
+          document.addEventListener("submit", manual, true);
+          stopSubmitWatch = () => {
+            document.removeEventListener("click", manual, true);
+            document.removeEventListener("submit", manual, true);
+          };
+          setMessage("human-verification-submit");
+          waitedForVerification = true;
+          const verified = await JobsDOMWait.until(
+            () => {
+              if (!current() || !canProceed() || book.handedOver())
+                return { present: false };
+              const state = humanVerification(root);
+              return state.pending ? null : state;
+            },
+            { root, signal: controller.signal },
+          );
+          assertCurrent();
+          if (!canProceed()) return false;
+          if (!verified?.present) {
+            action = "fill";
+            stopBefore = "submit";
+          }
+          setMessage("checking");
+          return true;
+        };
         const settled =
           prepared ||
           (await reader.settle({
@@ -713,6 +781,7 @@ export function initializeAutomaticFill() {
             target: action === "fill" ? undefined : target,
             canProceed: () => current() && canProceed(),
             beforeReady,
+            onVerification: waitForVerification,
           }));
         if (!settled) throw Error("页面尚未就绪，请检查校验提示和继续按钮");
         // settle includes navigation authorization and revalidates its snapshot.
@@ -886,6 +955,8 @@ export function initializeAutomaticFill() {
             note("auto_blocked", null, error.message);
             setMessage(failurePhase(root, error));
             return false;
+          } finally {
+            stopSubmitWatch();
           }
         } finally {
           confirmed = null;
@@ -1330,7 +1401,7 @@ export function initializeAutomaticFill() {
               throw Error("页面尚未就绪，请检查校验提示和继续按钮");
             }
             if (!settled.pending) {
-              prepared = settled;
+              prepared = settled.state.ready ? settled : null;
               break;
             }
             const candidates = settled.state.rows.filter(pending);
@@ -1350,7 +1421,13 @@ export function initializeAutomaticFill() {
             // Review earlier drafts together with this step's unanswered questions.
             await drafts?.beforeTarget(action, review, target, selector);
             flow.move("review");
-            if (autoConfirm && ready() && JobsAIReview.canAutoConfirm(root)) {
+            if (
+              autoConfirm &&
+              current() &&
+              reader.state({ review, next: action === "next" })
+                .readyExceptVerification &&
+              JobsAIReview.canAutoConfirm(root)
+            ) {
               setMessage("checking");
               note("auto_review_automatic", null, "Complete answers validated");
               return await approve(
@@ -1372,6 +1449,7 @@ export function initializeAutomaticFill() {
         return await resumeFields();
       } finally {
         // One timing record per run: where its time went.
+        stopSubmitWatch();
         note(
           "auto_run_timing",
           null,

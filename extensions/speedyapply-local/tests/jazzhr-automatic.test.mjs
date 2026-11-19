@@ -1,4 +1,5 @@
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -254,3 +255,45 @@ test("JazzHR never reports a filled page or submits while its Human Check awaits
     h.close();
   }
 });
+
+for (const autoSubmit of [false, true]) {
+  test(`JazzHR supplies the shared run with its configured submit action: ${autoSubmit}`, async (t) => {
+    const h = setup({
+      html: '<a id="resumator-submit-resume" href="#">Submit Application</a>',
+    });
+    t.after(h.close);
+    const { w } = h;
+    const form = w.document.querySelector("form");
+    form.id = "resumator-application-form";
+    w.eval(
+      await readModule(
+        new URL("../source/content/adapters/jazzhr.js", import.meta.url),
+        "utf8",
+      ),
+    );
+    w.jobsWaitForCssNodes = async (selector) => [
+      w.document.querySelector(selector),
+    ];
+    w.jobsFindXPath = () => null;
+    w.jobsMountManualAnswerControls = async () => {};
+    w.jobsTrackApplicationOnUnload = () => {};
+    let step;
+    w.JobsAutomatic = {
+      advance: (options) => {
+        step = options;
+      },
+    };
+    await w.jazzhrRunApplication({
+      getProfile: async () => ({}),
+      autofillSettings: { autoSubmit },
+    });
+    await new Promise(setImmediate);
+    assert.equal(step.root, form);
+    assert.equal(step.action, autoSubmit ? "submit" : "fill");
+    assert.equal(step.stopBefore, "submit");
+    assert.equal(
+      form.querySelector(step.selector)?.textContent,
+      "Submit Application",
+    );
+  });
+}

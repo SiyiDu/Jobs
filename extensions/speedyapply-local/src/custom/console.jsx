@@ -931,8 +931,8 @@ function PageCard({
           </Button>
           <p className="console-hint">
             {submit
-              ? `${editablePending.length ? "可以先确认已答部分；仍有缺项时网页会停下。" : "全部答完。"}提交只能用鼠标点击，按键不会提交。`
-              : editablePending.length
+              ? `${editablePending.length || outside.length ? "可以先确认已答部分。" : "全部答完。"}提交只能用鼠标点击，按键不会提交。`
+              : editablePending.length || outside.length
                 ? "可以先确认已答部分；仍有缺项时网页会停下。"
                 : "全部答完。按 Enter 确认，网页随后按你的设置继续。"}
           </p>

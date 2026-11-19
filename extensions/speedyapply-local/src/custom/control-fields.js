@@ -1545,6 +1545,14 @@ export function initializeControlFields() {
             component: row.public.component,
             reason: completion(row.public),
           }));
+        const readyExceptVerification =
+          !!scope &&
+          (rows.length > 0 || review) &&
+          !failure &&
+          !busy &&
+          !errors.length &&
+          !invalid.length &&
+          (!unsupported || next);
         return {
           rows,
           errors,
@@ -1553,15 +1561,8 @@ export function initializeControlFields() {
           failure,
           verification,
           blockers,
-          ready:
-            !!scope &&
-            (rows.length > 0 || review) &&
-            !failure &&
-            !verification.pending &&
-            !busy &&
-            !errors.length &&
-            !invalid.length &&
-            (!unsupported || next),
+          readyExceptVerification,
+          ready: readyExceptVerification && !verification.pending,
           phase: failure
             ? "site-error"
             : verification.pending
@@ -1579,7 +1580,8 @@ export function initializeControlFields() {
           timeout = 2500,
           pending,
           beforeReady,
-        } = /** @type {{review?:boolean, next?:boolean, selector?:string, target?:HTMLButtonElement|HTMLInputElement, canProceed?:()=>boolean, timeout?:number, pending?:(row:ReturnType<typeof scan>[number])=>boolean, beforeReady?:()=>unknown}} */ ({}),
+          onVerification,
+        } = /** @type {{review?:boolean, next?:boolean, selector?:string, target?:HTMLButtonElement|HTMLInputElement, canProceed?:()=>boolean, timeout?:number, pending?:(row:ReturnType<typeof scan>[number])=>boolean, beforeReady?:()=>unknown, onVerification?:()=>Promise<boolean>}} */ ({}),
       ) {
         canProceed = JobsPageActions.guard(canProceed);
         // Reconcile a previously pending save before using cached completion.
@@ -1610,7 +1612,17 @@ export function initializeControlFields() {
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current);
           const gaps = !!pending && current.rows.some(pending);
-          if (current.verification.pending && !gaps) return null;
+          if (current.verification.pending && !gaps) {
+            // Field discovery is complete. Let the run show any answer or
+            // draft review before waiting for verification at final submit.
+            if (pending) return { state: current, pending: false };
+            if (!current.readyExceptVerification || !(await onVerification?.()))
+              return null;
+            previous = "";
+            since = Date.now();
+            deadline = since + timeout;
+            continue;
+          }
           // An empty intermediate render is no more authoritative than a filled
           // one. Both must survive the same quiet interval before acting.
           if (

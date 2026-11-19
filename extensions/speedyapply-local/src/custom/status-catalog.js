@@ -74,6 +74,10 @@ const phases = {
   "complete-manually": ["attention", "你已接手本页，请继续填写"],
   "unsupported-fields": ["attention", "有插件填不了的题，请手动填写"],
   "human-verification": ["attention", "请在网页完成人机验证"],
+  "human-verification-submit": [
+    "attention",
+    "请在网页完成人机验证，验证通过后将自动提交",
+  ],
   "profile-unavailable": ["attention", "Profile 不可用，请重新选择"],
   "submission-unconfirmed": ["attention", "上次提交未确认，请先在网页核实"],
   "restore-previous": ["attention", "请回上一页恢复已填内容"],

@@ -4,6 +4,13 @@ export const completionIssueLabels = Object.freeze({
   unconfirmed: "未能确认已填内容",
   unreadable: "无法读取已填内容",
   "unknown-requiredness": "无法确认是否必填",
+  "human-verification": "请在网页完成",
+});
+
+export const verificationIssue = Object.freeze({
+  fieldId: "page:human-verification",
+  question: "人机验证",
+  reason: "human-verification",
 });
 
 // Missing required values are described by completion, while malformed input

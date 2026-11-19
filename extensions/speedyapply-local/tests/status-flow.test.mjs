@@ -895,6 +895,56 @@ test("human verification completion and expiration refresh status without contin
     h.close();
   }
 });
+
+const verificationForm =
+  '<label>Answer<input required value="Ready"></label><div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea hidden name="g-recaptcha-response"></textarea></div>';
+
+for (const scenario of [
+  "verified",
+  "disabled",
+  "removed",
+  "manual submit",
+  "paused",
+  "invalid answer",
+]) {
+  test(`pending automatic submission after human verification: ${scenario}`, async () => {
+    const h = setup(verificationForm);
+    let enabled = true;
+    h.w.chrome.storage.local = {
+      get: async () => ({
+        settings: { autofillSettings: { autoSubmit: enabled } },
+      }),
+    };
+    try {
+      const task = h.run({ action: "submit" });
+      await until(() => h.phases.includes("human-verification-submit"));
+      assert.equal(h.clicks(), 0);
+      const response = h.w.document.querySelector("textarea");
+      if (scenario === "disabled") enabled = false;
+      if (scenario === "removed") response.parentElement.remove();
+      if (scenario === "paused") h.invalidate();
+      if (scenario === "manual submit")
+        h.w.document.querySelector("#next").click();
+      if (scenario === "invalid answer")
+        h.w.document.querySelector("input").value = "";
+      response.value = "synthetic-response";
+      response.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+      await task;
+      const expected = ["verified", "manual submit"].includes(scenario) ? 1 : 0;
+      assert.equal(h.clicks(), expected);
+      if (scenario === "verified") {
+        assert.equal(h.phases.at(-1), "submitting");
+        assert.equal(await h.run({ action: "submit" }), true);
+        assert.equal(h.clicks(), 1);
+        assert.equal(h.requests.length, 0);
+      }
+      if (scenario === "disabled" || scenario === "removed")
+        assert.equal(h.phases.at(-1), "ready-submit");
+    } finally {
+      h.close();
+    }
+  });
+}
 test("hidden verification frames do not hold readiness and visibility changes never replay navigation", async () => {
   const h = setup(
     '<label>Answer<input required value="Ready"></label><div class="h-captcha" style="height:0"><iframe title="Widget containing checkbox for hCaptcha security challenge" src="https://newassets.hcaptcha.com/captcha/v1/synthetic/static/hcaptcha-enclave.html" style="position:fixed;inset:0;visibility:hidden"></iframe><textarea hidden name="h-captcha-response"></textarea></div>',

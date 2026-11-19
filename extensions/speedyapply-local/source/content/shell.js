@@ -377,7 +377,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
       blockers,
       ...(statusGroup(value) === "submitted" ? { submissionUrl } : {}),
       ...(value === "confirmed" && receiptJob ? { jobUrl: receiptJob } : {}),
-      ...(value === "human-verification" ? { canFill: false } : {}),
+      ...(["human-verification", "human-verification-submit"].includes(value)
+        ? { canFill: false }
+        : {}),
     });
   };
   present.phase = () => current;

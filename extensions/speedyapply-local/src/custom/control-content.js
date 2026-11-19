@@ -27,6 +27,7 @@ export function initializeControlContent() {
       "ai-filling",
       "checking",
       "ai-review",
+      "human-verification-submit",
       "submitting",
       "awaiting-transition",
       "uploading-resume",

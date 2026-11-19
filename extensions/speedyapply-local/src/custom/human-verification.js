@@ -51,14 +51,14 @@ function widgets(scope, provider) {
     ),
   ];
 }
-function visibleWidget(widget, provider) {
-  if (widget.matches('[data-size="invisible"]')) return false;
+function visibleFrame(widget, provider) {
+  if (widget.matches('[data-size="invisible"]')) return null;
   // Containers establish response ownership, not a visible human check.
   // Providers can preload hidden frames inside an otherwise visible wrapper.
   const frames = widget.matches(provider.frame)
     ? [widget]
     : [...widget.querySelectorAll(provider.frame)];
-  return frames.some(
+  return frames.find(
     (frame) =>
       visible(frame) && !frame.matches('iframe[src*="size=invisible"]'),
   );
@@ -75,23 +75,33 @@ function answered(widget, scope, provider) {
   }
   return false;
 }
-export function humanVerification(scope) {
-  if (!scope) return { present: false, pending: false };
+function inspectVerification(scope) {
+  if (!scope) return { present: false, pendingWidget: null };
   const doc = scope.ownerDocument || scope;
   // A challenge dialog lives outside the form and can reopen after a token
   // was issued. Its visibility takes precedence over any previous response.
-  let present = [...doc.querySelectorAll(challenge)].some(visible);
-  let pending = present;
+  const dialog = [...doc.querySelectorAll(challenge)].find(visible);
+  if (dialog) return { present: true, pendingWidget: dialog };
+  let present = false;
   for (const provider of providers) {
     for (const widget of widgets(scope, provider)) {
-      if (!visibleWidget(widget, provider)) continue;
+      const frame = visibleFrame(widget, provider);
+      if (!frame) continue;
       present = true;
-      if (!answered(widget, scope, provider)) pending = true;
+      if (!answered(widget, scope, provider))
+        return { present, pendingWidget: frame };
     }
   }
-  return { present, pending };
+  return { present, pendingWidget: null };
 }
-export function watchHumanVerification(scope, changed) {
+export function pendingVerificationWidget(scope) {
+  return inspectVerification(scope).pendingWidget;
+}
+export function humanVerification(scope) {
+  const { present, pendingWidget } = inspectVerification(scope);
+  return { present, pending: !!pendingWidget };
+}
+export function watchHumanVerification(scope, changed, reportInitial = false) {
   const doc = scope.ownerDocument || scope;
   const win = doc.defaultView;
   let active = true,
@@ -103,7 +113,8 @@ export function watchHumanVerification(scope, changed) {
     win.clearTimeout(timer);
     const state = humanVerification(scope);
     const key = `${state.present}:${state.pending}`;
-    if (previous !== undefined && key !== previous) changed();
+    if (key !== previous && (previous !== undefined || reportInitial))
+      changed(state);
     previous = key;
     // Providers often assign textarea.value without an event or DOM mutation.
     // Poll only while a visible widget exists, including response expiration.

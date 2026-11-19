@@ -35,7 +35,9 @@ async function jazzhrRunApplication({
         root: form,
         profile,
         setMessage,
-        action: `fill`,
+        action: autofillSettings.autoSubmit ? "submit" : "fill",
+        stopBefore: "submit",
+        selector: JobsPlatformConfig.structure.jazzhr.submit,
         fill: (current) => jazzhrFillApplication(profile, current),
       });
     },

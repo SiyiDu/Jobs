@@ -179,6 +179,55 @@ test("review locates fields outside its editable cards and reports missing targe
     h.close();
   }
 });
+
+for (const host of ["fixture.applytojob.com", "fixture.example.test"]) {
+  test(`verification stays visible alongside a filled answer awaiting confirmation on ${host}`, async () => {
+    const h = setup(
+      '<label>Choice<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label><div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea hidden name="g-recaptcha-response"></textarea></div>',
+      "https://" + host + "/apply/role",
+    );
+    try {
+      const send = h.w.chrome.runtime.sendMessage;
+      h.w.chrome.runtime.sendMessage = (message) =>
+        message.fields
+          ? Promise.resolve({
+              data: {
+                answers: message.fields.map((field) =>
+                  confirmedAnswer(field, {
+                    fieldId: field.fieldId,
+                    state: "answer",
+                    value: "N",
+                    source: "profile",
+                  }),
+                ),
+              },
+            })
+          : send(message);
+      assert.equal(
+        await h.run({ action: "submit", autoConfirm: false }),
+        false,
+      );
+      const listed = () => h.shadow().querySelector(".web-items button");
+      assert.equal(listed()?.textContent, "人机验证");
+      assert.equal(h.w.document.querySelector("select").value, "N");
+      const frame = h.w.document.querySelector("iframe");
+      let located = 0;
+      frame.scrollIntoView = () => located++;
+      listed().click();
+      await until(() => located === 1);
+      const response = h.w.document.querySelector("textarea");
+      response.value = "synthetic-response";
+      await until(() => !listed());
+      assert.equal(h.w.JobsAIReview.pending(), true);
+      assert.equal(h.clicks(), 0);
+      response.value = "";
+      await until(() => !!listed());
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
+}
 test("a choice left for the person shows each option in Chinese beside the page's own label", async () => {
   const h = setup(
     '<label>Which schedule do you prefer?*<select required><option value="">Choose</option><option value="F">Full-time</option><option value="P">Part-time</option><option value="Y">Yes</option></select></label>',
