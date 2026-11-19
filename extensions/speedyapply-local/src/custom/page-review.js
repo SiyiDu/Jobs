@@ -96,7 +96,7 @@ export function createPageReview({
       'aside[data-jobs-operator="true"]',
     )) {
       previous.dispatchEvent(new Event("jobs:retire-page-review"));
-      if (!previous.isConnected) continue;
+      if (!previous.isConnected || !(previous instanceof HTMLElement)) continue;
       // Legacy instances cannot receive retirement and may reattach if removed.
       previous.dataset.jobsOperator = "retired";
       previous.inert = true;
