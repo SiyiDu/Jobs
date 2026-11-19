@@ -47,7 +47,7 @@ const sourceLabels: Record<string, string> = {
 // Why the answer service would not fill this answer in directly now; the
 // codes come from the service's own reuse rules.
 export const reuseReasons: Record<string, string> = {
-  profile_changed: "资料改过，下次遇到会先请你确认",
+  profile_changed: "资料更新过，下次会核对变动是否影响本题",
   job_only: "只在原岗位直接沿用",
   no_company: "认不出公司，只作参考",
   not_person: "不是你亲自确认的，只作参考",
@@ -161,7 +161,7 @@ export function ProfileAnswers({
     <div className="space-y-3">
       <p className="text-sm text-muted">
         共 {rows.length} 道题。在 {time(listing.answerSince)}{" "}
-        之前确认的回答，下次遇到会先请你确认一次。
+        之前确认的回答，只有相关资料变动时才需要再确认。
       </p>
       <ul className="divide-y divide-separator" aria-label="答过的题">
         {rows.map((row, index) => (

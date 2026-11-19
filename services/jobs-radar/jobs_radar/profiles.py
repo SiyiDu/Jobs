@@ -344,6 +344,16 @@ class Profiles:
                 raw = revision['profile']
         return self.profile(json.loads(raw))
 
+    def answer_facts_at(self, profile_id, captured, version):
+        """Facts in force at confirmation, bounded by the revision the page is using."""
+        cutoff = min(datetime.fromtimestamp(captured, timezone.utc).isoformat(), version)
+        with self.store.connect() as c:
+            row = c.execute("""SELECT json_remove(profile,'$.resumeData','$.profileName') FROM
+                (SELECT last_sync,profile FROM owner_profiles WHERE id=? AND deleted=0 AND last_sync<=?
+                 UNION ALL SELECT last_sync,profile FROM owner_profile_revisions WHERE id=? AND last_sync<=?
+                 ORDER BY last_sync DESC LIMIT 1)""", (profile_id, cutoff, profile_id, cutoff)).fetchone()
+        return json.loads(row[0]) if row else None
+
     def save(self, profile, *, profile_id=None, expected_sync=None, allow_create=False, create_only=False,
              tag=None, make_default=False):
         from .profile_contract import VERSION

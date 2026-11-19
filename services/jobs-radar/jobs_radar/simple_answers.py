@@ -7,7 +7,7 @@ import uuid
 from datetime import date, datetime, timezone
 import httpx
 import sqlite3
-from . import ai_answers, decision_answers, question_translation, question_tree
+from . import answer_changes, ai_answers, decision_answers, question_translation, question_tree
 from .answer_timing import database, bookkeeping, request_state, add
 from .answer_cache import AnswerCache, digest
 from .answer_result import result
@@ -66,27 +66,37 @@ class SimpleAnswers:
         # Whole-page prose is model input, not stable job identity for the cache.
         readable = render_profile(profile,date.fromisoformat(today)); answers = {}; pending = []
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
-        for field in fields:
-            saved = memory.exact(field)
-            if saved is not None and (not saved['stale'] or confirm_stale):
-                row = ai_answers.checked({'kind':'answer', **saved,
-                    'questionZh':saved.get('questionZh') or '沿用适用范围内已保存的回答',
-                    'answerZh':saved.get('answerZh') or '你上次确认的答案',
-                    'reasonZh':'资料改动前你确认过这个回答，请确认是否仍然适用' if saved['stale']
-                        else '复用资料更新后你已确认、且适用于本次申请的回答'},
-                    field,pid,version,{saved['value']} if isinstance(saved['value'],str) else set(),today)
-                if row['kind'] == 'answer':
-                    # A stale answer is preselected and waits for one confirmation; no model call.
-                    answers[field['fieldId']] = {**row,'source':'saved',**({'needsConfirmation':True,
-                        **({'savedKey':saved['savedKey']} if 'savedKey' in saved else {})} if saved['stale'] else {})}
-                    continue
-            cached = await database(cache.get,field,job,memory.fingerprint(field))
-            if cached and not (cached.get('signingDate') and cached['value'] != today):
-                answers[field['fieldId']] = {**cached,'binding':{'profileId':pid,'profileVersion':version,'field':field}}
-                usage['cacheHits'] += 1
-            else: pending.append(field)
-        add('preparationMs',time.monotonic()-started)
+        exact = {f['fieldId']:memory.exact(f, with_capture=True) for f in fields}
+        differences = (await database(answer_changes.differences, self.store, pid, version, profile, exact)
+                       if confirm_stale and any(a and a['stale'] for a in exact.values()) else {})
         rid = str(uuid.uuid4()); failures = []
+        async def prepare(active):
+            changed = await answer_changes.relevant(active, self.store, fields, differences, rid, failures)
+            for field in fields:
+                fid = field['fieldId']
+                saved = exact[fid]
+                review = changed.get(fid) if saved and saved['stale'] else []
+                if differences.get(fid) and review is None:
+                    answers[fid] = result(field,pid,version,interruptionReason='ai_unavailable',
+                        reasonZh='暂时无法判断变动的资料是否影响这道题，请重试')
+                    continue
+                if saved is not None and review is not None and (not review or confirm_stale):
+                    row = ai_answers.checked({'kind':'answer', **saved,
+                        'questionZh':saved.get('questionZh') or '',
+                        'answerZh':saved.get('answerZh') or next((o['label'] for o in field['options'] if o['value'] == saved['value']), str(saved['value'])),
+                        'reasonZh':'上次确认后，这些资料有变动：' + '、'.join(review[:8]) + ('等' if len(review) > 8 else '') + '。请核对原来的答案是否仍然适用。' if review
+                            else '沿用你已确认且适用于本次申请的回答'},
+                        field,pid,version,{saved['value']} if isinstance(saved['value'],str) else set(),today, saved=True)
+                    if row['kind'] == 'answer':
+                        # Keep the confirmed value. Only a relevant change opens its confirmation.
+                        answers[field['fieldId']] = {**row,'source':'saved',**({'needsConfirmation':True,
+                            **({'savedKey':saved['savedKey']} if 'savedKey' in saved else {})} if review else {})}
+                        continue
+                cached = await database(cache.get,field,job,memory.fingerprint(field))
+                if cached and not (cached.get('signingDate') and cached['value'] != today):
+                    answers[field['fieldId']] = {**cached,'binding':{'profileId':pid,'profileVersion':version,'field':field}}
+                    usage['cacheHits'] += 1
+                else: pending.append(field)
         async def chinese(active, decided, decision_rows):
             """A choice left for the person reads in Chinese. Only such a batch
             asks for a translation; other Decisions choices use remembered ones.
@@ -112,6 +122,8 @@ class SimpleAnswers:
                 if row['kind'] == 'answer' and row.get('source') == 'decision' and not row.get('answerZh'):
                     row['answerZh'] = dict(zip((o['value'] for o in field['options']),text['optionsZh'])).get(row['value'],'')
         async def run(active):
+            await prepare(active)
+            add('preparationMs',time.monotonic()-started)
             if pending:
                 if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
                 decided = [f for f in pending if decision_answers.eligible(f)]
@@ -162,7 +174,7 @@ class SimpleAnswers:
             await bookkeeping(request_state,self.store,rid,'needs_input' if any(r['kind']=='unknown' for r in rows) else 'answer')
             return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
         try:
-            if client is not None or not pending: return await run(client)
+            if client is not None: return await run(client)
             try: key = api_key()
             except ValueError: return await run(None)
             async with httpx.AsyncClient(headers={'Authorization':'Bearer '+key},timeout=60) as active: return await run(active)
