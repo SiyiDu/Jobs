@@ -185,6 +185,24 @@ test("Lever's receipt retains the Jobs application and another posting clears it
   assert.equal((await applicationRun(2, unrelated, "read")).fromJobs, false);
 });
 
+test("a Breezy receipt finishes only its original Jobs-opened application", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.opened({ id: 2, openerTabId: 1 });
+  const form = "https://fixture.breezy.hr/p/abc123-engineer/apply";
+  await applicationRun(2, form, "start");
+  const receipt = form + "/submitted";
+  const before = await realApplicationRun(2, form, "read");
+  assert.equal(before.fromJobs, true);
+  assert.deepEqual(await realApplicationRun(2, receipt, "read"), before);
+  assert.equal(
+    await finishApplication(2, receipt.replace("abc123", "abc124")),
+    false,
+  );
+  assert.equal(await finishApplication(2, receipt), true);
+});
+
 test("a tab's application keeps its started or paused state through the employer's sign-in pages and ends at another employer", async () => {
   const store = sessionStorage();
   initializeApplicationRuns();

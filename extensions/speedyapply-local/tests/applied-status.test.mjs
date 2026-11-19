@@ -43,6 +43,10 @@ const smartUrl =
 const smartQuote =
   "Your application for Example Engineer at Fixture has been submitted successfully.";
 const smartHtml = `<oc-success-page-content><div data-test="success-page"><h2 data-test="success-page-confirmation">Application submitted!</h2><p>${smartQuote} You’ll receive a confirmation email shortly.</p></div></oc-success-page-content>`;
+const breezyJob = "https://fixture.breezy.hr/p/abc123-example-engineer";
+const breezyUrl = breezyJob + "/apply/submitted";
+const breezyQuote = "Your application has been submitted successfully.";
+const breezyHtml = `<div class="application-confirmed"><h1>Application Submitted</h1><p>${breezyQuote} Good luck!</p></div>`;
 async function until(check) {
   for (let i = 0; i < 80 && !check(); i++) await tick();
   assert(check());
@@ -139,6 +143,69 @@ test("Ashby duplicate requires an explicit visible result on the application rou
     assert.deepEqual(h.sent, []);
     assert.equal(h.confirmations(), 0);
   }
+});
+test("Breezy needs visible acceptance in its confirmation container on the posting's receipt route", async (t) => {
+  for (const [url, html] of [
+    [breezyJob + "/apply", breezyHtml],
+    [breezyUrl + "/review", breezyHtml],
+    [breezyUrl.replace(".hr/", ".hr.example.test/"), breezyHtml],
+    [breezyUrl, `<h1>Application Submitted</h1><p>${breezyQuote}</p>`],
+    [
+      breezyUrl,
+      breezyHtml.replace(
+        breezyQuote,
+        "Your application has not been submitted.",
+      ),
+    ],
+    [
+      breezyUrl,
+      breezyHtml.replace(breezyQuote, `<span hidden>${breezyQuote}</span>`),
+    ],
+  ]) {
+    const h = page(t, html, url);
+    assert.equal(h.w.detectAppliedStatus(), null);
+    assert.deepEqual(h.sent, []);
+  }
+});
+test("Breezy records the exact posting after direct or same-document navigation", async (t) => {
+  const h = page(t, breezyHtml, breezyUrl + "/?source=fixture");
+  const live = h.w.detectAppliedStatus();
+  assert.equal(live?.quote, breezyQuote);
+  const writes = [];
+  const context = vm.createContext({
+    URL,
+    JobsJobMatch,
+    publicJobUrl,
+    chrome: { tabs: { sendMessage: async () => live } },
+    JobsSync: {
+      resolveJob: async (url) => {
+        assert.equal(url, breezyJob);
+        return { state: "matched" };
+      },
+      record: async (...args) => writes.push(args),
+    },
+  });
+  vm.runInContext(worker, context);
+  const sender = {
+    documentId: "fixture-document",
+    frameId: 0,
+    tab: { id: 1 },
+    url: live.url,
+  };
+  for (const url of [live.url, breezyJob + "/apply"]) {
+    await context.recordAppliedStatus(live, { ...sender, url });
+    const [application, source] = writes.at(-1);
+    assert.equal(application.jobLink, breezyJob);
+    assert.equal(source.url, live.url);
+    assert.equal(source.proof, "ats_confirmation");
+  }
+  await assert.rejects(
+    context.recordAppliedStatus(live, {
+      ...sender,
+      url: breezyJob + "-other/apply",
+    }),
+  );
+  assert.equal(writes.length, 2);
 });
 test("SmartRecruiters' visible success page confirms without starting an adapter or reading a Profile", async (t) => {
   const h = page(t, smartHtml, smartUrl);

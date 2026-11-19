@@ -693,6 +693,28 @@ test("packaged SmartRecruiters success startup confirms independently of the fil
   );
 });
 
+test("Breezy's submitted destination waits only for its receipt and reports success to the panel", async (t) => {
+  const url = "https://fixture.breezy.hr/p/abc123-engineer/apply/submitted";
+  const h = await fixture(t, { url, html: "<main></main>" });
+  h.w.document.querySelector("main").innerHTML =
+    '<div class="application-confirmed"><h1>Application Submitted</h1><p>Your application has been submitted successfully. Good luck!</p></div>';
+  const statuses = () => h.sent.filter((m) => m.type === "jobs:panel-status");
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => statuses().at(-1)?.phase === "confirmed",
+    ),
+  );
+  assert.equal(statuses().at(-1).text, "投递成功");
+  assert.equal(statuses().at(-1).canFill, false);
+  assert(
+    !h.sent.some((m) =>
+      ["getAutofillConfig", "jobs:tab-profile", "saveApplication"].includes(
+        m.type,
+      ),
+    ),
+  );
+});
+
 test("packaged Amazon receipt-only startup reports confirmation to the side panel without starting autofill", async (t) => {
   for (const host of [
     "www.amazon.jobs",

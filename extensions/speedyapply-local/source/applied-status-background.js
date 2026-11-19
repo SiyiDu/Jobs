@@ -50,21 +50,25 @@ export async function recordSubmittedNotice(message, sender) {
 }
 
 export async function recordAppliedStatus(message, sender) {
-  const receiptUrl = receiptJobUrl(sender.url);
+  const receiptUrl = receiptJobUrl(message.url);
   const key = JobsJobMatch.key(message.url);
   if (
     !sender.documentId ||
     sender.frameId !== 0 ||
     !sender.tab?.id ||
     (receiptUrl
-      ? sender.url !== message.url
+      ? sender.url !== message.url &&
+        !(
+          new URL(sender.url).origin === new URL(message.url).origin &&
+          JobsJobMatch.same(sender.url, receiptUrl)
+        )
       : !key ||
         JSON.parse(key)[1] !== "workday" ||
         !JobsJobMatch.same(sender.url, message.url))
   )
     throw Error("Applied status requires the current posting document");
-  const context = receiptPosting(sender.url)
-    ? await receiptContext(sender.tab.id, sender.url)
+  const context = receiptPosting(message.url)
+    ? await receiptContext(sender.tab.id, message.url)
     : null;
   const url = publicJobUrl(context?.jobUrl || receiptUrl || message.url);
   async function verify() {
@@ -93,7 +97,7 @@ export async function recordAppliedStatus(message, sender) {
       jobTitle: receiptUrl ? live.jobTitle : "",
       ...(receiptUrl ? { companyName: live.companyName } : {}),
     },
-    { url: sender.url, tabId: sender.tab.id, proof: "ats_confirmation" },
+    { url: live.url, tabId: sender.tab.id, proof: "ats_confirmation" },
   );
   return { ok: true, state: "pending" };
 }

@@ -6,7 +6,7 @@ import { companyApplication } from "./company-applications.js";
 import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsBrand } from "./brand.js";
-import { leverReceiptJobUrl } from "./receipt-sites.js";
+import { breezyReceiptJobUrl, leverReceiptJobUrl } from "./receipt-sites.js";
 
 // One application per tab: whether it has started, whether the person paused
 // it, whether the Jobs website opened it, and which posting's Apply it has
@@ -33,7 +33,9 @@ function serialize(key, operation) {
 /** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string}} ApplicationRecord */
 
 function scope(url) {
-  const key = JobsJobMatch.key(leverReceiptJobUrl(url) || url);
+  const key = JobsJobMatch.key(
+    breezyReceiptJobUrl(url) || leverReceiptJobUrl(url) || url,
+  );
   const page = new URL(url);
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&

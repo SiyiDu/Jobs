@@ -133,6 +133,11 @@ test("receipt-only cross-host redirects retain strong proof only for the exact o
 test("known receipt routes cannot confirm a different job on the same host", async () => {
   for (const [receipt, posting, other] of [
     [
+      "https://fixture.breezy.hr/p/abc123-engineer/apply/submitted",
+      "https://fixture.breezy.hr/p/abc123-engineer",
+      "https://fixture.breezy.hr/p/def456-engineer",
+    ],
+    [
       "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/1234567/success",
       "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/1234567",
       "https://jobs.smartrecruiters.com/oneclick-ui/company/Other/publication/1234567",

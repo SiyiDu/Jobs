@@ -115,6 +115,14 @@ export function detectReceiptEvidence(doc) {
 }
 
 export function detectRoutedReceiptEvidence(doc, jobUrl) {
+  if (new URL(jobUrl).hostname.endsWith(".breezy.hr")) {
+    for (const node of doc.querySelectorAll(".application-confirmed p")) {
+      const quote = text(node).match(acceptance)?.[0].trim();
+      if (quote)
+        return { url: doc.location.href, quote, jobTitle: "", companyName: "" };
+    }
+    return null;
+  }
   if (jazzhrPosting(doc.location.href)?.confirmation) {
     const heading = [...doc.querySelectorAll('h1,h2,h3,[role="heading"]')].find(
       (node) =>
