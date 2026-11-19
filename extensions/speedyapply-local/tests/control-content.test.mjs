@@ -1004,6 +1004,48 @@ test("native radios inside a labelled radiogroup remain visible as one unfilled 
   }
 });
 
+test("wrapped radio groups expose their own prompt and keep option captions and selections separate", async () => {
+  const group = (name, prompt, attrs = "", selected = "") => {
+    const options = ["Morning", "Evening"].map((option) => {
+      const checked = selected === option ? "checked" : "";
+      return `<label><span><input type="radio" name="${name}" ${checked}></span><span>${option}</span></label>`;
+    });
+    return `<div><div>${prompt}</div><div><div role="radiogroup" ${attrs}>${options.join("")}</div></div></div>`;
+  };
+  const h = harness(
+    "<div>Apply</div><form>" +
+      group("start", "Preferred start time <span>*</span>") +
+      group("end", "Preferred end time", "", "Evening") +
+      group("backup", "Schedule details", 'aria-label="Backup shift"') +
+      "</form>",
+    { url: "https://jobs.dover.com/job/fixture" },
+  );
+  try {
+    await h.activate("dover");
+    const { fields } = await h.inspect();
+    assert.deepEqual(
+      fields.map(({ question, required, filled }) => [
+        question,
+        required,
+        filled,
+      ]),
+      [
+        ["Preferred start time *", true, false],
+        ["Preferred end time", false, true],
+        ["Backup shift", false, false],
+      ],
+    );
+    for (const field of fields)
+      assert.deepEqual(
+        field.options.map(({ label }) => label),
+        ["Morning", "Evening"],
+      );
+    assert.equal(fields[1].value, fields[1].options[1].value);
+  } finally {
+    h.close();
+  }
+});
+
 test("radio option IDs remain distinct when the website omits every native value attribute", async () => {
   const h = harness(
     ashby(

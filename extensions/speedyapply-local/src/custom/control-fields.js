@@ -389,6 +389,34 @@ export function initializeControlFields() {
           )
         );
       }
+      // A radio group can be wrapped separately from its visible prompt.
+      // Only read the paired title within that field, never a neighboring input.
+      function adjacentRadioTitle(box) {
+        if (!box?.matches('[role="radiogroup"]')) return "";
+        const scope = root();
+        let branch = box;
+        while (
+          branch !== scope &&
+          branch.matches(":only-child") &&
+          branch.parentElement?.matches("div")
+        )
+          branch = branch.parentElement;
+        const title = branch.previousElementSibling;
+        if (
+          branch === scope ||
+          !branch.parentElement?.matches("div") ||
+          branch.parentElement.childElementCount !== 2 ||
+          !title?.matches("div,span,p,label:not([for]),h1,h2,h3,h4,h5,h6") ||
+          !visible(title)
+        )
+          return "";
+        const controls =
+          controlSelector +
+          ',button,a[href],label[for],[role="alert"],[role="status"]';
+        return title.matches(controls) || title.querySelector(controls)
+          ? ""
+          : textOnly(title);
+      }
       function question(node, grouped = false) {
         const own = platform.question?.(node, grouped, ctx);
         if (own !== undefined) return own;
@@ -400,7 +428,10 @@ export function initializeControlFields() {
             )
           : null;
         return text(
-          (grouped && (title?.textContent || (box && labelled(box)))) ||
+          (grouped &&
+            (title?.textContent ||
+              (box && labelled(box)) ||
+              adjacentRadioTitle(box))) ||
             labelled(node) ||
             immediate?.textContent ||
             title?.textContent ||
