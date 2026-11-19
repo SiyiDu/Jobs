@@ -73,7 +73,7 @@ test('答过的题 shows each answer with its scope, source, time, job and why i
  try{
   const text=key=>savedItem(h,key).textContent;
   assert.match(text('global'),/Synthetic answer global.*所有公司.*补答卡片.*Synthetic Engineer · Example Co.*遇到同一道题会直接沿用/s);
-  assert.match(text('legacy'),/仅原岗位（未标范围）.*网页上填写.*jobs\.lever\.co.*资料改过，下次遇到会先请你确认；只在原岗位直接沿用/s);
+  assert.match(text('legacy'),/仅原岗位（未标范围）.*网页上填写.*jobs\.lever\.co.*资料更新过，下次会核对变动是否影响本题；只在原岗位直接沿用/s);
   assert.match(text('twice'),/留言说明.*不是你亲自确认的，只作参考。这道题有重复记录，暂不能修改/s);
   assert.equal(h.w.document.querySelectorAll('[aria-label="答过的题"] > li')[0].dataset.savedAnswer,'global','newest first');
   assert.deepEqual(h.errors,[]);
@@ -91,7 +91,7 @@ test('答过的题 names where a directly reused answer still is not reused, wit
   assert.doesNotMatch(text('company'),/选项不同/);
   assert.match(text('free'),/遇到同一道题会直接沿用/);assert.doesNotMatch(text('free'),/只在|选项不同/);
   const body=h.w.document.body.textContent;
-  assert.match(body,/之前确认的回答，下次遇到会先请你确认一次/);
+  assert.match(body,/之前确认的回答，只有相关资料变动时才需要再确认/);
   assert.doesNotMatch(body,/事实或备注/);
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}

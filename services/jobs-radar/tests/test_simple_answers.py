@@ -151,11 +151,32 @@ def test_rename_or_resume_change_keeps_saved_answers_and_the_cache(tmp_path):
         assert again['answers'][0]['binding']['profileVersion']==p['profileVersion']
         assert again['answerUsage']=={'fieldCount':2,'cacheHits':1,'modelFields':0,'modelCalls':0}
 
+class RelevanceClient:
+    def __init__(self, expected, relevant):
+        self.expected, self.relevant, self.calls = expected, relevant, []
+
+    async def post(self, url, json):
+        self.calls.append(json)
+        payload = __import__('json')
+        inputs = payload.loads(json['input'])
+        assert json['text']['format']['name'] == 'changed_answer_fields'
+        assert inputs['eligible']['paths'] == self.expected
+        result = {'eligible':[{'path':p, 'labelZh':label} for p,label in self.relevant.items()]}
+        return httpx.Response(200,json={'status':'completed','output':[{'content':[
+            {'type':'output_text','text':payload.dumps(result)}]}]})
+
+
 def test_a_fact_change_preselects_the_old_answer_for_protocol_4_and_asks_anew_for_3(tmp_path):
     a,p=setup(tmp_path);row=person(ASHBY,datetime.now(timezone.utc).isoformat())
     document(a,p,[row]);changed=save(a,p,employmentData={'eligibilityUS':True})
-    stale=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
-    assert stale['answerUsage']['modelCalls']==0
+    client=RelevanceClient(['employmentData.eligibilityUS'], {'employmentData.eligibilityUS':'美国工作许可'})
+    stale=run(a,changed,client,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
+    assert stale['answerUsage']['modelCalls']==0 and len(client.calls)==1
+    assert '美国工作许可' in stale['answers'][0]['reasonZh']
+    assert stale['answers'][0]['questionZh'] == ''
+    assert stale['answers'][0]['binding']['field']['question'] == field()['question']
+    cached=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
+    assert cached['answers']==stale['answers'] and cached['answerUsage']['modelCalls']==0
     assert {k:stale['answers'][0][k] for k in ('kind','value','source','needsConfirmation','savedKey')}=={
         'kind':'answer','value':'y','source':'saved','needsConfirmation':True,'savedKey':row['key']}
     assert '资料' in stale['answers'][0]['reasonZh']
@@ -167,14 +188,37 @@ def test_a_fact_change_preselects_the_old_answer_for_protocol_4_and_asks_anew_fo
         direct=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=protocol)['answers'][0]
         assert direct['value']=='y' and direct['source']=='saved' and 'needsConfirmation' not in direct
 
-@pytest.mark.parametrize('parts',[{'contactData':{'phoneNumber':'555-0100'}},{'contactData':{'email':'new@example.test'}}])
-def test_a_contact_detail_change_preselects_the_old_answer_instead_of_refilling_it(tmp_path,parts):
-    # Regression: contact details were outside the answer digest, so an answer
-    # repeating an old phone number or email was refilled with no review.
+@pytest.mark.parametrize('key,value', [('phoneNumber','555-0100'), ('email','new@example.test')])
+def test_unrelated_contact_changes_do_not_reconfirm_work_eligibility(tmp_path,key,value):
+    a,p=setup(tmp_path)
+    asked=field(question='If hired, could you legally begin employment immediately?')
+    row=person(ASHBY,datetime.now(timezone.utc).isoformat(),question=asked['question'])
+    document(a,p,[row]);changed=save(a,p,contactData={key:value})
+    client=RelevanceClient(['contactData.'+key], {})
+    reply=run(a,changed,client,[asked],jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
+    answer=reply['answers'][0]
+    assert answer['source']=='saved' and answer['value']=='y' and 'needsConfirmation' not in answer
+    assert value not in client.calls[0]['input']
+
+
+def test_changed_contact_fact_reconfirms_a_saved_contact_answer(tmp_path):
+    a,p=setup(tmp_path);question='Which email should we use?'
+    asked=field(question=question,type='email',options=[])
+    row=person(ASHBY,datetime.now(timezone.utc).isoformat(),question=question,response='old@example.test',options=[])
+    document(a,p,[row]);changed=save(a,p,contactData={'email':'new@example.test'})
+    client=RelevanceClient(['contactData.email'], {'contactData.email':'联系邮箱'})
+    reply=run(a,changed,client,[asked],jobUrl=ASHBY,jobCountry='US',answerProtocol=4)['answers'][0]
+    assert reply['needsConfirmation'] and reply['value']==row['response'] and '联系邮箱' in reply['reasonZh']
+
+
+def test_reverted_change_reuses_answer_and_missing_relevance_never_guesses(tmp_path):
     a,p=setup(tmp_path);row=person(ASHBY,datetime.now(timezone.utc).isoformat())
-    document(a,p,[row]);changed=save(a,p,**parts)
-    stale=run(a,changed,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)
-    assert stale['answers'][0]['needsConfirmation'] is True and stale['answers'][0]['savedKey']==row['key']
+    document(a,p,[row]);changed=save(a,p,applicationData={'visaStatus':'F-1'})
+    broken=run(a,changed,Client([],fail=True),jobUrl=ASHBY,jobCountry='US',answerProtocol=4)['answers'][0]
+    assert broken['kind']=='unknown' and broken['interruptionReason']=='ai_unavailable'
+    restored=save(a,changed,applicationData={})
+    reply=run(a,restored,None,jobUrl=ASHBY,jobCountry='US',answerProtocol=4)['answers'][0]
+    assert reply['source']=='saved' and 'needsConfirmation' not in reply
 
 
 def test_a_free_text_prompt_asks_anew_instead_of_preselecting_a_stale_answer(tmp_path):

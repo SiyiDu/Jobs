@@ -36,7 +36,10 @@ class SavedAnswers:
         # The model sees related saved answers, but only applicable content and
         # the exact match can decide this field. Saves for other jobs or companies,
         # reordering and re-confirmation keep both in-flight batches and the cache.
-        return digest([applicable_content(context_records(self.rows, self.key, self.context, self.since)), self.exact(field)])
+        exact = self.exact(field, with_capture=True)
+        if exact and not exact['stale']:
+            exact.pop('capturedAt')
+        return digest([applicable_content(context_records(self.rows, self.key, self.context, self.since)), exact])
 
     def current(self, field):
         revision, rows = self.read()
@@ -72,7 +75,7 @@ class SavedAnswers:
         rows = [row for row in self.rows if related(row)]
         return [{**row, 'answer': row['response']} for row in context_records(rows, self.key, self.context, self.since)]
 
-    def exact(self, field):
+    def exact(self, field, *, with_capture=False):
         """The most specific, then newest, applicable person answer to this exact question.
         `stale` marks one confirmed before the Profile's answer content last changed."""
         matches = []
@@ -96,6 +99,7 @@ class SavedAnswers:
             if isinstance(value, (str, list, bool)) and value != '':
                 stale = not self.profile_time or captured <= self.profile_time
                 matches.append(((SPECIFICITY[row.get('scope', 'job')], captured), {'value':value, 'stale':stale,
+                    **({'capturedAt': captured} if with_capture else {}),
                     **({'savedKey':row['key']} if isinstance(row.get('key'),str) else {}),
                     **{k:row[k] for k in ('questionZh','answerZh') if isinstance(row.get(k),str)}}))
         return max(matches, key=lambda row: row[0])[1] if matches else None

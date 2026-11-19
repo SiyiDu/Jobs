@@ -61,12 +61,13 @@ def model_rows(body, fields):
     return {f['fieldId']: rows[f['fieldId']] for f in fields if isinstance(rows.get(f['fieldId']), dict)}
 
 
-def checked(raw, field, pid, version, date_sources, today):
+def checked(raw, field, pid, version, date_sources, today, *, saved=False):
     meta = {k:raw[k] for k in ('questionZh','answerZh','reasonZh','jobSpecific','signingDate') if k in raw} if isinstance(raw,dict) else {}
     def failed():
         return result(field,pid,version,**{**meta,'reasonZh':'AI 返回的答案无法用于这道题，请重试','interruptionReason':'answer_invalid'})
     if not isinstance(raw,dict) or raw.get('kind') not in {'answer','draft','unknown'}: return failed()
-    if any(not isinstance(raw.get(k),str) or not re.search('[\u3400-\u9fff]',raw[k]) or len(raw[k])>1000 for k in ('questionZh','reasonZh')): return failed()
+    required_text = ('reasonZh',) if saved and not raw.get('questionZh') else ('questionZh','reasonZh')
+    if any(not isinstance(raw.get(k),str) or not re.search('[\u3400-\u9fff]',raw[k]) or len(raw[k])>1000 for k in required_text): return failed()
     kind, value = raw['kind'], raw.get('value')
     if kind == 'unknown': return result(field,pid,version,**meta)
     if not isinstance(raw.get('answerZh'),str) or not raw['answerZh'].strip(): return failed()
