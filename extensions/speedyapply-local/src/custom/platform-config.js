@@ -1085,8 +1085,8 @@ export function initializePlatformConfig() {
             if (semantic) return semantic.slice(0, 700);
             // Dover renders a caption beside its Material UI text field
             // without an HTML label or an ARIA reference.
-            const caption = node.closest(".MuiTextField-root")
-              ?.previousElementSibling;
+            const caption =
+              node.closest(".MuiTextField-root")?.previousElementSibling;
             if (
               caption?.matches('[class*="styles__FormLabel-"]') &&
               ctx.visible(caption)

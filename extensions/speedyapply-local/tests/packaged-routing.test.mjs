@@ -981,6 +981,55 @@ test("packaged Dover jobs domain injects and fills through the existing adapter"
   );
 });
 
+test("packaged Dover sends visually labelled required questions to the answer service", async (t) => {
+  const questions = [
+    "How do you organize technical work? *",
+    "Describe a tool you built. *",
+  ];
+  const h = await fixture(t, {
+    url: "https://jobs.dover.com/job/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa?src=app",
+    html: `<div>Apply</div><form novalidate>
+      ${questions
+        .map(
+          (question, index) => `
+        <div class="MuiBox-root"><div class="css-example">
+          <div class="typography__BodySmall-fixture styles__FormLabel-fixture">${question}</div>
+          <div class="MuiFormControl-root MuiTextField-root">
+            <div class="MuiInputBase-root"><input type="text" id=":r${index}:"
+              name="field-${index}" class="MuiInputBase-input" required
+              ${index === 0 ? 'aria-invalid="true" aria-describedby="helper"' : ""}></div>
+            ${index === 0 ? '<p class="MuiFormHelperText-root Mui-error" id="helper">Required</p>' : ""}
+          </div>
+        </div></div>`,
+        )
+        .join("")}
+      <button type="submit">Apply</button></form>`,
+  });
+  const request = () => h.sent.find((m) => m.type === "jobs:auto-answers");
+  assert(await h.api.JobsDOMWait.until(request, { timeout: 2500 }));
+  assert.deepEqual(
+    Array.from(
+      request().fields,
+      ({ question, type, required, description }) => ({
+        question,
+        type,
+        required,
+        description,
+      }),
+    ),
+    questions.map((question) => ({
+      question,
+      type: "text",
+      required: true,
+      description: "",
+    })),
+  );
+  assert.deepEqual(
+    Array.from(h.inspect().fields, (field) => field.question),
+    questions,
+  );
+});
+
 test("all 31 packaged routes preserve names and dispatch fixed IDs even after function renaming", async (t) => {
   const h = await fixture(t),
     { jobsAdapterRoutes: routes, JobsPageSession: session } = h.api;
