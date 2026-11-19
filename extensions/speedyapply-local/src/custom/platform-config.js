@@ -387,6 +387,30 @@ export function initializePlatformConfig() {
       },
     };
     const jazzhr = {
+      // The questionnaire's compact answer box also renders its date picker.
+      // Keep dates with the calendar adapter and ordinary short answers as text.
+      inputType: (node) =>
+        node.matches(
+          'input.resumator-field.resumator-textfield-small[type="text"][name^="resumator-questionnaire["]:not(.resumator-datepicker):not(.hasDatepicker)',
+        )
+          ? "number"
+          : undefined,
+      errorSelector: ".dv_error",
+      fieldState(node, ctx) {
+        const error =
+          node.name &&
+          node.getRootNode().getElementById?.("div_error_" + node.name);
+        return {
+          invalid:
+            (jazzhr.inputType(node) === "number" &&
+              !!node.value &&
+              !/^-?\d+(?:\.\d+)?$/.test(node.value.trim())) ||
+            (!!error &&
+              error.matches(".dv_error") &&
+              ctx.visible(error) &&
+              !!text(error.textContent)),
+        };
+      },
       // JazzHR's jQuery UI calendar uses a text input and the default US format.
       textDate: {
         selector: "input.resumator-datepicker",

@@ -25,7 +25,7 @@ export function fieldInputType(type = "text", context = {}) {
     .normalize("NFKC")
     .toLowerCase();
   const numeric =
-    /\b(?:(?:numbers?|digits?|numeric(?:al)?(?: (?:amounts?|answers?|values?))?)[ -]+only|only (?:numbers?|digits?|numeric(?:al)?(?: (?:amounts?|answers?|values?))?)|(?:enter|provide) (?:a |an )?(?:valid )?(?:number|integer|numeric(?:al)? (?:amount|answer|value))|numeric(?:al)? (?:amount|answer|value)|dollar amount|whole number)\b/g;
+    /\b(?:(?:numbers?|digits?|numeric(?:al)?(?: (?:amounts?|answers?|values?))?)[ -]+only|only (?:numbers?|digits?|numeric(?:al)?(?: (?:amounts?|answers?|values?))?)|(?:enter|provide|must be) (?:a |an )?(?:valid )?(?:number|integer|numeric(?:al)? (?:amount|answer|value))|numeric(?:al)? (?:amount|answer|value)|dollar amount|whole number)\b/g;
   for (const match of instructions.matchAll(numeric)) {
     const before = instructions.slice(
       Math.max(0, match.index - 40),

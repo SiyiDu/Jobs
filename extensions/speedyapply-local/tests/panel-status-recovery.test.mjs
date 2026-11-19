@@ -407,11 +407,17 @@ test("SmartRecruiters confirmation survives success-route status recovery withou
 
 test("human verification progress survives panel recovery and offers no fill action", async (t) => {
   const h = fixture(t);
+  const blockers = [
+    { fieldId: "fee", question: "Service fee", reason: "invalid" },
+    { fieldId: "attachment", question: "Resume", reason: "required-empty" },
+  ];
+  h.w.JobsPageSession.blockers = () => blockers;
   await h.present("human-verification");
   delete h.storage["jobsPanel:1:status"];
   const { status } = await h.read();
   assert.equal(status.phase, "human-verification");
   assert.match(status.text, /完成人机验证/);
+  assert.deepEqual(status.blockers, blockers);
   assert.equal(status.canFill, false);
 });
 

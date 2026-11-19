@@ -349,6 +349,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     const known = isPhase(value);
     const blockers = [
       "ai-review",
+      "human-verification",
       "review-unconfirmed",
       "complete-required",
       "form-error",

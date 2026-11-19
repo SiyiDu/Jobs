@@ -291,3 +291,73 @@ test("numeric patterns do not turn formatted identifiers into scalar numbers", (
     assert.equal(types[id], "text", id);
   for (const id of ["signed", "integer"]) assert.equal(types[id], "number", id);
 });
+
+test("JazzHR questionnaire amounts reach the chooser as numbers before submission and field errors block beside verification", async (t) => {
+  const h = fixture(
+    t,
+    `
+    <div class="form-group"><label for="fee">Consulting fee *</label>
+    <input id="fee" required name="resumator-questionnaire[7]" class="resumator-field resumator-textfield-small" type="text"></div>
+    <label>Reference<input id="ref" name="resumator-questionnaire[8]" class="resumator-field" value="ABC" type="text"></label>
+    <label>Appointment<input id="date" name="resumator-questionnaire[9]" class="resumator-field resumator-textfield-small resumator-datepicker" type="text"></label>
+    <label>Postal code<input id="postal" class="resumator-field resumator-textfield-small" type="text"></label>
+    <iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe>`,
+    "https://fixture.applytojob.com/apply/example",
+  );
+  const read = (id) => h.reader.scan().find((row) => row.node.id === id);
+  let fee = read("fee");
+  assert.equal(fee.public.type, "number");
+  assert.equal(read("ref").public.type, "text");
+  assert.notEqual(read("date").public.type, "number");
+  assert.equal(read("postal").public.type, "text");
+  const [submitted] = await prepareAnswerBatch([fee], {
+    book: { entry: () => ({}), peek: () => ({ state: "open" }) },
+    reader: h.reader,
+    binding: async () => {},
+    operation: {},
+    current: () => true,
+    assertCurrent() {},
+    isChoice: () => false,
+    leave() {
+      assert.fail();
+    },
+    note() {},
+  });
+  assert.equal(submitted.field.type, "number");
+  fee.node.value = "30–50 per hour";
+  assert.equal(
+    read("fee").public.completion,
+    "invalid",
+    "a restored range cannot pass a fresh pre-submit check",
+  );
+  fee.node.insertAdjacentHTML(
+    "beforebegin",
+    '<div id="div_error_resumator-questionnaire[7]" class="dv_error"><span>Your answer must be a number.</span></div>',
+  );
+  fee = read("fee");
+  assert.equal(fee.public.completion, "invalid");
+  assert.equal(read("ref").public.invalid, false);
+  assert.equal(h.reader.state().phase, "human-verification");
+  assert.equal(h.reader.state().readyExceptVerification, false);
+  fee.node.value = "40.50";
+  assert.equal(
+    read("fee").public.invalid,
+    true,
+    "a visible field error still needs attention",
+  );
+  fee.node.previousElementSibling.remove();
+  assert.equal(h.reader.state().readyExceptVerification, true);
+});
+
+test("a site's scalar requirement applies only to the field it describes", (t) => {
+  const h = fixture(
+    t,
+    `<div><label>Weight<input id="weight"></label><span role="alert">Your answer must be a number.</span></div>
+    <label>An identifier must be a number or a word<input id="mixed"></label>
+    <label>Display name must not be a number<input id="name"></label>`,
+  );
+  const types = Object.fromEntries(
+    h.reader.scan().map((row) => [row.node.id, row.public.type]),
+  );
+  assert.deepEqual(types, { weight: "number", mixed: "text", name: "text" });
+});
