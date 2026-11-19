@@ -90,8 +90,22 @@ export function createPageReview({
       if (!host.isConnected) document.body.append(host);
       return;
     }
+    // Reloading the extension replaces its content script, but its old DOM
+    // can survive in an in-progress form.
+    for (const previous of document.querySelectorAll(
+      'aside[data-jobs-operator="true"]',
+    )) {
+      previous.dispatchEvent(new Event("jobs:retire-page-review"));
+      if (!previous.isConnected) continue;
+      // Legacy instances cannot receive retirement and may reattach if removed.
+      previous.dataset.jobsOperator = "retired";
+      previous.inert = true;
+      previous.setAttribute("aria-hidden", "true");
+      previous.style.setProperty("display", "none", "important");
+    }
     host = document.createElement("aside");
     host.dataset.jobsOperator = "true";
+    host.addEventListener("jobs:retire-page-review", dispose, { once: true });
     host.style.cssText =
       "all:initial;position:fixed;right:16px;bottom:16px;width:360px;max-width:calc(100vw - 32px);z-index:2147483646;color-scheme:light";
     const shadow = host.attachShadow({ mode: "open" });
@@ -237,6 +251,14 @@ export function createPageReview({
     childList: true,
     subtree: true,
   });
+  function dispose() {
+    disposed = true;
+    attachmentObserver.disconnect();
+    unsubscribe();
+    view?.show(null);
+    last = progress = act = statusAction = null;
+    host?.remove();
+  }
   refresh();
   return {
     status(data, action) {
@@ -258,13 +280,6 @@ export function createPageReview({
       if (container) container.hidden = false;
       view?.expand();
     },
-    dispose() {
-      disposed = true;
-      attachmentObserver.disconnect();
-      unsubscribe();
-      view?.show(null);
-      last = progress = act = statusAction = null;
-      host?.remove();
-    },
+    dispose,
   };
 }

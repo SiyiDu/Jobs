@@ -153,7 +153,15 @@ async function paylocityFillEducationHistory(
         {
           name: "gpa",
           find: `${group}//input[@data-automation-id='educationHistoryGpa${index}']`,
-          answer: answers.resolve("GPA", { educationData: [entry] })?.answer,
+          answer: (node) => {
+            const expected = answers.resolve("GPA", {
+              educationData: [entry],
+            })?.answer;
+            if (!/^\d+(?:\.\d+)?$/.test(expected || "")) return;
+            if (!node.value || paylocityGpaRepairValue(node) === expected)
+              return expected;
+          },
+          replace: true,
         },
         {
           name: "graduated",
@@ -180,6 +188,29 @@ async function paylocityFillEducationHistory(
       ];
     },
     canProceed,
+  );
+}
+function paylocityGpaRepairValue(node) {
+  const error = node
+    .closest(".form-group.form-error")
+    ?.querySelector(":scope > .type-footnote.show");
+  if (!error) return;
+  return node.value.trim().match(/^(\d+(?:\.\d+)?)\s*\/\s*\d+(?:\.\d+)?$/)?.[1];
+}
+async function paylocityRepairInformationPage() {
+  // A resume preserves the populated draft, including manual history entries.
+  // Only change a rejected GPA whose numeric grade is already on the page.
+  await JobsFormPipeline.bind(
+    [
+      ...document.querySelectorAll(
+        '.education-history-group input[data-automation-id^="educationHistoryGpa"]',
+      ),
+    ].map((node) => ({
+      name: "gpa-format",
+      find: () => node,
+      answer: paylocityGpaRepairValue,
+      replace: true,
+    })),
   );
 }
 // The resume is uploaded as an attachment only, not used to prefill the form.
@@ -366,7 +397,7 @@ async function paylocityRunApplication({
   autofillSettings: autofillSettings,
   ctx: context,
 }) {
-  const run = async (fill) => {
+  const run = async (fill, repairOnResume = undefined) => {
     void jobsReportJobTitle(paylocityReadApplication().jobTitle);
     const profile = await getProfile();
     await JobsFormPipeline.settled(JobsPageSession?.root() || document.body);
@@ -379,10 +410,11 @@ async function paylocityRunApplication({
         JobsPlatformConfig.structure.paylocity.submit,
       ),
       fill: fill && ((canProceed) => fill(profile, canProceed)),
+      repairOnResume,
     });
   };
   jobsWaitForCssNodes(JobsPlatformConfig.structure.paylocity.infoRoot).then(
-    () => run(paylocityFillInformationPage),
+    () => run(paylocityFillInformationPage, paylocityRepairInformationPage),
   );
   jobsWatchCssPresence(
     `#pcty-wr-apply-screeners,#pcty-wr-apply-references,#pcty-wr-expanded-identity-page`,
@@ -429,6 +461,7 @@ export {
   paylocityFillInformationPage,
   paylocityFillEmploymentHistory,
   paylocityFillEducationHistory,
+  paylocityRepairInformationPage,
   paylocityUploadResume,
   paylocityFillPersonalInformation,
   paylocityAddEntries,

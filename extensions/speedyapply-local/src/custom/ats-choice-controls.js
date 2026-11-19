@@ -275,21 +275,28 @@ export function initializeAtsChoiceControls() {
       );
       if (selected && !emptyLabel(selected.textContent))
         return text(selected.textContent);
-      // Paylocity's input-select display also echoes a typed query; it names
-      // a selection only while its search box is empty.
       const echoed = node.querySelector(
         '[class~="input-select-input-single-value"]',
       );
+      const input = searchInput(node);
+      // Paylocity's address selects restore the selected label to the editable
+      // input on blur. The separate caption is absent while that input has focus.
+      const closedAddressSelect =
+        kindOf(node) === "paylocity-search" &&
+        node.matches(
+          '.pcty-input-select-full-container:is([data-automation-id$="-country-input-base"],[data-automation-id$="-us-state-input-base"])',
+        ) &&
+        node.getAttribute("aria-expanded") === "false" &&
+        input !== node.ownerDocument.activeElement;
       if (
         echoed &&
-        !searchInput(node)?.value &&
+        (!input?.value || closedAddressSelect) &&
         !emptyLabel(echoed.textContent)
       )
         return text(echoed.textContent);
       const select = node.querySelector("select");
       if (select?.value && !["-1", "-999"].includes(select.value))
         return text(select.selectedOptions[0]?.textContent);
-      const input = searchInput(node);
       return input?.readOnly && !emptyLabel(input.value)
         ? text(input.value)
         : "";

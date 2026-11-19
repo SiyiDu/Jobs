@@ -44,6 +44,41 @@ test("a replaced body retains the same review editor and disposal never resurrec
   w.close();
 });
 
+test("reloaded page review retires its predecessor and disables a legacy handle", async (t) => {
+  const dom = new JSDOM(
+    '<body><aside data-jobs-operator="true"></aside></body>',
+    { runScripts: "outside-only" },
+  );
+  const w = dom.window;
+  t.after(() => w.close());
+  w.chrome = { runtime: { getURL: (path) => path } };
+  w.eval(
+    await readWithDependencies(
+      new URL("../src/custom/page-review.js", import.meta.url),
+      "utf8",
+    ),
+  );
+  const options = { operator: createOperatorState(), claim: async () => {} };
+  const active = () =>
+    w.document.querySelector('aside[data-jobs-operator="true"]');
+  const legacy = active();
+  const firstReview = w.createPageReview(options);
+  const first = active();
+  const replacement = w.createPageReview(options);
+  const second = active();
+  await Promise.resolve();
+  assert.equal(legacy.getAttribute("aria-hidden"), "true");
+  assert.equal(legacy.style.display, "none");
+  assert.equal(first.isConnected, false);
+  assert.notEqual(second, first);
+  assert.equal(
+    w.document.querySelectorAll('aside[data-jobs-operator="true"]').length,
+    1,
+  );
+  firstReview.dispose();
+  replacement.dispose();
+});
+
 test("page and panel share one editor; reads never claim control and writes cannot learn", async () => {
   const dom = new JSDOM("<body><form><input value='existing'></form></body>", {
     url: "https://jobs.ashbyhq.com/example/role",

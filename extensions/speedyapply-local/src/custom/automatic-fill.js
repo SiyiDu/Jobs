@@ -542,6 +542,7 @@ export function initializeAutomaticFill() {
       autoConfirm = true,
       onNavigate = () => {},
       fill,
+      repairOnResume,
       recover = false,
       resume = false,
       navigation,
@@ -989,16 +990,8 @@ export function initializeAutomaticFill() {
         flow.move("filling");
         touchPage();
         setMessage("in-progress");
-        if (recover || resume) {
-          await reader.verify(current);
-          assertCurrent();
-          await restoreReview(root, operation, reader, toCard, resume);
-        }
-        if (recover) {
-          finishRecovery(reader, review, flow, needsReview, setMessage);
-          return false;
-        }
-        if (fill && !resume) {
+        const fillStep = resume ? repairOnResume : fill;
+        if (fillStep && !recover) {
           note(
             "auto_adapter_fill_started",
             null,
@@ -1009,7 +1002,7 @@ export function initializeAutomaticFill() {
               { root, ledger: book, canProceed: current, canFill },
               () => {
                 assertCurrent();
-                return fill(current);
+                return fillStep(current);
               },
             ),
           );
@@ -1022,6 +1015,15 @@ export function initializeAutomaticFill() {
           }
           note("auto_adapter_fill_finished", null);
           await binding();
+        }
+        if (recover || resume) {
+          await reader.verify(current);
+          assertCurrent();
+          await restoreReview(root, operation, reader, toCard, resume);
+        }
+        if (recover) {
+          finishRecovery(reader, review, flow, needsReview, setMessage);
+          return false;
         }
         let prepared;
         const open = (row) =>

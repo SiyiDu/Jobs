@@ -75,19 +75,28 @@ test("Paylocity country and region are one field per widget, with a stable title
     return rows[0];
   };
   const input = h.doc.getElementById(name);
+  const display = h.doc.querySelector(".input-select-input-single-value");
+  const wrapper = input.closest(".pcty-input-select-full-container");
   assert.equal(input.validity.valueMissing, true);
   assert.equal(field().raw, "WA");
   assert.equal(field().public.completion, "filled");
+  // Paylocity restores its selected label into the text box on blur.
+  input.value = "WA";
+  assert.equal(field().public.completion, "filled");
+  input.focus();
+  wrapper.setAttribute("aria-expanded", "true");
+  input.value = display.textContent = "Wash";
+  assert.equal(field().public.completion, "required-empty");
   input.setCustomValidity("Rejected");
   assert.equal(field().public.invalid, true);
   input.setCustomValidity("");
-  const display = h.doc.querySelector(".input-select-input-single-value");
   input.value = display.textContent = "partial";
+  input.focus();
   assert.equal(field().public.completion, "required-empty");
+  input.blur();
   input.value = display.textContent = "";
   assert.equal(field().public.completion, "required-empty");
 
-  const wrapper = input.closest(".pcty-input-select-full-container");
   input.addEventListener("input", () => {
     display.textContent = input.value;
     wrapper.setAttribute("aria-expanded", "true");
@@ -114,6 +123,49 @@ test("Paylocity country and region are one field per widget, with a stable title
   );
   assert.equal(field().raw, "WA");
   assert.equal(field().public.completion, "filled");
+});
+
+test("resuming Paylocity corrects the numeric format of a rejected GPA in place", async (t) => {
+  const h = await page(
+    t,
+    `
+    <input id="kept" value="Existing draft">
+    <div class="education-history-group">
+      <div class="form-group form-error"><label>GPA</label><input value="3.9/4.0" data-automation-id="educationHistoryGpa0">
+        <div class="type-footnote show">Must be a numeric value</div></div>
+    </div>
+    <div class="education-history-group">
+      <div class="form-group"><label>GPA</label><input value="3.2/5.0" data-automation-id="educationHistoryGpa1"></div>
+    </div>`,
+  );
+  const root = h.doc.querySelector("form");
+  const input = root.querySelector(
+    '[data-automation-id="educationHistoryGpa0"]',
+  );
+  input.addEventListener("change", () => {
+    if (input.value === "3.9")
+      input.parentElement.classList.remove("form-error");
+  });
+  const resumed = h.w.JobsAutomatic.observe({
+    jobsRecovery: true,
+    getProfile: async () => profile,
+    setMessage() {},
+  });
+  await h.w.JobsAutomatic.advance({
+    profile,
+    root,
+    action: "fill",
+    setMessage: resumed.setMessage,
+    fill: () => assert.fail("Reconnection must not replay the full form fill"),
+    repairOnResume: h.w.paylocityRepairInformationPage,
+  });
+  assert.equal(input.value, "3.9");
+  assert.equal(
+    h.value('[data-automation-id="educationHistoryGpa1"]'),
+    "3.2/5.0",
+  );
+  assert.equal(h.value("#kept"), "Existing draft");
+  assert.equal(h.requests.length, 0);
 });
 
 function work(index) {
