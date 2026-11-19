@@ -80,6 +80,52 @@ function page(html, url) {
   };
 }
 
+test("a segmented email code stays out of application fields and blocks automatic continuation", async (t) => {
+  const h = page(
+    `<label for="name">Name</label><input id="name" value="Fixture" required>
+    <fieldset id="email-verification"><legend>Enter the verification code</legend>
+    <label for="security-input-0">Security code</label>
+    ${Array.from({ length: 8 }, (_, index) => `<input type="text" id="security-input-${index}" maxlength="1" aria-required="true">`).join("")}
+    </fieldset><button type="submit">Submit application</button>`,
+    "https://job-boards.greenhouse.io/fixture/jobs/123",
+  );
+  t.after(() => h.close());
+  h.doc.querySelector("form").id = "application-form";
+  const reader = h.reader();
+  const challenge = h.w.readEmailVerification(h.doc);
+  assert.equal(challenge.length, 8);
+  assert.deepEqual(
+    Array.from(reader.scan(), (row) => row.node.id),
+    ["name"],
+  );
+  assert.equal(reader.unrecognized().length, 0);
+  assert.equal(reader.state().phase, "email-verification");
+  assert.equal(reader.state().ready, false);
+  let changes = 0;
+  const form = h.doc.querySelector("form");
+  form.addEventListener("input", () => changes++);
+  const result = await h.w.fillEmailVerification(
+    h.doc,
+    challenge.id,
+    "aB2dE5g8",
+    h.w.JobsControlFields.writeText,
+    () => true,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(changes, 8);
+  assert.equal(
+    reader.state().ready,
+    false,
+    "the user submits the challenge on the website",
+  );
+  assert.deepEqual(
+    Array.from(reader.scan(), (row) => row.node.id),
+    ["name"],
+  );
+  challenge.group.hidden = true;
+  assert.equal(reader.state().ready, true);
+});
+
 test('JazzHR "No answer" (value 0) is an empty required answer, not a completed one', async () => {
   const h = page(
     `<label for="resumator-education-value">What's your highest level of education completed? *</label>

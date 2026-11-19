@@ -11,6 +11,7 @@ import { readCompletionIssues } from "./completion-issues.js";
 import { isWorkdayReceipt } from "./receipt-sites.js";
 import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
 import { autoCloseReason, statusGroup } from "./status-catalog.js";
+import { validEmailVerificationCode } from "./email-verification.js";
 
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -155,6 +156,19 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         text: message.text,
         blockers: readCompletionIssues(message.blockers),
         phase,
+        ...(phase === "email-verification" &&
+        typeof message.verification?.id === "string" &&
+        message.verification.id.length <= 64 &&
+        Number.isInteger(message.verification.length) &&
+        message.verification.length >= 2 &&
+        message.verification.length <= 20
+          ? {
+              verification: {
+                id: message.verification.id,
+                length: message.verification.length,
+              },
+            }
+          : {}),
         closeReason:
           reason === "submitted" && message.submissionUrl !== documentUrl
             ? ""
@@ -236,6 +250,32 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       throw Error("Side panel required");
     const tab = await chrome.tabs.get(message.tabId);
     let status = await readPanelRecord(tab.id, "status");
+    if (
+      message.type === "jobs:panel-status-action" &&
+      message.action === "fill-verification"
+    ) {
+      if (
+        sender.tab ||
+        !status?.verification ||
+        status.url !== tab.url ||
+        status.id !== message.id ||
+        status.verification.id !== message.verificationId ||
+        !validEmailVerificationCode(message.code, status.verification.length)
+      )
+        throw Error("请核对当前页面和验证码格式。");
+      return chrome.tabs.sendMessage(
+        tab.id,
+        {
+          type: "jobs:status-command",
+          id: status.id,
+          action: "fill-verification",
+          documentUrl: status.documentUrl,
+          verificationId: status.verification.id,
+          code: message.code,
+        },
+        { documentId: status.documentId },
+      );
+    }
     if (
       message.type === "jobs:panel-read" &&
       tab.status !== "loading" &&

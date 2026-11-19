@@ -133,7 +133,10 @@ export function initializeControlContent() {
         : phase === "site-error"
           ? phase
           : root()
-            ? phase
+            ? state.phase === "email-verification" &&
+              !["confirmed", "already-applied"].includes(phase)
+              ? state.phase
+              : phase
             : "unsupported_form";
       const review = JobsAIReview?.remoteState?.(root());
       const fingerprint = stableStringify([
@@ -173,6 +176,7 @@ export function initializeControlContent() {
         profileId &&
         profile &&
         reportedPhase !== "site-error" &&
+        reportedPhase !== "email-verification" &&
         !busy &&
         !phaseBusy.has(phase) &&
         !submitted &&

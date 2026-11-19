@@ -2,6 +2,7 @@ import { continuation } from "./continuation.js";
 import { completionPhase, nativeValidationError } from "./completion-issues.js";
 import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
+import { readEmailVerification } from "./email-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldSemantics } from "./field-input-type.js";
@@ -1516,7 +1517,8 @@ export function initializeControlFields() {
         const scope = root(),
           rows = scan();
         const failure = pageFailure(),
-          verification = humanVerification(scope);
+          verification = humanVerification(scope),
+          emailVerification = !!readEmailVerification(scope);
         const errors = readFormErrors(
           scope,
           platform,
@@ -1562,12 +1564,17 @@ export function initializeControlFields() {
           verification,
           blockers,
           readyExceptVerification,
-          ready: readyExceptVerification && !verification.pending,
+          ready:
+            readyExceptVerification &&
+            !verification.pending &&
+            !emailVerification,
           phase: failure
             ? "site-error"
-            : verification.pending
-              ? "human-verification"
-              : completionPhase(invalid, errors, unsupported),
+            : emailVerification
+              ? "email-verification"
+              : verification.pending
+                ? "human-verification"
+                : completionPhase(invalid, errors, unsupported),
         };
       }
       async function settle(
@@ -1612,10 +1619,15 @@ export function initializeControlFields() {
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current);
           const gaps = !!pending && current.rows.some(pending);
-          if (current.verification.pending && !gaps) {
+          if (
+            (current.verification.pending ||
+              current.phase === "email-verification") &&
+            !gaps
+          ) {
             // Field discovery is complete. Let the run show any answer or
             // draft review before waiting for verification at final submit.
             if (pending) return { state: current, pending: false };
+            if (current.phase === "email-verification") return null;
             if (!current.readyExceptVerification || !(await onVerification?.()))
               return null;
             previous = "";

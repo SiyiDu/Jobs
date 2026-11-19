@@ -1,5 +1,6 @@
 import { JobsDiagnostics } from "./diagnostics.js";
 import { humanVerification } from "./human-verification.js";
+import { readEmailVerification } from "./email-verification.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsJobMatch } from "./job-match.js";
@@ -46,6 +47,8 @@ export function initializeSubmissionGuard() {
     return true;
   };
   function blocker(root) {
+    if (readEmailVerification(root || document))
+      return "等待邮箱验证码，请填写后在网页提交";
     if (humanVerification(root || document).pending)
       return "等待你完成人机验证，请在网页操作";
     if (

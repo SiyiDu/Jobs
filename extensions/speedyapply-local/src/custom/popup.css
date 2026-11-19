@@ -240,6 +240,14 @@ body {
 .panel-task-body:has(> #jobs-panel-review:only-child:empty) {
   display: none;
 }
+.panel-verification {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.panel-verification .text-field {
+  width: 100%;
+}
 .panel-operator {
   display: flex;
   flex-wrap: wrap;

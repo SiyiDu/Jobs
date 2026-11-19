@@ -73,6 +73,20 @@ export function createPanelController(api, changed) {
           if (reply?.error) throw Error(reply.error);
           await refresh();
         },
+        fillVerification: async (code) => {
+          const status = result?.status;
+          if (disposed || tab !== owner || !status?.verification)
+            throw Error("页面已切换，请检查当前岗位。");
+          const reply = await api.runtime.sendMessage({
+            type: "jobs:panel-status-action",
+            tabId: owner.id,
+            id: status.id,
+            action: "fill-verification",
+            verificationId: status.verification.id,
+            code,
+          });
+          if (!reply?.ok) throw Error(reply?.error || "请检查网页上的验证码。");
+        },
       });
     } catch (error) {
       if (!disposed && seq === revision)

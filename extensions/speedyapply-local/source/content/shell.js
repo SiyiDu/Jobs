@@ -1,6 +1,12 @@
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsOperator } from "../../src/custom/operator-state.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
+import { JobsControlFields } from "../../src/custom/control-fields.js";
+import {
+  fillEmailVerification,
+  readEmailVerification,
+  watchEmailVerification,
+} from "../../src/custom/email-verification.js";
 import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
@@ -71,12 +77,18 @@ export function statusPresenter(context, { canFill = true } = {}) {
     onRun = null,
     onSignInRetry = null,
     ownCredentials = false,
+    writingVerification = false,
     transport = Promise.resolve();
+  const verification = () =>
+    available || statusGroup(terminal) === "submitted"
+      ? null
+      : readEmailVerification(document);
   const perform = async (action) => {
     if (
       !active ||
       !canFill ||
       !!available ||
+      verification() ||
       ["choose-sign-in", "choose-google", "choose-linkedin"].includes(
         current,
       ) ||
@@ -102,6 +114,20 @@ export function statusPresenter(context, { canFill = true } = {}) {
     isSignInPage();
   const publish = (text, extra = {}) => {
     last = { text, extra };
+    const challenge = verification();
+    if (challenge) {
+      text = challenge.length
+        ? statusText("email-verification")
+        : "请在网页填写邮箱验证码";
+      extra = {
+        ...extra,
+        phase: "email-verification",
+        canFill: false,
+        ...(challenge.length
+          ? { verification: { id: challenge.id, length: challenge.length } }
+          : {}),
+      };
+    }
     const documentUrl = location.href;
     JobsReviewPresenter?.status?.(
       {
@@ -189,6 +215,31 @@ export function statusPresenter(context, { canFill = true } = {}) {
         },
       );
       return;
+    }
+    if (message.action === "fill-verification") {
+      if (writingVerification || !JobsControlFields?.writeText) {
+        reply({ error: "当前无法填写验证码，请在网页操作。" });
+        return;
+      }
+      writingVerification = true;
+      fillEmailVerification(
+        document,
+        message.verificationId,
+        message.code,
+        JobsControlFields.writeText,
+        () =>
+          active && location.href === message.documentUrl && !!verification(),
+      ).then(
+        (result) => {
+          writingVerification = false;
+          reply(result);
+        },
+        () => {
+          writingVerification = false;
+          reply({ error: "网页未保留完整验证码，请在网页检查。" });
+        },
+      );
+      return true;
     }
     if (!available) {
       reply({ error: "当前操作不可用" });
@@ -397,6 +448,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     available = { ...data, url: data.url || location.href };
     return present("job-unavailable");
   };
+  context.onInvalidated(watchEmailVerification(document, relocated));
   return present;
 }
 export function extractJob(doc = document) {

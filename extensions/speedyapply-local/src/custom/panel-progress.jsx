@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Card, Chip, Spinner } from "@heroui/react";
+import {
+  Button,
+  Card,
+  Chip,
+  Input,
+  Label,
+  Spinner,
+  TextField,
+} from "@heroui/react";
 import { createPanelController } from "./panel-controller.js";
 import { createReviewView } from "./review-view.js";
 import {
@@ -10,6 +18,7 @@ import {
 } from "./completion-issues.js";
 import { statusColors, statusGroup, statusLabels } from "./status-catalog.js";
 import { jobLabel } from "./console-model.js";
+import { validEmailVerificationCode } from "./email-verification.js";
 
 // What the plugin does once the page is filled, from the person's settings.
 function nextStep(settings) {
@@ -22,6 +31,61 @@ function nextStep(settings) {
 
 const runLabels = { start: "开始", pause: "暂停", resume: "继续" };
 
+function VerificationInput({ length, fill }) {
+  const [code, setCode] = useState("");
+  const [feedback, setFeedback] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const trimmed = code.trim();
+  const valid = validEmailVerificationCode(trimmed, length);
+  async function apply(event) {
+    event.preventDefault();
+    if (busy || !valid) return;
+    setBusy(true);
+    setFeedback(null);
+    setCode("");
+    try {
+      await fill(trimmed);
+      setFeedback({ text: "验证码已填入，请在原网页提交。" });
+    } catch (error) {
+      setFeedback({ error: true, text: error.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="panel-verification" onSubmit={apply}>
+      <TextField
+        value={code}
+        onChange={(value) => {
+          setCode(value);
+          setFeedback(null);
+        }}
+        isDisabled={busy}
+      >
+        <Label>邮箱验证码</Label>
+        <Input
+          variant="secondary"
+          type="password"
+          autoComplete="off"
+          placeholder={`${length} 位字母或数字`}
+        />
+      </TextField>
+      <Button type="submit" size="sm" isDisabled={busy || !valid}>
+        {busy ? "正在填入…" : "填入网页"}
+      </Button>
+      {feedback && (
+        <p
+          role={feedback.error ? "alert" : "status"}
+          className="popup-hint"
+          data-error={!!feedback.error}
+        >
+          {feedback.text}
+        </p>
+      )}
+    </form>
+  );
+}
+
 // One task card: what is happening, what is left, and the next action.
 // A live review owns its questions and the page's remaining items.
 export function PanelProgress({
@@ -33,6 +97,7 @@ export function PanelProgress({
   const [error, setError] = useState("");
   const container = useRef(null);
   const review = state.review?.data;
+  const verification = state.status?.verification;
   const group = review ? "attention" : statusGroup(state.status?.phase || "");
   const left = review
     ? // Older page scripts omit reviewState; the card shows those as pending.
@@ -93,7 +158,7 @@ export function PanelProgress({
             </Chip>
           ) : null}
           <p id="jobs-panel-status" role="status" className="popup-detail">
-            {review
+            {review && state.status?.phase !== "email-verification"
               ? left
                 ? `还差 ${left} 项`
                 : "已答完，确认后继续"
@@ -106,6 +171,13 @@ export function PanelProgress({
         )}
       </Card.Header>
       <Card.Content className="panel-task-body">
+        {verification && (
+          <VerificationInput
+            key={`${state.tabId}:${verification.id}`}
+            length={verification.length}
+            fill={state.fillVerification}
+          />
+        )}
         {agent && (
           <div className="panel-operator">
             <Chip size="sm" variant="soft" color="accent">

@@ -10,6 +10,7 @@ import {
   greenhouseHostedSubmit,
   greenhouseHostedFeatures,
 } from "./greenhouse-hosted-form.js";
+import { emailVerificationSelector } from "./email-verification.js";
 export var JobsPlatformConfig;
 let initialized = false;
 export function initializePlatformConfig() {
@@ -429,6 +430,7 @@ export function initializePlatformConfig() {
     const greenhouse = {
       // Legacy (boards) and current (job-boards) field error text.
       errorSelector: ".field-error-msg,.helper-text--error",
+      skip: (node) => !!node.closest(emailVerificationSelector),
       choiceGroup(node) {
         if (
           !node.matches(greenhouseGroup) ||
@@ -1072,6 +1074,27 @@ export function initializePlatformConfig() {
       ["greenhouse", /(^|\.)greenhouse\.io$/, greenhouse],
       ["ashby", /^jobs\.ashbyhq\.com$/, ashby],
       ["rippling", /^ats\.rippling\.com$/, { label: ripplingFieldLabel }],
+      [
+        "dover",
+        /^(?:jobs\.dover\.com|app\.dover\.(?:com|io))$/,
+        {
+          errorSelector: ".MuiFormHelperText-root.Mui-error",
+          question(node, grouped, ctx) {
+            if (grouped || !node.matches("input,textarea")) return;
+            const semantic = ctx.labelled(node);
+            if (semantic) return semantic.slice(0, 700);
+            // Dover renders a caption beside its Material UI text field
+            // without an HTML label or an ARIA reference.
+            const caption = node.closest(".MuiTextField-root")
+              ?.previousElementSibling;
+            if (
+              caption?.matches('[class*="styles__FormLabel-"]') &&
+              ctx.visible(caption)
+            )
+              return ctx.textOnly(caption).slice(0, 700) || undefined;
+          },
+        },
+      ],
       [
         "smartrecruiters",
         /(^|\.)smartrecruiters\.com$/,

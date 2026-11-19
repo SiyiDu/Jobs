@@ -74,6 +74,7 @@ const phases = {
   "complete-manually": ["attention", "你已接手本页，请继续填写"],
   "unsupported-fields": ["attention", "有插件填不了的题，请手动填写"],
   "human-verification": ["attention", "请在网页完成人机验证"],
+  "email-verification": ["attention", "等待邮箱验证码"],
   "human-verification-submit": [
     "attention",
     "请在网页完成人机验证，验证通过后将自动提交",

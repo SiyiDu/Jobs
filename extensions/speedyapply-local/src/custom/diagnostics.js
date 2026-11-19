@@ -10,6 +10,7 @@ import { JobsPlatformConfig } from "./platform-config.js";
 import { historyEventMetrics } from "./history-event-metrics.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { handedOver } from "./field-outcome.js";
+import { emailVerificationSelector } from "./email-verification.js";
 export var JobsDiagnostics;
 let initialized = false;
 export function initializeDiagnostics() {
@@ -102,6 +103,7 @@ export function initializeDiagnostics() {
     function sensitive(node) {
       return (
         node.matches('input[type="password"]') ||
+        !!node.closest(emailVerificationSelector) ||
         secret.test(
           (rowByNode.get(node)?.row.public.question || "") +
             " " +

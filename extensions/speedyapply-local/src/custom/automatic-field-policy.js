@@ -21,6 +21,7 @@ const retainFailure = (run) =>
 export const stoppedPhases = new Set([
   ...submissionStopPhases,
   "human-verification",
+  "email-verification",
   ...validationPhases,
   "complete-manually",
   "review-unconfirmed",
@@ -64,6 +65,7 @@ export function failurePhase(root, error = null, review = false) {
     "site-error",
     ...validationPhases,
     "human-verification",
+    "email-verification",
     "unsupported-fields",
   ].includes(phase)
     ? phase

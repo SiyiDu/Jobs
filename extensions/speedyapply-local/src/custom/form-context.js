@@ -1,4 +1,5 @@
 import { JobsPlatformConfig } from "./platform-config.js";
+import { emailVerificationSelector } from "./email-verification.js";
 // Read-only, ordered form context. Field answers remain separate from page prose.
 const OMIT =
   'script,style,template,noscript,iframe,nav,[role="navigation"],' +
@@ -24,7 +25,11 @@ export function captureFormDocument(
   const doc = scope.ownerDocument;
   // Validation feedback changes as this batch writes. It is field state, not
   // a new instruction invalidating the remaining answers in the same batch.
-  const omitted = [OMIT, JobsPlatformConfig?.detect(doc).errorSelector]
+  const omitted = [
+    OMIT,
+    emailVerificationSelector,
+    JobsPlatformConfig?.detect(doc).errorSelector,
+  ]
     .filter(Boolean)
     .join(",");
   const rows = reader.scan().filter((row) => !row.node.matches(PRIVATE));

@@ -1,5 +1,6 @@
 // Inert DOM trees, never HTML or executable site scripts.
 import { corpusOptions } from "./corpus-observations.js";
+import { emailVerificationSelector } from "./email-verification.js";
 
 const tags = new Set(
   "form div span p section fieldset legend label input textarea select option optgroup button a ul ol li table tbody tr td th h1 h2 h3 h4 article main output".split(
@@ -110,6 +111,7 @@ export function captureCorpus({
     )
       return null;
     if (
+      node.matches(emailVerificationSelector) ||
       sensitive.test(
         [
           node.getAttribute("type"),

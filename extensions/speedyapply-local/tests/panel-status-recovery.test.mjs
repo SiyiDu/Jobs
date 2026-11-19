@@ -421,6 +421,73 @@ test("human verification progress survives panel recovery and offers no fill act
   assert.equal(status.canFill, false);
 });
 
+test("a late Greenhouse email challenge replaces pending submission and routes only the panel's explicit code", async (t) => {
+  const h = fixture(t, "https://job-boards.greenhouse.io/fixture/jobs/123");
+  h.w.JobsControlFields = {
+    writeText: async (node, value) => {
+      node.value = value;
+      return node;
+    },
+  };
+  h.present.run("started", async () => {});
+  await h.present("submitting");
+  assert.equal((await h.read()).status.phase, "submitting");
+  const challenge = `<fieldset id="email-verification"><legend>Security code</legend>${Array.from(
+    { length: 8 },
+    (_, index) =>
+      `<input id="security-input-${index}" type="text" maxlength="1">`,
+  ).join("")}</fieldset>`;
+  h.w.document.body.innerHTML = `<form id="application-form">${challenge}</form>`;
+  await until(
+    async () => (await h.read()).status.phase === "email-verification",
+  );
+  delete h.storage["jobsPanel:1:status"];
+  const row = await h.read();
+  assert.equal(row.status.phase, "email-verification");
+  assert.equal(row.status.verification.length, 8);
+  assert.equal(row.status.canFill, false);
+  assert.equal(pageGroup(row), "attention");
+  const code = "aB2dE5g8";
+  const command = {
+    type: "jobs:panel-status-action",
+    action: "fill-verification",
+    tabId: 1,
+    id: row.status.id,
+    verificationId: row.status.verification.id,
+    code,
+  };
+  assert(
+    (
+      await h.call(command, {
+        ...h.page,
+        url: h.chrome.runtime.getURL("console.html"),
+      })
+    ).error,
+  );
+  assert((await h.call({ ...command, code: "oops" })).error);
+  const form = h.w.document.querySelector("form");
+  let submits = 0;
+  form.addEventListener("submit", () => submits++);
+  const result = await h.call(command);
+  assert.equal(result.ok, true);
+  assert.deepEqual(Object.keys(result), ["ok"]);
+  assert.equal(
+    [...form.querySelectorAll("input")].map((node) => node.value).join(""),
+    code,
+  );
+  assert.equal(submits, 0);
+  assert(!JSON.stringify(h.storage).includes(code));
+
+  form.innerHTML = challenge;
+  assert(
+    (await h.call(command)).error,
+    "a stale command may never write to a replacement challenge",
+  );
+  assert([...form.querySelectorAll("input")].every((node) => !node.value));
+  form.replaceChildren();
+  await until(async () => (await h.read()).status.phase === "submitting");
+});
+
 test("the panel carries the application's run state and sends start, pause and continue to its page", async (t) => {
   const h = fixture(t);
   const actions = [];
