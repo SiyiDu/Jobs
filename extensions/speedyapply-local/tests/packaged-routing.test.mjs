@@ -508,6 +508,72 @@ test("packaged iCIMS iframe can open its entry without the top document holding 
   assert.notEqual(h.w, h.w.top);
 });
 
+test("packaged iCIMS receipt observes the current posting's visible frame without entering Apply", async (t) => {
+  const url =
+    "https://example.icims.com/jobs/123/engineer/job?mode=submit_apply";
+  const h = await fixture(t, {
+    url,
+    fromJobs: true,
+    initialRun: "started",
+    recovery: true,
+    html: `<iframe id="icims_content_iframe" src="${url.replace("123", "456")}&amp;in_iframe=1"></iframe>`,
+  });
+  const frame = h.w.document.querySelector("iframe");
+  const receipt =
+    '<div class="iCIMS_JobContent"><div class="iCIMS_SuccessMessage" hidden>\uE084 <font>Your application was submitted successfully. Thank you for applying.</font></div></div>';
+  const renderReceipt = () => {
+    frame.contentDocument.write(receipt);
+    frame.contentDocument.close();
+  };
+  const observations = () =>
+    h.sent.filter((m) => m.type === "jobs:applied-status-observed");
+  const statuses = () => h.sent.filter((m) => m.type === "jobs:panel-status");
+  renderReceipt();
+  frame.contentDocument.querySelector("[hidden]").hidden = false;
+  frame.dispatchEvent(new h.w.Event("load"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(
+    observations().length,
+    0,
+    "the frame belongs to another posting",
+  );
+
+  frame.src = url + "&in_iframe=1";
+  renderReceipt();
+  frame.dispatchEvent(new h.w.Event("load"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(
+    observations().length,
+    0,
+    "a URL and hidden template prove nothing",
+  );
+  frame.contentDocument.querySelector("[hidden]").hidden = false;
+
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => statuses().at(-1)?.phase === "confirmed",
+    ),
+  );
+  assert.equal(observations().length, 1);
+  assert.equal(observations()[0].url, url);
+  assert.equal(
+    observations()[0].quote,
+    "Your application was submitted successfully.",
+  );
+  assert.equal(statuses().at(-1).canFill, false);
+  assert.equal(statuses().at(-1).submissionUrl, url);
+  assert(
+    !h.sent.some((m) =>
+      [
+        "getAutofillConfig",
+        "jobs:tab-profile",
+        "jobs:application-run",
+        "saveApplication",
+      ].includes(m.type),
+    ),
+  );
+});
+
 for (const recovery of [false, true]) {
   for (const enabled of [false, true]) {
     test(`packaged Greenhouse iframe receipt syncs on ${recovery ? "extension recovery" : "startup"} with autofill ${enabled ? "enabled" : "disabled"}`, async (t) => {

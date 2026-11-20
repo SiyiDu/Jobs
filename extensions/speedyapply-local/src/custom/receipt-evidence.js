@@ -1,4 +1,9 @@
-import { receiptSite, receiptPosting, jazzhrPosting } from "./receipt-sites.js";
+import {
+  receiptSite,
+  receiptPosting,
+  jazzhrPosting,
+  icimsReceiptJobUrl,
+} from "./receipt-sites.js";
 
 const excluded =
   "script,style,template,noscript,nav,footer,aside,blockquote,tr,li,article,[role='row'],[data-job-id],[data-jobs-ui],[data-jobs-owner],[itemprop='description'],.job-description,.jobDescription,[data-testid='job-description']";
@@ -45,6 +50,29 @@ function text(node) {
 // "success", "submitted", "thank you", a URL parameter or a disabled button.
 const acceptance =
   /^(?:(?:Congratulations|Thank you for (?:applying|your application))[!.]\s*)?(?:(?:Your (?:job )?application|Application) (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)(?: successfully)?|We(?: have|'ve|’ve) received your (?:job )?application|You(?: have|'ve|’ve) (?:successfully )?submitted your (?:job )?application)(?:[!.](?=\s|$)|$)/i;
+
+export function icimsReceiptFrame(doc, jobUrl = icimsReceiptJobUrl(doc.URL)) {
+  if (!jobUrl) return null;
+  const frame = doc.querySelector("iframe#icims_content_iframe");
+  if (!frame || !receiptVisible(frame)) return null;
+  const child = frame.contentDocument;
+  return child?.documentElement && icimsReceiptJobUrl(child.URL) === jobUrl
+    ? child
+    : null;
+}
+
+function icimsReceiptQuote(doc) {
+  for (const node of doc.querySelectorAll(
+    ".iCIMS_JobContent .iCIMS_SuccessMessage,.iCIMS_JobContent .iCIMS_SystemMessage",
+  )) {
+    const message = text(node).replace(/^[\uE000-\uF8FF\s]+/, "");
+    const quote = node.matches(".iCIMS_SuccessMessage")
+      ? message.match(acceptance)?.[0]
+      : message.match(/^You are currently submitted to this job\.?$/i)?.[0];
+    if (quote) return quote.trim();
+  }
+  return "";
+}
 
 export function ashbyAlreadyApplied(doc) {
   if (
@@ -115,6 +143,13 @@ export function detectReceiptEvidence(doc) {
 }
 
 export function detectRoutedReceiptEvidence(doc, jobUrl) {
+  if (icimsReceiptJobUrl(doc.URL)) {
+    const frame = icimsReceiptFrame(doc, jobUrl);
+    const quote = icimsReceiptQuote(doc) || (frame && icimsReceiptQuote(frame));
+    return quote
+      ? { url: doc.location.href, quote, jobTitle: "", companyName: "" }
+      : null;
+  }
   if (new URL(jobUrl).hostname.endsWith(".breezy.hr")) {
     for (const node of doc.querySelectorAll(".application-confirmed p")) {
       const quote = text(node).match(acceptance)?.[0].trim();

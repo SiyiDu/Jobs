@@ -47,6 +47,18 @@ export function breezyReceiptJobUrl(value) {
   return match ? url.origin + match[1] : "";
 }
 
+export function icimsReceiptJobUrl(value) {
+  const url = parsed(value);
+  if (
+    !url ||
+    !/\.icims\.(?:com|eu)$/.test(url.hostname) ||
+    url.searchParams.get("mode") !== "submit_apply" ||
+    !/^\/jobs\/\d+\/(?:[^/]+\/)?job\/?$/.test(url.pathname)
+  )
+    return "";
+  return url.origin + url.pathname.replace(/\/$/, "");
+}
+
 // These Workday destinations omit the posting ID. They share the original
 // tab's submit attempt; the URL alone never proves successful submission.
 export const workdayReceiptPath =
@@ -289,8 +301,8 @@ export function sameJazzhrPosting(a, b) {
 // Receipt-only support does not start an autofill adapter or read a Profile.
 // Keep posting attribution separate from whether the page shows acceptance.
 export function receiptJobUrl(value) {
-  const breezy = breezyReceiptJobUrl(value);
-  if (breezy) return breezy;
+  const routed = breezyReceiptJobUrl(value) || icimsReceiptJobUrl(value);
+  if (routed) return routed;
   const posting = receiptPosting(value);
   if (posting) return posting.jobUrl;
   const jazzhr = jazzhrPosting(value);

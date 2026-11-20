@@ -5,7 +5,10 @@ import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageSession } from "./control-content.js";
 import { JobsAutomatic } from "./automatic-fill.js";
 import { detectApplicationReceipt } from "./application-receipts.js";
-import { detectReceiptEvidence } from "./receipt-evidence.js";
+import {
+  detectReceiptEvidence,
+  icimsReceiptFrame,
+} from "./receipt-evidence.js";
 import { receiptJobUrl, receiptRequiresAttempt } from "./receipt-sites.js";
 import { observeReceiptAttempts } from "./receipt-observation.js";
 
@@ -39,6 +42,7 @@ export function initializeAppliedStatus() {
   if (initialized || window !== window.top) return;
   initialized = true;
   observeReceiptAttempts();
+  const icims = /\.icims\.(?:com|eu)$/.test(location.hostname);
   let show,
     message,
     messageUrl,
@@ -52,6 +56,7 @@ export function initializeAppliedStatus() {
     notice = "",
     noticePending = false,
     noticeRetryPending = false;
+  let receiptFrame;
   function present(value) {
     message = value;
     messageUrl = location.href;
@@ -168,7 +173,9 @@ export function initializeAppliedStatus() {
     }
   }
   function schedule(force = false) {
-    if (scheduled || stopped) return;
+    if (stopped) return;
+    if (icims) syncReceiptFrame();
+    if (scheduled) return;
     // Attempt persistence can finish while an unattributed reply is in flight.
     // Remember that wakeup instead of waiting for another page/focus event.
     if (noticePending && force) noticeRetryPending = true;
@@ -209,7 +216,7 @@ export function initializeAppliedStatus() {
       return;
     schedule();
   });
-  observer.observe(document.documentElement, {
+  const receiptChanges = {
     subtree: true,
     childList: true,
     characterData: true,
@@ -221,7 +228,27 @@ export function initializeAppliedStatus() {
       "class",
       "data-automation-id",
     ],
-  });
+  };
+  const frameObserver = new MutationObserver(() => schedule());
+  function syncReceiptFrame() {
+    const current = icimsReceiptFrame(document);
+    if (current === receiptFrame) return;
+    frameObserver.disconnect();
+    receiptFrame = current;
+    if (current) frameObserver.observe(current.documentElement, receiptChanges);
+  }
+  const frameLoaded = (event) => {
+    if (
+      event.target instanceof HTMLIFrameElement &&
+      event.target.id === "icims_content_iframe"
+    )
+      schedule(true);
+  };
+  observer.observe(document.documentElement, receiptChanges);
+  if (icims) {
+    document.addEventListener("load", frameLoaded, true);
+    syncReceiptFrame();
+  }
   const retry = () => schedule(true);
   for (const event of ["focus", "online", "pageshow", "jobs:locationchange"])
     window.addEventListener(event, retry);
@@ -253,6 +280,8 @@ export function initializeAppliedStatus() {
     if (event.persisted) return;
     stopped = true;
     observer.disconnect();
+    frameObserver.disconnect();
+    document.removeEventListener("load", frameLoaded, true);
     chrome.storage.onChanged.removeListener(changed);
     for (const event of ["focus", "online", "pageshow", "jobs:locationchange"])
       window.removeEventListener(event, retry);
