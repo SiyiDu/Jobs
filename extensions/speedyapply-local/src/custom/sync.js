@@ -295,14 +295,17 @@ export function initializeSync() {
       ];
       const postingUrl =
         msg.postingUrl || retainedAvailabilityPosting(url, application);
+      const observing = msg.type === "jobs:availability-observe";
       if (
-        msg.type === "jobs:availability-observe" &&
-        ((postingUrl && !validAvailabilityPosting(url, postingUrl, msg.code)) ||
-          (msg.code === "greenhouse_job_missing" && !postingUrl))
+        (postingUrl &&
+          (observing || msg.postingUrl) &&
+          !validAvailabilityPosting(url, postingUrl, msg.code)) ||
+        (observing && msg.code === "greenhouse_job_missing" && !postingUrl)
       )
         throw Error("Invalid terminal posting identity");
+      const pageKey = JobsJobMatch.key(url);
       const key =
-        JobsJobMatch.key(url) ||
+        pageKey ||
         (postingUrl && JobsJobMatch.key(postingUrl)) ||
         JSON.stringify(["availability-page", url]);
       const result = await serial(async () => {
@@ -310,7 +313,17 @@ export function initializeSync() {
         if (state.disabled) throw Error("同步已关闭，岗位未移除");
         state.availability ||= {};
         let row = state.availability[key];
-        if (msg.type === "jobs:availability-status")
+        if (msg.type === "jobs:availability-status") {
+          // Auto-close checks from the exact document without a posting hint.
+          if (!pageKey && !msg.postingUrl && sender.documentId) {
+            const matches = Object.values(state.availability).filter(
+              (entry) =>
+                entry.tabId === sender.tab.id &&
+                entry.documentId === sender.documentId &&
+                entry.payload.job_url === url,
+            );
+            if (matches.length === 1) row = matches[0];
+          }
           return {
             removal_detail: row?.payload.detail || row?.result?.removal_detail,
             ...(row?.undo && row.result?.state === "removed"
@@ -321,6 +334,7 @@ export function initializeSync() {
                   sync_error: row ? state.error : "",
                 }),
           };
+        }
         if (msg.type === "jobs:availability-restore") {
           if (
             !row ||
@@ -407,6 +421,7 @@ export function initializeSync() {
           });
         }
         row.tabId = sender.tab.id;
+        if (msg.postingUrl) row.documentId = sender.documentId;
         // Keep outstanding receipts and their undo metadata until acknowledged.
         for (const [k, item] of Object.entries(state.availability))
           if (
@@ -596,6 +611,7 @@ export function initializeSync() {
                     {
                       type: "jobs:availability-result",
                       url: row.payload.job_url,
+                      postingUrl: row.payload.posting_url,
                       data: result,
                     },
                     { frameId: 0 },

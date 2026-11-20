@@ -101,6 +101,57 @@ test("iCIMS redirected list sends its terminal notice through the shared availab
   );
 });
 
+test("iCIMS recovers an original posting only from the frame that reached the missing-job search", async (t) => {
+  const origin = "https://careers-example.icims.com";
+  const missingPage = `${origin}/jobs/search?notFound=1`;
+  const framePosting = "/jobs/123/example-engineer/job?in_iframe=1";
+  for (const { src, childPath, expected } of [
+    {
+      src: framePosting,
+      childPath: "/jobs/search?notFound=1&in_iframe=1",
+      expected: `${origin}/jobs/123/job`,
+    },
+    { src: framePosting, childPath: "/jobs/search?in_iframe=1" },
+    {
+      src: "https://careers-other.icims.com/jobs/456/job?in_iframe=1",
+      childPath: "/jobs/search?notFound=1&in_iframe=1",
+    },
+  ]) {
+    const h = page(
+      t,
+      missingPage,
+      `<iframe id="icims_content_iframe" src="${src}"></iframe>`,
+      (message) => ({
+        event_id: "original-receipt",
+        state: message.type.endsWith("observe") ? "pending" : "removed",
+        expires_at: 86400,
+      }),
+    );
+    const frame = h.w.document.querySelector("iframe");
+    const child = frame.contentDocument;
+    Object.defineProperty(child, "URL", { value: `${origin}${childPath}` });
+    child.defaultView.HTMLElement.prototype.getClientRects = () => [
+      { width: 100, height: 30 },
+    ];
+    child.open();
+    child.write(
+      '<body><h1 class="iCIMS_Header">Error: The requested job could not be found.</h1><a href="/jobs/999/engineer/job">Open job</a></body>',
+    );
+    child.close();
+    frame.dispatchEvent(new h.w.Event("load"));
+    await h.stable();
+    assert.equal(h.sent[0].postingUrl, expected);
+    if (!expected) continue;
+    await h.w.JobsAvailability.refresh();
+    assert.equal(h.sent[1].type, "jobs:availability-status");
+    assert.equal(h.sent[1].postingUrl, expected);
+    await h.views.at(-1).onRestore();
+    assert.equal(h.sent[2].type, "jobs:availability-restore");
+    assert.equal(h.sent[2].postingUrl, expected);
+    assert.equal(h.sent[2].eventId, "original-receipt");
+  }
+});
+
 test("iCIMS ordinary searches, hidden notices and an unrelated host are not terminal", async (t) => {
   for (const [url, html] of [
     [

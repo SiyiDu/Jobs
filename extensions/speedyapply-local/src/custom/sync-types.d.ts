@@ -50,6 +50,7 @@ export interface SyncState {
     {
       payload: EventPayload;
       tabId: number;
+      documentId?: string;
       at: number;
       result?: EventResult;
       undo?: EventPayload;

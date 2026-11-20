@@ -1,4 +1,7 @@
-import { greenhouseMissingQuote } from "./availability-context.js";
+import {
+  greenhouseMissingQuote,
+  icimsMissingFramePosting,
+} from "./availability-context.js";
 
 // Detectors supply evidence to the shared availability transaction. A listing
 // never supplies the requested posting's identity from another search result.
@@ -47,6 +50,7 @@ export function createPostingEvidence(doc, changed) {
   let evidence,
     attempted = "";
   const watched = new WeakSet();
+  const frameSources = new WeakMap();
   const notify = () => {
     if (doc.defaultView?.document) changed();
   };
@@ -64,14 +68,24 @@ export function createPostingEvidence(doc, changed) {
     const page = new URL(url);
     if (evidence?.url === url) return evidence;
     if (/(^|\.)icims\.com$/.test(page.hostname)) {
-      const documents = [doc];
+      const documents = [{ root: doc, postingUrl: "" }];
       for (const frame of doc.querySelectorAll("iframe#icims_content_iframe")) {
         observeFrame(frame);
         if (!visiblePostingNode(frame)) continue;
         try {
           const child = frame.contentDocument;
-          if (!child || new URL(child.URL).origin !== page.origin) continue;
-          documents.push(child);
+          if (!child) continue;
+          const childUrl = new URL(child.URL);
+          if (childUrl.origin !== page.origin) continue;
+          // The original src can still name the posting after the child redirects.
+          // A changed src must not reuse an error from the old document.
+          if (!frameSources.has(child)) frameSources.set(child, frame.src);
+          const postingUrl = icimsMissingFramePosting(
+            page,
+            childUrl,
+            frameSources.get(child),
+          );
+          documents.push({ root: child, postingUrl });
           if (!watched.has(child)) {
             watched.add(child);
             new doc.defaultView.MutationObserver(notify).observe(child, {
@@ -84,7 +98,8 @@ export function createPostingEvidence(doc, changed) {
           }
         } catch {}
       }
-      for (const root of documents) {
+      let missing;
+      for (const { root, postingUrl } of documents) {
         for (const node of root.querySelectorAll(
           ".iCIMS_Header,.iCIMS_ErrorMessage",
         )) {
@@ -94,10 +109,15 @@ export function createPostingEvidence(doc, changed) {
               quote,
             ) &&
             visiblePostingNode(node)
-          )
-            return terminal(url, quote);
+          ) {
+            const notice = terminal(url, quote);
+            if (postingUrl) return { ...notice, postingUrl };
+            missing ??= notice;
+            break;
+          }
         }
       }
+      if (missing) return missing;
     }
     const frames = [...doc.querySelectorAll("iframe[src]")]
       .filter(visiblePostingNode)

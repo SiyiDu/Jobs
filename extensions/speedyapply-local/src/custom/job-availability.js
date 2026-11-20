@@ -35,6 +35,12 @@ export function initializeJobAvailability() {
       restore_conflict: "岗位状态已变化，请到网站「已删除」查看",
     };
     const currentReceipt = () => !dismissed && seen?.url === location.href;
+    const receiptContext = (observation) => ({
+      url: observation.url,
+      ...(observation.postingUrl
+        ? { postingUrl: observation.postingUrl, code: observation.code }
+        : {}),
+    });
     function scheduleReceiptRead() {
       if (
         !currentReceipt() ||
@@ -54,7 +60,7 @@ export function initializeJobAvailability() {
       try {
         const data = await chrome.runtime.sendMessage({
           type: "jobs:availability-status",
-          url: observation.url,
+          ...receiptContext(observation),
         });
         if (
           currentReceipt() &&
@@ -86,6 +92,7 @@ export function initializeJobAvailability() {
       receiptRevision++;
       scheduleReceiptRead();
       if (!show || dismissed) return;
+      const observation = seen;
       const detail =
         data.error ||
         [data.company, data.title, data.removal_reason]
@@ -108,19 +115,21 @@ export function initializeJobAvailability() {
           scheduleReceiptRead();
         },
         onRestore: async () => {
-          if (url !== location.href) return;
+          if (url !== location.href || seen !== observation) return;
           present({ ...data, state: "restoring" }, url);
           try {
-            present(
-              await chrome.runtime.sendMessage({
-                type: "jobs:availability-restore",
-                url,
-                eventId: data.event_id,
-              }),
-              url,
-            );
+            const restored = await chrome.runtime.sendMessage({
+              type: "jobs:availability-restore",
+              ...receiptContext(observation),
+              eventId: data.event_id,
+            });
+            if (seen === observation) present(restored, url);
           } catch {
-            present({ error: "恢复尚未确认，请稍后到网站「已删除」查看" }, url);
+            if (seen === observation)
+              present(
+                { error: "恢复尚未确认，请稍后到网站「已删除」查看" },
+                url,
+              );
           }
         },
       });
@@ -236,6 +245,7 @@ export function initializeJobAvailability() {
         sender.id === chrome.runtime.id &&
         !sender.tab &&
         seen?.url === location.href &&
+        (!seen.postingUrl || seen.postingUrl === msg.postingUrl) &&
         (JobsJobMatch.same(msg.url, location.href) ||
           publicPageUrl(msg.url) === publicPageUrl(location.href))
       )

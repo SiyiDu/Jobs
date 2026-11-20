@@ -551,6 +551,65 @@ test("an external redirected URL still reaches resolution and displays the serve
   assert.equal(h.announced.at(-1).data.state, "unmatched");
 });
 
+test("a posting recovered from the iCIMS frame replaces an unmatched page receipt and remains available for undo", async () => {
+  const pageUrl = "https://careers-example.icims.com/jobs/search?notFound=1";
+  const postingUrl = "https://careers-example.icims.com/jobs/123/job";
+  const h = background(
+    undefined,
+    (body) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        event_id: body.event_id,
+        state: body.removal_event
+          ? "restored"
+          : body.posting_url
+            ? "removed"
+            : "unmatched",
+      }),
+    }),
+    pageUrl,
+  );
+  const sender = { ...h.sender, documentId: "matching-document" };
+  const message = {
+    type: "jobs:availability-observe",
+    code: "job_missing",
+    quote: "Error: The requested job could not be found.",
+  };
+  await h.message(message, sender);
+  await h.api.flush();
+  assert.equal(h.announced.at(-1).data.state, "unmatched");
+  const pending = await h.message({ ...message, postingUrl }, sender);
+  await h.api.flush();
+  assert.equal(h.requests[1].posting_url, postingUrl);
+  assert.equal(h.announced.at(-1).postingUrl, postingUrl);
+  assert.equal(
+    (await h.api.availabilityStatus(pageUrl, sender)).state,
+    "removed",
+  );
+  assert.equal(
+    (
+      await h.api.availabilityStatus(pageUrl, {
+        ...sender,
+        documentId: "other",
+      })
+    ).state,
+    "unmatched",
+  );
+  const restore = await h.message(
+    {
+      type: "jobs:availability-restore",
+      postingUrl,
+      code: message.code,
+      eventId: pending.event_id,
+    },
+    sender,
+  );
+  assert.equal(restore.state, "restoring");
+  await h.api.flush();
+  assert.equal(h.announced.at(-1).data.state, "restored");
+});
+
 test("content can read a durable receipt after worker restart without sending another server event", async () => {
   const h = background();
   await h.message(observe);

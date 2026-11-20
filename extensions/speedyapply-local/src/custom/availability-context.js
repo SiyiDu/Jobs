@@ -1,6 +1,36 @@
 export const greenhouseMissingQuote =
   "Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200.";
 
+function isIcimsMissingPage(page) {
+  return (
+    page.protocol === "https:" &&
+    /(^|\.)icims\.com$/.test(page.hostname) &&
+    page.pathname === "/jobs/search" &&
+    page.searchParams.getAll("notFound").length === 1 &&
+    page.searchParams.get("notFound") === "1"
+  );
+}
+
+export function icimsMissingFramePosting(page, child, src) {
+  if (
+    !isIcimsMissingPage(page) ||
+    child.origin !== page.origin ||
+    !isIcimsMissingPage(child) ||
+    !src
+  )
+    return "";
+  let original;
+  try {
+    original = new URL(src, page);
+  } catch {
+    return "";
+  }
+  if (original.origin !== page.origin || original.username || original.password)
+    return "";
+  const match = original.pathname.match(/^\/jobs\/(\d+)(?:\/[^/]+)?\/job\/?$/);
+  return match ? `${page.origin}/jobs/${match[1]}/job` : "";
+}
+
 // A redirect's target comes from this tab's retained application, never a
 // different result on the search page or an uncorroborated website-job hint.
 export function retainedAvailabilityPosting(pageUrl, record) {
@@ -10,9 +40,7 @@ export function retainedAvailabilityPosting(pageUrl, record) {
       !record?.state ||
       record.state === "finished" ||
       record.host !== page.host ||
-      !/(^|\.)icims\.com$/.test(page.hostname) ||
-      page.pathname !== "/jobs/search" ||
-      page.searchParams.get("notFound") !== "1"
+      !isIcimsMissingPage(page)
     )
       return "";
     const key = JSON.parse(record.job || "null");
@@ -52,10 +80,7 @@ export function validAvailabilityPosting(pageUrl, postingUrl, code) {
     }
     return (
       code === "job_missing" &&
-      /(^|\.)icims\.com$/.test(page.hostname) &&
-      page.pathname === "/jobs/search" &&
-      page.searchParams.getAll("notFound").length === 1 &&
-      page.searchParams.get("notFound") === "1" &&
+      isIcimsMissingPage(page) &&
       page.origin === target.origin &&
       /^\/jobs\/\d+\/job$/.test(target.pathname)
     );
