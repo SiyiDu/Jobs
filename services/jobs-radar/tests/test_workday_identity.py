@@ -20,6 +20,10 @@ def url(tenant='employer', site='external', req='Q426SWEI2'):
     return f'https://{tenant}.wd1.myworkdayjobs.com/en-US/{site}/job/California/Engineer_{req}'
 
 
+def shared_url(tenant='employer', req='Q426SWEI2', shard='wd1'):
+    return f'https://{shard}.myworkdaysite.com/recruiting/{tenant}/External/job/California/Engineer_{req}'
+
+
 def add(store, urls):
     store.ingest('simplify:newgrad', [{**observation(url=u), 'source_id': str(i)} for i, u in enumerate(urls)], 'synthetic')
 
@@ -86,6 +90,94 @@ def test_unverified_and_different_requisitions_and_tenants_remain_separate(tmp_p
     assert len(store.search()['jobs']) == 4
     with store.connect() as c:
         assert len({posting_key(u, c) for u in urls}) == 4
+
+
+@pytest.mark.parametrize('attempt_url', [url(), shared_url(req='Q426SWEI2-3')])
+def test_verified_cross_host_posting_shares_an_attempt_but_other_scopes_do_not(tmp_path, attempt_url):
+    store = Store(tmp_path / 'jobs.sqlite')
+    modern, shared = url(), shared_url(req='Q426SWEI2-3')
+    other_tenant = shared_url(tenant='different', req='Q426SWEI2-3')
+    other_shard = shared_url(req='Q426SWEI2-3', shard='wd2')
+    sibling, unavailable = shared_url(req='Q426SWEI2-4'), shared_url(req='Q426SWEI2-5')
+    add(store, [modern, shared, other_tenant, other_shard, sibling, unavailable])
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    attempt = {**receipt('submit_attempt'), 'job_url': attempt_url}
+    original = sync.receive(device, attempt)
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith('-5'):
+            return httpx.Response(404)
+        return httpx.Response(200, json=response('Q426SWEI2-4' if path.endswith('-4') else 'Q426SWEI2'))
+
+    assert run(store, handler)['merged'] == 1
+    assert sync.receive(device, attempt) == original
+    assert len(ApplicationRecords(store).list()['applications']) == 1
+    assert len(store.search(statuses=['not_started'])['jobs']) == 4
+    legacy_key = '["wd1.myworkdaysite.com","workday","Q426SWEI2-3"]'
+    for page in (modern, shared, shared + '/apply/applyManually'):
+        found = sync.resolve({'url': page})
+        assert found['job_id'] == original['job_id']
+        assert found['application']['id'] == original['application_id']
+        assert found['application']['submitted'] and not found['application']['confirmed']
+        assert found['queue']['reason'] == 'application_history'
+        assert {job_key(modern), job_key(shared)} <= set(found['identity_job_keys'])
+        assert (legacy_key in found['identity_job_keys']) == (page != modern)
+    for page in (other_tenant, other_shard, sibling, unavailable):
+        found = sync.resolve({'url': page, 'website_job_id': original['job_id']})
+        assert found['job_id'] != original['job_id']
+        assert found['queue']['allowed'] and not found['application']['submitted']
+        assert job_key(shared) not in found['identity_job_keys']
+
+
+def test_existing_shared_source_and_receipt_are_rekeyed_from_saved_urls(tmp_path):
+    database = tmp_path / 'jobs.sqlite'
+    store = Store(database)
+    modern, shared = url(), shared_url(req='Q426SWEI2-3')
+    add(store, [modern, shared])
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    attempt = {**receipt('submit_attempt'), 'job_url': shared}
+    original = sync.receive(device, attempt)
+    jid = original['job_id']
+    # Simulate a database written before the shared-host keys carried tenants.
+    legacy_key = '["wd1.myworkdaysite.com","workday","Q426SWEI2-3"]'
+    with store.connect(True) as c:
+        c.execute("DELETE FROM schema_migrations WHERE name='workday-shared-tenant-keys-v1'")
+        c.execute('UPDATE jobs SET job_key=? WHERE id=?', (legacy_key, jid))
+        c.execute('UPDATE applications SET job_key=? WHERE job_id=?', (legacy_key, jid))
+    reopened = Store(database)
+    assert reopened.get_jobs([jid])[0]['job_key'] == job_key(shared)
+    assert run(reopened)['merged'] == 1
+    resumed_sync = ExtensionSync(reopened)
+    assert resumed_sync.receive(device, attempt) == original
+    assert resumed_sync.resolve({'url': modern})['application']['id'] == original['application_id']
+    assert reopened.search(statuses=['not_started'])['jobs'] == []
+
+
+def test_migration_leaves_a_legacy_key_shared_by_multiple_tenants_unbound(tmp_path):
+    database = tmp_path / 'jobs.sqlite'
+    store = Store(database)
+    a, b = shared_url(), shared_url(tenant='other')
+    add(store, [a, b])
+    legacy_key = '["wd1.myworkdaysite.com","workday","Q426SWEI2"]'
+    with store.connect(True) as c:
+        c.execute("DELETE FROM schema_migrations WHERE name='workday-shared-tenant-keys-v1'")
+        jid = c.execute("SELECT job_id FROM observations WHERE source_id='0'").fetchone()[0]
+        other_id = c.execute("SELECT job_id FROM observations WHERE source_id='1'").fetchone()[0]
+        c.execute('UPDATE observations SET job_id=?', (jid,))
+        c.execute('UPDATE search_index SET job_id=?', (jid,))
+        c.execute('DELETE FROM applications WHERE job_id=?', (other_id,))
+        c.execute('DELETE FROM jobs WHERE id=?', (other_id,))
+        c.execute('UPDATE jobs SET job_key=? WHERE id=?', (legacy_key, jid))
+        c.execute('UPDATE applications SET job_key=? WHERE job_id=?', (legacy_key, jid))
+    reopened = Store(database)
+    assert reopened.get_jobs([jid])[0]['job_key'] == legacy_key
+    add(reopened, [a, b])
+    assert run(reopened)['merged'] == 0
+    sync = ExtensionSync(reopened)
+    assert sync.resolve({'url': a})['job_id'] != sync.resolve({'url': b})['job_id']
 
 
 def test_feed_metadata_cannot_register_identity(tmp_path):
@@ -192,9 +284,19 @@ def test_changed_official_identity_does_not_reassign_existing_history(tmp_path):
 @pytest.mark.parametrize('bad', [url().replace('https:', 'http:'), url().replace('.com/', '.com.evil.test/'),
     url().replace('https://', 'https://user:secret@'), url().replace('.com/', '.com:444/'),
     url().replace('/California/', '/%2e%2e/'), url().replace('Engineer_', '%2fEngineer_'),
-    'https://127.0.0.1/job/CA/Engineer_123', 'https://wd1.myworkdaysite.com/recruiting/acme/external/job/CA/Engineer_R123'])
+    'https://127.0.0.1/job/CA/Engineer_123', shared_url().replace('/recruiting/employer/', '/recruiting/%2e%2e/'),
+    shared_url().replace('myworkdaysite.com/', 'myworkdaysite.com.evil.test/'),
+    shared_url().replace('/recruiting/employer/External/', '/External/')])
 def test_unsupported_or_unsafe_targets_never_fetched(bad):
     assert endpoint(bad) is None
+
+
+def test_shared_endpoint_retains_site_case_and_canonical_tenant_host():
+    target = endpoint(shared_url().replace('/recruiting/', '/en-US/recruiting/') + '/apply?source=feed')
+    assert target['url'] == shared_url()
+    assert target['cxs_url'] == 'https://wd1.myworkdaysite.com/wday/cxs/employer/External/job/California/Engineer_Q426SWEI2'
+    assert target['tenant_host'] == 'employer.wd1.myworkdayjobs.com'
+    assert json.loads(target['raw_key']) == ['wd1.myworkdaysite.com', 'workday', 'employer', 'Q426SWEI2']
 
 
 @pytest.mark.parametrize('status,body', [(302, response()), (200, {'jobPostingInfo': {}}),

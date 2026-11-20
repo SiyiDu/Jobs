@@ -90,7 +90,9 @@ class Store:
         from .comeet_identity import migrate_source_variants
         from .cross_platform_identity import initialize as initialize_cross_platform
         from .job_duplicates import migrate_verified_sources
+        from .workday_identity import migrate_shared_keys
         with self.connect(True) as c:
+            migrate_shared_keys(c)
             migrate_source_variants(c)
             migrate_verified_sources(c)
             initialize_cross_platform(c)

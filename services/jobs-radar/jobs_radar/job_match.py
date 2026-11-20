@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, parse_qsl, urlencode
 from .verified_postings import canonical_key
+from .workday_identity import SHARED_HOST, SHARED_SITE, legacy_shared_key
 
 RULES = json.loads(Path(__file__).with_name('job_match_rules.json').read_text())
 # Marketing/referral parameters never identify a posting. Everything else in an
@@ -49,6 +50,11 @@ def job_key(url):
                 m = re.search(rule['pattern'],p.path)
                 parts = list(m.groups()) if m else []
             if parts and all(parts):
+                if rule['name'] == 'workday' and SHARED_HOST.fullmatch(host):
+                    scope = SHARED_SITE.match(p.path)
+                    if not scope:
+                        return None
+                    parts.insert(0, scope[1])
                 if rule.get('lowercaseParts'):
                     parts = [part.lower() for part in parts]
                 return json.dumps([host,rule['name'],*parts],separators=(',',':'),ensure_ascii=False)
@@ -98,7 +104,11 @@ def identity_job_keys(c, ids, url):
     keys = sorted(set(values))
     if not 1 <= len(keys) <= 64 or current not in keys or any(canonical_key(key, c) != canonical_key(current, c) for key in keys):
         raise ValueError('Invalid posting identity key group')
-    return keys
+    # Keep current-page validation working for the installed extension, which
+    # still uses the old shared-host key. Never export that ambiguous key for
+    # another URL or use it to associate server records.
+    compatibility_key = legacy_shared_key(current)
+    return sorted([*keys, compatibility_key]) if compatibility_key and len(keys) < 64 else keys
 
 
 def _tokens(url):
