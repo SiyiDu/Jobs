@@ -1,5 +1,7 @@
 """One SQL predicate for paginated jobs and filter counts."""
+import base64
 import json
+import math
 import time
 
 from .application_progress import job_progress_value
@@ -38,8 +40,12 @@ BASE = '''WITH board AS (
 
 # A role already started keeps its place in the list whatever its cautions say.
 STARTED = "(status!='not_started' OR application_version>0)"
-RANK = (f'board_rank(kind,title,title_level,role_family,company_direction,direction_probabilities,'
-        f'manual_keep,{STARTED},job_facts,company_key)')
+PRIORITY_ARGS = (f'kind,title,title_level,role_family,company_direction,direction_probabilities,'
+                 f'manual_keep,{STARTED},job_facts')
+RANK = f'board_rank({PRIORITY_ARGS},company_key)'
+VISIBLE = ("coalesce(review_state,'')!='trash'",
+           "NOT (foreign_only=1 AND status='not_started' AND application_version=0 AND coalesce(manual_keep,0)=0)")
+UNSUBMITTED = "status NOT IN ('submitted','submitted_unconfirmed')"
 
 
 def scope(kind, include_history=False, trash=False):
@@ -123,6 +129,71 @@ def queue(store, kind, limit, cursor):
         return source_evidence(c,hydrate(selected,c),kind)
 
 
+def schedule(store, *, kind, tiers, status, limit, cursor):
+    """Compact projection of the active unsubmitted board, in publication order."""
+    if not 1 <= limit <= 100:
+        raise ValueError('limit must be 1..100')
+    tiers = [1, 2, 3] if tiers is None else sorted(set(tiers))
+    if not tiers or any(tier not in {1, 2, 3} for tier in tiers):
+        raise ValueError('Choose at least one tier from 1, 2, 3')
+    query = [kind, tiers, status]
+    base, values = scope(kind)
+    candidates = [base, *VISIBLE, UNSUBMITTED]
+    if status == 'started':
+        candidates.append(STARTED)
+    elif status == 'not_started':
+        candidates.append('NOT ' + STARTED)
+    elif status != 'unsubmitted':
+        raise ValueError('Invalid board status')
+
+    source = BASE + f''', ranked AS (
+        SELECT job_id,status,{STARTED} AS started, payload,
+               json_extract(payload,'$.posted_at') AS posted_at,
+               board_tier({PRIORITY_ARGS}) AS tier
+        FROM board WHERE {' AND '.join(candidates)}
+    ) '''
+    selected_tiers = 'tier IN (' + ','.join('?' for _ in tiers) + ')'
+    params = [time.time(), *values, *tiers]
+    after, seek = '', []
+    if cursor is not None:
+        posted, job_id = schedule_anchor(cursor, query)
+        if posted is None:
+            after, seek = ' AND posted_at IS NULL AND job_id>?', [job_id]
+        else:
+            after = ' AND (posted_at IS NULL OR posted_at<? OR (posted_at=? AND job_id>?))'
+            seek = [posted, posted, job_id]
+    with store.connect() as c:
+        c.execute('BEGIN')
+        c.create_function('board_tier', 9, lambda *args: priority(*args)[0], deterministic=True)
+        total = c.execute(source + 'SELECT count(*) FROM ranked WHERE ' + selected_tiers, params).fetchone()[0]
+        rows = c.execute(source + 'SELECT * FROM ranked WHERE ' + selected_tiers + after
+                         + ' ORDER BY posted_at DESC,job_id LIMIT ?', [*params, *seek, limit + 1]).fetchall()
+    jobs = []
+    for row in rows[:limit]:
+        payload = json.loads(row['payload'])
+        jobs.append({**{key: payload[key] for key in ('id','kind','title','company','locations','apply_url','source_url','posted_at')},
+                     'tier': row['tier'], 'status': row['status'], 'started': bool(row['started'])})
+    next_cursor = None
+    if len(rows) > limit:
+        last = jobs[-1]
+        anchor = json.dumps([query, last['posted_at'], last['id']], separators=(',', ':')).encode()
+        next_cursor = base64.urlsafe_b64encode(anchor).decode('ascii')
+    return {'jobs': jobs, 'total': total, 'next_cursor': next_cursor}
+
+
+def schedule_anchor(cursor, query):
+    try:
+        if len(cursor) > 256:
+            raise ValueError
+        saved_query, posted, job_id = json.loads(base64.b64decode(cursor, altchars=b'-_', validate=True))
+        if (saved_query != query or not isinstance(job_id, str) or not 1 <= len(job_id) <= 64
+                or posted is not None and (type(posted) not in {int, float} or not math.isfinite(posted))):
+            raise ValueError
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        raise ValueError('Use next_cursor from the same board query') from None
+    return posted, job_id
+
+
 def listing(store, *, kind, view, status, text,
             page, page_size, added_since, added_before,
             excluded_companies,
@@ -136,15 +207,14 @@ def listing(store, *, kind, view, status, text,
         if removal: conditions.append("coalesce(review_reason,'')"+('=' if removal=='manual' else '!=')+"'manual'")
         if removed_since is not None: conditions.append('reviewed_at>=?');values.append(removed_since)
     else:
-        conditions += ["coalesce(review_state,'')!='trash'",
-                       "NOT (foreign_only=1 AND status='not_started' AND application_version=0 AND coalesce(manual_keep,0)=0)"]
+        conditions.extend(VISIBLE)
         if excluded_companies:
             conditions.append('NOT EXISTS (SELECT 1 FROM board_source_companies sc WHERE sc.job_id=board.job_id AND sc.kind=board.kind AND sc.company_key IN ('+','.join('?' for _ in excluded_companies)+'))')
             values.extend(sorted(excluded_companies))
         if added_since is not None: conditions.append('added_at>=?');values.append(added_since)
         if added_before is not None: conditions.append('added_at<?');values.append(added_before)
         if status in STAGES: conditions.append('progress_stage=?');values.append(status)
-        elif status=='unsubmitted': conditions.append("status NOT IN ('submitted','submitted_unconfirmed')")
+        elif status=='unsubmitted': conditions.append(UNSUBMITTED)
         elif status not in {'','recent'}: conditions.append('status=?');values.append(status)
     if text: conditions.append('instr(text_search,?)>0');values.append(text.casefold())
     candidates = ' AND '.join(conditions)
