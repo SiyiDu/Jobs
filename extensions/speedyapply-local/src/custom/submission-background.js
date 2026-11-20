@@ -2,6 +2,7 @@ import { JobsJobMatch } from "./job-match.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { JobsSync } from "./sync.js";
 import { JobsPrivateSession } from "./private-session.js";
+import { applicationSender } from "./application-sender.js";
 let initialized = false;
 export function initializeSubmissionBackground() {
   if (initialized) return;
@@ -25,12 +26,8 @@ export function initializeSubmissionBackground() {
     }
     async function handle(message, sender) {
       const epoch = JobsPrivateSession.epoch;
-      if (
-        sender.id !== chrome.runtime.id ||
-        !sender.tab?.id ||
-        !sender.documentId ||
-        !/^https:\/\//.test(sender.url || "")
-      )
+      sender = await applicationSender(sender);
+      if (!sender?.documentId || !sender.url.startsWith("https://"))
         throw Error("Application document required");
       const key = JobsJobMatch.key(message.url);
       if (!key || !(await sameDocumentUrl(sender, message.url)))

@@ -1,6 +1,7 @@
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsEventLog } from "./event-log-background.js";
 import { icimsFormJobUrl } from "./public-job-url.js";
+import { applicationSender } from "./application-sender.js";
 export var JobsDiagnosticsBackground;
 let initialized = false;
 export function initializeDiagnosticsBackground() {
@@ -73,13 +74,14 @@ export function initializeDiagnosticsBackground() {
       pageRevision = revision(sender.tab?.id, sender.documentId),
     ) {
       JobsPrivateSession.assertCurrent(epoch);
+      sender = await applicationSender(sender);
       if (
-        sender.id !== chrome.runtime.id ||
-        !Number.isInteger(sender.tab?.id) ||
+        !sender ||
         !Number.isInteger(sender.frameId) ||
-        !sender.url?.startsWith("https://")
+        !sender.url.startsWith("https://")
       )
         throw Error("Invalid diagnostic sender");
+      JobsPrivateSession.assertCurrent(epoch);
       if (
         report?.schemaVersion !== 2 ||
         !["values_omitted", "fill_trace_values_only"].includes(

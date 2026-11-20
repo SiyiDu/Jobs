@@ -1,4 +1,5 @@
 import { canReadAccount } from "../../source/account-access.js";
+import { applicationSender } from "./application-sender.js";
 import { stableStringify } from "./stable-value.js";
 import {
   ANSWER_PROTOCOL,
@@ -17,13 +18,13 @@ export function initializeAutomaticBackground() {
   (() => {
     const requests = new Map();
     async function context(sender) {
+      sender = await applicationSender(sender);
+      if (!sender) throw Error("申请页面已变化，请重新开始");
       const bound = await JobsTabProfiles.verify(sender);
       if (!bound) throw Error("本页 Profile 不可用");
       const snapshot = stableStringify(bound),
         frameId = sender.frameId || 0,
         tab = await chrome.tabs.get(sender.tab.id);
-      if (!/^https?:\/\//.test(sender.url || tab.url || ""))
-        throw Error("申请页面已变化，请重新开始");
       if (frameId > 0 && !sender.documentId)
         throw Error("申请文档已变化，请重新开始");
       // Chrome's exact document target, plus its active adapter, is the identity
@@ -138,6 +139,8 @@ export function initializeAutomaticBackground() {
       const run = async () => {
         if (sender.id !== chrome.runtime.id || !sender.tab?.id)
           throw Error("Application tab required");
+        sender = await applicationSender(sender);
+        if (!sender) throw Error("Active application frame required");
         if (sender.frameId > 0) {
           // context() verifies the exact document and active ATS adapter even
           // when an iframe's observation registration has not arrived yet.

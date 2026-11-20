@@ -1,4 +1,5 @@
 import { stableStringify } from "./stable-value.js";
+import { applicationSender } from "./application-sender.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { checkRecoveryPause } from "./recovery-pause.js";
 import { JobsDiagnosticsBackground } from "./diagnostics-background.js";
@@ -96,9 +97,9 @@ export function initializeControlBackground() {
         : { frameId: frame.frameId };
     }
     async function register(message, sender) {
+      sender = await applicationSender(sender);
       if (
-        sender.id !== chrome.runtime.id ||
-        !Number.isInteger(sender.tab?.id) ||
+        !sender ||
         !Number.isInteger(sender.frameId) ||
         !sender.url?.startsWith("https://") ||
         typeof message.documentId !== "string"

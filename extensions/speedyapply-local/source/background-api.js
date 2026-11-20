@@ -1,4 +1,5 @@
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
+import { applicationSender } from "../src/custom/application-sender.js";
 import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
 import { ANSWER_PROTOCOL } from "../src/custom/answer-proof.js";
 import { saveResponses, reconfirmResponses } from "./saved-responses.js";
@@ -45,12 +46,8 @@ export async function handle(message, sender) {
       throw Error("Account settings required");
     return signInMemory().clear();
   }
-  if (
-    sender.id !== chrome.runtime.id ||
-    !sender.tab?.id ||
-    !/^https?:\/\//.test(sender.url || "")
-  )
-    throw Error("Application tab required");
+  sender = await applicationSender(sender);
+  if (!sender) throw Error("Application tab required");
   const id = sender.tab.id;
   if (
     [

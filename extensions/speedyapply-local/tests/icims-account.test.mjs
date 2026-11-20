@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { canReadAccount } from "../source/account-access.js";
 import { readModule } from "./helpers/module-source.mjs";
 import { adapterPage } from "./helpers/adapter-run.mjs";
@@ -8,6 +9,65 @@ const worker = await readModule(
   new URL("../source/background-api.js", import.meta.url),
   "utf8",
 );
+
+test("iframe startup recovers a blank sender URL from the exact application document", async () => {
+  const job = "https://fixture.icims.com/jobs/123/engineer/candidate";
+  const sender = {
+    id: "jobs",
+    tab: { id: 1, url: job },
+    url: "about:blank",
+    origin: new URL(job).origin,
+    frameId: 7,
+    documentId: "application-document",
+    documentLifecycle: "active",
+  };
+  let currentUrl = job + "?in_iframe=1";
+  const checks = [];
+  const context = vm.createContext({
+    URL,
+    canReadAccount,
+    chrome: {
+      runtime: {
+        id: "jobs",
+        onConnect: { addListener() {} },
+        onMessage: { addListener() {} },
+      },
+      tabs: {
+        async sendMessage(tabId, message, { documentId }) {
+          checks.push([tabId, message.type, documentId]);
+          return { url: currentUrl, active: false };
+        },
+      },
+      storage: { local: { get: async () => ({}) } },
+    },
+    JobsTabProfiles: { selected: async () => ({ id: "profile" }) },
+  });
+  vm.runInContext(worker, context);
+  const getConfig = (source = sender) =>
+    context.handle({ type: "getAutofillConfig" }, source);
+  const config = await getConfig();
+  assert.equal(config.hasProfile, true);
+  assert.equal(config.accountSettings.canReadLocal, true);
+  assert.deepEqual(checks, [
+    [1, "jobs:document-check", "application-document"],
+  ]);
+
+  for (const source of [
+    { ...sender, id: "other-extension" },
+    { ...sender, frameId: 0 },
+    { ...sender, tab: undefined },
+    { ...sender, documentId: undefined },
+    { ...sender, origin: "null" },
+    { ...sender, documentLifecycle: "cached" },
+  ])
+    await assert.rejects(getConfig(source), /Application tab required/);
+  assert.equal(checks.length, 1);
+
+  for (const url of ["about:blank", "https://elsewhere.example.test/apply"]) {
+    currentUrl = url;
+    await assert.rejects(getConfig(), /Application tab required/);
+  }
+});
 
 for (const [step, html, expected] of [
   [

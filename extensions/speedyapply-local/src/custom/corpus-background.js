@@ -1,6 +1,7 @@
 import { JobsSync } from "./sync.js";
 import { validateCorpus } from "./corpus-case.js";
 import { publicJobUrl, icimsFormJobUrl } from "./public-job-url.js";
+import { applicationSender } from "./application-sender.js";
 const canonical = (value) =>
   Array.isArray(value)
     ? value.map(canonical)
@@ -113,15 +114,7 @@ export function initializeCorpusBackground() {
       return true;
     }
     if (message?.type !== "jobs:corpus-page") return;
-    if (
-      sender.id !== chrome.runtime.id ||
-      !Number.isInteger(sender.tab?.id) ||
-      !sender.url?.startsWith("https://")
-    ) {
-      reply({ error: "Invalid corpus sender" });
-      return;
-    }
-    async function upload() {
+    async function upload(sender) {
       // Identity comes from Chrome's sender, never a URL claimed by page code.
       let jobIdentity = "";
       try {
@@ -184,10 +177,16 @@ export function initializeCorpusBackground() {
         });
       return { ok: true, ...captured };
     }
-    void upload().then(
-      (data) => reply({ data }),
-      () => reply({ error: "题库采集暂未同步" }),
-    );
+    void (async () => {
+      const application = await applicationSender(sender);
+      if (!application?.url.startsWith("https://"))
+        return reply({ error: "Invalid corpus sender" });
+      try {
+        reply({ data: await upload(application) });
+      } catch {
+        reply({ error: "题库采集暂未同步" });
+      }
+    })();
     return true;
   });
 }
