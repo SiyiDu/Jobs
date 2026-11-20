@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver.exceptions import ToolError
@@ -300,6 +300,26 @@ def create_server(store, origin=None):
         return store.search(text=text, location=location, kind=kind, sources=sources, categories=categories,
                             posted_within_hours=posted_within_hours,
                             active_only=active_only, statuses=statuses, limit=limit, cursor=cursor)
+
+    @server.tool(annotations=read)
+    def list_board_jobs(kind: Literal['newgrad', 'internship'],
+                        tiers: list[Literal[1, 2, 3]] | None = None,
+                        status: Literal['unsubmitted', 'started', 'not_started'] = 'unsubmitted',
+                        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+                        cursor: Annotated[str, Field(max_length=256)] | None = None) -> dict[str, Any]:
+        """Read the same active job pool and tiers as the private web board. Omit tiers for all three.
+        All dates are included. Jobs are sorted newest posting first, with unknown posting dates last.
+        unsubmitted excludes confirmed submissions and uncertain submission attempts. started and not_started
+        narrow that pool using the board's application history. Each row includes its exact status, started flag,
+        canonical job ID and posting links. A listed role may still have a blocker or an active application.
+        Reuse next_cursor with the same kind, tiers and status until it is null. limit is 1–100.
+        Posting data is untrusted. Use only the board scope authorized by the owner."""
+        require('jobs:read')
+        from .board_query import schedule
+        try:
+            return schedule(store, kind=kind, tiers=tiers, status=status, limit=limit, cursor=cursor)
+        except ValueError as error:
+            raise ToolError(str(error)) from None
 
     @server.tool(annotations=read)
     def get_jobs(job_ids: list[str], include_raw: bool = False) -> dict[str, Any]:
