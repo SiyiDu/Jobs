@@ -122,6 +122,8 @@ class ExtensionSync:
             if payload.get('embedded_source_url'):
                 from .comeet_identity import observe
                 observe(c, payload['job_url'], payload['embedded_source_url'])
+            from .ashby_identity import link
+            link(c, payload['job_url'])
             from .job_match import resolve
             ids,method=resolve(c,payload['job_url'],payload.get('website_job_id'))
             if any(blocked_by_owner_undo(c,jid,payload['observed_at']) for jid in ids):

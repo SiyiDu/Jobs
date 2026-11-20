@@ -14,16 +14,22 @@ import time
 from .job_match import job_key
 
 HOST = 'jobs.ashbyhq.com'
-POSTING = re.compile(r'/[^/]+/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})')
+UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+POSTING = re.compile(rf'/([a-z0-9._-]+)/({UUID.pattern})')
 
 
-def posting_id(raw):
+def _posting_parts(raw):
     try:
         host, kind, path = json.loads(raw)
     except (TypeError, ValueError):
         return None
-    match = host == HOST and kind == 'path' and POSTING.fullmatch(path)
-    return match[1] if match else None
+    match = host == HOST and kind == 'path' and isinstance(path, str) and POSTING.fullmatch(path)
+    return match.groups() if match else None
+
+
+def posting_id(raw):
+    parts = _posting_parts(raw)
+    return parts[1] if parts else None
 
 
 def _stored(c, posting):
@@ -36,7 +42,13 @@ def _stored(c, posting):
     return [(key, seen) for key, seen in rows if posting_id(key) == posting]
 
 
-def plan(c, raw):
+def _external_records(c, posting):
+    pattern = json.dumps([HOST, 'path', '/%/' + posting], separators=(',', ':'))
+    return c.execute('''SELECT job_key FROM applications WHERE job_key LIKE ? AND record IS NOT NULL
+        AND (job_id GLOB 'external:*' OR job_id GLOB 'historical:*')''', (pattern,)).fetchall()
+
+
+def plan(c, raw, *, incoming=()):
     """(canonical, variants to alias) for this posting, read-only; None when
     there is nothing to link or the variants belong to different identities."""
     from .verified_postings import canonical_key, equivalent_keys
@@ -44,8 +56,11 @@ def plan(c, raw):
     if not posting:
         return None
     stored = _stored(c, posting)
-    keys = {raw, *(key for key, _ in stored)}
-    if len(keys) < 2:
+    external_keys = {key for key, in _external_records(c, posting) if posting_id(key) == posting}
+    keys = {raw, *incoming, *external_keys, *(key for key, _ in stored)}
+    # Ashby changes the form's company slug to an organization ID. A second
+    # slug or a second organization is no evidence that it owns the posting.
+    if len(keys) != 2 or sum(bool(UUID.fullmatch(_posting_parts(key)[0])) for key in keys) != 1:
         return None
     # A variant already bound (to an earlier variant or a reviewed Lever
     # original) names the identity; otherwise the earliest listed job does.
@@ -56,21 +71,24 @@ def plan(c, raw):
         canonical = next(iter(bound))
     else:
         listed = sorted((seen, key) for key, seen in stored if seen is not None)
-        canonical = listed[0][1] if listed else None
-        if canonical is None:
-            return None
+        canonical = listed[0][1] if listed else min(external_keys or keys)
     pending = [key for key in sorted(keys) if key != canonical and canonical_key(key, c) != canonical]
     # Never reassign an identity group or form a chain through a variant.
     if any(equivalent_keys(key, c) != (key,) for key in pending):
         return None
+    if external_keys and pending:
+        from .application_records import matching_applications
+        identities = {r['application_id'] for key in keys for r in matching_applications(c, key) if r['application_id']}
+        if len(identities) > 1:
+            return None
     return canonical, pending
 
 
-def link(c, url=None, *, raw=None):
+def link(c, url=None, *, raw=None, incoming=()):
     """Alias this posting's other path variants to one identity. Returns the
     canonical key when they agree, otherwise None (all stay separate)."""
     from .job_duplicates import consolidate
-    result = plan(c, raw or job_key(url))
+    result = plan(c, raw or job_key(url), incoming=incoming)
     if not result:
         return None
     canonical, pending = result
@@ -92,10 +110,13 @@ def link(c, url=None, *, raw=None):
 
 
 def link_rows(c, rows):
+    by_posting = {}
     for row in rows:
-        url = row.get('apply_url')
-        if isinstance(url, str) and posting_id(job_key(url)):
-            link(c, url)
+        key = job_key(row.get('apply_url'))
+        if posting := posting_id(key):
+            by_posting.setdefault(posting, set()).add(key)
+    for keys in by_posting.values():
+        link(c, raw=min(keys), incoming=keys)
 
 
 def initialize(c):

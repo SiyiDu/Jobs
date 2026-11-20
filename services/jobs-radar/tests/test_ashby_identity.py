@@ -1,6 +1,8 @@
 """Ashby publishes one posting under its company slug and its organization ID."""
 import uuid
 
+import pytest
+
 from jobs_radar import ashby_identity, cross_platform_identity
 from jobs_radar.application_records import ApplicationRecords
 from jobs_radar.board import Board
@@ -65,6 +67,82 @@ def test_an_unlisted_page_variant_resolves_to_the_listed_posting(tmp_path):
     assert len(Board(store).list()['jobs']) == 1
 
 
+def test_variants_discovered_together_share_one_job_on_first_ingestion(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    store.ingest('vanshb03:newgrad', [row(ORG, 'org'), row(SLUG, 'slug')], 'listed')
+    jobs = Board(store).list()['jobs']
+    assert len(jobs) == 1
+    for url in (SLUG, ORG):
+        assert ExtensionSync(store).resolve({'url': url})['job_id'] == jobs[0]['id']
+
+
+def test_receipt_arriving_before_page_resolution_records_the_listed_job(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    store.ingest('vanshb03:newgrad', [row(SLUG)], 'listed')
+    listed = Board(store).list()['jobs'][0]['id']
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    event = {**receipt('ats_confirmation'), 'job_url': ORG + '/application', 'website_job_id': listed}
+    result = sync.receive(device, event)
+    assert result['job_id'] == listed
+    assert sync.receive(device, event) == result
+    assert not Board(store).list(status='unsubmitted')['jobs']
+    assert len(ApplicationRecords(store).list()['applications']) == 1
+
+
+def test_external_application_is_found_under_the_other_path_before_and_after_ingestion(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    event = {**receipt('ats_confirmation'), 'job_url': ORG}
+    sync.receive(device, event)
+    original, = ApplicationRecords(store).list()['applications']
+    assert original['job_id'].startswith('external:')
+    resolved = sync.resolve({'url': SLUG})
+    assert resolved['state'] == 'unmatched'
+    assert resolved['application']['id'] == original['id']
+    store.ingest('vanshb03:newgrad', [row(SLUG)], 'listed')
+    assert not Board(store).list(status='unsubmitted')['jobs']
+    resolved = sync.resolve({'url': SLUG})
+    assert resolved['state'] == 'matched' and not resolved['queue']['allowed']
+    assert resolved['application']['id'] == original['id']
+
+
+def test_a_later_receipt_on_the_other_path_updates_the_same_external_record(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    first = sync.receive(device, {**receipt(), 'job_url': SLUG})
+    confirmed = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': ORG})
+    assert confirmed['job_id'] == first['job_id']
+    original, = ApplicationRecords(store).list()['applications']
+    assert original['submission']['confirmed_at'] is not None
+
+
+@pytest.mark.parametrize(('listed', 'foreign'), [
+    (SLUG, SLUG.replace('/fixture/', '/other/')),
+    (ORG, ORG.replace('/00000000-1111-4222-8333-444444444444/', '/00000000-1111-4222-8333-555555555555/')),
+])
+def test_posting_id_alone_never_connects_two_slugs_or_two_organizations(tmp_path, listed, foreign):
+    store = Store(tmp_path / 'jobs.sqlite')
+    original = submitted(store, listed)
+    sync = ExtensionSync(store)
+    assert sync.resolve({'url': foreign, 'website_job_id': original['job_id']}) == {
+        'state': 'unmatched', 'application': None,
+    }
+    with store.connect() as c:
+        assert not c.execute('SELECT 1 FROM official_posting_aliases').fetchone()
+
+
+def test_an_established_slug_and_organization_pair_cannot_admit_another_company(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    original = submitted(store, ORG)
+    sync = ExtensionSync(store)
+    assert sync.resolve({'url': SLUG})['job_id'] == original['job_id']
+    foreign = SLUG.replace('/fixture/', '/other/')
+    assert sync.resolve({'url': foreign}) == {'state': 'unmatched', 'application': None}
+
+
 def test_a_variant_joins_the_reviewed_lever_original(tmp_path, monkeypatch):
     monkeypatch.setattr(cross_platform_identity, 'REVIEWED', ((ORG, LEVER, ('public-a', 'public-b')),))
     store = Store(tmp_path / 'jobs.sqlite')
@@ -79,7 +157,7 @@ def test_a_variant_joins_the_reviewed_lever_original(tmp_path, monkeypatch):
 
 def test_two_independent_applications_stay_separate(tmp_path, monkeypatch):
     # Recorded separately before this rule existed.
-    monkeypatch.setattr(ashby_identity, 'plan', lambda c, raw: None)
+    monkeypatch.setattr(ashby_identity, 'plan', lambda c, raw, **kwargs: None)
     store = Store(tmp_path / 'jobs.sqlite')
     first = submitted(store, ORG)
     second = submitted(store, SLUG, 'vanshb03:newgrad')
