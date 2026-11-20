@@ -10,7 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from jobs_radar.auth import OWNER
-from jobs_radar.browser_control import BrowserControl, ControlConflict, MAX_BODY, MAX_OPTIONS
+from jobs_radar.browser_control import BrowserControl, ControlConflict, MAX_BODY, MAX_OPTIONS, ONLINE_MS
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.profiles import Profiles
 from jobs_radar.server import create_server
@@ -593,9 +593,70 @@ def test_bounded_tool_wait_observes_fresh_upload_without_blocking_exchange(subje
         identity = {k:p[k] for k in ('tabId','frameId','documentId')}
         result, _ = await asyncio.gather(control.wait_pages(device, session, identity, 1), upload())
         assert len(result['pages']) == 1 and result['snapshotPending'] == []
-        assert result['nextStep'] == 'use_current_revision'
+        assert result['status'] == 'snapshot_ready' and result['nextStep'] == 'use_current_revision'
     asyncio.run(scenario())
     assert asyncio.run(control.wait_pages())['pages'] == []
+
+
+def test_empty_inventory_distinguishes_a_connected_browser_from_no_connection(subject):
+    _, control, clock, _, _ = subject
+    assert asyncio.run(control.wait_pages())['status'] == 'browser_unreachable'
+    exchange(subject, [])
+    assert asyncio.run(control.wait_pages())['status'] == 'no_pages'
+    clock[0] += ONLINE_MS + 1
+    assert asyncio.run(control.wait_pages())['status'] == 'browser_unreachable'
+
+
+def test_waiting_snapshot_stops_when_the_document_disappears(subject):
+    _, control, _, device, session = subject
+    identity = {k: page()[k] for k in ('tabId', 'frameId', 'documentId')}
+    poll = {'protocolVersion': 2, 'sessionId': session, 'inventory': [identity], 'pages': [], 'results': []}
+    control.exchange(device, poll)
+    assert asyncio.run(control.wait_pages())['status'] == 'inventory_ready'
+    pending = asyncio.run(control.wait_pages(device, session, identity, 0))
+    assert pending['status'] == 'waiting_for_snapshot' and pending['nextStep'] == 'wait_for_snapshot'
+
+    async def scenario():
+        async def close_document():
+            await asyncio.sleep(.01)
+            control.exchange(device, {**poll, 'inventory': []})
+        result, _ = await asyncio.gather(
+            asyncio.wait_for(control.wait_pages(device, session, identity, 5), 1), close_document(),
+        )
+        assert result['status'] == 'target_missing' and result['nextStep'] == 'refresh_inventory'
+        assert result['pages'] == result['snapshotPending'] == []
+    asyncio.run(scenario())
+
+
+def test_snapshot_rejection_names_the_redacted_field_path_and_clears_on_recovery(tmp_path, monkeypatch):
+    import time
+    monkeypatch.setenv('JOBS_BROWSER_CONTROL_ENABLED', '1')
+    store = Store(tmp_path / 'rejections.sqlite')
+    device, session = str(uuid.uuid4()), str(uuid.uuid4())
+    ExtensionSync(store).pair(device, EXTENSION_ID)
+    token = Profiles(store).grant(device)
+    p = page(now=int(time.time() * 1000))
+    identity = {k: p[k] for k in ('tabId', 'frameId', 'documentId')}
+    poll = {'protocolVersion': 2, 'sessionId': session, 'inventory': [identity], 'pages': [], 'results': []}
+    p['fields'][0]['options'] = 'PRIVATE INPUT'
+    diagnostic = {'path': 'pages[0].fields[0].options', 'category': 'expected_list', 'limit': MAX_OPTIONS}
+    server = create_server(store, 'https://radar.test')
+    control = BrowserControl(store)
+    headers = {'authorization': 'Bearer ' + token, 'X-Jobs-Protocol': '2'}
+    with TestClient(server.streamable_http_app(), base_url='https://radar.test') as client:
+        assert client.post('/api/extension/control', json=poll, headers=headers).status_code == 200
+        control.pages(device, session, identity)
+        bad = client.post('/api/extension/control', json={**poll, 'pages': [p]}, headers=headers)
+        assert bad.status_code == 400
+        assert bad.json() == {'error': 'Invalid browser control list', 'diagnostic': diagnostic}
+        rejected = asyncio.run(control.wait_pages(device, session, identity, 0))
+        assert rejected['status'] == 'snapshot_rejected' and rejected['nextStep'] == 'inspect_snapshot_diagnostic'
+        assert rejected['pages'] == rejected['snapshotPending'] == []
+        assert {k: rejected['snapshotRejection'][k] for k in diagnostic} == diagnostic
+        assert 'PRIVATE INPUT' not in json.dumps(rejected)
+        del p['fields'][0]['options']
+        assert client.post('/api/extension/control', json={**poll, 'pages': [p]}, headers=headers).status_code == 200
+        assert 'snapshotRejection' not in control.pages(device, session, identity)
 
 
 def test_unknown_next_reconciles_only_after_different_same_job_form(subject):
