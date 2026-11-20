@@ -1,7 +1,7 @@
 """Resolve public Workday postings from first-party CXS responses.
 
 Only this server-side reader registers identities. Feed/page supplied metadata
-cannot establish equivalence. Raw URL keys remain intact for old receipts.
+cannot establish equivalence. Original application and receipt IDs stay intact.
 """
 import asyncio
 import hashlib
@@ -11,6 +11,52 @@ import time
 from urllib.parse import quote, unquote, urlsplit
 
 import httpx
+
+
+SHARED_HOST = re.compile(r'wd[0-9]+\.myworkdaysite\.com')
+SHARED_SITE = re.compile(
+    r'^/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9][a-z0-9-]*)/([A-Za-z0-9_-]+)/job/'
+)
+
+
+def legacy_shared_key(key):
+    """Recover the key used before shared Workday hosts carried a tenant."""
+    parts = json.loads(key) if key else []
+    if len(parts) == 4 and parts[1] == 'workday' and SHARED_HOST.fullmatch(parts[0]):
+        return json.dumps([*parts[:2], parts[-1]], separators=(',', ':'))
+    return None
+
+
+def migrate_shared_keys(c):
+    """Scope stored discovery and application keys using their original URLs."""
+    from .job_match import job_key
+
+    marker = 'workday-shared-tenant-keys-v1'
+    if c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (marker,)).fetchone():
+        return
+    prefix = '["wd%.myworkdaysite.com","workday",%'
+    jobs = {}
+    updated_jobs = updated_apps = 0
+    for jid, old, record_url in c.execute('''SELECT j.id,j.job_key,json_extract(a.record,'$.jobLink')
+        FROM jobs j LEFT JOIN applications a ON a.job_id=j.id WHERE j.job_key LIKE ?''', (prefix,)).fetchall():
+        sources = {job_key(row[0]) for row in c.execute(
+            "SELECT json_extract(payload,'$.apply_url') FROM observations WHERE job_id=?", (jid,))}
+        if record_url:
+            sources.add(job_key(record_url))
+        # Older keys can cover several tenants. Do not assign a mixed row to
+        # any of them. Fresh collection gives its sources separate identities.
+        if len(sources) == 1 and legacy_shared_key(new := next(iter(sources))) == old:
+            jobs[jid] = new
+            c.execute('UPDATE jobs SET job_key=? WHERE id=?', (new, jid))
+            updated_jobs += 1
+    for jid, old, record_url in c.execute('''SELECT job_id,job_key,json_extract(record,'$.jobLink')
+        FROM applications WHERE job_key LIKE ?''', (prefix,)).fetchall():
+        key = job_key(record_url) if record_url else jobs.get(jid)
+        if key and legacy_shared_key(key) == old:
+            c.execute('UPDATE applications SET job_key=? WHERE job_id=?', (key, jid))
+            updated_apps += 1
+    c.execute('INSERT INTO schema_migrations VALUES(?,?,?)',
+              (marker, time.time(), json.dumps({'jobs': updated_jobs, 'applications': updated_apps})))
 
 
 def initialize(c):
@@ -38,19 +84,25 @@ def endpoint(url):
             return None
         host = (p.hostname or '').lower()
         match = re.fullmatch(r'([a-z0-9][a-z0-9-]*)\.wd\d+\.myworkdayjobs\.com', host)
+        shared = SHARED_SITE.match(p.path) if SHARED_HOST.fullmatch(host) else None
         parts = p.path.strip('/').split('/')
-        if match:
+        if shared:
+            tenant, site = shared.groups()
+            path = p.path[shared.end():].split('/')[:2]
+            public_path = f'/recruiting/{tenant}/{site}/job/'
+            official_host = f'{tenant}.{host.split(".")[0]}.myworkdayjobs.com'
+        elif match:
             tenant = match[1]
             if parts and re.fullmatch(r'[a-z]{2}-[A-Z]{2}', parts[0]):
                 parts = parts[1:]
             if len(parts) < 4 or parts[1] != 'job':
                 return None
             site, path = parts[0], parts[2:4]
+            public_path = f'/{site}/job/'
+            official_host = host
         else:
-            # Shared myworkdaysite hosts need a separate tenant-scoped legacy
-            # key migration. Their existing keys do not establish tenant scope.
             return None
-        if not all(re.fullmatch(r'[A-Za-z0-9_-]+', part) for part in (tenant, site)):
+        if len(path) != 2 or not all(re.fullmatch(r'[A-Za-z0-9_-]+', part) for part in (tenant, site)):
             return None
         decoded = [unquote(part) for part in path]
         if any(not part or part in ('.', '..') or '/' in part or '\\' in part
@@ -61,7 +113,8 @@ def endpoint(url):
         if not raw:
             return None
         cxs = f'https://{host}/wday/cxs/{tenant}/{site}/job/' + '/'.join(quote(part, safe='-_,') for part in decoded)
-        return dict(raw_key=raw, host=host, tenant=tenant, url=f'https://{host}/{site}/job/' + '/'.join(path), cxs_url=cxs)
+        return dict(raw_key=raw, tenant_host=official_host, tenant=tenant,
+                    url=f'https://{host}{public_path}' + '/'.join(path), cxs_url=cxs)
     except (TypeError, ValueError):
         return None
 
@@ -86,7 +139,7 @@ async def fetch(client, target):
             or not isinstance(title, str) or not 1 <= len(title.strip()) <= 1000):
         raise ValueError('workday_posting_invalid')
     # Separate namespace: an unfetched URL ending in jobReqId is not proof.
-    canonical = json.dumps([target['host'], 'workday', '@official', target['tenant'], req], separators=(',', ':'))
+    canonical = json.dumps([target['tenant_host'], 'workday', '@official', target['tenant'], req], separators=(',', ':'))
     return {**target, 'canonical_key': canonical, 'posting_id': posting,
             'title': title, 'response_sha256': hashlib.sha256(data).hexdigest(), 'checked_at': time.time()}
 
