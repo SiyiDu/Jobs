@@ -6,18 +6,31 @@ const base =
   "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/123/apply/";
 const email =
   '<main id="main"><div class="input-row"><label>Email Address<input name="email" type="email" required></label></div></main>';
+const notice =
+  "I acknowledge that I have reviewed the applicant privacy notice";
+const emailWithNext = `<main id="main"><section class="apply-flow__content"><form>
+  <div class="input-row"><label>Email Address<input name="primary-email" type="email" required></label></div>
+  <div class="input-row"><label><input type="checkbox" required>${notice}</label></div>
+  <footer class="apply-flow-pagination__buttons">
+    <button type="button" class="apply-flow-pagination__button">Cancel</button>
+    <button type="submit" class="apply-flow-pagination__button">Next</button>
+  </footer></form></section></main>`;
 const application =
   '<div class="input-row"><label>First Name<input name="firstName" required></label></div><div class="input-row"><label>Last Name<input name="lastName" value="Existing" required></label></div>';
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function until(check) {
-  for (let i = 0; i < 200 && !check(); i++) await tick();
+  const deadline = Date.now() + 5000;
+  while (!check() && Date.now() < deadline) await tick();
   assert(check(), "Oracle did not resume the current form");
 }
-async function startup(t, { html = email, getProfile } = {}) {
+async function startup(
+  t,
+  { html = email, getProfile, autoNext = false, route = "email", replies } = {},
+) {
   const cleanup = [];
   const h = await adapterPage(
     { after: (fn) => cleanup.push(fn) },
-    { site: "oracle", html, url: base + "email" },
+    { site: "oracle", html, url: base + route, replies },
   );
   const controller = new h.w.AbortController();
   t.after(() => {
@@ -40,7 +53,11 @@ async function startup(t, { html = email, getProfile } = {}) {
     pageSession: { phase: "idle" },
     getProfile: getProfile || (async () => profile),
     setMessage: (value) => h.phases.push(value),
-    autofillSettings: { saveResponses: false, autoSubmit: false },
+    autofillSettings: {
+      saveResponses: false,
+      autoSubmit: false,
+      autoClickNextPage: autoNext,
+    },
   });
   const initial = h.w.oracleRunApplication(options);
   const mount = ({ keepRoot = false } = {}) => {
@@ -60,6 +77,52 @@ async function startup(t, { html = email, getProfile } = {}) {
     h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
   };
   return { ...h, controller, initial, mount, navigate };
+}
+
+for (const [name, route, autoNext, response, clicks, phase] of [
+  ["ready email step", "email", true, "Yes", 1, "awaiting-transition"],
+  ["automatic next disabled", "email", false, "Yes", 0, "ready-next"],
+  ["unresolved acknowledgment", "email", true, undefined, 0, "ai-review"],
+  ["application submit", "section/1", true, "Yes", 0, "page-complete"],
+]) {
+  test(`Oracle makes one guarded Next decision for ${name}`, async (t) => {
+    const h = await startup(t, {
+      html:
+        route === "email"
+          ? emailWithNext
+          : emailWithNext.replace(">Next<", ">Submit Application<"),
+      route,
+      autoNext,
+      replies: response ? [{ question: notice, response }] : [],
+    });
+    let presses = 0;
+    h.doc.addEventListener("submit", (event) => {
+      event.preventDefault();
+      presses++;
+    });
+    await h.initial;
+    assert.equal(h.value('[name="primary-email"]'), profile.contactData.email);
+    assert.equal(
+      h.doc.querySelector('input[type="checkbox"]').checked,
+      !!response,
+    );
+    assert.equal(presses, clicks);
+    assert.equal(h.phases.at(-1), phase);
+    if (clicks) {
+      h.doc.querySelector("#main").outerHTML = emailWithNext;
+      await until(
+        () =>
+          h.notes.filter((event) => event.type === "auto_step_finished")
+            .length === 2,
+      );
+      assert.equal(
+        presses,
+        1,
+        "a remounted email page cannot resend automatically",
+      );
+      assert.equal(h.phases.at(-1), "ready-next");
+    }
+  });
 }
 
 for (const keepRoot of [false, true])

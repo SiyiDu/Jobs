@@ -876,6 +876,8 @@ export function initializePlatformConfig() {
       oracle: {
         root: "#main",
         ready: "#main .input-row",
+        emailNext:
+          '.apply-flow__content form:has(input[type="email"][name="primary-email"]) > footer.apply-flow-pagination__buttons > button.apply-flow-pagination__button',
         manualSubmitText: /^(?:submit|submit application)$/i,
       },
       paylocity: {

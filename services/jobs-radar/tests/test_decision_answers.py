@@ -74,6 +74,27 @@ def test_uncertain_choices_are_left_for_the_person_with_a_hint(tmp_path):
     assert not any(r.get('interruptionReason') for r in rows.values())
 
 
+def test_checkbox_guidance_distinguishes_notice_acknowledgments_from_independent_facts(tmp_path):
+    a, p = setup(tmp_path)
+    p = save(a, p, applicationData={'defaultAnswers': ['terms']})
+    fields = [
+        field('notice', type='checkbox', options=[], question='I have reviewed the applicant data notice.'),
+        field('training', type='checkbox', options=[], question='I completed the required safety training last year.'),
+    ]
+    client = Provider({'notice': {'probability': 0.99}, 'training': {'probability': 0.5}})
+    rows = {row['fieldId']: row for row in run(a, p, client, fields)['answers']}
+
+    request = client.calls[0][1]
+    guidance = request['input'][0]['content']
+    assert 'acknowledging routine notices or procedures' in guidance
+    assert 'even when phrased as already read or understood' in guidance
+    assert 'independent facts or completed activities' in guidance
+    context = json.loads(request['input'][1]['content'])
+    assert default_categories(profile(defaultAnswers=['terms']))['terms'] in context['profile']
+    assert rows['notice']['value'] is True
+    assert rows['training']['kind'] == 'unknown'
+
+
 YES_NO = {'questionZh': '你是否有在美国合法工作的许可？', 'optionsZh': ['否', '是']}
 
 

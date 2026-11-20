@@ -507,11 +507,17 @@ async function oracleFillApplication(root, profile, canProceed = () => true) {
 // history, then the rules, AI for remaining required answers and review.
 // A final submit is intentionally left manual until live success/consent
 // paths have been validated across Oracle tenants.
-function oracleRunApplication({ setMessage, getProfile, ctx: context }) {
+function oracleRunApplication({
+  setMessage,
+  getProfile,
+  autofillSettings,
+  ctx: context,
+}) {
   const structure = JobsPlatformConfig.structure.oracle,
     jobUrl = location.href;
   let step,
     stopped = false,
+    emailNextPressed = false,
     pending = Promise.resolve();
   const current = (owner) =>
     !stopped &&
@@ -529,11 +535,25 @@ function oracleRunApplication({ setMessage, getProfile, ctx: context }) {
     const root = owner.root,
       canProceed = () => current(owner);
     JobsSubmissionGuard?.trackManualSubmit(root, structure.manualSubmitText);
+    if (/\/apply\/email\/?$/i.test(new URL(owner.url).pathname)) {
+      const buttons = [...root.querySelectorAll(structure.emailNext)].filter(
+        (button) =>
+          button instanceof HTMLButtonElement && button.type === "submit",
+      );
+      if (buttons.length === 1) owner.emailNext = buttons[0];
+    }
     const fill = () =>
       JobsAutomatic.advance({
         root,
         profile,
-        action: "fill",
+        action:
+          owner.emailNext &&
+          autofillSettings?.autoClickNextPage &&
+          !emailNextPressed
+            ? "next"
+            : "fill",
+        target: owner.emailNext,
+        stopBefore: owner.emailNext ? "next" : undefined,
         retry: true,
         setMessage,
         canProceed,
@@ -541,6 +561,12 @@ function oracleRunApplication({ setMessage, getProfile, ctx: context }) {
       });
     JobsPageSession?.setAutofill(fill);
     await fill();
+  };
+  // An email request can remount the form before the route changes. Once its
+  // Next click was dispatched, leave any retry on this document to the person.
+  const recordEmailNext = (event) => {
+    if (step?.emailNext && event.composedPath().includes(step.emailNext))
+      emailNextPressed = true;
   };
   const release = () => {
     if (step && !step.released) {
@@ -579,10 +605,12 @@ function oracleRunApplication({ setMessage, getProfile, ctx: context }) {
     childList: true,
     subtree: true,
   });
+  document.addEventListener("click", recordEmailNext, true);
   window.addEventListener("jobs:locationchange", check);
   const stop = () => {
     stopped = true;
     observer.disconnect();
+    document.removeEventListener("click", recordEmailNext, true);
     window.removeEventListener("jobs:locationchange", check);
     window.removeEventListener("pagehide", stop);
     release();
