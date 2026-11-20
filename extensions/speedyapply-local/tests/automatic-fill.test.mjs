@@ -75,6 +75,7 @@ function setup(html, answer, { listeners = null } = {}) {
               profile: {
                 employmentData: bound.employmentData,
                 profileName: bound.profileName,
+                ...(bound.jobData ? { jobData: bound.jobData } : {}),
               },
             },
           };
@@ -124,6 +125,81 @@ const reply = (field, value) =>
         value,
         source: "ai",
       });
+
+for (const [label, former, action = "submit"] of [
+  ["Current company", true],
+  ["Current company", true, "fill"],
+  ["Current employer", true],
+  ["Current job title", true],
+  ["Previous employer", false],
+  ["Current company", false],
+])
+  test(`known former employment requires confirmation: ${label}/${former}/${action}`, async () => {
+    const value = label === "Current job title" ? "Researcher" : "Example Labs";
+    const parsedBySite = label === "Current company" && former;
+    const h = setup(
+      `<label>${label}<input name="org" required value="${parsedBySite ? "" : value}"></label>`,
+      async () => assert.fail("The site already supplied a value"),
+    );
+    try {
+      h.profile.jobData = [
+        { company: "Example Labs", jobTitle: "Researcher", endDate: "2024-06" },
+        ...(label === "Current company" && !former
+          ? [{ company: "Example Labs", currentlyWorkHere: true }]
+          : []),
+      ];
+      const phases = [];
+      let reservations = 0;
+      h.w.JobsSubmissionGuard = {
+        allowed: () => true,
+        guard: (fn) => fn,
+        verify: () => {},
+        beforeNavigate: async () => {
+          reservations++;
+        },
+        clickNavigate: (_action, button) => {
+          button.click();
+          return true;
+        },
+      };
+      const input = h.w.document.querySelector("[name=org]");
+      assert.equal(
+        await h.run({
+          action,
+          stopBefore: "submit",
+          ...(parsedBySite
+            ? {
+                fill: () => {
+                  input.value = value;
+                },
+              }
+            : {}),
+          autoConfirm: true,
+          setMessage: (phase) => phases.push(phase),
+        }),
+        !former,
+      );
+      assert.equal(input.value, value);
+      assert.equal(h.clicks(), former ? 0 : 1);
+      if (former) {
+        assert.equal(
+          reservations,
+          0,
+          "review must precede submission preparation",
+        );
+        assert.equal(phases.at(-1), "ai-review");
+        assert.match(
+          h.w.document.querySelector("#jobs-ai-review").shadowRoot.textContent,
+          /待你确认/,
+        );
+        await h.w.JobsAIReview.confirm();
+        assert.equal(h.clicks(), action === "submit" ? 1 : 0);
+        assert.equal(reservations, action === "submit" ? 1 : 0);
+      }
+    } finally {
+      h.close();
+    }
+  });
 
 for (const [code, phase] of [
   ["submission_pending", "submission-unconfirmed"],

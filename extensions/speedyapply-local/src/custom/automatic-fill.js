@@ -641,11 +641,36 @@ export function initializeAutomaticFill() {
       }
       const ready = () =>
         current() && reader.state({ review, next: action === "next" }).ready;
+      const employmentReview = new WeakMap();
+      let employmentHeldPreparation = false;
+      function pendingEmploymentReview() {
+        if (
+          !(
+            action === "submit" ||
+            (action === "fill" && stopBefore === "submit")
+          ) ||
+          !profile?.jobData?.length
+        )
+          return [];
+        return reader.scan().filter((row) => {
+          const response = reader.response(row)?.response;
+          return (
+            employmentReview.get(row.node) !== response &&
+            JobsProfileAnswers.isFormerEmploymentAnswer(
+              row.public.question,
+              response,
+              profile,
+              row,
+            )
+          );
+        });
+      }
       const beforeReady = async () => {
         await binding();
         if (!(await reader.verify(current)))
           throw Error("页面显示的答案尚未确认保存，请检查填写诊断");
-        if (action !== "fill")
+        employmentHeldPreparation = pendingEmploymentReview().length > 0;
+        if (action !== "fill" && !employmentHeldPreparation)
           await JobsSubmissionGuard?.beforeNavigate(
             action,
             root,
@@ -704,7 +729,7 @@ export function initializeAutomaticFill() {
             "Waiting for stable review and submit button",
           );
         const settled =
-          prepared ||
+          (!employmentHeldPreparation && prepared) ||
           (await reader.settle({
             review,
             next: action === "next",
@@ -722,6 +747,26 @@ export function initializeAutomaticFill() {
           flow.block();
           note("auto_navigation_held", null, hold || "operator_took_field");
           setMessage(hold ? "plugin-error" : "complete-manually");
+          return false;
+        }
+        const employmentConflicts = pendingEmploymentReview();
+        if (employmentConflicts.length) {
+          for (const row of employmentConflicts) {
+            employmentReview.set(row.node, null);
+            toCard(row, {
+              source: "unknown",
+              needsConfirmation: true,
+              reason: "网页上的答案与资料中已结束的任职一致，请核对当前任职。",
+            });
+          }
+          flow.move("review");
+          setMessage("ai-review");
+          return false;
+        }
+        if (employmentHeldPreparation) {
+          // A website edit after readiness cannot use a skipped preparation.
+          flow.block();
+          setMessage("complete-manually");
           return false;
         }
         captureCorpusPage();
@@ -853,6 +898,11 @@ export function initializeAutomaticFill() {
           if (keep()) return false;
           if (automatic) JobsAnswerMemory?.discardReview?.(nodes);
           else {
+            for (const node of accepted) {
+              if (!employmentReview.has(node)) continue;
+              const row = rows.find((item) => item.node === node);
+              employmentReview.set(node, reader.response(row)?.response);
+            }
             JobsAnswerMemory?.confirmReview(accepted);
             // A stale saved answer the person confirmed unchanged is renewed.
             JobsAnswerMemory?.reconfirm?.(

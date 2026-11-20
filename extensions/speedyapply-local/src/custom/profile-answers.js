@@ -2529,6 +2529,29 @@ export function initializeProfileAnswers() {
       return strategy?.answer(state) ?? null;
     }
 
+    function isFormerEmploymentAnswer(question, response, profile, context) {
+      const rule = classify(question, context);
+      if (rule?.topic !== "employment_current" || !rule.currentOnly)
+        return false;
+      if (typeof response !== "string") return false;
+      const answer = normalize(response);
+      if (!answer) return false;
+      const matching = (profile?.jobData || []).filter(
+        (row) => normalize(row[rule.jobField]) === answer,
+      );
+      const month = today().slice(0, 7);
+      return (
+        matching.length > 0 &&
+        matching.every((row) => {
+          if (row.currentlyWorkHere === true) return false;
+          const endMonth = historyDate(row.endDate)?.slice(0, 7);
+          return (
+            row.currentlyWorkHere === false || (endMonth && endMonth < month)
+          );
+        })
+      );
+    }
+
     const disclosureLanguage = (profile) =>
       profile.languageData?.[0]?.language || "English";
     const today = () => {
@@ -3159,6 +3182,7 @@ export function initializeProfileAnswers() {
       followup,
       topicRegistry,
       classify,
+      isFormerEmploymentAnswer,
       managed,
       resolve,
       answerForType,
