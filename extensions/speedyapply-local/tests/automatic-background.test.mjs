@@ -417,6 +417,7 @@ test("a stale matching registration cannot authorize an inactive document", asyn
 
 for (const when of ["before", "during"])
   test(`a Profile update ${when} AI blocks stale answers`, async () => {
+    const url = "https://jobs.ashbyhq.com/example/role";
     const profile = {
         profileName: "Intern",
         applicationData: { willingToWorkOnsite: true },
@@ -431,10 +432,7 @@ for (const when of ["before", "during"])
         onMessage: { addListener: (fn) => (listener = fn) },
       },
       tabs: {
-        get: async () => ({
-          id: 1,
-          url: "https://jobs.ashbyhq.com/example/role",
-        }),
+        get: async () => ({ id: 1, url }),
       },
       storage: { session: { get: async () => ({}) } },
     };
@@ -468,7 +466,7 @@ for (const when of ["before", "during"])
           profileStamp: JSON.stringify(profile),
           fields: [],
         },
-        { id: "jobs", tab: { id: 1 }, frameId: 0 },
+        { id: "jobs", tab: { id: 1, url }, url, frameId: 0 },
         resolve,
       ),
     );
