@@ -160,6 +160,7 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
 
     from .browser_control import BrowserControl, MAX_BODY, enabled as control_enabled, observable as control_observable
     if control_observable():
+        from .validation import ControlListError
         control = BrowserControl(store, allow_commands=control_enabled())
 
         @api.route('/api/extension/control', ['POST'], profile_access, ControlRequest, max_bytes=MAX_BODY)
@@ -171,6 +172,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
                 # Errors here are fixed protocol messages, not form values or credentials.
                 logging.getLogger(__name__).warning('control_exchange_rejected session_hash=%s reason=%s',
                     hashlib.sha256(payload.sessionId.encode()).hexdigest()[:12], str(error))
+                if isinstance(error, ControlListError):
+                    return json_response({'error': str(error), 'diagnostic': error.diagnostic}, 400)
                 raise
 
     # Which supported question each field asks, for the extension's own Profile

@@ -6,6 +6,12 @@ class ControlConflict(ValueError):
     pass
 
 
+class ControlListError(ValueError):
+    def __init__(self, path, category, limit):
+        super().__init__('Invalid browser control list')
+        self.diagnostic = {'path': path, 'category': category, 'limit': limit}
+
+
 def shape(value, required, optional=()):
     if not isinstance(value, dict) or set(value) - set(required) - set(optional) or set(required) - set(value):
         raise ValueError('Invalid browser control shape')
@@ -33,8 +39,11 @@ def boolean(value):
     return value
 
 
-def sequence(value, maximum):
+def sequence(value, maximum, *, path=None):
     if not isinstance(value, list) or len(value) > maximum:
+        if path is not None:
+            category = 'list_too_long' if isinstance(value, list) else 'expected_list'
+            raise ControlListError(path, category, maximum)
         raise ValueError('Invalid browser control list')
     return value
 

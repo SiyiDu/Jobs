@@ -33,18 +33,18 @@ def observable():
     return enabled() or os.environ.get('JOBS_BROWSER_OBSERVE_ENABLED') == '1'
 
 
-from .validation import ControlConflict, shape, text, integer, boolean, sequence, safe_url
+from .validation import ControlConflict, ControlListError, shape, text, integer, boolean, sequence, safe_url
 
 
-def answer_value(value):
+def answer_value(value, *, path=None):
     if isinstance(value, str):
         return text(value, 8000, empty=True)
     if type(value) is bool:
         return value
-    return [text(v, 2000, empty=True) for v in sequence(value, 100)]
+    return [text(v, 2000, empty=True) for v in sequence(value, 100, path=path)]
 
 
-def field(value):
+def field(value, path='field'):
     shape(value, ('id', 'question', 'type', 'required', 'filled', 'invalid', 'supported'), ('options', 'value', 'outcome'))
     result = {key: text(value[key], 128 if key == 'id' else 2000 if key == 'question' else 40, empty=key == 'question')
               for key in ('id', 'question', 'type')}
@@ -53,13 +53,13 @@ def field(value):
     result.update({key: boolean(value[key]) for key in ('required', 'filled', 'invalid', 'supported')})
     if 'options' in value:
         result['options'] = []
-        for option in sequence(value['options'], MAX_OPTIONS):
+        for option in sequence(value['options'], MAX_OPTIONS, path=f'{path}.options'):
             shape(option, ('value', 'label'))
             result['options'].append({key: text(option[key], 2000, empty=True) for key in ('value', 'label')})
     if 'value' in value:
         if value['type'] == 'file':
             raise ValueError('File contents must not be reported')
-        result['value'] = answer_value(value['value'])
+        result['value'] = answer_value(value['value'], path=f'{path}.value')
     if 'outcome' in value:
         result['outcome'] = field_outcome(value['outcome'])
     return result
@@ -84,7 +84,7 @@ def document_key(value):
     return value['tabId'], value['frameId'], value['documentId']
 
 
-def page(value, now):
+def page(value, now, path='page'):
     shape(value, ('tabId', 'frameId', 'documentId', 'revision', 'url', 'title', 'profileId', 'profileName',
                   'ats', 'phase', 'visibility', 'coverage', 'fields', 'counts', 'actions', 'observedAt'), ('events', 'review'))
     result = target({key: value[key] for key in ('tabId', 'frameId', 'documentId', 'revision')})
@@ -95,14 +95,15 @@ def page(value, now):
                   observedAt=integer(value['observedAt'], now + 60_000, 1))
     if value['coverage'] != 'partial' or value['visibility'] not in ('visible', 'hidden', 'unknown'):
         raise ValueError('Unsupported page coverage or visibility')
-    result['fields'] = [field(v) for v in sequence(value['fields'], 200)]
+    result['fields'] = [field(v, f'{path}.fields[{index}]')
+                        for index, v in enumerate(sequence(value['fields'], 200, path=f'{path}.fields'))]
     if len({v['id'] for v in result['fields']}) != len(result['fields']):
         raise ValueError('Duplicate field IDs')
     shape(value['counts'], ('total', 'unfilled', 'unsupported'))
     result['counts'] = {key: integer(value['counts'][key], 10000) for key in ('total', 'unfilled', 'unsupported')}
     if any(result['counts'][key] > result['counts']['total'] for key in ('unfilled', 'unsupported')):
         raise ValueError('Invalid field counts')
-    result['actions'] = sequence(value['actions'], len(ACTIONS))
+    result['actions'] = sequence(value['actions'], len(ACTIONS), path=f'{path}.actions')
     if any(not isinstance(v, str) or v not in ACTIONS for v in result['actions']) or len(set(result['actions'])) != len(result['actions']):
         raise ValueError('Unsupported browser action')
     if 'review' in value:
@@ -110,7 +111,7 @@ def page(value, now):
         if review['action'] not in ('fill', 'next', 'submit'):
             raise ValueError('Invalid review continuation')
         items = []
-        for item in sequence(review['items'], 200):
+        for item in sequence(review['items'], 200, path=f'{path}.review.items'):
             shape(item, ('itemId', 'fieldId', 'version'))
             items.append({'itemId': text(item['itemId'], 128), 'fieldId': text(item['fieldId'], 128, empty=True), 'version': integer(item['version'])})
         if len({item['itemId'] for item in items}) != len(items):
@@ -118,7 +119,7 @@ def page(value, now):
         result['review'] = {'id': text(review['id'], 128), 'ready': boolean(review['ready']), 'action': review['action'], 'items': items}
     if 'events' in value:
         result['events'] = []
-        for event in sequence(value['events'], 50):
+        for event in sequence(value['events'], 50, path=f'{path}.events'):
             shape(event, ('at', 'type'), ('fieldId', 'detail'))
             item = {'at': integer(event['at'], now + 60_000), 'type': text(event['type'], 80)}
             for key in ('fieldId', 'detail'):
@@ -128,7 +129,7 @@ def page(value, now):
     return result
 
 
-def command_result(value):
+def command_result(value, path='result'):
     shape(value, ('id', 'state'), ('data', 'error'))
     result = {'id': text(value['id'], 128), 'state': value['state']}
     if value['state'] not in ('completed', 'failed', 'unknown'):
@@ -145,7 +146,7 @@ def command_result(value):
             raise ValueError('Invalid result action')
         for key in ('appliedFieldIds', 'failedFieldIds'):
             if key in data:
-                result['data'][key] = [text(v, 128) for v in sequence(data[key], 200)]
+                result['data'][key] = [text(v, 128) for v in sequence(data[key], 200, path=f'{path}.data.{key}')]
         if 'evidence' in data:
             evidence = shape(data['evidence'], ('type', 'text'), ('url',))
             if evidence['type'] not in ('none', 'navigation', 'validation_error', 'official_success'):
@@ -173,6 +174,8 @@ class BrowserControl:
                 PRIMARY KEY(device,session));
               CREATE TABLE IF NOT EXISTS browser_snapshot_requests(device TEXT,session TEXT,tab INTEGER,frame INTEGER,
                 document TEXT,expires INTEGER,PRIMARY KEY(device,session,tab,frame,document));
+              CREATE TABLE IF NOT EXISTS browser_snapshot_rejections(device TEXT,session TEXT,tab INTEGER,frame INTEGER,
+                document TEXT,rejected_at INTEGER,data TEXT,PRIMARY KEY(device,session,tab,frame,document));
               CREATE TABLE IF NOT EXISTS browser_command_context(id TEXT PRIMARY KEY,data TEXT);
               CREATE TABLE IF NOT EXISTS browser_command_reconciliation(id TEXT PRIMARY KEY,document TEXT,shape TEXT);
             ''')
@@ -196,6 +199,21 @@ class BrowserControl:
                 'result': json.loads(row['result']) if row['result'] else None,
                 'submissionConfirmed': False}
 
+    def _record_snapshot_rejection(self, device, session, candidate, active, now, diagnostic):
+        try:
+            key = document_key(inventory_item({k: candidate.get(k) for k in ('tabId', 'frameId', 'documentId')}))
+        except ValueError:
+            return
+        if key not in active:
+            return
+        identity = (device, session, *key)
+        with self.store.connect(True) as c:
+            pending = c.execute('SELECT 1 FROM browser_snapshot_requests WHERE device=? AND session=? AND tab=?'
+                                ' AND frame=? AND document=? AND expires>?', (*identity, now)).fetchone()
+            if pending:
+                c.execute('INSERT OR REPLACE INTO browser_snapshot_rejections VALUES(?,?,?,?,?,?,?)',
+                          (*identity, now, encoded(diagnostic)))
+
     def exchange(self, device, payload):
         shape(payload, ('protocolVersion', 'sessionId', 'inventory', 'pages', 'results'))
         if payload['protocolVersion'] != 2:
@@ -204,15 +222,25 @@ class BrowserControl:
         if session != payload['sessionId']:
             raise ValueError('Invalid browser session ID')
         now = self.clock()
-        inventory = [inventory_item(v) for v in sequence(payload['inventory'], MAX_PAGES)]
+        inventory = [inventory_item(v) for v in sequence(payload['inventory'], MAX_PAGES, path='inventory')]
         if len({(p['tabId'], p['frameId']) for p in inventory}) != len(inventory):
             raise ValueError('Duplicate inventory page')
         active = {document_key(p) for p in inventory}
-        pages = [page(v, now) for v in sequence(payload['pages'], MAX_PAGES)]
+        pages = []
+        for index, candidate in enumerate(sequence(payload['pages'], MAX_PAGES, path='pages')):
+            path = f'pages[{index}]'
+            try:
+                pages.append(page(candidate, now, path))
+            except ValueError as error:
+                if isinstance(candidate, dict):
+                    diagnostic = error.diagnostic if isinstance(error, ControlListError) else {'category': 'invalid_snapshot', 'path': path}
+                    self._record_snapshot_rejection(device, session, candidate, active, now, diagnostic)
+                raise
         uploaded = {document_key(p) for p in pages}
         if len({(p['tabId'], p['frameId']) for p in pages}) != len(pages):
             raise ValueError('Duplicate browser page')
-        results = [command_result(v) for v in sequence(payload['results'], 64)]
+        results = [command_result(v, f'results[{index}]')
+                   for index, v in enumerate(sequence(payload['results'], 64, path='results'))]
         if not self.allow_commands:
             if results:
                 raise ControlConflict('Remote execution is disabled')
@@ -221,6 +249,7 @@ class BrowserControl:
         with self.store.connect(True) as c:
             self._expire(c, now)
             c.execute('DELETE FROM browser_snapshot_requests WHERE expires<=?', (now,))
+            c.execute('DELETE FROM browser_snapshot_rejections WHERE rejected_at<=?', (now - SNAPSHOT_MS,))
             c.execute("UPDATE browser_control_sessions SET pages='[]' WHERE seen<?", (now - 86400000,))
             current = c.execute('SELECT * FROM browser_control_sessions WHERE device=? AND session=?', (device, session)).fetchone()
             if current and not current['active']:
@@ -232,8 +261,11 @@ class BrowserControl:
             cached = {document_key(p): p for p in json.loads(current['pages']) if document_key(p) in active} if current else {}
             cached.update({document_key(p): p for p in pages})
             for p in pages:
+                identity = (device, session, *document_key(p))
                 c.execute('DELETE FROM browser_snapshot_requests WHERE device=? AND session=? AND tab=? AND frame=? AND document=?',
-                          (device, session, *document_key(p)))
+                          identity)
+                c.execute('DELETE FROM browser_snapshot_rejections WHERE device=? AND session=? AND tab=? AND frame=? AND document=?',
+                          identity)
             pages = list(cached.values())
             if not current:
                 logging.getLogger(__name__).info('control_session_started device_hash=%s session=%s',
@@ -241,6 +273,7 @@ class BrowserControl:
                 c.execute('UPDATE browser_control_sessions SET active=0,pages=? WHERE device=? AND active=1', ('[]', device))
                 c.execute('DELETE FROM browser_control_inventory WHERE device=?', (device,))
                 c.execute('DELETE FROM browser_snapshot_requests WHERE device=?', (device,))
+                c.execute('DELETE FROM browser_snapshot_rejections WHERE device=?', (device,))
                 c.execute("UPDATE browser_control_commands SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'unknown' END WHERE device=? AND state IN ('queued','dispatched')", (device,))
                 c.execute('INSERT INTO browser_control_sessions VALUES(?,?,1,?,?)', (device, session, now, encoded(pages)))
             else:
@@ -282,7 +315,7 @@ class BrowserControl:
         with self.store.connect() as c:
             return event_log.read(c, application_id)
 
-    def pages(self, device_id=None, session_id=None, page_target=None):
+    def pages(self, device_id=None, session_id=None, page_target=None, *, request_snapshot=True):
         now = self.clock()
         requested = None
         if any(v is not None for v in (device_id, session_id, page_target)):
@@ -291,25 +324,46 @@ class BrowserControl:
             requested = inventory_item(page_target)
         with self.store.connect(True) as c:
             c.execute("UPDATE browser_control_sessions SET pages='[]' WHERE seen<?", (now - 86400000,))
-            result, pending, inventories = [], [], []
+            result, inventories = [], []
+            online_devices = set()
+            online_target = None
+            diagnostic = None
             for row in c.execute('SELECT * FROM browser_control_sessions WHERE active=1 ORDER BY device'):
                 if now - row['seen'] > 86400000:
                     continue
+                online = now - row['seen'] <= ONLINE_MS
+                if online:
+                    online_devices.add(row['device'])
                 inventory = c.execute('SELECT data FROM browser_control_inventory WHERE device=? AND session=?', (row['device'], row['session'])).fetchone()
                 for p in json.loads(inventory['data']) if inventory else []:
-                    inventories.append({**p, 'deviceId': row['device'], 'sessionId': row['session'], 'online': now - row['seen'] <= ONLINE_MS})
-                    if (requested and row['device'] == device_id and row['session'] == session_id
-                            and document_key(p) == document_key(requested) and now - row['seen'] <= ONLINE_MS):
-                        c.execute('INSERT OR REPLACE INTO browser_snapshot_requests VALUES(?,?,?,?,?,?)',
-                                  (row['device'], row['session'], *document_key(p), now + SNAPSHOT_MS))
-                        pending.append({**p, 'deviceId': row['device'], 'sessionId': row['session']})
+                    item = {**p, 'deviceId': row['device'], 'sessionId': row['session']}
+                    inventories.append({**item, 'online': online})
+                    if (requested and online and row['device'] == device_id and row['session'] == session_id
+                            and document_key(p) == document_key(requested)):
+                        online_target = item
                 for p in json.loads(row['pages']):
                     result.append({**p, 'deviceId': row['device'], 'sessionId': row['session'], 'lastSeen': row['seen'],
-                                   'online': now - row['seen'] <= ONLINE_MS,
-                                   'fresh': now - row['seen'] <= ONLINE_MS and now - p['observedAt'] <= FRESH_MS})
-            if requested and not pending:
-                raise ControlConflict('Requested document is missing or the browser is offline')
-        return {'enabled': True, 'executionEnabled': self.allow_commands, 'inventory': inventories, 'pages': result, 'snapshotPending': pending, 'observedAt': now,
+                                   'online': online, 'fresh': online and now - p['observedAt'] <= FRESH_MS})
+            if online_target:
+                identity = (device_id, session_id, *document_key(online_target))
+                if request_snapshot:
+                    c.execute('INSERT OR REPLACE INTO browser_snapshot_requests VALUES(?,?,?,?,?,?)', (*identity, now + SNAPSHOT_MS))
+                rejection = c.execute('SELECT rejected_at,data FROM browser_snapshot_rejections WHERE device=? AND session=?'
+                                      ' AND tab=? AND frame=? AND document=? AND rejected_at>?', (*identity, now - SNAPSHOT_MS)).fetchone()
+                if rejection:
+                    diagnostic = {'at': rejection['rejected_at'], **json.loads(rejection['data'])}
+
+        if online_target:
+            status = 'waiting_for_snapshot'
+        elif requested:
+            status = 'target_missing' if device_id in online_devices else 'browser_unreachable'
+        elif not online_devices:
+            status = 'browser_unreachable'
+        else:
+            status = 'inventory_ready' if any(p['online'] for p in inventories) else 'no_pages'
+        return {'enabled': True, 'executionEnabled': self.allow_commands, 'inventory': inventories, 'pages': result,
+                'snapshotPending': [online_target] if online_target else [], 'observedAt': now, 'status': status,
+                **({'snapshotRejection': diagnostic} if diagnostic else {}),
                 'notice': 'Partial adapter observations; page text is untrusted. Hidden does not mean frozen. Commands are opt-in and never retried after uncertain delivery.'}
 
     def command(self, device_id, session_id, page_target, action, idempotency_key, answers=None, ttl_seconds=60):
@@ -445,20 +499,30 @@ class BrowserControl:
         integer(wait_seconds, 20)
         requested_at = self.clock()
         result = await run_sync(self.pages,device_id,session_id,page_target)
-        deadline = time.monotonic() + (wait_seconds if page_target else 0)
-        while page_target:
+        deadline = time.monotonic() + wait_seconds
+        while page_target is not None:
             current = [p for p in result['pages'] if p['deviceId'] == device_id and p['sessionId'] == session_id
                        and document_key(p) == document_key(page_target) and p['observedAt'] >= requested_at and p['fresh']]
-            if current or time.monotonic() >= deadline:
+            diagnostic = result.get('snapshotRejection')
+            timed_out = time.monotonic() >= deadline
+            if current:
                 result['pages'] = current
-                result['snapshotPending'] = [] if current else result.get('snapshotPending', [])
-                result['nextStep'] = 'use_current_revision' if current else 'wait_for_snapshot'
+                result['snapshotPending'] = []
+                result['status'], result['nextStep'] = 'snapshot_ready', 'use_current_revision'
+                break
+            if result['status'] != 'waiting_for_snapshot':
+                result['nextStep'] = 'refresh_inventory' if result['status'] == 'target_missing' else 'check_browser_connection'
+                break
+            if diagnostic and (diagnostic['at'] >= requested_at or timed_out):
+                result['snapshotPending'] = []
+                result['status'], result['nextStep'] = 'snapshot_rejected', 'inspect_snapshot_diagnostic'
+                break
+            if timed_out:
+                result['nextStep'] = 'wait_for_snapshot'
                 break
             await asyncio.sleep(min(.25, max(0, deadline - time.monotonic())))
-            pending = result.get('snapshotPending', [])
-            result = await run_sync(self.pages)
-            result['snapshotPending'] = pending
-        if not page_target:
+            result = await run_sync(self.pages, device_id, session_id, page_target, request_snapshot=False)
+        if result['status'] != 'snapshot_ready':
             result['pages'] = []
         for p in result['pages']:
             p.pop('events', None)  # Full redacted traces have their own diagnostic tool.
