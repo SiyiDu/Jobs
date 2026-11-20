@@ -534,6 +534,15 @@
       "theme": "languages",
       "additional": true
     },
+    "current company": {
+      "topic": "employment_current",
+      "field": "jobData.company",
+      "jobField": "company",
+      "kind": "job",
+      "currentOnly": true,
+      "theme": "employment",
+      "additional": true
+    },
     "current employer": {
       "topic": "employment_current",
       "field": "jobData.company",
