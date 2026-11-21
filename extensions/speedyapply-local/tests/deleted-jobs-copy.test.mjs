@@ -8,8 +8,9 @@ const read = (path) => fs.readFile(new URL(path, import.meta.url), "utf8");
 const sources = await Promise.all(
   [
     "../src/custom/popup-job.js",
-    "../src/custom/job-availability.js",
+    "../src/custom/status-catalog.js",
     "../src/custom/popup.jsx",
+    "../src/custom/job-availability.js",
   ].map(read),
 );
 
