@@ -1148,7 +1148,9 @@ export function initializeAutomaticFill() {
                 continue;
               if (row.public.required)
                 omit(row, { ...result, needsConfirmation: false });
-              else book.omit(row, result.reason, result.reason);
+              else if (result.reason === "optional_skipped")
+                book.omit(row, result.reason, result.reason);
+              else book.entry(row).state = "omitted";
               continue;
             }
             if (
