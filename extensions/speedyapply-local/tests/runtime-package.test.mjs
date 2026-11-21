@@ -72,6 +72,78 @@ test("only the extension account popup can clear login memory", async () => {
   }
 });
 
+test("UKG hosted account configuration works before URL.parse and limits credential access to the bound top document", async () => {
+  const h = fixture();
+  const shared = "https://signin-us.ultipro.com/u/signup?state=synthetic-url";
+  const posting =
+    "https://recruiting2.ultipro.com/fixture/JobBoard/12345678-abcd-1234-abcd-123456789abc/OpportunityDetail?opportunityId=12345678-0000-1234-abcd-123456789abc";
+  const sender = {
+    id: "jobs",
+    tab: { id: 42, url: shared },
+    url: shared,
+    frameId: 0,
+    documentId: "active",
+  };
+  let accountSource,
+    liveDocument = sender.documentId,
+    profile = null,
+    reads = 0;
+  try {
+    h.w.URL.parse = undefined;
+    Object.assign(h.w.chrome.runtime, {
+      id: "jobs",
+      onMessage: { addListener() {}, removeListener() {} },
+      onConnect: { addListener() {} },
+    });
+    h.w.canReadAccount = canReadAccount;
+    h.w.applicationRun = async () => ({ state: "started", accountSource });
+    h.w.chrome.tabs = {
+      get: async () => ({ url: shared }),
+      sendMessage: async (_id, _msg, { documentId }) =>
+        documentId === liveDocument ? { url: shared } : null,
+    };
+    h.w.chrome.storage = {
+      local: {
+        get: async (keys) => {
+          if (keys.includes("autofillAccount")) reads++;
+          return { autofillAccount: { useProfileEmail: true } };
+        },
+      },
+    };
+    h.w.JobsTabProfiles = {
+      ensure: async (_sender, fallback, source) => {
+        assert.equal(fallback, false);
+        assert.equal(source, posting);
+        return profile;
+      },
+    };
+    h.w.eval(worker);
+    const config = (from = sender) =>
+      h.w.handle({ type: "getAutofillConfig" }, from);
+    assert.equal((await config()).accountSettings.canReadLocal, false);
+    assert.equal(reads, 0);
+    accountSource = posting;
+    assert.equal((await config()).accountSettings.canReadLocal, false);
+    profile = { profile: { contactData: { email: "bound@example.invalid" } } };
+    assert.deepEqual(
+      JSON.parse(JSON.stringify((await config()).accountSettings)),
+      {
+        canReadLocal: true,
+        useProfileEmail: true,
+        accountEmail: "bound@example.invalid",
+      },
+    );
+    assert.equal(
+      (await config({ ...sender, frameId: 1 })).accountSettings.canReadLocal,
+      false,
+    );
+    liveDocument = "replacement";
+    assert.equal((await config()).accountSettings.canReadLocal, false);
+  } finally {
+    h.close();
+  }
+});
+
 test("account credentials stay within supported same-origin documents, including trusted child frames", async () => {
   const h = fixture();
   const good = "https://fixture.myworkdayjobs.com/apply";
@@ -1107,6 +1179,7 @@ test("closing a document during metadata storage prevents a delayed title report
 test("temporary job context retains the title through form steps and resets for another job", async () => {
   const session = {};
   const context = vm.createContext({
+    URL,
     JobsJobMatch,
     chrome: {
       runtime: {

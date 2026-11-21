@@ -1,3 +1,8 @@
+import {
+  ultiproHostedOrigin,
+  ultiproHostedStep,
+} from "../src/custom/ultipro-account.js";
+
 // Account secrets stay on supported HTTPS origins. Embedded sign-in pages
 // must report the same actual origin as their URL and top-level page;
 // an opaque sandbox or unrelated frame must never receive the account.
@@ -17,23 +22,30 @@ const domains = [
   "dayforcehcm.com",
   "careers.mantech.com",
 ];
-export function canReadAccount(sender) {
+export function canReadAccount(sender, hostedSource = "") {
   try {
     const page = new URL(sender.url),
       tab = new URL(sender.tab?.url);
     return (
-      Number.isInteger(sender.frameId) &&
-      sender.frameId >= 0 &&
-      (sender.origin === page.origin ||
-        (sender.frameId === 0 && sender.origin === undefined)) &&
-      page.protocol === "https:" &&
-      page.origin === tab.origin &&
-      !page.username &&
-      !page.password &&
-      domains.some(
-        (domain) =>
-          page.hostname === domain || page.hostname.endsWith("." + domain),
-      )
+      (Number.isInteger(sender.frameId) &&
+        sender.frameId >= 0 &&
+        (sender.origin === page.origin ||
+          (sender.frameId === 0 && sender.origin === undefined)) &&
+        page.protocol === "https:" &&
+        page.origin === tab.origin &&
+        !page.username &&
+        !page.password &&
+        (!ultiproHostedOrigin(page.href) ||
+          (hostedSource &&
+            ultiproHostedStep(page.href) &&
+            sender.frameId === 0 &&
+            page.href === tab.href &&
+            (!sender.documentLifecycle ||
+              sender.documentLifecycle === "active"))) &&
+        domains.some(
+          (domain) =>
+            page.hostname === domain || page.hostname.endsWith("." + domain),
+        )) === true
     );
   } catch {
     return false;

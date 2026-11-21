@@ -7,6 +7,12 @@ import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsBrand } from "./brand.js";
 import { breezyReceiptJobUrl, leverReceiptJobUrl } from "./receipt-sites.js";
+import {
+  ultiproAuthDigest,
+  ultiproHostedStep,
+  ultiproPosting,
+  ultiproQuickApply,
+} from "./ultipro-account.js";
 
 // One application per tab: whether it has started, whether the person paused
 // it, whether the Jobs website opened it, and which posting's Apply it has
@@ -30,11 +36,12 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string}} ApplicationRecord */
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
 
 function scope(url) {
+  const ukg = ultiproPosting(url);
   const key = JobsJobMatch.key(
-    breezyReceiptJobUrl(url) || leverReceiptJobUrl(url) || url,
+    ukg || breezyReceiptJobUrl(url) || leverReceiptJobUrl(url) || url,
   );
   const page = new URL(url);
   const dayforceTenant =
@@ -50,7 +57,9 @@ function scope(url) {
         : (key && JobsJobMatch.companyFromKey(key)) ||
           (dayforceTenant ? "dayforce:" + dayforceTenant : page.host),
     job:
-      key && kind !== "exact" && (kind !== "path" || company || dayforceTenant)
+      key &&
+      (ukg ||
+        (kind !== "exact" && (kind !== "path" || company || dayforceTenant)))
         ? key
         : "",
     company:
@@ -73,6 +82,13 @@ const posting = (url) =>
 // to the first employer it reaches.
 function sameApplication(record, current) {
   if (!record.state) return true;
+  // Jobs on older UKG pages can return to a tenantless URL on their own board.
+  if (
+    record.host === current.host &&
+    /^recruiting\d*\.ultipro\.(?:com|ca)$/.test(current.host) &&
+    [record.company, current.company].includes(current.host)
+  )
+    return true;
   return record.company && current.company
     ? record.company === current.company
     : record.host === current.host ||
@@ -105,19 +121,45 @@ function linkedFormJob(source, target) {
 function differentJob(record, job) {
   return !!(record?.job && job && record.job !== job && record.entered !== job);
 }
-/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action @param {string} [entryTarget] */
-export async function applicationRun(tabId, url, action, entryTarget) {
+/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action @param {string} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] */
+export async function applicationRun(
+  tabId,
+  url,
+  action,
+  entryTarget,
+  referrer,
+) {
   await opening.get(tabId);
   return serialize("applications", () =>
-    changeApplication(tabId, url, action, entryTarget),
+    changeApplication(tabId, url, action, entryTarget, referrer),
   );
 }
-async function changeApplication(tabId, url, action, entryTarget) {
+async function changeApplication(tabId, url, action, entryTarget, referrer) {
   const key = storageKey(tabId);
-  const current = scope(url);
   const stored = /** @type {ApplicationRecord | undefined} */ (
     (await applicationStorage.get(key))[key]
   );
+  const hosted = ultiproHostedStep(url);
+  const ukg = stored?.ukg?.tabId === tabId ? stored.ukg : null;
+  const entryOrigin = ukg && ultiproQuickApply(ukg.source, url);
+  const auth = hosted && ukg ? await ultiproAuthDigest(url) : "";
+  const continued =
+    auth &&
+    (ukg.auth === auth ||
+      (ukg.auth
+        ? referrer?.digest === ukg.auth
+        : referrer?.origin ===
+          (ukg.entryOrigin || new URL(ukg.source).origin)));
+  if (hosted && !continued) {
+    // A tab update can precede the new document's browser referrer. An
+    // unverified account page may never create a fresh application.
+    if (referrer && ukg) {
+      const { ukg: discarded, ...withoutAuth } = stored;
+      await applicationStorage.set({ [key]: withoutAuth });
+    }
+    return { state: "", fromJobs: false, entered: false };
+  }
+  const current = scope(continued || entryOrigin ? ukg.source : url);
   const newJob = differentJob(stored, current.job);
   let record =
     stored && sameApplication(stored, current) && !newJob ? stored : null;
@@ -132,6 +174,14 @@ async function changeApplication(tabId, url, action, entryTarget) {
       job: record.job || current.job,
       queueScope: record.queueScope || current.queueScope,
     };
+    if (continued) record.ukg = { ...ukg, auth };
+    else if (entryOrigin)
+      record.ukg = { tabId, source: ukg.source, entryOrigin };
+    else {
+      const source = ultiproPosting(url);
+      if (source) record.ukg = { tabId, source };
+      else delete record.ukg;
+    }
     await applicationStorage.set({ [key]: record });
   }
   const queue = () =>
@@ -148,6 +198,7 @@ async function changeApplication(tabId, url, action, entryTarget) {
       ...(record?.id ? { id: record.id } : {}),
       fromJobs: !!record?.fromJobs,
       entered: !!record?.entered && record.entered === posting(url),
+      ...(continued && record?.ukg ? { accountSource: ukg.source } : {}),
     };
   if (action === "enter") {
     if (record?.state !== "started" || (await queue()).state !== "started")
@@ -175,6 +226,8 @@ async function changeApplication(tabId, url, action, entryTarget) {
     state,
     at: Date.now(),
   };
+  const source = ultiproPosting(url);
+  if (source) record.ukg = { tabId, source };
   await applicationStorage.set({ [key]: record });
   return companyApplication(tabId, record.queueScope, "claim", {
     paused: state === "paused",

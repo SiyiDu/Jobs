@@ -1,5 +1,6 @@
 import { applicationStorage } from "../src/custom/application-storage.js";
 import { signInScope } from "../src/custom/sign-in-scope.js";
+import { ultiproHostedOrigin } from "../src/custom/ultipro-account.js";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { JobsTabProfiles } from "../src/custom/tab-profiles.js";
 import {
@@ -22,12 +23,18 @@ export function signInMemory() {
     local: chrome.storage.local,
     session: applicationStorage,
     context: async (sender) => {
-      const bound = await JobsTabProfiles.selected(sender.tab.id);
+      const run = await accountRun(sender);
+      const bound = ultiproHostedOrigin(sender.url)
+        ? run.accountSource &&
+          (await JobsTabProfiles.selectedForPosting(
+            sender.tab.id,
+            run.accountSource,
+          ))
+        : await JobsTabProfiles.selected(sender.tab.id);
       const { autofillAccount: account = {} } =
         /** @type {{autofillAccount?: {accountEmail?:string,useProfileEmail?:boolean,accountVersion?:number}}} */ (
           await chrome.storage.local.get("autofillAccount")
         );
-      const run = await applicationRun(sender.tab.id, sender.url, "read");
       return {
         profileId: bound?.id,
         version: account.accountVersion || 0,
@@ -35,17 +42,29 @@ export function signInMemory() {
         email: account.useProfileEmail
           ? bound?.profile?.contactData?.email || ""
           : account.accountEmail || "",
-        active: run.state === "started",
+        active: run.state === "started" && (!run.accountSource || !!bound),
         applicationId: run.id,
+        accountSource: run.accountSource,
       };
     },
   }));
 }
+async function accountRun(sender) {
+  if (
+    ultiproHostedOrigin(sender.url) &&
+    (await chrome.tabs.get(sender.tab.id)).url !== sender.url
+  )
+    return { state: "", id: undefined, accountSource: undefined };
+  return applicationRun(sender.tab.id, sender.url, "read");
+}
 async function accountDocument(message, sender) {
-  if (!canReadAccount(sender)) throw Error("Account page required");
+  const hosted = ultiproHostedOrigin(sender.url);
+  const source = hosted ? (await accountRun(sender)).accountSource : "";
+  if (!canReadAccount(sender, source)) throw Error("Account page required");
   const url = message.documentUrl || sender.url;
   const current = { ...sender, url };
-  if (!canReadAccount(current)) throw Error("Account origin changed");
+  if (!canReadAccount(current, source) || (hosted && url !== sender.url))
+    throw Error("Account origin changed");
   let live;
   try {
     live = await chrome.tabs.sendMessage(
@@ -57,6 +76,7 @@ async function accountDocument(message, sender) {
     // A person or claimed automatic press can remove its document immediately. Its original
     // sender URL is still evidence of where the press happened, never a new scope.
     if (
+      hosted ||
       !pressActions.includes(message.action) ||
       !sender.documentId ||
       url !== sender.url
@@ -87,7 +107,7 @@ export async function handleSignInAttempt(message, sender) {
   if (!["check", "begin"].includes(message.action))
     throw Error("Unknown sign-in action");
   const current = await accountDocument(message, sender);
-  const run = await applicationRun(sender.tab.id, current.url, "read");
+  const run = await accountRun(current);
   if (run.state !== "started" || !run.id) return { ok: false, attempted: true };
   if (
     message.action === "begin" &&
@@ -95,7 +115,7 @@ export async function handleSignInAttempt(message, sender) {
   )
     return { ok: false };
   return signInAttempt(
-    current.url,
+    run.accountSource || current.url,
     message.action,
     message.kind === "identify" ? "identify" : "sign-in",
     applicationStorage,

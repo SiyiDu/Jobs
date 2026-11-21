@@ -1,6 +1,12 @@
+import { ultiproAuthDigest, ultiproHostedOrigin } from "./ultipro-account.js";
+
 // Only routing metadata and progress are retained. Answers stay in their source
 // document and are read on demand, including after a service-worker restart.
 export const panelKey = (tabId, kind) => `jobsPanel:${tabId}:${kind}`;
+export async function panelStatusLocation(url) {
+  if (!ultiproHostedOrigin(url)) return url;
+  return "ukg-auth:" + (await ultiproAuthDigest(url));
+}
 /** @returns {Promise<{id:string,documentId:string,url:string,documentUrl?:string,phase?:string,closeReason?:string,jobUrl?:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,dismissible?:boolean,verification?:{id:string,length:number},blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
 export async function readPanelRecord(tabId, kind) {
   const key = panelKey(tabId, kind);

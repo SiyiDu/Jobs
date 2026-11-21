@@ -1,4 +1,5 @@
 import { JobsJobMatch } from "./job-match.js";
+import { ultiproHostedOrigin, ultiproHostedStep } from "./ultipro-account.js";
 const sensitive =
   /secret|credential|token|session|^sid$|auth|^code$|^(?:api[-_]?)?key$|^sig(?:nature)?$|pass(?:word|code)?$|e-?mail|^nonce$|^state$|ticket|jwt|otp|phone/i;
 const postingToken = (url, name) =>
@@ -31,6 +32,10 @@ export function icimsFormJobUrl(sender) {
 // An observation can exist before a posting has been identified. Its URL is
 // descriptive only; command freshness is bound to the actual Chrome document.
 export function publicPageUrl(value) {
+  if (ultiproHostedOrigin(value)) {
+    const { origin, pathname } = new URL(value);
+    return ultiproHostedStep(value) ? origin + pathname : origin;
+  }
   try {
     return publicJobUrl(value);
   } catch {
@@ -54,6 +59,7 @@ export function publicJobUrl(value) {
     url.protocol !== "https:" ||
     url.username ||
     url.password ||
+    ultiproHostedOrigin(value) ||
     /@/.test(decodeURIComponent(url.pathname))
   )
     throw Error("Private or unsupported job URL");

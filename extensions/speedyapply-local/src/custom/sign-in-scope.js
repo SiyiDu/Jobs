@@ -1,4 +1,5 @@
 import { JobsJobMatch } from "./job-match.js";
+import { ultiproHostedOrigin, ultiproTenant } from "./ultipro-account.js";
 
 export function signInPlatform(url) {
   const host = new URL(url).hostname;
@@ -31,6 +32,11 @@ export function signInScope(url) {
   if (platform === "successfactors") {
     const company = page.searchParams.get("company");
     return company ? "successfactors:" + company : null;
+  }
+  if (platform === "ultipro") {
+    if (ultiproHostedOrigin(url)) return null;
+    const tenant = ultiproTenant(url);
+    if (tenant) return JSON.stringify([page.host, "ultipro", tenant]);
   }
   const key = JobsJobMatch?.key(url);
   return (key && JobsJobMatch.companyFromKey(key)) || page.hostname;

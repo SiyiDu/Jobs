@@ -17,6 +17,10 @@ import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import {
+  ultiproAuthReferrer,
+  ultiproHostedOrigin,
+} from "../../src/custom/ultipro-account.js";
+import {
   isPhase,
   statusGroup,
   statusText,
@@ -503,7 +507,7 @@ export function extractJob(doc = document) {
 // observation. Only a server acknowledgement deduplicates a title report.
 async function syncJobDetails(context, requireHeading = false) {
   const task = metadataSync.then(async () => {
-    if (context.isInvalid) return;
+    if (context.isInvalid || ultiproHostedOrigin(location.href)) return;
     const details = extractJob();
     if (requireHeading && !details.observedTitle) return;
     if (
@@ -606,8 +610,9 @@ export async function startPage(
     // Keep watching for a late adapter marker; metadata does not start a form.
     return false;
   }
+  const hosted = ultiproHostedOrigin(location.href);
   const present = statusPresenter(context, {
-    canFill: formRoute(route) && !entering,
+    canFill: !hosted && formRoute(route) && !entering,
   });
   if (route?.entry && restart) {
     const changed = () => {
@@ -624,22 +629,29 @@ export async function startPage(
     context.addEventListener(window, "jobs:locationchange", changed);
     context.onInvalidated(() => observer.disconnect());
   }
-  JobsAvailability?.attach(present.availability, () => formRoute(route));
-  JobsAppliedStatus?.attach(present);
+  if (!hosted) {
+    JobsAvailability?.attach(present.availability, () => formRoute(route));
+    JobsAppliedStatus?.attach(present);
+  }
   JobsPageSession?.attachStatus?.(present);
   let adapterStarted = false;
   try {
     // A title lookup must not hold up account entry or autofill if the server
     // is slow. It has its own acknowledgement and can retry on page activity.
-    void syncJobDetails(context).catch(() => {});
+    if (!hosted) void syncJobDetails(context).catch(() => {});
     // Settings and the Profile can take seconds; say so instead of leaving
     // the side panel with "no progress" until the first fill status.
     void present("preparing");
     // A slow status lookup must not delay sign-in or local filling. When it
     // finds a confirmed receipt, the worker ends the application and this
     // document restarts at the run gate; the submission path still checks too.
-    restoreSubmissionStatus(context, present);
-    const config = await send({ type: "getAutofillConfig" });
+    if (!hosted) restoreSubmissionStatus(context, present);
+    const config = await send({
+      type: "getAutofillConfig",
+      ...(hosted
+        ? { hostedReferrer: await ultiproAuthReferrer(document.referrer) }
+        : {}),
+    });
     if (context.isInvalid) return true;
     // A receipt has no form to recover. Its read-only observer must also run
     // after extension reload, independently of whether autofill is enabled.
@@ -653,6 +665,10 @@ export async function startPage(
     }
     if (!config?.enabled) {
       void present("autofill-off");
+      return true;
+    }
+    if (hosted && (!config.hostedContinuation || !config.hasProfile)) {
+      void present("sign-in-yours");
       return true;
     }
     if (!route) {

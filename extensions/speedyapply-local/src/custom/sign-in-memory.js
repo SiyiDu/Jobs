@@ -58,7 +58,8 @@ export function createSignInMemory({ local, session, context }) {
   async function act(sender, action, options = {}) {
     await migrate();
     const current = await context(sender),
-      scope = signInScope(sender.url);
+      accountUrl = current.accountSource || sender.url,
+      scope = signInScope(accountUrl);
     const key =
       scope && current.profileId
         ? prefix + JSON.stringify([current.profileId, scope])
@@ -76,7 +77,7 @@ export function createSignInMemory({ local, session, context }) {
             saved.version === version
           ? "default"
           : "unknown";
-    const runKey = accountRunKey(current.applicationId, sender.url);
+    const runKey = accountRunKey(current.applicationId, accountUrl);
     let flow = {
       ...emptyAccountRun(),
       ...(runKey ? (await session.get(runKey))[runKey] : {}),
@@ -86,7 +87,7 @@ export function createSignInMemory({ local, session, context }) {
       "jobsApplicationSignIn:" +
       current.applicationId +
       ":" +
-      (scope || new URL(sender.url).host) +
+      (scope || new URL(accountUrl).host) +
       ":sign-in";
     if (!flow.login && (await session.get(oldKey))[oldKey]) flow.login = true;
     const read = () => ({
@@ -218,6 +219,7 @@ export function createSignInMemory({ local, session, context }) {
       !latest.active ||
       latest.applicationId !== current.applicationId ||
       latest.profileId !== current.profileId ||
+      latest.accountSource !== current.accountSource ||
       (usesDefault &&
         (latest.email !== current.email ||
           (latest.version ?? version) !== version))

@@ -3,9 +3,11 @@ import {
   isConsole,
   isPanel,
   panelKey,
+  panelStatusLocation,
   readPanelRecord,
 } from "./panel-state.js";
 import { readOperator } from "./operator-background.js";
+import { ultiproHostedOrigin } from "./ultipro-account.js";
 import { JobsBrand } from "./brand.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { submitAttemptKey, submissionJobForPage } from "./tab-submissions.js";
@@ -48,7 +50,8 @@ export async function consoleSnapshot({
     const route = stored[panelKey(tab.id, "review")],
       status = stored[panelKey(tab.id, "status")];
     const liveRoute = route?.url === tab.url ? route : null,
-      liveStatus = status?.url === tab.url ? status : null;
+      liveStatus =
+        status?.url === (await panelStatusLocation(tab.url)) ? status : null;
     if (!liveRoute && !liveStatus) return null;
     let review = null;
     if (liveRoute && reviews)
@@ -84,7 +87,7 @@ export async function consoleSnapshot({
       index: tab.index,
       active: tab.active === true,
       title: String(tab.title || "").slice(0, 300),
-      url: tab.url,
+      url: ultiproHostedOrigin(tab.url) ? new URL(tab.url).origin : tab.url,
       favIconUrl: /^https:/.test(tab.favIconUrl || "") ? tab.favIconUrl : "",
       jobTitle: String(job?.title || "").slice(0, 300),
       company: String(job?.company || "").slice(0, 200),

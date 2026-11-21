@@ -2,6 +2,7 @@ import { finishApplication } from "./application-run.js";
 import {
   isPanel,
   panelKey,
+  panelStatusLocation,
   readPanelRecord,
   storePanelStatus,
   notifyPanel,
@@ -151,8 +152,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       const status = await storePanelStatus(sender.tab.id, {
         id: message.id,
         documentId: sender.documentId,
-        url: tab.url,
-        documentUrl,
+        url: await panelStatusLocation(tab.url),
+        documentUrl: await panelStatusLocation(documentUrl),
         text: message.text,
         blockers: readCompletionIssues(message.blockers),
         phase,
@@ -249,6 +250,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if ((!pageAction && !isPanel(sender)) || !Number.isInteger(message.tabId))
       throw Error("Side panel required");
     const tab = await chrome.tabs.get(message.tabId);
+    const statusLocation = await panelStatusLocation(tab.url);
     let status = await readPanelRecord(tab.id, "status");
     if (
       message.type === "jobs:panel-status-action" &&
@@ -257,7 +259,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (
         sender.tab ||
         !status?.verification ||
-        status.url !== tab.url ||
+        status.url !== statusLocation ||
         status.id !== message.id ||
         status.verification.id !== message.verificationId ||
         !validEmailVerificationCode(message.code, status.verification.length)
@@ -269,7 +271,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           type: "jobs:status-command",
           id: status.id,
           action: "fill-verification",
-          documentUrl: status.documentUrl,
+          documentUrl:
+            status.documentUrl === statusLocation
+              ? tab.url
+              : status.documentUrl,
           verificationId: status.verification.id,
           code: message.code,
         },
@@ -279,7 +284,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (
       message.type === "jobs:panel-read" &&
       tab.status !== "loading" &&
-      (!status || status.url !== tab.url)
+      (!status || status.url !== statusLocation)
     ) {
       await refreshStatus(tab.id, status);
       status = await readPanelRecord(tab.id, "status");
@@ -287,7 +292,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.type === "jobs:panel-status-action" || pageAction) {
       if (
         !status ||
-        status.url !== tab.url ||
+        status.url !== statusLocation ||
         status.id !== message.id ||
         ![
           ...pageActions,
@@ -339,7 +344,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       job = submissionJobForPage(job, await readSubmitAttempt(tab.id), tab.url);
     }
     return {
-      status: status?.url === tab.url ? status : null,
+      status: status?.url === statusLocation ? status : null,
       loading: tab.status === "loading",
       review,
       operator: await readOperator(tab.id),

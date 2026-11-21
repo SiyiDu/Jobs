@@ -4,6 +4,10 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import {
+  ultiproHostedOrigin,
+  ultiproHostedStep,
+} from "../../../src/custom/ultipro-account.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { format, parse } from "date-fns";
 import {
@@ -36,6 +40,13 @@ async function ultiproRunApplication({
   accountSettings: accountSettings,
   ctx: context,
 }) {
+  if (ultiproHostedOrigin(location.href))
+    return ultiproRunHostedAccount(
+      accountSettings,
+      autofillSettings,
+      setMessage,
+      context,
+    );
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
     jobsAccountStep({
       email: accountSettings.accountEmail,
@@ -98,6 +109,57 @@ async function ultiproRunApplication({
   jobsWaitForConfirmation("ultipro").then(() =>
     ultiproRecordApplication(Boolean(autofillSettings.saveApplications)),
   );
+}
+async function ultiproRunHostedAccount(account, settings, report, ctx) {
+  const kind = ultiproHostedStep(location.href);
+  if (!kind || !account.canReadLocal) return report("sign-in-yours");
+  const signup = kind === "create-account";
+  const email = signup ? "email" : "username";
+  const identity = `input#${email}[name="${email}"][type="text"][autocomplete="email"]`;
+  const password = `input#password[name="password"][type="password"][autocomplete="${signup ? "new" : "current"}-password"]`;
+  const button = 'button[name="action"][type="submit"]';
+  const form = `form:has(${identity}):has(${password}):has(${button})`;
+  const visible = JobsControlFields.create(document).visible;
+  const activeForm = () => {
+    const candidates = [...document.querySelectorAll(form)].filter(
+      (node) =>
+        visible(node) &&
+        [identity, password, button].every(
+          (selector) =>
+            node.querySelectorAll(selector).length === 1 &&
+            visible(node.querySelector(selector)),
+        ),
+    );
+    return candidates.length === 1 ? candidates[0] : null;
+  };
+  const root = await JobsDOMWait.until(activeForm, { signal: ctx?.signal });
+  if (!root || ctx?.isInvalid) return;
+  return jobsAccountStep({
+    kind,
+    email: account.accountEmail,
+    password: account.accountPassword,
+    version: account.accountVersion || 0,
+    credentialFields: `${form} ${identity},${form} ${password}`,
+    button: `${form} ${button}`,
+    fill: (canProceed, onFields, writeOptions) =>
+      jobsFillAccount(
+        [
+          {
+            find: () => root.querySelector(identity),
+            value: account.accountEmail,
+          },
+          {
+            find: () => root.querySelector(password),
+            value: account.accountPassword,
+          },
+        ],
+        { canProceed, onFields, ...writeOptions },
+      ),
+    canProceed: () => activeForm() === root,
+    settings,
+    report,
+    ctx,
+  });
 }
 async function ultiproRecordApplication(record = true) {
   const heading = document.querySelector(`h1`)?.textContent;

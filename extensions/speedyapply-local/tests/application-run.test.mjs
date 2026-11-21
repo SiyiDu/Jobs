@@ -13,6 +13,7 @@ import {
   signInAttempt as runSignInAttempt,
 } from "../src/custom/application-run.js";
 import { JobsBrand } from "../src/custom/brand.js";
+import { ultiproAuthDigest } from "../src/custom/ultipro-account.js";
 initializeJobMatchRules();
 initializeJobMatch();
 
@@ -134,6 +135,82 @@ test("Apply and sign-in claims are atomic across frames and tabs, and identifica
     /Unknown/,
   );
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
+});
+
+test("UKG hosted authentication continues only the same tab and posting, throughout a verified login-to-registration transition", async () => {
+  const host = "https://recruiting2.ultipro.com";
+  const board =
+    "/JobBoard/12345678-abcd-1234-abcd-123456789abc/OpportunityDetail";
+  const opportunity = "?opportunityId=12345678-abcd-1234-abcd-ab1234567890";
+  const first = host + "/FixtureOne" + board + opportunity;
+  const second = first.replace("FixtureOne", "FixtureTwo");
+  const login = "https://signin-us.ultipro.com/u/login?state=synthetic-login";
+  const signup = login
+    .replace("/login", "/signup")
+    .replace("synthetic-login", "synthetic-signup");
+  const referrer = { origin: host };
+  const read = (tabId, url, proof) =>
+    realApplicationRun(tabId, url, "read", undefined, proof);
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  assert.equal((await read(10, login, referrer)).accountSource, undefined);
+  assert.equal((await realApplicationRun(10, signup, "start")).state, "");
+  await realApplicationRun(11, first, "start");
+  const run = await read(11, first);
+  store.tabs.set(11, { url: first });
+  store.opened({ id: 12, openerTabId: 11 });
+  assert.equal((await read(12, login, referrer)).accountSource, undefined);
+  assert.equal((await read(11, login)).accountSource, undefined);
+  assert.equal((await read(11, login, referrer)).id, run.id);
+  assert.equal((await read(11, login)).accountSource, first);
+  assert.equal((await read(11, signup)).accountSource, undefined);
+  const signupRun = await read(11, signup, {
+    digest: await ultiproAuthDigest(login),
+  });
+  assert.equal(signupRun.id, run.id);
+  assert.equal(signupRun.accountSource, first);
+  assert.equal((await realApplicationRun(11, signup, "pause")).state, "paused");
+  assert.equal((await read(11, signup)).state, "paused");
+  assert(!JSON.stringify([...store.values]).includes("synthetic-signup"));
+  assert.equal((await read(11, second)).id, undefined);
+  assert.equal((await read(11, signup, referrer)).accountSource, undefined);
+  await realApplicationRun(11, second, "start");
+  assert.equal(
+    (await read(11, signup, { origin: "https://unrelated.test" }))
+      .accountSource,
+    undefined,
+  );
+  assert.equal((await read(11, signup, referrer)).accountSource, undefined);
+});
+
+test("UKG carries the posting through its Quick Apply route and requires its exact identity on a recruiting host change", async () => {
+  sessionStorage();
+  const posting =
+    "https://recruiting2.ultipro.com/fixture/JobBoard/12345678-abcd-1234-abcd-123456789abc/OpportunityDetail?opportunityId=12345678-0000-1234-abcd-123456789abc";
+  const entry = posting.replace("/OpportunityDetail", "/QuickApply");
+  const otherHost = "https://recruiting.ultipro.com";
+  const alias = entry.replace(
+    "recruiting2.ultipro.com",
+    "recruiting.ultipro.com",
+  );
+  const login = "https://signin-us.ultipro.com/u/login";
+  for (const [tabId, hop, origin, continues] of [
+    [20, entry.split("?")[0], new URL(posting).origin, true],
+    [21, alias, otherHost, true],
+    [22, alias.split("?")[0], otherHost, false],
+    [23, alias.replace("12345678-0000", "12345678-0001"), otherHost, false],
+    [24, alias.replace("/fixture/", "/other/"), otherHost, false],
+    [25, alias, new URL(posting).origin, false],
+  ]) {
+    await realApplicationRun(tabId, posting, "start");
+    const original = await realApplicationRun(tabId, posting, "read");
+    await realApplicationRun(tabId, hop, "read");
+    const auth = await realApplicationRun(tabId, login, "read", undefined, {
+      origin,
+    });
+    assert.equal(auth.accountSource, continues ? posting : undefined);
+    assert.equal(auth.id, continues ? original.id : undefined);
+  }
 });
 
 test("SmartRecruiters keeps only the form linked by the claimed posting in its application", async () => {

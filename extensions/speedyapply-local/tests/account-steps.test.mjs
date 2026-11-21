@@ -261,6 +261,58 @@ for (const [site, url, html, automatic = false] of [
   });
 }
 
+test("UKG hosted signup fills only a bound document and never replays registration", async (t) => {
+  const url = "https://signin-us.ultipro.com/u/signup";
+  const p = await adapterPage(t, {
+    site: "ultipro",
+    url,
+    html: `<form><input id="email" name="email" type="text" autocomplete="email" required>
+      <input id="password" name="password" type="password" autocomplete="new-password" required>
+      <button name="action" type="submit">Continue</button></form>`,
+  });
+  const lifecycle = new p.w.AbortController();
+  p.w.jobsBindLifecycle(lifecycle.signal);
+  p.w.addEventListener("pagehide", () => lifecycle.abort());
+  const backend = memoryFixture();
+  backend.current.email = account.accountEmail;
+  backend.current.accountSource =
+    "https://recruiting2.ultipro.com/fixture/JobBoard/11111111-aaaa-bbbb-cccc-123456789abc/OpportunityDetail?opportunityId=22222222-aaaa-bbbb-cccc-123456789abc";
+  backend.sender.url = url;
+  let calls = 0;
+  let clicks = 0;
+  p.doc.querySelector("form").onsubmit = (event) => {
+    event.preventDefault();
+    clicks++;
+  };
+  p.w.chrome.runtime.sendMessage = async (message) => {
+    calls++;
+    assert.equal(message.type, "jobs:sign-in-memory");
+    assert(!JSON.stringify(message).includes(account.accountPassword));
+    return {
+      data: await backend.api.act(backend.sender, message.action, message),
+    };
+  };
+  const run = (canReadLocal) =>
+    p.w.ultiproRunApplication({
+      ctx: { signal: lifecycle.signal },
+      accountSettings: { ...account, canReadLocal },
+      autofillSettings: { autoClickNextPage: true },
+      setMessage: (phase) => p.phases.push(phase),
+      getProfile: () =>
+        assert.fail("Hosted signup does not need personal fields"),
+    });
+  await run(false);
+  assert.equal(calls, 0);
+  assert.equal(p.doc.querySelector("#email").value, "");
+  await run(true);
+  assert.equal(p.doc.querySelector("#email").value, account.accountEmail);
+  assert.equal(clicks, 1);
+  backend.sender.documentId = "reloaded";
+  await run(true);
+  assert.equal(clicks, 1);
+  assert.equal((await backend.read()).flow.register, true);
+});
+
 test("a password reset never presses Continue, and pausing during account fill stops the next field", async (t) => {
   const p = await adapterPage(t, {
     site: "tiktok",

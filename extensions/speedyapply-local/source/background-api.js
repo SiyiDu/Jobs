@@ -21,6 +21,10 @@ import {
   sameSubmitAttempt,
 } from "../src/custom/tab-submissions.js";
 import { canReadAccount } from "./account-access.js";
+import {
+  ultiproHostedOrigin,
+  ultiproHostedStep,
+} from "../src/custom/ultipro-account.js";
 import { observeReceiptContext } from "./receipt-context-background.js";
 import {
   sameReceiptPosting,
@@ -83,7 +87,20 @@ export async function handle(message, sender) {
   if (message.type === "jobs:job-title-observed")
     return reportJobTitle(message, sender);
   if (message.type === "getAutofillConfig") {
-    const accountAllowed = canReadAccount(sender);
+    const hosted = ultiproHostedOrigin(sender.url);
+    const hostedPage = hosted && ultiproHostedStep(sender.url);
+    const run =
+      hostedPage && (await currentHostedDocument(sender))
+        ? await applicationRun(
+            id,
+            sender.url,
+            "read",
+            undefined,
+            message.hostedReferrer || {},
+          )
+        : null;
+    const hostedSource = run?.accountSource || "";
+    let accountAllowed = canReadAccount(sender, hostedSource);
     const stored = await chrome.storage.local.get([
       "settings",
       ...(accountAllowed ? ["autofillAccount"] : []),
@@ -101,22 +118,33 @@ export async function handle(message, sender) {
     };
     // Reading local settings must not prepare and synchronize a filling run.
     // Only Profile-derived account email needs resolution before account entry.
-    const bound = account.useProfileEmail
-      ? await JobsTabProfiles.ensure(sender, false)
-      : await JobsTabProfiles.selected(id);
+    const bound = hosted
+      ? hostedSource &&
+        (await JobsTabProfiles.ensure(sender, false, hostedSource))
+      : account.useProfileEmail
+        ? await JobsTabProfiles.ensure(sender, false)
+        : await JobsTabProfiles.selected(id);
+    if (hosted)
+      accountAllowed =
+        accountAllowed &&
+        !!bound &&
+        run?.state === "started" &&
+        (await currentHostedDocument(sender));
     if (account.useProfileEmail && bound?.profile)
       account.accountEmail = bound.profile.contactData.email;
     return {
       ...effectiveAutofillSettings(data),
       hasProfile: !!bound,
+      ...(hosted ? { hostedContinuation: !!hostedSource } : {}),
       accountSettings: {
-        accountEmail: account.accountEmail,
-        useProfileEmail: account.useProfileEmail,
+        accountEmail: accountAllowed ? account.accountEmail : "",
+        useProfileEmail: accountAllowed && account.useProfileEmail,
         canReadLocal: accountAllowed,
       },
     };
   }
   if (message.type === "storeJobDetails") {
+    if (ultiproHostedOrigin(sender.url)) return { ok: true };
     const epoch = JobsPrivateSession.epoch;
     if (
       typeof message.appUrl !== "string" ||
@@ -256,6 +284,22 @@ export async function handle(message, sender) {
       unknown: !result,
     };
   }
+}
+async function currentHostedDocument(sender) {
+  if (
+    !sender.documentId ||
+    !canReadAccount(sender, "validate-document") ||
+    (await chrome.tabs.get(sender.tab.id)).url !== sender.url
+  )
+    return false;
+  const page = await chrome.tabs
+    .sendMessage(
+      sender.tab.id,
+      { type: "jobs:document-check" },
+      { documentId: sender.documentId },
+    )
+    .catch(() => null);
+  return page?.url === sender.url;
 }
 // Older builds may already have replaced job_<tab> with empty receipt metadata.
 // Recover display context from the exact retained posting, without delaying the

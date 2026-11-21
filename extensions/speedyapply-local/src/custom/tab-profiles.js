@@ -271,12 +271,20 @@ export function initializeTabProfiles() {
         await chrome.storage.local.set({ [RECOVERY]: saved });
       });
     }
-    async function ensure(sender, bindDefault = true) {
+    async function selectedForPosting(id, url) {
+      const [value, binding, digest] = await Promise.all([
+        selected(id),
+        metadata(id),
+        jobDigest(url),
+      ]);
+      return digest && binding?.jobKey === digest ? value : null;
+    }
+    async function ensure(sender, bindDefault = true, hostedSource = "") {
       const id = sender.tab?.id;
       if (id === undefined) return null;
-      return inTab(id, () => ensureTab(sender, bindDefault));
+      return inTab(id, () => ensureTab(sender, bindDefault, hostedSource));
     }
-    async function ensureTab(sender, bindDefault) {
+    async function ensureTab(sender, bindDefault, hostedSource) {
       const id = sender.tab.id;
       const operation = operations.get(id);
       let value = await selected(id);
@@ -284,10 +292,12 @@ export function initializeTabProfiles() {
       if (!tab) throw Error("申请标签页已关闭，请重新打开岗位");
       // Read the website's optional metadata at the destination. Navigation is
       // entirely native and never waits for this Profile lookup.
-      const url =
+      const destination =
         tab.url === "about:blank" ? tab.pendingUrl : tab.url || tab.pendingUrl;
+      if (hostedSource && destination !== sender.url) return null;
+      const url = hostedSource || destination;
       let website = await websiteLink(url);
-      const embedded = await embeddedPosting(sender);
+      const embedded = hostedSource ? null : await embeddedPosting(sender);
       const authoritative = embedded
         ? await remoteJob(embedded.url, website?.jobId, embedded.sourceUrl)
         : await remoteJob(url, website?.jobId);
@@ -299,6 +309,17 @@ export function initializeTabProfiles() {
           ambiguous: authoritative.kinds.length !== 1,
         };
       const binding = value ? await metadata(id) : null;
+      if (hostedSource) {
+        if (
+          value &&
+          binding?.jobKey === (await jobDigest(url)) &&
+          (!website || binding.websiteJobId === website.jobId)
+        )
+          return value;
+        // A shared login is not an independent source for a Profile default.
+        if (!website || website.ambiguous) return null;
+        value = null;
+      }
       const currentCompany = JobsJobMatch.companyFromKey(JobsJobMatch.key(url));
       if (
         value &&
@@ -339,7 +360,8 @@ export function initializeTabProfiles() {
       if (website) {
         // An explicit choice made in this tab for this very job survives a
         // browser restart; the website's pool is the default for everything else.
-        const manual = ((await recovered(tab, sender)) || []).filter(
+        const postingTab = hostedSource ? { ...tab, url } : tab;
+        const manual = ((await recovered(postingTab, sender)) || []).filter(
           (row) =>
             row.selectionSource === "manual" &&
             row.websiteJobId === website.jobId,
@@ -358,6 +380,8 @@ export function initializeTabProfiles() {
             : await kindRecord(website.kind, operation));
         if (!record?.profile)
           throw Error("未找到岗位对应的 Profile，请选择资料后再填写");
+        if (hostedSource && (await chrome.tabs.get(id)).url !== destination)
+          return null;
         value = await bind(
           id,
           record,
@@ -365,7 +389,7 @@ export function initializeTabProfiles() {
           chosen || website.ambiguous ? "manual" : "resolved",
           url,
         );
-        await remember(tab, value, website.jobId);
+        await remember(postingTab, value, website.jobId);
         return value;
       }
       value = await inherit(tab);
@@ -678,6 +702,7 @@ export function initializeTabProfiles() {
       ensure,
       context,
       selected,
+      selectedForPosting,
       bind,
       select,
       candidate,

@@ -1,8 +1,10 @@
 import { signInPlatform } from "./sign-in-scope.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsControlFields } from "./control-fields.js";
+import { ultiproHostedStep } from "./ultipro-account.js";
 
 export function isSignInPage() {
+  if (ultiproHostedStep(location.href) === "sign-in") return true;
   const selectors = {
     workday: JobsPlatformConfig.structure.workday.signInControl,
     tiktok: 'button[data-test="signInBtn"]',
