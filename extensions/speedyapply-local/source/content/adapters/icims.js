@@ -409,9 +409,10 @@ async function icimsRunApplication({
     target:
       jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || undefined,
   });
-  const runNumberedStep = async (root, target, readStep) => {
+  const runNumberedStep = async (root, findTarget, readStep) => {
     const step = (await readStep()) || undefined;
     if (context?.isInvalid || (root && !root.isConnected)) return;
+    const target = findTarget() || undefined;
     const allowed =
       step === "next"
         ? autofillSettings.autoClickNextPage
@@ -424,13 +425,15 @@ async function icimsRunApplication({
       verifyNavigation: async (action) => {
         if ((await readStep()) !== action)
           throw Error("iCIMS 表单进度已变化，请检查当前步骤");
+        if (findTarget() !== target)
+          throw Error("iCIMS 继续按钮已变化，请检查当前步骤");
       },
     });
   };
   // Cross-origin IForms receive their own content script. Run their fields
   // in that document; the portal wrapper cannot own the inner form's answers.
-  // Both intermediate and final IForms say Submit. Only the enclosing portal's
-  // stage and form counters establish which automatic setting applies.
+  // Intermediate IForms may say Next or Submit. The enclosing portal's stage
+  // and form counters establish which automatic setting applies.
   if (/^\/forms\/?$/.test(window.location.pathname)) {
     jobsWaitForXPathNodes(JobsPlatformConfig.structure.icims.iformXPath).then(
       async () => {
@@ -443,12 +446,12 @@ async function icimsRunApplication({
           if (result?.data === "next" || result?.data === "submit")
             return result.data;
         };
-        return runNumberedStep(
-          root,
-          jobsFindXPath(JobsPlatformConfig.structure.icims.iformNextXPath) ||
-            undefined,
-          readStep,
-        );
+        const { iformContinueXPath, iformSubmitXPath } =
+          JobsPlatformConfig.structure.icims;
+        const findTarget = () =>
+          jobsFindXPath(iformContinueXPath, root) ||
+          jobsFindXPath(iformSubmitXPath, root);
+        return runNumberedStep(root, findTarget, readStep);
       },
     );
     return;
@@ -531,10 +534,13 @@ async function icimsRunApplication({
         document.querySelector(JobsPlatformConfig.structure.icims.questionsNext)
       );
       const root = target?.form || undefined;
-      return runNumberedStep(root, target || undefined, () =>
-        root && target.isConnected && target.form === root
-          ? inspectIcimsProgress().step
-          : null,
+      return runNumberedStep(
+        root,
+        () => target,
+        () =>
+          root && target.isConnected && target.form === root
+            ? inspectIcimsProgress().step
+            : null,
       );
     },
   );

@@ -884,9 +884,11 @@ export function initializePlatformConfig() {
         root: "form",
         iformXPath:
           "//form[.//*[contains(@class,'iCIMS_Forms_') or contains(concat(' ',normalize-space(@class),' '),' customFieldContainer ')]]",
-        // IForm repeats the same continuation at the top and bottom.
-        iformNextXPath:
-          "(//form//input[(@type='button' or @type='submit') and normalize-space(@value)='Submit'] | //form//button[normalize-space(.)='Submit'])[last()]",
+        // A packet can repeat the primary control at the top and bottom.
+        iformContinueXPath:
+          "(.//input[@type='submit' and @name='icims_submit'])[last()]",
+        iformSubmitXPath:
+          "(.//input[(@type='button' or @type='submit') and normalize-space(@value)='Submit'] | .//button[normalize-space(.)='Submit'])[last()]",
         nextXPath: "//input[@type='submit' and contains(@class,'Primary')]",
         questionsNext: "#quesp_form_submit_i",
       },

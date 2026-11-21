@@ -454,6 +454,50 @@ test("IForm clicks only the bottom Submit and leaves Save & Return Later alone",
   assert.equal(f.phases.includes("awaiting-transition"), true);
 });
 
+test("IForm uses the bottom explicit Next on an intermediate packet page", async (t) => {
+  const buttons = `<input type="submit" name="save_draft" value="Continue Later">
+    <input type="submit" name="icims_submit" value="Next">`;
+  const f = fixture(
+    t,
+    buttons + field("First Name", '<input value="Existing" required>'),
+    {
+      portal: {
+        forms: "1/2",
+        step: "5 of 5",
+        sectionName: "Portal Specific Forms",
+      },
+      buttons,
+    },
+  );
+  const clicked = [];
+  f.root.addEventListener("click", (event) => clicked.push(event.target));
+  await f.run();
+  assert.deepEqual(clicked, [f.root.lastElementChild]);
+  assert.equal(f.submits(), 1);
+  assert.ok(f.phases.includes("awaiting-transition"));
+});
+
+test("IForm recognizes its primary submit input without an explicit caption", async (t) => {
+  const buttons = `<input type="submit" name="save_draft" value="Save as Draft">
+    <input type="submit" name="icims_submit">`;
+  for (const [forms, phase, clicks] of [
+    ["2/3", "awaiting-transition", 1],
+    ["3/3", "ready-submit", 0],
+  ]) {
+    const f = fixture(
+      t,
+      field("First Name", '<input value="Existing" required>'),
+      { portal: { forms, step: "4 of 4" }, buttons },
+    );
+    const clicked = [];
+    f.root.addEventListener("click", (event) => clicked.push(event.target));
+    await f.run();
+    assert.deepEqual(clicked, clicks ? [f.root.lastElementChild] : []);
+    assert.equal(f.submits(), clicks);
+    assert.ok(f.phases.includes(phase));
+  }
+});
+
 test("IForm radio questions retain their prompt instead of the first Yes caption", (t) => {
   const f = fixture(
     t,
