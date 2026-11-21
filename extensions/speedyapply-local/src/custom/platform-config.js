@@ -367,8 +367,52 @@ export function initializePlatformConfig() {
         };
       },
       errorSelector: ".iCIMS_ErrorMessage,.iCIMS_HasError",
+      conditions(rows, ctx) {
+        const details = rows.filter(({ node }) =>
+          node.matches(
+            'select[list="lists.sources"][selectsourcemsg][nosourcemsg]',
+          ),
+        );
+        for (const row of details) {
+          const form = row.node.form;
+          if (!form) continue;
+          // The portal's source handler populates its source-details list.
+          // Match the form's controls by their roles in that widget.
+          const parents = rows.filter(({ group }) =>
+            group.some(
+              (node) =>
+                node.form === form &&
+                node.matches(
+                  'select[onchange*="SourceChange("]:has(option[sourceid])',
+                ),
+            ),
+          );
+          if (parents.length !== 1) continue;
+          const [parent] = parents;
+          const parentAnswer = ctx.response(parent)?.response || null;
+          const prompt = row.public.question;
+          row.public.conditional = {
+            prompt,
+            active: parentAnswer ? true : null,
+            parentQuestion: parent.public.question,
+            parentId: parent.public.id,
+            parentAnswer,
+          };
+          row.public.dependsOn = [parent.public.id];
+          row.public.dependencyBlocked = !parentAnswer;
+          row.public.question = `${parent.public.question} — ${prompt}`;
+          row.public.section = [row.public.section, parentAnswer]
+            .filter(Boolean)
+            .join(" — ");
+        }
+      },
       questionContext(row) {
         const node = row?.node;
+        if (
+          row?.public.conditional?.active === true &&
+          row.public.options?.some((option) => option.value && option.label)
+        )
+          return { questionType: "recruiting_source" };
         if (
           !node?.matches(
             '#icims_f_signature.iCIMS_Forms_Qsignature[type="checkbox"]',

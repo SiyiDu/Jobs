@@ -215,6 +215,7 @@ export function initializeAiReview() {
           row.public.question,
           row.public.type,
           row.public.options,
+          row.public.conditional,
           row.raw,
         ]);
       const fieldShape = (row) =>
@@ -368,6 +369,7 @@ export function initializeAiReview() {
               row.public.question,
               row.public.type,
               row.public.options,
+              row.public.conditional,
             ]);
           if (schema !== item.schema) {
             item.schema = schema;
@@ -454,7 +456,12 @@ export function initializeAiReview() {
             id: item.id,
             fieldId: row?.public.id,
             empty: !response,
-            question: item.questionZh || item.question,
+            question: [
+              item.questionZh || item.question,
+              row?.public.conditional?.parentAnswer,
+            ]
+              .filter(Boolean)
+              .join(" · "),
             originalQuestion: item.question,
             evidence: item.evidence,
             ...(item.source === "saved" && item.needsConfirmation

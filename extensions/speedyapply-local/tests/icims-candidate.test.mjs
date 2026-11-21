@@ -12,6 +12,7 @@ const codes = await Promise.all(
     "profile-answers",
     "control-fields",
     "icims-controls",
+    "answer-resolver",
     "review-presenter",
     "ai-review",
     "operation-context",
@@ -38,6 +39,15 @@ const date = (
 <label>Month<select class="iCIMS_Forms_MonthInput"><option value="0"></option>${Array.from({ length: 12 }, (_, i) => `<option value="${String(i + 1).padStart(2, "0")}">${i + 1}</option>`).join("")}</select></label>
 <label>Day<select class="iCIMS_Forms_DayInput"><option value="0"></option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select></label>
 <label>Year<input class="iCIMS_Forms_YearInput" maxlength="4"></label></div></div></div>`;
+const sourceCascade = `<label for="source">How did you hear about us?</label>
+<select id="source" required role="combobox" onchange="pageDirtyFlag=true;SourceChange();">
+  <option value=""></option><option value="boards" sourceid="1">Job Board</option>
+  <option value="social" sourceid="2">Social Media</option>
+</select>
+<label for="detail">Please specify</label>
+<select id="detail" required list="lists.sources" selectsourcemsg="Select a source" nosourcemsg="No details needed">
+  <option value=""></option>
+</select>`;
 function setup(html) {
   const dom = new JSDOM(
       `<style>.dropdown-hide,.dropdown-invisible{display:none}</style><form>${html}</form>`,
@@ -80,6 +90,116 @@ function setup(html) {
     close: () => w.close(),
   };
 }
+
+test("iCIMS fills the recruiting source and its details in order using the live list", async () => {
+  const h = setup(sourceCascade),
+    source = h.doc.getElementById("source"),
+    detail = h.doc.getElementById("detail");
+  const profile = {},
+    writes = [],
+    messages = [];
+  source.addEventListener("change", () => {
+    writes.push(source.value);
+    detail.replaceChildren(
+      new h.w.Option("", ""),
+      new h.w.Option("Indeed", "board-1"),
+      new h.w.Option("LinkedIn", "board-2"),
+    );
+  });
+  detail.addEventListener("change", () => writes.push(detail.value));
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    messages.push(message);
+    if (message.type === "jobs:tab-profile")
+      return { data: { id: "fixture", profile } };
+    if (message.type === "jobs:question-types")
+      return { data: { types: { 0: { type: "recruiting_source" } } } };
+    return {};
+  };
+  try {
+    const before = h.reader.field(detail);
+    assert.equal(before.public.dependencyBlocked, true);
+    await h.w.JobsAutomatic.advance({
+      root: h.doc.querySelector("form"),
+      profile,
+      action: "fill",
+    });
+    assert.deepEqual(writes, ["boards", "board-2"]);
+    assert.equal(
+      h.reader.field(detail).public.conditional.parentAnswer,
+      "Job Board",
+    );
+    assert.ok(
+      messages
+        .filter((m) => m.type === "jobs:question-types")
+        .flatMap((m) => m.fields)
+        .every((field) => field.question === "How did you hear about us?"),
+    );
+    assert.equal(
+      messages.some((m) => m.type === "jobs:auto-answers"),
+      false,
+    );
+    assert.equal(h.reader.state().ready, true);
+  } finally {
+    h.close();
+  }
+});
+
+test("iCIMS review identifies the source category and rejects an answer tied to an earlier category", async () => {
+  const h = setup(sourceCascade),
+    root = h.doc.querySelector("form"),
+    source = h.doc.getElementById("source"),
+    detail = h.doc.getElementById("detail"),
+    profile = {},
+    views = [];
+  source.value = "boards";
+  detail.add(new h.w.Option("Directory", "directory"));
+  h.w.JobsReviewPresenter = {
+    show: (view) => {
+      if (view) views.push(view);
+    },
+  };
+  h.w.chrome.runtime.sendMessage = async (message) =>
+    message.type === "jobs:tab-profile"
+      ? { data: { id: "fixture", profile } }
+      : {};
+  try {
+    await h.w.JobsAutomatic.advance({
+      root,
+      profile,
+      recover: true,
+      action: "fill",
+    });
+    const review = h.w.JobsAIReview.remoteState(root);
+    const item = views
+      .at(-1)
+      .items.find((item) => item.originalQuestion.endsWith("Please specify"));
+    assert.match(item.question, /Job Board/);
+    source.value = "social";
+    const stale = await h.w.JobsAIReview.remoteAnswer(
+      root,
+      review.id,
+      item.id,
+      { version: item.editor.version, value: "directory" },
+      () => true,
+    );
+    assert.ok(stale.error);
+    assert.equal(detail.value, "");
+    const fresh = views.at(-1).items.find((entry) => entry.id === item.id);
+    assert.match(fresh.question, /Social Media/);
+    assert.notEqual(fresh.editor.schemaVersion, item.editor.schemaVersion);
+    const result = await h.w.JobsAIReview.remoteAnswer(
+      root,
+      review.id,
+      fresh.id,
+      { version: fresh.editor.version, value: "directory" },
+      () => true,
+    );
+    assert.equal(result.error, undefined);
+    assert.equal(detail.value, "directory");
+  } finally {
+    h.close();
+  }
+});
 
 test("recovered SMS consent exposes Yes and No without a cached option read or automatic answer", async () => {
   const h = setup(
