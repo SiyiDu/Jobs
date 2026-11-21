@@ -192,17 +192,21 @@ def test_terminal_message_contract(quote, code):
     assert [name for name in MESSAGES if valid_evidence(name, quote)] == ([code] if code else [])
 
 
-def test_company_hosted_filled_posting_removes_exact_job_and_preserves_quote(tmp_path):
-    url = 'https://careers.example.org/careers/us/en/job/123?gh_jid=123'
-    quote = "We're Sorry… The Job You Are Trying To Apply For Has Been Filled."
-    store = Store(tmp_path / 'company-hosted.sqlite')
+@pytest.mark.parametrize('url,quote,code,reason', [
+    ('https://careers.example.org/careers/us/en/job/123?gh_jid=123',
+     "We're Sorry… The Job You Are Trying To Apply For Has Been Filled.", 'job_missing', 'job_closed'),
+    ('https://fixture.applytojob.com/apply/Fake123/Engineer',
+     'Hiring for this position has been put on hold at this time.', 'applications_closed', 'applications_closed'),
+])
+def test_unavailable_posting_removes_exact_job_and_preserves_quote(tmp_path, url, quote, code, reason):
+    store = Store(tmp_path / 'availability.sqlite')
     store.ingest('simplify:newgrad', [observation(url=url)], 'availability')
     sync = ExtensionSync(store)
     device = str(uuid.uuid4())
     sync.pair(device, EXTENSION_ID)
-    receipt = {**payload(), 'job_url': url, 'code': 'job_missing', 'quote': quote}
+    receipt = {**payload(), 'job_url': url, 'code': code, 'quote': quote}
     result = sync.receive(device, receipt)
-    assert result['state'] == 'removed' and result['removal_reason'] == 'job_closed'
+    assert result['state'] == 'removed' and result['removal_reason'] == reason
     assert Board(store).list(view='trash')['jobs'][0]['review']['detail'] == quote
     assert sync.receive(device, receipt) == result
     assert sync.receive(device, undo(receipt['event_id']))['state'] == 'restored'

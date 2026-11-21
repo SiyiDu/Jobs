@@ -875,6 +875,45 @@ test("a closed Microsoft Careers posting reports availability through its receip
   );
 });
 
+test("a JazzHR hiring hold replaces the waiting status with unavailable", async (t) => {
+  const url = "https://fixture.applytojob.com/apply/Fake123/Engineer";
+  const quote = "Hiring for this position has been put on hold at this time.";
+  const h = await fixture(t, {
+    url,
+    html: `<div class="job-header"><div class="container"><div>
+      <p>${quote}</p><div><a href="/apply/">View other jobs</a></div>
+    </div></div></div>`,
+    setup(w) {
+      w.HTMLElement.prototype.getClientRects = () => [
+        { width: 300, height: 40 },
+      ];
+    },
+  });
+  for (
+    let i = 0;
+    i < 250 && !h.sent.some((m) => m.phase === "job-unavailable");
+    i++
+  )
+    await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(
+    h.sent
+      .filter((m) => m.type === "jobs:availability-observe")
+      .map((m) => ({ ...m })),
+    [
+      {
+        type: "jobs:availability-observe",
+        url,
+        code: "applications_closed",
+        quote,
+      },
+    ],
+  );
+  const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+  assert.equal(status?.phase, "job-unavailable");
+  assert.equal(status.canFill, false);
+  assert.ok(status.text.includes(quote));
+});
+
 test("receipt-only platforms start independently, publish confirmation, and never request an autofill Profile", async (t) => {
   const urls = [
     "https://fixture.avature.net/careers/ApplicationComplete?jobId=123",

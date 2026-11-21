@@ -16,7 +16,10 @@ SUBJECT = r"(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |
 MESSAGES = {
     "page_missing": r"the page you are looking for (?:doesn't|does not) exist[.!]?",
     "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been (?:closed|filled)|has expired|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?|Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\.",
-    "applications_closed": APOLOGY + r"(?:" + SUBJECT + r" is )?no longer accepting applications[.!]?",
+    "applications_closed": (
+        APOLOGY + rf"(?:(?:{SUBJECT} is )?no longer accepting applications|"
+        rf"hiring for {SUBJECT} has been put on hold(?: at this time)?)[.!]?"
+    ),
     "greenhouse_job_missing": r"Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200\.",
 }
 
