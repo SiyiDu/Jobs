@@ -263,6 +263,55 @@ for (const [site, url, html] of entries) {
   });
 }
 
+test("an initially hidden UKG posting waits for its first render before timing out", async (t) => {
+  const [, url] = entries.find(([id]) => id === "ultipro");
+  const p = await adapterPage(t, {
+    url,
+    html: '<ukg-button data-automation="apply-now-button">立即申请</ukg-button>',
+  });
+  p.w.eval(routing);
+  const { entry } = p.w.jobsAdapterRoutes.find((row) => row.id === "ultipro");
+  let visibility = "hidden";
+  Object.defineProperty(p.doc, "visibilityState", { get: () => visibility });
+  const wait = p.w.JobsDOMWait.until;
+  const timeouts = [];
+  p.w.JobsDOMWait.until = (read, options) => {
+    timeouts.push(options.timeout);
+    return wait(read, options);
+  };
+  let claims = 0;
+  let clicks = 0;
+  p.w.chrome.runtime.sendMessage = async (message) => {
+    assert.equal(message.type, "jobs:application-run");
+    assert.equal(message.action, "enter");
+    return { data: { ok: ++claims === 1 } };
+  };
+  const lifecycle = new p.w.AbortController();
+  t.after(() => lifecycle.abort());
+  const open = p.w.jobsOpenApplication(entry, {
+    ctx: { signal: lifecycle.signal },
+    setMessage: (phase) => p.phases.push(phase),
+  });
+  assert.deepEqual(timeouts, [null]);
+  assert.equal(claims, 0);
+  assert.deepEqual(p.phases, ["waiting-application-entry"]);
+
+  visibility = "visible";
+  p.doc.dispatchEvent(new p.w.Event("visibilitychange"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(timeouts, [null, 10000]);
+  const host = p.doc.querySelector("ukg-button");
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML =
+    '<button part="native" type="button"><slot></slot></button>';
+  shadow.firstElementChild.onclick = () => clicks++;
+  host.classList.add("hydrated");
+  await open;
+  assert.equal(claims, 1);
+  assert.equal(clicks, 1);
+  assert(!p.phases.includes("entry-unavailable"));
+});
+
 test("same-URL BambooHR expansion resumes the form; hidden Apply and submit controls are never entry candidates", async (t) => {
   const p = await adapterPage(t, {
     url: "https://example.bamboohr.com/careers/123",

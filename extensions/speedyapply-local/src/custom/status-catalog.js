@@ -23,6 +23,7 @@ const phases = {
   ],
   "unknown-account": ["attention", "有账号点 Sign In，没有点 Create Account"],
   "manual-account": ["attention", "你已接手登录，请在网页继续"],
+  "waiting-application-entry": ["working", "等待网页加载申请入口"],
   "opening-application": ["working", "正在打开申请表"],
   "choose-application-method": [
     "attention",

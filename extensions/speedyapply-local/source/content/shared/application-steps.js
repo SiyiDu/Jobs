@@ -73,6 +73,24 @@ async function request(type, action, extra = {}) {
   return result.data ?? result;
 }
 
+async function waitForEntry(read, signal) {
+  const visibilityChanged = Symbol();
+  for (;;) {
+    const hidden = document.visibilityState === "hidden";
+    // Some career boards hold their first render until Chrome shows the tab.
+    // An already-rendered background control is still actionable immediately.
+    const found = await JobsDOMWait.until(
+      () =>
+        read() ||
+        (hidden !== (document.visibilityState === "hidden")
+          ? visibilityChanged
+          : null),
+      { signal, timeout: hidden ? null : 10000 },
+    );
+    if (found !== visibilityChanged) return found;
+  }
+}
+
 // Entry is part of the tab's application, before a Profile or form run exists.
 // The worker claims it before clicking, including simultaneous iframe callers.
 export async function jobsOpenApplication(
@@ -92,19 +110,19 @@ export async function jobsOpenApplication(
   const steps = entry.steps;
   let claimed = false;
   for (let i = 0; i < steps.length && active(); i++) {
-    const found = await JobsDOMWait.until(
-      () => {
-        if (!active()) return { left: true };
-        if (entry.frame && jobsStepControl(entry.frame))
-          return { delegated: true };
-        for (let n = i; n < steps.length; n++) {
-          const node = jobsStepControl(steps[n]);
-          if (node) return { node, index: n };
-        }
-        return null;
-      },
-      { signal: ctx?.signal, timeout: 10000 },
-    );
+    const read = () => {
+      if (!active()) return { left: true };
+      if (entry.frame && jobsStepControl(entry.frame))
+        return { delegated: true };
+      for (let n = i; n < steps.length; n++) {
+        const node = jobsStepControl(steps[n]);
+        if (node) return { node, index: n };
+      }
+      return null;
+    };
+    const current = read();
+    if (!current) setMessage("waiting-application-entry");
+    const found = current || (await waitForEntry(read, ctx?.signal));
     if (!live()) return;
     if (found?.left) break;
     if (found?.delegated) {
