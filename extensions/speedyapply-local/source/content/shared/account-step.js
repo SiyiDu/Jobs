@@ -13,10 +13,21 @@ import { jobsStepControl } from "./application-steps.js";
 
 const LOGIN_PRESS_AFTER_MS = 1200;
 
+function accountForm(target) {
+  for (let control = target; control;) {
+    const form = control.closest("form");
+    if (form) return form;
+    const root = control.getRootNode();
+    control = root instanceof ShadowRoot ? root.host : null;
+  }
+  return null;
+}
+
 export async function runAccountStep({
   kind = "sign-in",
   fill,
   button = undefined,
+  manualSubmit = false,
   settings,
   report,
   email = undefined,
@@ -135,7 +146,7 @@ export async function runAccountStep({
     if (!registering) return null;
     const current = JobsControlFields.create(
       document,
-      () => target.closest("form") || document.body,
+      () => accountForm(target) || document.body,
     ).state();
     return current.failure ||
       current.verification.pending ||
@@ -168,7 +179,7 @@ export async function runAccountStep({
           latest.version !== version ||
           latest.defaultsCurrent === false ||
           !defaultCredentials() ||
-          target.closest("form")?.querySelector(":invalid"))) ||
+          accountForm(target)?.querySelector(":invalid"))) ||
       (name === "switch" && latest.mode === "unknown") ||
       latest.revision !== claimed.revision ||
       latest.flow.revision !== claimed.flow.revision ||
@@ -242,13 +253,13 @@ export async function runAccountStep({
       live() && jobsStepControl(button) === target && defaultCredentials();
     const blocked = () =>
       detailsBlocker?.() ||
-      (!current() || target.closest("form")?.querySelector(":invalid")
+      (!current() || accountForm(target)?.querySelector(":invalid")
         ? "ready-account"
         : null);
     const issue = blocked();
     if (issue) return report(issue);
     const verificationReady = () =>
-      !invisibleHCaptchaInitializing(target.closest("form"));
+      !invisibleHCaptchaInitializing(accountForm(target));
     if (!verificationReady()) {
       report("identifying-account");
       await JobsDOMWait.until(
@@ -305,11 +316,12 @@ export async function runAccountStep({
   if (state.flow?.[attempt]) return report(attempted);
   if (!filled || filled.kept || filled.entered < 2 || !defaultCredentials())
     return report(manual);
-  if (!button) return report(registering ? "create-account" : "ready-account");
+  if (!button || manualSubmit)
+    return report(registering ? "create-account" : "ready-account");
   if (!settings?.autoClickNextPage && !state.flow?.force)
     return report(registering ? "ready-register" : "ready-sign-in");
   const target = jobsStepControl(button);
-  if (!target || target.closest("form")?.querySelector(":invalid"))
+  if (!target || accountForm(target)?.querySelector(":invalid"))
     return report(manual);
   const blocker = registrationBlocker(target);
   if (blocker) return report(blocker);

@@ -15,6 +15,16 @@ const account = {
   accountEmail: "applicant@example.test",
   accountPassword: "synthetic-only",
 };
+function accountButton(doc, label) {
+  const host = doc.querySelector("evr-button");
+  if (!host)
+    return doc.querySelector(
+      '[data-automation-id="click_filter"],button,input[type="submit"]',
+    );
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML = `<button type="submit">${label}</button>`;
+  return shadow.querySelector("button");
+}
 const cases = [
   [
     "workday",
@@ -47,9 +57,9 @@ const cases = [
   [
     "dayforce",
     "https://dfid.dayforcehcm.com/globalidentity/account/login",
-    '<form id="loginForm"><input id="email"><input type="password" id="password"><button>Sign In</button></form>',
+    '<form id="loginForm"><input id="email" required><input type="password" id="password" required><input type="submit" hidden><evr-button type="submit"></evr-button><a href="/globalidentity/account/register">Create one now.</a></form>',
     2,
-    false,
+    true,
   ],
   [
     "ultipro",
@@ -83,9 +93,7 @@ for (const [site, url, html, count, automatic] of cases) {
     let clicks = 0;
     const attempts = [];
     let typed = [];
-    const button = p.doc.querySelector(
-      '[data-automation-id="click_filter"],button,input[type="submit"]',
-    );
+    const button = accountButton(p.doc, "Sign In");
     const pressed = [];
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
       button.addEventListener(type, () => pressed.push(type));
@@ -181,6 +189,33 @@ for (const [site, url, html, count, automatic] of cases) {
   });
 }
 
+test("Dayforce's shadow sign-in button respects validation on its containing form", async (t) => {
+  const [site, url, html] = cases.find(([id]) => id === "dayforce");
+  const p = await adapterPage(t, { site, url, html });
+  const button = accountButton(p.doc, "Sign In");
+  button.onclick = () => assert.fail("invalid form cannot be submitted");
+  p.doc.getElementById("email").pattern = "[0-9]+";
+  const backend = memoryFixture();
+  backend.current.email = account.accountEmail;
+  backend.sender.url = url;
+  await backend.act("submitted", { mode: "default" });
+  p.w.chrome.runtime.sendMessage = async (message) => ({
+    data: await backend.act(message.action, message),
+  });
+  const lifecycle = new p.w.AbortController();
+  p.w.addEventListener("pagehide", () => lifecycle.abort());
+  p.w.jobsBindLifecycle(lifecycle.signal);
+  await p.w.dayforceRunApplication({
+    ctx: { signal: lifecycle.signal },
+    accountSettings: account,
+    autofillSettings: { autoClickNextPage: true },
+    setMessage: (phase) => p.phases.push(phase),
+    getProfile: () => assert.fail("sign-in does not load a Profile"),
+  });
+  assert(await until(() => p.phases.includes("sign-in-yours")));
+  assert.equal((await backend.read()).flow.login, false);
+});
+
 for (const [site, url, html, automatic = false] of [
   [
     "tiktok",
@@ -196,7 +231,7 @@ for (const [site, url, html, automatic = false] of [
   [
     "dayforce",
     "https://dfid.dayforcehcm.com/globalidentity/account/register",
-    '<form id="registrationForm"><input id="firstName"><input id="lastName"><input id="emailAddress"><input id="confirmEmailAddress"><input id="password" type="password"><input id="confirmPassword" type="password"><button>Create Account</button></form>',
+    '<form id="registrationForm"><input id="firstName"><input id="lastName"><input id="emailAddress"><input id="confirmEmailAddress"><input id="password" type="password"><input id="confirmPassword" type="password"><input id="terms" type="checkbox" required><input type="submit" hidden><evr-button type="submit"></evr-button></form>',
   ],
   [
     "ultipro",
@@ -217,13 +252,26 @@ for (const [site, url, html, automatic = false] of [
       onInvalidated: (fn) => controller.signal.addEventListener("abort", fn),
     };
     let clicks = 0;
-    p.doc.querySelector("button").onclick = (event) => {
+    const button = accountButton(p.doc, "Next");
+    button.onclick = (event) => {
       event.preventDefault();
       clicks++;
     };
     const backend = memoryFixture();
     backend.current.email = account.accountEmail;
     backend.sender.url = url;
+    let capturedClick;
+    if (site === "dayforce") {
+      p.w.JobsOperator.update({
+        mode: "person",
+        epoch: backend.current.actor.epoch,
+      });
+      const add = p.doc.addEventListener.bind(p.doc);
+      p.doc.addEventListener = (type, listener, options) => {
+        if (type === "click" && options === true) capturedClick = listener;
+        add(type, listener, options);
+      };
+    }
     p.w.chrome.runtime.sendMessage = async (message) => {
       assert.equal(message.type, "jobs:sign-in-memory");
       assert(!JSON.stringify(message).includes(account.accountPassword));
@@ -245,7 +293,11 @@ for (const [site, url, html, automatic = false] of [
     assert(
       await until(() =>
         p.phases.includes(
-          automatic ? "registration-attempted" : "create-account",
+          site === "dayforce"
+            ? "review-registration-terms"
+            : automatic
+              ? "registration-attempted"
+              : "create-account",
         ),
       ),
     );
@@ -258,6 +310,20 @@ for (const [site, url, html, automatic = false] of [
       p.doc.querySelector('input[type="password"]').value,
       account.accountPassword,
     );
+    if (site === "dayforce") {
+      const terms = p.doc.getElementById("terms");
+      assert.equal(terms.checked, false);
+      terms.checked = true;
+      const host = p.doc.querySelector("evr-button");
+      capturedClick({
+        isTrusted: true,
+        target: host,
+        composedPath: () => [button, host, host.parentElement, p.doc],
+      });
+      const memory = await backend.read();
+      assert.equal(memory.mode, "default");
+      assert.equal(memory.flow.register, false);
+    }
   });
 }
 

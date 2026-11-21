@@ -60,6 +60,10 @@ const phases = {
     "attention",
     "已填好注册信息，请检查后点「Create Account」",
   ],
+  "review-registration-terms": [
+    "attention",
+    "已填好注册信息，请阅读并确认条款，再在网页继续",
+  ],
   preparing: ["working", "正在读取 Profile 和设置"],
   "in-progress": ["working", "正在填写"],
   "ai-thinking": ["working", "AI 正在生成回答"],

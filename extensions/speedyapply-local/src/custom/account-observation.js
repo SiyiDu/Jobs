@@ -52,8 +52,12 @@ export function observeAccount(
   };
   const click = (event) => {
     if (!person(event)) return;
+    const path = event.composedPath?.() || [];
     const hit = (node) =>
-      node && (node === event.target || node.contains(event.target));
+      node &&
+      (path.includes(node) ||
+        node === event.target ||
+        node.contains(event.target));
     const provider = providers().find((item) => hit(item.node));
     if (provider) return chosen(provider.kind);
     const link = links().find((item) => hit(item.node));

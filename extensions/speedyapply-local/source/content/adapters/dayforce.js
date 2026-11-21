@@ -413,6 +413,12 @@ async function dayforceRunApplication({
           credentialFields:
             "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword",
           version: accountSettings.accountVersion || 0,
+          button: {
+            find: '#loginForm evr-button[type="submit"]',
+            shadow: 'button[type="submit"]',
+          },
+          switchToCreateAccount:
+            '#loginForm a[href^="/globalidentity/account/register"]',
           fill: (canProceed, onFields, writeOptions) =>
             dayforceFillLogin(
               accountSettings,
@@ -437,6 +443,11 @@ async function dayforceRunApplication({
             "#loginForm #email,#loginForm #password,#registrationForm #emailAddress,#registrationForm #confirmEmailAddress,#registrationForm #password,#registrationForm #confirmPassword",
           version: accountSettings.accountVersion || 0,
           kind: "create-account",
+          button: {
+            find: '#registrationForm evr-button[type="submit"]',
+            shadow: 'button[type="submit"]',
+          },
+          manualSubmit: true,
           fill: async (canProceed, onFields, writeOptions) =>
             dayforceFillRegistration(
               await getProfile(),
@@ -446,7 +457,11 @@ async function dayforceRunApplication({
               writeOptions,
             ),
           settings: autofillSettings,
-          report: setMessage,
+          report: (phase, details) =>
+            setMessage(
+              phase === "create-account" ? "review-registration-terms" : phase,
+              details,
+            ),
           ctx: context,
         }),
       undefined,
