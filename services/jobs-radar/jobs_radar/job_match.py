@@ -201,6 +201,11 @@ def resolve(c, url, hint=None):
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_aliases'").fetchone() else None
     target = alias[0] if alias else hint
     urls = [r[0] for r in c.execute("SELECT DISTINCT json_extract(payload,'$.apply_url') FROM observations WHERE job_id=?", (target,)) if r[0]]
+    from .greenhouse_identity import official as official_greenhouse
+    # A verified Greenhouse tenant is stronger than a request's brand hint.
+    # Its other official entries would already have resolved above.
+    if any(official_greenhouse(posting_key(u, c)) for u in urls):
+        return [], None
     try:
         if not any(_corroborates(url, u) for u in urls): return [], None
     except ValueError:
