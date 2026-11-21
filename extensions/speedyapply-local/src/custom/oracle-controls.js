@@ -3,6 +3,7 @@ import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
 
 export var JobsOracleControls;
+export var JobsOraclePhoneControls;
 let initialized = false;
 export function initializeOracleControls() {
   if (initialized) return;
@@ -20,6 +21,10 @@ export function initializeOracleControls() {
       !!node?.matches?.('input.cx-select-input[role="combobox"]') &&
       /\.oraclecloud\.com$/.test(node.ownerDocument.location.hostname);
     const owner = (node) => node.closest(".input-row");
+    const isPhone = (node) =>
+      !!node?.matches?.('.phone-row input.phone-row__input[type="tel"]') &&
+      /\.oraclecloud\.com$/.test(node.ownerDocument.location.hostname) &&
+      !!node.closest(".phone-row").querySelector(".phone-row__prefix");
     const list = (node) =>
       node.ownerDocument.getElementById(node.getAttribute("aria-controls"));
     const datePart = (node) => /^(month|year)-/.test(node.id);
@@ -388,6 +393,48 @@ export function initializeOracleControls() {
           !!node.closest('[role="region"][aria-label*="Signature"]'),
       };
     }
+    function phonePrefix(row) {
+      const prefix = row.querySelector(
+        '.phone-row__prefix input.cx-select-input[role="combobox"][id^="country-codes-"]',
+      );
+      if (!prefix || prefix.getAttribute("aria-expanded") !== "false")
+        return null;
+      const reset = prefix.ownerDocument.getElementById(
+        prefix.id + "-reset-button",
+      );
+      return row.contains(reset) &&
+        /^\+\d{1,3}(?: \(.+\))?$/.test(text(prefix.value))
+        ? text(prefix.value)
+        : null;
+    }
+    async function choosePhone(node, pick, { canProceed = () => true } = {}) {
+      canProceed = JobsPageActions.guard(canProceed);
+      const answer = pick(),
+        row = node.closest(".phone-row"),
+        previous = node.value;
+      if (typeof answer !== "string" || !answer.trim()) return null;
+      const current = () =>
+        JobsPageActions.live(canProceed) &&
+        node.isConnected &&
+        row.contains(node);
+      const ready = () => current() && node.value === previous;
+      // Oracle renders a default prefix asynchronously. Selecting it this way
+      // does not revalidate a number that was written while the prefix was empty.
+      await JobsDOMWait.until(() => !ready() || phonePrefix(row), {
+        root: row,
+        timeout: 5000,
+        interval: 100,
+      });
+      const prefix = phonePrefix(row);
+      if (!prefix || !ready()) return null;
+      const comparable = (value) => value.replace(/[\s()-]/g, "");
+      return JobsControlFields.writeText(node, answer, {
+        canProceed: () => current() && phonePrefix(row) === prefix,
+        // Oracle can add parentheses, spaces and a hyphen as it commits a number.
+        matchesValue: (actual, expected) =>
+          comparable(actual) === comparable(expected),
+      });
+    }
     // The only public component transaction. Selection belongs to the caller;
     // this component exposes page facts, commits the selection and reads it back.
     async function chooseFrom(node, pick, options = {}) {
@@ -402,6 +449,15 @@ export function initializeOracleControls() {
       cachedOptions: (node) => record(node).options,
       chooseFrom,
       metadata,
+    };
+    JobsOraclePhoneControls = {
+      isControl: isPhone,
+      facts: (node) => ({
+        value: node.value,
+        supported: !node.disabled && !node.readOnly,
+        readable: true,
+      }),
+      chooseFrom: choosePhone,
     };
   })();
 }

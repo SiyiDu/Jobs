@@ -120,6 +120,101 @@ test("Oracle exact grid selection waits for async options and verifies model com
   assert.equal(f.reader.scan()[0].raw, "United States");
   assert.equal(f.reader.state().ready, true);
 });
+function phoneFixture(t) {
+  const f = fixture(
+    t,
+    `<div class="input-row"><label class="input-row__label input-row__label--required">Phone Number</label>
+       <div class="phone-row" role="group">
+         <div class="phone-row__prefix"></div>
+         <input class="phone-row__input" type="tel" autocomplete="tel-national" aria-required="true">
+       </div>
+     </div>`,
+  );
+  const slot = f.root.querySelector(".phone-row__prefix"),
+    phone = f.root.querySelector('input[type="tel"]'),
+    row = phone.closest(".input-row");
+  let selected = false;
+  const mountPrefix = () => {
+    slot.innerHTML = `<input class="cx-select-input" role="combobox" id="country-codes-test" aria-expanded="false" value="+1">`;
+  };
+  const selectPrefix = () => {
+    selected = true;
+    slot.insertAdjacentHTML(
+      "beforeend",
+      '<button id="country-codes-test-reset-button"></button>',
+    );
+  };
+  const setInvalid = (invalid) => {
+    phone.setAttribute("aria-invalid", String(invalid));
+    row.classList.toggle("input-row--invalid", invalid);
+    row.classList.toggle("input-row--filled", !!phone.value);
+  };
+  const writes = [];
+  phone.addEventListener("input", () => {
+    writes.push(selected);
+    if (selected)
+      phone.value = phone.value.replace(
+        /^(\d{3})(\d{3})(\d{4})$/,
+        "($1) $2-$3",
+      );
+    setInvalid(!selected);
+  });
+  return { ...f, phone, mountPrefix, selectPrefix, setInvalid, writes };
+}
+
+test("Oracle writes the national number once its asynchronous prefix is selected and accepts Oracle formatting", async (t) => {
+  const f = phoneFixture(t),
+    pipeline = f.w.JobsFormPipeline,
+    ledger = pipeline.ledger(f.root),
+    filling = pipeline.within({ root: f.root, ledger }, () =>
+      f.w.oracleFillContact(f.root, {
+        contactData: { phoneNumber: "2025550136" },
+      }),
+    );
+  await f.w.JobsDOMWait.task(f.w);
+  f.mountPrefix();
+  await f.w.JobsDOMWait.task(f.w);
+  assert.deepEqual(f.writes, []);
+  f.selectPrefix();
+  await filling;
+  assert.deepEqual(f.writes, [true]);
+  assert.equal(f.phone.value, "(202) 555-0136");
+  assert.equal(ledger.peek(f.phone).state, "decided");
+  assert.equal(ledger.peek(f.phone).decider, "binding:phone");
+  assert.equal(f.reader.state().ready, true);
+});
+
+test("Oracle contact retry revalidates the same number and preserves a different existing number", async (t) => {
+  const f = phoneFixture(t);
+  f.mountPrefix();
+  f.selectPrefix();
+  f.phone.value = "2025550136";
+  f.setInvalid(true);
+  await f.w.oracleFillContact(f.root, {
+    contactData: { phoneNumber: "2025550140" },
+  });
+  assert.deepEqual(f.writes, []);
+  assert.equal(f.phone.value, "2025550136");
+  await f.w.oracleFillContact(f.root, {
+    contactData: { phoneNumber: "2025550136" },
+  });
+  assert.deepEqual(f.writes, [true]);
+  assert.equal(f.reader.state().ready, true);
+});
+
+test("Oracle does not fill a national number when its country picker never commits", async (t) => {
+  const f = phoneFixture(t),
+    until = f.w.JobsDOMWait.until;
+  f.w.JobsDOMWait.until = (read, options) =>
+    until(read, { ...options, timeout: 40 });
+  f.mountPrefix();
+  await f.w.oracleFillContact(f.root, {
+    contactData: { phoneNumber: "2025550136" },
+  });
+  assert.deepEqual(f.writes, []);
+  assert.equal(f.reader.field(f.phone).public.filled, false);
+  assert.equal(f.reader.state().ready, false);
+});
 test("Oracle never chooses a containing or duplicate label", async (t) => {
   const f = fixture(t, grid("major", "Major"));
   const input = menu(f, ["Applied Physics", "Physics", "Physics"]);

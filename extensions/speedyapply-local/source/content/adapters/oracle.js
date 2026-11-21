@@ -21,6 +21,12 @@ async function oracleFillContact(root, profile) {
   const name = profile.nameData || {},
     address = profile.addressData || {},
     answers = JobsProfileAnswers;
+  const phone = root.querySelector('input[type="tel"]'),
+    phoneNumber = profile.contactData?.phoneNumber;
+  // A new run can revalidate the same number left by an earlier attempt.
+  const retryPhone =
+    phone?.matches('.phone-row .phone-row__input[aria-invalid="true"]') &&
+    phone.value === phoneNumber;
   await JobsFormPipeline.bind([
     oracleBinding(
       root,
@@ -49,12 +55,18 @@ async function oracleFillContact(root, profile) {
       'input[name="email"]:not([readonly])',
       profile.contactData?.email,
     ),
-    oracleBinding(
-      root,
-      "phone",
-      'input[type="tel"]',
-      profile.contactData?.phoneNumber,
-    ),
+    {
+      name: "phone",
+      find: () => root.querySelector('input[type="tel"]'),
+      answer: (node) =>
+        !retryPhone ||
+        (node === phone &&
+          node.getAttribute("aria-invalid") === "true" &&
+          node.value === phoneNumber)
+          ? phoneNumber
+          : null,
+      replace: retryPhone,
+    },
     oracleBinding(
       root,
       "country",

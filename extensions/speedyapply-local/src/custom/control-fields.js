@@ -10,7 +10,10 @@ import { activateChoice } from "./choice-activation.js";
 import { fileField } from "./file-field.js";
 import { JobsSelectState } from "./select-state.js";
 import { JobsWorkdayControls } from "./workday-controls.js";
-import { JobsOracleControls } from "./oracle-controls.js";
+import {
+  JobsOracleControls,
+  JobsOraclePhoneControls,
+} from "./oracle-controls.js";
 import { JobsTagControls } from "./tag-controls.js";
 import { JobsLegacySelectControls } from "./legacy-select-controls.js";
 import { JobsRichTextControls } from "./rich-text-controls.js";
@@ -176,6 +179,7 @@ export function initializeControlFields() {
             (JobsWorkdayControls.isPrompt(node) ? "prompt" : "listbox"),
         ],
         ["oracle-grid", JobsOracleControls],
+        ["oracle-phone", JobsOraclePhoneControls],
         ["tags", JobsTagControls],
         ["legacy-select", JobsLegacySelectControls],
         ["rich-text-controls", JobsRichTextControls],
