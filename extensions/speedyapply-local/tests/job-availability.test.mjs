@@ -10,12 +10,13 @@ import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 const read = (name) =>
   readModule(new URL("../src/custom/" + name + ".js", import.meta.url), "utf8");
-const [rules, matchRules, match, content, sync] = await Promise.all(
+const [rules, matchRules, match, content, panelState, sync] = await Promise.all(
   [
     "availability-rules",
     "job-match-rules",
     "job-match",
     "job-availability",
+    "panel-state",
     "sync",
   ].map(read),
 );
@@ -385,7 +386,7 @@ function background(
           };
     },
   });
-  for (const source of [rules, matchRules, match, sync])
+  for (const source of [rules, matchRules, match, panelState, sync])
     vm.runInContext(source, context);
   const sender = {
     id,

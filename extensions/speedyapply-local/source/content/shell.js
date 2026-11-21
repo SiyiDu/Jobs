@@ -255,12 +255,15 @@ export function statusPresenter(context, { canFill = true } = {}) {
       present("idle");
       reply({ ok: true });
     } else if (message.action === "restore") {
+      const { url, postingUrl } = available;
       const restore = async () => {
         if (!available.canRestore)
           await JobsAvailability?.refresh?.({ fresh: true });
         if (
           !active ||
-          available?.url !== location.href ||
+          url !== location.href ||
+          available?.url !== url ||
+          available.postingUrl !== postingUrl ||
           !available.canRestore
         )
           throw Error("当前操作不可用");

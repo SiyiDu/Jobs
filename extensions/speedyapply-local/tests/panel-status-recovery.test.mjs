@@ -194,22 +194,36 @@ test("a saved removal refreshes the sidebar and console without a recruiting-pag
         },
       }),
   };
-  assert.equal(
-    (
-      await h.call({
-        type: "jobs:panel-status-action",
-        tabId: 1,
-        id: status.id,
-        action: "restore",
-      })
-    ).ok,
-    true,
-  );
+  const restore = () =>
+    h.call({
+      type: "jobs:panel-status-action",
+      tabId: 1,
+      id: status.id,
+      action: "restore",
+    });
+  assert.equal((await restore()).ok, true);
   assert.equal(restored, true);
 
-  // A new tab destination must never inherit the old receipt.
-  h.tabs.get(1).url = pageUrl.replace("R123", "R345");
-  assert.equal((await h.read()).status, null);
+  // A navigation during receipt readback must not send Undo to the next job.
+  await h.present.availability(pending);
+  let restoredOther = false;
+  h.w.JobsAvailability.refresh = async () => {
+    const nextUrl = pageUrl.replace("R123", "R345");
+    h.w.history.replaceState({}, "", nextUrl);
+    h.tabs.get(1).url = nextUrl;
+    await h.present.availability({
+      url: nextUrl,
+      message: "新岗位的状态",
+      state: "removed",
+      canRestore: true,
+      onRestore: () => {
+        restoredOther = true;
+      },
+    });
+  };
+  assert.match((await restore()).error, /当前操作不可用/);
+  assert.equal(restoredOther, false);
+  assert.equal((await h.read()).status.text, "新岗位的状态");
 });
 
 test("login choice is attention in the console and sidebar without an answer card or fill action", async (t) => {
