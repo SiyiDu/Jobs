@@ -118,6 +118,7 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
   const identity = `input#${email}[name="${email}"][type="text"][autocomplete="email"]`;
   const password = `input#password[name="password"][type="password"][autocomplete="${signup ? "new" : "current"}-password"]`;
   const button = 'button[name="action"][type="submit"]';
+  const registrationLink = 'a[href^="/u/signup?"]';
   const form = `form:has(${identity}):has(${password}):has(${button})`;
   const visible = JobsControlFields.create(document).visible;
   const activeForm = () => {
@@ -141,6 +142,7 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
     version: account.accountVersion || 0,
     credentialFields: `${form} ${identity},${form} ${password}`,
     button: `${form} ${button}`,
+    switchToCreateAccount: signup ? undefined : registrationLink,
     fill: (canProceed, onFields, writeOptions) =>
       jobsFillAccount(
         [
@@ -157,7 +159,27 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
       ),
     canProceed: () => activeForm() === root,
     settings,
-    report,
+    report: (phase, details) => {
+      if (!signup && phase === "sign-in-attempted") {
+        const error = document.getElementById("error-element-password");
+        // UKG marks both fields when it rejects the email/password pair.
+        if (
+          root.querySelector(`${identity}[aria-invalid="true"]`) &&
+          root.querySelector(
+            `${password}[aria-invalid="true"][aria-describedby~="error-element-password"]`,
+          ) &&
+          error?.textContent.trim() &&
+          visible(error)
+        ) {
+          const registration = document.querySelector(registrationLink);
+          phase =
+            registration && visible(registration)
+              ? "sign-in-rejected-with-registration"
+              : "sign-in-failed";
+        }
+      }
+      return report(phase, details);
+    },
     ctx,
   });
 }

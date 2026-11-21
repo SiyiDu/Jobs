@@ -261,15 +261,17 @@ for (const [site, url, html, automatic = false] of [
   });
 }
 
-test("UKG hosted login fills the localized form and presses only its remembered default sign-in", async (t) => {
+test("UKG hosted login presses once and leaves registration up to the person after rejection", async (t) => {
   const url = "https://signin-us.ultipro.com/u/login";
   const p = await adapterPage(t, {
     site: "ultipro",
     url,
     html: `<form><input id="username" name="username" type="text" autocomplete="email" required>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p id="error-element-password" hidden>电子邮件或密码无效</p>
       <button type="button">显示密码</button>
       <button name="action" type="submit">登录</button></form>
+      <a id="register" href="/u/signup?state=fixture">注册</a>
       <form><button type="submit">使用 Google 继续</button></form>`,
   });
   const lifecycle = new p.w.AbortController();
@@ -280,11 +282,21 @@ test("UKG hosted login fills the localized form and presses only its remembered 
   backend.current.accountSource =
     "https://recruiting2.ultipro.com/fixture/JobBoard/11111111-aaaa-bbbb-cccc-123456789abc/OpportunityDetail?opportunityId=22222222-aaaa-bbbb-cccc-123456789abc";
   backend.sender.url = url;
+  p.w.JobsOperator.update({
+    mode: "person",
+    epoch: backend.current.actor.epoch,
+  });
+  let capturedClick;
+  const add = p.doc.addEventListener.bind(p.doc);
+  p.doc.addEventListener = (type, listener, options) => {
+    if (type === "click" && options === true) capturedClick = listener;
+    add(type, listener, options);
+  };
   const clicks = [];
-  for (const button of p.doc.querySelectorAll("button"))
-    button.onclick = (event) => {
+  for (const control of p.doc.querySelectorAll("button,a"))
+    control.onclick = (event) => {
       event.preventDefault();
-      clicks.push(button.textContent);
+      clicks.push(control.textContent);
     };
   p.w.chrome.runtime.sendMessage = async (message) => {
     assert.equal(message.type, "jobs:sign-in-memory");
@@ -305,9 +317,26 @@ test("UKG hosted login fills the localized form and presses only its remembered 
   assert.deepEqual(clicks, []);
   await backend.act("submitted", { mode: "default" });
   await run();
+  assert.equal(p.phases.at(-1), "sign-in-attempted");
+  const username = p.doc.getElementById("username");
+  const password = p.doc.getElementById("password");
+  username.setAttribute("aria-invalid", "true");
+  password.setAttribute("aria-invalid", "true");
+  password.setAttribute("aria-describedby", "error-element-password");
+  p.doc.getElementById("error-element-password").hidden = false;
   await run();
+  assert.equal(p.phases.at(-1), "sign-in-rejected-with-registration");
   assert.deepEqual(clicks, ["登录"]);
-  assert.equal((await backend.read()).flow.login, true);
+  capturedClick({
+    isTrusted: true,
+    detail: 1,
+    target: p.doc.getElementById("register"),
+  });
+  const { flow, mode } = await backend.read();
+  assert.equal(flow.login, true);
+  assert.equal(flow.overridden, true);
+  assert.equal(flow.register, false);
+  assert.equal(mode, "default");
 });
 
 test("UKG hosted signup fills only a bound document and never replays registration", async (t) => {

@@ -37,6 +37,10 @@ const phases = {
   "own-credentials": ["attention", "这家用你自己的账号，请在网页登录"],
   "sign-in-tried": ["ready", "已自动尝试登录一次，请看网页提示"],
   "sign-in-attempted": ["attention", "已自动尝试登录一次，请看网页提示"],
+  "sign-in-rejected-with-registration": [
+    "attention",
+    "网站拒绝了这次登录。有账号请核对凭据，没有账号请点「注册」",
+  ],
   "registration-attempted": [
     "attention",
     "已自动尝试注册一次，请看网页提示或完成验证",
