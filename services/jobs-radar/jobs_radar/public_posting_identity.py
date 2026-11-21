@@ -1,8 +1,8 @@
-"""Read posting identities from public Apple, iCIMS and Dover documents.
+"""Read posting identities from public Apple, iCIMS, Dover and Workable documents.
 
 URL suffixes, employer names and matching titles are not identity evidence.
-Apple's positionId, iCIMS's backend tenant + jid and Dover's client + posting
-UUIDs are. The existing alias registry joins their sources.
+Each provider publishes its own evidence. The existing alias registry joins
+sources that the provider confirms belong to the same posting.
 """
 import asyncio
 import hashlib
@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
-from . import dover_identity
+from . import dover_identity, workable_identity
 from .job_match import job_key, job_index
 
 
@@ -37,6 +37,11 @@ def target(url):
                 return None
             raw, number = posting
             return dict(raw_key=raw, kind='dover', number=number, url=dover_identity.ENDPOINT + number)
+        if host == workable_identity.HOST:
+            if not (number := workable_identity.short_posting(url)):
+                return None
+            short = workable_identity.short_url(number)
+            return dict(raw_key=job_key(short), kind='workable', number=number, url=short)
         raw = job_key(url)
         if not raw:
             return None
@@ -152,6 +157,10 @@ async def fetch(client, request):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
                                  headers={'Accept': accept}) as response:
             if response.status_code in {301, 302, 303, 307, 308}:
+                if hop == 0 and request['kind'] == 'workable':
+                    url = workable_identity.permanent_redirect(url, response.status_code,
+                                                                response.headers.get('location'))
+                    continue
                 destination = urljoin(url, response.headers.get('location', ''))
                 next_target = target(destination)
                 # Apple adds a title slug to its short public details URL.
@@ -172,6 +181,10 @@ async def fetch(client, request):
             break
     if request['kind'] == 'dover':
         canonical, keys = dover_identity.evidence(body, request['number'])
+        return dict(raw_keys=keys, canonical_key=canonical, endpoint=url,
+                    response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
+    if request['kind'] == 'workable':
+        canonical, keys = workable_identity.evidence(body, request['number'], url)
         return dict(raw_keys=keys, canonical_key=canonical, endpoint=url,
                     response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
     page = Page(body.decode('utf-8'))
@@ -275,7 +288,8 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
                       (endpoint, now, error or ('verified' if evidence else 'unavailable')))
         from .job_duplicates import consolidate
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')
-                if dover_identity.official(r[0]) or json.loads(r[0])[:3] in (
+                if dover_identity.official(r[0]) or workable_identity.official(r[0])
+                or json.loads(r[0])[:3] in (
                     ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
         merged = consolidate(c, False, keys=keys)
         # Consolidation moves discovery sources but never external applications.
