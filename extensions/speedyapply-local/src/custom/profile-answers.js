@@ -10,6 +10,7 @@ import { JobsAnswerPolicy } from "./answer-policy.js";
 import { signatureAnswer } from "./signature-answer.js";
 import { JobsOptionMatch } from "./option-match.js";
 import { historyDate } from "./history-date.js";
+import { optionalBlank } from "./completion-issues.js";
 export var JobsProfileAnswers;
 let initialized = false;
 export function initializeProfileAnswers() {
@@ -2212,6 +2213,13 @@ export function initializeProfileAnswers() {
             .map((item) => item.row);
         }
         const value = rows.length === 1 ? rows[0][rule.jobField] : null;
+        // An optional current-employment field can be left blank when the
+        // Profile cannot supply a current fact.
+        if (rule.currentOnly && !present(value) && optionalBlank(context))
+          return answered("", [], {
+            profileOnly: true,
+            reason: "optional_skipped",
+          });
         return present(value)
           ? answered(value)
           : missing("missing_or_ambiguous_employment");

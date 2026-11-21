@@ -88,8 +88,10 @@ export function createReviewView({
       item.append(box);
     }
     scopeChoice(item, row.editor?.kind === "options" ? null : row.editor);
+    const editor = row.editor,
+      key = stableStringify([editor?.kind, editor?.inputType, editor?.options]);
+    item.reviewRow = row;
     if (row.editor?.kind === "options") {
-      item.reviewRow = row;
       if (item.editorKey !== "options") {
         item.editorKey = "options";
         releaseReviewControls(box);
@@ -140,21 +142,27 @@ export function createReviewView({
         await item.writing;
         return { ok: true };
       };
+      showPageValue(
+        row.canKeepBlank && row.reviewState === "pending" ? "保持留空" : "",
+      );
       box.querySelectorAll("button,input").forEach((node) => {
         node.disabled = row.editor.disabled || !!item.pending;
       });
       return;
     }
-    const editor = row.editor,
-      key = stableStringify([editor?.kind, editor?.inputType, editor?.options]);
-    item.reviewRow = row;
-    // One write path and one button: an edit is written to the page when it
+    // One write path: an edit is written to the page when it
     // is committed (a choice, Enter, leaving the field) and at the latest by
     // Confirm, which never discards an answer typed in the card.
-    const submit = (value, version, acceptCurrent = false, scopeOnly = false) =>
-      (item.writing = (async () => {
+    function submit(value, version, acceptCurrent = false, scopeOnly = false) {
+      return (item.writing = (async () => {
         if (!view || item.reviewRow.editor?.disabled)
           return { error: "当前不能修改，请稍候。" };
+        const keepBlank =
+          !scopeOnly &&
+          item.reviewRow.canKeepBlank &&
+          (acceptCurrent ||
+            value === "" ||
+            (Array.isArray(value) && !value.length));
         const owner = view,
           control = box.querySelector("input,textarea,select"),
           revision = control?.draftRevision;
@@ -175,10 +183,10 @@ export function createReviewView({
         try {
           const result = await owner.act("answer", row.id, {
             value,
-            version,
-            ...(acceptCurrent ? { acceptCurrent: true } : {}),
+            version: keepBlank ? item.reviewRow.editor.version : version,
+            ...(acceptCurrent || keepBlank ? { acceptCurrent: true } : {}),
             ...(scopeOnly ? { scopeOnly: true } : {}),
-            ...(item.globalScope ? { scope: "global" } : {}),
+            ...(!keepBlank && item.globalScope ? { scope: "global" } : {}),
           });
           if (
             control &&
@@ -204,6 +212,33 @@ export function createReviewView({
           if (view === owner && last) render(last.data, last.act);
         }
       })());
+    }
+    function showPageValue(label) {
+      const previous = box
+        .querySelector(".use-page-value")
+        ?.closest("[data-review-control]");
+      if (previous) {
+        const button = previous.querySelector(".use-page-value");
+        if (button.textContent === label) return;
+        releaseReviewControls(box, previous);
+        previous.remove();
+      }
+      if (!label) return;
+      const button = createReviewControl(box, "button", {
+        variant: "secondary",
+      });
+      button.type = "button";
+      button.classList.add("choice", "use-page-value");
+      button.textContent = label;
+      button.onclick = (event) => {
+        if (event.isTrusted && !item.pending)
+          void submit(
+            item.reviewRow.editor.value,
+            item.reviewRow.editor.version,
+            true,
+          );
+      };
+    }
     const draft = (control) =>
       control.multiple
         ? [...control.selectedOptions].map((option) => option.value)
@@ -338,31 +373,15 @@ export function createReviewView({
     for (const button of box.querySelectorAll(".choice"))
       button.setAttribute("aria-pressed", String(button.valueKey === chosen));
     const control = box.querySelector("input,textarea,select");
-    const previousChoice = box
-      .querySelector(".use-page-value")
-      ?.closest("[data-review-control]");
-    if (previousChoice) {
-      releaseReviewControls(previousChoice.parentElement, previousChoice);
-      previousChoice.remove();
-    }
-    if (
-      control?.draftVersion != null &&
-      control.draftVersion !== editor.version &&
-      editor.valid === true
-    ) {
-      const button = createReviewControl(box, "button");
-      button.type = "button";
-      button.classList.add("choice", "use-page-value");
-      button.textContent = "使用网页当前值";
-      button.onclick = (event) => {
-        if (event.isTrusted)
-          void submit(
-            item.reviewRow.editor.value,
-            item.reviewRow.editor.version,
-            true,
-          );
-      };
-    }
+    showPageValue(
+      row.canKeepBlank && row.reviewState === "pending"
+        ? "保持留空"
+        : control?.draftVersion != null &&
+            control.draftVersion !== editor.version &&
+            editor.valid === true
+          ? "使用网页当前值"
+          : "",
+    );
     if (control && control.draftVersion == null) {
       if (control.multiple)
         for (const option of control.options)

@@ -1,4 +1,5 @@
 import { confirmedAnswer, confirmedDraft } from "./helpers/verified-answer.mjs";
+import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
@@ -224,6 +225,61 @@ for (const [label, former, action = "submit"] of [
         assert.equal(h.clicks(), action === "submit" ? 1 : 0);
         assert.equal(reservations, action === "submit" ? 1 : 0);
       }
+    } finally {
+      h.close();
+    }
+  });
+
+for (const employed of [false, true])
+  test(`optional current employment uses only current Profile facts (employed=${employed})`, async () => {
+    const h = setup(
+      '<label>Current Company<input id="company"></label><label>Current job title<input id="title"></label>',
+      async () => assert.fail("Optional current employment does not go to AI"),
+      { url: "https://job-boards.greenhouse.io/example/jobs/12345" },
+    );
+    try {
+      const resolveAnswers = installAnswerResolver(h.w);
+      h.profile.jobData = [
+        {
+          company: "Former Labs",
+          jobTitle: "Former Engineer",
+          endDate: "2024-06",
+        },
+        ...(employed
+          ? [
+              {
+                company: "Current Labs",
+                jobTitle: "Current Engineer",
+                currentlyWorkHere: true,
+              },
+            ]
+          : []),
+      ];
+      const decisions = [];
+      assert.equal(
+        await h.run({
+          action: "fill",
+          resolveAnswers: (fields, profile, options) =>
+            resolveAnswers(fields, profile, {
+              ...options,
+              onDecision(decision) {
+                decisions.push(decision);
+                options.onDecision(decision);
+              },
+            }),
+        }),
+        true,
+      );
+      assert.equal(h.calls(), 0, JSON.stringify(decisions));
+      assert.equal(h.w.JobsAIReview.pending(), false);
+      assert.equal(
+        h.w.document.querySelector("#company").value,
+        employed ? "Current Labs" : "",
+      );
+      assert.equal(
+        h.w.document.querySelector("#title").value,
+        employed ? "Current Engineer" : "",
+      );
     } finally {
       h.close();
     }
@@ -3381,6 +3437,42 @@ function cardOf(h) {
   };
 }
 const settleCard = () => new Promise((resolve) => setTimeout(resolve, 1500));
+
+test("the side panel confirms an optional text draft cleared on both surfaces, even after the page revision changed", async () => {
+  const h = setup("<label>Other links<input></label>", async ({ fields }) =>
+    fields.map((field) => reply(field, "Synthetic draft")),
+  );
+  const card = cardOf(h);
+  try {
+    await h.run({ action: "fill" });
+    const remembered = h.saved.length;
+    const editor = card.shadow().querySelector(".editor input");
+    assert.equal(editor.value, "Synthetic draft");
+    editor.value = "";
+    editor.oninput();
+    const oldVersion = editor.draftVersion;
+    const input = h.w.document.querySelector("form input");
+    input.value = "";
+    input.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+    await Promise.resolve();
+    assert.equal(
+      card.shadow().querySelector(".use-page-value").textContent,
+      "保持留空",
+    );
+    card.button().onclick({ isTrusted: true });
+    await settleCard();
+    const [, , payload] = card.sent.find(([action]) => action === "answer");
+    assert.equal(payload.value, "");
+    assert.equal(payload.acceptCurrent, true);
+    assert.ok(payload.version > oldVersion);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(input.value, "");
+    assert.equal(h.saved.length, remembered);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
 
 test("the card confirms the fill it showed when a submit is adopted while its typed answer is written", async () => {
   // Regression: the card read the step after writing its unsent answers, so

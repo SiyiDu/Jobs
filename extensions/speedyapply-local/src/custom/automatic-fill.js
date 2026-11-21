@@ -1141,9 +1141,14 @@ export function initializeAutomaticFill() {
               continue;
             }
             if (result.status === "omit") {
+              if (
+                result.reason === "optional_skipped" &&
+                !optionalBlank(row.public)
+              )
+                continue;
               if (row.public.required)
                 omit(row, { ...result, needsConfirmation: false });
-              else book.entry(row).state = "omitted";
+              else book.omit(row, result.reason, result.reason);
               continue;
             }
             if (
@@ -1434,7 +1439,8 @@ export function initializeAutomaticFill() {
                 supplement(row) &&
                 !record?.aiTried &&
                 !record?.card &&
-                record?.state !== "omitted"
+                (record?.state !== "omitted" ||
+                  (record.reason === "optional_skipped" && row.public.required))
               );
             };
             note(

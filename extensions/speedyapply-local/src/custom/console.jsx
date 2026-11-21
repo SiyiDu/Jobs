@@ -466,6 +466,16 @@ function Question({
               保留网页当前答案 <Kbd className="console-kbd">↵</Kbd>
             </Button>
           )}
+          {item.canKeepBlank && item.reviewState === "pending" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={item.editor.disabled || !!state.pending}
+              onPress={onAccept}
+            >
+              保持留空
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onPress={() => onLocate(item.id)}>
             在网页中查看这一题
           </Button>
@@ -575,13 +585,16 @@ function PageCard({
     const key = itemKey(row, item);
     if (loading || answering.current.has(key) || item.editor.disabled)
       return false;
+    const keepBlank =
+      item.canKeepBlank &&
+      (accept || value === "" || (Array.isArray(value) && !value.length));
     answering.current.add(key);
     patch(key, { pending: true, error: "", choice: value });
     const result = await controller.act(row, "answer", item.id, {
       value,
-      version,
-      ...(accept ? { acceptCurrent: true } : {}),
-      ...(chosenGlobal(item) ? { scope: "global" } : {}),
+      version: keepBlank ? item.editor.version : version,
+      ...(accept || keepBlank ? { acceptCurrent: true } : {}),
+      ...(!keepBlank && chosenGlobal(item) ? { scope: "global" } : {}),
     });
     answering.current.delete(key);
     if (result?.ok) {
