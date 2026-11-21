@@ -1,8 +1,16 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
 from jobs_radar.store import Store
 from jobs_radar.management import Management
 from jobs_radar.board import Board
 from jobs_radar.application_records import read,reconcile,ApplicationRecords
+from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.job_match import job_key
+from jobs_radar.profiles import ProfileConflict
+from test_application_model_v2 import receipt
 from test_store import observation
 
 URL='https://hpe.wd5.myworkdayjobs.com/en-US/jobsathpe/job/San-Jose/AI-Workflow_1211885'
@@ -14,7 +22,6 @@ def record(url=ALIAS,status='applied'):
 
 
 def test_company_careers_home_is_metadata_not_a_posting_identity(tmp_path):
-    import pytest
     from jobs_radar.application_records import validate
     value = {**record(), 'companyLink': 'https://job-boards.greenhouse.io/example'}
     assert job_key(value['companyLink']) is None
@@ -34,8 +41,6 @@ def test_external_record_then_later_ingestion_and_duplicate_preserves_progress(t
     snap=m.snapshot()['appliedList']
     assert snap['value'][0]['job'] is not None
     assert snap['value'][0]['job']['title']
-    import pytest
-    from jobs_radar.profiles import ProfileConflict
     with pytest.raises(ProfileConflict):ApplicationRecords(s).mutate([dict(action='create',value=record(URL))],'duplicate-create')
     result=m.snapshot()
     assert len(result['appliedList']['value'])==1
@@ -107,3 +112,142 @@ def test_external_applications_remain_visible_without_any_job_rows(tmp_path):
     assert len(snapshot)==3
     assert all(r['job'] is None for r in snapshot)
     assert len({r['id'] for r in snapshot})==3
+
+
+@pytest.fixture
+def recorded_attempt(tmp_path):
+    store = Store(tmp_path / 'attempt.sqlite')
+    store.ingest('simplify:internship', [observation(url=URL)], 'test')
+    sync = ExtensionSync(store)
+    device = str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    return store, sync, device
+
+
+def pending_correction(store, sync, device, *, proof='submit_attempt', url=ALIAS):
+    attempted = datetime.now(timezone.utc) - timedelta(hours=1)
+    result = sync.receive(device, {**receipt(proof), 'job_url': url, 'observed_at': attempted.isoformat()})
+    app, = ApplicationRecords(store).list()['applications']
+    jid = result['job_id']
+    change = dict(action='confirm', application_id=app['id'], expected_version=app['version'],
+        value=dict(job_id=jid, expected_job_version=store.get_jobs([jid])[0]['version'],
+                   source_url=URL, observed_at=datetime.now(timezone.utc).isoformat(),
+                   reference='Candidate Home displayed Application Received for this requisition'))
+    return app, change
+
+
+def test_bound_correction_keeps_id_date_attempt_and_progress_and_replays(recorded_attempt):
+    store, sync, device = recorded_attempt
+    old, change = pending_correction(store, sync, device, url=ALIAS + '/apply/applyManually')
+    records = ApplicationRecords(store)
+    result = records.mutate([change], 'confirm-bound')
+    assert records.mutate([change], 'confirm-bound') == result == {'changed': [old['id']]}
+    new, = records.list()['applications']
+    assert {k: new[k] for k in ('id', 'job_id', 'date', 'progress')} == {
+        k: old[k] for k in ('id', 'job_id', 'date', 'progress')}
+    assert new['submission']['attempted_at'] == old['submission']['attempted_at']
+    assert new['submission']['confirmed_at'] == datetime.fromisoformat(change['value']['observed_at']).timestamp()
+    assert new['version'] == old['version'] + 1
+    job, = store.get_jobs([old['job_id']])
+    assert job['version'] == change['value']['expected_job_version'] + 1
+    assert [e['type'] for e in job['evidence']] == ['submit_attempt', 'official_success']
+    assert not sync.resolve({'url': ALIAS})['queue']['allowed']
+    with store.connect() as c:
+        assert c.execute('SELECT count(*) FROM official_posting_aliases').fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM application_events WHERE kind='record_edit'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('source_url', [URL.replace('1211885', '1211886'),
+    URL.replace('hpe.wd5', 'different.wd5'), 'https://hpe.wd5.myworkdayjobs.com/en-US/jobsathpe/userHome',
+    URL + '-1'])
+def test_bound_correction_rejects_another_posting_or_portal(recorded_attempt, source_url):
+    store, sync, device = recorded_attempt
+    old, change = pending_correction(store, sync, device)
+    change['value']['source_url'] = source_url
+    records = ApplicationRecords(store)
+    with pytest.raises(ValueError):
+        records.mutate([change], 'different-posting')
+    assert records.list()['applications'] == [old]
+
+
+def test_bound_correction_checks_both_versions_and_idempotency_payload(recorded_attempt):
+    store, sync, device = recorded_attempt
+    old, change = pending_correction(store, sync, device)
+    records = ApplicationRecords(store)
+    with pytest.raises(ProfileConflict):
+        records.mutate([{**change, 'expected_version': old['version'] - 1}], 'correction')
+    with pytest.raises(ProfileConflict):
+        records.mutate([{**change, 'value': {**change['value'], 'expected_job_version': 0}}], 'correction')
+    assert records.list()['applications'] == [old]
+    records.mutate([change], 'correction')
+    with pytest.raises(ValueError, match='different'):
+        records.mutate([{**change, 'value': {**change['value'], 'reference': 'Another reference'}}], 'correction')
+    latest = records.list()['applications'][0]
+    job, = store.get_jobs([old['job_id']])
+    with pytest.raises(ValueError, match='unconfirmed'):
+        records.mutate([{**change, 'expected_version': latest['version'],
+                         'value': {**change['value'], 'expected_job_version': job['version']}}], 'second-confirmation')
+    assert records.list()['applications'] == [latest]
+
+
+@pytest.mark.parametrize('problem', ['tracked_only', 'older_receipt', 'record_url', 'attempt_url', 'source', 'duplicate'])
+def test_bound_correction_rejects_conflicting_or_missing_attempt_evidence(recorded_attempt, problem):
+    store, sync, device = recorded_attempt
+    old, change = pending_correction(store, sync, device,
+                                     proof='tracker_record' if problem == 'tracked_only' else 'submit_attempt')
+    jid = old['job_id']
+    sibling = URL.replace('1211885', '1211886')
+    with store.connect(True) as c:
+        if problem == 'older_receipt':
+            before = datetime.fromtimestamp(old['submission']['attempted_at'], timezone.utc) - timedelta(seconds=1)
+            change['value']['observed_at'] = before.isoformat()
+        elif problem == 'record_url':
+            c.execute("UPDATE applications SET record=json_set(record,'$.jobLink',?) WHERE job_id=?", (sibling, jid))
+        elif problem == 'attempt_url':
+            c.execute("UPDATE applications SET evidence=json_set(evidence,'$[0].reference',?) WHERE job_id=?", (sibling, jid))
+        elif problem == 'source':
+            c.execute("UPDATE observations SET payload=json_set(payload,'$.apply_url',?) WHERE job_id=?", (sibling, jid))
+        elif problem == 'duplicate':
+            c.execute('''INSERT INTO applications(job_id, application_id, job_key, status, record)
+                SELECT 'external:second', 'second', job_key, status, record FROM applications WHERE job_id=?''', (jid,))
+    records = ApplicationRecords(store)
+    before = records.list()
+    with pytest.raises(ValueError):
+        records.mutate([change], 'invalid-evidence')
+    assert records.list() == before
+
+
+@pytest.mark.parametrize('url', ['https://example.com/careers', 'https://example.com/?gh_jid=123456',
+                                'https://jobs.ashbyhq.com/employer', 'https://jobs.lever.co/employer/apply'])
+def test_bound_correction_does_not_accept_same_generic_url(tmp_path, url):
+    store = Store(tmp_path / 'generic.sqlite')
+    store.ingest('simplify:internship', [observation(url=url)], 'test')
+    sync = ExtensionSync(store)
+    device = str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    old, change = pending_correction(store, sync, device, url=url)
+    change['value']['source_url'] = url
+    records = ApplicationRecords(store)
+    with pytest.raises(ValueError, match='scoped official posting'):
+        records.mutate([change], 'generic-url')
+    assert records.list()['applications'] == [old]
+
+
+@pytest.mark.parametrize('occupied', [False, True])
+def test_correction_cannot_attach_an_unbound_non_comeet_record(recorded_attempt, occupied):
+    store, sync, device = recorded_attempt
+    unlisted = URL.replace('1211885', '1211886')
+    external = sync.receive(device, {**receipt(), 'job_url': unlisted})
+    records = ApplicationRecords(store)
+    app, = records.list()['applications']
+    assert external['job_id'].startswith('external:')
+    if occupied:
+        sync.receive(device, {**receipt(), 'job_url': URL})
+    job, = store.search()['jobs']
+    change = dict(action='confirm', application_id=app['id'], expected_version=app['version'],
+        value=dict(job_id=job['id'], expected_job_version=job['version'], source_url=URL,
+                   observed_at=datetime.now(timezone.utc).isoformat(), reference='Test receipt'))
+    before = records.list()
+    with pytest.raises(ValueError):
+        records.mutate([change], 'no-new-binding')
+    assert records.list() == before
