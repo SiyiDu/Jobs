@@ -27,6 +27,7 @@ import {
 import { receiptContext } from "./receipt-context.js";
 import { stableStringify } from "./stable-value.js";
 import { UNREVIEWED_ANSWER_PROTOCOL } from "./answer-proof.js";
+import { notifyPanel } from "./panel-state.js";
 export var JobsSync;
 let initialized = false;
 export function initializeSync() {
@@ -325,6 +326,7 @@ export function initializeSync() {
             if (matches.length === 1) row = matches[0];
           }
           return {
+            quote: row?.payload.quote,
             removal_detail: row?.payload.detail || row?.result?.removal_detail,
             ...(row?.undo && row.result?.state === "removed"
               ? { ...row.result, state: "restoring", sync_error: state.error }
@@ -559,7 +561,7 @@ export function initializeSync() {
         } catch {
           /* Persist the receipt and retry on the next alarm. */
         }
-        await serial(async () => {
+        const availabilityRow = await serial(async () => {
           const state = await read();
           if (state.token !== snapshot.token) return;
           const current = state.outbox.find(
@@ -569,6 +571,7 @@ export function initializeSync() {
           const snapshotFields = RECEIPT_SNAPSHOT.filter(
             (key) => key in current.payload,
           );
+          let acknowledgedAvailability;
           if (code === 426) {
             state.error = "插件版本需要更新，请重新加载最新插件";
             current.next = Date.now() + 86400000;
@@ -604,19 +607,7 @@ export function initializeSync() {
             const row = state.availability?.[entry.availabilityKey];
             if (row) {
               row.result = result;
-              if (row.payload.proof !== "manual_remove")
-                void chrome.tabs
-                  .sendMessage(
-                    row.tabId,
-                    {
-                      type: "jobs:availability-result",
-                      url: row.payload.job_url,
-                      postingUrl: row.payload.posting_url,
-                      data: result,
-                    },
-                    { frameId: 0 },
-                  )
-                  .catch(() => {});
+              acknowledgedAvailability = row;
             }
             state.outbox = state.outbox.filter((item) => item !== current);
             state.lastSynced = Date.now();
@@ -653,7 +644,27 @@ export function initializeSync() {
                   : "有记录待同步，将自动重试";
           }
           await write(state);
+          return acknowledgedAvailability;
         });
+        if (availabilityRow) {
+          const { tabId, payload } = availabilityRow;
+          // Extension views can read the committed receipt even if the
+          // recruiting page misses this push or its timers are throttled.
+          void notifyPanel(tabId);
+          if (payload.proof !== "manual_remove")
+            void chrome.tabs
+              .sendMessage(
+                tabId,
+                {
+                  type: "jobs:availability-result",
+                  url: payload.job_url,
+                  postingUrl: payload.posting_url,
+                  data: result,
+                },
+                { frameId: 0 },
+              )
+              .catch(() => {});
+        }
         if (code === 401 || code === 426) break;
       }
       await announce();
@@ -1192,8 +1203,17 @@ export function initializeSync() {
     }
     JobsSync = {
       record,
-      availabilityStatus: (url, sender) =>
-        availability({ type: "jobs:availability-status", url }, sender),
+      /** @param {{postingUrl?: string, code?: string}} [posting] */
+      availabilityStatus: (url, sender, posting) =>
+        availability(
+          {
+            type: "jobs:availability-status",
+            url,
+            postingUrl: posting?.postingUrl,
+            code: posting?.code,
+          },
+          sender,
+        ),
       flush,
       profileRequest,
       corpusRequest,

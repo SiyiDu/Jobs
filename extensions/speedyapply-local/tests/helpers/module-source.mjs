@@ -91,7 +91,7 @@ export async function readModule(file, encoding) {
   for (const node of ast.program.body)
     if (
       node.type === "ImportDeclaration" &&
-      /\/(application-sender|completion-issues|ultipro-account)\.js$/.test(
+      /\/(application-sender|completion-issues|ultipro-account|panel-state|panel-availability)\.js$/.test(
         node.source.value,
       )
     )

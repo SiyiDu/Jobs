@@ -13,6 +13,8 @@ import { isWorkdayReceipt } from "./receipt-sites.js";
 import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
 import { autoCloseReason, statusGroup } from "./status-catalog.js";
 import { validEmailVerificationCode } from "./email-verification.js";
+import { withAvailabilityReceipt } from "./panel-availability.js";
+import { validAvailabilityPosting } from "./availability-context.js";
 
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -149,6 +151,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           : "";
       const documentUrl = message.documentUrl || sender.url;
       const reason = autoCloseReason(phase, message.availabilityState);
+      const posting = message.availabilityPosting;
       const status = await storePanelStatus(sender.tab.id, {
         id: message.id,
         documentId: sender.documentId,
@@ -157,6 +160,23 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         text: message.text,
         blockers: readCompletionIssues(message.blockers),
         phase,
+        ...(phase === "job-unavailable" && sender.frameId === 0
+          ? {
+              availabilityState: message.availabilityState,
+              ...(validAvailabilityPosting(
+                documentUrl,
+                posting?.postingUrl,
+                posting?.code,
+              )
+                ? {
+                    availabilityPosting: {
+                      postingUrl: posting.postingUrl,
+                      code: posting.code,
+                    },
+                  }
+                : {}),
+            }
+          : {}),
         ...(phase === "email-verification" &&
         typeof message.verification?.id === "string" &&
         message.verification.id.length <= 64 &&
@@ -344,7 +364,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       job = submissionJobForPage(job, await readSubmitAttempt(tab.id), tab.url);
     }
     return {
-      status: status?.url === statusLocation ? status : null,
+      status:
+        status?.url === statusLocation
+          ? await withAvailabilityReceipt(tab, status)
+          : null,
       loading: tab.status === "loading",
       review,
       operator: await readOperator(tab.id),

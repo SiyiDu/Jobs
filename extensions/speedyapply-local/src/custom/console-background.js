@@ -11,6 +11,7 @@ import { ultiproHostedOrigin } from "./ultipro-account.js";
 import { JobsBrand } from "./brand.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { submitAttemptKey, submissionJobForPage } from "./tab-submissions.js";
+import { withAvailabilityReceipt } from "./panel-availability.js";
 
 // The answer console reads every open application tab through the same
 // per-tab status and review records as the side panel. Answers stay in their
@@ -91,7 +92,7 @@ export async function consoleSnapshot({
       favIconUrl: /^https:/.test(tab.favIconUrl || "") ? tab.favIconUrl : "",
       jobTitle: String(job?.title || "").slice(0, 300),
       company: String(job?.company || "").slice(0, 200),
-      status: pickStatus(liveStatus),
+      status: pickStatus(await withAvailabilityReceipt(tab, liveStatus)),
       review,
       reviewPending: !!liveRoute,
       operator: (await readOperator(tab.id)).mode,

@@ -6,6 +6,7 @@ import { panelWorker, dispatch, event } from "./helpers/panel-worker.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 import { pageGroup, consoleSummary } from "../src/custom/console-model.js";
+import { createPanelController } from "../src/custom/panel-controller.js";
 
 initializeJobMatchRules();
 initializeJobMatch();
@@ -23,7 +24,7 @@ async function until(check) {
   }
   assert(await check(), "status recovery did not complete");
 }
-function fixture(t, initialUrl = url) {
+function fixture(t, initialUrl = url, fetch = undefined) {
   const w = new JSDOM("<body/>", {
     url: initialUrl,
     runScripts: "outside-only",
@@ -32,8 +33,11 @@ function fixture(t, initialUrl = url) {
     invalidated = [],
     requests = [];
   const h = panelWorker({
+    fetch,
     send: async (_tabId, message, target) => {
       requests.push({ message, target });
+      if (message.type === "jobs:availability-result")
+        throw Error("Recruiting page did not receive the push");
       if (target.documentId && target.documentId !== "top-doc")
         throw Error("Receiving end does not exist");
       if (message.type === "jobs:document-check")
@@ -75,6 +79,138 @@ function fixture(t, initialUrl = url) {
   const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
   return { ...h, w, present, requests, read };
 }
+
+test("a saved removal refreshes the sidebar and console without a recruiting-page reply", async (t) => {
+  const pageUrl =
+    "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_R123";
+  const quote = "The page you are looking for doesn't exist.";
+  let acknowledge;
+  const h = fixture(t, pageUrl, async (_url, { body }) => {
+    const event = JSON.parse(body);
+    await new Promise((resolve) => {
+      acknowledge = resolve;
+    });
+    return {
+      status: 200,
+      ok: true,
+      json: async () => ({
+        state: "removed",
+        event_id: event.event_id,
+        expires_at: Date.now() / 1000 + 86400,
+      }),
+    };
+  });
+  h.local.jobsSyncV1 = { deviceId: "test-device", token: "test", outbox: [] };
+  const page = { ...h.page, url: pageUrl };
+  const pending = {
+    url: pageUrl,
+    message: "岗位已失效，待同步移除…",
+    state: "pending",
+  };
+  await h.present.availability(pending);
+  const panelMessages = event();
+  const notify = h.chrome.runtime.sendMessage;
+  h.chrome.runtime.sendMessage = async (message) => {
+    await notify(message);
+    panelMessages.emit(message, { id: "jobs" });
+  };
+  let panel;
+  const sidebar = createPanelController(
+    {
+      runtime: {
+        id: "jobs",
+        onMessage: panelMessages,
+        sendMessage: (message) => h.call(message),
+      },
+      tabs: {
+        query: async () => [h.tabs.get(1)],
+        onActivated: event(),
+        onUpdated: event(),
+      },
+    },
+    (view) => {
+      panel = view;
+    },
+  );
+  t.after(() => sidebar.dispose());
+  await sidebar.start();
+  await h.call(
+    {
+      type: "jobs:availability-observe",
+      url: pageUrl,
+      code: "page_missing",
+      quote,
+    },
+    page,
+  );
+  await until(() => acknowledge);
+  assert.match(panel.text, /待同步移除/);
+  const notifications = h.notifications.length;
+  acknowledge();
+
+  await until(() => /已从列表移除/.test(panel.text));
+  assert.equal(h.notifications.length, notifications + 1);
+  assert.deepEqual(
+    { ...h.notifications.at(-1) },
+    { type: "jobs:panel-changed", tabId: 1 },
+  );
+  assert.equal(
+    h.local.jobsSyncV1.outbox.length,
+    0,
+    "notification follows the durable receipt",
+  );
+  assert(
+    h.requests.some(
+      ({ message }) => message.type === "jobs:availability-result",
+    ),
+  );
+  const status = panel.status;
+  assert.match(status.text, /已从列表移除/);
+  assert.match(status.text, /doesn't exist/);
+  assert.equal(status.canRestore, true);
+  const console = await h.call({ type: "jobs:console-read" });
+  assert.equal(console.data.tabs[0].status.text, status.text);
+  assert.equal(
+    h.storage["jobsPanel:1:status"].closeReason,
+    "",
+    "only the page can start closing",
+  );
+
+  // A late pending publication and a worker restart both leave the saved outcome visible.
+  await h.present.availability(pending);
+  h.restart();
+  assert.equal((await h.read()).status.text, status.text);
+
+  // The same sidebar can execute Undo even though its document missed the push.
+  let restored = false;
+  h.w.JobsAvailability = {
+    refresh: () =>
+      h.present.availability({
+        ...pending,
+        state: "removed",
+        canRestore: true,
+        onRestore: () => {
+          restored = true;
+        },
+      }),
+  };
+  assert.equal(
+    (
+      await h.call({
+        type: "jobs:panel-status-action",
+        tabId: 1,
+        id: status.id,
+        action: "restore",
+      })
+    ).ok,
+    true,
+  );
+  assert.equal(restored, true);
+
+  // A new tab destination must never inherit the old receipt.
+  h.tabs.get(1).url = pageUrl.replace("R123", "R345");
+  assert.equal((await h.read()).status, null);
+});
 
 test("login choice is attention in the console and sidebar without an answer card or fill action", async (t) => {
   const h = fixture(t);

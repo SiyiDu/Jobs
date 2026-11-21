@@ -152,6 +152,36 @@ export function statusGroup(phase) {
 export const savedUnavailable = (state) =>
   ["removed", "already_removed", "protected"].includes(state);
 
+const availabilityLabels = {
+  pending: "岗位已失效，待同步移除…",
+  removed: "岗位已失效，已从列表移除",
+  already_removed: "该岗位已在网站「已删除」中",
+  protected: "岗位已失效，已保留现有记录",
+  unmatched: "岗位已失效，未匹配到列表记录",
+  expired: "失效记录已过期，未移除岗位",
+  restoring: "正在恢复岗位…",
+  restored: "岗位已恢复，不会再次自动移除",
+  restore_expired: "撤销期限已过，可到网站「已删除」恢复",
+  restore_conflict: "岗位状态已变化，请到网站「已删除」查看",
+};
+
+export function availabilityView(receipt, quote) {
+  return {
+    message: [
+      availabilityLabels[receipt.state] || "岗位状态同步失败，未确认移除",
+      receipt.error ||
+        [receipt.company, receipt.title, receipt.removal_reason]
+          .filter(Boolean)
+          .join(" · "),
+      quote,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    canRestore:
+      receipt.state === "removed" && receipt.expires_at * 1000 > Date.now(),
+  };
+}
+
 export function autoCloseReason(phase, availabilityState) {
   if (phase === "job-unavailable")
     return savedUnavailable(availabilityState) ? "unavailable" : "";

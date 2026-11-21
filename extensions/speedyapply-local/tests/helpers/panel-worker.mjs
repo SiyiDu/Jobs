@@ -5,7 +5,7 @@ const code = (
   await build({
     stdin: {
       contents:
-        'import "./src/custom/panel-background.js"; import "./src/custom/review-background.js"; import {initializeJobMatchRules} from "./src/custom/job-match-rules.js"; import {initializeJobMatch} from "./src/custom/job-match.js"; initializeJobMatchRules(); initializeJobMatch();',
+        'import "./src/custom/panel-background.js"; import "./src/custom/review-background.js"; import {initializeJobMatchRules} from "./src/custom/job-match-rules.js"; import {initializeJobMatch} from "./src/custom/job-match.js"; import {initializeSync} from "./src/custom/sync.js"; import {initializeAvailabilityRules} from "./src/custom/availability-rules.js"; import {initializeConsoleBackground} from "./src/custom/console-background.js"; initializeJobMatchRules(); initializeJobMatch(); initializeAvailabilityRules(); initializeSync(); initializeConsoleBackground();',
       resolveDir: new URL("../../", import.meta.url).pathname,
     },
     bundle: true,
@@ -37,6 +37,9 @@ export function dispatch(list, message, sender) {
 export function panelWorker({
   send = async () => undefined,
   inject = async () => [],
+  fetch = async () => {
+    throw Error("Unexpected network request");
+  },
 } = {}) {
   let listeners = [];
   const local = {},
@@ -53,6 +56,8 @@ export function panelWorker({
       id: "jobs",
       getURL: (path) => "chrome-extension://jobs/" + path,
       onMessage: { addListener: (fn) => listeners.push(fn) },
+      onStartup: event(),
+      onInstalled: event(),
       sendMessage: async (message) => {
         notifications.push(message);
       },
@@ -71,6 +76,7 @@ export function panelWorker({
       },
     },
     scripting: { executeScript: inject },
+    alarms: { create() {}, onAlarm: event() },
     storage: {
       local: {
         get: async (key) =>
@@ -82,7 +88,10 @@ export function panelWorker({
         set: async (value) => Object.assign(local, structuredClone(value)),
       },
       session: {
-        get: async (key) => ({ [key]: structuredClone(storage[key]) }),
+        get: async (keys) =>
+          Object.fromEntries(
+            [keys].flat().map((key) => [key, structuredClone(storage[key])]),
+          ),
         set: async (value) => {
           Object.assign(storage, structuredClone(value));
         },
@@ -96,6 +105,10 @@ export function panelWorker({
         if (!tabs.has(id)) throw Error("Tab closed");
         return tabs.get(id);
       },
+      query: async ({ url } = {}) =>
+        [...tabs.values()].filter(
+          (tab) => !url || tab.url.startsWith(url.replace(/\*$/, "")),
+        ),
       sendMessage: send,
       update: async (id, change) => {
         updates.push([id, structuredClone(change)]);
@@ -107,7 +120,14 @@ export function panelWorker({
   };
   function restart() {
     listeners = [];
-    vm.runInNewContext(code, { crypto: webcrypto, chrome, console, URL });
+    vm.runInNewContext(code, {
+      crypto: webcrypto,
+      chrome,
+      console,
+      URL,
+      AbortSignal,
+      fetch,
+    });
   }
   restart();
   const panel = { id: "jobs", url: chrome.runtime.getURL("popup.html") };

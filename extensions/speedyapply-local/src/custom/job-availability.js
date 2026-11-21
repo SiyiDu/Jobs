@@ -4,6 +4,7 @@ import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
 import { createPostingEvidence } from "./posting-evidence.js";
 import { publicPageUrl } from "./public-job-url.js";
+import { availabilityView } from "./status-catalog.js";
 export var JobsAvailability;
 let initialized = false;
 export function initializeJobAvailability() {
@@ -19,21 +20,9 @@ export function initializeJobAvailability() {
       timer,
       receiptTimer,
       receiptRevision = 0,
-      receiptReading = false,
+      receiptRead,
       sending = false,
       dismissed = false;
-    const labels = {
-      pending: "岗位已失效，待同步移除…",
-      removed: "岗位已失效，已从列表移除",
-      already_removed: "该岗位已在网站「已删除」中",
-      protected: "岗位已失效，已保留现有记录",
-      unmatched: "岗位已失效，未匹配到列表记录",
-      expired: "失效记录已过期，未移除岗位",
-      restoring: "正在恢复岗位…",
-      restored: "岗位已恢复，不会再次自动移除",
-      restore_expired: "撤销期限已过，可到网站「已删除」恢复",
-      restore_conflict: "岗位状态已变化，请到网站「已删除」查看",
-    };
     const currentReceipt = () => !dismissed && seen?.url === location.href;
     const receiptContext = (observation) => ({
       url: observation.url,
@@ -50,11 +39,24 @@ export function initializeJobAvailability() {
         receiptTimer = undefined;
       } else if (!receiptTimer) receiptTimer = setTimeout(refreshReceipt, 5000);
     }
-    async function refreshReceipt() {
+    async function refreshReceipt({ fresh = false } = {}) {
       clearTimeout(receiptTimer);
       receiptTimer = undefined;
-      if (!currentReceipt() || receiptReading) return;
-      receiptReading = true;
+      if (!currentReceipt()) return;
+      if (receiptRead) {
+        if (!fresh) return receiptRead;
+        await receiptRead;
+        return refreshReceipt();
+      }
+      receiptRead = readReceipt();
+      try {
+        await receiptRead;
+      } finally {
+        receiptRead = undefined;
+        scheduleReceiptRead();
+      }
+    }
+    async function readReceipt() {
       const observation = seen,
         revision = receiptRevision;
       try {
@@ -72,9 +74,6 @@ export function initializeJobAvailability() {
           present(data, observation.url);
       } catch {
         // A lost notification/read does not lose the durable worker receipt.
-      } finally {
-        receiptReading = false;
-        scheduleReceiptRead();
       }
     }
     function present(data, url = seen?.url) {
@@ -93,23 +92,10 @@ export function initializeJobAvailability() {
       scheduleReceiptRead();
       if (!show || dismissed) return;
       const observation = seen;
-      const detail =
-        data.error ||
-        [data.company, data.title, data.removal_reason]
-          .filter(Boolean)
-          .join(" · ");
       show({
-        url,
+        ...receiptContext(observation),
         state: data.state,
-        message: [
-          labels[data.state] || "岗位状态同步失败，未确认移除",
-          detail,
-          seen?.quote,
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        canRestore:
-          data.state === "removed" && data.expires_at * 1000 > Date.now(),
+        ...availabilityView(data, observation.quote),
         onDismiss: () => {
           if (url === location.href) dismissed = true;
           scheduleReceiptRead();

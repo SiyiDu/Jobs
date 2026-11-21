@@ -254,10 +254,21 @@ export function statusPresenter(context, { canFill = true } = {}) {
       available = null;
       present("idle");
       reply({ ok: true });
-    } else if (message.action === "restore" && available.canRestore) {
-      Promise.resolve(available.onRestore()).then(
+    } else if (message.action === "restore") {
+      const restore = async () => {
+        if (!available.canRestore)
+          await JobsAvailability?.refresh?.({ fresh: true });
+        if (
+          !active ||
+          available?.url !== location.href ||
+          !available.canRestore
+        )
+          throw Error("当前操作不可用");
+        await available.onRestore();
+      };
+      restore().then(
         () => reply({ ok: true }),
-        () => reply({ error: "恢复尚未确认" }),
+        (error) => reply({ error: error.message || "恢复尚未确认" }),
       );
       return true;
     } else reply({ error: "当前操作不可用" });
@@ -347,6 +358,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
         canRestore: available.canRestore,
         dismissible: true,
         availabilityState: available.state,
+        availabilityPosting: available.postingUrl
+          ? { postingUrl: available.postingUrl, code: available.code }
+          : undefined,
       });
     }
     if (!reannounce || own !== undefined) ownCredentials = own === true;
