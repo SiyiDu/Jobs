@@ -223,3 +223,50 @@ test("Oracle resumes when the new root mounts before the login URL changes durin
   assert.equal(h.doc.querySelector("#main"), root);
   assert.equal(reads, 3);
 });
+
+for (const urlFirst of [true, false]) {
+  test(`Oracle follows the active numbered section when ${urlFirst ? "the URL" : "visibility"} changes first`, async (t) => {
+    const section = (number, content, hidden = true) =>
+      `<div class="apply-flow-section" data-section-number="${number}" style="${hidden ? "display: none" : ""}">
+        <ul class="apply-flow-page-list"><li>${content}</li></ul>
+      </div>`;
+    const h = await startup(t, {
+      route: "section/2",
+      autoNext: true,
+      html: `<main id="main">
+        ${section(1, application)}
+        ${section(2, '<div class="input-row"><label>Email Address<input type="email" name="email" required></label></div>', false)}
+        ${section(
+          3,
+          `<div role="region" aria-label="E-Signature">
+          <div class="input-row"><label>Full Name<input name="fullName" required></label></div>
+        </div>`,
+        )}
+        <button class="apply-flow-pagination__submit-button">Submit</button>
+      </main>`,
+    });
+    let submitted = 0;
+    h.doc.querySelector("button").onclick = () => submitted++;
+    await h.initial;
+    assert.equal(h.value('[name="email"]'), profile.contactData.email);
+    assert.equal(h.value('[name="firstName"]'), "");
+    const startCount = () =>
+      h.notes.filter((event) => event.type === "auto_step_started").length;
+    const showFinal = () => {
+      h.doc.querySelector('[data-section-number="2"]').style.display = "none";
+      h.doc.querySelector('[data-section-number="3"]').style.display = "";
+    };
+    if (urlFirst) h.navigate("section/3");
+    else showFinal();
+    await tick();
+    assert.equal(startCount(), 1);
+    assert.equal(h.value('[name="fullName"]'), "");
+    if (urlFirst) showFinal();
+    else h.navigate("section/3");
+    await until(() => h.value('[name="fullName"]') === "Example Applicant");
+    await until(() => h.phases.at(-1) === "page-complete");
+    assert.equal(startCount(), 2);
+    assert.equal(h.value('[name="firstName"]'), "");
+    assert.equal(submitted, 0);
+  });
+}

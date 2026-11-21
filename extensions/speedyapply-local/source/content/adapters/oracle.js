@@ -526,7 +526,8 @@ function oracleRunApplication({
   ctx: context,
 }) {
   const structure = JobsPlatformConfig.structure.oracle,
-    jobUrl = location.href;
+    jobUrl = location.href,
+    { visible } = JobsControlFields.create(document);
   let step,
     stopped = false,
     emailNextPressed = false,
@@ -537,8 +538,11 @@ function oracleRunApplication({
     step === owner &&
     !owner.released &&
     owner.root.isConnected &&
-    owner.ready.isConnected &&
-    location.href === owner.url;
+    owner.root.contains(owner.ready) &&
+    location.href === owner.url &&
+    (!owner.number ||
+      (owner.scope.getAttribute("data-section-number") === owner.number &&
+        visible(owner.scope)));
   const run = async (owner) => {
     if (!current(owner)) return;
     setMessage("preparing");
@@ -569,7 +573,7 @@ function oracleRunApplication({
         retry: true,
         setMessage,
         canProceed,
-        fill: (proceed) => oracleFillApplication(root, profile, proceed),
+        fill: (proceed) => oracleFillApplication(owner.scope, profile, proceed),
       });
     JobsPageSession?.setAutofill(fill);
     await fill();
@@ -588,18 +592,43 @@ function oracleRunApplication({
   };
   const check = () => {
     if (stopped || context?.isInvalid) return;
-    const root = document.querySelector(structure.root),
-      ready = document.querySelector(structure.ready);
     if (step && !current(step)) release();
-    if (!root || !ready || !JobsJobMatch.same(jobUrl, location.href)) return;
-    // URL-first navigation waits for new markup. A form mounted under the
-    // previous URL must also resume when its own URL arrives later.
-    const sameForm = root === step?.root && ready === step?.ready;
+    const root = document.querySelector(structure.root);
+    if (!root || !JobsJobMatch.same(jobUrl, location.href)) return;
+    const sections = [
+      ...root.querySelectorAll(".apply-flow-section[data-section-number]"),
+    ];
+    let scope = root,
+      number = null,
+      ready;
+    if (sections.length) {
+      // Oracle keeps earlier sections mounted. Start only when the visible
+      // section matches the route, even if either one changes first.
+      number = location.pathname.match(/\/apply\/section\/(\d+)\/?$/i)?.[1];
+      const shown = sections.filter(visible);
+      if (
+        !number ||
+        shown.length !== 1 ||
+        shown[0].getAttribute("data-section-number") !== number ||
+        !shown[0].querySelector(".apply-flow-page-list > li")
+      )
+        return;
+      scope = ready = shown[0];
+    } else {
+      ready = document.querySelector(structure.ready);
+    }
+    if (!ready) return;
+    // Unnumbered forms may mount under the prior route during sign-in.
+    const sameForm =
+      root === step?.root && ready === step.ready && number === step.number;
     if (sameForm && (location.href === step.url || !step.awaitingRoute)) return;
-    const awaitingRoute = !!step && !sameForm && step.url === location.href;
+    const awaitingRoute =
+      !number && !!step && !sameForm && step.url === location.href;
     release();
     const owner = {
       root,
+      scope,
+      number,
       ready,
       url: location.href,
       released: false,
@@ -616,6 +645,15 @@ function oracleRunApplication({
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
+    attributes: true,
+    attributeFilter: [
+      "data-section-number",
+      "style",
+      "hidden",
+      "aria-hidden",
+      "class",
+      "inert",
+    ],
   });
   document.addEventListener("click", recordEmailNext, true);
   window.addEventListener("jobs:locationchange", check);
