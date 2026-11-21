@@ -301,20 +301,24 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
     return record(c.execute('SELECT * FROM applications WHERE application_id=?',(aid,)).fetchone())
 
 
-def reconcile(c,job_ids=None):
+def reconcile(c,job_ids=None,*,index=None):
     """Attach records and reuse their outcome across verified source identities."""
     changed=0
     # Reattaching rewrites applications only, so one index of jobs serves every
     # record; rebuilding it per record held the collector's write lock for minutes.
-    index=job_index(c)
+    if index is None: index=job_index(c)
+    from .dover_identity import official as official_dover
     for external in c.execute("SELECT * FROM applications WHERE job_id LIKE 'external:%' OR job_id LIKE 'historical:%'").fetchall():
-        ids=set(index.get(canonical_key(external['job_key'], c),()))
+        key=canonical_key(external['job_key'], c)
+        ids=set(index.get(key,()))
         if job_ids is not None: ids &= set(job_ids)
         if len(ids)!=1: continue
+        if official_dover(key) and len({r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1:
+            continue
         jid=next(iter(ids));target=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
         if not target or target['record'] or target['status']!='not_started' or target['version']>0:continue
         c.execute('DELETE FROM applications WHERE job_id=?',(jid,))
-        c.execute('UPDATE applications SET job_id=?,job_key=? WHERE job_id=?',(jid,canonical_key(external['job_key'], c),external['job_id']))
+        c.execute('UPDATE applications SET job_id=?,job_key=? WHERE job_id=?',(jid,key,external['job_id']))
         c.execute('UPDATE application_events SET job_id=? WHERE job_id=?',(jid,external['job_id']))
         changed+=1
     # A newly verified source can join a posting whose record already belongs

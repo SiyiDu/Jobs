@@ -97,7 +97,8 @@ class ExtensionSync:
             from .job_availability import JobAvailability
             return JobAvailability(self.store).receive(device_id, payload)
         self.validate(payload)
-        from .application_records import upsert, write_state, receipt_application
+        from .application_records import upsert, write_state, receipt_application, matching_applications
+        from . import dover_identity
         from .submission_events import observed_timestamp
         observed=observed_timestamp(payload.get('observed_at'))
         if not 1577836800 <= observed <= time.time()+600:
@@ -124,15 +125,23 @@ class ExtensionSync:
                 observe(c, payload['job_url'], payload['embedded_source_url'])
             from .ashby_identity import link
             link(c, payload['job_url'])
-            from .job_match import resolve
+            from .job_match import posting_key, resolve
             ids,method=resolve(c,payload['job_url'],payload.get('website_job_id'))
+            dover=dover_identity.route(payload['job_url'])
+            key=posting_key(payload['job_url'], c)
             if any(blocked_by_owner_undo(c,jid,payload['observed_at']) for jid in ids):
                 result={'event_id':payload['event_id'],'state':'ignored_after_undo','job_id':ids[0],'job_ids':ids,'retryable':False,'matched_by':method}
                 application_id=None
+            elif dover and (dover_identity.disputed(c, dover[1]) or len({
+                    r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1):
+                # Keep the original event until its employer and application
+                # can both be identified without rewriting independent history.
+                result={'event_id':payload['event_id'],'state':'held','reason':'dover_identity_conflict',
+                        'job_id':None,'job_ids':[],'retryable':False,'matched_by':None}
+                application_id=None
             else:
                 jid=payload.get('website_job_id') if payload.get('website_job_id') in ids else ids[0] if ids else None
-                from .job_match import posting_key
-                before=receipt_application(c,jid,posting_key(payload['job_url'], c))
+                before=receipt_application(c,jid,key)
                 if before is not None:jid=before['job_id']
                 value=upsert(c,dict(job_id=jid,jobTitle=payload.get('job_title',''),jobLink=payload['job_url'],companyName=payload.get('company',''),
                     companyLink='',date=payload['observed_at'],status='applied',profileName=payload.get('profile_name',''),
@@ -141,7 +150,9 @@ class ExtensionSync:
                 app=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
                 if payload['proof']=='submit_validation_error' and app['attempted_at'] is None:
                     raise ValueError('A validation error must follow a recorded submit action')
-                confirmed=payload['proof']=='ats_confirmation'
+                wrong_brand=dover and dover_identity.invalid_brand(c, *dover)
+                confirmed=payload['proof']=='ats_confirmation' and not wrong_brand
+                provisional=wrong_brand or dover and payload['proof']=='submit_attempt'
                 # The owner's native Applied record is the board's source of
                 # truth. A receipt enriches provenance; it is not a second gate.
                 error=(payload.get('detail') or '提交后报错，待核实') if payload['proof']=='submit_validation_error' else (
@@ -151,9 +162,11 @@ class ExtensionSync:
                 # Out-of-order receipts remain evidence, but cannot replace
                 # the displayed result of an authoritative ATS confirmation.
                 if has_confirmation:error=None
-                new_status='submitted' if has_confirmation or not error else 'submitted_unconfirmed'
+                new_status='submitted_unconfirmed' if not has_confirmation and (error or provisional) else 'submitted'
                 evidence=json.loads(app['evidence'] or '[]')
-                evidence.append(dict(type='extension_confirmation' if confirmed else payload['proof'],reference=payload['job_url'],
+                evidence_type='extension_confirmation' if confirmed else (
+                    'dover_identity_unresolved' if wrong_brand and payload['proof']=='ats_confirmation' else payload['proof'])
+                evidence.append(dict(type=evidence_type,reference=payload['job_url'],
                     observed_at=payload['observed_at'],reported_by='jobs-extension',event_id=payload['event_id']))
                 if app['attempted_at'] is None:
                     reviews=[dict(r) for r in c.execute("SELECT * FROM job_screening WHERE job_id=? AND state='trash'",(jid,))]
@@ -163,7 +176,8 @@ class ExtensionSync:
                     app['confirmed_at'] is not None or app['attempted_at'] is not None and payload['proof'] in {'submit_attempt','tracker_record'}))
                 write_state(c,jid,dict(status=new_status,updated=now,evidence=json.dumps(evidence),
                     attempted_at=app['attempted_at'] or observed,confirmed_at=app['confirmed_at'] or (observed if confirmed else None),
-                    submission_error=error,detail='网站已确认' if has_confirmation else error or '插件已记录投递'),
+                    submission_error=error,detail='网站已确认' if has_confirmation else error or (
+                        'Dover 申请的雇主归属待核对' if wrong_brand else '插件已记录投递')),
                     version_step=0 if unchanged else 1,reason='extension')
                 if not unchanged:
                     # Attempt, validation and confirmation are evidence for the
@@ -176,7 +190,8 @@ class ExtensionSync:
                     alias_app=c.execute('SELECT * FROM applications WHERE job_id=?',(alias,)).fetchone()
                     alias_confirmed=confirmed or alias_app['confirmed_at'] is not None
                     alias_error=None if alias_confirmed else receipt_error
-                    write_state(c,alias,dict(status='submitted' if alias_confirmed or not alias_error else 'submitted_unconfirmed',
+                    write_state(c,alias,dict(status='submitted_unconfirmed' if not alias_confirmed and
+                        (alias_error or provisional) else 'submitted',
                         attempted_at=alias_app['attempted_at'] or observed,
                         confirmed_at=alias_app['confirmed_at'] or (observed if confirmed else None),evidence=json.dumps(evidence),
                         submission_error=alias_error,
@@ -204,6 +219,7 @@ class ExtensionSync:
         identity(url)
         from .job_match import resolve, posting_key, identity_job_keys
         from .application_records import submission_state, can_remove_unsubmitted, matching_applications
+        from . import dover_identity
         def application_state(rows):
             held = sorted(rows, key=lambda row: (row['confirmed_at'] is not None,
                 bool(row['submission_error']), row['attempted_at'] is not None or row['status'] in {'submitted', 'submitted_unconfirmed'},
@@ -229,9 +245,12 @@ class ExtensionSync:
                 link(c, url)
         with self.store.connect() as c:
             ids, method = resolve(c, url, hint)
+            dover = dover_identity.route(url)
+            possible_attempt = bool(dover and dover_identity.attempted(c).get(dover[1], set()) - set(ids))
             if not ids:
                 external = matching_applications(c, posting_key(url, c))
-                return {'state': 'unmatched', 'application': application_state(external)}
+                return {'state': 'unmatched', 'application': application_state(external) or (
+                    dover_identity.submission_hold() if possible_attempt else None)}
             identity_keys = identity_job_keys(c, ids, url)
             marks = ','.join('?' for _ in ids)
             rows = [json.loads(r[0]) for r in c.execute(f'SELECT payload FROM observations WHERE job_id IN ({marks})', ids)]
@@ -252,12 +271,17 @@ class ExtensionSync:
             removal = {'allowed': len(statuses) >= len(ids) and all(can_remove_unsubmitted(r) for r in applications), 'removed': removed}
             pending_screening = c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='pending' LIMIT 1", ids).fetchone()
             missing_application = set(ids) - {r['job_id'] for r in applications}
+            pending_identity = possible_attempt or dover and (
+                dover_identity.disputed(c, dover[1]) or dover_identity.invalid_brand(c, *dover))
             reason = ('not_in_current_list' if not visible else 'application_history' if missing_application or any(
                 r['status'] != 'not_started' or r['attempted_at'] is not None or r['confirmed_at'] is not None
                 or r['record'] or r['submission_error'] or r['job_id'] not in ids and r['version'] > 0
-                for r in applications) else 'screening_required' if pending_screening else '')
+                for r in applications) else 'dover_identity_pending' if pending_identity
+                else 'screening_required' if pending_screening else '')
             queue = {'version': 1, 'allowed': not reason, 'reason': reason, 'checked_at': int(time.time() * 1000)}
             application = application_state(applications)
+            if possible_attempt and not (application and application['submitted']):
+                application = dover_identity.submission_hold()
             selected_id = hint if hint in ids else ids[0]
             title_override = c.execute('SELECT title FROM job_title_overrides WHERE job_id=?',(selected_id,)).fetchone()
         kinds = sorted({{'internship': 'intern'}.get(r.get('kind'), r.get('kind')) for r in rows} & {'intern', 'newgrad'})

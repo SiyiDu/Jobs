@@ -1,8 +1,8 @@
-"""Read posting identities from public Apple and iCIMS pages.
+"""Read posting identities from public Apple, iCIMS and Dover documents.
 
 URL suffixes, employer names and matching titles are not identity evidence.
-Apple's positionId and iCIMS's backend tenant + jid are. Raw keys and all
-application rows stay intact; the existing alias registry joins their sources.
+Apple's positionId, iCIMS's backend tenant + jid and Dover's client + posting
+UUIDs are. The existing alias registry joins their sources.
 """
 import asyncio
 import hashlib
@@ -16,7 +16,8 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
-from .job_match import job_key
+from . import dover_identity
+from .job_match import job_key, job_index
 
 
 def initialize(c):
@@ -31,6 +32,11 @@ def target(url):
         if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
                 or len(url) > 4096 or any(ord(ch) <= 32 for ch in url)):
             return None
+        if host in {dover_identity.HOST, dover_identity.LEGACY}:
+            if not (posting := dover_identity.route(url)):
+                return None
+            raw, number = posting
+            return dict(raw_key=raw, kind='dover', number=number, url=dover_identity.ENDPOINT + number)
         raw = job_key(url)
         if not raw:
             return None
@@ -141,9 +147,10 @@ async def fetch(client, request):
     if request['kind'] == 'icims_custom':
         await public_host(urlsplit(request['url']).hostname)
     url = request['url']
+    accept = 'application/json' if request['kind'] == 'dover' else 'text/html'
     for hop in range(4):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
-                                 headers={'Accept': 'text/html'}) as response:
+                                 headers={'Accept': accept}) as response:
             if response.status_code in {301, 302, 303, 307, 308}:
                 destination = urljoin(url, response.headers.get('location', ''))
                 next_target = target(destination)
@@ -163,6 +170,10 @@ async def fetch(client, request):
                 if len(body) > 4 * 1024 * 1024:
                     raise ValueError('posting_response_size')
             break
+    if request['kind'] == 'dover':
+        canonical, keys = dover_identity.evidence(body, request['number'])
+        return dict(raw_keys=keys, canonical_key=canonical, endpoint=url,
+                    response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
     page = Page(body.decode('utf-8'))
     if request['kind'] == 'apple':
         canonical = apple_identity(page, request)
@@ -202,6 +213,13 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
     with store.connect() as c:
         from .identity import observed_urls
         known = observed_urls(c)
+        # A receipt may arrive before the job is ever in a feed. Only Dover
+        # uses these records to schedule its fixed first-party display URL.
+        for url, seen in c.execute('''SELECT json_extract(record,'$.jobLink'),updated
+                FROM applications WHERE record IS NOT NULL AND
+                (job_key LIKE '["jobs.dover.com",%' OR job_key LIKE '["app.dover.io","exact","/apply/job/%')'''):
+            if dover_identity.route(url):
+                known.setdefault(url, seen)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
         bound = {r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases')}
     selected_urls = set(urls) if urls is not None else None
@@ -215,7 +233,8 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
             group['raw_keys'].add(request['raw_key'])
             group['first_seen'] = min(group['first_seen'], seen)
     due = [value for url, value in targets.items() if force or url not in checks or
-           (checks[url]['result'] == 'verified' and not value['raw_keys'] <= bound) or
+           (checks[url]['result'] == 'verified' and value['request']['kind'] != 'dover'
+            and not value['raw_keys'] <= bound) or
            now - checks[url]['checked_at'] >= (7 * 86400 if checks[url]['result'] == 'verified' else 6 * 3600)]
     due.sort(key=lambda g: (g['request']['url'] in checks,
                            checks[g['request']['url']]['checked_at'] if g['request']['url'] in checks else -g['first_seen'],
@@ -233,10 +252,14 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
     with store.connect(True) as c:
         for group, evidence in results:
             error = None
+            endpoint = group['request']['url']
+            previous = c.execute('SELECT checked_at,result FROM public_posting_checks WHERE url=?', (endpoint,)).fetchone()
+            if previous and previous['checked_at'] > now:
+                continue
             if evidence:
                 c.execute('SAVEPOINT posting_identity')
                 try:
-                    for key in group['raw_keys']:
+                    for key in sorted(evidence.get('raw_keys', group['raw_keys'])):
                         register(c, {**evidence, 'raw_key': key})
                     verified += 1
                 except ValueError:
@@ -245,12 +268,24 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
                     conflicts += 1
                 finally:
                     c.execute('RELEASE posting_identity')
+            elif group['request']['kind'] == 'dover' and previous and previous['result'] == 'identity_conflict':
+                # An outage is not new evidence that settles a disputed employer.
+                error = 'identity_conflict'
             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
-                      (group['request']['url'], now, error or ('verified' if evidence else 'unavailable')))
+                      (endpoint, now, error or ('verified' if evidence else 'unavailable')))
         from .job_duplicates import consolidate
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')
-                if json.loads(r[0])[:3] in (['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
+                if dover_identity.official(r[0]) or json.loads(r[0])[:3] in (
+                    ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
         merged = consolidate(c, False, keys=keys)
+        # Consolidation moves discovery sources but never external applications.
+        # Attach an existing Dover record only after one listed identity remains.
+        if any(dover_identity.official(key) for key in keys):
+            from .application_records import reconcile
+            index = job_index(c)
+            ids = {jid for key, group in index.items() if dover_identity.official(key) for jid in group}
+            if ids:
+                reconcile(c, ids, index=index)
     return dict(checked=len(results), verified=verified, unavailable=len(results)-verified-conflicts,
                 conflicts=conflicts, remaining=max(0, len(due)-limit),
                 merged=merged['mergeable'], held=merged['held'])

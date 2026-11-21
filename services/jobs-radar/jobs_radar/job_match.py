@@ -166,6 +166,10 @@ def _corroborates(url, listed):
     page_key, listed_key = job_key(url), job_key(listed)
     if page_key and listed_key and page_key != listed_key:
         page_parts, listed_parts = json.loads(page_key), json.loads(listed_key)
+        from .dover_identity import HOST, LEGACY
+        # A request hint cannot substitute for a verified Dover employer.
+        if {page_parts[0], listed_parts[0]} & {HOST, LEGACY}:
+            return False
         if page_parts[:2] == listed_parts[:2] and page_parts[1] != 'exact':
             return False
     shared = _tokens(url) & _tokens(listed)
