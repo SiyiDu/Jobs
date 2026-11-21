@@ -225,7 +225,7 @@ function page(t, site, url, html = "") {
     JobsDiagnostics: { note() {}, perform: (_kind, _target, run) => run() },
   });
   common.forEach((code) => w.eval(code));
-  if (site === "workday") w.eval(controlFields);
+  if (site === "workday" || site === "oracle") w.eval(controlFields);
   w.eval(source.get(site));
   const input = {
     setMessage() {},
