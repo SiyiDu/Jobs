@@ -342,6 +342,51 @@ test("Dayforce identity redirects keep the pause, while another tenant starts a 
   );
 });
 
+test("Dayforce claims the guest choice separately and retains the run through the guest form", async () => {
+  const store = sessionStorage();
+  const detail =
+    "https://jobs.dayforcehcm.com/en-US/fixture/candidateportal/jobs/123";
+  const choice = detail + "/apply?flowSelection=true";
+  const form = detail + "/apply/manualApplication?applicationSource=Manual";
+  await realApplicationRun(20, detail, "start");
+  const run = await realApplicationRun(20, detail, "read");
+  assert((await realApplicationRun(20, detail, "enter")).ok);
+  const claims = await Promise.all([
+    realApplicationRun(20, choice, "continue-entry"),
+    realApplicationRun(20, choice, "continue-entry"),
+  ]);
+  assert.equal(claims.filter((claim) => claim.ok).length, 1);
+  assert.equal((await realApplicationRun(20, form, "read")).id, run.id);
+  await realApplicationRun(20, form, "pause");
+  await assert.rejects(
+    realApplicationRun(20, choice, "continue-entry"),
+    /尚未开始/,
+  );
+  await realApplicationRun(20, choice, "resume");
+  assert.equal(
+    (await realApplicationRun(20, choice, "continue-entry")).ok,
+    false,
+  );
+  assert.equal((await realApplicationRun(20, detail, "enter")).ok, false);
+  assert.equal(
+    (await realApplicationRun(20, form.replace("/123/", "/456/"), "read")).id,
+    undefined,
+  );
+
+  // A paused form left by a pre-update build keeps its run and pause.
+  await realApplicationRun(21, detail, "start");
+  await realApplicationRun(21, detail, "pause");
+  const record = store.values.get("jobsApplicationRun:21");
+  record.job = JSON.stringify([
+    "jobs.dayforcehcm.com",
+    "path",
+    new URL(form).pathname,
+  ]);
+  const migrated = await realApplicationRun(21, choice, "read");
+  assert.equal(migrated.id, record.id);
+  assert.equal(migrated.state, "paused");
+});
+
 test("Dover queues postings by the employer shown on the current application", async () => {
   const { tabs } = sessionStorage();
   const post = (id) => "https://jobs.dover.com/job/" + id;

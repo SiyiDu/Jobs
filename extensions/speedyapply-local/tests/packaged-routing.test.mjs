@@ -79,6 +79,7 @@ async function fixture(
     saveApplications = false,
     applied = false,
     autoStart = true,
+    autoClickNextPage = false,
     fromJobs = false,
     initialRun = "",
     setup = () => {},
@@ -123,7 +124,8 @@ async function fixture(
     listeners = [],
     sent = [];
   let runState = initialRun,
-    entered = false;
+    entered = false,
+    continuedEntry = false;
   t.after(async () => {
     w.dispatchEvent(new w.Event("pagehide"));
     w.packagedJobs?.JobsDiagnostics.stop();
@@ -159,7 +161,7 @@ async function fixture(
               enabled,
               autofillSettings: {
                 autoStart,
-                autoClickNextPage: false,
+                autoClickNextPage,
                 autoSubmit: false,
                 saveApplications,
                 saveResponses: false,
@@ -175,6 +177,11 @@ async function fixture(
           if (message.action === "enter") {
             const ok = !entered;
             entered = true;
+            return { data: { ok } };
+          }
+          if (message.action === "continue-entry") {
+            const ok = !continuedEntry;
+            continuedEntry = true;
             return { data: { ok } };
           }
           runState = { start: "started", pause: "paused", resume: "started" }[
@@ -451,6 +458,80 @@ for (const [fromJobs, autoStart, automatic] of [
       ),
     );
     assert.equal(clicks, 1, "resume cannot repeat Apply");
+  });
+}
+
+for (const autoClickNextPage of [false, true]) {
+  test(`Dayforce hands the chooser to the right actor with autoClickNextPage=${autoClickNextPage}`, async (t) => {
+    const detail =
+      "https://jobs.dayforcehcm.com/en-US/fixture/candidateportal/jobs/123";
+    const choice = detail + "/apply?flowSelection=true";
+    const form = detail + "/apply/manualApplication?applicationSource=Manual";
+    let applyClicks = 0,
+      guestClicks = 0,
+      accountClicks = 0;
+    const showForm = (w) => {
+      w.history.pushState({}, "", form);
+      w.document.body.innerHTML = `<main test-id="manual-application-dayforce-jobs">
+        <label>First Name <input id="jobPostingApplication_personalInfo_firstName" required></label>
+        <label>Resume <input type="file" id="jobPostingApplication_files_resume"></label>
+      </main>`;
+    };
+    const h = await fixture(t, {
+      url: detail,
+      fromJobs: true,
+      autoClickNextPage,
+      html: '<button type="button" test-id="apply-button">Apply</button>',
+      setup: (w) => {
+        w.document.querySelector("button").onclick = () => {
+          applyClicks++;
+          w.history.pushState({}, "", choice);
+          w.document.body.innerHTML = `
+            <button type="button" test-id="apply-without-account" hidden>Apply without an Account</button>
+            <button type="button" test-id="apply-without-account" disabled>Apply without an Account</button>
+            <button type="button" test-id="apply-without-account" id="guest">Apply without an Account</button>
+            <button type="button" id="sign-in">Sign In</button><a id="register" href="#">Create one now.</a>`;
+          w.document.getElementById("guest").onclick = () => {
+            guestClicks++;
+            showForm(w);
+          };
+          for (const id of ["sign-in", "register"])
+            w.document.getElementById(id).onclick = () => accountClicks++;
+        };
+      },
+    });
+    const until = (check) => h.api.JobsDOMWait.until(check, { timeout: 3000 });
+    if (!autoClickNextPage) {
+      const status = await until(() =>
+        h.sent.find((m) => m.phase === "choose-application-method"),
+      );
+      assert(status, "the chooser gives an explicit handoff");
+      assert.equal(status.canFill, false);
+      assert.equal(guestClicks, 0);
+      assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+      h.w.document.getElementById("guest").click();
+    }
+    assert(
+      await until(() => h.sent.some((m) => m.phase === "ready-submit")),
+      "the guest form finishes autofill",
+    );
+    assert.equal(
+      h.w.document.getElementById(
+        "jobPostingApplication_personalInfo_firstName",
+      ).value,
+      "Example",
+    );
+    assert.equal(h.w.location.href, form);
+    assert.equal(applyClicks, 1);
+    assert.equal(guestClicks, 1);
+    assert.equal(accountClicks, 0);
+    assert.equal(
+      h.sent.filter(
+        (m) =>
+          m.type === "jobs:application-run" && m.action === "continue-entry",
+      ).length,
+      Number(autoClickNextPage),
+    );
   });
 }
 

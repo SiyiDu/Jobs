@@ -36,7 +36,7 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, continuedEntry?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
 
 // Dover also serves /job/<uuid>, where the path contains no employer name.
 // Its UUID identifies the posting across branded, generic and legacy links.
@@ -137,9 +137,22 @@ function linkedFormJob(source, target) {
   return job;
 }
 function differentJob(record, job) {
-  return !!(record?.job && job && record.job !== job && record.entered !== job);
+  return !!(
+    record?.job &&
+    job &&
+    normalizedRunJob(record) !== job &&
+    record.entered !== job
+  );
 }
-/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"} action @param {string} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] */
+// Older builds stored the guest form's path as a separate Dayforce job.
+function normalizedRunJob(record) {
+  if (accountSite(record.host) !== "dayforce" || !record.job) return record.job;
+  const [host, kind, path] = JSON.parse(record.job);
+  if (kind === "path" && path?.endsWith("/apply/manualApplication"))
+    return JobsJobMatch.key(`https://${host}${path}`);
+  return record.job;
+}
+/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"|"continue-entry"} action @param {string} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] */
 export async function applicationRun(
   tabId,
   url,
@@ -197,7 +210,7 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
     record = {
       ...record,
       id: record.id || crypto.randomUUID(),
-      job: record.job || current.job,
+      job: normalizedRunJob(record) || current.job,
       queueScope: dover
         ? current.queueScope
         : record.queueScope || current.queueScope,
@@ -231,21 +244,29 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
       entered: !!record?.entered && record.entered === posting(url),
       ...(continued && record?.ukg ? { accountSource: ukg.source } : {}),
     };
-  if (action === "enter") {
+  if (action === "enter" || action === "continue-entry") {
     if (record?.state !== "started" || (await queue()).state !== "started")
       throw Error("申请尚未开始");
-    if (record.entered === posting(url)) return { ok: false };
+    const claim = action === "enter" ? "entered" : "continuedEntry";
+    const job = posting(url);
+    if (record[claim] === job) return { ok: false };
     await applicationStorage.set({
       [key]: {
         ...record,
-        entered: posting(url),
-        ...(entryTarget ? { job: linkedFormJob(url, entryTarget) } : {}),
+        [claim]: job,
+        ...(action === "enter" && entryTarget
+          ? { job: linkedFormJob(url, entryTarget) }
+          : {}),
       },
     });
     return { ok: true };
   }
   const state = states[action];
   if (!state) throw Error("Unknown application action");
+  if (record?.state === "finished") {
+    delete record.entered;
+    delete record.continuedEntry;
+  }
   record = {
     ...record,
     ...(record?.state && record.state !== "finished" ? {} : current),

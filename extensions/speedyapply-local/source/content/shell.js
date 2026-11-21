@@ -11,7 +11,7 @@ import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
 import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
-import { jobsEntryPage } from "./shared/application-steps.js";
+import { jobsEntryStage } from "./shared/application-steps.js";
 import { isSignInPage } from "../../src/custom/sign-in-credit.js";
 import { jobsGetProfile } from "./shared/profiles.js";
 import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
@@ -588,7 +588,8 @@ export async function startPage(
     );
   // A posting whose Apply leads to the form is the application's entry step.
   const route = jobsAdapterRoutes.find(formRoute);
-  const entering = !!route?.entry && jobsEntryPage(route.entry);
+  const entryStage = jobsEntryStage(route?.entry);
+  const entering = !!entryStage;
   const linkedIn =
     /(^|\.)linkedin\.com$/.test(location.hostname) &&
     location.pathname.startsWith("/jobs/");
@@ -633,7 +634,7 @@ export async function startPage(
   });
   if (route?.entry && restart) {
     const changed = () => {
-      if (!context.isInvalid && jobsEntryPage(route.entry) !== entering)
+      if (!context.isInvalid && jobsEntryStage(route.entry) !== entryStage)
         void restart();
     };
     const observer = new MutationObserver(changed);
@@ -752,6 +753,7 @@ export async function startPage(
       getProfile: jobsGetProfile,
       jobsRecovery: recovery,
       entering,
+      entryStage,
       formPage: formRoute(route) && !entering,
       restart,
     };
@@ -844,22 +846,18 @@ export function watchPage() {
     }
     return launch();
   };
-  let reconnecting;
+  // An entry can navigate again before its startup finishes. Each launch
+  // owns its context; an already-valid context suppresses duplicate reconnects.
   const reconnect = (recover = true) => {
     if (!context.isInvalid) return Promise.resolve();
-    if (!reconnecting) {
-      context = lifecycle();
-      started = false;
-      starting = false;
-      waitingForRetry = false;
-      automaticRetries = 0;
-      recovery = recover;
-      attach();
-      reconnecting = launch().finally(() => {
-        reconnecting = null;
-      });
-    }
-    return reconnecting;
+    context = lifecycle();
+    started = false;
+    starting = false;
+    waitingForRetry = false;
+    automaticRetries = 0;
+    recovery = recover;
+    attach();
+    return launch();
   };
   // A start, pause or continue replaces the page's lifecycle in place.
   const restart = () => {

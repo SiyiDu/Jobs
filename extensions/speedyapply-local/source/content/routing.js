@@ -1,6 +1,9 @@
 import { JobsPageSession } from "../../src/custom/control-content.js";
 import { jobsBindLifecycle } from "./shared/dom-controls.js";
-import { jobsOpenApplication } from "./shared/application-steps.js";
+import {
+  jobsEntryStage,
+  jobsOpenApplication,
+} from "./shared/application-steps.js";
 import { greenhouseHostedRoot } from "../../src/custom/greenhouse-hosted-form.js";
 import { ultiproPosting } from "../../src/custom/ultipro-account.js";
 import { avatureRunApplication } from "./adapters/avature.js";
@@ -42,7 +45,11 @@ function jobsRunAdapter({ id, script, entry = undefined }, options) {
   // Waits and watchers the adapter starts end with its page session, so a
   // paused or restarted application leaves nothing behind that writes later.
   jobsBindLifecycle(options.ctx?.signal);
-  if (options.entering) return jobsOpenApplication(entry, options);
+  if (options.entering) {
+    const stage = options.entryStage || jobsEntryStage(entry);
+    if (stage) return jobsOpenApplication(stage, options);
+    return;
+  }
   // The route owns its protocol identity; JavaScript names are only for debugging.
   return JobsPageSession.run(script, { ...options, jobsAdapterId: id });
 }
@@ -345,6 +352,22 @@ var jobsAdapterRoutes = [
       page: /^https?:\/\/[^/?#]+\.dayforcehcm\.com\/[^?#]*\/jobs\/\d+\/?(?:[?#].*)?$/,
       form: '[test-id="manual-application-dayforce-jobs"],#loginForm',
       steps: ['button[test-id="apply-button"]'],
+      continuation: {
+        page: {
+          test(value) {
+            const url = new URL(value);
+            return (
+              /(^|\.)dayforcehcm\.com$/.test(url.hostname) &&
+              /\/jobs\/\d+\/apply\/?$/i.test(url.pathname) &&
+              url.searchParams.get("flowSelection") === "true"
+            );
+          },
+        },
+        form: '[test-id="manual-application-dayforce-jobs"],#loginForm,#registrationForm',
+        steps: ['button[type="button"][test-id="apply-without-account"]'],
+        action: "continue-entry",
+        manualPhase: "choose-application-method",
+      },
     },
     pattern: RegExp(`^https?://[^/]*\\.dayforcehcm\\.com(/.*)?$`),
   },

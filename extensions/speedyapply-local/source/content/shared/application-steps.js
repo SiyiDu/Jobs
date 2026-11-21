@@ -61,6 +61,11 @@ export function jobsEntryPage(entry, url = location.href) {
   );
 }
 
+export function jobsEntryStage(entry, url = location.href) {
+  if (jobsEntryPage(entry?.continuation, url)) return entry.continuation;
+  return jobsEntryPage(entry, url) ? entry : null;
+}
+
 async function request(type, action, extra = {}) {
   const result = await chrome.runtime.sendMessage({ type, action, ...extra });
   if (!result || result.error)
@@ -70,12 +75,20 @@ async function request(type, action, extra = {}) {
 
 // Entry is part of the tab's application, before a Profile or form run exists.
 // The worker claims it before clicking, including simultaneous iframe callers.
-export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
+export async function jobsOpenApplication(
+  entry,
+  { ctx, setMessage, restart, autofillSettings },
+) {
   const live = JobsPageActions.guard(
     () => !ctx?.isInvalid && !JobsAvailability?.unavailable(),
   );
   const here = location.href;
   const active = () => live() && location.href === here && jobsEntryPage(entry);
+  const manualPhase = entry.manualPhase;
+  if (manualPhase && !autofillSettings?.autoClickNextPage) {
+    if (active()) setMessage(manualPhase);
+    return;
+  }
   const steps = entry.steps;
   let claimed = false;
   for (let i = 0; i < steps.length && active(); i++) {
@@ -99,14 +112,14 @@ export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
       return;
     }
     if (!found) {
-      setMessage("entry-unavailable");
+      setMessage(manualPhase || "entry-unavailable");
       return;
     }
     if (!claimed) {
       const target = entry.followLink && found.node.href;
       const result = await request(
         "jobs:application-run",
-        "enter",
+        entry.action || "enter",
         target ? { entryTarget: target } : {},
       );
       if (!active()) return;
@@ -115,20 +128,30 @@ export async function jobsOpenApplication(entry, { ctx, setMessage, restart }) {
         return;
       }
       if (!result.ok) {
-        setMessage("entry-opened");
-        break;
+        setMessage(manualPhase || "entry-opened");
+        return;
       }
       claimed = true;
     }
     if (!active()) return;
+    if (manualPhase && jobsStepControl(steps[found.index]) !== found.node) {
+      setMessage(manualPhase);
+      return;
+    }
     setMessage("opening-application");
     if (!JobsPageActions.click(found.node)) return;
     i = found.index;
   }
+  if (manualPhase && claimed && active()) {
+    await JobsDOMWait.until(() => !active(), {
+      signal: ctx?.signal,
+      timeout: 10000,
+    });
+  }
   // A same-URL expansion and an SPA navigation both become a fresh form
   // session. A new tab has its own shell and inherits the run in the worker.
   if (live() && !jobsEntryPage(entry)) return restart?.();
-  if (live()) setMessage("entry-opened");
+  if (live()) setMessage(manualPhase || "entry-opened");
 }
 
 // The entry and account steps share the same declared control resolver.
