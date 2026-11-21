@@ -637,6 +637,20 @@ test("Ashby calendar acknowledges a US display against its ISO date receipt and 
   }
 });
 
+test("an ISO profile date reaches the Ashby calendar as a local calendar day", async () => {
+  const f = fixture(["ashby-date"]);
+  try {
+    const done = chooseAnswer(f.nodes[0], "2032-09-02");
+    await until(() => f.pending.length === 1);
+    f.pending.shift()();
+    assert.ok(await done);
+    assert.equal(f.nodes[0].value, "09/02/2032");
+    assert.equal(f.server["field-0"], "2032-09-02");
+  } finally {
+    f.close();
+  }
+});
+
 test("a different saved calendar day remains unconfirmed and blocks later writes", async () => {
   const f = fixture(["ashby-date", "text"]);
   try {

@@ -2,6 +2,7 @@ import { JobsControlFields } from "./control-fields.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDiagnostics } from "./diagnostics.js";
+import { calendarDate } from "./calendar-date.js";
 export var JobsAshbySavedControls;
 let initialized = false;
 export function initializeAshbySavedControls() {
@@ -197,7 +198,17 @@ export function initializeAshbySavedControls() {
         attribute: "aria-pressed",
       });
     } else {
-      const answer = pick([]);
+      let answer = pick([]);
+      if (node.matches(".ashby-application-form-input-date")) {
+        const date = calendarDate(answer);
+        if (!date) return false;
+        // A date-only ISO string can be parsed as UTC midnight by the page.
+        // Write its local display format and still verify the ISO save receipt.
+        if (answer === date.iso) {
+          const [year, month, day] = date.iso.split("-");
+          answer = `${month}/${day}/${year}`;
+        }
+      }
       written = await JobsControlFields.writeText(node, answer, {
         canProceed,
         beforeBlur: () => verify(node, { canProceed, phase: "draft" }),
