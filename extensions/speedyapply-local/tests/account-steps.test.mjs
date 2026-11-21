@@ -261,6 +261,55 @@ for (const [site, url, html, automatic = false] of [
   });
 }
 
+test("UKG hosted login fills the localized form and presses only its remembered default sign-in", async (t) => {
+  const url = "https://signin-us.ultipro.com/u/login";
+  const p = await adapterPage(t, {
+    site: "ultipro",
+    url,
+    html: `<form><input id="username" name="username" type="text" autocomplete="email" required>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="button">显示密码</button>
+      <button name="action" type="submit">登录</button></form>
+      <form><button type="submit">使用 Google 继续</button></form>`,
+  });
+  const lifecycle = new p.w.AbortController();
+  p.w.addEventListener("pagehide", () => lifecycle.abort());
+  p.w.jobsBindLifecycle(lifecycle.signal);
+  const backend = memoryFixture();
+  backend.current.email = account.accountEmail;
+  backend.current.accountSource =
+    "https://recruiting2.ultipro.com/fixture/JobBoard/11111111-aaaa-bbbb-cccc-123456789abc/OpportunityDetail?opportunityId=22222222-aaaa-bbbb-cccc-123456789abc";
+  backend.sender.url = url;
+  const clicks = [];
+  for (const button of p.doc.querySelectorAll("button"))
+    button.onclick = (event) => {
+      event.preventDefault();
+      clicks.push(button.textContent);
+    };
+  p.w.chrome.runtime.sendMessage = async (message) => {
+    assert.equal(message.type, "jobs:sign-in-memory");
+    assert(!JSON.stringify(message).includes(account.accountPassword));
+    return { data: await backend.act(message.action, message) };
+  };
+  const run = () =>
+    p.w.ultiproRunApplication({
+      ctx: { signal: lifecycle.signal },
+      accountSettings: { ...account, canReadLocal: true },
+      autofillSettings: { autoClickNextPage: true },
+      setMessage: (phase) => p.phases.push(phase),
+      getProfile: () => assert.fail("Hosted login does not load a Profile"),
+    });
+  await run();
+  assert.equal(p.value("#username"), account.accountEmail);
+  assert.equal(p.value("#password"), account.accountPassword);
+  assert.deepEqual(clicks, []);
+  await backend.act("submitted", { mode: "default" });
+  await run();
+  await run();
+  assert.deepEqual(clicks, ["登录"]);
+  assert.equal((await backend.read()).flow.login, true);
+});
+
 test("UKG hosted signup fills only a bound document and never replays registration", async (t) => {
   const url = "https://signin-us.ultipro.com/u/signup";
   const p = await adapterPage(t, {

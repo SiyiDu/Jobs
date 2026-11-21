@@ -145,6 +145,14 @@ const entries = [
     '<a href="/example/job/123/apply">Apply</a>',
   ],
   [
+    "ultipro",
+    "https://recruiting2.ultipro.com/fixture/JobBoard/12345678-abcd-1234-abcd-123456789abc/OpportunityDetail?opportunityId=12345678-0000-1234-abcd-123456789abc",
+    `<ukg-button id="SignInButton">登录</ukg-button>
+     <ukg-button data-automation="apply-now-button" hidden>立即申请</ukg-button>
+     <ukg-button data-automation="apply-now-button" disabled>立即申请</ukg-button>
+     <ukg-button data-automation="apply-now-button" id="entry">立即申请</ukg-button>`,
+  ],
+  [
     "tesla",
     "https://www.tesla.com/careers/search/job/123",
     '<a class="tds-btn" href="/careers/search/job/apply/123" target="_blank">Apply</a>',
@@ -203,7 +211,13 @@ for (const [site, url, html] of entries) {
         assert.equal(message.entryTarget, button.href);
       return { data: { ok: ++claims === 1 } };
     };
+    if (site === "ultipro")
+      for (const host of p.doc.querySelectorAll("ukg-button"))
+        host.attachShadow({ mode: "open" }).innerHTML =
+          '<button type="button" part="native"><slot></slot></button>';
     const button = p.w.jobsStepControl(route.entry.steps[0]);
+    if (site === "ultipro")
+      assert.equal(button, p.doc.querySelector("#entry").shadowRoot.firstChild);
     button.addEventListener("click", (event) => {
       event.preventDefault();
       clicked++;
@@ -313,7 +327,6 @@ test("all 31 routes retain their adapter; no unobserved entry is guessed for the
     "freshteam",
     "dover",
     "polymer",
-    "ultipro",
     "seek",
     "indeed",
   ])
@@ -353,6 +366,31 @@ test("SmartRecruiters, Gusto, Tesla and Eightfold application pages stay form pa
     assert.equal(route?.id, site);
     assert.equal(p.w.jobsEntryPage(route.entry), false, site);
   }
+});
+
+test("UltiPro entry is limited to the posting and skips an open application form", async (t) => {
+  const [, posting] = entries.find(([id]) => id === "ultipro");
+  const p = await adapterPage(t, {
+    url: posting,
+    html: '<div id="OpportunityApply" hidden></div>',
+  });
+  p.w.eval(routing);
+  const { entry } = p.w.jobsAdapterRoutes.find((row) => row.id === "ultipro");
+  assert(p.w.jobsEntryPage(entry));
+  assert(
+    p.w.jobsEntryPage(
+      entry,
+      posting.replace("recruiting2.ultipro.com", "recruiting.ultipro.ca"),
+    ),
+  );
+  for (const url of [
+    posting.replace("OpportunityDetail", "QuickApply"),
+    "https://signin-us.ultipro.com/u/login",
+    posting.split("?")[0],
+  ])
+    assert.equal(p.w.jobsEntryPage(entry, url), false);
+  p.doc.querySelector("#OpportunityApply").hidden = false;
+  assert.equal(p.w.jobsEntryPage(entry), false);
 });
 
 test("a company-domain Eightfold career site is recognized by its page, for the posting, sign-in and form", async (t) => {

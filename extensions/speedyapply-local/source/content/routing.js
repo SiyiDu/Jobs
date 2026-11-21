@@ -2,6 +2,7 @@ import { JobsPageSession } from "../../src/custom/control-content.js";
 import { jobsBindLifecycle } from "./shared/dom-controls.js";
 import { jobsOpenApplication } from "./shared/application-steps.js";
 import { greenhouseHostedRoot } from "../../src/custom/greenhouse-hosted-form.js";
+import { ultiproPosting } from "../../src/custom/ultipro-account.js";
 import { avatureRunApplication } from "./adapters/avature.js";
 import { adpRunApplication } from "./adapters/adp.js";
 import { ashbyRunApplication } from "./adapters/ashby.js";
@@ -262,6 +263,16 @@ var jobsAdapterRoutes = [
   {
     id: "ultipro",
     script: ultiproRunApplication,
+    entry: {
+      page: { test: ultiproPosting },
+      form: "#OpportunityApply",
+      steps: [
+        {
+          find: 'ukg-button[data-automation="apply-now-button"]',
+          shadow: 'button[part="native"]',
+        },
+      ],
+    },
     pattern: RegExp(`^https://[^/]+\\.ultipro\\.(com|ca)(/.*)?$`),
   },
   {

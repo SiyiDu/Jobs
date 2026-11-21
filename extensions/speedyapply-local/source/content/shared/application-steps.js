@@ -8,7 +8,7 @@ import { runAccountStep } from "./account-step.js";
 // Pick the visible copy: career sites often keep a second mobile header hidden.
 export function jobsStepControl(declaration, root = document) {
   if (!declaration) return null;
-  const { find, name } =
+  const { find, name, shadow } =
     typeof declaration === "string" ? { find: declaration } : declaration;
   const nodes = /^\(*\.?\//.test(find)
     ? (() => {
@@ -25,12 +25,21 @@ export function jobsStepControl(declaration, root = document) {
       })()
     : Array.from(root.querySelectorAll(find));
   const reader = JobsControlFields.create(document);
+  const available = (node) =>
+    reader.visible(node) &&
+    !node.disabled &&
+    !node.matches('[disabled],[aria-disabled="true"]');
+  const targets = shadow
+    ? nodes
+        .filter(available)
+        .flatMap((host) => [
+          ...(host.shadowRoot?.querySelectorAll(shadow) || []),
+        ])
+    : nodes;
   return (
-    nodes.find(
+    targets.find(
       (node) =>
-        reader.visible(node) &&
-        !node.disabled &&
-        node.getAttribute("aria-disabled") !== "true" &&
+        available(node) &&
         (!name ||
           (
             node.getAttribute("aria-label") ||

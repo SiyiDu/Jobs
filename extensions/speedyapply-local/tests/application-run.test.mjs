@@ -158,6 +158,7 @@ test("UKG hosted authentication continues only the same tab and posting, through
   assert.equal((await realApplicationRun(10, signup, "start")).state, "");
   await realApplicationRun(11, first, "start");
   const run = await read(11, first);
+  assert.deepEqual(await realApplicationRun(11, first, "enter"), { ok: true });
   store.tabs.set(11, { url: first });
   store.opened({ id: 12, openerTabId: 11 });
   assert.equal((await read(12, login, referrer)).accountSource, undefined);
@@ -173,6 +174,7 @@ test("UKG hosted authentication continues only the same tab and posting, through
   assert.equal((await realApplicationRun(11, signup, "pause")).state, "paused");
   assert.equal((await read(11, signup)).state, "paused");
   assert(!JSON.stringify([...store.values]).includes("synthetic-signup"));
+  assert.equal((await read(11, first)).entered, true);
   assert.equal((await read(11, second)).id, undefined);
   assert.equal((await read(11, signup, referrer)).accountSource, undefined);
   await realApplicationRun(11, second, "start");
