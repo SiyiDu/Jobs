@@ -75,6 +75,7 @@ export function initializeFormPipeline() {
           aiTried: false,
           confirm: false,
           card: null,
+          revealedBy: null,
           reason: null,
           from: null,
           revision: 0,
@@ -670,6 +671,7 @@ export function initializeFormPipeline() {
     }
     // Bindings locate a field and name its Profile fact; answers supports a
     // multi-value field (skills). after waits for fields revealed by this write.
+    // revealsFields records fields that appeared during a verified write.
     // Only replace:true may overwrite an existing value.
     async function bind(
       bindings,
@@ -739,6 +741,13 @@ export function initializeFormPipeline() {
           results.push(null);
           continue;
         }
+        const book = active?.ledger;
+        const reader =
+          binding.revealsFields && book
+            ? JobsControlFields.create(document, () => book.root)
+            : null;
+        const before = reader?.scan();
+        const oldController = before?.find((row) => holds(row, node));
         const result = await write(
           node,
           binding.checked !== undefined
@@ -757,6 +766,31 @@ export function initializeFormPipeline() {
             binding.name + ": " + result.reason.slice(0, 120),
           );
         results.push(result.ok ? result.node : null);
+        if (result.ok && before && oldController && act().live(canProceed)) {
+          const rows = reader.scan();
+          const controller = follow(
+            rows,
+            oldController.node,
+            fieldKey(oldController),
+          );
+          const value = controller && stableStringify(controller.raw);
+          if (
+            controller?.public.filled &&
+            !controller.public.invalid &&
+            value !== stableStringify(oldController.raw)
+          ) {
+            const existing = new Set(before.map(fieldKey));
+            const nodes = new Set(before.map((row) => row.node));
+            const origin = book.entry(controller);
+            for (const row of rows)
+              if (
+                row !== controller &&
+                !nodes.has(row.node) &&
+                !existing.has(fieldKey(row))
+              )
+                book.entry(row).revealedBy = { origin, value };
+          }
+        }
         if (result.ok && binding.after) await binding.after(node, canProceed);
       }
       return results;

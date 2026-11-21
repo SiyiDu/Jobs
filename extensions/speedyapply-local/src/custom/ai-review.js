@@ -275,6 +275,33 @@ export function initializeAiReview() {
               row && !restingCheckbox(row, item) ? reader.response(row) : null,
             incomplete = row && JobsControlFields.blocksCompletion(row.public);
           item.members = row ? [node, ...(row.group || [])] : [node];
+          item.observedAnswer ||= !!record || !!row?.public.filled;
+          // A settled binding recorded this field appearing with its value.
+          // Keep the blank card dormant only when the site withdraws the field
+          // and that value changed.
+          const reveal = item.record?.revealedBy;
+          const controller =
+            !row && reveal
+              ? JobsControlFields.follow(
+                  rows,
+                  reveal.origin.node,
+                  reveal.origin.key,
+                )
+              : null;
+          item.inactiveBlank =
+            !!controller?.public.filled &&
+            !controller.public.invalid &&
+            reveal.value !== stableStringify(controller.raw) &&
+            item.needsInput &&
+            !item.observedAnswer &&
+            !item.answerOrigin &&
+            !item.intended?.length &&
+            !reader.visible(node);
+          if (item.inactiveBlank) {
+            item.signature = null;
+            item.schema = null;
+            continue;
+          }
           if ((!record && !item.omitted) || incomplete) unresolved++;
           if (!record && item.omitted) omitted++;
           // A write judged lost (a slow or background page) that later shows
@@ -531,8 +558,8 @@ export function initializeAiReview() {
             ? "提交前核对草稿"
             : filled || omitted
               ? `AI 补填 · ${filled} 项${omitted ? ` · 留空 ${omitted} 项` : ""}${unresolved ? ` · 待补 ${unresolved} 项` : ""}`
-              : own.items.size
-                ? `需要你补充 · ${own.items.size} 项`
+              : items.length
+                ? `需要你补充 · ${items.length} 项`
                 : // Nothing to answer: the review is the step itself.
                   actionOf(own) === "submit"
                   ? "确认提交申请"
@@ -594,6 +621,8 @@ export function initializeAiReview() {
           reason,
           failure,
           failureLabel,
+          observedAnswer: !!row.public.filled,
+          inactiveBlank: false,
           originalResponse: restingCheckbox(row, { needsInput, failure })
             ? undefined
             : reader.response(row)?.response,
@@ -635,7 +664,12 @@ export function initializeAiReview() {
           '[data-automation-id="multiSelectContainer"]',
         );
         return [
-          ...[...own.items.values()].map((item) => item.members || []),
+          ...[...own.items.values()].map((item) =>
+            [
+              ...(item.members || []),
+              item.record?.revealedBy?.origin.node,
+            ].filter(Boolean),
+          ),
           own.blocking || [],
         ].some((members) =>
           members.some(
@@ -718,6 +752,9 @@ export function initializeAiReview() {
           "aria-checked",
           "aria-expanded",
           "aria-selected",
+          "aria-hidden",
+          "hidden",
+          "inert",
         ],
       });
       own.dispose = () => {
@@ -974,9 +1011,12 @@ export function initializeAiReview() {
         own.draining = false;
         if (active !== own || own.busy || !own.onConfirm) return false;
         if (!canProceed()) throw Error("补答命令已过期或页面已变化");
+        own.refresh(false, false);
         own.busy = true;
         const result = await own.onConfirm(
-          [...own.items.keys()],
+          [...own.items]
+            .filter(([, item]) => !item.inactiveBlank)
+            .map(([node]) => node),
           () => own.dispose(),
           {
             canProceed,
@@ -1127,11 +1167,13 @@ export function initializeAiReview() {
           id: own.id,
           ready: !own.busy && !!own.onConfirm,
           action: actionOf(own) || "fill",
-          items: [...own.items].map(([node, item]) => ({
-            itemId: item.id,
-            fieldId: rows.find((row) => row.node === node)?.public.id || "",
-            version: item.version || 0,
-          })),
+          items: [...own.items]
+            .filter(([, item]) => !item.inactiveBlank)
+            .map(([node, item]) => ({
+              itemId: item.id,
+              fieldId: rows.find((row) => row.node === node)?.public.id || "",
+              version: item.version || 0,
+            })),
         };
       },
       matches: (root, id) => onPage(root) && active.id === id,

@@ -634,6 +634,7 @@ async function workdayFillPriorEmploymentAndSource(profile) {
   const results = await JobsFormPipeline.bind([
     {
       name: "source",
+      revealsFields: true,
       find: () =>
         JobsWorkdayControls.listbox(
           document.querySelector(

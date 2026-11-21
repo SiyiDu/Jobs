@@ -29,11 +29,18 @@ const memoryCode = await readWithDependencies(
   new URL("../src/custom/answer-memory.js", import.meta.url),
   "utf8",
 );
-function setup(html, answer, { listeners = null } = {}) {
+function setup(
+  html,
+  answer,
+  {
+    listeners = null,
+    url = "https://jobs.ashbyhq.com/test/role/application",
+  } = {},
+) {
   const dom = new JSDOM(
     "<form>" + html + '</form><button id="submit">Submit</button>',
     {
-      url: "https://jobs.ashbyhq.com/test/role/application",
+      url,
       runScripts: "outside-only",
     },
   );
@@ -3156,6 +3163,106 @@ test("an optional blank can be kept on a submit review; a reviewed control gone 
   } finally {
     h.close();
   }
+});
+
+test("an empty source follow-up leaves review while the site hides or removes it", async (t) => {
+  for (const mode of ["hidden", "detached"])
+    await t.test(mode, async () => {
+      const h = setup(
+        '<label>Source<select id="source" required><option value="">Select</option><option value="referral">Employee referral</option><option value="direct">Website</option></select></label><label hidden id="follow-up">Who referred you?<input required></label><label id="unrelated">Unrelated contact detail<input required></label>',
+        async (message) =>
+          message.fields.map((field) =>
+            confirmedAnswer(field, {
+              fieldId: field.fieldId,
+              kind: "unknown",
+              reasonZh: "请填写推荐人。",
+            }),
+          ),
+        { url: "https://fixture.wd1.myworkdayjobs.com/jobs/apply" },
+      );
+      try {
+        const form = h.w.document.querySelector("form");
+        const source = form.querySelector("#source");
+        const followUp = form.querySelector("#follow-up");
+        const unrelated = form.querySelector("#unrelated");
+        if (mode === "detached") {
+          followUp.hidden = false;
+          followUp.remove();
+        }
+        source.addEventListener("change", () => {
+          const inactive = source.value !== "referral";
+          if (mode === "hidden") followUp.hidden = inactive;
+          else if (inactive) followUp.remove();
+          else form.append(followUp);
+        });
+        const choose = (value) => {
+          source.value = value;
+          source.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+        };
+        const published = () =>
+          h.w.document.querySelector("#jobs-ai-review")?.shadowRoot.textContent;
+        await h.run({
+          action: "next",
+          fill: () =>
+            h.w.JobsFormPipeline.bind([
+              {
+                name: "source",
+                revealsFields: true,
+                find: () => source,
+                answer: h.w.JobsProfileAnswers.literalSpec(
+                  "fixture-source",
+                  "Employee referral",
+                ),
+              },
+            ]),
+        });
+        assert.equal(
+          h.w.JobsFormPipeline.ledgerFor(form).peek(source).decider,
+          "binding:source",
+        );
+        const review = () => h.w.JobsAIReview.remoteState(form);
+        assert.match(published(), /Who referred you/);
+        assert.equal(review().items.length, 2);
+        const followUpId = h.w.JobsControlFields.create(h.w.document).identify(
+          followUp.querySelector("input"),
+        );
+        const before = review().items.find(
+          (item) => item.fieldId === followUpId,
+        );
+        choose("direct");
+        await settled();
+        assert.doesNotMatch(published(), /Who referred you/);
+        assert.equal(review().items.length, 1);
+        // An unrelated already visible question still owns its stale card.
+        unrelated.remove();
+        await settled();
+        assert.match(published(), /Unrelated contact detail/);
+        assert.equal(review().items.length, 1);
+        assert.equal(h.clicks(), 0);
+        form.append(unrelated);
+        const other = unrelated.querySelector("input");
+        other.value = "Fixture response";
+        other.dispatchEvent(new h.w.Event("input", { bubbles: true }));
+        await settled();
+        choose("referral");
+        await settled();
+        assert.match(published(), /Who referred you/);
+        assert.equal(review().items.length, 2);
+        assert.ok(
+          review().items.find((item) => item.itemId === before.itemId).version >
+            before.version,
+        );
+        choose("direct");
+        await settled();
+        assert.equal(
+          await h.w.JobsAIReview.remoteConfirm(form, review().id, () => true),
+          true,
+        );
+        assert.equal(h.clicks(), 1);
+      } finally {
+        h.close();
+      }
+    });
 });
 
 test("a submit adopted while a fill confirmation is processed is shown for its own pointer confirmation, not clicked", async () => {
