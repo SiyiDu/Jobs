@@ -363,6 +363,14 @@ async function icimsFillDisclosures(employment) {
     },
   ]);
 }
+// The login frame can gain or lose tracking parameters as it loads, while
+// its origin, step, and form remain the same.
+function icimsIdentifyPageKey(href) {
+  const url = new URL(href);
+  url.searchParams.delete("_sp");
+  url.searchParams.delete("_jsqid");
+  return url.href;
+}
 // Each iCIMS page runs as one page pipeline: declared Profile facts, history
 // and disclosures, then the rules (work authorization, sponsorship, age,
 // veteran status and the questions page), AI for remaining required answers,
@@ -473,6 +481,7 @@ async function icimsRunApplication({
       version: accountSettings.accountVersion || 0,
       credentialFields: "#username,#password,#email,#auth-entry-email-input",
       kind: "identify",
+      pageKey: icimsIdentifyPageKey,
       button: 'input#enterEmailSubmitButton[type="submit"]',
       fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(

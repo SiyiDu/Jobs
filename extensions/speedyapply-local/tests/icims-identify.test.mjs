@@ -311,3 +311,49 @@ test("iCIMS frames share the same application identification attempt", async (t)
   await Promise.all([p.run(), frame.run()]);
   assert.equal(p.clicks + frame.clicks, 1);
 });
+
+test("iCIMS email entry survives a tracking-only URL change while the form settles", async (t) => {
+  const p = await identifyPage(t, { frame: true });
+  const current = p.w.location.href;
+  p.w.history.replaceState(null, "", current + "&_sp=fixture&_jsqid=undefined");
+
+  const work = p.run();
+  await Promise.resolve();
+  p.w.history.replaceState(null, "", current);
+  await work;
+
+  assert.equal(p.value("#email"), account.accountEmail);
+  assert.equal(p.messages[0]?.documentUrl, current);
+  assert.equal(p.clicks, 1);
+});
+
+for (const [label, changeUrl] of [
+  ["another step", (url) => url.replace("/login?", "/candidate?")],
+  ["another login mode", (url) => url + "&loginOnly=1"],
+]) {
+  test(`iCIMS email entry stops if the URL changes to ${label} while the form settles`, async (t) => {
+    const p = await identifyPage(t, { frame: true });
+    const work = p.run();
+    await Promise.resolve();
+    p.w.history.replaceState(null, "", changeUrl(p.w.location.href));
+    await work;
+
+    assert.equal(p.value("#email"), "");
+    assert.equal(p.messages.length, 0);
+    assert.equal(p.clicks, 0);
+  });
+}
+
+test("iCIMS does not press Next on a URL that changed after the claim", async (t) => {
+  const p = await identifyPage(t, { frame: true });
+  p.w.chrome.runtime.sendMessage = async (message) => {
+    const result = await p.send(message);
+    p.w.history.replaceState(null, "", p.w.location.href + "&_sp=fixture");
+    return result;
+  };
+  await p.run();
+
+  assert.equal(p.messages.length, 1);
+  assert.equal(p.clicks, 0);
+  assert.equal(p.phases.at(-1), "ready-account");
+});

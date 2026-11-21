@@ -28,13 +28,16 @@ export async function runAccountStep({
   providers = /** @type {Record<string, any>} */ ({}),
   ctx = undefined,
   canProceed = () => true,
+  pageKey = (/** @type {string} */ href) => href,
 }) {
   const url = location.href;
+  const startKey = pageKey(url);
   // Login forms may drop a submit made sooner after they appear than a
   // person could press (Workday: 500 ms, silently). Never press before this.
   const shownAt = Date.now();
   const live = JobsPageActions.guard(
-    () => !ctx?.isInvalid && canProceed() && location.href === url,
+    () =>
+      !ctx?.isInvalid && canProceed() && pageKey(location.href) === startKey,
   );
   if (!live()) return;
   const emailOnly = ["identify", "reset", "verification"].includes(kind);
@@ -245,16 +248,19 @@ export async function runAccountStep({
     }
     // Email identification precedes the password/registration decision. Use
     // its existing application-scoped claim without learning a login mode.
+    // Bind the claim and press to the exact URL after any tracking changes.
+    const documentUrl = location.href;
     const response = await chrome.runtime.sendMessage({
       type: "jobs:sign-in-attempt",
       action: "begin",
       kind,
-      documentUrl: url,
+      documentUrl,
     });
     if (!live()) return;
     if (response?.error) throw Error(response.error);
     if (
       !(response?.data ?? response)?.ok ||
+      location.href !== documentUrl ||
       !canIdentify() ||
       !verificationReady()
     )
