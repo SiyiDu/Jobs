@@ -494,7 +494,12 @@ async function icimsRunApplication({
     target:
       jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || undefined,
   });
-  const runNumberedStep = async (root, findTarget, readStep) => {
+  const runNumberedStep = async (
+    root,
+    findTarget,
+    readStep,
+    lateSelector = undefined,
+  ) => {
     const step = (await readStep()) || undefined;
     if (context?.isInvalid || (root && !root.isConnected)) return;
     const target = findTarget() || undefined;
@@ -505,12 +510,14 @@ async function icimsRunApplication({
     return run(null, {
       root,
       target,
+      selector: target ? undefined : lateSelector,
       action: allowed ? step : "fill",
       stopBefore: step,
       verifyNavigation: async (action) => {
         if ((await readStep()) !== action)
           throw Error("iCIMS 表单进度已变化，请检查当前步骤");
-        if (findTarget() !== target)
+        const currentTarget = findTarget();
+        if (!currentTarget || (target && currentTarget !== target))
           throw Error("iCIMS 继续按钮已变化，请检查当前步骤");
       },
     });
@@ -531,12 +538,12 @@ async function icimsRunApplication({
           if (result?.data === "next" || result?.data === "submit")
             return result.data;
         };
-        const { iformContinueXPath, iformSubmitXPath } =
+        const { iformContinue, iformSubmitXPath } =
           JobsPlatformConfig.structure.icims;
         const findTarget = () =>
-          jobsFindXPath(iformContinueXPath, root) ||
+          [...root.querySelectorAll(iformContinue)].at(-1) ||
           jobsFindXPath(iformSubmitXPath, root);
-        return runNumberedStep(root, findTarget, readStep);
+        return runNumberedStep(root, findTarget, readStep, iformContinue);
       },
     );
     return;

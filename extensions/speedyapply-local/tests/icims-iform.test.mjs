@@ -498,6 +498,31 @@ test("IForm recognizes its primary submit input without an explicit caption", as
   }
 });
 
+test("IForm waits for the intermediate Submit control to mount", async (t) => {
+  const f = fixture(
+    t,
+    field("First Name", '<input value="Existing" required>'),
+    {
+      portal: { forms: "2/3", step: "4 of 4" },
+      buttons: '<input type="submit" name="icims_save" value="Save as Draft">',
+      beforeProfile(doc) {
+        doc
+          .querySelector("form")
+          .insertAdjacentHTML(
+            "beforeend",
+            '<input type="submit" name="icims_submit" value="Submit">',
+          );
+      },
+    },
+  );
+  const clicked = [];
+  f.root.addEventListener("click", (event) => clicked.push(event.target));
+  await f.run();
+  assert.deepEqual(clicked, [f.root.lastElementChild]);
+  assert.equal(f.submits(), 1);
+  assert.ok(f.phases.includes("awaiting-transition"));
+});
+
 test("IForm radio questions retain their prompt instead of the first Yes caption", (t) => {
   const f = fixture(
     t,
