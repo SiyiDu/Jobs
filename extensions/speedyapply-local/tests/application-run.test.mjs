@@ -38,7 +38,7 @@ const other =
 function sessionStorage() {
   const values = new Map();
   const messages = [];
-  let removed, created;
+  let removed, created, updated;
   const tabs = new Map();
   globalThis.chrome = {
     storage: {
@@ -60,7 +60,7 @@ function sessionStorage() {
     tabs: {
       onCreated: { addListener: (fn) => (created = fn) },
       onRemoved: { addListener: (fn) => (removed = fn) },
-      onUpdated: { addListener() {} },
+      onUpdated: { addListener: (fn) => (updated = fn) },
       query: async () =>
         [...tabs.entries()].map(([id, tab]) => ({ id, ...tab })),
       sendMessage: async (tabId, message) => messages.push({ tabId, message }),
@@ -72,6 +72,7 @@ function sessionStorage() {
     messages,
     tabs,
     opened: (tab) => created(tab),
+    updated: (id, change) => updated(id, change, tabs.get(id)),
     close: (tabId) => removed(tabId),
   };
 }
@@ -337,6 +338,79 @@ test("Dayforce identity redirects keep the pause, while another tenant starts a 
       .state,
     "",
   );
+});
+
+test("Dover queues postings by the employer shown on the current application", async () => {
+  const { tabs } = sessionStorage();
+  const post = (id) => "https://jobs.dover.com/job/" + id;
+  const first = post("aaaaaaaa-1111-4111-8111-111111111111");
+  const second = post("bbbbbbbb-2222-4222-8222-222222222222");
+  const third = post("cccccccc-3333-4333-8333-333333333333");
+  tabs.set(21, {
+    url: first,
+    title: "Apply for Engineering Intern at Example A",
+  });
+  tabs.set(22, { url: second, title: "Dover" });
+  tabs.set(23, { url: third, title: "Apply for Platform Intern at Example A" });
+  assert.equal((await applicationRun(21, first, "start")).state, "started");
+  assert.equal((await applicationRun(22, second, "start")).state, "queued");
+  tabs.set(22, {
+    url: second,
+    title: "Apply for Engineering Intern at Example B",
+  });
+  assert.equal((await applicationRun(22, second, "read")).state, "started");
+  assert.equal((await applicationRun(23, third, "start")).state, "queued");
+  await applicationRun(21, first, "pause");
+  assert.equal((await applicationRun(23, third, "read")).state, "queued");
+  assert.equal(await finishApplication(21, third), false);
+  assert.equal((await applicationRun(23, third, "read")).state, "queued");
+  assert.equal(await finishApplication(21, first), true);
+  assert.equal((await applicationRun(23, third, "read")).state, "started");
+});
+
+test("Dover wakes an existing host-wide application when its tab identifies the employer", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  const uuid = "dddddddd-4444-4444-8444-444444444444";
+  const url = "https://jobs.dover.com/job/" + uuid;
+  const key = "jobsApplicationRun:24";
+  store.tabs.set(24, { url, title: "Dover" });
+  store.values.set("jobsCompanyApplicationsV1", {
+    rows: {
+      24: {
+        scope: "jobs.dover.com",
+        app: "existing-run",
+        order: 1,
+        seq: 2,
+        paused: false,
+      },
+    },
+    owners: { "jobs.dover.com": "existing-run" },
+    finished: {},
+    sequence: 2,
+  });
+  store.values.set(key, {
+    id: "existing-run",
+    job: "",
+    state: "started",
+    company: "",
+    host: "jobs.dover.com",
+    queueScope: "jobs.dover.com",
+    at: Date.now(),
+    fromJobs: true,
+  });
+  assert.equal((await applicationRun(24, url, "read")).state, "queued");
+  store.tabs.get(24).title = "Apply for Intern at Example B";
+  store.updated(24, { title: store.tabs.get(24).title });
+  await delay(0);
+  assert.ok(
+    store.messages.some((m) => m.tabId === 24 && m.message.state === "started"),
+  );
+  assert.equal(store.values.get(key).id, "existing-run");
+  assert.equal(store.values.get(key).fromJobs, true);
+  const alias = "https://app.dover.io/apply/job/" + uuid;
+  assert.equal((await applicationRun(24, alias, "read")).state, "started");
+  assert.equal(await finishApplication(24, alias), true);
 });
 
 const runtime = await Promise.all(

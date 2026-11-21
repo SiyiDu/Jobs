@@ -38,6 +38,25 @@ function serialize(key, operation) {
 }
 /** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
 
+// Dover also serves /job/<uuid>, where the path contains no employer name.
+// Its UUID identifies the posting across branded, generic and legacy links.
+function doverPosting(url) {
+  const id = url?.match(
+    /^https:\/\/(?:jobs\.dover\.com\/|app\.dover\.(?:com|io)\/apply\/)[^/?#]+\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:[/?#]|$)/i,
+  )?.[1];
+  return id ? "dover:posting:" + id.toLowerCase() : "";
+}
+
+async function doverQueueScope(tabId, url, previous) {
+  if (previous?.startsWith("dover:company:")) return previous;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  const name =
+    tab?.url === url &&
+    tab.status !== "loading" &&
+    tab.title?.match(/^Apply for .+ at (.+)$/i)?.[1]?.trim();
+  return name ? "dover:company:" + name.toLowerCase() : "";
+}
+
 function scope(url) {
   const ukg = ultiproPosting(url);
   const key = JobsJobMatch.key(
@@ -50,18 +69,15 @@ function scope(url) {
   const account = signInScope(url);
   const company = key && JobsJobMatch.companyFromKey(key);
   const kind = key && JSON.parse(key)[1];
+  const hasJob =
+    ukg || (kind !== "exact" && (kind !== "path" || company || dayforceTenant));
   return {
     queueScope:
       account && !["dayforce"].includes(account)
         ? account
         : (key && JobsJobMatch.companyFromKey(key)) ||
           (dayforceTenant ? "dayforce:" + dayforceTenant : page.host),
-    job:
-      key &&
-      (ukg ||
-        (kind !== "exact" && (kind !== "path" || company || dayforceTenant)))
-        ? key
-        : "",
+    job: doverPosting(url) || (key && hasJob ? key : ""),
     company:
       (account && account !== "dayforce" ? account : "") ||
       (key && JobsJobMatch.companyFromKey(key)) ||
@@ -82,6 +98,8 @@ const posting = (url) =>
 // to the first employer it reaches.
 function sameApplication(record, current) {
   if (!record.state) return true;
+  if (current.job?.startsWith("dover:posting:") && record.job === current.job)
+    return true;
   // Jobs on older UKG pages can return to a tenantless URL on their own board.
   if (
     record.host === current.host &&
@@ -167,12 +185,22 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
     await applicationStorage.remove(key);
     await companyApplication(tabId, "", "release");
   }
+  const dover = current.job?.startsWith("dover:posting:");
+  if (dover) {
+    current.queueScope = await doverQueueScope(tabId, url, record?.queueScope);
+    // Relinquish an older host-wide claim so the new employer claim wakes
+    // this tab even when both queue entries would independently be first.
+    if (record?.queueScope && !current.queueScope)
+      await companyApplication(tabId, "", "release");
+  }
   if (record?.state && record.state !== "finished") {
     record = {
       ...record,
       id: record.id || crypto.randomUUID(),
       job: record.job || current.job,
-      queueScope: record.queueScope || current.queueScope,
+      queueScope: dover
+        ? current.queueScope
+        : record.queueScope || current.queueScope,
     };
     if (continued) record.ukg = { ...ukg, auth };
     else if (entryOrigin)
@@ -184,11 +212,14 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
     }
     await applicationStorage.set({ [key]: record });
   }
-  const queue = () =>
-    companyApplication(tabId, record.queueScope, "claim", {
-      paused: record.state === "paused",
-      application: record.id,
-    });
+  const queue = (resume = false) =>
+    record.queueScope
+      ? companyApplication(tabId, record.queueScope, "claim", {
+          paused: record.state === "paused",
+          application: record.id,
+          resume,
+        })
+      : { state: record.state === "paused" ? "paused" : "queued" };
   if (action === "read")
     return {
       state:
@@ -217,7 +248,7 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
   if (!state) throw Error("Unknown application action");
   record = {
     ...record,
-    ...(record?.state ? {} : current),
+    ...(record?.state && record.state !== "finished" ? {} : current),
     // Starting again after a receipt is another application.
     id:
       record?.id && record.state !== "finished"
@@ -229,11 +260,7 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
   const source = ultiproPosting(url);
   if (source) record.ukg = { tabId, source };
   await applicationStorage.set({ [key]: record });
-  return companyApplication(tabId, record.queueScope, "claim", {
-    paused: state === "paused",
-    application: record.id,
-    resume: action !== "pause",
-  });
+  return queue(action !== "pause");
 }
 
 // A tab opened from the Jobs website is an application Jobs started; a tab an
@@ -379,9 +406,13 @@ export function initializeApplicationRuns() {
       await companyApplication(tabId, "", "release");
     }).catch(() => {});
   });
-  chrome.tabs.onUpdated.addListener((tabId, change) => {
-    if (!change.url) return;
-    void applicationRun(tabId, change.url, "read").catch(() => {});
+  chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+    const url =
+      change.url ||
+      ((change.title || change.status === "complete") &&
+        doverPosting(tab?.url) &&
+        tab.url);
+    if (url) void applicationRun(tabId, url, "read").catch(() => {});
   });
   void companyApplication(0, "", "prune").catch(() => {});
 }
