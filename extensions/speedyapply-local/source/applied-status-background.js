@@ -28,9 +28,11 @@ export async function recordSubmittedNotice(message, sender) {
   // this exact document again before attributing its current receipt URL.
   const live = await chrome.tabs.sendMessage(
     sender.tab.id,
-    { type: "jobs:submitted-notice-check" },
+    { type: "jobs:submitted-notice-check", jobUrl: attempt.jobUrl },
     { documentId: sender.documentId },
   );
+  if (message.candidateRow === true && !live?.candidateRow)
+    return { ok: true, state: "unattributed" };
   if (!live || live.url !== message.url || live.quote !== message.quote)
     throw Error("Receipt changed before recording");
   if (!sameSubmitAttempt(await readSubmitAttempt(sender.tab.id), attempt))

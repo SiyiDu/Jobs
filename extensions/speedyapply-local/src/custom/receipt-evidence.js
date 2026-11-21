@@ -3,7 +3,9 @@ import {
   receiptPosting,
   jazzhrPosting,
   icimsReceiptJobUrl,
+  workdayReceiptMatchesAttempt,
 } from "./receipt-sites.js";
+import { JobsJobMatch } from "./job-match.js";
 
 const excluded =
   "script,style,template,noscript,nav,footer,aside,blockquote,tr,li,article,[role='row'],[data-job-id],[data-jobs-ui],[data-jobs-owner],[itemprop='description'],.job-description,.jobDescription,[data-testid='job-description']";
@@ -31,20 +33,61 @@ function visible(node) {
 export function receiptVisible(node) {
   return visible(node) && !node.closest(excluded);
 }
-function text(node) {
-  if (!receiptVisible(node) || node.closest("textarea,input,select,option"))
-    return "";
+function text(node, allowed = receiptVisible) {
+  if (!allowed(node) || node.closest("textarea,input,select,option")) return "";
   return [...node.childNodes]
     .map((child) =>
       child.nodeType === 3
         ? child.textContent
         : child.nodeType === 1
-          ? text(child)
+          ? text(child, allowed)
           : "",
     )
     .join("")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Candidate Home can contain several applications. A received badge belongs
+// only to the posting linked in that same visible row on this career site.
+export function workdayReceivedRow(doc, jobUrl) {
+  if (
+    !/\/userHome\/?$/i.test(doc.location.pathname) ||
+    !/(^|\.)myworkday(?:jobs|site)\.com$/.test(doc.location.hostname)
+  )
+    return null;
+  const key = jobUrl && JobsJobMatch.key(jobUrl);
+  let matchingRows = 0;
+  let received = false;
+  for (const row of doc.querySelectorAll(
+    '[data-automation-id="taskListRow"]',
+  )) {
+    if (row.closest("[data-jobs-ui],[data-jobs-owner]")) continue;
+    const urls = new Set(
+      [...row.querySelectorAll("a[href]")]
+        .filter(
+          (link) =>
+            visible(link) && workdayReceiptMatchesAttempt(doc.URL, link.href),
+        )
+        .map((link) => JobsJobMatch.key(link.href))
+        .filter((key) => key && JSON.parse(key)[1] === "workday"),
+    );
+    if (urls.size !== 1 || (jobUrl && !urls.has(key))) continue;
+    if (key && ++matchingRows > 1) return null;
+    for (const cell of row.querySelectorAll(
+      'td,[role="cell"],[role="gridcell"]',
+    )) {
+      if (
+        !cell.querySelector("a[href]") &&
+        text(cell, visible) === "Application Received"
+      )
+        received = true;
+    }
+    if (!key && received) break;
+  }
+  return received
+    ? { url: doc.URL, quote: "Application Received", candidateRow: true }
+    : null;
 }
 // These are complete acceptance statements, not arbitrary occurrences of
 // "success", "submitted", "thank you", a URL parameter or a disabled button.

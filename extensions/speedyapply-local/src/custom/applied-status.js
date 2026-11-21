@@ -8,6 +8,7 @@ import { detectApplicationReceipt } from "./application-receipts.js";
 import {
   detectReceiptEvidence,
   icimsReceiptFrame,
+  workdayReceivedRow,
 } from "./receipt-evidence.js";
 import { receiptJobUrl, receiptRequiresAttempt } from "./receipt-sites.js";
 import { observeReceiptAttempts } from "./receipt-observation.js";
@@ -27,14 +28,16 @@ export function detectAppliedStatus(doc = document) {
 
 // A platform's post-submit receipt (Workday: "Application Submitted"). The
 // page may no longer name its posting, so the worker attributes it.
-export function detectSubmittedNotice(doc = document) {
+export function detectSubmittedNotice(doc = document, jobUrl = "") {
   if (!doc?.location) return null;
   if (receiptRequiresAttempt(doc.location.href)) {
     const receipt = detectApplicationReceipt(doc) || detectReceiptEvidence(doc);
     if (receipt) return { url: receipt.url, quote: receipt.quote };
   }
   const found = JobsPlatformConfig.submittedNotice(doc);
-  return found ? { url: doc.location.href, quote: found.quote } : null;
+  return found
+    ? { url: doc.location.href, quote: found.quote }
+    : workdayReceivedRow(doc, jobUrl);
 }
 
 let initialized = false;
@@ -75,6 +78,8 @@ export function initializeAppliedStatus() {
       });
       const data = reply?.data;
       if (reply?.error || !data?.ok) throw Error("not_acknowledged");
+      // Dashboards may show older, unrelated applications with this status.
+      if ("candidateRow" in found && data.state === "unattributed") return;
       if (stopped || stableStringify(detectSubmittedNotice()) !== identity)
         return;
       // A fast SPA receipt can precede the asynchronous attempt persistence.
@@ -273,7 +278,7 @@ export function initializeAppliedStatus() {
     reply(
       request.type === "jobs:applied-status-check"
         ? detectAppliedStatus()
-        : detectSubmittedNotice(),
+        : detectSubmittedNotice(document, request.jobUrl),
     );
   });
   window.addEventListener("pagehide", (event) => {

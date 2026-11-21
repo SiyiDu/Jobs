@@ -102,13 +102,14 @@ function fixture(t, route) {
     w.close();
   };
   t.after(close);
-  async function open({ dialog = true, spa = false } = {}) {
+  async function open({ dialog = true, spa = false, html } = {}) {
     close();
     listeners = [];
     w = new JSDOM(
-      dialog
-        ? '<div role="dialog" aria-modal="true"><h2>Application Submitted</h2></div>'
-        : "<main>Candidate Home</main>",
+      html ??
+        (dialog
+          ? '<div role="dialog" aria-modal="true"><h2>Application Submitted</h2></div>'
+          : "<main>Candidate Home</main>"),
       { url, runScripts: "outside-only" },
     ).window;
     originalUrl = spa ? posting + "/apply" : url;
@@ -176,6 +177,33 @@ function fixture(t, route) {
     },
   };
 }
+
+test("Candidate Home's received status belongs to the exact attempted posting row", async (t) => {
+  const h = fixture(t, "userHome");
+  const row = (url, status) =>
+    `<tr data-automation-id="taskListRow"><td><a href="${url}">Engineering Intern</a></td><td>${status}</td></tr>`;
+  const other = posting.replace("R123", "R456");
+  h.attempt();
+  for (const first of [
+    row(posting, "Not Submitted"),
+    row(posting, "Application In Progress"),
+    row(posting, "Not Submitted") + row(posting, "Application Received"),
+    row(posting.replace("/external/", "/other/"), "Application Received"),
+    row(posting, "<span hidden>Application Received</span>"),
+  ]) {
+    await h.open({
+      html: `<table>${first}${row(other, "Application Received")}</table>`,
+    });
+    await tick();
+    await tick();
+    assert.equal(h.writes.length, 0);
+  }
+  await h.open({
+    html: `<table>${row(other, "Application Received")}${row(posting, "Application Received")}</table>`,
+  });
+  await until(() => h.writes.length === 1);
+  assert.equal(h.writes[0][0].jobLink, posting);
+});
 
 test("an attempt saved before the unattributed reply arrives immediately retries the receipt", async (t) => {
   const h = fixture(t, routes[1]);
