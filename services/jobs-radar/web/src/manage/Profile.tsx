@@ -104,6 +104,8 @@ function ProfileForm({
     structuredClone(record.profile),
   );
   const [base, setBase] = useState(record.profile);
+  const { fileName: savedResumeName, resumeBase64: savedResumeBase64 } =
+    record.profile.resumeData;
   const dirty = !same(p, base);
   useEffect(() => {
     if (!dirty) {
@@ -533,9 +535,33 @@ function ProfileForm({
                 />
                 <section className="space-y-2">
                   <h3 className="font-medium">简历</h3>
-                  <p className="text-sm text-muted">
-                    {p.resumeData.fileName || "未上传"}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="min-w-0 break-all text-sm text-muted">
+                      {savedResumeName || "未上传"}
+                    </p>
+                    {savedResumeName && savedResumeBase64 && (
+                      <Button
+                        variant="tertiary"
+                        size="sm"
+                        onPress={() => {
+                          try {
+                            const bytes = Uint8Array.from(
+                              atob(savedResumeBase64),
+                              (byte) => byte.charCodeAt(0),
+                            );
+                            download(
+                              savedResumeName,
+                              new Blob([bytes], { type: "application/pdf" }),
+                            );
+                          } catch {
+                            store.report(Error("无法下载已保存的 PDF 简历"));
+                          }
+                        }}
+                      >
+                        下载 PDF
+                      </Button>
+                    )}
+                  </div>
                   <Upload
                     label="上传 PDF"
                     accept=".pdf"

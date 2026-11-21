@@ -14,6 +14,7 @@ async function fixture(route='/',authenticated=true,legacy=false,applications,se
  const dom=new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',{url:'https://jobs.test/'+(legacy?'manage/':'')+'#'+(route==='/'?'/applications':route),runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
  const w=dom.window;w.structuredClone=structuredClone;w.TextEncoder=TextEncoder;w.AbortSignal=AbortSignal;w.CSS={supports:()=>false,escape:v=>String(v).replace(/[^a-zA-Z0-9_-]/g,c=>'\\'+c)};w.matchMedia=()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});w.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};w.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};const scrolled=[];w.HTMLElement.prototype.scrollIntoView=function(){scrolled.push(this.id);};w.HTMLElement.prototype.scrollTo=()=>{};w.Element.prototype.getAnimations=()=>[];
  w.eval(modelBundle+';globalThis.model=model;');const records={};for(const [id,name]of [[ng,'Newgrad'],[intern,'Intern']]){const profile=structuredClone(w.model.defaultProfile);profile.profileName=name;profile.nameData.firstName=name;profile.nameData.lastName='Demo';records[id]={id,profile,last_sync:'v1'};}
+ for(const [id,resume] of Object.entries(extra.profileResumes||{}))Object.assign(records[id].profile.resumeData,resume);
  let docs={appliedList:{revision:1,value:[{id:'application-1',version:1,kind:'newgrad',jobTitle:'Software Intern',jobLink:'https://jobs.example/1',companyName:'Example',companyLink:'',date:new Date().toISOString(),status:'applied',profileName:'Intern'}]},['jobsResponses:'+ng]:{revision:1,value:[{key:'source',keywords:['source'],response:'NEWGRAD_RESPONSE',appearances:1,fromAutofill:true}]},['jobsResponses:'+intern]:{revision:1,value:[{key:'source',keywords:['source'],response:'INTERN_RESPONSE',appearances:1,fromAutofill:true}]}};
  if(applications)docs.appliedList.value=applications;
  if(extra.reviews)docs.applicationProgressReview={revision:0,value:extra.reviews};
@@ -349,6 +350,53 @@ test('a delayed copy cannot overwrite a newer new-Profile draft',async()=>{
   assert(![...h.w.document.querySelectorAll('input')].some(i=>i.value==='Newgrad 副本'));
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
+});
+
+test('each Profile downloads only its saved PDF with the original name and bytes', async () => {
+ const pdf = (marker) => Buffer.concat([Buffer.from('%PDF-1.7\n%'), Buffer.from([0, 255, marker]), Buffer.from('\n%%EOF\n')]);
+ const fullTime = pdf(1), internship = pdf(2);
+ const h = await fixture('/profile/'+ng, true, false, undefined, undefined, {
+  profileResumes: {
+   [ng]: {fileName:'Synthetic full-time.pdf',resumeBase64:fullTime.toString('base64')},
+   [intern]: {fileName:'合成实习.pdf',resumeBase64:internship.toString('base64')},
+  },
+ });
+ try {
+  const downloads = [];
+  let blob;
+  h.w.URL.createObjectURL = (value) => { blob = value; return 'blob:synthetic'; };
+  h.w.URL.revokeObjectURL = () => {};
+  h.w.HTMLAnchorElement.prototype.click = function () { downloads.push({name:this.download,blob}); };
+  const assertDownload = async (name, expected) => {
+   await click(h,'下载 PDF');
+   const last = downloads.at(-1);
+   assert.equal(last.name,name);
+   assert.equal(last.blob.type,'application/pdf');
+   const bytes = await new Promise((resolve, reject) => {
+    const reader = new h.w.FileReader();
+    reader.onload = () => resolve(Buffer.from(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(last.blob);
+   });
+   assert.deepEqual(bytes,expected);
+  };
+  await assertDownload('Synthetic full-time.pdf',fullTime);
+  h.w.location.hash='/profile/'+intern;
+  await until(()=>h.w.document.querySelector('h1')?.textContent.includes('Intern'));
+  await assertDownload('合成实习.pdf',internship);
+
+  const selector = h.w.document.querySelector('#links input[type=file]');
+  const draft = new h.w.File([pdf(3)],'Unsaved.pdf',{type:'application/pdf'});
+  Object.defineProperty(selector,'files',{value:[draft]});
+  selector.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+  await until(()=>findButton(h,'保存更改') && !findButton(h,'保存更改').disabled);
+  await assertDownload('合成实习.pdf',internship);
+  assert.equal(downloads.length,3);
+  assert(!h.requests.some(request=>request.url.startsWith('/api/manage/profiles/')&&request.body));
+  assert.deepEqual(h.errors,[]);
+ } finally {
+  h.dom.window.close();
+ }
 });
 
 test('the Profile page lists every Profile with its tag and default, and changes them without a Profile version',async()=>{
