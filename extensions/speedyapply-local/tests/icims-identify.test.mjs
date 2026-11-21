@@ -65,13 +65,16 @@ async function identifyPage(
     event.preventDefault();
     clicks++;
   });
-  const run = async (autoNext = true) => {
+  const run = async (autoNext = true, onPhase = () => {}) => {
     work = null;
     await p.w.icimsRunApplication({
       accountSettings: account,
       autofillSettings: { autoClickNextPage: autoNext },
       ctx,
-      setMessage: (phase) => p.phases.push(phase),
+      setMessage: (phase) => {
+        p.phases.push(phase);
+        onPhase(phase);
+      },
       getProfile:
         getProfile || (() => assert.fail("email entry uses the local account")),
     });
@@ -373,21 +376,25 @@ test("iCIMS identification rechecks the page after its asynchronous claim", asyn
 
 const invisibleCaptcha = '<div class="h-captcha" data-size="invisible"></div>';
 
+async function waitForCaptchaPhase(p) {
+  let entered;
+  const waiting = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const work = p.run(true, (phase) => {
+    if (phase === "identifying-account") entered(true);
+  });
+  assert.equal(await Promise.race([waiting, work.then(() => false)]), true);
+  return { work };
+}
+
 test("iCIMS waits for its invisible hCaptcha to render before claiming and pressing Next", async (t) => {
   const p = await identifyPage(t, { html: form("Next", invisibleCaptcha) });
   p.doc.body.insertAdjacentHTML(
     "beforeend",
     '<form><textarea name="h-captcha-response" hidden></textarea></form>',
   );
-  const work = p.run();
-  assert(
-    await p.w.JobsDOMWait.until(
-      () => p.phases.includes("identifying-account"),
-      {
-        timeout: 2000,
-      },
-    ),
-  );
+  const { work } = await waitForCaptchaPhase(p);
   assert.equal(p.value("#email"), account.accountEmail);
   assert.equal(p.messages.length, 0);
   assert.equal(p.clicks, 0);
@@ -406,15 +413,7 @@ test("iCIMS waits for its invisible hCaptcha to render before claiming and press
 
 test("iCIMS cancels the hCaptcha wait when the account page stops", async (t) => {
   const p = await identifyPage(t, { html: form("Next", invisibleCaptcha) });
-  const work = p.run();
-  assert(
-    await p.w.JobsDOMWait.until(
-      () => p.phases.includes("identifying-account"),
-      {
-        timeout: 2000,
-      },
-    ),
-  );
+  const { work } = await waitForCaptchaPhase(p);
   p.controller.abort();
   await work;
   assert.equal(p.messages.length, 0);
