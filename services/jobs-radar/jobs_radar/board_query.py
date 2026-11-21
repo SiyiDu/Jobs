@@ -9,6 +9,7 @@ from .job_priority import order, priority, recent_by_company, salary
 from . import company_directions, title_families, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
 from .scope import discovery_scope
+from .dover_identity import held_jobs
 
 
 BASE = '''WITH board AS (
@@ -46,6 +47,7 @@ RANK = f'board_rank({PRIORITY_ARGS},company_key)'
 VISIBLE = ("coalesce(review_state,'')!='trash'",
            "NOT (foreign_only=1 AND status='not_started' AND application_version=0 AND coalesce(manual_keep,0)=0)")
 UNSUBMITTED = "status NOT IN ('submitted','submitted_unconfirmed')"
+SAFE_TO_QUEUE = 'job_id NOT IN (SELECT value FROM json_each(?))'
 
 
 def scope(kind, include_history=False, trash=False):
@@ -138,7 +140,7 @@ def schedule(store, *, kind, tiers, status, limit, cursor):
         raise ValueError('Choose at least one tier from 1, 2, 3')
     query = [kind, tiers, status]
     base, values = scope(kind)
-    candidates = [base, *VISIBLE, UNSUBMITTED]
+    candidates = [base, *VISIBLE, UNSUBMITTED, SAFE_TO_QUEUE]
     if status == 'started':
         candidates.append(STARTED)
     elif status == 'not_started':
@@ -153,7 +155,6 @@ def schedule(store, *, kind, tiers, status, limit, cursor):
         FROM board WHERE {' AND '.join(candidates)}
     ) '''
     selected_tiers = 'tier IN (' + ','.join('?' for _ in tiers) + ')'
-    params = [time.time(), *values, *tiers]
     after, seek = '', []
     if cursor is not None:
         posted, job_id = schedule_anchor(cursor, query)
@@ -164,6 +165,7 @@ def schedule(store, *, kind, tiers, status, limit, cursor):
             seek = [posted, posted, job_id]
     with store.connect() as c:
         c.execute('BEGIN')
+        params = [time.time(), *values, json.dumps(held_jobs(c)), *tiers]
         c.create_function('board_tier', 9, lambda *args: priority(*args)[0], deterministic=True)
         total = c.execute(source + 'SELECT count(*) FROM ranked WHERE ' + selected_tiers, params).fetchone()[0]
         rows = c.execute(source + 'SELECT * FROM ranked WHERE ' + selected_tiers + after
@@ -217,12 +219,15 @@ def listing(store, *, kind, view, status, text,
         elif status=='unsubmitted': conditions.append(UNSUBMITTED)
         elif status not in {'','recent'}: conditions.append('status=?');values.append(status)
     if text: conditions.append('instr(text_search,?)>0');values.append(text.casefold())
-    candidates = ' AND '.join(conditions)
     ranked = view!='trash' and status in {'not_started','unsubmitted'}
-    params = [now,*values]
     with store.connect() as c:
         # Counts and page rows see the same committed data, even during a scrape.
         c.execute('BEGIN')
+        if ranked:
+            conditions.append(SAFE_TO_QUEUE)
+            values.append(json.dumps(held_jobs(c)))
+        candidates = ' AND '.join(conditions)
+        params = [now,*values]
         recent = recent_by_company(c, now)
         def rank(kind, title, level, family, direction, probabilities, kept, started, facts, company):
             return order(priority(kind, title, level, family, direction, probabilities, kept, started, facts)[0],

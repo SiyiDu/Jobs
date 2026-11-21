@@ -344,6 +344,10 @@ class Store:
         if posted_within_hours is not None:
             conditions.append("s.posted_at>=?"); values.append(time.time() - posted_within_hours * 3600)
         with self.connect() as c:
+            if statuses is not None and 'not_started' in statuses:
+                from .dover_identity import held_jobs
+                conditions.append("(a.status!='not_started' OR s.job_id NOT IN (SELECT value FROM json_each(?)))")
+                values.append(json.dumps(held_jobs(c)))
             rows = c.execute("SELECT s.job_id,group_concat(DISTINCT s.stream) AS streams FROM search_index s JOIN observations o ON o.stream=s.stream AND o.source_id=s.source_id JOIN applications a ON a.job_id=s.job_id WHERE " + " AND ".join(conditions) + " GROUP BY s.job_id ORDER BY s.job_id LIMIT ?", [*values, limit + 1]).fetchall()
         matched = {r["job_id"]: sorted(r["streams"].split(",")) for r in rows}
         ids = sorted(matched)[:limit]
