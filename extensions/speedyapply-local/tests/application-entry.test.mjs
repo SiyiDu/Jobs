@@ -85,6 +85,13 @@ const entries = [
     '<a data-qa="show-page-apply">Apply</a>',
   ],
   [
+    "successfactors",
+    "https://careers.example.test/job/Engineer/123/",
+    `<div class="jobDisplayShell"><h1 id="job-title">Engineer</h1>
+       <a class="dialogApplyBtn" href="/talentcommunity/apply/123/?locale=en_US">Apply now</a>
+     </div><script src="/platform/js/j2w/min/j2w.apply.min.js?h=fixture"></script>`,
+  ],
+  [
     "icims",
     "https://jobs-example.icims.com/jobs/123/engineer/job",
     "<a>Apply for this job online</a>",
@@ -323,7 +330,6 @@ test("all 31 routes retain their adapter; no unobserved entry is guessed for the
   for (const id of [
     "greenhouse",
     "jazzhr",
-    "successfactors",
     "freshteam",
     "dover",
     "polymer",

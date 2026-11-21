@@ -96,6 +96,16 @@ var jobsAdapterRoutes = [
   {
     id: "successfactors",
     script: successfactorsRunApplication,
+    // Career Site Builder can use an employer domain. Click the site's
+    // Apply control so its JavaScript can start the candidate workflow.
+    selector:
+      'html:has(.jobDisplayShell #job-title) script[src^="/platform/js/j2w/min/j2w.apply.min.js"]',
+    entry: {
+      page: /^https?:\/\/[^/?#]+\/job\/[^/?#]+\/\d+\/?(?:[?#].*)?$/,
+      steps: [
+        '.jobDisplayShell a.dialogApplyBtn[href^="/talentcommunity/apply/"]',
+      ],
+    },
     pattern: RegExp(
       `^https?://(?:[^/?#]*\\.)?(?:successfactors|sapsf)\\.(?:com|eu)/.*`,
     ),

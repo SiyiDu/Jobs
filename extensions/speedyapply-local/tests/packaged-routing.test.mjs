@@ -1076,6 +1076,45 @@ test("every supported SuccessFactors domain loads its packaged content script di
   }
 });
 
+test("packaged SuccessFactors entry uses the employer page's Apply handler exactly once", async (t) => {
+  const clicks = [];
+  const h = await fixture(t, {
+    url: "https://careers.fixture.test/job/City-Engineer/123/",
+    fromJobs: true,
+    html: `<a id="other" href="/talentcommunity/apply/456/">Apply now</a>
+      <div class="jobDisplayShell">
+        <h1 id="job-title">Engineer</h1>
+        <a id="hidden" hidden class="dialogApplyBtn" href="/talentcommunity/apply/123/">Apply now</a>
+        <a id="first" class="dialogApplyBtn" href="/talentcommunity/apply/123/?locale=en_US">Apply now</a>
+        <a id="second" class="dialogApplyBtn" href="/talentcommunity/apply/123/?locale=en_US">Apply now</a>
+      </div><script src="/platform/js/j2w/min/j2w.apply.min.js?h=fixture"></script>`,
+    setup(w) {
+      for (const anchor of w.document.querySelectorAll("a")) {
+        anchor.addEventListener("click", (event) => {
+          event.preventDefault();
+          clicks.push(anchor.id);
+        });
+      }
+    },
+  });
+  const isStatus = (phase) =>
+    h.sent.some((m) => m.type === "jobs:panel-status" && m.phase === phase);
+  assert(
+    await h.api.JobsDOMWait.until(() => isStatus("entry-opened"), {
+      timeout: 3000,
+    }),
+  );
+  assert(isStatus("opening-application"));
+  assert.deepEqual(clicks, ["first"]);
+  assert.equal(
+    h.sent.filter(
+      (m) => m.type === "jobs:application-run" && m.action === "enter",
+    ).length,
+    1,
+  );
+  assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+});
+
 test("Comeet sharing frames never enter the application flow or publish competing progress", async (t) => {
   for (const host of ["www.comeet.co", "www.comeet.com"]) {
     const h = await fixture(t, {
