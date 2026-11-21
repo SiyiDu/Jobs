@@ -92,6 +92,28 @@ def test_unverified_and_different_requisitions_and_tenants_remain_separate(tmp_p
         assert len({posting_key(u, c) for u in urls}) == 4
 
 
+def test_bound_attempt_can_be_confirmed_using_a_verified_workday_alias(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    original, alias = url(), shared_url(req='Q426SWEI2-3')
+    add(store, [original, alias])
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    attempt = sync.receive(device, {**receipt(), 'job_url': original})
+    assert run(store)['merged'] == 1
+    records = ApplicationRecords(store)
+    old, = records.list()['applications']
+    job, = store.get_jobs([attempt['job_id']])
+    change = dict(action='confirm', application_id=old['id'], expected_version=old['version'],
+        value=dict(job_id=job['id'], expected_job_version=job['version'], source_url=alias,
+                   observed_at=receipt()['observed_at'], reference='Official Candidate Home receipt'))
+    records.mutate([change], 'verified-workday-alias')
+    updated, = records.list()['applications']
+    assert updated['id'] == old['id'] == attempt['application_id']
+    assert updated['submission']['confirmed']
+    assert updated['submission']['attempted_at'] == old['submission']['attempted_at']
+    assert sync.resolve({'url': alias})['application']['confirmed']
+
+
 @pytest.mark.parametrize('attempt_url', [url(), shared_url(req='Q426SWEI2-3')])
 def test_verified_cross_host_posting_shares_an_attempt_but_other_scopes_do_not(tmp_path, attempt_url):
     store = Store(tmp_path / 'jobs.sqlite')

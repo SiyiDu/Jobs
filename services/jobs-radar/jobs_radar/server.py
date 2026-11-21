@@ -209,9 +209,12 @@ def create_server(store, origin=None):
     def change_application_record(change: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
         """Correct a missing or conflicting application record from explicit owner instructions or verified evidence.
         change has action=create|update|delete|confirm, application_id, expected_version and value as appropriate.
-        confirm repairs a verified existing Comeet submission: value={job_id,expected_job_version,source_url,reference,observed_at};
-        read both exact records first. Requires explicit owner confirmation or observed official success. Preserves the original ID/date.
-        Read the current exact role first; updates/deletes require its current version. Exact retries reuse the key."""
+        confirm adds verified success to an already bound submission attempt for the same scoped official posting.
+        Use value={job_id,expected_job_version,source_url,reference,observed_at}. Read both exact records and versions first.
+        Use the public URL for the exact posting and the actual time the official receipt was observed. A generic portal or matching title is insufficient.
+        Explicit owner confirmation or observed official success is required. Original application ID, date and attempt time are preserved.
+        Attaching an unbound record or replacing an unchanged board marker is limited to verified Comeet embeddings.
+        Updates/deletes require the current record version. Exact retries reuse the same idempotency key and payload."""
         require('applications:write')
         from .web_inputs import ApplicationChange
         parsed = ApplicationChange.model_validate(change)
