@@ -8,9 +8,14 @@ import { detectApplicationReceipt } from "./application-receipts.js";
 import {
   detectReceiptEvidence,
   icimsReceiptFrame,
+  oracleReceivedRow,
   workdayReceivedRow,
 } from "./receipt-evidence.js";
-import { receiptJobUrl, receiptRequiresAttempt } from "./receipt-sites.js";
+import {
+  isOracleProfileReceipt,
+  receiptJobUrl,
+  receiptRequiresAttempt,
+} from "./receipt-sites.js";
 import { observeReceiptAttempts } from "./receipt-observation.js";
 
 export var JobsAppliedStatus;
@@ -28,8 +33,14 @@ export function detectAppliedStatus(doc = document) {
 
 // A platform's post-submit receipt (Workday: "Application Submitted"). The
 // page may no longer name its posting, so the worker attributes it.
-export function detectSubmittedNotice(doc = document, jobUrl = "") {
+export function detectSubmittedNotice(
+  doc = document,
+  jobUrl = "",
+  attemptedAt = undefined,
+) {
   if (!doc?.location) return null;
+  if (isOracleProfileReceipt(doc.location.href))
+    return oracleReceivedRow(doc, jobUrl, attemptedAt);
   if (receiptRequiresAttempt(doc.location.href)) {
     const receipt = detectApplicationReceipt(doc) || detectReceiptEvidence(doc);
     if (receipt) return { url: receipt.url, quote: receipt.quote };
@@ -278,7 +289,7 @@ export function initializeAppliedStatus() {
     reply(
       request.type === "jobs:applied-status-check"
         ? detectAppliedStatus()
-        : detectSubmittedNotice(document, request.jobUrl),
+        : detectSubmittedNotice(document, request.jobUrl, request.attemptedAt),
     );
   });
   window.addEventListener("pagehide", (event) => {

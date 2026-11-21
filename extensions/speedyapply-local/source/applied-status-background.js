@@ -28,7 +28,11 @@ export async function recordSubmittedNotice(message, sender) {
   // this exact document again before attributing its current receipt URL.
   const live = await chrome.tabs.sendMessage(
     sender.tab.id,
-    { type: "jobs:submitted-notice-check", jobUrl: attempt.jobUrl },
+    {
+      type: "jobs:submitted-notice-check",
+      jobUrl: attempt.jobUrl,
+      attemptedAt: attempt.at,
+    },
     { documentId: sender.documentId },
   );
   if (message.candidateRow === true && !live?.candidateRow)

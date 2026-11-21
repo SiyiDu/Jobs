@@ -26,6 +26,18 @@ async function until(check) {
 const posting =
   "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/City/Engineer_R123";
 const home = "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/userHome";
+const oracleSite =
+  "https://fixture.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1";
+const oracleProfile = oracleSite + "/my-profile";
+const oraclePosting = oracleSite + "/job/123/apply/section/3";
+const oracleRow = ({
+  id = "123",
+  date = new Date().toLocaleDateString("en-US"),
+  status = "Under Consideration",
+  attributes = "",
+} = {}) => `<div ${attributes}><a href="${oracleSite.replace("CX_1", "jobsearch")}/job/${id}">Example Engineer</a>
+  <button aria-haspopup="true"><span>Status</span><span>:</span><span>${status}</span><i aria-hidden="true">&#xE21C;</i></button>
+  <div><span>Example</span><span>${id}</span><span>Applied on ${date}</span></div></div>`;
 
 test("a new receipt document restores this tab's pending outcome without a posting URL", async () => {
   const source = await read("source/background-api.js");
@@ -265,8 +277,8 @@ test("historical confirmation stays advisory beside current errors and never inv
   assert.equal(statuses().at(-1).canFill, true);
 });
 
-function receiptPage(t, html, respond) {
-  const w = new JSDOM(html, { url: home, runScripts: "outside-only" }).window;
+function receiptPage(t, html, respond, url = home) {
+  const w = new JSDOM(html, { url, runScripts: "outside-only" }).window;
   t.after(() => {
     w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
     w.close();
@@ -384,6 +396,7 @@ test("a receipt reply for the previous SPA location never confirms the new page"
 
 function background({
   attempt,
+  observed = { url: home, quote: "Application Submitted" },
   live = { url: home, quote: "Application Submitted" },
   onRecord = async () => {},
 } = {}) {
@@ -406,7 +419,7 @@ function background({
         sendMessage: async (_tab, message, target) => {
           assert.equal(message.type, "jobs:submitted-notice-check");
           assert.equal(target.documentId, "home-doc");
-          return live;
+          return typeof live === "function" ? live(message) : live;
         },
       },
     },
@@ -428,12 +441,89 @@ function background({
     writes,
     session,
     run: (change = {}) =>
-      context.recordSubmittedNotice(
-        { url: home, quote: "Application Submitted" },
-        { ...sender, ...change },
-      ),
+      context.recordSubmittedNotice(observed, { ...sender, ...change }),
   };
 }
+
+test("Oracle's post-submit profile confirms the requisition in this tab after the toast is gone", async (t) => {
+  const h = receiptPage(
+    t,
+    '<main id="main"></main>',
+    async (message) => {
+      if (message.type !== "jobs:submitted-notice-observed") return;
+      return { data: await worker.run({ url: oraclePosting }) };
+    },
+    oraclePosting,
+  );
+  const worker = background({
+    attempt: { jobUrl: oraclePosting, at: Date.now(), id: "oracle-attempt" },
+    observed: {
+      url: oracleProfile,
+      quote: "Under Consideration",
+      candidateRow: true,
+    },
+    live: ({ jobUrl, attemptedAt }) =>
+      h.w.detectSubmittedNotice(h.w.document, jobUrl, attemptedAt),
+  });
+  h.w.history.replaceState({}, "", oracleProfile);
+  h.w.document.querySelector("main").innerHTML =
+    `<h2>Active Job Applications</h2><div role="list">${oracleRow({ id: "456" })}${oracleRow()}</div>`;
+  await until(() => h.messages.at(-1) === "confirmed");
+  assert.equal(worker.writes.length, 1);
+  assert.equal(worker.writes[0][0].jobLink, oraclePosting);
+  assert.equal(worker.writes[0][1].proof, "ats_confirmation");
+  assert.equal(worker.writes[0][1].eventId, "oracle-attempt-receipt");
+  assert.equal(worker.session["jobsTabSubmit:4"].confirmed, true);
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(worker.writes.length, 1);
+});
+
+test("Oracle profile rejects old, unrelated, hidden and ambiguous application rows", async (t) => {
+  const h = receiptPage(
+    t,
+    '<div role="list"></div>',
+    async () => ({ data: { ok: true, state: "unattributed" } }),
+    oracleProfile,
+  );
+  const list = h.w.document.querySelector('[role="list"]');
+  const worker = background({
+    attempt: { jobUrl: oraclePosting, at: Date.now() },
+    observed: {
+      url: oracleProfile,
+      quote: "Under Consideration",
+      candidateRow: true,
+    },
+    live: ({ jobUrl, attemptedAt }) =>
+      h.w.detectSubmittedNotice(h.w.document, jobUrl, attemptedAt),
+  });
+  for (const row of [
+    oracleRow({ id: "456" }),
+    oracleRow({ date: "1/2/2020" }) + oracleRow({ id: "456" }),
+    oracleRow({ status: "Not Retained" }) + oracleRow({ id: "456" }),
+    oracleRow({ attributes: "hidden" }) + oracleRow({ id: "456" }),
+    oracleRow().replace("fixture.fa.us2", "different.fa.us2") +
+      oracleRow({ id: "456" }),
+    oracleRow() + oracleRow(),
+    '<div role="alert">Thank you for applying! Your application was submitted.</div>',
+  ]) {
+    list.innerHTML = row;
+    assert.equal((await worker.run()).state, "unattributed");
+  }
+  list.innerHTML = oracleRow();
+  const wrongSite = background({
+    attempt: { jobUrl: oraclePosting.replace("CX_1", "CX_2"), at: Date.now() },
+    observed: {
+      url: oracleProfile,
+      quote: "Under Consideration",
+      candidateRow: true,
+    },
+    live: () => assert.fail("a different site cannot recheck the row"),
+  });
+  assert.equal((await wrongSite.run()).state, "unattributed");
+  assert.equal(worker.writes.length, 0);
+  assert.equal(h.confirmations(), 0);
+});
 
 test("a delayed receipt cannot replace or confirm a newer attempt in the same tab", async () => {
   let release;

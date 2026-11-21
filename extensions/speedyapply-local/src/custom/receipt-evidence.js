@@ -4,6 +4,9 @@ import {
   jazzhrPosting,
   icimsReceiptJobUrl,
   workdayReceiptMatchesAttempt,
+  oracleCandidateRoute,
+  receiptMatchesAttempt,
+  RECEIPT_WINDOW_MS,
 } from "./receipt-sites.js";
 import { JobsJobMatch } from "./job-match.js";
 
@@ -89,6 +92,67 @@ export function workdayReceivedRow(doc, jobUrl) {
     ? { url: doc.URL, quote: "Application Received", candidateRow: true }
     : null;
 }
+
+const oracleAcceptedStatus =
+  /^Status\s*:\s*Under Consideration[\s\uE000-\uF8FF]*$/i;
+
+export function oracleReceivedRow(doc, jobUrl, attemptedAt) {
+  const page = oracleCandidateRoute(doc.URL);
+  if (!page?.profile || (jobUrl && !receiptMatchesAttempt(doc.URL, jobUrl)))
+    return null;
+  const job = jobUrl && oracleCandidateRoute(jobUrl);
+  const dateOf = (time) => new Date(time).toLocaleDateString("en-US");
+  const now = Date.now();
+  const dates = new Set([
+    dateOf(now),
+    dateOf(attemptedAt ?? now - RECEIPT_WINDOW_MS),
+  ]);
+  const allowed = (node) =>
+    visible(node) && !node.closest("[data-jobs-ui],[data-jobs-owner]");
+  const listSelector = 'ul,ol,[role="list"]';
+  const postingLinks = (root) =>
+    [...root.querySelectorAll("a[href]")].filter((link) => {
+      const posting = oracleCandidateRoute(link.href);
+      return allowed(link) && posting?.id && posting.origin === page.origin;
+    });
+  let receipt = null;
+  for (const link of postingLinks(doc)) {
+    if (job && oracleCandidateRoute(link.href).id !== job.id) continue;
+    const list = link.closest(listSelector);
+    if (!list) continue;
+    let row = link.closest('li,[role="listitem"]');
+    if (!row || !list.contains(row) || row === list) {
+      row = link;
+      while (row.parentElement !== list) row = row.parentElement;
+    }
+    // Profile links can use a different site slug. The attempt is scoped
+    // to this portal, and the row must contain its official requisition link.
+    if (postingLinks(row).length !== 1) continue;
+    const status = [
+      ...row.querySelectorAll('button,[role="button"],[aria-haspopup]'),
+    ].some((node) => oracleAcceptedStatus.test(text(node, allowed)));
+    const applied = [
+      ...text(row, allowed).matchAll(
+        /Applied on\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gi,
+      ),
+    ];
+    if (
+      !status ||
+      applied.length !== 1 ||
+      !dates.has(applied[0].slice(1).map(Number).join("/"))
+    )
+      continue;
+    if (receipt && job) return null;
+    receipt = {
+      url: doc.URL,
+      quote: "Under Consideration",
+      candidateRow: true,
+    };
+    if (!job) break;
+  }
+  return receipt;
+}
+
 // These are complete acceptance statements, not arbitrary occurrences of
 // "success", "submitted", "thank you", a URL parameter or a disabled button.
 const acceptance =

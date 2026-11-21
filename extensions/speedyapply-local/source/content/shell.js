@@ -28,7 +28,7 @@ import {
 import { receiptJobUrl } from "../../src/custom/application-receipts.js";
 import {
   receiptSite,
-  isWorkdayReceipt,
+  isCandidateReceiptPage,
 } from "../../src/custom/receipt-sites.js";
 
 const postingHeading =
@@ -595,15 +595,15 @@ export async function startPage(
   const context = existingContext || lifecycle();
   // A receipt-capable URL can also be the posting itself. Observe both
   // outcomes there without starting a filling session or loading a Profile.
-  const workdayReceipt = isWorkdayReceipt(location.href);
+  const candidateReceipt = isCandidateReceiptPage(location.href);
   // Receipt-only hosts may gain a supported form. An observed, visible form
   // owns filling; a posting/confirmation without that structure stays read-only.
   const structuredForm =
     route?.selector && JobsPlatformConfig.root(document, route.id);
-  if ((receiptJobUrl(location.href) && !structuredForm) || workdayReceipt) {
+  if ((receiptJobUrl(location.href) && !structuredForm) || candidateReceipt) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
-    if (workdayReceipt) restoreSubmissionStatus(context, present);
+    if (candidateReceipt) restoreSubmissionStatus(context, present);
     else if (receiptSite(location.href))
       JobsAvailability?.attach(present.availability);
     return true;
@@ -776,7 +776,9 @@ function restoreSubmissionStatus(context, present) {
       if (!context.isInvalid && statusUrl === location.href && prior?.applied) {
         if (prior.confirmed)
           present(
-            isWorkdayReceipt(statusUrl) ? "confirmed" : "previously-confirmed",
+            isCandidateReceiptPage(statusUrl)
+              ? "confirmed"
+              : "previously-confirmed",
           );
         else if (["", "preparing", "idle"].includes(present.phase()))
           present("submission-unconfirmed");

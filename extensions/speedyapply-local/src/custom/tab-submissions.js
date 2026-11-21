@@ -4,6 +4,7 @@ import {
   isWorkdayReceipt,
   receiptRequiresAttempt,
   receiptMatchesAttempt,
+  RECEIPT_WINDOW_MS,
   workdayReceiptMatchesAttempt,
 } from "./receipt-sites.js";
 
@@ -11,7 +12,7 @@ import {
 // a receipt shown on a page that no longer names its posting, such as
 // Workday's "Application Submitted" dialog over Candidate Home.
 const key = (tabId) => "jobsTabSubmit:" + tabId;
-export const RECEIPT_WINDOW_MS = 30 * 60 * 1000;
+export { RECEIPT_WINDOW_MS } from "./receipt-sites.js";
 const writes = new Map();
 function update(tabId, action) {
   const task = (writes.get(tabId) || Promise.resolve()).then(action);

@@ -1,3 +1,5 @@
+export const RECEIPT_WINDOW_MS = 30 * 60 * 1000;
+
 // Receipt-only entry points, in current posting-volume order. No fill routes.
 export const receiptMatches = [
   "https://*.avature.net/*",
@@ -87,6 +89,31 @@ export function workdayReceiptMatchesAttempt(value, jobUrl) {
     scope(job.pathname.slice(0, jobStart))
   );
 }
+
+export function oracleCandidateRoute(value) {
+  const url = parsed(value);
+  if (!url || !/\.oraclecloud\.com$/.test(url.hostname)) return null;
+  const path = url.pathname.match(
+    /^\/hcmUI\/CandidateExperience\/[^/]+\/sites\/([^/]+)\/(?:(my-profile)|job\/(\d+)(?:\/apply(?:\/.*)?)?)\/?$/i,
+  );
+  return path
+    ? {
+        origin: url.origin,
+        site: path[1].toLowerCase(),
+        profile: !!path[2],
+        id: path[3] || "",
+      }
+    : null;
+}
+
+export function isOracleProfileReceipt(value) {
+  return oracleCandidateRoute(value)?.profile === true;
+}
+
+export function isCandidateReceiptPage(value) {
+  return isWorkdayReceipt(value) || isOracleProfileReceipt(value);
+}
+
 export function receiptSite(value) {
   const url = parsed(value);
   if (!url) return "";
@@ -121,7 +148,8 @@ export function receiptSite(value) {
   if (h === "careers.wolve.com") return "pinpoint";
   if (h === "career.innovativesystems.com") return "jazzhr";
   if (h === "www.nimbleway.com" && p === "/open-position") return "comeet";
-  if (h === "careers.oracle.com") return "oracle";
+  if (h === "careers.oracle.com" || isOracleProfileReceipt(value))
+    return "oracle";
   return "";
 }
 
@@ -237,7 +265,7 @@ export function receiptPosting(value) {
       id = ids[0];
       jobUrl = url.origin + p + "?uid=" + id;
     }
-  } else if (site === "oracle") {
+  } else if (site === "oracle" && url.hostname === "careers.oracle.com") {
     const path = (url.hash.replace(/^#/, "/") || p).match(
       /^(.*\/sites\/[^/]+\/job\/(\d+))(?:\/|$)/,
     );
@@ -348,6 +376,11 @@ export function receiptRequiresAttempt(value) {
 }
 
 export function receiptMatchesAttempt(value, jobUrl) {
+  if (isOracleProfileReceipt(value)) {
+    const page = oracleCandidateRoute(value),
+      job = oracleCandidateRoute(jobUrl);
+    return !!job?.id && page.origin === job.origin && page.site === job.site;
+  }
   if (jazzhrPosting(value)?.confirmation)
     return (
       !jazzhrPosting(jobUrl)?.confirmation && sameJazzhrPosting(value, jobUrl)
