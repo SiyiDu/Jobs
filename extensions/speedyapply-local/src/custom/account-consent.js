@@ -3,6 +3,10 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { requestAnswerBatch } from "./request-answers.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { stableStringify } from "./stable-value.js";
+import {
+  independentApplication,
+  independentQuestion,
+} from "./answer-restrictions.js";
 
 // Only the declared checkbox goes to the ordinary answer service. Account
 // inputs, their values, and the surrounding account form are never serialized.
@@ -14,6 +18,8 @@ export async function fillAccountConsent(node, canProceed) {
     !row ||
     row.public.filled ||
     !row.public.supported ||
+    independentApplication(root, reader) ||
+    independentQuestion(row) ||
     !["checkbox", "custom-checkbox"].includes(row.public.type)
   )
     return;

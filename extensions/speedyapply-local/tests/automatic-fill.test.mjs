@@ -133,6 +133,122 @@ const reply = (field, value) =>
         source: "ai",
       });
 
+test("an application-wide ban on AI hands off before filling or confirming", async () => {
+  const h = setup(
+    `<label>First name<input id="name" value="Person's value"></label>
+     <label>Tell us about your project<textarea id="project" required></textarea></label>
+     <fieldset><legend>Applicant declaration</legend><p>We ask that you refrain from using AI assistants during the application process.</p>
+     <label>I agree to the instructions<input id="attest" type="checkbox" required></label></fieldset>`,
+    async (message) =>
+      message.fields.map((field) =>
+        reply(field, field.type === "checkbox" ? true : "Generated"),
+      ),
+  );
+  const phases = [];
+  let adapterRuns = 0;
+  try {
+    assert.equal(
+      await h.run({
+        autoConfirm: true,
+        fill: () => adapterRuns++,
+        setMessage: (phase) => phases.push(phase),
+      }),
+      false,
+    );
+    assert.equal(adapterRuns, 0);
+    assert.equal(h.calls(), 0);
+    assert.equal(h.clicks(), 0);
+    assert.equal(h.w.document.querySelector("#name").value, "Person's value");
+    assert.equal(h.w.document.querySelector("#project").value, "");
+    assert.equal(h.w.document.querySelector("#attest").checked, false);
+    assert.equal(phases.at(-1), "complete-manually");
+  } finally {
+    h.close();
+  }
+});
+
+test("only the affected question is left open and a person's existing answer stays put", async () => {
+  const h = setup(
+    `<p>AI tools may be used for this application. In the interview stage of the application process, AI tools are not allowed.</p>
+     <fieldset><legend>Why this role?</legend><p>AI tools may be used for this application, except please do not use AI in your answer to this question.</p><textarea id="restricted" required></textarea></fieldset>
+     <fieldset><legend>Tell us about one achievement</legend><p>AI-assisted answers are not permitted for this question.</p><textarea id="personal">My answer</textarea></fieldset>
+     <label>What is your experience with AI? <textarea id="ordinary" required></textarea></label>`,
+    async (message) => message.fields.map((field) => reply(field, "Generated")),
+  );
+  try {
+    await h.run({ autoConfirm: true });
+    assert.equal(h.w.document.querySelector("#restricted").value, "");
+    assert.equal(h.w.document.querySelector("#personal").value, "My answer");
+    assert.equal(h.w.document.querySelector("#ordinary").value, "Generated");
+    assert.equal(h.calls(), 1);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("a no-AI declaration on an individual response cannot be filled by a rule or a remote command", async () => {
+  const h = setup(
+    `<label>I certify that I did not use AI on this answer <input id="attest" type="checkbox" required></label>
+     <label>Explain another project<textarea id="ordinary" required></textarea></label>`,
+    async (message) => {
+      assert.equal(message.fields.length, 1);
+      return [reply(message.fields[0], "Generated")];
+    },
+  );
+  try {
+    const form = h.w.document.querySelector("form");
+    const checkbox = form.querySelector("#attest");
+    await h.run({
+      resolveAnswers: (rows) => {
+        assert(rows.every((row) => row.node !== checkbox));
+        return [];
+      },
+    });
+    const result = await h.w.JobsFormPipeline.write(
+      checkbox,
+      { value: true },
+      {
+        root: form,
+        ledger: h.w.JobsFormPipeline.ledgerFor(form),
+        decider: "remote",
+        replace: true,
+      },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "independent_answer_required");
+    assert.equal(checkbox.checked, false);
+    assert.equal(form.querySelector("#ordinary").value, "Generated");
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("a newly visible application restriction invalidates the in-flight automatic answer", async () => {
+  const h = setup(
+    `<p id="policy" hidden>For this application, candidates must not use AI tools.</p>
+     <label>Explain your project<textarea id="project" required></textarea></label>`,
+    async (message, w) => {
+      w.document.querySelector("#policy").hidden = false;
+      return message.fields.map((field) => reply(field, "Generated"));
+    },
+  );
+  const phases = [];
+  try {
+    await h.run({
+      autoConfirm: true,
+      setMessage: (phase) => phases.push(phase),
+    });
+    assert.equal(h.calls(), 1);
+    assert.equal(h.w.document.querySelector("#project").value, "");
+    assert.equal(h.clicks(), 0);
+    assert.equal(phases.at(-1), "complete-manually");
+  } finally {
+    h.close();
+  }
+});
+
 for (const [label, former, action = "submit"] of [
   ["Current company", true],
   ["Current company", true, "fill"],

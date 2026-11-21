@@ -3,6 +3,10 @@ import { JobsPlatformConfig } from "./platform-config.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { JobsControlFields } from "./control-fields.js";
 import { trackRetainedErrors } from "./retained-form-errors.js";
+import {
+  independentAnswerReason,
+  independentAnswerMessage,
+} from "./answer-restrictions.js";
 
 export const validationPhases = new Set(["complete-required", "form-error"]);
 export const submissionStopPhases = new Set([
@@ -111,6 +115,7 @@ export function reviewFailure(code) {
   };
   // Left unwritten while the page was not ready: still the person's to fill.
   const pending = {
+    [independentAnswerReason]: independentAnswerMessage,
     readiness_timeout: "页面一直没有稳定，插件没有写这道题，请手动填写。",
     page_unconfirmed:
       "前面有答案网站还没确认保存，插件暂停写入这道题。请先在网页上检查前面的题。",

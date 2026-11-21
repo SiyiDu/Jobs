@@ -169,6 +169,17 @@ test("manual generation sends the current parent label and selected option, with
   }
 });
 
+test("the generation button leaves a restricted question and existing text alone", async (t) => {
+  const h = await fixture(t, {
+    question: "Explain your experience. Please do not use AI in your answer.",
+  });
+  h.node.value = "My own answer";
+  h.button.click();
+  assert.equal(h.ports.length, 0);
+  assert.equal(h.node.value, "My own answer");
+  assert.match(h.status.textContent, /独立作答/);
+});
+
 // The person's own trusted events, delivered to a fresh memory session.
 function personEvents(h) {
   const handlers = {};

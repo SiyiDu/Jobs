@@ -48,6 +48,7 @@ const outcomeReasons = {
   answer_missing: "AI 没有返回答案",
   answer_invalid: "AI 答案不可用",
   unrecognized_question: "题目未被理解",
+  independent_answer_required: "该题须本人作答",
   ai_unavailable: "AI 暂不可用",
   ai_rate_limited: "AI 额度暂用完",
   draft_unavailable: "草稿未生成",

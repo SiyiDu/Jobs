@@ -23,15 +23,6 @@ export function captureFormDocument(
 ) {
   const scope = root.body || root;
   const doc = scope.ownerDocument;
-  // Validation feedback changes as this batch writes. It is field state, not
-  // a new instruction invalidating the remaining answers in the same batch.
-  const omitted = [
-    OMIT,
-    emailVerificationSelector,
-    JobsPlatformConfig?.detect(doc).errorSelector,
-  ]
-    .filter(Boolean)
-    .join(",");
   const rows = reader.scan().filter((row) => !row.node.matches(PRIVATE));
   const pending = new Map(
     submitted.map((item) => [item.field.fieldId, item.field]),
@@ -81,9 +72,35 @@ export function captureFormDocument(
     if (row.descriptionIncomplete || field.options?.length > 1000)
       truncated = true;
   }
+  const prose = captureFormProse(root, reader, markers);
+  return {
+    version: 1,
+    title: bounded(
+      scope
+        .querySelector('h1,h2,legend,[role="heading"]')
+        ?.textContent?.trim() || doc.title,
+      500,
+    ),
+    text: prose.text,
+    fields,
+    truncated: truncated || prose.truncated,
+  };
+}
+
+// Employer prose only: skip controls, answers, hidden content and Jobs UI.
+export function captureFormProse(root, reader, markers = new Map()) {
+  const scope = root.body || root;
+  const omitted = [
+    OMIT,
+    emailVerificationSelector,
+    JobsPlatformConfig?.detect(scope.ownerDocument).errorSelector,
+  ]
+    .filter(Boolean)
+    .join(",");
   const parts = [],
     seen = new Set();
-  let length = 0;
+  let length = 0,
+    truncated = false;
   function append(text) {
     if (length + text.length > 60000) truncated = true;
     const part = text.slice(0, Math.max(0, 60000 - length));
@@ -125,19 +142,11 @@ export function captureFormDocument(
   }
   visit(scope);
   return {
-    version: 1,
-    title: bounded(
-      scope
-        .querySelector('h1,h2,legend,[role="heading"]')
-        ?.textContent?.trim() || doc.title,
-      500,
-    ),
     text: parts
       .join("")
       .replace(/ *\n */g, "\n")
       .replace(/\n{3,}/g, "\n\n")
       .trim(),
-    fields,
     truncated,
   };
 }
