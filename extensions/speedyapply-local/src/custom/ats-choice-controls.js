@@ -18,6 +18,8 @@ export function initializeAtsChoiceControls() {
         .replace(/\s+/g, " ")
         .trim();
     const normal = (value) => text(value).normalize("NFKC").toLowerCase();
+    const paylocitySearchSelector =
+      '.pcty-input-select-full-container[data-automation-id$="-input-base"],[data-automation-id^="public-site-address-"][data-automation-id$="-input-base"]';
     const monthNames = [
       "january",
       "february",
@@ -87,8 +89,13 @@ export function initializeAtsChoiceControls() {
       );
       if (caption) return text(caption.textContent);
       const clone = node.cloneNode(true);
+      // Paylocity can render the search preview and its menu inside the label.
+      // Neither belongs to the caption that identifies the running transaction.
       clone
-        .querySelectorAll('input,textarea,select,ul,[role="listbox"]')
+        .querySelectorAll(
+          'input,textarea,select,ul,[role="listbox"],[id$="-dropdown-list-container"],' +
+            paylocitySearchSelector,
+        )
         .forEach((item) => item.remove());
       return text(clone.textContent);
     }
@@ -172,12 +179,7 @@ export function initializeAtsChoiceControls() {
         return "tiktok-month";
       if (node.matches(".ud__select__selector")) return "tiktok-disclosure";
       if (node.matches(".atsx-select")) return "tiktok-dropdown";
-      if (
-        node.matches(
-          '.pcty-input-select-full-container[data-automation-id$="-input-base"],[data-automation-id^="public-site-address-"][data-automation-id$="-input-base"]',
-        ) &&
-        node.querySelector("input")
-      )
+      if (node.matches(paylocitySearchSelector) && node.querySelector("input"))
         return "paylocity-search";
       if (
         node.matches("div[id]") &&

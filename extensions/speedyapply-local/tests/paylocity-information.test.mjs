@@ -125,6 +125,57 @@ test("Paylocity country and region are one field per widget, with a stable title
   assert.equal(field().public.completion, "filled");
 });
 
+test("Paylocity keeps the address caption stable while its nested suggestions change", async (t) => {
+  const name = "public-site-address-address-1";
+  const h = await page(
+    t,
+    `<label>Address Line 1
+      <div class="pcty-input-select-full-container" data-automation-id="${name}-input-base" aria-expanded="false">
+        <div class="input-select-input-single-value"></div><input required>
+      </div>
+      <div id="${name}-dropdown-list-container" hidden></div>
+    </label>`,
+  );
+  const wrapper = h.doc.querySelector('[data-automation-id$="-input-base"]');
+  const input = wrapper.querySelector("input");
+  const display = wrapper.querySelector(".input-select-input-single-value");
+  const popup = h.doc.getElementById(name + "-dropdown-list-container");
+  const reader = h.w.JobsControlFields.create(h.doc);
+  const field = () => reader.scan().find((row) => row.node === wrapper);
+  const before = field().public;
+  let opened,
+    selections = 0;
+  const address = "100 Example Avenue";
+  input.addEventListener("input", () => {
+    wrapper.setAttribute("aria-expanded", "true");
+    popup.hidden = false;
+    const option = h.doc.createElement("div");
+    option.className = "ListItemOdd";
+    option.textContent = address;
+    option.onclick = () => {
+      selections++;
+      display.textContent = address;
+      input.value = "";
+      wrapper.setAttribute("aria-expanded", "false");
+      popup.replaceChildren();
+      popup.hidden = true;
+    };
+    popup.replaceChildren(option);
+    opened = field().public;
+  });
+
+  const answer = h.w.JobsProfileAnswers.streetAddressSpec({ line1: address });
+  assert.equal(
+    await h.w.JobsControlFields.chooseSpec(wrapper, answer),
+    wrapper,
+  );
+  assert.equal(opened.question, "Address Line 1");
+  assert.equal(opened.id, before.id);
+  assert.equal(field().public.question, before.question);
+  assert.equal(field().public.completion, "filled");
+  assert.equal(selections, 1);
+});
+
 test("resuming Paylocity corrects the numeric format of a rejected GPA in place", async (t) => {
   const h = await page(
     t,
