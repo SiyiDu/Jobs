@@ -730,6 +730,36 @@ export function initializeProfileAnswers() {
       }
       return result;
     }
+    const phoneDialCode = (label) =>
+      String(label ?? "").match(/^\s*\(\+(\d{1,4})\)/)?.[1];
+    function phoneCountrySpec(profile) {
+      const phone = profile.contactData?.phoneCountryCode?.trim();
+      const code = phone?.match(/^\+?(\d{1,4})$/)?.[1];
+      const namedCountry = countrySpec(
+        phone && !code ? phone : profile.addressData?.country,
+      );
+      if (!code) return namedCountry;
+      // Prefer the recorded country when several entries share a calling code.
+      // A different calling code must never qualify from the address alone.
+      return {
+        topic: "phone-country",
+        tiers: [...(namedCountry?.tiers || []), [code]],
+        equals: (label, alias) =>
+          phoneDialCode(label) === code &&
+          (alias === code || namedCountry?.equals(label, alias)),
+      };
+    }
+    function nationalPhoneNumber(number, countryLabel) {
+      const value = String(number || "")
+        .trim()
+        .replace(/[().\s-]/g, "");
+      if (/^\d+$/.test(value)) return value;
+      const code = phoneDialCode(countryLabel);
+      const prefix = code && "+" + code;
+      return prefix && /^\+\d+$/.test(value) && value.startsWith(prefix)
+        ? value.slice(prefix.length)
+        : "";
+    }
     const canadianRegions = Object.fromEntries(
       "AB:Alberta|BC:British Columbia|MB:Manitoba|NB:New Brunswick|NL:Newfoundland and Labrador|NS:Nova Scotia|NT:Northwest Territories|NU:Nunavut|ON:Ontario|PE:Prince Edward Island|QC:Quebec|SK:Saskatchewan|YT:Yukon"
         .split("|")
@@ -3253,6 +3283,8 @@ export function initializeProfileAnswers() {
       historyLocation,
       datePartSpec,
       countrySpec,
+      phoneCountrySpec,
+      nationalPhoneNumber,
       regionSpec,
       phoneTypeSpec,
       languageSpec,

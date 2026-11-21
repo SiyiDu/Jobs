@@ -10,14 +10,14 @@ const account = {
   accountPassword: "synthetic-local-only",
 };
 const form = (label = "Next", extra = "") =>
-  `<div class="iCIMS_LoginPage"><form>
+  `<div class="iCIMS_LoginPage"><form id="enterEmailForm">
     <label>Email<input id="email" type="email" required></label>${extra}
     <input id="enterEmailSubmitButton" type="submit" value="${label}">
   </form></div>`;
 
 async function identifyPage(
   t,
-  { html = form(), store = storage(), frame = false } = {},
+  { html = form(), store = storage(), frame = false, getProfile } = {},
 ) {
   const p = await adapterPage(t, {
     site: "icims",
@@ -72,7 +72,8 @@ async function identifyPage(
       autofillSettings: { autoClickNextPage: autoNext },
       ctx,
       setMessage: (phase) => p.phases.push(phase),
-      getProfile: () => assert.fail("email entry uses the local account"),
+      getProfile:
+        getProfile || (() => assert.fail("email entry uses the local account")),
     });
     assert(work, "the real adapter enters the account step");
     await work;
@@ -87,6 +88,122 @@ async function identifyPage(
       return clicks;
     },
   };
+}
+
+const splitPhone = `
+  <div class="country-phone-group">
+    <div class="country-code">
+      <label for="countryCode">Phone Country Code</label>
+      <div class="country-code iCIMS_InfoData">
+        <input id="selectedCountryCode" name="countryCodeSelect" aria-hidden="true" style="display:none">
+        <a id="dropdown" role="combobox" aria-expanded="false" aria-controls="dropdownOptions"
+          aria-label="Country Code — Make a Selection —" aria-required="true" tabindex="0">
+          <span class="dropdown-text"><span class="dropdown-placeholder">— Make a Selection —</span></span>
+        </a>
+        <div class="dropdown-container" id="dropdownOptions" hidden>
+          <input id="countryCode" type="text">
+          <ul id="dropdownResults" role="listbox" name="countryCodeSelect">
+            <li role="option" dropdown-result="-1">— Make a Selection —</li>
+            <li role="option" value="US" dropdown-result="US">(+1) United States</li>
+            <li role="option" value="CA" dropdown-result="CA">(+1) Canada</li>
+            <li role="option" value="CN" dropdown-result="CN">(+86) China</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <label for="phoneNumber">Number</label>
+    <input id="phoneNumber" name="css_phoneNumber" type="text" autocomplete="tel-national">
+  </div>`;
+const contactProfile = {
+  // The recorded dial code takes priority over the current address country.
+  addressData: { country: "United States" },
+  contactData: { phoneNumber: "+86 138-0013-8000", phoneCountryCode: "+86" },
+};
+function attachCountryPicker(p, { keepsValue = true } = {}) {
+  const trigger = p.doc.querySelector("#dropdown");
+  const popup = p.doc.querySelector("#dropdownOptions");
+  const toggle = () =>
+    p.w.requestAnimationFrame(() => {
+      popup.hidden = !popup.hidden;
+      trigger.setAttribute("aria-expanded", String(!popup.hidden));
+    });
+  trigger.addEventListener("click", toggle);
+  for (const option of popup.querySelectorAll("li")) {
+    option.addEventListener("click", () => {
+      if (keepsValue)
+        p.doc.querySelector("#selectedCountryCode").value =
+          option.getAttribute("value") || "";
+      trigger.querySelector(".dropdown-text").textContent = option.textContent;
+      toggle();
+    });
+  }
+}
+
+test("iCIMS identify fills a committed country and national number before claiming Next", async (t) => {
+  const p = await identifyPage(t, {
+    frame: true,
+    html: form("Next", splitPhone),
+    getProfile: () => contactProfile,
+  });
+  attachCountryPicker(p);
+  const country = p.doc.querySelector("#dropdown");
+  const reader = p.w.JobsControlFields.create(p.doc);
+  assert.equal(reader.field(country).public.filled, false);
+  assert.equal(
+    reader.field(p.doc.querySelector("#phoneNumber")).public.required,
+    true,
+  );
+  p.w.chrome.runtime.sendMessage = (message) => {
+    assert.equal(p.value("#selectedCountryCode"), "CN");
+    assert.equal(p.value("#phoneNumber"), "13800138000");
+    return p.send(message);
+  };
+  await p.run();
+  assert.equal(p.clicks, 1);
+  assert.equal(p.requests.length, 0);
+  assert.equal(p.phases.at(-1), "awaiting-transition");
+  assert.equal(p.w.JobsFormPipeline.outcome(country).by, "binding");
+});
+
+for (const scenario of [
+  {
+    name: "missing number",
+    profile: { contactData: { phoneCountryCode: "+86" } },
+  },
+  {
+    name: "ambiguous calling code",
+    profile: {
+      contactData: { phoneCountryCode: "+1", phoneNumber: "2025550142" },
+    },
+  },
+  { name: "country selection discarded", keepsValue: false },
+  { name: "number cleared while claiming Next", changeAtClaim: true },
+  { name: "server rejected the identify form", error: true },
+]) {
+  test(`iCIMS identify holds Next when ${scenario.name}`, async (t) => {
+    const banner = scenario.error
+      ? '<div id="iCIMS_ErrorMessage_login">Country Code and Phone Number are required.</div>'
+      : "";
+    const p = await identifyPage(t, {
+      html: banner + form("Next", splitPhone),
+      getProfile: () => scenario.profile || contactProfile,
+    });
+    attachCountryPicker(p, scenario);
+    if (scenario.changeAtClaim) {
+      p.w.chrome.runtime.sendMessage = async (message) => {
+        const result = await p.send(message);
+        p.doc.querySelector("#phoneNumber").value = "";
+        return result;
+      };
+    }
+    await p.run();
+    assert.equal(p.clicks, 0);
+    assert.equal(p.messages.length, scenario.changeAtClaim ? 1 : 0);
+    assert.equal(
+      p.phases.at(-1),
+      scenario.error ? "form-error" : "complete-required",
+    );
+  });
 }
 
 for (const scenario of [

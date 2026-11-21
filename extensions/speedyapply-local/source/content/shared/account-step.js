@@ -29,6 +29,9 @@ export async function runAccountStep({
   ctx = undefined,
   canProceed = () => true,
   pageKey = (/** @type {string} */ href) => href,
+  prepareIdentification = /** @type {((live: () => boolean) => Promise<() => string | null>) | undefined} */ (
+    undefined
+  ),
 }) {
   const url = location.href;
   const startKey = pageKey(url);
@@ -226,25 +229,36 @@ export async function runAccountStep({
   if (kind === "identify" && button) {
     if (!filled || filled.kept || !filled.entered || !defaultCredentials())
       return report("sign-in-yours");
+    const detailsBlocker = await prepareIdentification?.(
+      () => live() && defaultCredentials(),
+    );
+    if (!live()) return;
+    const detailsIssue = detailsBlocker?.();
+    if (detailsIssue) return report(detailsIssue);
     if (!settings?.autoClickNextPage) return report("ready-identify");
     const target = jobsStepControl(button);
     if (!target) return report("ready-account");
-    const canIdentify = () =>
-      jobsStepControl(button) === target &&
-      defaultCredentials() &&
-      !target.closest("form")?.querySelector(":invalid");
+    const current = () =>
+      live() && jobsStepControl(button) === target && defaultCredentials();
+    const blocked = () =>
+      detailsBlocker?.() ||
+      (!current() || target.closest("form")?.querySelector(":invalid")
+        ? "ready-account"
+        : null);
+    const issue = blocked();
+    if (issue) return report(issue);
     const verificationReady = () =>
       !invisibleHCaptchaInitializing(target.closest("form"));
-    if (!canIdentify()) return report("ready-account");
     if (!verificationReady()) {
       report("identifying-account");
       await JobsDOMWait.until(
-        () => !live() || !canIdentify() || verificationReady(),
+        () => !live() || !!blocked() || verificationReady(),
         { signal: ctx?.signal, timeout: 10_000 },
       );
       if (!live()) return;
-      if (!canIdentify() || !verificationReady())
-        return report("ready-account");
+      const issue = blocked();
+      if (issue || !verificationReady())
+        return report(issue || "ready-account");
     }
     // Email identification precedes the password/registration decision. Use
     // its existing application-scoped claim without learning a login mode.
@@ -258,10 +272,11 @@ export async function runAccountStep({
     });
     if (!live()) return;
     if (response?.error) throw Error(response.error);
+    const changed = blocked();
+    if (changed) return report(changed);
     if (
       !(response?.data ?? response)?.ok ||
       location.href !== documentUrl ||
-      !canIdentify() ||
       !verificationReady()
     )
       return report("ready-account");

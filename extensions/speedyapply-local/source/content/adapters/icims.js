@@ -1,5 +1,6 @@
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
+import { JobsOptionMatch } from "../../../src/custom/option-match.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsIcimsControls } from "../../../src/custom/icims-controls.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -371,6 +372,90 @@ function icimsIdentifyPageKey(href) {
   url.searchParams.delete("_jsqid");
   return url.href;
 }
+async function icimsIdentifyDetails(getProfile, live) {
+  const { identifyCountry, identifyPhone, identifyError } =
+    JobsPlatformConfig.structure.icims;
+  const reader = JobsControlFields.create(document);
+  const find = (selector) => {
+    const node = /** @type {HTMLInputElement | null} */ (
+      document.querySelector(selector)
+    );
+    return node && reader.visible(node) ? node : null;
+  };
+  const country = find(identifyCountry);
+  const root = country?.closest("form");
+  let expected;
+  const read = () => {
+    const phone = find(identifyPhone);
+    const countryField = country && reader.field(country);
+    const phoneField = phone && reader.field(phone);
+    return {
+      label:
+        countryField?.public.filled && !countryField.public.invalid
+          ? String(countryField.raw || "")
+          : "",
+      number:
+        phoneField?.public.filled && !phoneField.public.invalid
+          ? JobsProfileAnswers.nationalPhoneNumber(phone.value)
+          : "",
+    };
+  };
+  const current = () => live() && find(identifyCountry) === country;
+  const blocker = () => {
+    if (find(identifyError)?.textContent.trim()) return "form-error";
+    if (!country && !find(identifyCountry)) return null;
+    if (!current()) return "complete-required";
+    const { label, number } = read();
+    if (!label || !number) return "complete-required";
+    return expected && (expected.label !== label || expected.number !== number)
+      ? "complete-manually"
+      : null;
+  };
+  if (!root || !find(identifyPhone)) return blocker;
+  const initial = read();
+  if (initial.label && initial.number) {
+    expected = initial;
+    return blocker;
+  }
+  const profile = await getProfile();
+  if (!current()) return blocker;
+  const answers = JobsProfileAnswers;
+  const number = profile?.contactData?.phoneNumber;
+  const phone = find(identifyPhone);
+  const code = profile && answers.phoneCountrySpec(profile);
+  if (!number || !code || !phone) return blocker;
+  await JobsFormPipeline.within(
+    { root, canProceed: current, ledger: JobsFormPipeline.ledger(root) },
+    () =>
+      JobsFormPipeline.bind([
+        {
+          name: "phone-country",
+          find: () => (find(identifyPhone) === phone ? country : null),
+          answer: () =>
+            !read().label &&
+            (!phone.value.trim() ||
+              answers.nationalPhoneNumber(phone.value) ===
+                answers.nationalPhoneNumber(number))
+              ? code
+              : null,
+        },
+        {
+          name: "phone-national",
+          find: () => find(identifyPhone),
+          answer: (node) => {
+            const { label } = read();
+            return !node.value.trim() &&
+              label &&
+              JobsOptionMatch.pick([label], code)
+              ? answers.nationalPhoneNumber(number, label)
+              : null;
+          },
+        },
+      ]),
+  );
+  expected = read();
+  return blocker;
+}
 // Each iCIMS page runs as one page pipeline: declared Profile facts, history
 // and disclosures, then the rules (work authorization, sponsorship, age,
 // veteran status and the questions page), AI for remaining required answers,
@@ -486,6 +571,7 @@ async function icimsRunApplication({
       kind: "identify",
       pageKey: icimsIdentifyPageKey,
       button: 'input#enterEmailSubmitButton[type="submit"]',
+      prepareIdentification: (live) => icimsIdentifyDetails(getProfile, live),
       fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [

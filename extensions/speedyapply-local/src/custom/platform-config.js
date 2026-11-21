@@ -245,6 +245,7 @@ export function initializePlatformConfig() {
       // while aria-label often contains only an internal key (e.g. FirstName).
       // Read only the local prefix, never another control's label or value.
       question(node, grouped, ctx) {
+        if (node.matches(structure.icims.identifyPhone)) return "Phone Number";
         if (!/^\/forms\/?$/.test(ctx.doc.location.pathname)) return;
         let target = node;
         if (grouped && node.matches('input[type="radio"]') && node.name)
@@ -349,7 +350,11 @@ export function initializePlatformConfig() {
       cleanLabel: (label) => label.replace(/^Error\s*:\s*/i, ""),
       required: (node) =>
         node.getAttribute("i_required") === "true" ||
-        node.classList.contains("iCIMS_Forms_RequiredField"),
+        node.classList.contains("iCIMS_Forms_RequiredField") ||
+        (node.matches(structure.icims.identifyPhone) &&
+          !!node
+            .closest(".country-phone-group")
+            ?.querySelector(structure.icims.identifyCountry)),
       // iCIMS renders an anchor as the visible control, backed by a hidden native
       // select. Read the committed selection, not the search input.
       combobox(node) {
@@ -891,6 +896,11 @@ export function initializePlatformConfig() {
           "(.//input[(@type='button' or @type='submit') and normalize-space(@value)='Submit'] | .//button[normalize-space(.)='Submit'])[last()]",
         nextXPath: "//input[@type='submit' and contains(@class,'Primary')]",
         questionsNext: "#quesp_form_submit_i",
+        identifyCountry:
+          'form#enterEmailForm .country-phone-group a#dropdown[role="combobox"][aria-required="true"]',
+        identifyPhone:
+          'form#enterEmailForm .country-phone-group input#phoneNumber[autocomplete="tel-national"]',
+        identifyError: "#iCIMS_ErrorMessage_login",
       },
       indeed: {
         root: "form",

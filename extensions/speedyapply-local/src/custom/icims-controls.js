@@ -79,20 +79,34 @@ export function initializeIcimsControls() {
       const inputs =
         container?.querySelectorAll('input:not([type="hidden"])') || [];
       const lists = container?.querySelectorAll("ul") || [];
+      const list = lists.length === 1 ? lists[0] : null;
+      // The sign-in country picker uses the same popup, with a hidden text
+      // input keyed to the list's name and ISO country values in its options.
+      const countryInput = node.matches("a#dropdown[role=combobox]")
+        ? /** @type {HTMLInputElement | null} */ (
+            host.querySelector('input#selectedCountryCode[aria-hidden="true"]')
+          )
+        : null;
       return {
         node,
         host,
         select,
         container,
         input: inputs.length === 1 ? inputs[0] : null,
-        list: lists.length === 1 ? lists[0] : null,
+        list,
+        backing:
+          select ||
+          (countryInput?.name &&
+          countryInput.name === list?.getAttribute("name")
+            ? countryInput
+            : null),
       };
     }
     function isControl(node) {
       if (dateParts(node)) return true;
       const control = parts(node);
       return (
-        !!control && (!!control.select || node.id.endsWith("_icimsDropdown"))
+        !!control && (!!control.backing || node.id.endsWith("_icimsDropdown"))
       );
     }
     function find(scope = document) {
@@ -196,16 +210,25 @@ export function initializeIcimsControls() {
     function value(node) {
       if (dateParts(node)) return dateValue(node);
       const control = parts(node);
-      const select = control?.select;
-      if (!select?.value || ["-1", "-999"].includes(select.value)) return "";
+      const backing = control?.backing;
+      if (!backing?.value || ["-1", "-999"].includes(backing.value)) return "";
+      const { select } = control;
+      const display = node.querySelector(".dropdown-text");
+      if (display?.querySelector(".dropdown-placeholder")) return "";
+      if (!select) {
+        const matches = options(control).filter(
+          (option) => option.getAttribute("value") === backing.value,
+        );
+        if (matches.length !== 1 || !display) return "";
+        const label = optionLabel(matches[0]);
+        return normalize(display.textContent) === normalize(label) ? label : "";
+      }
       const selected = text(select.selectedOptions[0]?.textContent);
       // AJAX initialization can reset the visible widget to its placeholder while
       // leaving the backing select populated. That is not a committed selection:
       // dependent fields (for example State after Country) still have no choices.
       // Older variants without this display element retain their original readback.
-      const display = node.querySelector(".dropdown-text");
       if (!display) return selected;
-      if (display.querySelector(".dropdown-placeholder")) return "";
       const caption = normalize(display.textContent);
       if (caption === normalize(selected)) return selected;
       // Search results may display their short value after selecting a longer
@@ -224,7 +247,7 @@ export function initializeIcimsControls() {
       return selected;
     }
     function question(control) {
-      const { node, select, host } = control;
+      const { node, select, backing, host } = control;
       const labelledBy = text(node.getAttribute("aria-labelledby"))
         .split(" ")
         .filter(Boolean)
@@ -232,6 +255,9 @@ export function initializeIcimsControls() {
         .join(" ");
       return text(
         labelledBy ||
+          (backing && !select
+            ? host.parentElement?.querySelector("label")?.textContent
+            : "") ||
           node.getAttribute("aria-label") ||
           [...(select?.labels || [])]
             .map((label) => label.textContent)
@@ -245,7 +271,7 @@ export function initializeIcimsControls() {
       const item = cache.get(node),
         control = parts(node);
       return item &&
-        control?.select === item.select &&
+        control?.backing === item.backing &&
         control?.list === item.list &&
         question(control) === item.question
         ? item.options
@@ -306,18 +332,19 @@ export function initializeIcimsControls() {
       const control = parts(node);
       if (!control) return null;
       const label = question(control),
+        committed = value(node),
         group = [
           ...new Set(
             [
               node,
-              control.select,
+              control.backing,
               control.container,
               ...(control.container?.querySelectorAll("input,ul,li") || []),
             ].filter(Boolean),
           ),
         ];
       const required =
-        [node, control.select]
+        [node, control.backing]
           .filter(Boolean)
           .some(
             (item) =>
@@ -338,23 +365,29 @@ export function initializeIcimsControls() {
             )),
       );
       const disabled =
-        !!control.select?.disabled ||
+        !!control.backing?.disabled ||
         node.getAttribute("aria-disabled") === "true";
       return {
         type: "combobox",
         question: label,
-        value: value(node),
+        value: committed,
+        ...(!control.select &&
+        control.backing?.value &&
+        !["-1", "-999"].includes(control.backing.value) &&
+        !committed
+          ? { commitState: /** @type {const} */ ("unconfirmed") }
+          : {}),
         group,
         required,
         dependsOn: dependencies(control),
         requiredKnown:
-          !!control.select || required || node.hasAttribute("aria-required"),
+          !!control.backing || required || node.hasAttribute("aria-required"),
         invalid,
         disabled,
-        readable: !!control.select,
+        readable: !!control.backing,
         supported: !!(
-          control.select &&
-          !control.select.multiple &&
+          control.backing &&
+          !control.select?.multiple &&
           control.input &&
           control.list &&
           label &&
@@ -378,6 +411,7 @@ export function initializeIcimsControls() {
       ].filter(
         (option) =>
           option.getAttribute("dropdown-index") !== "-1" &&
+          option.getAttribute("dropdown-result") !== "-1" &&
           option.getAttribute("aria-disabled") !== "true",
       );
     const optionLabel = (option) =>
@@ -453,8 +487,8 @@ export function initializeIcimsControls() {
       const note = (type, detail) => JobsDiagnostics?.note(type, node, detail);
       note("option_requested", answer);
       if (
-        !control?.select ||
-        control.select.multiple ||
+        !control?.backing ||
+        control.select?.multiple ||
         !wanted ||
         !control.input ||
         !control.list
@@ -477,13 +511,13 @@ export function initializeIcimsControls() {
         question(control) === initialQuestion &&
         node.isConnected &&
         control.input.isConnected &&
-        control.select.isConnected &&
+        control.backing.isConnected &&
         visible(node) &&
-        !control.select.disabled &&
+        !control.backing.disabled &&
         node.getAttribute("aria-disabled") !== "true" &&
         parts(node)?.input === control.input &&
         parts(node)?.list === control.list &&
-        parts(node)?.select === control.select;
+        parts(node)?.backing === control.backing;
       if (!current()) return null;
       if (normalize(previous) === wanted) {
         note("option_verified", answer);
@@ -493,7 +527,7 @@ export function initializeIcimsControls() {
       const findOption = () =>
         current() ? exactOption(control, answer, true) : null;
       control.input.addEventListener("input", userEdit);
-      control.select.addEventListener("change", userEdit);
+      control.backing.addEventListener("change", userEdit);
       try {
         let option = findOption();
         if (!option) {
@@ -546,19 +580,21 @@ export function initializeIcimsControls() {
         return committed ? node : null;
       } finally {
         control.input.removeEventListener("input", userEdit);
-        control.select.removeEventListener("change", userEdit);
+        control.backing.removeEventListener("change", userEdit);
       }
     }
     // The field's own catalog: the backing select lists every option, loaded or not.
     const catalog = (control) =>
-      [...control.select.options]
-        .filter(
-          (option) =>
-            option.value &&
-            !["-1", "-999"].includes(option.value) &&
-            !option.disabled,
-        )
-        .map((option) => text(option.textContent));
+      !control.select
+        ? options(control).map(optionLabel)
+        : [...control.select.options]
+            .filter(
+              (option) =>
+                option.value &&
+                !["-1", "-999"].includes(option.value) &&
+                !option.disabled,
+            )
+            .map((option) => text(option.textContent));
     // One transaction: the rule picks from the catalog and that label is
     // searched once and committed. A remote search whose catalog is not loaded
     // types the term once; the rule picks among its results, and the listed
@@ -576,8 +612,8 @@ export function initializeIcimsControls() {
       if (dateParts(node) || typeof pickLabel !== "function") return null;
       const control = parts(node);
       if (
-        !control?.select ||
-        control.select.multiple ||
+        !control?.backing ||
+        control.select?.multiple ||
         !control.input ||
         !control.list
       )
@@ -590,11 +626,11 @@ export function initializeIcimsControls() {
         node.ownerDocument.location.href === url &&
         question(control) === initialQuestion &&
         visible(node) &&
-        !control.select.disabled &&
+        !control.backing.disabled &&
         node.getAttribute("aria-disabled") !== "true" &&
         parts(node)?.input === control.input &&
         parts(node)?.list === control.list &&
-        parts(node)?.select === control.select;
+        parts(node)?.backing === control.backing;
       const pickVisible = () =>
         current()
           ? pickLabel(
@@ -648,8 +684,8 @@ export function initializeIcimsControls() {
       if (dateParts(node)) return [];
       const control = parts(node);
       if (
-        !control?.select ||
-        control.select.multiple ||
+        !control?.backing ||
+        control.select?.multiple ||
         !control.input ||
         !control.list
       )
@@ -662,20 +698,20 @@ export function initializeIcimsControls() {
         question(control) === initialQuestion &&
         visible(node) &&
         control.input.isConnected &&
-        control.select.isConnected &&
-        !control.select.disabled &&
+        control.backing.isConnected &&
+        !control.backing.disabled &&
         node.getAttribute("aria-disabled") !== "true" &&
         parts(node)?.input === control.input &&
         parts(node)?.list === control.list &&
-        parts(node)?.select === control.select;
+        parts(node)?.backing === control.backing;
       if (!current()) return [];
       // Non-search iCIMS lists are already loaded. Read their own list without
       // opening optional Prefix/Suffix before reaching required questions below.
-      if (control.select.getAttribute("icimsdropdown-search") === "0") {
+      if (control.select?.getAttribute("icimsdropdown-search") === "0") {
         const answers = listedOptions(control);
         if (answers) {
           cache.set(node, {
-            select: control.select,
+            backing: control.backing,
             list: control.list,
             question: question(control),
             options: answers,
@@ -722,7 +758,7 @@ export function initializeIcimsControls() {
         }
         const answers = labels.map((label) => ({ label, value: label }));
         cache.set(node, {
-          select: control.select,
+          backing: control.backing,
           list: control.list,
           question: question(control),
           options: answers,
