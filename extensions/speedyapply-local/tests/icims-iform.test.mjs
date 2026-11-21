@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import {
+  icimsIformStep,
+  inspectIcimsIform,
+} from "../src/custom/icims-iform-step.js";
 
 const read = (name) =>
   readWithDependencies(new URL("../" + name, import.meta.url), "utf8");
@@ -31,6 +35,36 @@ const radio = (caption, name) =>
 const section = (title, html) =>
   `<table><tbody><tr><td><strong>${title}</strong></td></tr><tr><td>${html}</td></tr></tbody></table>`;
 const date = `<span class="iCIMS_Forms_DateOnlyField customFieldContainer"><select class="iCIMS_Forms_MonthInput" i_required="true"><option value="0"></option><option value="05">May</option></select><select class="iCIMS_Forms_DayInput" i_required="true"><option value="0"></option><option value="1">1</option></select><input class="iCIMS_Forms_YearInput" i_required="true"></span>`;
+const portalUrl = "https://careers-fixture.icims.com/jobs/1/example/form";
+const formUrl = "https://fixture.icims.com/forms?form=example";
+
+function portalProgress(
+  t,
+  {
+    forms = "1/2",
+    step = "2 of 2",
+    frameUrl = formUrl,
+    sectionName = "Job Specific Forms",
+    extra = "",
+  } = {},
+) {
+  const { window } = new JSDOM(
+    `<ol><li title="${sectionName} (Current Step)">
+       <span>Step ${step}. ${sectionName}(Current Step)</span>
+     </li></ol>
+     <div>${sectionName} (${forms})</div>
+     ${extra}
+     <iframe id="icims_formFrame" src="${frameUrl}"></iframe>`,
+    { url: portalUrl, runScripts: "outside-only" },
+  );
+  t.after(() => window.close());
+  return window.eval(`(${inspectIcimsIform.toString()})`)(
+    formUrl,
+    portalUrl,
+    "1",
+    "fixture.icims.com",
+  );
+}
 
 function fixture(
   t,
@@ -38,6 +72,9 @@ function fixture(
   {
     path = "/forms",
     autoClickNextPage = true,
+    autoSubmit = false,
+    portal = {},
+    verificationPortal,
     buttons = '<button type="submit">Submit</button>',
     profile = {
       nameData: { firstName: "Example", lastName: "Applicant" },
@@ -46,6 +83,10 @@ function fixture(
     },
   } = {},
 ) {
+  const step = portalProgress(t, portal).step;
+  const verifiedStep = verificationPortal
+    ? portalProgress(t, verificationPortal).step
+    : step;
   const w = new JSDOM(`<form>${html}${buttons}</form>`, {
     url: "https://fixture.icims.com" + path,
     runScripts: "outside-only",
@@ -57,11 +98,14 @@ function fixture(
     phases = [],
     requests = [];
   let submits = 0;
+  let stepReads = 0;
   w.chrome = {
     runtime: {
       id: "fixture",
       onMessage: { addListener() {} },
       sendMessage: async (message) => {
+        if (message.type === "jobs:icims-iform-step")
+          return { data: stepReads++ === 0 ? step : verifiedStep };
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         if (message.type === "jobs:review-present") return { ok: true };
@@ -118,7 +162,7 @@ function fixture(
       await w.icimsRunApplication({
         getProfile: async () => profile,
         setMessage: (p) => phases.push(p),
-        autofillSettings: { autoClickNextPage, autoSubmit: false },
+        autofillSettings: { autoClickNextPage, autoSubmit },
         accountSettings: {},
         ctx: { isInvalid: false },
       });
@@ -159,6 +203,153 @@ test("IForm respects automatic-next off even when its Submit is available", asyn
   await f.run();
   assert.equal(f.submits(), 0);
   assert.equal(f.phases.includes("ready-next"), true);
+});
+
+test("last IForm holds final Submit even with automatic Next enabled", async (t) => {
+  const f = fixture(
+    t,
+    field(
+      "Signature",
+      '<input type="checkbox" id="icims_f_signature" class="iCIMS_Forms_Qsignature" aria-label="Signature" required checked>',
+    ),
+    { portal: { forms: "2/2" } },
+  );
+  await f.run();
+  assert.equal(f.doc.querySelector("#icims_f_signature").checked, true);
+  assert.equal(f.submits(), 0);
+  assert.ok(f.phases.includes("ready-submit"));
+  assert.ok(!f.phases.includes("awaiting-transition"));
+});
+
+test("confirmed final IForm uses automatic Submit independently of Next", async (t) => {
+  const f = fixture(
+    t,
+    field("First Name", '<input value="Existing" required>'),
+    {
+      autoClickNextPage: false,
+      autoSubmit: true,
+      portal: { forms: "2/2" },
+    },
+  );
+  await f.run();
+  assert.equal(f.submits(), 1);
+  assert.ok(f.phases.includes("submitting"));
+  assert.ok(!f.phases.includes("awaiting-transition"));
+});
+
+test("last IForm can still continue to a later portal step", async (t) => {
+  const f = fixture(
+    t,
+    field("First Name", '<input value="Existing" required>'),
+    {
+      portal: { forms: "1/1", step: "2 of 3" },
+    },
+  );
+  await f.run();
+  assert.equal(f.submits(), 1);
+  assert.ok(f.phases.includes("awaiting-transition"));
+});
+
+test("one unambiguous non-final counter is enough to continue", async (t) => {
+  for (const portal of [
+    { forms: "1/2", step: "" },
+    { forms: "", step: "2 of 4" },
+    { forms: "1/2", sectionName: "Portal Specific Forms" },
+  ]) {
+    const f = fixture(
+      t,
+      field("First Name", '<input value="Existing" required>'),
+      {
+        portal,
+      },
+    );
+    await f.run();
+    assert.equal(f.submits(), 1);
+    assert.ok(f.phases.includes("awaiting-transition"));
+  }
+});
+
+test("ambiguous or stale portal progress permits filling without a click", async (t) => {
+  for (const portal of [
+    { forms: "2/2", extra: "<div>Job Specific Forms (1/2)</div>" },
+    { forms: "3/2", step: "2 of 4" },
+    {
+      forms: "1/2",
+      extra: "<li>Step 1 of 2. Job Specific Forms(Current Step)</li>",
+    },
+    { forms: "2/2", step: "unavailable" },
+    { forms: "", step: "2 of 2" },
+    { forms: "2/2", frameUrl: formUrl + "-other" },
+  ]) {
+    const f = fixture(
+      t,
+      section(
+        "PERSONAL",
+        field("First Name", '<input aria-label="FirstName" required>'),
+      ),
+      {
+        autoSubmit: true,
+        portal,
+      },
+    );
+    await f.run();
+    assert.equal(
+      f.doc.querySelector('input[aria-label="FirstName"]').value,
+      "Example",
+    );
+    assert.equal(f.submits(), 0);
+    assert.ok(f.phases.includes("page-complete"));
+  }
+});
+
+test("worker requires the exact IForm document, current tab and unambiguous portal", async (t) => {
+  const sender = {
+    frameId: 3,
+    documentId: "live-iform",
+    url: formUrl,
+    tab: { id: 9, url: portalUrl },
+  };
+  const top = { frameId: 0, result: { top: true } };
+  const portal = {
+    frameId: 2,
+    result: { ...portalProgress(t, { forms: "2/2" }), top: false },
+  };
+  const source = {
+    frameId: 3,
+    documentId: "live-iform",
+    result: { source: true },
+  };
+  const scripting = (frames) => ({
+    async executeScript(options) {
+      assert.deepEqual(options.target, { tabId: 9, allFrames: true });
+      assert.equal(options.func, inspectIcimsIform);
+      return frames;
+    },
+  });
+  assert.equal(
+    await icimsIformStep(sender, scripting([top, portal, source])),
+    "submit",
+  );
+  for (const frames of [
+    [top, portal, { ...source, documentId: "old-iform" }],
+    [{ ...top, result: { top: false } }, portal, source],
+    [top, portal, source, { ...portal, frameId: 5 }],
+    [top, portal, source, { ...source, frameId: 5, documentId: "same-url" }],
+  ])
+    assert.equal(await icimsIformStep(sender, scripting(frames)), null);
+});
+
+test("IForm rechecks progress before pressing an initially intermediate button", async (t) => {
+  const f = fixture(
+    t,
+    field("First Name", '<input value="Existing" required>'),
+    {
+      verificationPortal: { forms: "2/2" },
+    },
+  );
+  await f.run();
+  assert.equal(f.submits(), 0);
+  assert.ok(!f.phases.includes("awaiting-transition"));
 });
 
 test("IForm clicks only the bottom Submit and leaves Save & Return Later alone", async (t) => {

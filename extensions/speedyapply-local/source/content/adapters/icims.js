@@ -402,23 +402,38 @@ async function icimsRunApplication({
   });
   // Cross-origin IForms receive their own content script. Run their fields
   // in that document; the portal wrapper cannot own the inner form's answers.
-  // IForm uses Submit to save the current form and continue the portal flow.
+  // Both intermediate and final IForms say Submit. Only the enclosing portal's
+  // stage and form counters establish which automatic setting applies.
   if (/^\/forms\/?$/.test(window.location.pathname)) {
     jobsWaitForXPathNodes(JobsPlatformConfig.structure.icims.iformXPath).then(
-      () => {
+      async () => {
         const root = JobsPlatformConfig.root(document, "icims");
-        return (
-          root &&
-          run(null, {
-            root,
-            action: autofillSettings.autoClickNextPage ? "next" : "fill",
-            stopBefore: "next",
-            target:
-              jobsFindXPath(
-                JobsPlatformConfig.structure.icims.iformNextXPath,
-              ) || undefined,
-          })
-        );
+        if (!root) return;
+        const readStep = async () => {
+          const result = await chrome.runtime
+            .sendMessage({ type: "jobs:icims-iform-step" })
+            .catch(() => null);
+          if (result?.data === "next" || result?.data === "submit")
+            return result.data;
+        };
+        const step = await readStep();
+        if (context?.isInvalid || !root.isConnected) return;
+        const allowed =
+          step === "next"
+            ? autofillSettings.autoClickNextPage
+            : step === "submit" && autofillSettings.autoSubmit;
+        return run(null, {
+          root,
+          action: allowed ? step : "fill",
+          stopBefore: step,
+          target:
+            jobsFindXPath(JobsPlatformConfig.structure.icims.iformNextXPath) ||
+            undefined,
+          verifyNavigation: async (action) => {
+            if ((await readStep()) !== action)
+              throw Error("iCIMS 表单进度已变化，请检查当前步骤");
+          },
+        });
       },
     );
     return;

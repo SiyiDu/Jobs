@@ -546,6 +546,7 @@ export function initializeAutomaticFill() {
       recover = false,
       resume = false,
       navigation,
+      verifyNavigation,
       onReviewCheck = (_check) => {},
     }) {
       const reader = createAttemptReader(root, controller.signal);
@@ -695,12 +696,17 @@ export function initializeAutomaticFill() {
           !hold &&
           !book.handedOver() &&
           !employmentHeldPreparation
-        )
+        ) {
+          if (verifyNavigation) {
+            await verifyNavigation(action);
+            assertCurrent();
+          }
           await JobsSubmissionGuard?.beforeNavigate(
             action,
             root,
             target || document.querySelector(selector),
           );
+        }
       };
       // The step the person confirmed (approve), pinned to the click: its
       // action, whether a key press sent it, and whom to tell if it changed.

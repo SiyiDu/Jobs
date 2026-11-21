@@ -1,5 +1,6 @@
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { applicationSender } from "../src/custom/application-sender.js";
+import { icimsIformStep } from "../src/custom/icims-iform-step.js";
 import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
 import { ANSWER_PROTOCOL } from "../src/custom/answer-proof.js";
 import { saveResponses, reconfirmResponses } from "./saved-responses.js";
@@ -53,6 +54,7 @@ export async function handle(message, sender) {
   sender = await applicationSender(sender);
   if (!sender) throw Error("Application tab required");
   const id = sender.tab.id;
+  if (message.type === "jobs:icims-iform-step") return icimsIformStep(sender);
   if (
     [
       "jobs:receipt-context-observed",
@@ -343,6 +345,7 @@ const types = new Set([
   "jobs:applied-status-observed",
   "jobs:submitted-notice-observed",
   "jobs:job-title-observed",
+  "jobs:icims-iform-step",
   "getAutofillConfig",
   "storeJobDetails",
   "saveApplication",
