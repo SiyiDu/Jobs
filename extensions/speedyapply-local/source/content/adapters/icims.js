@@ -6,6 +6,7 @@ import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { inspectIcimsProgress } from "../../../src/custom/icims-progress.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -400,6 +401,24 @@ async function icimsRunApplication({
     target:
       jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || undefined,
   });
+  const runNumberedStep = async (root, target, readStep) => {
+    const step = (await readStep()) || undefined;
+    if (context?.isInvalid || (root && !root.isConnected)) return;
+    const allowed =
+      step === "next"
+        ? autofillSettings.autoClickNextPage
+        : step === "submit" && autofillSettings.autoSubmit;
+    return run(null, {
+      root,
+      target,
+      action: allowed ? step : "fill",
+      stopBefore: step,
+      verifyNavigation: async (action) => {
+        if ((await readStep()) !== action)
+          throw Error("iCIMS 表单进度已变化，请检查当前步骤");
+      },
+    });
+  };
   // Cross-origin IForms receive their own content script. Run their fields
   // in that document; the portal wrapper cannot own the inner form's answers.
   // Both intermediate and final IForms say Submit. Only the enclosing portal's
@@ -416,24 +435,12 @@ async function icimsRunApplication({
           if (result?.data === "next" || result?.data === "submit")
             return result.data;
         };
-        const step = await readStep();
-        if (context?.isInvalid || !root.isConnected) return;
-        const allowed =
-          step === "next"
-            ? autofillSettings.autoClickNextPage
-            : step === "submit" && autofillSettings.autoSubmit;
-        return run(null, {
+        return runNumberedStep(
           root,
-          action: allowed ? step : "fill",
-          stopBefore: step,
-          target:
-            jobsFindXPath(JobsPlatformConfig.structure.icims.iformNextXPath) ||
+          jobsFindXPath(JobsPlatformConfig.structure.icims.iformNextXPath) ||
             undefined,
-          verifyNavigation: async (action) => {
-            if ((await readStep()) !== action)
-              throw Error("iCIMS 表单进度已变化，请检查当前步骤");
-          },
-        });
+          readStep,
+        );
       },
     );
     return;
@@ -510,16 +517,17 @@ async function icimsRunApplication({
     },
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_QuestionsPage')]`).then(
-    () =>
-      run(null, {
-        root:
-          /** @type {HTMLInputElement} */ (
-            document.getElementById("quesp_form_submit_i")
-          )?.form || undefined,
-        action: autofillSettings.autoClickNextPage ? "next" : "fill",
-        stopBefore: "next",
-        selector: JobsPlatformConfig.structure.icims.questionsNext,
-      }),
+    () => {
+      const target = /** @type {HTMLInputElement | null} */ (
+        document.querySelector(JobsPlatformConfig.structure.icims.questionsNext)
+      );
+      const root = target?.form || undefined;
+      return runNumberedStep(root, target || undefined, () =>
+        root && target.isConnected && target.form === root
+          ? inspectIcimsProgress().step
+          : null,
+      );
+    },
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_EEOPage')]`).then(() =>
     run((profile) => icimsFillDisclosures(profile.employmentData), next()),

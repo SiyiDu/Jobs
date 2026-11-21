@@ -6,8 +6,8 @@ import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import {
   icimsIformStep,
-  inspectIcimsIform,
-} from "../src/custom/icims-iform-step.js";
+  inspectIcimsProgress,
+} from "../src/custom/icims-progress.js";
 
 const read = (name) =>
   readWithDependencies(new URL("../" + name, import.meta.url), "utf8");
@@ -18,6 +18,7 @@ const scripts = await Promise.all(
     "profile-answers",
     "control-fields",
     "icims-controls",
+    "icims-progress",
     "form-pipeline",
     "answer-memory",
     "review-presenter",
@@ -58,12 +59,12 @@ function portalProgress(
     { url: portalUrl, runScripts: "outside-only" },
   );
   t.after(() => window.close());
-  return window.eval(`(${inspectIcimsIform.toString()})`)(
+  return window.eval(`(${inspectIcimsProgress.toString()})`)({
     formUrl,
-    portalUrl,
-    "1",
-    "fixture.icims.com",
-  );
+    topUrl: portalUrl,
+    jobId: "1",
+    tenant: "fixture.icims.com",
+  });
 }
 
 function fixture(
@@ -75,6 +76,8 @@ function fixture(
     autoSubmit = false,
     portal = {},
     verificationPortal,
+    progressMarkup = "",
+    beforeProfile,
     buttons = '<button type="submit">Submit</button>',
     profile = {
       nameData: { firstName: "Example", lastName: "Applicant" },
@@ -87,7 +90,7 @@ function fixture(
   const verifiedStep = verificationPortal
     ? portalProgress(t, verificationPortal).step
     : step;
-  const w = new JSDOM(`<form>${html}${buttons}</form>`, {
+  const w = new JSDOM(`${progressMarkup}<form>${html}${buttons}</form>`, {
     url: "https://fixture.icims.com" + path,
     runScripts: "outside-only",
   }).window;
@@ -160,7 +163,10 @@ function fixture(
     submits: () => submits,
     async run() {
       await w.icimsRunApplication({
-        getProfile: async () => profile,
+        getProfile: async () => {
+          beforeProfile?.(doc);
+          return profile;
+        },
         setMessage: (p) => phases.push(p),
         autofillSettings: { autoClickNextPage, autoSubmit },
         accountSettings: {},
@@ -322,7 +328,7 @@ test("worker requires the exact IForm document, current tab and unambiguous port
   const scripting = (frames) => ({
     async executeScript(options) {
       assert.deepEqual(options.target, { tabId: 9, allFrames: true });
-      assert.equal(options.func, inspectIcimsIform);
+      assert.equal(options.func, inspectIcimsProgress);
       return frames;
     },
   });
@@ -345,6 +351,85 @@ test("IForm rechecks progress before pressing an initially intermediate button",
     field("First Name", '<input value="Existing" required>'),
     {
       verificationPortal: { forms: "2/2" },
+    },
+  );
+  await f.run();
+  assert.equal(f.submits(), 0);
+  assert.ok(!f.phases.includes("awaiting-transition"));
+});
+
+function questions(t, progressMarkup, options = {}) {
+  return fixture(
+    t,
+    `<div class="iCIMS_QuestionsPage">
+      <label>First Name<input value="Existing" required></label>
+    </div>`,
+    {
+      path: "/jobs/1/example/questions?in_iframe=1",
+      buttons: '<input id="quesp_form_submit_i" type="submit" value="Submit">',
+      progressMarkup: `<ol>${progressMarkup}</ol>`,
+      ...options,
+    },
+  );
+}
+
+test("last iCIMS Questions step holds Submit when only automatic Next is enabled", async (t) => {
+  const f = questions(
+    t,
+    "<li>Step 3 of 3. Job Specific Questions(Current Step)</li>",
+  );
+  await f.run();
+  assert.equal(f.submits(), 0);
+  assert.ok(f.phases.includes("ready-submit"));
+  assert.ok(!f.phases.includes("awaiting-transition"));
+});
+
+test("iCIMS Candidate Questions can continue to a later portal step", async (t) => {
+  const f = questions(
+    t,
+    `<li>Step 4 of 5. Candidate Questions(Current Step)</li>
+     <li>Step 5 of 5. Portal Specific Forms(Incomplete Step)</li>`,
+  );
+  await f.run();
+  assert.equal(f.submits(), 1);
+  assert.ok(f.phases.includes("awaiting-transition"));
+});
+
+test("last iCIMS Questions step uses automatic Submit independently of Next", async (t) => {
+  const f = questions(
+    t,
+    "<li>Step 3 of 3. Job Specific Questions(Current Step)</li>",
+    { autoClickNextPage: false, autoSubmit: true },
+  );
+  await f.run();
+  assert.equal(f.submits(), 1);
+  assert.ok(f.phases.includes("submitting"));
+});
+
+test("iCIMS Questions fill without a click when progress is missing or conflicting", async (t) => {
+  for (const markup of [
+    "",
+    "<li>Step 4 of 3. Job Specific Questions(Current Step)</li>",
+    "<li>Step 2 of 3. EEO(Current Step)</li>",
+    `<li>Step 2 of 3. Job Specific Questions(Current Step)</li>
+     <li>Step 3 of 3. Job Specific Questions(Current Step)</li>`,
+  ]) {
+    const f = questions(t, markup, { autoSubmit: true });
+    await f.run();
+    assert.equal(f.submits(), 0);
+    assert.ok(f.phases.includes("page-complete"));
+  }
+});
+
+test("iCIMS Questions recheck progress before continuing", async (t) => {
+  const f = questions(
+    t,
+    "<li>Step 2 of 3. Job Specific Questions(Current Step)</li>",
+    {
+      beforeProfile(doc) {
+        doc.querySelector("li").textContent =
+          "Step 3 of 3. Job Specific Questions(Current Step)";
+      },
     },
   );
   await f.run();

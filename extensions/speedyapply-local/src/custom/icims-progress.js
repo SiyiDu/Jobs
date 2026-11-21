@@ -1,26 +1,34 @@
-// Runs in each frame of the sender's tab. The portal owns both progress
-// counters, while its cross-origin IForm only displays a generic Submit.
-export function inspectIcimsIform(formUrl, topUrl, jobId, tenant) {
+// Questions read their own portal progress. IForms supply their binding so
+// this same inspector can run in each frame of the sender's tab.
+/** @param {{formUrl: string, topUrl: string, jobId: string, tenant: string}} [iform] */
+export function inspectIcimsProgress(iform) {
+  const { formUrl, topUrl, jobId, tenant } = iform || {};
   const source = location.href === formUrl;
   const top = window === window.top && location.href === topUrl;
-  const portal = location.pathname.match(
-    /^\/jobs\/(\d+)\/(?:[^/]+\/)?form\/?$/,
-  );
-  if (
-    location.protocol !== "https:" ||
-    portal?.[1] !== jobId ||
-    location.hostname.replace(/^careers-/, "") !== tenant
-  )
-    return { source, top, step: null };
-
-  const frames = document.querySelectorAll("iframe#icims_formFrame");
-  const frame = frames[0];
-  if (
-    frames.length !== 1 ||
-    !(frame instanceof HTMLIFrameElement) ||
-    frame.src !== formUrl
-  )
-    return { source, top, step: null };
+  const result = (step = null) => ({ source, top, step });
+  if (location.protocol !== "https:") return result();
+  if (iform) {
+    const portal = location.pathname.match(
+      /^\/jobs\/(\d+)\/(?:[^/]+\/)?form\/?$/,
+    );
+    if (
+      portal?.[1] !== jobId ||
+      location.hostname.replace(/^careers-/, "") !== tenant
+    )
+      return result();
+    const frames = document.querySelectorAll("iframe#icims_formFrame");
+    const frame = frames[0];
+    if (
+      frames.length !== 1 ||
+      !(frame instanceof HTMLIFrameElement) ||
+      frame.src !== formUrl
+    )
+      return result();
+  } else if (
+    !/^\/jobs\/\d+\/(?:[^/]+\/)?questions\/?$/.test(location.pathname)
+  ) {
+    return result();
+  }
 
   const progress = (selector, pattern) => {
     const entries = new Map();
@@ -29,27 +37,39 @@ export function inspectIcimsIform(formUrl, topUrl, jobId, tenant) {
       if (!match) continue;
       const current = Number(match[1]);
       const total = Number(match[2]);
+      const name = match[3]?.toLowerCase();
       if (current < 1 || current > total || !Number.isSafeInteger(total))
         return null;
-      entries.set(`${current}/${total}`, { current, total });
+      entries.set(`${current}/${total}:${name || ""}`, {
+        current,
+        total,
+        name,
+      });
     }
     if (entries.size > 1) return null;
     return entries.values().next().value;
   };
+  const portalStep = progress(
+    "li,[role=listitem]",
+    /\bStep\s+(\d+)\s+of\s+(\d+)\s*\.?\s*(.*?)\s*\(Current Step\)$/i,
+  );
+  if (portalStep === null) return result();
+  if (!iform) {
+    if (!/^(?:job specific|candidate) questions$/.test(portalStep?.name || ""))
+      return result();
+    return result(portalStep.current < portalStep.total ? "next" : "submit");
+  }
+  if (portalStep && !/^(?:job|portal) specific forms$/.test(portalStep.name))
+    return result();
   const forms = progress(
     "h1,h2,h3,h4,[role=heading],div,span,p",
     /^(?:Job|Portal) Specific Forms\s*\(\s*(\d+)\s*\/\s*(\d+)\s*\)$/i,
   );
-  const portalStep = progress(
-    "li,[role=listitem]",
-    /\bStep\s+(\d+)\s+of\s+(\d+)\s*\.?\s*(?:Job|Portal) Specific Forms\s*\(Current Step\)$/i,
-  );
-  if (forms === null || portalStep === null) return { source, top, step: null };
+  if (forms === null) return result();
   const hasNext = [forms, portalStep].some(
     (counter) => counter && counter.current < counter.total,
   );
-  const step = hasNext ? "next" : forms && portalStep ? "submit" : null;
-  return { source, top, step };
+  return result(hasNext ? "next" : forms && portalStep ? "submit" : null);
 }
 
 /** @param {chrome.runtime.MessageSender} sender */
@@ -73,8 +93,8 @@ export async function icimsIformStep(sender, scripting = chrome.scripting) {
 
     const frames = await scripting.executeScript({
       target: { tabId: sender.tab.id, allFrames: true },
-      func: inspectIcimsIform,
-      args: [source.href, top.href, jobId, tenant],
+      func: inspectIcimsProgress,
+      args: [{ formUrl: source.href, topUrl: top.href, jobId, tenant }],
     });
     const formFrames = frames.filter((frame) => frame.result?.source);
     if (
