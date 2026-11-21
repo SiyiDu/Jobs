@@ -1046,6 +1046,103 @@ test("wrapped radio groups expose their own prompt and keep option captions and 
   }
 });
 
+test("Eightfold reads a named optional checkbox question as one choice set", async () => {
+  const h = harness(
+    `<div id="apply-form-main-content"><form>
+      <div role="group" aria-label="Select any/all areas of interest" aria-required="false">
+        <label><input id="backend" type="checkbox">Backend</label>
+        <label><input id="frontend" type="checkbox">Frontend</label>
+        <label><input id="decline" type="checkbox">Prefer not to answer</label>
+      </div>
+      <fieldset aria-required="true"><legend>Choose all availability windows</legend>
+        <label><input id="morning" type="checkbox" name="availability">Morning</label>
+        <label><input id="evening" type="checkbox" name="availability">Evening</label>
+      </fieldset>
+      <div role="group" aria-label="Confirmations">
+        <label><input id="policy" type="checkbox" required checked>I accept the policy</label>
+        <label><input id="age" type="checkbox" required checked>I confirm my age</label>
+      </div>
+    </form></div>`,
+    { url: "https://fixture.eightfold.ai/careers/apply?pid=1" },
+  );
+  const { doc, w } = h;
+  const reader = w.JobsControlFields.create(
+    doc,
+    () => doc.querySelector("form"),
+    {
+      write: true,
+    },
+  );
+  try {
+    const rows = reader.scan();
+    const [optional, required] = rows.filter(
+      (row) => row.public.type === "select-multiple",
+    );
+    assert.equal(rows.length, 4);
+    assert.equal(optional.public.question, "Select any/all areas of interest");
+    assert.deepEqual(
+      Array.from(optional.public.options, (option) => option.label),
+      ["Backend", "Frontend", "Prefer not to answer"],
+    );
+    assert.equal(optional.public.required, false);
+    assert.equal(optional.public.requiredKnown, true);
+    assert.deepEqual(
+      Array.from(reader.state().blockers, (field) => field.fieldId),
+      [required.public.id],
+    );
+    await reader.apply(required, [required.public.options[0].value]);
+    assert.equal(reader.state().ready, true);
+    assert.equal(doc.querySelector("#morning").checked, true);
+    assert.equal(doc.querySelector("#evening").checked, false);
+    assert.equal(doc.querySelector("#backend").checked, false);
+    assert.equal(doc.querySelector("#policy").checked, true);
+  } finally {
+    h.close();
+  }
+});
+
+test("Eightfold keeps constraints on individual checkboxes with a shared name", async () => {
+  const h = harness(
+    `<form>
+      <fieldset><legend>Confirmations</legend>
+        <label><input id="policy" type="checkbox" name="confirm" required checked>I accept the policy</label>
+        <label><input id="age" type="checkbox" name="confirm" required>I confirm my age</label>
+      </fieldset>
+      <fieldset><legend>Choose all required acknowledgments</legend>
+        <label><input id="safety" type="checkbox" name="ack[]" required checked>I accept the safety terms</label>
+        <label><input id="privacy" type="checkbox" name="ack[]" required>I accept the privacy terms</label>
+      </fieldset>
+      <div role="group" aria-label="Select any/all areas of interest (optional)" aria-required="false">
+        <label><input id="primary" type="checkbox" name="area[]" aria-required="true">Primary area</label>
+        <label><input id="alternate" type="checkbox" name="area[]">Alternate area</label>
+      </div>
+    </form>`,
+    { url: "https://fixture.eightfold.ai/careers/apply?pid=1" },
+  );
+  const { doc, w } = h;
+  const reader = w.JobsControlFields.create(doc, () =>
+    doc.querySelector("form"),
+  );
+  try {
+    const rows = reader.scan();
+    assert.deepEqual(
+      Array.from(rows, (row) => row.public.type),
+      Array(6).fill("checkbox"),
+    );
+    const blocked = (ids) =>
+      ids.map((id) => rows.find((row) => row.node.id === id).public.id);
+    assert.deepEqual(
+      Array.from(reader.state().blockers, (row) => row.fieldId),
+      blocked(["age", "privacy", "primary"]),
+    );
+    for (const id of ["age", "privacy", "primary"])
+      doc.getElementById(id).checked = true;
+    assert.equal(reader.state().ready, true);
+  } finally {
+    h.close();
+  }
+});
+
 test("radio option IDs remain distinct when the website omits every native value attribute", async () => {
   const h = harness(
     ashby(

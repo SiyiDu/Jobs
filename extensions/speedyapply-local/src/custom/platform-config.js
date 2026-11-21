@@ -1036,9 +1036,41 @@ export function initializePlatformConfig() {
     };
     for (const entry of Object.values(structure)) Object.freeze(entry);
     Object.freeze(structure);
+    // A named Eightfold question can use a native fieldset or ARIA group
+    // instead of the separate checkBoxGroup widget.
+    const eightfoldCheckGroup = 'fieldset,[role="group"]';
+    const eightfold = {
+      selectors: eightfoldCheckGroup,
+      choiceGroup(node, ctx) {
+        if (!node.matches(eightfoldCheckGroup)) return null;
+        const question =
+          ctx.textOnly(node.querySelector(":scope > legend")) ||
+          ctx.labelled(node);
+        if (!/\b(?:select|choose|check) (?:any|all)\b/i.test(question))
+          return null;
+        const controls = [
+          ...node.querySelectorAll(
+            'input:not([type="hidden"]),textarea,select,button,[role="checkbox"],[role="radio"],[role="combobox"]',
+          ),
+        ].filter(ctx.visible);
+        // A required checkbox has its own constraint, even with a shared name.
+        if (
+          controls.length < 2 ||
+          controls.some(
+            (control) =>
+              !control.matches('input[type="checkbox"]') ||
+              control.closest(eightfoldCheckGroup) !== node ||
+              control.matches('[required],[aria-required="true"]'),
+          )
+        )
+          return null;
+        return { multiple: true, question };
+      },
+    };
     const entries = /** @type {Array<[string,RegExp,object]>} */ ([
       ["dayforce", /(^|\.)dayforcehcm\.com$/, dayforce],
       ["paylocity", /(^|\.)paylocity\.com$/, paylocity],
+      ["eightfold", /(^|\.)eightfold\.ai$/, eightfold],
       ["workday", /\.(myworkdayjobs|myworkdaysite)\.com$/, workday],
       ["icims", /(^|\.)icims\.com$/, icims],
       ["jazzhr", /(^|\.)(applytojob|theresumator)\.com$/, jazzhr],
