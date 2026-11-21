@@ -195,7 +195,8 @@ export function initializeIcimsControls() {
     }
     function value(node) {
       if (dateParts(node)) return dateValue(node);
-      const select = parts(node)?.select;
+      const control = parts(node);
+      const select = control?.select;
       if (!select?.value || ["-1", "-999"].includes(select.value)) return "";
       const selected = text(select.selectedOptions[0]?.textContent);
       // AJAX initialization can reset the visible widget to its placeholder while
@@ -203,10 +204,21 @@ export function initializeIcimsControls() {
       // dependent fields (for example State after Country) still have no choices.
       // Older variants without this display element retain their original readback.
       const display = node.querySelector(".dropdown-text");
+      if (!display) return selected;
+      if (display.querySelector(".dropdown-placeholder")) return "";
+      const caption = normalize(display.textContent);
+      if (caption === normalize(selected)) return selected;
+      // Search results may display their short value after selecting a longer
+      // label. Require the widget's selected item to agree with the backing select.
+      if (!caption || caption !== normalize(select.value)) return "";
+      const active = options(control).filter(
+        (option) => option.getAttribute("aria-selected") === "true",
+      );
       if (
-        display &&
-        (display.querySelector(".dropdown-placeholder") ||
-          normalize(display.textContent) !== normalize(selected))
+        active.length !== 1 ||
+        active[0].getAttribute("dropdown-index") !==
+          String(select.selectedIndex) ||
+        normalize(optionLabel(active[0])) !== normalize(selected)
       )
         return "";
       return selected;

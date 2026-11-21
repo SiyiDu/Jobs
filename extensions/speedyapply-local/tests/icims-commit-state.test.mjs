@@ -87,6 +87,51 @@ test("native-only writes cannot report completion; a later display reset is visi
   }
 });
 
+test("an iCIMS result can display its selected value instead of its full label", async () => {
+  const street = "100 Example Avenue";
+  const label = street + ", Example City, CA";
+  const h = icimsFixture({ labels: [label], required: true });
+  try {
+    const shown = display(h);
+    const item = h.list.querySelector('[role="option"]');
+    item.addEventListener("click", () => {
+      h.select.selectedOptions[0].value = street;
+      item.setAttribute("aria-selected", "true");
+      shown.textContent = street;
+    });
+    assert.equal(await chooseAnswer(h.trigger, label), h.trigger);
+    const field = () =>
+      h.w.JobsControlFields.create(h.doc)
+        .scan()
+        .find((row) => row.node === h.trigger).public;
+    assert.equal(h.api.value(h.trigger), label);
+    assert.equal(field().filled, true);
+    assert.equal(
+      h.trace.filter((entry) => entry.startsWith("option:click")).length,
+      1,
+    );
+
+    item.setAttribute("dropdown-index", "1");
+    assert.equal(
+      field().filled,
+      false,
+      "A stale highlighted option gives no proof",
+    );
+    item.setAttribute("dropdown-index", "0");
+    shown.textContent = "100";
+    assert.equal(field().filled, false, "A common prefix gives no proof");
+    shown.innerHTML =
+      '<span class="dropdown-placeholder">100 Example Avenue</span>';
+    assert.equal(
+      field().filled,
+      false,
+      "A matching placeholder is still empty",
+    );
+  } finally {
+    h.close();
+  }
+});
+
 const sources = await Promise.all(
   [
     "dom-wait",
