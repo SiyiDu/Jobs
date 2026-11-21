@@ -14,11 +14,6 @@ import {
   handleAnswerWriteFailure,
 } from "./prepare-answers.js";
 import { captureFormDocument } from "./form-context.js";
-import {
-  independentApplication,
-  independentQuestion,
-  independentAnswerReason,
-} from "./answer-restrictions.js";
 import { createDraftReview } from "./draft-review.js";
 import { JobsOperator } from "./operator-state.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
@@ -556,11 +551,7 @@ export function initializeAutomaticFill() {
     }) {
       const reader = createAttemptReader(root, controller.signal);
       const book = JobsFormPipeline.ledger(root);
-      const eligible = automaticFillPolicy(root, reader, book);
-      const canFill = (node, field = null, row = null) =>
-        eligible(node, field) &&
-        !independentApplication(root, reader) &&
-        !independentQuestion(row || reader.field(node));
+      const canFill = automaticFillPolicy(root, reader, book);
       const operation = JobsOperationContext.create({
         root,
         profile,
@@ -591,13 +582,6 @@ export function initializeAutomaticFill() {
       // A fill step can report what it could not complete (an upload never
       // confirmed). Rules, AI and review still run; the step never navigates.
       let hold = null;
-      function handOffIndependentApplication() {
-        if (!independentApplication(root, reader)) return false;
-        flow.block();
-        note("auto_navigation_held", null, independentAnswerReason);
-        setMessage("complete-manually");
-        return true;
-      }
       function toCard(row, options = {}) {
         book.entry(row).card = {
           shape: reviewShape(row),
@@ -641,12 +625,7 @@ export function initializeAutomaticFill() {
         await binding();
         assertCurrent();
         const live = reader.scan().find((item) => item.node === row.node);
-        if (
-          live &&
-          shape(live) === expected &&
-          !live.public.filled &&
-          canFill(live.node, live.public, live)
-        )
+        if (live && shape(live) === expected && !live.public.filled)
           return live;
         note(
           "auto_answer_obsolete",
@@ -716,7 +695,6 @@ export function initializeAutomaticFill() {
           action !== "fill" &&
           !hold &&
           !book.handedOver() &&
-          !independentApplication(root, reader) &&
           !employmentHeldPreparation
         ) {
           if (verifyNavigation) {
@@ -742,7 +720,6 @@ export function initializeAutomaticFill() {
         (next !== confirmed.action ||
           (confirmed.keyboard && next === "submit"));
       async function finish(prepared, canProceed = () => true) {
-        if (handOffIndependentApplication()) return false;
         if (JobsPlatformConfig.appliedStatus(document)) {
           flow.block();
           setMessage("already-applied");
@@ -843,7 +820,6 @@ export function initializeAutomaticFill() {
             beforeReady,
             onVerification: waitForVerification,
           }));
-        if (handOffIndependentApplication()) return false;
         if (!settled) throw Error("页面尚未就绪，请检查校验提示和继续按钮");
         // settle includes navigation authorization and revalidates its snapshot.
         // Keep the accepted barrier and click in one synchronous continuation.
@@ -1071,9 +1047,7 @@ export function initializeAutomaticFill() {
       }
       try {
         flow.move("verifying");
-        if (handOffIndependentApplication()) return false;
         await binding();
-        if (handOffIndependentApplication()) return false;
         flow.move("filling");
         touchPage();
         setMessage("in-progress");
@@ -1103,7 +1077,6 @@ export function initializeAutomaticFill() {
           note("auto_adapter_fill_finished", null);
           await binding();
         }
-        if (handOffIndependentApplication()) return false;
         if (recover || resume) {
           await reader.verify(current);
           assertCurrent();
@@ -1115,7 +1088,7 @@ export function initializeAutomaticFill() {
         }
         let prepared;
         const open = (row) =>
-          canFill(row.node, row.public, row) &&
+          canFill(row.node, row.public) &&
           !row.public.filled &&
           row.public.supported &&
           !row.public.dependencyBlocked &&
@@ -1234,7 +1207,6 @@ export function initializeAutomaticFill() {
         }
         // Request one bounded batch and commit each answer through the shared ledger.
         async function applySupplement(submitted) {
-          if (independentApplication(root, reader)) return;
           // Shared page text is model input; freshness is checked per field below.
           const form = captureFormDocument(root, reader, submitted, book);
           const formContext = form.fields.map(({ question, answer }) => ({
@@ -1274,7 +1246,6 @@ export function initializeAutomaticFill() {
             throw Object.assign(error, { answerRequestFailed: true });
           });
           await binding();
-          if (independentApplication(root, reader)) return;
           flow.move("writing");
           setMessage("ai-filling");
           for (const answer of answers) {
@@ -1451,24 +1422,15 @@ export function initializeAutomaticFill() {
             // before this step can navigate.
             flow.move("scanning");
             assertCurrent();
-            if (handOffIndependentApplication()) return false;
             const written = await fillByRules();
             assertCurrent();
             flow.move("scanning");
             if (written) continue;
             const rows = reader.scan();
-            for (const row of rows) {
-              if (
-                supplement(row) &&
-                independentQuestion(row) &&
-                book.peek(row.node)?.reason !== independentAnswerReason
-              )
-                leave(row, independentAnswerReason);
-            }
             const pending = (row) => {
               const record = book.peek(row.node);
               return (
-                canFill(row.node, row.public, row) &&
+                canFill(row.node, row.public) &&
                 supplement(row) &&
                 !record?.aiTried &&
                 !record?.card &&
@@ -1518,7 +1480,6 @@ export function initializeAutomaticFill() {
             if (!submitted.length) continue;
             await applySupplement(submitted);
           }
-          if (handOffIndependentApplication()) return false;
           if (needsReview()) {
             // Review earlier drafts together with this step's unanswered questions.
             await drafts?.beforeTarget(action, review, target, selector);

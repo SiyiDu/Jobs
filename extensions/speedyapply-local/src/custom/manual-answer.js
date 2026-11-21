@@ -5,11 +5,6 @@ import { JobsControlFields } from "./control-fields.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
-import {
-  independentApplication,
-  independentQuestion,
-  independentAnswerMessage,
-} from "./answer-restrictions.js";
 export var JobsManualAnswer;
 let initialized = false;
 export function initializeManualAnswer() {
@@ -74,16 +69,6 @@ export function initializeManualAnswer() {
       },
     ) {
       active.get(node)?.disconnect();
-      const scope = node.closest("form,[role=form]") || node.ownerDocument;
-      const reader = JobsControlFields.create(node.ownerDocument, () => scope);
-      const restricted = () =>
-        independentApplication(scope, reader) ||
-        independentQuestion(reader.field(node));
-      if (restricted()) {
-        onError(independentAnswerMessage);
-        onState("idle");
-        return null;
-      }
       const dependency = context(node, prompt);
       if (dependency && dependency.active !== true) {
         onError(
@@ -123,6 +108,7 @@ export function initializeManualAnswer() {
         invalidating = false,
         writing = false;
       const events = ["input", "beforeinput", "keydown", "paste"];
+      const scope = node.closest("form") || node.ownerDocument;
       let observer;
       function stop() {
         if (stopped) return;
@@ -148,13 +134,6 @@ export function initializeManualAnswer() {
           node.value !== expected
         ) {
           stop();
-          onState("idle");
-          return false;
-        }
-        if (restricted()) {
-          restore();
-          stop();
-          onError(independentAnswerMessage);
           onState("idle");
           return false;
         }

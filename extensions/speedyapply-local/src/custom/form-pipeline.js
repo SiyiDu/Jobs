@@ -5,11 +5,6 @@ import { JobsControlFields } from "./control-fields.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageCommit } from "./page-commit.js";
 import { fieldOutcome, outcomeReason, takenBy } from "./field-outcome.js";
-import {
-  independentApplication,
-  independentQuestion,
-  independentAnswerReason,
-} from "./answer-restrictions.js";
 export var JobsFormPipeline;
 let initialized = false;
 // About one timer period of a hidden tab under intensive throttling, plus margin.
@@ -377,27 +372,17 @@ export function initializeFormPipeline() {
         )
           throw Error("Page definition update is not confirmed");
         commitRevision = JobsPageCommit?.revision(node);
-        const scope = root || node.form || node.ownerDocument;
-        const reader = JobsControlFields.create(
-          node.ownerDocument,
-          () => scope,
-          { write: true },
-        );
-        if (decider !== "user" && independentApplication(scope, reader))
-          throw Error(independentAnswerReason);
-        const row =
-          decider !== "user" ||
-          answer.checked !== undefined ||
-          answer.value !== undefined
-            ? reader.field(node)
-            : null;
-        if (decider !== "user" && independentQuestion(row))
-          throw Error(independentAnswerReason);
         if (answer.checked !== undefined) {
           // A check goes through the field's setter (a widget's own); one radio
           // of a group, or a native input the scanner does not list, is set
           // with the primitive that setter uses.
-          const radio = node.matches?.('input[type="radio"]');
+          const reader = JobsControlFields.create(
+            root?.ownerDocument || node.ownerDocument,
+            () => root || node.ownerDocument,
+            { write: true },
+          );
+          const row = reader.field(node),
+            radio = node.matches?.('input[type="radio"]');
           if (
             radio
               ? node.checked === answer.checked
@@ -426,6 +411,12 @@ export function initializeFormPipeline() {
             });
           }
         } else if (answer.value !== undefined) {
+          const reader = JobsControlFields.create(
+            root.ownerDocument || root,
+            () => root,
+            { write: true },
+          );
+          const row = reader.field(node);
           if (!row) throw Error("Field changed before writing");
           await reader.apply(row, answer.value, canProceed, {
             replace,
