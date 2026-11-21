@@ -298,9 +298,12 @@ export function initializeTabProfiles() {
       const url = hostedSource || destination;
       let website = await websiteLink(url);
       const embedded = hostedSource ? null : await embeddedPosting(sender);
-      const authoritative = embedded
+      const authoritative = embedded?.sourceUrl
         ? await remoteJob(embedded.url, website?.jobId, embedded.sourceUrl)
-        : await remoteJob(url, website?.jobId);
+        : (await remoteJob(url, website?.jobId)) ||
+          (embedded?.profileUrl &&
+            sender.tab.url === destination &&
+            (await remoteJob(embedded.profileUrl, website?.jobId)));
       if (authoritative)
         website = {
           jobId: authoritative.job_id,

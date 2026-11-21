@@ -65,3 +65,50 @@ test("only the current unique embedded posting can attest its listed parent", as
   ];
   assert.equal(await embeddedPosting(sender), null);
 });
+
+test("a Greenhouse application identifies its employer's redirected posting without exposing frame parameters", async (t) => {
+  const parent = "https://example.com/careers/jobs/1234567";
+  const form =
+    "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1234567&validityToken=private";
+  const request = {
+    tab: { id: 9, url: parent },
+    frameId: 3,
+    documentId: "form",
+    url: form,
+  };
+  const top = { frameId: 0, result: { url: parent } };
+  const current = {
+    frameId: 3,
+    documentId: "form",
+    result: { url: form, direct: true },
+  };
+  let tree = [top, current];
+  const old = globalThis.chrome;
+  globalThis.chrome = { scripting: { executeScript: async () => tree } };
+  t.after(() => (globalThis.chrome = old));
+
+  assert.deepEqual(await embeddedPosting(request), {
+    profileUrl: parent + "?gh_jid=1234567",
+  });
+  assert.equal(await embeddedPosting({ ...request, documentId: "old" }), null);
+  for (const url of [
+    "https://example.com/careers/jobs/9999999",
+    "https://example.com/careers/jobs/1234567?gh_jid=9999999",
+    "https://example.com/careers/all-jobs",
+  ]) {
+    tree = [{ ...top, result: { url } }, current];
+    assert.equal(
+      await embeddedPosting({ ...request, tab: { ...request.tab, url } }),
+      null,
+    );
+  }
+  tree = [
+    top,
+    current,
+    {
+      frameId: 4,
+      result: { url: form.replace("1234567", "9999999"), direct: true },
+    },
+  ];
+  assert.equal(await embeddedPosting(request), null);
+});

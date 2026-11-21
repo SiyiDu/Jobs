@@ -1186,6 +1186,36 @@ test("a page opened outside the website asks the server once and binds that job 
   assert.equal(calls.length, 1, "one lookup per job identity");
 });
 
+test("a redirected employer page binds the listed internship from its actual Greenhouse form", async () => {
+  const jobId = "e".repeat(24);
+  const h = setup({}, {}, [
+    {
+      jobId,
+      kind: "intern",
+      url: "https://example.com/careers/job/?gh_jid=1234567",
+    },
+  ]);
+  const tab = { id: 83, url: "https://example.com/careers/jobs/1234567" };
+  h.tabs.set(tab.id, tab);
+  const url =
+    "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1234567&validityToken=private";
+  h.chrome.scripting = {
+    executeScript: async () => [
+      { frameId: 0, result: { url: tab.url } },
+      { frameId: 3, documentId: "form", result: { url, direct: true } },
+    ],
+  };
+  const value = await h.scope.ensure({
+    tab,
+    url,
+    frameId: 3,
+    documentId: "form",
+  });
+  assert.equal(value.id, "intern");
+  assert.equal(value.selectionSource, "resolved");
+  assert.equal(h.session["jobsTabBinding:83"].websiteJobId, jobId);
+});
+
 test("ambiguous or unknown pages use the last manual choice, whatever tab was viewed last", async () => {
   const h = setup();
   h.sync.resolveJob = async () => ({
