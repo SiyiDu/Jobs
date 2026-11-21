@@ -1,4 +1,4 @@
-"""Read posting identities from public Apple, iCIMS, Dover and Workable documents.
+"""Read posting identities from public job pages and provider endpoints.
 
 URL suffixes, employer names and matching titles are not identity evidence.
 Each provider publishes its own evidence. The existing alias registry joins
@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
-from . import dover_identity, workable_identity
+from . import dover_identity, greenhouse_identity, workable_identity
 from .job_match import job_key, job_index
 
 
@@ -37,6 +37,9 @@ def target(url):
                 return None
             raw, number = posting
             return dict(raw_key=raw, kind='dover', number=number, url=dover_identity.ENDPOINT + number)
+        if number := greenhouse_identity.unscoped(url):
+            legacy = greenhouse_identity.legacy_url(number)
+            return dict(raw_key=job_key(legacy), kind='greenhouse', number=number, url=legacy)
         if host == workable_identity.HOST:
             if not (number := workable_identity.short_posting(url)):
                 return None
@@ -149,23 +152,28 @@ async def public_host(host):
 
 
 async def fetch(client, request):
-    if request['kind'] == 'icims_custom':
+    kind = request['kind']
+    if kind == 'icims_custom':
         await public_host(urlsplit(request['url']).hostname)
     url = request['url']
-    accept = 'application/json' if request['kind'] == 'dover' else 'text/html'
+    accept = 'application/json' if kind == 'dover' else 'text/html'
     for hop in range(4):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
                                  headers={'Accept': accept}) as response:
             if response.status_code in {301, 302, 303, 307, 308}:
-                if hop == 0 and request['kind'] == 'workable':
+                if hop == 0 and kind == 'workable':
                     url = workable_identity.permanent_redirect(url, response.status_code,
                                                                 response.headers.get('location'))
+                    continue
+                if hop == 0 and kind == 'greenhouse':
+                    url = greenhouse_identity.scoped_redirect(response.headers.get('location'), response.status_code,
+                                                                request['number'])
                     continue
                 destination = urljoin(url, response.headers.get('location', ''))
                 next_target = target(destination)
                 # Apple adds a title slug to its short public details URL.
                 # Navigation may not change the host, posting or public route.
-                if (hop == 3 or request['kind'] != 'apple' or not next_target
+                if (hop == 3 or kind != 'apple' or not next_target
                         or next_target['raw_key'] != request['raw_key']
                         or not re.match(r'^/[a-z]{2}-[a-z]{2}/details/', urlsplit(destination).path)):
                     raise ValueError('posting_redirect_identity')
@@ -173,18 +181,24 @@ async def fetch(client, request):
                 continue
             if response.status_code != 200:
                 raise ValueError('posting_response_status')
+            if kind == 'greenhouse' and hop == 0:
+                raise ValueError('posting_redirect_identity')
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
                 if len(body) > 4 * 1024 * 1024:
                     raise ValueError('posting_response_size')
             break
-    if request['kind'] == 'dover':
+    if kind == 'dover':
         canonical, keys = dover_identity.evidence(body, request['number'])
-        return dict(raw_keys=keys, canonical_key=canonical, endpoint=url,
-                    response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
-    if request['kind'] == 'workable':
+    elif kind == 'workable':
         canonical, keys = workable_identity.evidence(body, request['number'], url)
+    elif kind == 'greenhouse':
+        document = assignment(Page(body.decode('utf-8')), r'\bwindow\.__remixContext\s*=\s*')
+        canonical, keys = greenhouse_identity.evidence(document, url, request['number'])
+    else:
+        keys = None
+    if keys is not None:
         return dict(raw_keys=keys, canonical_key=canonical, endpoint=url,
                     response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
     page = Page(body.decode('utf-8'))
@@ -208,9 +222,15 @@ async def fetch(client, request):
 
 
 def register(c, evidence):
-    old = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (evidence['raw_key'],)).fetchone()
-    if old and old[0] != evidence['canonical_key']:
+    raw, canonical = evidence['raw_key'], evidence['canonical_key']
+    old = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (raw,)).fetchone()
+    if old and old[0] != canonical:
         raise ValueError('posting_identity_changed')
+    # Existing groups resolve in one hop. Do not turn another group's
+    # canonical Greenhouse route into a second redirect.
+    if greenhouse_identity.official(canonical) and c.execute(
+            'SELECT 1 FROM official_posting_aliases WHERE canonical_key=? AND raw_key<>?', (raw, raw)).fetchone():
+        raise ValueError('posting_identity_already_canonical')
     c.execute('''INSERT INTO official_posting_aliases VALUES(?,?,?,?,?)
         ON CONFLICT(raw_key) DO UPDATE SET checked_at=excluded.checked_at,
         endpoint=excluded.endpoint,response_sha256=excluded.response_sha256''',
@@ -226,12 +246,13 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
     with store.connect() as c:
         from .identity import observed_urls
         known = observed_urls(c)
-        # A receipt may arrive before the job is ever in a feed. Only Dover
-        # uses these records to schedule its fixed first-party display URL.
+        # A receipt may arrive before the job is ever in a feed. Dover and
+        # legacy Greenhouse embeds can each verify their first-party route.
         for url, seen in c.execute('''SELECT json_extract(record,'$.jobLink'),updated
                 FROM applications WHERE record IS NOT NULL AND
-                (job_key LIKE '["jobs.dover.com",%' OR job_key LIKE '["app.dover.io","exact","/apply/job/%')'''):
-            if dover_identity.route(url):
+                (job_key LIKE '["jobs.dover.com",%' OR job_key LIKE '["app.dover.io","exact","/apply/job/%'
+                 OR job_key LIKE '["job-boards.greenhouse.io","greenhouse_embed",%')'''):
+            if dover_identity.route(url) or greenhouse_identity.unscoped(url):
                 known.setdefault(url, seen)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
         bound = {r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases')}
@@ -287,17 +308,20 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
                       (endpoint, now, error or ('verified' if evidence else 'unavailable')))
         from .job_duplicates import consolidate
-        keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')
-                if dover_identity.official(r[0]) or workable_identity.official(r[0])
-                or json.loads(r[0])[:3] in (
+        can_reattach = (dover_identity.official, greenhouse_identity.official)
+        roots = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')}
+        reattach = {key for key in roots if any(matches(key) for matches in can_reattach)}
+        keys = reattach | {key for key in roots
+                if workable_identity.official(key)
+                or json.loads(key)[:3] in (
                     ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
         merged = consolidate(c, False, keys=keys)
         # Consolidation moves discovery sources but never external applications.
-        # Attach an existing Dover record only after one listed identity remains.
-        if any(dover_identity.official(key) for key in keys):
+        # Attach an existing record only after one listed identity remains.
+        if reattach:
             from .application_records import reconcile
             index = job_index(c)
-            ids = {jid for key, group in index.items() if dover_identity.official(key) for jid in group}
+            ids = {jid for key in reattach for jid in index.get(key, ())}
             if ids:
                 reconcile(c, ids, index=index)
     return dict(checked=len(results), verified=verified, unavailable=len(results)-verified-conflicts,
