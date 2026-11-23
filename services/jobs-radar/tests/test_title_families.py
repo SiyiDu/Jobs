@@ -99,6 +99,14 @@ def test_unsure_and_unknown_source_titles_abstain(tmp_path):
     assert set(rows(store).values()) == {(1, 'software', 'title')}
 
 
+def test_each_role_looks_up_only_its_own_source_titles(tmp_path):
+    store = seed(tmp_path, ['Software Engineer, New Grad'])
+    with store.connect() as c:
+        plan = [row[3] for row in c.execute('EXPLAIN QUERY PLAN SELECT ' + title_families.COLUMN + ' FROM board_jobs b')]
+    searches = [step.split()[1] for step in plan if step.startswith('SEARCH')]
+    assert searches == ['st', 'tf'], plan
+
+
 def test_posting_work_and_reviewed_duties_come_before_the_title_judgment(tmp_path):
     store = seed(tmp_path, ['Software Engineer, New Grad', 'Trading Analyst, New Grad'])
     judge_families(store, {'Software Engineer, New Grad': 'software', 'Trading Analyst, New Grad': 'quant'})
