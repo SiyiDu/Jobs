@@ -86,6 +86,19 @@ def test_source_titles_judged_into_different_families_leave_the_role_unknown(tmp
     assert set(rows(store).values()) == {(1, 'software', 'title')}
 
 
+def test_unsure_and_unknown_source_titles_abstain(tmp_path):
+    store = seed(tmp_path, ['Software Engineer, New Grad'])
+    url = 'https://example.org/newgrad/0'
+    store.ingest('speedyapply:SWE:newgrad', [{**observation('speedyapply', company='Ledgerly', url=url),
+                                              'source_id': 'other', 'title': 'Tech Accelerate Program'},
+                                             {**observation('speedyapply', company='Ledgerly', url=url),
+                                              'source_id': 'third', 'title': 'Product Engineer New Grad'}], 'second')
+    with provider({'Software Engineer, New Grad': ('software', 0.99), 'Tech Accelerate Program': ('unknown', 0.99),
+                   'Product Engineer New Grad': ('software', title_families.THRESHOLD - 0.01)}) as client:
+        title_families.read(store, client, max_batches=5)
+    assert set(rows(store).values()) == {(1, 'software', 'title')}
+
+
 def test_posting_work_and_reviewed_duties_come_before_the_title_judgment(tmp_path):
     store = seed(tmp_path, ['Software Engineer, New Grad', 'Trading Analyst, New Grad'])
     judge_families(store, {'Software Engineer, New Grad': 'software', 'Trading Analyst, New Grad': 'quant'})

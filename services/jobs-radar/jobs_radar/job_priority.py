@@ -6,9 +6,9 @@ Software work is the posting's stated primary work, else the role's judged
 family; ranking never reads title wording.
 
 - Tier 1: a clearly early-career software role at a company in a target direction.
-- Tier 2: a clearly early-career software role at any other company, and a
-  software role whose title is judged junior. AI companies lead this tier.
-- Tier 3: every other role kept on the board.
+- Tier 2: a clearly early-career software role at any other company.
+- Tier 3: every other role kept on the board, junior titles among them: no
+  junior, associate or level I title answered a past application.
 
 A caution moves a role to tier 3 and is shown with its quote. Ranking never
 deletes. A role the owner kept is ranked without any caution. A role already
@@ -21,7 +21,7 @@ from functools import lru_cache
 
 from . import company_directions
 from .intern_companies import normalize_company
-from .title_levels import EARLY as EARLY_LEVELS, JUNIOR as JUNIOR_LEVEL, SENIOR as SENIOR_LEVEL
+from .title_levels import EARLY as EARLY_LEVELS, SENIOR as SENIOR_LEVEL
 
 # Annual US dollars. Applies to full-time roles whose posting states a range.
 SALARY_FLOOR = 100_000
@@ -62,8 +62,8 @@ def cautions(kind, title, level, family, facts):
 
 @lru_cache(maxsize=20000)
 def priority(kind, title, level, role_family, direction, direction_probabilities, kept, started, facts_text):
-    """Return (tier, reasons). `level` is the title's judged level, or None when
-    it has not been judged with confidence; `role_family` is the role's work from
+    """Return (tier, reasons). `level` is the title's judged level as the board
+    query reads it (title_levels.COLUMN), or None; `role_family` is the role's work from
     a deep review's duties or its judged titles, or unknown; `direction` and its
     probabilities are the company's stored judgment, or None. The posting's
     stated primary work comes first. `title` is only quoted as a reason."""
@@ -75,13 +75,12 @@ def priority(kind, title, level, role_family, direction, direction_probabilities
     if family != 'software': return 3, found
     if early_title(kind, level) or facts.get('early_career'):
         return (1 if company_directions.share(direction_probabilities) > company_directions.TARGET_SHARE else 2), found
-    return (2 if level == JUNIOR_LEVEL else 3), found
+    return 3, found
 
 
-def order(tier, direction, recent):
-    """Sort key: tier, then roles at a crowded company last, then AI companies
-    first in tier 2."""
-    return tier * 4 + (2 if recent >= CROWDED_COMPANY else 0) + (0 if tier == 2 and direction == company_directions.AI else 1)
+def order(tier, recent):
+    """Sort key: tier, then roles at a crowded company last."""
+    return tier * 2 + (1 if recent >= CROWDED_COMPANY else 0)
 
 
 def recent_by_company(c, now):

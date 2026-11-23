@@ -15,9 +15,11 @@ def test_target_direction_companies_rank_first_without_narrowing_the_list(tmp_pa
     set_direction(store,'xAI','ai_products_infrastructure',0)
     jobs=board.list(kind='internship')['jobs']
     assert len(jobs)==4
-    assert [(r['company'],r['tier']) for r in jobs[:2]]==[('Duolingo',1),('xAI',2)]
+    assert {(r['company'],r['tier']) for r in jobs[:2]}=={('Duolingo',1),('xAI',1)}
     assert [r['tier'] for r in jobs[2:]]==[2,2]
-    assert jobs[0]['company_direction']=={'direction':'consumer_internet','label':'消费互联网','target':True,'ai':False,'set_by':'owner'}
+    shown={r['company']:r['company_direction'] for r in jobs[:2]}
+    assert shown['Duolingo']=={'direction':'consumer_internet','label':'消费互联网','target':True,'ai':False,'set_by':'owner'}
+    assert shown['xAI']['target'] is True and shown['xAI']['ai'] is True
     assert all(r['company_direction'] is None for r in jobs[2:])
     assert board.list(kind='internship',exclude_companies='xAI')['total']==3
     before=store.progress()
