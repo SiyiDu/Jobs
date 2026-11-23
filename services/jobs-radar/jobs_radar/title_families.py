@@ -28,8 +28,10 @@ SUBJECT = 'Each question gives one job title.'
 POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, DESCRIPTIONS], sort_keys=True).encode()).hexdigest()[:16]
 
 # Read in the board query for each role; both values are code-owned constants.
+# The LEFT JOIN keeps the role's few source titles as the outer loop; an inner
+# join lets SQLite scan every stored judgment for each role instead.
 COLUMN = f'''(SELECT CASE WHEN count(DISTINCT tf.choice)=1 THEN min(tf.choice) ELSE 'unknown' END
-        FROM board_source_titles st JOIN decisions tf ON tf.judgment='{JUDGMENT}' AND tf.policy='{POLICY}'
+        FROM board_source_titles st LEFT JOIN decisions tf ON tf.judgment='{JUDGMENT}' AND tf.policy='{POLICY}'
             AND tf.input=st.title AND tf.confidence>={THRESHOLD} AND tf.choice!='unknown'
         WHERE st.job_id=b.job_id AND st.kind=b.kind)'''
 
