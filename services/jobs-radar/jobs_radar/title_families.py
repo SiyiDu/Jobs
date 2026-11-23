@@ -2,11 +2,12 @@
 
 Browsing and ranking read the stored judgment; no code reads title wording to
 decide the work. Full-time and internship titles are both judged. A role has the
-family its source titles were all judged into with at least THRESHOLD
-confidence. Source titles judged into different families, a title not yet
-judged, refused or judged with less confidence leave the role unknown. A
-posting's stated primary work and a deep review's duties take precedence over
-this (board_query and job_priority).
+family its confident source titles name: those judged with at least THRESHOLD
+confidence into a family other than unknown. Titles not yet judged, refused,
+judged with less confidence or judged unknown say nothing about the work and
+abstain. Confident titles that name different families, or no confident title,
+leave the role unknown. A posting's stated primary work and a deep review's
+duties take precedence over this (board_query and job_priority).
 """
 import hashlib
 import json
@@ -27,10 +28,9 @@ SUBJECT = 'Each question gives one job title.'
 POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, DESCRIPTIONS], sort_keys=True).encode()).hexdigest()[:16]
 
 # Read in the board query for each role; both values are code-owned constants.
-COLUMN = f'''(SELECT CASE WHEN count(*)>0 AND count(tf.choice)=count(*) AND count(DISTINCT tf.choice)=1
-            AND min(tf.choice)!='unknown' THEN min(tf.choice) ELSE 'unknown' END
-        FROM board_source_titles st LEFT JOIN decisions tf ON tf.judgment='{JUDGMENT}' AND tf.policy='{POLICY}'
-            AND tf.input=st.title AND tf.confidence>={THRESHOLD}
+COLUMN = f'''(SELECT CASE WHEN count(DISTINCT tf.choice)=1 THEN min(tf.choice) ELSE 'unknown' END
+        FROM board_source_titles st JOIN decisions tf ON tf.judgment='{JUDGMENT}' AND tf.policy='{POLICY}'
+            AND tf.input=st.title AND tf.confidence>={THRESHOLD} AND tf.choice!='unknown'
         WHERE st.job_id=b.job_id AND st.kind=b.kind)'''
 
 

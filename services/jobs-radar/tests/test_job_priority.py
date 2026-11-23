@@ -35,13 +35,13 @@ def rank(title='Software Engineer', family='software', company=FINTECH, kind='ne
     ('new_grad', CONSUMER, 'software', 'newgrad', 'Software Engineer', 1),
     ('intern', FINTECH, 'software', 'newgrad', 'Software Engineer', 1),
     (None, CONSUMER, 'software', 'internship', 'Backend Engineer', 1),
-    ('new_grad', AI, 'software', 'newgrad', 'Software Engineer', 2),
+    ('new_grad', AI, 'software', 'newgrad', 'Software Engineer', 1),
     ('new_grad', ENTERPRISE, 'software', 'newgrad', 'Software Engineer', 2),
     ('new_grad', UNKNOWN, 'software', 'newgrad', 'Software Engineer', 2),
     ('new_grad', UNJUDGED, 'software', 'newgrad', 'Software Engineer', 2),
     (None, ENTERPRISE, 'software', 'internship', 'Backend Engineer', 2),
-    ('junior', FINTECH, 'software', 'newgrad', 'Software Engineer I', 2),
-    ('junior', UNKNOWN, 'software', 'newgrad', 'Associate Software Engineer', 2),
+    ('junior', FINTECH, 'software', 'newgrad', 'Software Engineer I', 3),
+    ('junior', UNKNOWN, 'software', 'newgrad', 'Associate Software Engineer', 3),
     (None, FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
     ('unspecified', FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
     ('mid', FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
@@ -82,7 +82,7 @@ def test_ranking_reads_the_judged_level_and_never_the_title_wording():
                   'Junior Software Engineer', 'Senior Associate, Software Engineer'):
         assert rank(title, level=None)[0] == 3
         assert rank(title, level='new_grad')[0] == 1
-        assert rank(title, level='junior')[0] == 2
+        assert rank(title, level='junior')[0] == 3
         tier, reasons = rank(title, level='senior')
         assert tier == 3 and reasons == ({'label': '标题是高级岗位', 'quote': title},)
 
@@ -151,16 +151,11 @@ def test_three_years_is_only_a_caution_for_full_time_roles():
     assert rank(posting=facts(min_years=2, min_years_quote='2 years'))[0] == 1
 
 
-def test_within_a_tier_ai_companies_lead_tier_two_and_crowded_companies_come_last():
-    ai, other = 'ai_products_infrastructure', 'enterprise_software'
-    keys = sorted([(2, other, 0), (2, ai, 0), (2, ai, CROWDED_COMPANY), (2, other, CROWDED_COMPANY - 1),
-                   (1, ai, 0), (1, other, CROWDED_COMPANY), (3, ai, 0), (3, other, 0)],
+def test_within_a_tier_crowded_companies_come_last():
+    keys = sorted([(2, 0), (2, CROWDED_COMPANY), (2, CROWDED_COMPANY - 1), (1, CROWDED_COMPANY), (1, 0), (3, 0)],
                   key=lambda row: order(*row))
-    assert keys[:2] == [(1, ai, 0), (1, other, CROWDED_COMPANY)]
-    assert keys[2] == (2, ai, 0) and set(keys[3:5]) == {(2, other, 0), (2, other, CROWDED_COMPANY - 1)}
-    assert keys[5] == (2, ai, CROWDED_COMPANY)
-    # AI leads only tier 2.
-    assert order(1, ai, 0) == order(1, other, 0) and order(3, ai, 0) == order(3, other, 0)
+    assert keys == [(1, 0), (1, CROWDED_COMPANY), (2, 0), (2, CROWDED_COMPANY - 1), (2, CROWDED_COMPANY), (3, 0)]
+    assert order(1, CROWDED_COMPANY) < order(2, 0)
 
 
 def test_salary_display():

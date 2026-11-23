@@ -1,10 +1,11 @@
 """The level a full-time job title names, judged once for each title.
 
-Ranking reads the stored level; it never reads title wording. A title that has
-not been judged, or whose level the model is not confident about, has no level:
-it gets neither the early-career evidence nor the senior caution. Titles that
-address new graduates and junior titles are separate levels: only the first is
-early-career evidence.
+Ranking reads the stored level; it never reads title wording. A title not yet
+judged has no level. An early-career level (intern, new_grad) counts at any
+confidence: a wrong one only lifts a role the owner still reviews, while a missed
+one sinks a good role to tier 3. Every other level, the senior caution among
+them, counts at THRESHOLD or above. Titles that address new graduates and junior
+titles are separate levels: only the first is early-career evidence.
 """
 import hashlib
 import json
@@ -13,7 +14,7 @@ from . import decisions
 from .luna_screening import MODEL
 
 JUDGMENT = 'title_level'
-# Below this confidence a title is ranked as having no level.
+# Below this confidence a title other than an early-career one is ranked as having no level.
 THRESHOLD = 0.9
 EARLY = {'intern', 'new_grad'}
 JUNIOR = 'junior'
@@ -36,7 +37,8 @@ POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, LEVELS], sort_keys
 
 # Joined into the board query; both values are code-owned constants.
 JOIN = f"LEFT JOIN decisions tl ON tl.judgment='{JUDGMENT}' AND tl.policy='{POLICY}' AND tl.input=b.title"
-COLUMN = f'CASE WHEN tl.confidence>={THRESHOLD} THEN tl.choice END AS title_level'
+COLUMN = (f"CASE WHEN tl.confidence>={THRESHOLD} OR tl.choice IN ({','.join(repr(level) for level in sorted(EARLY))}) "
+          'THEN tl.choice END AS title_level')
 
 
 def undecided(store, limit):

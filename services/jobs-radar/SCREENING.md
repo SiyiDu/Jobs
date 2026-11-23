@@ -65,10 +65,12 @@ in `decisions` by the exact title. new_grad is a title addressed to new or
 recent graduates (new grad, new college grad, recent graduate, university or
 campus hire, early career, entry-level, a graduating class or year); junior is a
 title naming junior, Jr., associate or level I or 1. The stored answer keeps the
-model's confidence; ranking uses a level only at or above
-`title_levels.THRESHOLD`. A title not yet judged, refused, or judged with less
-confidence has no level: it gets neither the early-career evidence nor the
-senior caution. Ranking never reads title wording. Changing the judgment's
+model's confidence. An early-career level (intern, new_grad) counts at any
+confidence: a wrong one only lifts a role the owner still reviews, while a
+missed one sinks a good role to tier 3. Every other level counts only at or
+above `title_levels.THRESHOLD`, so a less confident senior answer gives no
+caution. A title not yet judged or refused has no level. Ranking never reads
+title wording. Changing the judgment's
 wording asks every title again.
 `deploy/verify_title_levels.py --live` compares the judgment with the labeled
 titles in `deploy/fixtures/title-levels.json`.
@@ -81,9 +83,10 @@ it covers. Software engineers and developers at trading or quantitative firms ar
 software; quantitative researchers and traders are quant. The answers are stored
 in `decisions` (judgment `role_family`); the board index keeps each role's
 distinct source titles in `board_source_titles`, and the board query gives a role
-the family all its source titles were judged into with at least
-`title_families.THRESHOLD` (0.7) confidence. Source titles judged into different
-families, or any title not yet judged, refused or judged with less confidence,
+the family its confident source titles name: those judged with at least
+`title_families.THRESHOLD` (0.7) confidence into a family other than unknown.
+Titles not yet judged, refused, judged with less confidence or judged unknown
+abstain. Confident titles that name different families, or no confident title,
 leave the role unknown. A deep review's duties (`job_role_family`) come first,
 then this judgment; ranking puts the posting's stated primary work before both.
 No code reads title wording to decide the work. Changing the judgment's wording
@@ -153,15 +156,16 @@ reason, quote, confirmation and confidence, with `would_remove` and the counts.
 internships. Clearly early-career means an internship, a title judged intern or
 new_grad, or a quoted early-career posting statement. Software work is the
 posting's primary work when stated, otherwise the role family above. A target
-company is one whose fintech_payments, consumer_internet and quant_trading
-probabilities add up to more than `company_directions.TARGET_SHARE` (0.5); the
+company is one whose fintech_payments, consumer_internet, quant_trading and
+ai_products_infrastructure probabilities add up to more than `company_directions.TARGET_SHARE` (0.5); the
 title-level threshold does not apply. The board shows the chosen category.
 
 - Tier 1: clearly early-career software work at a target company.
 - Tier 2: clearly early-career software work at any other company, including
-  unknown or unjudged ones; and software work whose title is judged junior. AI
-  companies (chosen ai_products_infrastructure) come first in tier 2.
-- Tier 3: every other role kept on the board, including a role with a caution:
+  unknown or unjudged ones.
+- Tier 3: every other role kept on the board, including a title judged junior
+  (no junior, associate or level I title answered a past application) and a role
+  with a caution:
   a quoted no-sponsorship, citizenship or clearance requirement not confirmed
   for deletion; 3 or more
   full-time years on the bachelor's path; a full-time title judged senior; data

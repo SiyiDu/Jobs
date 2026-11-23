@@ -207,9 +207,7 @@ def test_ranking_counts_the_summed_target_probability_and_shows_the_chosen_categ
     with provider(answers) as client:
         company_directions.read(store, client, max_batches=5)
     rows = board_rows(store)
-    assert [(row['company'], row['tier']) for row in rows][:2] in (
-        [('Ledgerly', 1), ('Spread Co', 1)], [('Spread Co', 1), ('Ledgerly', 1)])
-    assert [(row['company'], row['tier']) for row in rows][2] == ('Modelworks', 2)
+    assert {row['company'] for row in rows[:3]} == {'Ledgerly', 'Spread Co', 'Modelworks'} and {row['tier'] for row in rows[:3]} == {1}
     assert {row['company'] for row in rows[3:]} == {'Mostly Banking', 'Northwind Tools'} and {row['tier'] for row in rows[3:]} == {2}
     shown = {row['company']: row['company_direction'] for row in rows}
     assert shown['Ledgerly'] == {'direction': 'fintech_payments', 'label': '金融科技或支付', 'target': True, 'ai': False, 'set_by': 'model'}
@@ -217,13 +215,13 @@ def test_ranking_counts_the_summed_target_probability_and_shows_the_chosen_categ
     assert shown['Mostly Banking']['target'] is False
 
 
-def test_a_junior_title_never_reaches_the_first_tier(tmp_path):
+def test_a_junior_title_ranks_in_the_third_tier(tmp_path):
     store = seed(tmp_path, [('Ledgerly', 'Software Engineer I'), ('Ledgerly', 'Software Engineer, New Grad')])
     with store.connect(True) as c:
         c.executemany("INSERT INTO decisions VALUES('title_level',?,?,?,0.99,0)",
                       [(title_levels.POLICY, 'Software Engineer I', 'junior'), (title_levels.POLICY, 'Software Engineer, New Grad', 'new_grad')])
     set_direction(store, 'Ledgerly', 'fintech_payments', 0)
-    assert {row['title']: row['tier'] for row in board_rows(store)} == {'Software Engineer, New Grad': 1, 'Software Engineer I': 2}
+    assert {row['title']: row['tier'] for row in board_rows(store)} == {'Software Engineer, New Grad': 1, 'Software Engineer I': 3}
 
 
 def application(company, days_ago, url):

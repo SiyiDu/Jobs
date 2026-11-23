@@ -69,19 +69,22 @@ def test_each_full_time_title_is_judged_once_as_a_closed_choice(tmp_path):
     assert stored(store) == {'Software Engineer, New Grad': ('new_grad', 0.98), 'Senior Software Engineer': ('senior', 0.97)}
 
 
-def test_ranking_uses_only_a_confident_level(tmp_path):
+def test_ranking_uses_a_confident_level_and_any_early_career_level(tmp_path):
     # The first three titles are ones the earlier title patterns ranked wrongly.
     titles = {'Senior Software Engineer, Internal Tools': ('senior', 0.97), 'Software Engineer I, Backend': ('junior', 0.95),
               'Senior Associate, Software Engineer': ('senior', 0.93), 'Staff Software Engineer': ('senior', 0.6),
               'Software Engineer': ('unspecified', 0.99), 'Junior Developer': ('junior', 0.89),
-              'Software Engineer, New Grad': ('new_grad', 0.96)}
+              'Software Engineer, New Grad': ('new_grad', 0.96),
+              # A start date or graduation year leaves the model unsure; an early level still counts.
+              'February 2027 - Undergrad Software Engineer': ('new_grad', 0.26)}
     store = seed(tmp_path, list(titles) + ['Not Yet Judged Engineer'])
     judge_families(store)
     assert tiers(store) == {title: (3, []) for title in [*titles, 'Not Yet Judged Engineer']}
     with provider({**titles, 'Not Yet Judged Engineer': {'type': 'refusal'}}) as client:
         title_levels.read(store, client, max_batches=5)
-    # No company has a direction yet, so a new-grad title ranks like a junior one.
-    assert tiers(store) == {'Software Engineer I, Backend': (2, []), 'Software Engineer, New Grad': (2, []),
+    # No company has a direction yet, so a new-grad title ranks in tier 2; a junior one in tier 3.
+    assert tiers(store) == {'Software Engineer I, Backend': (3, []), 'Software Engineer, New Grad': (2, []),
+                            'February 2027 - Undergrad Software Engineer': (2, []),
                             'Staff Software Engineer': (3, []), 'Software Engineer': (3, []),
                             'Junior Developer': (3, []), 'Not Yet Judged Engineer': (3, []),
                             'Senior Software Engineer, Internal Tools': (3, ['标题是高级岗位']),

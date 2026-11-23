@@ -231,7 +231,7 @@ def listing(store, *, kind, view, status, text,
         recent = recent_by_company(c, now)
         def rank(kind, title, level, family, direction, probabilities, kept, started, facts, company):
             return order(priority(kind, title, level, family, direction, probabilities, kept, started, facts)[0],
-                         direction, recent.get(company, 0))
+                         recent.get(company, 0))
         c.create_function('board_rank',10,rank,deterministic=True)
         totals = c.execute(BASE+'SELECT status,count(*) AS n FROM board WHERE '
                            +candidates+' GROUP BY status',params).fetchall()
