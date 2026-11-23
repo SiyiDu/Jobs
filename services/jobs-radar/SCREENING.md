@@ -105,6 +105,11 @@ a reopened role is read again.
 Luna reads the stored posting and reports facts with exact quotes: sponsorship,
 minimum years on the bachelor's path, early-career hiring, primary work, base
 pay per year, month or hour, and the passage describing what the employer does.
+Primary work is chosen among the role families with the same descriptions the
+title judgment reads (`role_families.py`), so a quantitative developer is
+software in both, and its quote is the passage describing the person's own
+duties; passages about the employer, team or program describe where the work
+happens.
 Code checks every quote against the posting. A fact
 without a matching quote is unstated. The quote shows where a fact came from; it
 does not prove the reading, so every caution is shown with its quote. When a

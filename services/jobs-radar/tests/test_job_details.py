@@ -4,8 +4,9 @@ import httpx
 import pytest
 
 from jobs_radar.board import Board
-from jobs_radar.job_details import MIN_POSTING, POLICY, checked_facts, failure, plain_text, posting_request, run
+from jobs_radar.job_details import MIN_POSTING, POLICY, PROMPT, checked_facts, failure, plain_text, posting_request, run
 from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.role_families import DESCRIPTIONS
 from jobs_radar.store import Store
 from test_store import observation
 
@@ -55,6 +56,15 @@ def test_facts_keep_only_what_the_posting_quotes():
         salary_min=80000, salary_max=95000, salary_period='year', salary_quote='$80,000 - $95,000'), POSTING)
     assert facts['sponsorship'] == 'no_sponsorship' and facts['min_years'] == 4
     assert facts['primary_work'] == 'software' and facts['salary_max'] == 95000
+
+
+def test_a_posting_and_its_title_read_each_kind_of_work_the_same_way():
+    # A quantitative developer is software in the title judgment; the posting
+    # reader once had its own narrower wording and called such roles quant.
+    for family, text in DESCRIPTIONS.items():
+        if family != 'unknown': assert f'- {family}: {text}' in PROMPT
+    assert 'quantitative developers and trading-systems engineers' in PROMPT
+    assert 'describe where the work happens' in PROMPT
 
 
 def test_uncited_facts_are_unstated_so_a_mistake_cannot_lower_a_role():

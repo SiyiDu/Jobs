@@ -20,7 +20,7 @@ import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
 from . import company_directions, posting_requirements, title_families, title_levels
-from .role_families import FAMILIES
+from .role_families import DESCRIPTIONS, FAMILIES
 from .workday_identity import endpoint as workday_endpoint
 
 LOCK = 'job-details'
@@ -40,6 +40,16 @@ MAX_COMPANY_QUOTE = 1_000
 SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,127}')
 UUID = re.compile(r'[0-9a-fA-F-]{36}')
 
+# The posting's primary work uses the same family descriptions as the title
+# judgment, so a posting and its title never read one kind of work differently.
+WORK = '\n'.join(
+    ['primary_work: the main daily work of the person in this role, quoted from the passage that describes their own '
+     'duties. Passages about the employer, team or program describe where the work happens. When the duties span '
+     'more than one kind of work, choose the one the person does day to day.']
+    + [f'- {family}: {text}' for family, text in DESCRIPTIONS.items() if family != 'unknown']
+    + ['- unknown: the duties are not described, or they are another kind of work, such as sales, marketing, '
+       'business, product management, design, data analysis or data science.'])
+
 PROMPT = '''You read US job postings and report what each one states. A later program ranks the roles.
 Each fact has a quote: the shortest passage copied exactly from that posting which states the fact. A fact the posting does not state takes its empty value and an empty quote.
 
@@ -53,18 +63,11 @@ min_years_bachelors: the years of full-time professional experience required of 
 
 early_career: true when the posting says the role is for new graduates, recent graduates, entry-level or early-career candidates, or asks for 0 to 1 year of experience.
 
-primary_work: the main daily work.
-- software: building products, services, backend, frontend, full-stack, mobile, platforms or systems, including products that use AI.
-- ai_ml: training, evaluating or researching models is the main daily work.
-- quant: quantitative research or trading.
-- data_engineering: data pipelines and warehouses are the main daily work.
-- qa_ops_support: testing, operations or support.
-- hardware: hardware, firmware or embedded systems.
-- unknown: the posting does not make this clear.
+{work}
 
 company_quote: the passage, at most three sentences, copied exactly from the posting that describes what the employer does: its business, products or customers. It is empty when the posting does not describe the employer.
 
-salary_min, salary_max, salary_period: the stated base pay range in US dollars. Write whole dollars, so $120k is 120000. salary_period is the period the posting states the pay for: year, month or hour. It is unstated with null amounts when the posting gives no US dollar base pay.'''
+salary_min, salary_max, salary_period: the stated base pay range in US dollars. Write whole dollars, so $120k is 120000. salary_period is the period the posting states the pay for: year, month or hour. It is unstated with null amounts when the posting gives no US dollar base pay.'''.format(work=WORK)
 
 _QUOTE = {'type': 'string'}
 _NULLABLE_NUMBER = {'type': ['number', 'null']}
