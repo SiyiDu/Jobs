@@ -102,6 +102,7 @@ export function fieldDescription(node, group, scope, platform, visible) {
   if (owner) parts.push(read(owner));
   // Introductory prose at a semantic section/form boundary qualifies all of
   // its fields. Stop at the first control: later help belongs to its question.
+  const shared = [];
   for (
     let parent = node.parentElement;
     parent && scope.contains(parent);
@@ -119,24 +120,54 @@ export function fieldDescription(node, group, scope, platform, visible) {
       if (
         child.matches('p,[role="note"]') &&
         !child.closest('[aria-live],[role="status"]')
-      )
-        parts.push(sharedInstruction(node, child, read(child)));
+      ) {
+        // Explicit help belongs to its declared control, wherever it is rendered.
+        if (
+          child.id &&
+          [...scope.querySelectorAll("[aria-describedby]")].some((el) =>
+            (el.getAttribute("aria-describedby") || "")
+              .split(/\s+/)
+              .includes(child.id),
+          )
+        )
+          continue;
+        shared.push(sharedInstruction(node, child, read(child)));
+      }
     }
   }
   // A referenced help node may also be inside the owning fieldset.
+  const description = joinDescriptions(parts);
+  const sharedDescription = joinDescriptions(shared);
+  if (
+    joinDescriptions([description, sharedDescription]).length >
+    FIELD_DESCRIPTION_LIMIT
+  )
+    return {
+      description: "",
+      sharedDescription: "",
+      descriptionIncomplete: true,
+    };
+  return { description, sharedDescription };
+}
+
+function joinDescriptions(parts) {
   const unique = [...new Set(parts.filter(Boolean))];
-  const description = unique
+  return unique
     .filter(
       (part) => !unique.some((other) => other !== part && other.includes(part)),
     )
     .join("\n");
-  return description.length > FIELD_DESCRIPTION_LIMIT
-    ? { description: "", descriptionIncomplete: true }
-    : { description };
+}
+
+// Shared instructions qualify an answer; only directly owned help describes
+// the widget itself (numeric semantics, accessible text, and captured fixtures).
+export function answerDescription(row) {
+  if (!row.sharedDescription) return row.description || "";
+  return joinDescriptions([row.description, row.sharedDescription]);
 }
 
 export function answerContextForRow(row) {
-  const raw = row.description || "";
+  const raw = answerDescription(row);
   const withType =
     row.public.type === "url"
       ? [raw, "This input accepts one absolute URL as its entire value."]
@@ -155,7 +186,7 @@ export function answerContextForRow(row) {
 export function requirementParts(row) {
   return [
     row.public.section || "",
-    row.description || "",
+    answerDescription(row),
     !!row.descriptionIncomplete,
   ];
 }

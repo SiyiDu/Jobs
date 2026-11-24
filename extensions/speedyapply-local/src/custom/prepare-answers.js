@@ -27,7 +27,8 @@ export function handleAnswerWriteFailure(
   if (
     JobsControlFields.choiceTypes.includes(row.public.type) &&
     row.public.question === field.question &&
-    (row.description || "") === (field.description || "") &&
+    (answerContextForRow(row).description || "") ===
+      (field.description || "") &&
     !row.public.filled &&
     row.public.commitState !== "unconfirmed" &&
     !record.taken &&

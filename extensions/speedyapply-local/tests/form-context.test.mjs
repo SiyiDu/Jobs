@@ -1,3 +1,4 @@
+import { answerContextForRow } from "../src/custom/field-description.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -159,10 +160,10 @@ test("a shared pay unit belongs to the scanned requirement used for writing and 
     "<h2>Pay</h2><p>Enter annual amounts</p><div><label>Expected compensation<input required></label></div>",
   );
   const field = () => f.reader.scan()[0];
-  assert.match(field().description, /annual amounts/);
+  assert.match(answerContextForRow(field()).description, /annual amounts/);
   f.root.querySelector("p").textContent = "Enter monthly amounts";
-  assert.match(field().description, /monthly amounts/);
-  assert.doesNotMatch(field().description, /annual/);
+  assert.match(answerContextForRow(field()).description, /monthly amounts/);
+  assert.doesNotMatch(answerContextForRow(field()).description, /annual/);
 });
 
 test("progress text preserves instructions only for controls that saw them", (t) => {
@@ -171,15 +172,31 @@ test("progress text preserves instructions only for controls that saw them", (t)
     "<p>Enter annual amounts</p><label>Expected compensation<input></label>",
   );
   const field = () => f.reader.scan()[0];
-  assert.match(field().description, /annual amounts/);
+  assert.match(answerContextForRow(field()).description, /annual amounts/);
   const prose = f.root.querySelector("p");
   prose.textContent = "1 of 2 complete.";
-  assert.match(field().description, /annual amounts/);
+  assert.match(answerContextForRow(field()).description, /annual amounts/);
   const control = f.root.querySelector("input");
   control.replaceWith(control.cloneNode());
-  assert.doesNotMatch(field().description || "", /annual|complete/);
+  assert.doesNotMatch(
+    answerContextForRow(field()).description || "",
+    /annual|complete/,
+  );
   prose.textContent = "Enter monthly amounts";
-  assert.match(field().description, /monthly amounts/);
+  assert.match(answerContextForRow(field()).description, /monthly amounts/);
   prose.remove();
-  assert.doesNotMatch(field().description || "", /monthly/);
+  assert.doesNotMatch(
+    answerContextForRow(field()).description || "",
+    /monthly/,
+  );
+});
+
+test("explicit help cannot qualify a sibling answer through the shared instructions", (t) => {
+  const f = fixture(
+    t,
+    '<p id="unit">Only numbers are accepted.</p><label>Pay<input aria-describedby="unit"></label><label>Comment<input></label>',
+  );
+  const [pay, comment] = f.reader.scan();
+  assert.match(answerContextForRow(pay).description, /Only numbers/);
+  assert.equal(answerContextForRow(comment).description, undefined);
 });

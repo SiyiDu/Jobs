@@ -1,3 +1,4 @@
+import { answerDescription } from "./field-description.js";
 import { continuation } from "./continuation.js";
 import { completionPhase, nativeValidationError } from "./completion-issues.js";
 import { readFormErrors } from "./retained-form-errors.js";
@@ -2605,7 +2606,7 @@ export function initializeControlFields() {
               row.public.options?.some(
                 (option) => normalize(option.label) === normalize(label),
               )));
-        const description = row ? row.description : item.description;
+        const description = row ? answerDescription(row) : item.description;
         const { node, ...plain } = item;
         // Site facts about this question (signature forms, unresolved follow-up
         // chains, option-matching policy) come from the platform declaration.
