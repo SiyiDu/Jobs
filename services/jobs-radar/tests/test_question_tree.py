@@ -131,7 +131,9 @@ def test_questions_whose_answer_would_change_or_that_are_new_go_to_the_answer_se
         'Is your GPA 3.0 or higher?': ('gpa', {'form': 'meets'}),
         'Are you of legal working age?': ('age', {'asks': 'legal'}),
         'Preferred work location': ('preferred_work_location', {}),
-        'Do you agree to the privacy notice?': ('consent', {'covers':'application'}),
+        'Do you agree to the privacy notice?': ('consent', {'covers':'application', 'effect':'affirm'}),
+        'I withdraw my consent to application data processing.': ('consent', {'covers':'application', 'effect':'decline'}),
+        'Candidate data processing choice': ('consent', {'covers':'application', 'effect':'not_stated'}),
     }
     types = {question: (kind, 0.98) for question, (kind, _) in asked.items()}
     details = {(question, name): (value, 0.97) for question, (_, values) in asked.items() for name, value in values.items()}
@@ -141,6 +143,8 @@ def test_questions_whose_answer_would_change_or_that_are_new_go_to_the_answer_se
     named = {question: result[f'f{index}']['type'] for index, question in enumerate(asked)}
     # Only the consent scope supported by a Profile declaration names that rule.
     assert named.pop('Do you agree to the privacy notice?') == 'application_terms'
+    assert named.pop('I withdraw my consent to application data processing.') == 'consent'
+    assert named.pop('Candidate data processing choice') == 'consent'
     assert set(named.values()) == {None}
     # New types and types with one result are not asked a second round.
     judged = {question['instructions'].split('\n')[0].removeprefix('Question: ') for question in calls[1]['questions']}
