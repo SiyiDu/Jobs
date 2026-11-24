@@ -180,6 +180,7 @@ export function initializeAutomaticBackground() {
                   type,
                   required,
                   description,
+                  section,
                   options,
                 }) => ({
                   fieldId,
@@ -187,6 +188,7 @@ export function initializeAutomaticBackground() {
                   type,
                   required,
                   description,
+                  section,
                   options,
                 }),
               )

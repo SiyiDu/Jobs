@@ -1,3 +1,4 @@
+import { requirementParts } from "./field-description.js";
 import { loadReviewOptions } from "./review-options.js";
 import {
   createReviewRecovery,
@@ -216,6 +217,7 @@ export function initializeAiReview() {
           row.public.type,
           row.public.options,
           row.public.conditional,
+          ...requirementParts(row),
           row.raw,
         ]);
       const fieldShape = (row) =>
@@ -225,6 +227,7 @@ export function initializeAiReview() {
           row.public.options,
           row.public.conditional,
           row.public.required,
+          ...requirementParts(row),
         ]);
       own.fieldShape = fieldShape;
       own.rows = () => {
@@ -275,6 +278,28 @@ export function initializeAiReview() {
             record =
               row && !restingCheckbox(row, item) ? reader.response(row) : null,
             incomplete = row && JobsControlFields.blocksCompletion(row.public);
+          if (row && !own.busy) {
+            const requirement = stableStringify(requirementParts(row));
+            if (item.requirement !== requirement) {
+              Object.assign(item, {
+                requirement,
+                fieldShape: fieldShape(row),
+                reason: "题目要求已变化，请按当前说明重新确认",
+                originalResponse: record?.response,
+                source: "unknown",
+                questionZh: "",
+                answerZh: "",
+                evidence: [],
+                intended: undefined,
+                reconfirm: undefined,
+                reviewed: false,
+                needsConfirmation: true,
+                userAnswered: false,
+                answerOrigin: undefined,
+              });
+              node.setAttribute("data-jobs-ai-review", reviewMark(item));
+            }
+          }
           item.members = row ? [node, ...(row.group || [])] : [node];
           item.observedAnswer ||= !!record || !!row?.public.filled;
           // A settled binding recorded this field appearing with its value.
@@ -617,6 +642,7 @@ export function initializeAiReview() {
           id: String(own.items.size),
           fieldKey: JobsControlFields.fieldKey(row),
           fieldShape: fieldShape(row),
+          requirement: stableStringify(requirementParts(row)),
           record: JobsFormPipeline.ledgerFor?.(root)?.entry(row),
           question: row.public.question,
           questionZh,
@@ -861,6 +887,8 @@ export function initializeAiReview() {
         const card = JobsFormPipeline.ledgerFor(own.root)?.peek(node)?.card;
         if (card) card.shape = reviewShape(currentRow);
         item.question = currentRow.public.question;
+        item.requirement = stableStringify(requirementParts(currentRow));
+        item.fieldShape = own.fieldShape(currentRow);
         item.reviewed = true;
         item.answerOrigin = origin;
         item.userAnswered = origin === "person";

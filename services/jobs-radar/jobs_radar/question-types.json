@@ -103,6 +103,7 @@
     {"id": "salary_period", "question": "The pay period of the applicant's expected salary, such as hourly or yearly.", "rule": {"topic": "salary", "field": "applicationData.salaryPreference", "kind": "salary", "salaryPart": "period", "theme": "salary", "additional": true}},
     {"id": "salary_detail", "question": "Another pay question: current or past pay, bonus, equity, benefits, or whether a stated pay range is acceptable.", "rule": null},
 
+    {"id": "application_terms", "question": "The applicant accepts or acknowledges ordinary application privacy notices, application data processing or standard hiring terms. The statement only concerns the recruiting process or employer terms. Excludes payments, marketing, a separate personal factual declaration and unspecified or mixed commitments.", "rule": {"theme":"consent","serverDeclaration":"terms"}},
     {"id": "consent", "question": "The applicant agrees to, consents to, acknowledges or certifies a statement, a privacy notice or terms.", "rule": {"topic": "consent", "kind": "consent", "field": "consent", "profileOnly": true, "theme": "consent"}},
     {"id": "signature", "question": "The applicant's signature, given by typing their full name.", "rule": {"answer": "signature", "label": "signature"}},
     {"id": "signature_and_date", "question": "The applicant's signature together with today's date.", "rule": {"answer": "signature", "label": "signature and date"}},

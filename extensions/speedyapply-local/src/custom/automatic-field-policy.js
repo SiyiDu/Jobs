@@ -1,3 +1,4 @@
+import { requirementParts } from "./field-description.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
@@ -164,12 +165,7 @@ export function reviewShape(row) {
 
 // Pending automatic answers still expire when their instructions change.
 export function shape(row) {
-  return stableStringify([
-    ...identity(row),
-    ...(row.public.section ? [row.public.section] : []),
-    row.description,
-    row.descriptionIncomplete,
-  ]);
+  return stableStringify([...identity(row), ...requirementParts(row)]);
 }
 
 export function automaticFillPolicy(root, reader, book = null) {

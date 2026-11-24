@@ -26,6 +26,9 @@ const validItems = (items) =>
       typeof item.shape === "string" &&
       item.shape.length <= 20000 &&
       /^[a-f0-9]{64}$/.test(item.valueHash) &&
+      [item.requirementHash, item.optionsHash].every(
+        (hash) => hash === undefined || /^[a-f0-9]{64}$/.test(hash),
+      ) &&
       Array.isArray(item.options) &&
       item.options.length <= 1000 &&
       item.options.every(
@@ -77,7 +80,20 @@ export async function reviewRecoveryRequest(message, sender) {
     if (message.action === "clear") {
       if (same && stored.owner === message.owner)
         await chrome.storage.local.remove(key);
-    } else if (message.action === "put" && validItems(message.items)) {
+    } else if (message.action === "put" && Array.isArray(message.items)) {
+      // Best-effort per row. Preserve small cards if a large directory or
+      // malformed card exceeds this private journal's bounds.
+      let size = 2;
+      const accepted = [];
+      for (const item of message.items.slice(0, 90)) {
+        if (!item || !validItems([item])) continue;
+        const cost = JSON.stringify(item).length + 1;
+        if (size + cost > 250000) continue;
+        accepted.push(item);
+        size += cost;
+      }
+      if (message.items.length && !accepted.length)
+        throw Error("Invalid review recovery");
       JobsPrivateSession.assertCurrent(epoch);
       await chrome.storage.local.set({
         [key]: {
@@ -85,12 +101,23 @@ export async function reviewRecoveryRequest(message, sender) {
           scope: message.scope,
           owner: message.owner,
           at: Date.now(),
-          items: message.items.map(({ shape, valueHash, options, meta }) => ({
-            shape,
-            valueHash,
-            options: options.map(({ value, label }) => ({ value, label })),
-            meta,
-          })),
+          items: accepted.map(
+            ({
+              shape,
+              valueHash,
+              options,
+              meta,
+              requirementHash,
+              optionsHash,
+            }) => ({
+              ...(requirementHash ? { requirementHash } : {}),
+              ...(optionsHash ? { optionsHash } : {}),
+              shape,
+              valueHash,
+              options: options.map(({ value, label }) => ({ value, label })),
+              meta,
+            }),
+          ),
         },
       });
       // A connection clear racing this local write cannot leave private text.

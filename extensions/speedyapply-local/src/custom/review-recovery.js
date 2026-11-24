@@ -1,3 +1,4 @@
+import { requirementParts } from "./field-description.js";
 import { stableStringify } from "./stable-value.js";
 
 // The service's Chinese for a choice question's options, by each option's own
@@ -95,13 +96,22 @@ export function createReviewRecovery(root, profileStamp) {
           const item = matches[0];
           // An available live directory supersedes the journal, including a
           // same-question control whose options changed during reconnection.
-          if (
+          if (item.optionsHash && row.public.options?.length) {
+            if (
+              (await reviewDigest(stableStringify(row.public.options))) !==
+              item.optionsHash
+            )
+              continue;
+          } else if (
             row.public.options?.length &&
             stableStringify(row.public.options) !==
               stableStringify(item.options)
           )
             continue;
           const raw = stableStringify(row.raw);
+          const requirement = stableStringify(requirementParts(row));
+          const sameRequirement =
+            item.requirementHash === (await reviewDigest(requirement));
           const unchanged = item.valueHash === (await reviewDigest(raw));
           const current = reader
             .scan()
@@ -109,9 +119,18 @@ export function createReviewRecovery(root, profileStamp) {
           if (
             !current ||
             shape(current) !== key ||
+            stableStringify(requirementParts(current)) !== requirement ||
             stableStringify(current.raw) !== raw
           )
             continue;
+          if (!sameRequirement) {
+            recovered.set(row.node, {
+              source: "unknown",
+              reason: "题目要求已变化，请按当前说明重新确认",
+              needsConfirmation: true,
+            });
+            continue;
+          }
           recovered.set(row.node, {
             ...item.meta,
             ...(!unchanged
@@ -142,6 +161,7 @@ export function createReviewRecovery(root, profileStamp) {
         return [
           {
             shape: shape(row),
+            requirement: stableStringify(requirementParts(row)),
             raw: stableStringify(row.raw),
             options: row.public.options || [],
             meta: {
@@ -173,9 +193,19 @@ export function createReviewRecovery(root, profileStamp) {
           )
             return;
           const saved = await Promise.all(
-            snapshot.map(async ({ raw, ...item }) => ({
+            snapshot.map(async ({ raw, requirement, options, ...item }) => ({
               ...item,
+              requirementHash: await reviewDigest(requirement),
               valueHash: await reviewDigest(raw),
+              // A live directory is authoritative. Keep large lists out of the
+              // recovery journal and verify their identity when available again.
+              ...(options.length > 1000 ||
+              JSON.stringify(options).length > 64000
+                ? {
+                    options: [],
+                    optionsHash: await reviewDigest(stableStringify(options)),
+                  }
+                : { options }),
             })),
           );
           if (!closed) await send("put", saved);

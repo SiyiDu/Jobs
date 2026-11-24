@@ -1,10 +1,23 @@
 """Private answer cache, isolated by Profile, revisions and request context."""
 import hashlib
 import json
+import re
 import time
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+def form_evidence(document, context):
+    """Bind all model responses, including cross-job answers, to the instructions they saw."""
+    if not document:
+        return digest([None, context])
+    # DOM field ids are per-document handles. Use the surrounding prose and the
+    # ordered field evidence, which includes the actual offered choices and answers.
+    prose = re.sub(r'\[field:[^\]\n]+\]', '[field]', document['text'])
+    fields = [{key: value for key, value in field.items() if key != 'fieldId'}
+              for field in document['fields']]
+    return digest([document['title'], ' '.join(prose.split()), fields, document['truncated'], context])
+
 
 class AnswerCache:
     def __init__(self, store, namespace):

@@ -1,4 +1,7 @@
-import { fillAccountConsent } from "../../../src/custom/account-consent.js";
+import {
+  fillAccountConsent,
+  reviewAccountConsents,
+} from "../../../src/custom/account-consent.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
@@ -89,6 +92,7 @@ async function jobsFillAccount(
   let entered = 0,
     kept = 0;
   const credentialNodes = [];
+  const consents = [];
   const located = fields.map((field) => {
     const { find } = field;
     const node =
@@ -112,7 +116,8 @@ async function jobsFillAccount(
     if (topic === "consent") {
       if (!allowConsent) continue;
       node.dataset.jobsTopic = topic;
-      await fillAccountConsent(node, live);
+      const pending = await fillAccountConsent(node, live);
+      if (pending) consents.push(pending);
       continue;
     }
     if (
@@ -150,7 +155,17 @@ async function jobsFillAccount(
       }
     }
   }
-  return { entered, kept, credentialNodes };
+  return {
+    entered,
+    kept,
+    credentialNodes,
+    ...(consents.length
+      ? {
+          review: (continued, action) =>
+            reviewAccountConsents(consents, live, continued, action),
+        }
+      : {}),
+  };
 }
 function autofilled(node) {
   for (const selector of [":autofill", ":-webkit-autofill"])

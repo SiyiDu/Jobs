@@ -85,6 +85,29 @@ export function fieldDescription(node, group, scope, platform, visible) {
     describedBy(box);
   }
   if (owner) parts.push(read(owner));
+  // Introductory prose at a semantic section/form boundary qualifies all of
+  // its fields. Stop at the first control: later help belongs to its question.
+  for (
+    let parent = node.parentElement;
+    parent && scope.contains(parent);
+    parent = parent.parentElement
+  ) {
+    if (!parent.matches('form,fieldset,section,[role="form"],[role="group"]'))
+      continue;
+    for (const child of parent.children) {
+      if (
+        child.matches(controls) ||
+        child.contains(node) ||
+        child.querySelector(controls)
+      )
+        break;
+      if (
+        child.matches('p,[role="note"]') &&
+        !child.closest('[aria-live],[role="status"]')
+      )
+        parts.push(read(child));
+    }
+  }
   // A referenced help node may also be inside the owning fieldset.
   const unique = [...new Set(parts.filter(Boolean))];
   const description = unique
@@ -111,4 +134,13 @@ export function answerContextForRow(row) {
     ...(description ? { description } : {}),
     ...(row.public.section ? { section: row.public.section } : {}),
   };
+}
+
+// Both an outstanding automatic answer and a restored explanation depend on these.
+export function requirementParts(row) {
+  return [
+    row.public.section || "",
+    row.description || "",
+    !!row.descriptionIncomplete,
+  ];
 }

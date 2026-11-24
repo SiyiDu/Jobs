@@ -627,3 +627,12 @@ test("page names prefer the posting title and unwrap generic tab titles", () => 
     "jobs.example.test",
   );
 });
+
+test("an older document's editable card remains pending on every review surface", () => {
+  const row = reviewRow(1, [
+    { id: "old", editor: editor() },
+    { id: "done", reviewState: "ready" },
+  ]);
+  assert.equal(consoleSummary([row]).questions, 1);
+  assert.equal(nextQuestion(row, null).id, "old");
+});

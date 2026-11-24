@@ -1,3 +1,4 @@
+import { pendingReviewItem } from "./completion-issues.js";
 import React, {
   useEffect,
   useLayoutEffect,
@@ -376,7 +377,7 @@ function Question({
   // be accepted as is; Enter does the same from the keyboard.
   const canAccept =
     item.editor?.valid &&
-    item.reviewState === "pending" &&
+    pendingReviewItem(item) &&
     !draft &&
     !item.editor.disabled &&
     !state.pending;
@@ -466,7 +467,7 @@ function Question({
               保留网页当前答案 <Kbd className="console-kbd">↵</Kbd>
             </Button>
           )}
-          {item.canKeepBlank && item.reviewState === "pending" && (
+          {item.canKeepBlank && pendingReviewItem(item) && (
             <Button
               size="sm"
               variant="secondary"
@@ -515,7 +516,7 @@ function PageCard({
   const cardRef = useRef(null);
   const items = reviewItems(row);
   const pending = pendingItems(row);
-  const settled = items.filter((item) => item.reviewState !== "pending");
+  const settled = items.filter((item) => !pendingReviewItem(item));
   const editablePending = pending.filter(answerable);
   const group = pageGroup(row);
   const data = row.review?.data;
@@ -739,7 +740,7 @@ function PageCard({
           answerable(item) &&
           item.editor.valid &&
           item.editor.kind !== "multiple" &&
-          item.reviewState === "pending" &&
+          pendingReviewItem(item) &&
           !drafts[itemKey(row, item)]
         ) {
           event.preventDefault();

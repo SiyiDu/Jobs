@@ -9,15 +9,19 @@ import httpx
 import sqlite3
 from . import answer_changes, ai_answers, decision_answers, question_translation, question_tree
 from .answer_timing import database, bookkeeping, request_state, add
-from .answer_cache import AnswerCache, digest
+from .answer_cache import AnswerCache, digest, form_evidence
 from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
 from .luna_screening import MODEL, api_key
-from .answer_defaults import POLICY, academic_year
+from .answer_defaults import POLICY, declarations
 from .profile_text import render_profile
 from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
+
+
+DECLARATION_TYPES = {t['id']: t['rule']['serverDeclaration'] for t in question_tree.question_types.CATALOG['types']
+                     if (t.get('rule') or {}).get('serverDeclaration')}
 
 
 class SimpleAnswers:
@@ -50,8 +54,8 @@ class SimpleAnswers:
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
         cache = await database(AnswerCache,self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
-            'employer-history-v1',decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
-            academic_year(date.fromisoformat(today))])
+            question_tree.POLICY, question_tree.DETAIL_POLICY, question_tree.question_types.POLICY, decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
+            today, form_evidence(validated['formDocument'], validated['formContext'])])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
         job['applicationHistory'] = await database(application_history,self.store,context)
@@ -62,8 +66,6 @@ class SimpleAnswers:
                 stable_context={k:v for k,v in stable_context.items() if k not in {'currentLocalDate','timeZone','dateAnswerFormat'}}
         except (ValueError,TypeError): stable_context=context['additionalContext']
         job['additionalContext']=stable_context
-        job['formContext']=validated['formContext']
-        # Whole-page prose is model input, not stable job identity for the cache.
         readable = render_profile(profile,date.fromisoformat(today)); answers = {}; pending = []
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
         exact = {f['fieldId']:memory.exact(f, with_capture=True) for f in fields}
@@ -163,6 +165,21 @@ class SimpleAnswers:
                         answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
                 await asyncio.gather(model(),decide())
+                # A standing preference can settle an uncertain checkbox only when
+                # the shared classifier identifies what the statement actually covers.
+                uncertain = [f for f in decided if f['type'] in {'checkbox', 'custom-checkbox'}
+                             and answers[f['fieldId']]['kind'] == 'unknown'
+                             and not answers[f['fieldId']].get('interruptionReason')]
+                enabled = declarations(profile)
+                if uncertain and any(key in enabled for key in DECLARATION_TYPES.values()):
+                    try:
+                        recognized = await database(question_tree.recognize_active, self.store, uncertain)
+                    except (ValueError, httpx.HTTPError, sqlite3.Error):
+                        recognized = {}
+                    for f in uncertain:
+                        if DECLARATION_TYPES.get(recognized.get(f['fieldId'], {}).get('type')) in enabled:
+                            answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
+                                answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
                 await chinese(active,decided,decision_rows)
                 for field in pending:
                     await bookkeeping(cache.put,field,job,answers[field['fieldId']],memory.fingerprint(field))

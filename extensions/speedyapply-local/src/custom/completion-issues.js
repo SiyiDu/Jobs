@@ -1,3 +1,6 @@
+// During extension updates an open document can still publish the older card format.
+export const pendingReviewItem = (item) => item.reviewState !== "ready";
+
 export const completionIssueLabels = Object.freeze({
   "required-empty": "必填未答",
   invalid: "网页校验未通过",

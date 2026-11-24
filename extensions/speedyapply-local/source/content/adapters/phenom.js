@@ -1,3 +1,4 @@
+import { awaitUpload } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -114,26 +115,52 @@ async function phenomRunApplication({
   step([`applicationReview-step`, `summary-step`], null);
 }
 async function phenomFillPersonalInformation(profile, canProceed = () => true) {
-  const section = (name, run) =>
-    JobsFormPipeline.section(name, run, { canProceed });
-  await section(`resume`, async () => {
-    const uploaded = `//a[contains(@class, 'downloadFile') or @id='deleteResume']`;
-    if (!profile.resumeData?.resumeBase64 || jobsFindXPath(uploaded)) return;
-    jobsUploadResume(
-      profile.resumeData,
-      `.//body[not(descendant::a[contains(@class, "downloadFile") or @id="deleteResume"])]//input[@type="file" and parent::*[contains(., "Upload Resume") or contains(@*, "resume") or descendant::label[@title="Upload Resume" or @for="resumefiles"]]]`,
-      true,
+  if (profile.resumeData?.resumeBase64) {
+    const input = /** @type {HTMLInputElement|null} */ (
+      jobsFindXPath(
+        `//input[@type="file" and (@id="resumefiles" or parent::*[contains(., "Upload Resume") or descendant::label[@title="Upload Resume" or @for="resumefiles"]])]`,
+      )
     );
-    // The resume is parsed into the form once its stored ID is set.
-    await JobsDOMWait.until(() => jobsFindXPath(uploaded), { timeout: 30000 });
-    await JobsDOMWait.until(
-      () =>
-        jobsFindXPath(
-          `//input[@id='resumeBucketId' and string-length(@value) > 0]`,
-        ),
-      { timeout: 30000 },
-    );
-  });
+    const form =
+      input?.closest("form") ||
+      document.querySelector(
+        "form:has(#resumeBucketId),form:has(#deleteResume)",
+      );
+    if (form) {
+      const storedId = () =>
+        /** @type {HTMLInputElement|null} */ (
+          form.querySelector("#resumeBucketId")
+        )?.value?.trim();
+      const hold = {
+        hold: "resume_upload_unconfirmed",
+        manualReview: true,
+        waitForAttachment: true,
+      };
+      if (storedId() || form.querySelector("#deleteResume")) {
+        // An existing upload belongs to the person. Only a resume-owned label
+        // can establish which file it is; a sibling attachment cannot.
+        const owner =
+          input?.closest("label,fieldset,[role=group]") ||
+          form.querySelector("#deleteResume")?.parentElement;
+        const file = owner?.querySelector("a.downloadFile");
+        if (
+          !file ||
+          ![file.textContent.trim(), file.getAttribute("download")].includes(
+            profile.resumeData.fileName,
+          )
+        )
+          return hold;
+      } else if (input) {
+        const outcome = await awaitUpload(
+          input,
+          () => jobsUploadResume(profile.resumeData, () => input),
+          { success: storedId, working: "", failure: "" },
+          { canProceed },
+        );
+        if (outcome?.hold) return hold;
+      }
+    }
+  }
   const name = profile.nameData,
     address = profile.addressData,
     answers = JobsProfileAnswers;

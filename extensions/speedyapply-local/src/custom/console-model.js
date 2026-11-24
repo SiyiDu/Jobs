@@ -1,3 +1,4 @@
+import { pendingReviewItem } from "./completion-issues.js";
 // Ordering and progress for the answer console. Pure functions over the
 // worker's tab snapshot; the page documents stay the only source of answers.
 import { statusGroup, statusLabels, waitingGroups } from "./status-catalog.js";
@@ -31,8 +32,7 @@ export function orderPages(rows) {
 export const reviewItems = (row) => row?.review?.data?.items || [];
 // A pending row the person can act on here: it has an editor, or it is a
 // draft summary that only needs reading before confirmation.
-export const pendingItems = (row) =>
-  reviewItems(row).filter((item) => item.reviewState === "pending");
+export const pendingItems = (row) => reviewItems(row).filter(pendingReviewItem);
 export const answerable = (item) => !!item?.editor && !item.editor.disabled;
 
 // The next question to show after `currentId`: the first pending editable

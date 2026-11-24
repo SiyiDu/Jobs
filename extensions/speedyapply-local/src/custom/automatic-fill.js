@@ -1073,6 +1073,13 @@ export function initializeAutomaticFill() {
               phase: filled.manualReview ? "complete-manually" : "plugin-error",
             };
             note("auto_fill_held", null, hold.reason);
+            // A live parser can still replace contact/history values. Wait for
+            // attachment confirmation before either adapter or supplemental writes.
+            if (filled.waitForAttachment) {
+              flow.block();
+              setMessage(hold.phase);
+              return false;
+            }
           }
           note("auto_adapter_fill_finished", null);
           await binding();

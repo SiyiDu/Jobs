@@ -1,3 +1,4 @@
+import { pendingReviewItem } from "./completion-issues.js";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -101,7 +102,7 @@ export function PanelProgress({
   const group = review ? "attention" : statusGroup(state.status?.phase || "");
   const left = review
     ? // Older page scripts omit reviewState; the card shows those as pending.
-      review.items.filter((item) => item.reviewState !== "ready").length +
+      review.items.filter(pendingReviewItem).length +
       outsideIssues(review.blockers, review.items).length
     : 0;
   const blockers = review ? [] : readCompletionIssues(state.status?.blockers);

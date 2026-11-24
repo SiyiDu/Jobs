@@ -39,7 +39,7 @@ def test_invalid_document_is_rejected_before_model_request(patch):
 
 
 @pytest.mark.parametrize('job_specific', [False, True])
-def test_simple_cache_ignores_document_but_preserves_job_scope_and_field_shape(tmp_path, job_specific):
+def test_cache_binds_form_evidence_but_tolerates_generated_ids_and_spacing(tmp_path, job_specific):
     a, p = setup(tmp_path)
     doc = document()
     client = SimpleClient([answer(jobSpecific=job_specific)])
@@ -47,14 +47,10 @@ def test_simple_cache_ignores_document_but_preserves_job_scope_and_field_shape(t
     assert simple_run(a, p, client, formDocument=doc, **job)['answerUsage']['modelCalls'] == 1
     assert json.loads(client.calls[0]['input'])['formDocument'] == doc
     changed = copy.deepcopy(doc)
-    changed['text'] += '\nLoading complete. 1 of 2 complete.'
-    changed['title'] = 'Application survey - updated'
+    changed['text'] = changed['text'].replace('[field:survey]', '[field:new-page-id]').replace(' ', '  ')
     changed['fields'][0]['fieldId'] = 'new-page-id'
-    changed['fields'][0]['answer'] = 'Synthetic context only'
-    for current in [changed, None]:
-        result = simple_run(a, p, client, formDocument=current, **job)
-        assert result['answerUsage']['cacheHits'] == 1
-        assert result['answerUsage']['modelCalls'] == 0
+    result = simple_run(a, p, client, formDocument=changed, **job)
+    assert result['answerUsage']['cacheHits'] == 1
     other = simple_run(a, p, client, formDocument=changed,
                        jobUrl=job['jobUrl'].replace('/example/', '/other/'), jobTitle='Engineer')
     assert other['answerUsage']['modelCalls'] == int(job_specific)
@@ -67,16 +63,30 @@ def test_simple_cache_ignores_document_but_preserves_job_scope_and_field_shape(t
         assert result['answerUsage']['modelCalls'] == 1
 
 
-def test_generic_cache_created_without_document_is_reused_with_document(tmp_path):
+def test_answer_without_instructions_is_reconsidered_when_a_document_appears(tmp_path):
     a, p = setup(tmp_path)
     client = SimpleClient([answer(jobSpecific=False)])
     simple_run(a, p, client)
     result = simple_run(a, p, client, formDocument=document())
-    assert result['answerUsage']['cacheHits'] == 1
-    assert len(client.calls) == 1
+    assert result['answerUsage']['cacheHits'] == 0
+    assert len(client.calls) == 2
 
 
 def test_missing_and_invalid_answers_are_distinct(tmp_path):
     a, p = setup(tmp_path)
     assert simple_run(a, p, SimpleClient([]))['answers'][0]['interruptionReason'] == 'answer_missing'
     assert simple_run(a, p, SimpleClient([answer(value='invented')]))['answers'][0]['interruptionReason'] == 'answer_invalid'
+
+@pytest.mark.parametrize('job_specific', [False, True])
+def test_compensation_period_changed_only_in_the_form_instructions(tmp_path, job_specific):
+    a, p = setup(tmp_path)
+    f = field('pay', question='Expected compensation', type='text', options=[])
+    doc = dict(version=1, title='Application', text='Enter annual amounts.\n[field:pay]',
+               fields=[dict(f, answer='')], truncated=False)
+    client = SimpleClient([answer('pay', value='120000', jobSpecific=job_specific)])
+    def ask(d):
+        return simple_run(a, p, client, [f], formDocument=d)['answers'][0]['value']
+    assert ask(doc) == '120000'
+    client.rows = [answer('pay', value='10000', jobSpecific=job_specific)]
+    assert ask(dict(doc, text='Enter monthly amounts.\n[field:pay]')) == '10000'
+    assert len(client.calls) == 2

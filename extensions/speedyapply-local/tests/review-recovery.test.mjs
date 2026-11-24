@@ -483,3 +483,85 @@ test("the recovery journal refuses a malformed renewal offer", async () => {
   await assert.rejects(put({ savedKey: 7, value: "No" }));
   await assert.rejects(put({ savedKey: "saved", value: "No", extra: 1 }));
 });
+
+test("changed requirements invalidate the previous confirmation on reconnect", async () => {
+  const store = worker(),
+    h = page(store);
+  const journal = h.w.createReviewRecovery(h.root, "profile-v1");
+  const row = h.reader.scan()[0];
+  const before = { ...row, description: "One day per month" };
+  journal.save(
+    [before],
+    new Map([
+      [
+        row.node,
+        {
+          question: row.public.question,
+          answerZh: "是",
+          reason: "one day",
+          source: "saved",
+          needsConfirmation: false,
+        },
+      ],
+    ]),
+  );
+  await journal.flushed();
+  for (const changed of [
+    { ...before, description: "Five days per week" },
+    { ...before, public: { ...row.public, section: "Another location" } },
+  ]) {
+    const recovered = (await journal.read({ scan: () => [changed] })).get(
+      row.node,
+    );
+    assert.equal(recovered.needsConfirmation, true);
+    assert.equal(recovered.source, "unknown");
+    assert.equal(recovered.answerZh, undefined);
+    assert.equal(recovered.reconfirm, undefined);
+  }
+  h.close();
+});
+
+test("a large live school directory preserves both its own review and a sibling", async () => {
+  const store = worker(),
+    h = page(store),
+    journal = h.w.createReviewRecovery(h.root, "profile-v1");
+  const row = h.reader.scan()[0];
+  for (const size of [1000, 1001, 3302]) {
+    const rows = [
+      {
+        ...row,
+        public: {
+          ...row.public,
+          question: "School",
+          options: Array.from({ length: size }, (_, i) => ({
+            value: String(i),
+            label: "School " + i,
+          })),
+        },
+      },
+      {
+        ...row,
+        node: h.w.document.createElement("input"),
+        public: { ...row.public, question: "Other", options: [] },
+      },
+    ];
+    journal.save(
+      rows,
+      new Map(
+        rows.map((r) => [
+          r.node,
+          {
+            question: r.public.question,
+            source: "unknown",
+            reason: "Please review",
+          },
+        ]),
+      ),
+    );
+    await journal.flushed();
+    assert.equal((await journal.read({ scan: () => rows })).size, 2);
+    if (size > 1000)
+      assert.equal(Object.values(store.local)[0].items[0].options.length, 0);
+  }
+  h.close();
+});

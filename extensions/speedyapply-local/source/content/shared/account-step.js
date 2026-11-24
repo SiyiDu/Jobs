@@ -236,99 +236,112 @@ export async function runAccountStep({
     },
   );
   if (!live()) return;
-  if (own) return report("own-credentials", { ownCredentials: true });
-  if (kind === "identify" && button) {
-    if (!filled || filled.kept || !filled.entered || !defaultCredentials())
-      return report("sign-in-yours");
-    const detailsBlocker = await prepareIdentification?.(
-      () => live() && defaultCredentials(),
-    );
+  if (
+    filled?.review?.(
+      afterFill,
+      settings?.autoClickNextPage && button && !manualSubmit ? "next" : "fill",
+    )
+  )
+    return report("ai-review");
+  return afterFill();
+
+  async function afterFill() {
     if (!live()) return;
-    const detailsIssue = detailsBlocker?.();
-    if (detailsIssue) return report(detailsIssue);
-    if (!settings?.autoClickNextPage) return report("ready-identify");
-    const target = jobsStepControl(button);
-    if (!target) return report("ready-account");
-    const current = () =>
-      live() && jobsStepControl(button) === target && defaultCredentials();
-    const blocked = () =>
-      detailsBlocker?.() ||
-      (!current() || accountForm(target)?.querySelector(":invalid")
-        ? "ready-account"
-        : null);
-    const issue = blocked();
-    if (issue) return report(issue);
-    const verificationReady = () =>
-      !invisibleHCaptchaInitializing(accountForm(target));
-    if (!verificationReady()) {
-      report("identifying-account");
-      await JobsDOMWait.until(
-        () => !live() || !!blocked() || verificationReady(),
-        { signal: ctx?.signal, timeout: 10_000 },
+    if (own) return report("own-credentials", { ownCredentials: true });
+    if (kind === "identify" && button) {
+      if (!filled || filled.kept || !filled.entered || !defaultCredentials())
+        return report("sign-in-yours");
+      const detailsBlocker = await prepareIdentification?.(
+        () => live() && defaultCredentials(),
       );
       if (!live()) return;
+      const detailsIssue = detailsBlocker?.();
+      if (detailsIssue) return report(detailsIssue);
+      if (!settings?.autoClickNextPage) return report("ready-identify");
+      const target = jobsStepControl(button);
+      if (!target) return report("ready-account");
+      const current = () =>
+        live() && jobsStepControl(button) === target && defaultCredentials();
+      const blocked = () =>
+        detailsBlocker?.() ||
+        (!current() || accountForm(target)?.querySelector(":invalid")
+          ? "ready-account"
+          : null);
       const issue = blocked();
-      if (issue || !verificationReady())
-        return report(issue || "ready-account");
+      if (issue) return report(issue);
+      const verificationReady = () =>
+        !invisibleHCaptchaInitializing(accountForm(target));
+      if (!verificationReady()) {
+        report("identifying-account");
+        await JobsDOMWait.until(
+          () => !live() || !!blocked() || verificationReady(),
+          { signal: ctx?.signal, timeout: 10_000 },
+        );
+        if (!live()) return;
+        const issue = blocked();
+        if (issue || !verificationReady())
+          return report(issue || "ready-account");
+      }
+      // Email identification precedes the password/registration decision. Use
+      // its existing application-scoped claim without learning a login mode.
+      // Bind the claim and press to the exact URL after any tracking changes.
+      const documentUrl = location.href;
+      const response = await chrome.runtime.sendMessage({
+        type: "jobs:sign-in-attempt",
+        action: "begin",
+        kind,
+        documentUrl,
+      });
+      if (!live()) return;
+      if (response?.error) throw Error(response.error);
+      const changed = blocked();
+      if (changed) return report(changed);
+      if (
+        !(response?.data ?? response)?.ok ||
+        location.href !== documentUrl ||
+        !verificationReady()
+      )
+        return report("ready-account");
+      report("identifying-account");
+      if (JobsPageActions.press(target) && live())
+        report("awaiting-transition");
+      return;
     }
-    // Email identification precedes the password/registration decision. Use
-    // its existing application-scoped claim without learning a login mode.
-    // Bind the claim and press to the exact URL after any tracking changes.
-    const documentUrl = location.href;
-    const response = await chrome.runtime.sendMessage({
-      type: "jobs:sign-in-attempt",
-      action: "begin",
-      kind,
-      documentUrl,
-    });
-    if (!live()) return;
-    if (response?.error) throw Error(response.error);
-    const changed = blocked();
-    if (changed) return report(changed);
+    if (emailOnly)
+      return report(kind === "reset" ? "reset-account" : "ready-account");
     if (
-      !(response?.data ?? response)?.ok ||
-      location.href !== documentUrl ||
-      !verificationReady()
+      registering &&
+      (state?.mode !== "unknown" ||
+        state.flow?.overridden ||
+        activity !== initialActivity)
     )
-      return report("ready-account");
-    report("identifying-account");
-    if (JobsPageActions.press(target) && live()) report("awaiting-transition");
-    return;
+      return report("create-account");
+    if (!state || (!registering && state.mode === "unknown"))
+      return report("unknown-account");
+    if (state.flow?.overridden || activity !== initialActivity)
+      return report("manual-account");
+    const attempt = registering ? "register" : "login";
+    const attempted = registering
+      ? "registration-attempted"
+      : "sign-in-attempted";
+    const manual = registering ? "create-account" : "sign-in-yours";
+    if (state.flow?.[attempt]) return report(attempted);
+    if (!filled || filled.kept || filled.entered < 2 || !defaultCredentials())
+      return report(manual);
+    if (!button || manualSubmit)
+      return report(registering ? "create-account" : "ready-account");
+    if (!settings?.autoClickNextPage && !state.flow?.force)
+      return report(registering ? "ready-register" : "ready-sign-in");
+    const target = jobsStepControl(button);
+    if (!target || accountForm(target)?.querySelector(":invalid"))
+      return report(manual);
+    const blocker = registrationBlocker(target);
+    if (blocker) return report(blocker);
+    const early = LOGIN_PRESS_AFTER_MS - (Date.now() - shownAt);
+    if (early > 0) await new Promise((done) => setTimeout(done, early));
+    if (!live()) return;
+    if (await automatic(attempt, button)) {
+      if (live()) report(attempted);
+    } else if (live()) report("manual-account");
   }
-  if (emailOnly)
-    return report(kind === "reset" ? "reset-account" : "ready-account");
-  if (
-    registering &&
-    (state?.mode !== "unknown" ||
-      state.flow?.overridden ||
-      activity !== initialActivity)
-  )
-    return report("create-account");
-  if (!state || (!registering && state.mode === "unknown"))
-    return report("unknown-account");
-  if (state.flow?.overridden || activity !== initialActivity)
-    return report("manual-account");
-  const attempt = registering ? "register" : "login";
-  const attempted = registering
-    ? "registration-attempted"
-    : "sign-in-attempted";
-  const manual = registering ? "create-account" : "sign-in-yours";
-  if (state.flow?.[attempt]) return report(attempted);
-  if (!filled || filled.kept || filled.entered < 2 || !defaultCredentials())
-    return report(manual);
-  if (!button || manualSubmit)
-    return report(registering ? "create-account" : "ready-account");
-  if (!settings?.autoClickNextPage && !state.flow?.force)
-    return report(registering ? "ready-register" : "ready-sign-in");
-  const target = jobsStepControl(button);
-  if (!target || accountForm(target)?.querySelector(":invalid"))
-    return report(manual);
-  const blocker = registrationBlocker(target);
-  if (blocker) return report(blocker);
-  const early = LOGIN_PRESS_AFTER_MS - (Date.now() - shownAt);
-  if (early > 0) await new Promise((done) => setTimeout(done, early));
-  if (!live()) return;
-  if (await automatic(attempt, button)) {
-    if (live()) report(attempted);
-  } else if (live()) report("manual-account");
 }

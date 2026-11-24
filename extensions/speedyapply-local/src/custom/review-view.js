@@ -1,3 +1,4 @@
+import { pendingReviewItem } from "./completion-issues.js";
 import {
   createReviewControl,
   releaseReviewControls,
@@ -143,7 +144,7 @@ export function createReviewView({
         return { ok: true };
       };
       showPageValue(
-        row.canKeepBlank && row.reviewState === "pending" ? "保持留空" : "",
+        row.canKeepBlank && pendingReviewItem(row) ? "保持留空" : "",
       );
       box.querySelectorAll("button,input").forEach((node) => {
         node.disabled = row.editor.disabled || !!item.pending;
@@ -374,7 +375,7 @@ export function createReviewView({
       button.setAttribute("aria-pressed", String(button.valueKey === chosen));
     const control = box.querySelector("input,textarea,select");
     showPageValue(
-      row.canKeepBlank && row.reviewState === "pending"
+      row.canKeepBlank && pendingReviewItem(row)
         ? "保持留空"
         : control?.draftVersion != null &&
             control.draftVersion !== editor.version &&
@@ -609,9 +610,7 @@ export function createReviewView({
         editing =
           item.contains(shadow.activeElement) || control?.draftVersion != null,
         // Older page scripts do not send reviewState: keep their rows visible.
-        state = ["pending", "ready"].includes(row.reviewState)
-          ? row.reviewState
-          : "pending",
+        state = pendingReviewItem(row) ? "pending" : "ready",
         group = shadow.querySelector(`[data-group="${state}"] .group-items`);
       if (item.parentElement !== group && !(editing && item.isConnected))
         group.append(item);

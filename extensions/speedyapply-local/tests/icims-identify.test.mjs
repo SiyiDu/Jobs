@@ -265,6 +265,12 @@ for (const [scenario, authorized, autoNext, clicks] of [
     });
     const questions = [];
     p.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "jobs:review-present") {
+        // The account step can expose the consent editor, never a credential.
+        assert(!JSON.stringify(message).includes(account.accountEmail));
+        assert(!JSON.stringify(message).includes(account.accountPassword));
+        return { ok: true };
+      }
       if (message.type !== "jobs:account-consents") return p.send(message);
       assert(!JSON.stringify(message).includes(account.accountEmail));
       assert(!JSON.stringify(message).includes(account.accountPassword));
@@ -284,6 +290,27 @@ for (const [scenario, authorized, autoNext, clicks] of [
     assert.equal(consent.checked, authorized);
     assert.equal(p.messages.length, clicks);
     assert.equal(p.clicks, clicks);
+    if (!authorized) {
+      const root = consent.form;
+      const state = p.w.JobsAIReview.remoteState(root);
+      assert.equal(state.items.length, 1);
+      const { itemId, version } = state.items[0];
+      const edited = await p.w.JobsAIReview.remoteAnswer(
+        root,
+        state.id,
+        itemId,
+        { version, value: true },
+        () => true,
+      );
+      assert.equal(edited.ok, true, edited.error);
+      assert.equal(consent.checked, true);
+      assert.equal(p.clicks, 0);
+      assert.equal(
+        await p.w.JobsAIReview.remoteConfirm(root, state.id, () => true),
+        true,
+      );
+      assert.equal(p.clicks, 1);
+    }
     if (clicks) {
       await p.run();
       assert.equal(p.clicks, 1);

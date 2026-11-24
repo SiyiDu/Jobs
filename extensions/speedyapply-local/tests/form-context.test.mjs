@@ -152,3 +152,15 @@ test("untouched checkbox defaults are not negative answers in model context", (t
     "a field being asked again cannot supply its own old answer as evidence",
   );
 });
+
+test("a shared pay unit belongs to the scanned requirement used for writing and saved answers", (t) => {
+  const f = fixture(
+    t,
+    "<h2>Pay</h2><p>Enter annual amounts</p><div><label>Expected compensation<input required></label></div>",
+  );
+  const field = () => f.reader.scan()[0];
+  assert.match(field().description, /annual amounts/);
+  f.root.querySelector("p").textContent = "Enter monthly amounts";
+  assert.match(field().description, /monthly amounts/);
+  assert.doesNotMatch(field().description, /annual/);
+});
