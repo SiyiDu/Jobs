@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from jobs_radar.company_directions import TARGET_SHARE
 from jobs_radar.job_priority import CROWDED_COMPANY, order, priority, salary
 
 
@@ -58,12 +59,15 @@ def test_three_tiers_from_level_direction_and_work(level, company, family, kind,
 
 
 def test_the_target_directions_count_by_their_summed_probability():
-    # Chosen outside the targets, but the targets together are more than half.
+    # Chosen outside the targets, but the targets together are most of it.
     spread = direction('enterprise_software', enterprise_software=0.4, fintech_payments=0.35, consumer_internet=0.25)
     assert rank(company=spread)[0] == 1
-    # Chosen inside the targets, but they hold exactly half.
-    leaning = direction('fintech_payments', fintech_payments=0.45, traditional_banking=0.4, quant_trading=0.05, other=0.1)
-    assert rank(company=leaning)[0] == 2
+    # Leaning toward the targets counts, down to TARGET_SHARE itself.
+    leaning = direction('traditional_banking', traditional_banking=0.55, fintech_payments=0.45)
+    assert rank(company=leaning)[0] == 1
+    assert rank(company=direction('enterprise_software', enterprise_software=0.7, consumer_internet=TARGET_SHARE))[0] == 1
+    # A company with only a small share in the targets is another direction's company.
+    assert rank(company=direction('enterprise_software', enterprise_software=0.8, fintech_payments=0.2))[0] == 2
     # An owner's direction is stored as certain.
     assert rank(company=direction('quant_trading', quant_trading=1.0))[0] == 1
 

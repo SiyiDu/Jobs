@@ -5,7 +5,8 @@ the rules.
 Software work is the posting's stated primary work, else the role's judged
 family; ranking never reads title wording.
 
-- Tier 1: a clearly early-career software role at a company in a target direction.
+- Tier 1: a clearly early-career software role at a company in, or leaning toward,
+  a target direction.
 - Tier 2: a clearly early-career software role at any other company.
 - Tier 3: every other role kept on the board, junior titles among them: no
   junior, associate or level I title answered a past application.
@@ -74,7 +75,7 @@ def priority(kind, title, level, role_family, direction, direction_probabilities
     if found and not started: return 3, found
     if family != 'software': return 3, found
     if early_title(kind, level) or facts.get('early_career'):
-        return (1 if company_directions.share(direction_probabilities) > company_directions.TARGET_SHARE else 2), found
+        return (1 if company_directions.is_target(direction_probabilities) else 2), found
     return 3, found
 
 

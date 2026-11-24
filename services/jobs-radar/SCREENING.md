@@ -162,8 +162,11 @@ internships. Clearly early-career means an internship, a title judged intern or
 new_grad, or a quoted early-career posting statement. Software work is the
 posting's primary work when stated, otherwise the role family above. A target
 company is one whose fintech_payments, consumer_internet, quant_trading and
-ai_products_infrastructure probabilities add up to more than `company_directions.TARGET_SHARE` (0.5); the
-title-level threshold does not apply. The board shows the chosen category.
+ai_products_infrastructure probabilities add up to at least
+`company_directions.TARGET_SHARE` (0.3), so a company leaning toward those
+directions counts: past replies cannot tell the few companies between that share
+and one half apart from the targets. The title-level threshold does not apply.
+The board shows the chosen category.
 
 - Tier 1: clearly early-career software work at a target company.
 - Tier 2: clearly early-career software work at any other company, including

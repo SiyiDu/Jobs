@@ -200,8 +200,9 @@ def test_ranking_counts_the_summed_target_probability_and_shows_the_chosen_categ
     answers = {
         # Chosen with less than the title-level threshold; still a target company.
         'Ledgerly': {'fintech_payments': 0.83, 'traditional_banking': 0.17},
-        'Spread Co': {'enterprise_software': 0.4, 'consumer_internet': 0.3, 'quant_trading': 0.3},
-        'Mostly Banking': {'traditional_banking': 0.6, 'fintech_payments': 0.4},
+        # Chosen outside the targets, yet leaning toward them.
+        'Spread Co': {'enterprise_software': 0.65, 'consumer_internet': 0.2, 'quant_trading': 0.15},
+        'Mostly Banking': {'traditional_banking': 0.8, 'fintech_payments': 0.2},
         'Modelworks': {'ai_products_infrastructure': 0.9, 'enterprise_software': 0.1},
     }
     with provider(answers) as client:
