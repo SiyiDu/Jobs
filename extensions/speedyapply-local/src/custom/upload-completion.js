@@ -8,7 +8,10 @@ export async function awaitUpload(
   node,
   run,
   markers,
-  { timeout = 30000, canProceed = /** @type {() => boolean} */ (() => true) } = {},
+  {
+    timeout = 30000,
+    canProceed = /** @type {() => boolean} */ (() => true),
+  } = {},
 ) {
   const doc = node.ownerDocument,
     scope = node.closest("form") || doc,
