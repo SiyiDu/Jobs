@@ -131,7 +131,7 @@ def test_questions_whose_answer_would_change_or_that_are_new_go_to_the_answer_se
         'Is your GPA 3.0 or higher?': ('gpa', {'form': 'meets'}),
         'Are you of legal working age?': ('age', {'asks': 'legal'}),
         'Preferred work location': ('preferred_work_location', {}),
-        'Do you agree to the privacy notice?': ('consent', {}),
+        'Do you agree to the privacy notice?': ('consent', {'covers':'application'}),
     }
     types = {question: (kind, 0.98) for question, (kind, _) in asked.items()}
     details = {(question, name): (value, 0.97) for question, (_, values) in asked.items() for name, value in values.items()}
@@ -140,7 +140,7 @@ def test_questions_whose_answer_would_change_or_that_are_new_go_to_the_answer_se
         result = question_tree.recognize(store, fields, client)
     named = {question: result[f'f{index}']['type'] for index, question in enumerate(asked)}
     # Consent keeps its existing type, whose rule leaves it to the answer service; the rest name none.
-    assert named.pop('Do you agree to the privacy notice?') == 'consent'
+    assert named.pop('Do you agree to the privacy notice?') == 'application_terms'
     assert set(named.values()) == {None}
     # New types and types with one result are not asked a second round.
     judged = {question['instructions'].split('\n')[0].removeprefix('Question: ') for question in calls[1]['questions']}

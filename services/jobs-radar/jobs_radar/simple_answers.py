@@ -14,7 +14,7 @@ from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
 from .luna_screening import MODEL, api_key
-from .answer_defaults import POLICY
+from .answer_defaults import POLICY, declarations
 from .profile_text import render_profile
 from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
@@ -50,7 +50,7 @@ class SimpleAnswers:
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
         cache = await database(AnswerCache,self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
-            'employer-history-v1',decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
+            question_tree.POLICY, question_tree.DETAIL_POLICY, question_tree.question_types.POLICY, decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
             today, form_evidence(validated['formDocument'], validated['formContext'])])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
@@ -161,6 +161,20 @@ class SimpleAnswers:
                         answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
                 await asyncio.gather(model(),decide())
+                # A standing preference can settle an uncertain checkbox only when
+                # the shared classifier identifies what the statement actually covers.
+                uncertain = [f for f in decided if f['type'] in {'checkbox', 'custom-checkbox'}
+                             and answers[f['fieldId']]['kind'] == 'unknown'
+                             and not answers[f['fieldId']].get('interruptionReason')]
+                if uncertain and 'terms' in declarations(profile):
+                    try:
+                        recognized = await database(question_tree.recognize_active, self.store, uncertain)
+                    except (ValueError, httpx.HTTPError, sqlite3.Error):
+                        recognized = {}
+                    for f in uncertain:
+                        if recognized.get(f['fieldId'], {}).get('type') == 'application_terms':
+                            answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
+                                answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
                 await chinese(active,decided,decision_rows)
                 for field in pending:
                     await bookkeeping(cache.put,field,job,answers[field['fieldId']],memory.fingerprint(field))

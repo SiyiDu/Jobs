@@ -193,9 +193,9 @@
      "maps": [[{}, "recruiting_source"]]},
     {"id": "consent", "question": "The applicant agrees to, consents to, acknowledges, authorizes or certifies a statement, a privacy notice, terms or contact.",
      "details": [
-       {"id": "covers", "question": "What the consent covers.", "choices": [["application", "application, data processing or terms"], ["marketing", "marketing or talent community"], ["contact", "text or phone contact"], ["payment", "payment or financial commitment"], ["not_stated", "not stated"]]}
+       {"id": "covers", "question": "What the consent covers.", "choices": [["application", "only ordinary application or recruiting privacy notices, data processing or standard employer terms"], ["marketing", "marketing or talent community"], ["contact", "text or phone contact"], ["payment", "a payment or financial commitment"], ["other", "other, factual declarations or a mixture of commitments"], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{}, "consent"]]},
+     "maps": [[{"covers": "application"}, "application_terms"], [{}, "consent"]]},
     {"id": "signature", "question": "The applicant's signature, given by typing their name, with or without today's date, or the date signed, also when the signature confirms a statement they certify.",
      "details": [
        {"id": "fill", "question": "What the field asks the applicant to enter.", "choices": [["name", "the name alone", ["name"]], ["name_date", "the name and the date together in this field", ["name and date"]], ["date", "the date of signing alone", ["date signed"]], ["not_stated", "not stated"]]}

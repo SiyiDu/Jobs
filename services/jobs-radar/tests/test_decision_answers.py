@@ -272,3 +272,23 @@ def test_same_relative_start_window_on_a_different_day_is_decided_again(tmp_path
     assert ask('2026-10-01')['answerUsage']['cacheHits'] == 1
     client.decisions['start']['choice'] = 'c1'
     assert ask('2026-10-25')['answers'][0]['value'] == 'y'
+
+
+def test_uncertain_checkbox_uses_only_its_classified_standing_preference(tmp_path, monkeypatch):
+    from jobs_radar import question_tree
+    a, p = setup(tmp_path)
+    fields = [field(fid, question=label, type='checkbox', options=[]) for fid, label in [
+        ('notice', 'I have read the Candidate Data Privacy Notice linked below.'),
+        ('other', 'I accept the optional charge.')]]
+    seen = []
+    def classify(store, questions):
+        seen.append([f['fieldId'] for f in questions])
+        return {'notice': {'type':'application_terms'}, 'other': {'type':'consent'}}
+    monkeypatch.setattr(question_tree, 'recognize_active', classify)
+    client = Provider({f['fieldId']: {'probability':0.55} for f in fields})
+    assert all(r['kind']=='unknown' for r in run(a,p,client,fields)['answers'])
+    assert not seen
+    p = save(a,p,applicationData={'defaultAnswers':['terms']})
+    notice, other = run(a,p,client,fields)['answers']
+    assert seen == [['notice','other']]
+    assert (notice['value'], notice['source'], other['kind']) == (True,'profile','unknown')
