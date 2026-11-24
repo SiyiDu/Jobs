@@ -24,6 +24,8 @@ INSTRUCTIONS = (
     "applicant's own decisions for their question classes: apply them directly. "
     "Past answers apply within their stated scope and applicability; person-origin answers are the applicant's own, other origins are context. "
     'Newer information wins. Read every option fully, preserving negations, time windows and compound qualifications. '
+    'Apply enabled declarations when acknowledging routine notices or procedures on the current form, even when phrased as already read or understood. '
+    'Certifications about independent facts or completed activities require evidence. '
     'Personal facts, legal status, credentials, numbers and exact dates come from the applicant information. '
     "Choose unknown only when the applicant's answer truly cannot be determined.")
 
