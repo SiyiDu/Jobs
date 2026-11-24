@@ -244,10 +244,11 @@ for (const scenario of [
   });
 }
 
-for (const [scenario, authorized, autoNext, clicks] of [
+for (const [scenario, savedValue, autoNext, clicks] of [
   ["authorized consent", true, true, 1],
-  ["unresolved consent", false, true, 0],
-  ["unresolved consent with manual Next", false, false, 0],
+  ["unresolved consent", null, true, 0],
+  ["unresolved consent with manual Next", null, false, 0],
+  ["saved negative consent", false, true, 0],
   ["manual Next", true, false, 0],
 ]) {
   test(`iCIMS identify with a required privacy checkbox: ${scenario}`, async (t) => {
@@ -280,18 +281,18 @@ for (const [scenario, authorized, autoNext, clicks] of [
       const bound = { id: "fixture", lastSync: "v1" };
       const answer = {
         fieldId: field.fieldId,
-        kind: authorized ? "answer" : "unknown",
-        value: authorized ? true : null,
+        kind: savedValue === null ? "unknown" : "answer",
+        value: savedValue,
         binding: { profileId: bound.id, profileVersion: bound.lastSync, field },
       };
       return { data: { answers: [bindAnswerEvidence(answer, field, bound)] } };
     };
     await p.run(autoNext);
     assert.deepEqual(questions, ["I accept the Privacy Policy"]);
-    assert.equal(consent.checked, authorized);
+    assert.equal(consent.checked, savedValue === true);
     assert.equal(p.messages.length, clicks);
     assert.equal(p.clicks, clicks);
-    if (!authorized) {
+    if (savedValue !== true) {
       const root = consent.form;
       const state = p.w.JobsAIReview.remoteState(root);
       assert.equal(state.items.length, 1);
