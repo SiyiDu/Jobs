@@ -61,10 +61,20 @@ export async function fillAccountConsent(node, canProceed) {
       }) !== shape
     )
       return;
-    if (answer?.kind !== "answer" || !matchesAnswerRequest(answer, field))
+    const requiredDeclined =
+      current.public.required &&
+      answer?.kind === "answer" &&
+      answer.value === false;
+    if (
+      answer?.kind !== "answer" ||
+      !matchesAnswerRequest(answer, field) ||
+      requiredDeclined
+    )
       return {
         node,
-        reason: answer?.reasonZh || "请核对这一项并选择",
+        reason: requiredDeclined
+          ? "已保存的选择是「否」，此页要求勾选才能继续。"
+          : answer?.reasonZh || "请核对这一项并选择",
         questionZh: answer?.questionZh,
       };
     // The ordinary writer owns the checkbox transaction from here; its click

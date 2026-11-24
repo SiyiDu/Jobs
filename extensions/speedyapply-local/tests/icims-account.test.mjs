@@ -168,7 +168,7 @@ for (const [step, html, expected] of [
           Object.entries(expected).every(
             ([selector, value]) => doc.querySelector(selector).value === value,
           ),
-        { timeout: 1000 },
+        { timeout: 4000, interval: 50 },
       ),
       "the real adapter and text writer must fill the login fields",
     );

@@ -247,6 +247,7 @@ for (const scenario of [
 for (const [scenario, authorized, autoNext, clicks] of [
   ["authorized consent", true, true, 1],
   ["unresolved consent", false, true, 0],
+  ["unresolved consent with manual Next", false, false, 0],
   ["manual Next", true, false, 0],
 ]) {
   test(`iCIMS identify with a required privacy checkbox: ${scenario}`, async (t) => {
@@ -309,7 +310,7 @@ for (const [scenario, authorized, autoNext, clicks] of [
         await p.w.JobsAIReview.remoteConfirm(root, state.id, () => true),
         true,
       );
-      assert.equal(p.clicks, 1);
+      assert.equal(p.clicks, autoNext ? 1 : 0);
     }
     if (clicks) {
       await p.run();
