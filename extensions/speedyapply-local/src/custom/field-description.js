@@ -1,6 +1,21 @@
 // Static instructions belong to the question, never to the whole page or to
 // another field's answer. Keep this read-only context identical in both passes.
 export const FIELD_DESCRIPTION_LIMIT = 20000;
+// Some forms temporarily replace instructions with a bare progress message.
+// Retain the instructions only for controls that actually saw this same node.
+const sharedInstructionsByControl = new WeakMap();
+const progressOnly =
+  /^(?:loading(?: complete)?|saving|saved|[0-9]+\s*(?:of|\/)\s*[0-9]+\s+(?:complete|completed))[.!…]*$/i;
+
+function sharedInstruction(control, source, text) {
+  let previous = sharedInstructionsByControl.get(control);
+  if (progressOnly.test(text)) return previous?.get(source) || "";
+  if (!previous)
+    sharedInstructionsByControl.set(control, (previous = new WeakMap()));
+  previous.set(source, text);
+  return text;
+}
+
 export function fieldDescription(node, group, scope, platform, visible) {
   const boxes = [
     "fieldset",
@@ -105,7 +120,7 @@ export function fieldDescription(node, group, scope, platform, visible) {
         child.matches('p,[role="note"]') &&
         !child.closest('[aria-live],[role="status"]')
       )
-        parts.push(read(child));
+        parts.push(sharedInstruction(node, child, read(child)));
     }
   }
   // A referenced help node may also be inside the owning fieldset.

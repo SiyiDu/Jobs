@@ -164,3 +164,22 @@ test("a shared pay unit belongs to the scanned requirement used for writing and 
   assert.match(field().description, /monthly amounts/);
   assert.doesNotMatch(field().description, /annual/);
 });
+
+test("progress text preserves instructions only for controls that saw them", (t) => {
+  const f = fixture(
+    t,
+    "<p>Enter annual amounts</p><label>Expected compensation<input></label>",
+  );
+  const field = () => f.reader.scan()[0];
+  assert.match(field().description, /annual amounts/);
+  const prose = f.root.querySelector("p");
+  prose.textContent = "1 of 2 complete.";
+  assert.match(field().description, /annual amounts/);
+  const control = f.root.querySelector("input");
+  control.replaceWith(control.cloneNode());
+  assert.doesNotMatch(field().description || "", /annual|complete/);
+  prose.textContent = "Enter monthly amounts";
+  assert.match(field().description, /monthly amounts/);
+  prose.remove();
+  assert.doesNotMatch(field().description || "", /monthly/);
+});
