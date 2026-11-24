@@ -20,6 +20,10 @@ from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
 
 
+DECLARATION_TYPES = {t['id']: t['rule']['serverDeclaration'] for t in question_tree.question_types.CATALOG['types']
+                     if (t.get('rule') or {}).get('serverDeclaration')}
+
+
 class SimpleAnswers:
     def __init__(self, store):
         self.store = store
@@ -166,13 +170,14 @@ class SimpleAnswers:
                 uncertain = [f for f in decided if f['type'] in {'checkbox', 'custom-checkbox'}
                              and answers[f['fieldId']]['kind'] == 'unknown'
                              and not answers[f['fieldId']].get('interruptionReason')]
-                if uncertain and 'terms' in declarations(profile):
+                enabled = declarations(profile)
+                if uncertain and any(key in enabled for key in DECLARATION_TYPES.values()):
                     try:
                         recognized = await database(question_tree.recognize_active, self.store, uncertain)
                     except (ValueError, httpx.HTTPError, sqlite3.Error):
                         recognized = {}
                     for f in uncertain:
-                        if recognized.get(f['fieldId'], {}).get('type') == 'application_terms':
+                        if DECLARATION_TYPES.get(recognized.get(f['fieldId'], {}).get('type')) in enabled:
                             answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
                                 answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
                 await chinese(active,decided,decision_rows)

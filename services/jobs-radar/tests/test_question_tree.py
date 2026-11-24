@@ -139,13 +139,14 @@ def test_questions_whose_answer_would_change_or_that_are_new_go_to_the_answer_se
     with provider(types, details, calls) as client:
         result = question_tree.recognize(store, fields, client)
     named = {question: result[f'f{index}']['type'] for index, question in enumerate(asked)}
-    # Consent keeps its existing type, whose rule leaves it to the answer service; the rest name none.
+    # Only the consent scope supported by a Profile declaration names that rule.
     assert named.pop('Do you agree to the privacy notice?') == 'application_terms'
     assert set(named.values()) == {None}
     # New types and types with one result are not asked a second round.
     judged = {question['instructions'].split('\n')[0].removeprefix('Question: ') for question in calls[1]['questions']}
+    assert 'Do you agree to the privacy notice?' in judged
     assert not judged & {'Is your spouse serving in the military?', 'Have you previously applied to this company?',
-                         'Preferred work location', 'Do you agree to the privacy notice?',
+                         'Preferred work location',
                          'Are you a national of any of the following countries: A, B or C?'}
 
 
