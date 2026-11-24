@@ -1,13 +1,14 @@
 import asyncio
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 import httpx
 from jobs_radar import decision_answers
 from jobs_radar.answer_defaults import answering_settings, default_categories
 from jobs_radar.answers import Answers
 from jobs_radar.profile_text import render_profile
 from test_answers import setup, field, save
-from test_simple_answers import keyed, answer
+from test_answer_context import OTHER, THIRD, record
+from test_simple_answers import keyed, answer, document
 
 
 class Provider:
@@ -93,6 +94,30 @@ def test_checkbox_guidance_distinguishes_notice_acknowledgments_from_independent
     assert default_categories(profile(defaultAnswers=['terms']))['terms'] in context['profile']
     assert rows['notice']['value'] is True
     assert rows['training']['kind'] == 'unknown'
+
+
+def test_company_refusal_of_a_notice_is_scoped_even_when_the_question_is_identical(tmp_path):
+    a, p = setup(tmp_path)
+    p = save(a, p, applicationData={'defaultAnswers': ['terms']})
+    notice = field('notice', type='checkbox', options=[], question='I have read the applicant privacy notice.')
+    refusal = record(question=notice['question'], response='No')
+    refusal['context']['capturedAt'] = datetime.now(timezone.utc).isoformat()
+    document(a, p, [refusal])
+
+    provider = Provider({'notice': {'probability': 0.99}})
+    row, = run(a, p, provider, [notice], jobUrl=THIRD)['answers']
+    assert row['source'] == 'decision' and row['value'] is True
+    request, = [body for kind, body in provider.calls if kind == 'decisions']
+    context = json.loads(request['input'][1]['content'])
+    old, = context['pastAnswers']
+    assert old['answer'] == 'No' and old['applicable'] is False
+    assert default_categories(profile(defaultAnswers=['terms']))['terms'] in context['profile']
+    assert 'applicable=false' in request['input'][0]['content']
+
+    same_company = Provider()
+    row, = run(a, p, same_company, [notice], jobUrl=OTHER)['answers']
+    assert row['source'] == 'saved' and row['value'] is False
+    assert same_company.calls == []
 
 
 YES_NO = {'questionZh': '你是否有在美国合法工作的许可？', 'optionsZh': ['否', '是']}
