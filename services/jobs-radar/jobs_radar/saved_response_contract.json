@@ -39,6 +39,12 @@
     "question": {
       "type": "string"
     },
+    "description": {
+      "type": "string"
+    },
+    "section": {
+      "type": "string"
+    },
     "options": {
       "type": "strings"
     },

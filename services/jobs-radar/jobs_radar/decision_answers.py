@@ -38,7 +38,7 @@ def eligible(field):
 
 
 def question(field):
-    text = field['question'] + ('\n' + field['description'] if field['description'] else '')
+    text = (field.get('section','') + '\n' if field.get('section') else '') + field['question'] + ('\n' + field['description'] if field['description'] else '')
     if not field['options']:
         return {'type': 'predicate', 'name': field['fieldId'], 'instructions': 'The applicant checks this box: ' + text}
     return {'type': 'choice', 'name': field['fieldId'], 'instructions': text,

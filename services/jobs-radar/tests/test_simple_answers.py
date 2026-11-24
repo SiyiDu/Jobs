@@ -379,3 +379,38 @@ def test_a_field_missing_from_the_reply_reports_missing_without_another_call(tmp
     client=Client([answer('one')])
     rows=run(a,p,client,[field(x) for x in ['one','two']])['answers']
     assert len(client.calls)==1 and rows[0]['kind']=='answer' and rows[1]['interruptionReason']=='answer_missing'
+
+
+@pytest.mark.parametrize('change', ['description','section'])
+def test_same_caption_only_reuses_a_person_answer_for_the_same_requirement(tmp_path, change):
+    a,p=setup(tmp_path)
+    qualifiers={'description':'One day per month','section':'Location'}
+    row=record(question='Can you meet the requirement?', options=['No','Yes'], **qualifiers)
+    row['context']={**row['context'], 'capturedAt':datetime.now(timezone.utc).isoformat()}
+    document(a,p,[row])
+    base=field(question=row['question'],**qualifiers)
+    exact=run(a,p,Client([answer()]),fields=[base],jobUrl=OTHER,jobCountry='US',answerProtocol=4)
+    assert exact['answers'][0]['source']=='saved'
+    client=Client([answer(value='n')])
+    changed=run(a,p,client,fields=[{**base, change:'Different requirement'}],jobUrl=OTHER,jobCountry='US',answerProtocol=4)
+    assert changed['answers'][0]['source']!='saved' and client.calls
+    assert json.loads(client.calls[0]['input'])['pastAnswers'][0][change]==qualifiers[change]
+
+
+def test_both_answer_paths_receive_confirmed_employer_history(tmp_path,monkeypatch):
+    from jobs_radar import ai_answers,decision_answers,answer_application_history
+    a,p=setup(tmp_path)
+    facts=[{'confirmedAt':123,'previouslyApplied':True}]
+    monkeypatch.setattr(answer_application_history,'read',lambda store,ctx:facts)
+    monkeypatch.setattr(decision_answers,'eligible',lambda f:f['type']=='radio')
+    seen=[]
+    async def decide(client,model,fields,data):
+        seen.append(('choice',data['job']['applicationHistory']))
+        return {}
+    async def generate(client,model,fields,data):
+        seen.append(('text',data['job']['applicationHistory']))
+        return {}
+    monkeypatch.setattr(decision_answers,'decide',decide)
+    monkeypatch.setattr(ai_answers,'generate',generate)
+    run(a,p,Client([]),fields=[field(),field(fid='text',type='text',options=[])],jobUrl=OTHER)
+    assert sorted(seen)==[('choice',facts),('text',facts)]

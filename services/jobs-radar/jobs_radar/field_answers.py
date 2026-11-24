@@ -22,6 +22,7 @@ def fields_input(payload):
                'question':_string(item.get('question'),2000,'question'),
                'type':item['type'],'required':item['required'],
                'description':_string(item.get('description',''),20000,'description',True)}
+        if item.get('section'): field['section']=_string(item['section'],2000,'section')
         options=item.get('options',[])
         if not isinstance(options,list) or len(options)>5000: raise ValueError('Invalid options: '+field['fieldId'])
         # Live controls can return full condition text as the option label.

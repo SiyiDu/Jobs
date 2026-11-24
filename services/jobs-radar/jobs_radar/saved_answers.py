@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 from .answer_cache import digest
-from .answer_context import context_records, applicable_content, applies, captured_time, normalized, request_context as request_context
+from .answer_context import question_qualifiers, context_records, applicable_content, applies, captured_time, normalized, request_context as request_context
 from .answer_context import company_key as company_key  # Read by the corpus replay tool.
 
 def timestamp(value):
@@ -82,6 +82,7 @@ class SavedAnswers:
         for row in self.rows:
             if not isinstance(row, dict) or row.get('origin') != 'person': continue
             if not isinstance(row.get('question'), str) or normalized(row['question']) != normalized(field['question']): continue
+            if question_qualifiers(row) != question_qualifiers(field): continue
             captured = captured_time(row)
             if captured is None or not applies(row, self.context): continue
             options = field['options']; value = row.get('response')

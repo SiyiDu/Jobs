@@ -8,6 +8,10 @@ from .job_match import job_key
 from .saved_responses import normalize_record
 
 
+def question_qualifiers(row):
+    return tuple(normalized(row.get(key) or '') for key in ('description', 'section'))
+
+
 def normalized(value):
     return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
 
@@ -158,6 +162,7 @@ def context_records(rows, key, context, since=None):
         captured, began = captured_time(row), moment(since)
         newer = row.get('origin') == 'person' and captured is not None and began is not None and captured > began
         result.append({'savedResponse': ident, 'question': question, 'response': row['response'],
+                       **{k:row[k] for k in ('description','section') if row.get(k)},
                        'origin': row.get('origin', 'legacy'), 'scope': row.get('scope', 'job'),
                        'context': row.get('context', {}), 'applicable': applies(row, context),
                        'newerThanProfile': newer})
@@ -169,5 +174,5 @@ def applicable_content(records):
     when it was last confirmed: re-confirming an unchanged answer on another
     job rewrites its context and moves it to the end. An in-flight batch is
     interrupted only when this changes."""
-    return sorted(json.dumps([normalized(r['question']), r['response'], r['scope'], r['origin'], r['newerThanProfile']],
+    return sorted(json.dumps([normalized(r['question']), question_qualifiers(r), r['response'], r['scope'], r['origin'], r['newerThanProfile']],
                              ensure_ascii=False) for r in records if r['applicable'])

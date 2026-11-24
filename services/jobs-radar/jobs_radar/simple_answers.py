@@ -50,7 +50,7 @@ class SimpleAnswers:
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
         cache = await database(AnswerCache,self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
-            decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
+            'employer-history-v1',decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
             academic_year(date.fromisoformat(today))])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
@@ -129,7 +129,7 @@ class SimpleAnswers:
                 decided = [f for f in pending if decision_answers.eligible(f)]
                 modeled = [f for f in pending if not decision_answers.eligible(f)]
                 kinds = await database(question_tree.asked_types_active,self.store)
-                shared = {'profile':readable,'pastAnswers':memory.candidates(pending,kinds),'job':context,
+                shared = {'profile':readable,'pastAnswers':memory.candidates(pending,kinds),'job':{**context, 'applicationHistory':job['applicationHistory']},
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
                 if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))
                 def unavailable(field, failure):
