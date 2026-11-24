@@ -109,7 +109,10 @@ Primary work is chosen among the role families with the same descriptions the
 title judgment reads (`role_families.py`), so a quantitative developer is
 software in both, and its quote is the passage describing the person's own
 duties; passages about the employer, team or program describe where the work
-happens.
+happens. A posting also shows what a title cannot: building a product on existing
+AI models (agents, LLM applications, AI features) is read as software work, and
+ai_ml is training, evaluating or researching the models themselves. The title
+judgment keeps its own wording, so its stored answers stand.
 Code checks every quote against the posting. A fact
 without a matching quote is unstated. The quote shows where a fact came from; it
 does not prove the reading, so every caution is shown with its quote. When a

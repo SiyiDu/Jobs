@@ -67,6 +67,15 @@ def test_a_posting_and_its_title_read_each_kind_of_work_the_same_way():
     assert 'describe where the work happens' in PROMPT
 
 
+def test_a_posting_that_builds_products_on_ai_models_is_read_as_software_work():
+    # Agent and LLM-application roles were read as ai_ml and sank to tier 3. The
+    # posting shows which side of that line a role is on; its title does not, so
+    # the title judgment keeps its wording and its stored answers.
+    assert 'agents, LLM applications and AI features, is software work' in PROMPT
+    assert 'ai_ml is training, evaluating or researching the models themselves' in PROMPT
+    assert 'agents' not in DESCRIPTIONS['software'] + DESCRIPTIONS['ai_ml']
+
+
 def test_uncited_facts_are_unstated_so_a_mistake_cannot_lower_a_role():
     facts = checked_facts(item(
         sponsorship='no_sponsorship', sponsorship_quote='We never sponsor anyone',
