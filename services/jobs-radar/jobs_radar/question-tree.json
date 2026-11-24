@@ -193,9 +193,10 @@
      "maps": [[{}, "recruiting_source"]]},
     {"id": "consent", "question": "The applicant agrees to, consents to, acknowledges, authorizes or certifies a statement, a privacy notice, terms or contact.",
      "details": [
-       {"id": "covers", "question": "What the consent covers.", "choices": [["application", "only ordinary application or recruiting privacy notices, data processing or standard employer terms"], ["marketing", "marketing or talent community"], ["contact", "text or phone contact"], ["payment", "a payment or financial commitment"], ["other", "other, factual declarations or a mixture of commitments"], ["not_stated", "not stated"]]}
+       {"id": "covers", "question": "What the consent covers.", "choices": [["application", "only ordinary application or recruiting privacy notices, data processing or standard employer terms"], ["marketing", "marketing or talent community"], ["contact", "text or phone contact"], ["payment", "a payment or financial commitment"], ["other", "other, factual declarations or a mixture of commitments"], ["not_stated", "not stated"]]},
+       {"id": "effect", "question": "What selecting this control means for the applicant.", "choices": [["affirm", "selection gives consent or positively acknowledges the notice or terms"], ["decline", "selection refuses, withdraws or opts out of that consent or acknowledgement"], ["other", "selection has another effect, or affirms part and rejects part"], ["not_stated", "not stated"]]}
      ],
-     "maps": [[{"covers": "application"}, "application_terms"], [{}, "consent"]]},
+     "maps": [[{"covers": "application", "effect": "affirm"}, "application_terms"], [{}, "consent"]]},
     {"id": "signature", "question": "The applicant's signature, given by typing their name, with or without today's date, or the date signed, also when the signature confirms a statement they certify.",
      "details": [
        {"id": "fill", "question": "What the field asks the applicant to enter.", "choices": [["name", "the name alone", ["name"]], ["name_date", "the name and the date together in this field", ["name and date"]], ["date", "the date of signing alone", ["date signed"]], ["not_stated", "not stated"]]}
