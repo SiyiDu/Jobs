@@ -42,10 +42,14 @@ UUID = re.compile(r'[0-9a-fA-F-]{36}')
 
 # The posting's primary work uses the same family descriptions as the title
 # judgment, so a posting and its title never read one kind of work differently.
+# A posting also shows what a title cannot: whether an AI role builds a product on
+# existing models, which is software work, or builds the models.
 WORK = '\n'.join(
     ['primary_work: the main daily work of the person in this role, quoted from the passage that describes their own '
      'duties. Passages about the employer, team or program describe where the work happens. When the duties span '
-     'more than one kind of work, choose the one the person does day to day.']
+     'more than one kind of work, choose the one the person does day to day. Building products on existing AI '
+     'models, such as agents, LLM applications and AI features, is software work; ai_ml is training, evaluating or '
+     'researching the models themselves.']
     + [f'- {family}: {text}' for family, text in DESCRIPTIONS.items() if family != 'unknown']
     + ['- unknown: the duties are not described, or they are another kind of work, such as sales, marketing, '
        'business, product management, design, data analysis or data science.'])
