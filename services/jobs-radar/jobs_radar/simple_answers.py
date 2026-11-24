@@ -9,12 +9,12 @@ import httpx
 import sqlite3
 from . import answer_changes, ai_answers, decision_answers, question_translation, question_tree
 from .answer_timing import database, bookkeeping, request_state, add
-from .answer_cache import AnswerCache, digest
+from .answer_cache import AnswerCache, digest, form_evidence
 from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
 from .luna_screening import MODEL, api_key
-from .answer_defaults import POLICY, academic_year
+from .answer_defaults import POLICY
 from .profile_text import render_profile
 from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
@@ -51,7 +51,7 @@ class SimpleAnswers:
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
         cache = await database(AnswerCache,self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
             'employer-history-v1',decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
-            academic_year(date.fromisoformat(today))])
+            today, form_evidence(validated['formDocument'], validated['formContext'])])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
         job['applicationHistory'] = await database(application_history,self.store,context)
@@ -62,8 +62,6 @@ class SimpleAnswers:
                 stable_context={k:v for k,v in stable_context.items() if k not in {'currentLocalDate','timeZone','dateAnswerFormat'}}
         except (ValueError,TypeError): stable_context=context['additionalContext']
         job['additionalContext']=stable_context
-        job['formContext']=validated['formContext']
-        # Whole-page prose is model input, not stable job identity for the cache.
         readable = render_profile(profile,date.fromisoformat(today)); answers = {}; pending = []
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
         exact = {f['fieldId']:memory.exact(f, with_capture=True) for f in fields}

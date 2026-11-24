@@ -260,3 +260,15 @@ def test_saved_profile_with_new_settings_round_trips(tmp_path):
              employmentData={'atLeast18': True, 'militaryService': 'never', 'militarySpouse': False})
     rows = run(a, p, Provider({'eligible': {'choice': 'c1', 'confidence': 0.95}}), [field()])
     assert rows['answers'][0]['value'] == 'y'
+
+
+def test_same_relative_start_window_on_a_different_day_is_decided_again(tmp_path):
+    a, p = setup(tmp_path)
+    q = field('start', question='Can you start within 30 days?')
+    client = Provider({'start': {'choice': 'c0', 'confidence': 0.99}})
+    def ask(day):
+        return run(a, p, client, [q], additionalContext=json.dumps({'currentLocalDate': day}))
+    assert ask('2026-10-01')['answers'][0]['value'] == 'n'
+    assert ask('2026-10-01')['answerUsage']['cacheHits'] == 1
+    client.decisions['start']['choice'] = 'c1'
+    assert ask('2026-10-25')['answers'][0]['value'] == 'y'

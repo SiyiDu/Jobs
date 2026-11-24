@@ -329,9 +329,9 @@ def test_cached_choice_labels_must_remain_unambiguous(tmp_path):
     assert run(a,p,Client([answer(value='y2')]),[repeated])['answerUsage']['modelCalls']==1
 
 
-def test_job_cache_ignores_day_and_timezone_but_retains_other_context(tmp_path):
+def test_job_cache_ignores_timezone_within_one_local_day_but_retains_other_context(tmp_path):
     a,p=setup(tmp_path);c=Client([answer(jobSpecific=True)])
-    run(a,p,c,additionalContext=json.dumps({'currentLocalDate':'2026-10-10','timeZone':'America/Los_Angeles','company':'Example'}))
+    run(a,p,c,additionalContext=json.dumps({'currentLocalDate':'2026-10-11','timeZone':'America/Los_Angeles','company':'Example'}))
     response=run(a,p,None,additionalContext=json.dumps({'currentLocalDate':'2026-10-11','timeZone':'UTC','company':'Example'}))
     assert response['answerUsage']['cacheHits']==1
     response=run(a,p,c,additionalContext=json.dumps({'currentLocalDate':'2026-10-11','company':'Another'}))
