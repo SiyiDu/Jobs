@@ -61,6 +61,14 @@ const phases = {
     "attention",
     "已填好注册信息，请检查后点「Create Account」",
   ],
+  "review-icims-profile-update": [
+    "attention",
+    "请核对登录信息，再用网页底部按钮更新资料",
+  ],
+  "review-icims-profile-registration": [
+    "attention",
+    "请检查注册信息，再用网页底部按钮继续",
+  ],
   "review-registration-terms": [
     "attention",
     "已填好注册信息，请阅读并确认条款，再在网页继续",

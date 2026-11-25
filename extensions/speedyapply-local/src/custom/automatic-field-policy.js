@@ -32,6 +32,8 @@ export const stoppedPhases = new Set([
   "ready-submit",
   "ready-next",
   "autofill-complete",
+  "review-icims-profile-update",
+  "review-icims-profile-registration",
 ]);
 
 export function retainRunFailure(run, message) {
@@ -42,6 +44,8 @@ export function retainRunFailure(run, message) {
       "ready-next",
       "ready-submit",
     ].includes(message)
+      "review-icims-profile-update",
+      "review-icims-profile-registration",
     ? run.phase
     : message;
 }
@@ -85,6 +89,9 @@ export function readyPhase(run) {
   if (run.stopBefore === "next") return "ready-next";
   return "page-complete";
 }
+  if (run.stopBefore === "update-profile") return "review-icims-profile-update";
+  if (run.stopBefore === "register-profile")
+    return "review-icims-profile-registration";
 
 export function canRetryRun(run, options, reviewPending) {
   return (

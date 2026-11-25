@@ -12,6 +12,8 @@ import {
 } from "./greenhouse-hosted-form.js";
 import { emailVerificationSelector } from "./email-verification.js";
 export var JobsPlatformConfig;
+export const icimsProfileLogin = '[id="PersonProfileFields.Login"]';
+
 let initialized = false;
 export function initializePlatformConfig() {
   if (initialized) return;
@@ -238,6 +240,8 @@ export function initializePlatformConfig() {
           : null;
       },
     };
+      // The portal login belongs to the account step, outside Profile answers.
+      skip: (node) => node.matches(icimsProfileLogin),
     const icims = {
       descriptionBox:
         ".customFieldContainer,td:not(:has(input[type=radio])),p:not(:has(input[type=radio]))",

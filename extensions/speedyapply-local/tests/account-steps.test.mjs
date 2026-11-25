@@ -488,37 +488,79 @@ test("a password reset never presses Continue, and pausing during account fill s
   assert.equal(p.doc.querySelector("#password").value, "");
 });
 
-test("iCIMS candidate registration fills its credential fields but never automatically advances creation", async (t) => {
-  const p = await adapterPage(t, {
-    site: "icims",
-    url: "https://example.icims.com/jobs/123/engineer/candidate",
-    html: '<form><div class="iCIMS_CandidatePage"><input id="PersonProfileFields.Login"><input id="PersonProfileFields.Password" type="password"><input id="PersonProfileFields.Password_Confirm" type="password"><button>Next</button></div></form>',
+for (const { label, loggedIn, registering } of [
+  { label: "Submit Profile", registering: true },
+  { label: "Update Profile", loggedIn: true },
+  { label: "Update Profile" },
+  { label: "Next", loggedIn: true },
+]) {
+  test(`iCIMS candidate ${registering ? "registration" : "update"} keeps ${label} manual${loggedIn ? " when signed in" : ""}`, async (t) => {
+    const p = await adapterPage(t, {
+      site: "icims",
+      url: "https://example.icims.com/jobs/123/engineer/candidate",
+      html: `
+        ${loggedIn ? '<a href="/jobs/logout?logout=1">Log Out</a>' : ""}
+        <div class="iCIMS_CandidatePage"><form>
+          <h2>Create a login</h2>
+          <label>Login <input id="PersonProfileFields.Login" required></label>
+          <label>Password <input id="PersonProfileFields.Password" type="password"></label>
+          <label>Password (Re-enter) <input id="PersonProfileFields.Password_Confirm" type="password"></label>
+          <label>First Name <input id="PersonProfileFields.FirstName" required></label>
+          <input class="Primary" type="submit" value="${label}">
+        </form></div>`,
+    });
+    const form = p.doc.querySelector("form");
+    let presses = 0;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      presses++;
+    });
+    p.w.JobsPageSession = { root: () => form };
+    const controller = new p.w.AbortController();
+    p.w.addEventListener("pagehide", () => controller.abort());
+    p.w.jobsBindLifecycle(controller.signal);
+    const field = (name) => p.doc.getElementById("PersonProfileFields." + name);
+    if (loggedIn) field("Login").value = "existing@example.test";
+    if (loggedIn && label === "Update Profile")
+      field("Password_Confirm").value = "already-present-in-form";
+    await p.w.icimsRunApplication(
+      p.w.JobsAutomatic.observe({
+        accountSettings: account,
+        autofillSettings: { autoClickNextPage: true, autoSubmit: true },
+        ctx: { isInvalid: false },
+        setMessage: (phase) => p.phases.push(phase),
+        getProfile: async () => profile,
+      }),
+    );
+    const phase = registering
+      ? "review-icims-profile-registration"
+      : "review-icims-profile-update";
+    assert(await until(() => p.phases.includes(phase)), p.phases.join(", "));
+    assert.equal(field("FirstName").value, profile.nameData.firstName);
+    assert.equal(
+      field("Login").value,
+      registering
+        ? account.accountEmail
+        : loggedIn
+          ? "existing@example.test"
+          : "",
+    );
+    assert.equal(
+      field("Password").value,
+      registering ? account.accountPassword : "",
+    );
+    assert.equal(
+      field("Password_Confirm").value,
+      registering
+        ? account.accountPassword
+        : loggedIn && label === "Update Profile"
+          ? "already-present-in-form"
+          : "",
+    );
+    assert.equal(presses, 0);
+    assert.equal(p.requests.length, 0);
   });
-  const navigation = [];
-  const controller = new p.w.AbortController();
-  p.w.addEventListener("pagehide", () => controller.abort());
-  p.w.jobsBindLifecycle(controller.signal);
-  p.w.JobsAutomatic = {
-    advance: async (options) => navigation.push(options.action),
-  };
-  await p.w.icimsRunApplication({
-    accountSettings: account,
-    autofillSettings: { autoClickNextPage: true },
-    ctx: { isInvalid: false },
-    setMessage: (phase) => p.phases.push(phase),
-    getProfile: async () => profile,
-  });
-  assert(
-    await p.w.JobsDOMWait.until(() => p.phases.includes("create-account"), {
-      timeout: 3000,
-    }),
-  );
-  assert.deepEqual(navigation, ["fill"]);
-  assert.equal(
-    p.doc.getElementById("PersonProfileFields.Password_Confirm").value,
-    account.accountPassword,
-  );
-});
+}
 
 test("re-rendering a login form cannot grant success or another automatic press", async (t) => {
   const form =

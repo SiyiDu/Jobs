@@ -1,4 +1,7 @@
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
+import {
+  icimsProfileLogin,
+  JobsPlatformConfig,
+} from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsOptionMatch } from "../../../src/custom/option-match.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -21,6 +24,8 @@ import {
   jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
+import { jobsStepControl } from "../shared/application-steps.js";
+
 function icimsFormatPhoneNumber(phoneNumber) {
   return phoneNumber.replace(/(\d{3})(\d{3})(\d{3})/, `$1-$2-$3`);
 }
@@ -595,30 +600,47 @@ async function icimsRunApplication({
     }),
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_CandidatePage')]`).then(
-    async () => {
-      // The candidate profile also holds the portal account's login.
-      await jobsFillAccount([
-        {
-          find: `#PersonProfileFields\\.Login`,
-          value: accountSettings.accountEmail,
-        },
-        {
-          find: `#PersonProfileFields\\.Password`,
-          value: accountSettings.accountPassword,
-        },
-        {
-          find: `#PersonProfileFields\\.Password_Confirm`,
-          value: accountSettings.accountPassword,
-        },
-      ]);
-      const registering = !!document.querySelector(
-        "#PersonProfileFields\\.Password_Confirm",
+    async ([page]) => {
+      const form = page.closest("form") || page.querySelector("form") || page;
+      const login = form.querySelector(icimsProfileLogin);
+      const password = form.querySelector(
+        '[id="PersonProfileFields.Password"]',
       );
-      await run(
-        icimsFillCandidateProfile,
-        registering ? { action: "fill" } : next(),
+      const confirmation = form.querySelector(
+        '[id="PersonProfileFields.Password_Confirm"]',
       );
-      if (registering && !context?.isInvalid) setMessage("create-account");
+      if (!password && !confirmation)
+        return run(icimsFillCandidateProfile, next());
+
+      const existingProfile =
+        jobsStepControl('a[href*="/jobs/logout"],a[href^="logout?"]') ||
+        jobsStepControl(
+          {
+            find: 'input[type="submit"],button,[role="button"]',
+            name: "Update Profile",
+          },
+          form,
+        );
+      const registering = !existingProfile && login && password && confirmation;
+      // iCIMS also renders "Create a login" when updating an existing
+      // profile. Its password fields can change the candidate's credentials.
+      if (registering)
+        await jobsFillAccount(
+          [
+            { find: () => login, value: accountSettings.accountEmail },
+            { find: () => password, value: accountSettings.accountPassword },
+            {
+              find: () => confirmation,
+              value: accountSettings.accountPassword,
+            },
+          ],
+          { canProceed: () => form.isConnected && !context?.isInvalid },
+        );
+      if (!form.isConnected || context?.isInvalid) return;
+      return run(icimsFillCandidateProfile, {
+        action: "fill",
+        stopBefore: registering ? "register-profile" : "update-profile",
+      });
     },
   );
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_QuestionsPage')]`).then(

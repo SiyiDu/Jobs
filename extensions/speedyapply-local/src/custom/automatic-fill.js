@@ -533,7 +533,7 @@ export function initializeAutomaticFill() {
       selector,
       target,
       action = "submit",
-      // With action "fill": the click ("submit" or "next") the settings held.
+      // With action "fill": the kind of click left to the person.
       stopBefore,
       canProceed = () => true,
       setMessage = (_message) => {},
