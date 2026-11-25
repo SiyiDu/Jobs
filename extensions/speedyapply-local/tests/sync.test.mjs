@@ -1512,6 +1512,35 @@ test("repeated upstream success for the same local record does not resubmit afte
   assert.equal(weak.requests.length, 2);
 });
 
+test("Oracle Careers resolves and records submission evidence on the same Oracle Cloud posting", async () => {
+  const brand = "https://careers.oracle.com/en/sites/jobsearch/job/123";
+  const tenant =
+    "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/job/123";
+  const source = brand + "/apply/section/1";
+  const h = harness(connected());
+  await h.api.resolveJob(source);
+  assert.equal(JSON.parse(h.requests[0].options.body).url, tenant);
+  await h.api.record(
+    { ...app, jobLink: brand },
+    { url: source, proof: "submit_attempt" },
+  );
+  await h.api.record(
+    { ...app, jobLink: tenant },
+    { url: source, proof: "ats_confirmation" },
+  );
+  await h.api.flush();
+  assert.deepEqual(
+    h.requests.slice(1).map(({ options }) => {
+      const receipt = JSON.parse(options.body);
+      return [receipt.job_url, receipt.proof];
+    }),
+    [
+      [tenant, "submit_attempt"],
+      [tenant, "ats_confirmation"],
+    ],
+  );
+});
+
 test("equivalent application URLs and reordered job identifiers do not duplicate a receipt", async () => {
   const h = harness(connected());
   const one = {

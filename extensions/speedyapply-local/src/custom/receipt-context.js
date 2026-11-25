@@ -24,9 +24,15 @@ export async function receiptContext(tabId, url) {
   )
     return null;
   const current = receiptPosting(url);
-  return current &&
+  if (
+    current &&
     !sameReceiptPosting(value.jobUrl, current.jobUrl) &&
     !sameReceiptPosting(value.targetUrl, current.jobUrl)
-    ? null
+  )
+    return null;
+  // A tab left open during an update may still carry the vanity posting URL.
+  const posting = receiptPosting(value.jobUrl);
+  return posting?.site === "oracle"
+    ? { ...value, jobUrl: posting.jobUrl }
     : value;
 }

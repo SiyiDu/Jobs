@@ -1,4 +1,8 @@
-import { brandedOraclePosting } from "./oracle-site.js";
+import {
+  brandedOraclePosting,
+  oracleCareersTenantPosting,
+  oracleJobRoute,
+} from "./oracle-site.js";
 
 export const RECEIPT_WINDOW_MS = 30 * 60 * 1000;
 
@@ -150,7 +154,7 @@ export function receiptSite(value) {
   if (h === "careers.wolve.com") return "pinpoint";
   if (h === "career.innovativesystems.com") return "jazzhr";
   if (h === "www.nimbleway.com" && p === "/open-position") return "comeet";
-  if (h === "careers.oracle.com" || isOracleProfileReceipt(value))
+  if (h === "careers.oracle.com" || oracleCandidateRoute(value))
     return "oracle";
   return "";
 }
@@ -168,6 +172,8 @@ export function receiptScope(value) {
       : "";
   }
   if (["bytedance", "meta", "google"].includes(site)) return site;
+  const tenantPosting = site === "oracle" && oracleCareersTenantPosting(url);
+  if (tenantPosting) return new URL(tenantPosting).origin;
   if (["jobs.intuit.com", "intuit.avature.net"].includes(url.hostname))
     return "intuit-avature";
   return url.origin;
@@ -267,12 +273,21 @@ export function receiptPosting(value) {
       id = ids[0];
       jobUrl = url.origin + p + "?uid=" + id;
     }
-  } else if (site === "oracle" && url.hostname === "careers.oracle.com") {
-    const path = (
-      brandedOraclePosting(url) ? p : url.hash.replace(/^#/, "/") || p
-    ).match(/^(.*\/sites\/[^/]+\/job\/(\d+))(?:\/|$)/);
-    id = path?.[2] || "";
-    if (path) jobUrl = url.origin + path[1];
+  } else if (site === "oracle") {
+    const branded = oracleCareersTenantPosting(url);
+    if (branded) {
+      id = branded.slice(branded.lastIndexOf("/") + 1);
+      jobUrl = branded;
+    } else if (url.hostname === "careers.oracle.com") {
+      const path = (
+        brandedOraclePosting(url) ? p : url.hash.replace(/^#/, "/") || p
+      ).match(/^(.*\/sites\/[^/]+\/job\/(\d+))(?:\/|$)/);
+      id = path?.[2] || "";
+      if (path) jobUrl = url.origin + path[1];
+    } else {
+      id = oracleCandidateRoute(value)?.id || "";
+      if (id) jobUrl = oracleJobRoute(value)?.postingUrl || "";
+    }
   }
   return id && jobUrl ? { site, id, jobUrl, scope: receiptScope(value) } : null;
 }

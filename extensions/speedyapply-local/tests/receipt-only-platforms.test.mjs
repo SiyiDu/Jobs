@@ -99,9 +99,14 @@ const fixtures = [
     "https://www.nimbleway.com/open-position?uid=AB.123",
   ],
   [
-    "Oracle vanity",
+    "Oracle Careers",
     "https://careers.oracle.com/en/sites/jobsearch/job/123/apply",
-    "https://careers.oracle.com/en/sites/jobsearch/job/123",
+    "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/job/123",
+  ],
+  [
+    "Oracle Cloud",
+    "https://fixture.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/fixture/job/123/apply/section/3",
+    "https://fixture.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/fixture/job/123",
   ],
 ];
 function page(t, url, html) {

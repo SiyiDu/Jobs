@@ -9,6 +9,7 @@ import {
   RECEIPT_WINDOW_MS,
 } from "./receipt-sites.js";
 import { JobsJobMatch } from "./job-match.js";
+import { oracleJobRoute } from "./oracle-site.js";
 
 const excluded =
   "script,style,template,noscript,nav,footer,aside,blockquote,tr,li,article,[role='row'],[data-job-id],[data-jobs-ui],[data-jobs-owner],[itemprop='description'],.job-description,.jobDescription,[data-testid='job-description']";
@@ -201,6 +202,16 @@ export function ashbyAlreadyApplied(doc) {
 export function detectReceiptEvidence(doc) {
   const site = receiptSite(doc?.location?.href);
   if (!site) return null;
+  if (site === "oracle" && oracleJobRoute(doc.URL)?.applying) {
+    for (const node of doc.querySelectorAll(
+      '#main :is(h1,h2,h3,h4,[role="heading"])',
+    )) {
+      if (!/\balready\s+applied\b/i.test(node.textContent)) continue;
+      const quote = text(node);
+      if (/^You already applied for this job[.!]?$/i.test(quote))
+        return { url: doc.URL, quote };
+    }
+  }
   if (site === "janestreet") {
     const heading = doc.querySelector("#thanks-modal h4");
     return text(heading) === "Thank you for your application."

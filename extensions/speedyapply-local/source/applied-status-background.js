@@ -1,7 +1,11 @@
 import { JobsJobMatch } from "../src/custom/job-match.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 import { JobsSync } from "../src/custom/sync.js";
-import { receiptJobUrl, receiptPosting } from "../src/custom/receipt-sites.js";
+import {
+  receiptJobUrl,
+  receiptPosting,
+  sameReceiptPosting,
+} from "../src/custom/receipt-sites.js";
 import { receiptContext } from "../src/custom/receipt-context.js";
 import {
   confirmSubmitAttempt,
@@ -66,7 +70,8 @@ export async function recordAppliedStatus(message, sender) {
       ? sender.url !== message.url &&
         !(
           new URL(sender.url).origin === new URL(message.url).origin &&
-          JobsJobMatch.same(sender.url, receiptUrl)
+          (JobsJobMatch.same(sender.url, receiptUrl) ||
+            sameReceiptPosting(sender.url, message.url))
         )
       : !key ||
         JSON.parse(key)[1] !== "workday" ||

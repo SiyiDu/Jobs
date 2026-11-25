@@ -29,6 +29,11 @@ const ashbyUrl =
 const ashbyDuplicate =
   "We’ve already received your application for this role, so there’s no need to apply again.";
 const ashbyNotice = `<div class="ashby-application-form-blocked-application-container"><div role="alert"><h2>We couldn't submit your application</h2><div><strong>Thank you for your interest!</strong><br>${ashbyDuplicate}<br>Your application is on file.</div></div></div>`;
+const oracleCareers = "https://careers.oracle.com/en/sites/jobsearch/job/123";
+const oracleCloud =
+  "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/job/123";
+const oracleStep = "/apply/section/1";
+const oracleQuote = "You already applied for this job.";
 const amazonUrl =
   "https://account.amazon.jobs/en-US/applicant/jobs/12345678/summary?result=success";
 const amazonReceipt =
@@ -142,6 +147,124 @@ test("Ashby duplicate requires an explicit visible result on the application rou
     assert.deepEqual(h.messages, []);
     assert.deepEqual(h.sent, []);
     assert.equal(h.confirmations(), 0);
+  }
+});
+
+test("Oracle's already-applied step confirms the existing tenant posting after the form disappears", async (t) => {
+  const writes = [],
+    lookups = [];
+  const context = vm.createContext({
+    URL,
+    JobsJobMatch,
+    publicJobUrl,
+    chrome: {
+      storage: {
+        session: {
+          get: async (key) => ({
+            [key]: { jobUrl: oracleCareers, at: Date.now() },
+          }),
+        },
+      },
+      tabs: {
+        sendMessage: async (_tab, message, target) => {
+          assert.equal(message.type, "jobs:applied-status-check");
+          assert.equal(target.documentId, "oracle-document");
+          return h.w.detectAppliedStatus();
+        },
+      },
+    },
+    JobsSync: {
+      resolveJob: async (url) => {
+        lookups.push(url);
+        return {
+          state: "matched",
+          application: { confirmed: writes.length > 0 },
+        };
+      },
+      record: async (...args) => writes.push(args),
+    },
+  });
+  vm.runInContext(worker, context);
+  const h = page(
+    t,
+    '<main id="main"><h1>Job application form</h1><form><input type="email"></form></main>',
+    oracleCareers + "/apply/email",
+    async (message) => {
+      if (message.type !== "jobs:applied-status-observed") return;
+      return {
+        data: await context.recordAppliedStatus(message, {
+          url: oracleCareers,
+          tab: { id: 4 },
+          frameId: 0,
+          documentId: "oracle-document",
+        }),
+      };
+    },
+  );
+  const observations = () =>
+    h.sent.filter((message) => message.type === "jobs:applied-status-observed");
+  h.w.history.replaceState({}, "", oracleCareers + oracleStep);
+  await tick();
+  assert.equal(
+    observations().length,
+    0,
+    "the section URL alone is not a receipt",
+  );
+  h.w.document.querySelector("form").outerHTML =
+    `<div><h1>${oracleQuote}</h1><a href="/en/sites/jobsearch/jobs">view other jobs</a></div>`;
+  await until(() => h.messages.at(-1) === "confirmed");
+  assert.deepEqual(lookups, [oracleCloud]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0].jobLink, oracleCloud);
+  assert.equal(writes[0][1].proof, "ats_confirmation");
+  assert.equal(writes[0][1].url, oracleCareers + oracleStep);
+  h.change();
+  await until(() => lookups.length === 2);
+  await tick();
+  assert.equal(
+    writes.length,
+    1,
+    "acknowledgement cannot create a second receipt",
+  );
+});
+
+test("Oracle's already-applied title requires the visible application section on an identified Oracle posting", async (t) => {
+  const header = `<h1>${oracleQuote}</h1>`;
+  const main = (body) => `<main id="main">${body}</main>`;
+  for (const [html, href] of [
+    [main(header), oracleCareers],
+    [
+      main(header),
+      oracleCareers.replace("oracle.com", "example.test") + oracleStep,
+    ],
+    [main(`<div hidden>${header}</div>`), oracleCareers + oracleStep],
+    [
+      main(`<div class="job-description">${header}</div>`),
+      oracleCareers + oracleStep,
+    ],
+    [
+      main(`<h1>If ${oracleQuote} Check your email.</h1>`),
+      oracleCareers + oracleStep,
+    ],
+    [header, oracleCareers + oracleStep],
+  ]) {
+    const h = page(t, html, href);
+    assert.equal(h.w.detectAppliedStatus(), null, href);
+    assert(
+      !h.sent.some(
+        (message) => message.type === "jobs:applied-status-observed",
+      ),
+    );
+  }
+  const otherTenant = oracleCloud.replace("eeho.fa.us2", "fixture.fa.us2");
+  for (const posting of [oracleCloud, otherTenant]) {
+    const h = page(t, main(header), posting + oracleStep);
+    await until(() => h.messages.at(-1) === "confirmed");
+    const observation = h.sent.find(
+      (message) => message.type === "jobs:applied-status-observed",
+    );
+    assert.equal(observation.url, posting + oracleStep);
+    assert.equal(observation.quote, oracleQuote);
   }
 });
 test("Breezy needs visible acceptance in its confirmation container on the posting's receipt route", async (t) => {

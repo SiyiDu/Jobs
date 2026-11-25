@@ -25,6 +25,7 @@ import {
   receiptMatchesAttempt,
 } from "./receipt-sites.js";
 import { receiptContext } from "./receipt-context.js";
+import { oracleCareersTenantPosting } from "./oracle-site.js";
 import { stableStringify } from "./stable-value.js";
 import { UNREVIEWED_ANSWER_PROTOCOL } from "./answer-proof.js";
 import { notifyPanel } from "./panel-state.js";
@@ -72,6 +73,10 @@ export function initializeSync() {
       }
     };
     const cleanUrl = publicJobUrl;
+    const submissionUrl = (value) => {
+      const url = publicJobUrl(value);
+      return url ? oracleCareersTenantPosting(new URL(url)) || url : url;
+    };
     const jobKey = (value) => {
       const key = JobsJobMatch.key(value);
       if (!key) throw Error("Job identity unavailable");
@@ -104,7 +109,7 @@ export function initializeSync() {
       try {
         if (!source?.url || application.status !== "applied") return;
         const page = new URL(source.url),
-          url = cleanUrl(application.jobLink);
+          url = submissionUrl(application.jobLink);
         if (!["https:", "http:"].includes(page.protocol)) return;
         const target = new URL(url);
         const receiptUrl = receiptJobUrl(source.url),
@@ -1127,7 +1132,7 @@ export function initializeSync() {
       JobsPrivateSession.assertCurrent(epoch);
       if (!state.token || state.disabled) return null;
       const body = {
-        url: cleanUrl(url),
+        url: submissionUrl(url),
         ...(sourceUrl ? { embedded_source_url: cleanUrl(sourceUrl) } : {}),
         ...(/^[a-f0-9]{24}$/.test(hint || "") ? { website_job_id: hint } : {}),
       };

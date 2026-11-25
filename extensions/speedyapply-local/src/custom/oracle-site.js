@@ -39,3 +39,17 @@ export function brandedOraclePosting(url) {
     ""
   );
 }
+
+// The public jobsearch portal declares this tenant and site number in its
+// first-party base element. Other Oracle Cloud tenants remain independent.
+export function oracleCareersTenantPosting(url) {
+  const posting = brandedOraclePosting(url);
+  const route =
+    posting &&
+    new URL(posting).pathname.match(
+      /^\/([\w-]+)\/sites\/jobsearch\/job\/(\d+)$/i,
+    );
+  if (!route) return "";
+  const [, locale, id] = route;
+  return `https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/${locale}/sites/CX_45001/job/${id}`;
+}
