@@ -28,6 +28,7 @@ import { jazzhrRunApplication } from "./adapters/jazzhr.js";
 import { jobviteRunApplication } from "./adapters/jobvite.js";
 import { leverRunApplication } from "./adapters/lever.js";
 import { oracleRunApplication } from "./adapters/oracle.js";
+import { oracleJobRoute } from "../../src/custom/oracle-site.js";
 import { paylocityRunApplication } from "./adapters/paylocity.js";
 import { phenomRunApplication } from "./adapters/phenom.js";
 import { pinpointRunApplication } from "./adapters/pinpoint.js";
@@ -389,15 +390,13 @@ var jobsAdapterRoutes = [
   {
     id: "oracle",
     script: oracleRunApplication,
+    inlineReceipt: true,
     entry: {
-      page: /^https:\/\/[^/?#]+\.oraclecloud\.com\/hcmUI\/CandidateExperience\/[^/]+\/sites\/[^/]+\/job\/[^/?#]+\/?(?:[?#].*)?$/i,
+      page: { test: (url) => oracleJobRoute(url)?.applying === false },
       form: 'input[name="primary-email"]',
       steps: [{ find: 'button,[role="button"]', name: "APPLY NOW" }],
     },
-    pattern: RegExp(
-      `^https://[^/]+\\.oraclecloud\\.com/hcmUI/CandidateExperience/[^/]+/sites/[^/]+/job/[^/?#]+(?:/apply(?:/.*)?)?/?(?:[?#].*)?$`,
-      "i",
-    ),
+    pattern: { test: (url) => !!oracleJobRoute(url) },
   },
 ];
 

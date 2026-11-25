@@ -1,4 +1,5 @@
 import { JobsMatchRules } from "./job-match-rules.js";
+import { brandedOraclePosting } from "./oracle-site.js";
 export var JobsJobMatch;
 let initialized = false;
 export function initializeJobMatch() {
@@ -27,7 +28,9 @@ export function initializeJobMatch() {
         .replace(/%20/g, "+");
     function key(value) {
       try {
-        const u = new URL(value);
+        const page = new URL(value);
+        const posting = brandedOraclePosting(page);
+        const u = posting ? new URL(posting) : page;
         if (
           !["http:", "https:"].includes(u.protocol) ||
           u.username ||

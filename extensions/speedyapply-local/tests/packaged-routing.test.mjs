@@ -995,6 +995,49 @@ test("a JazzHR hiring hold replaces the waiting status with unavailable", async 
   assert.ok(status.text.includes(quote));
 });
 
+for (const fromJobs of [false, true]) {
+  test(`Oracle Careers goes from its public posting to the email form with Jobs opener=${fromJobs}`, async (t) => {
+    const posting = "https://careers.oracle.com/en/sites/fixture/job/123";
+    let clicks = 0;
+    const h = await fixture(t, {
+      url: posting,
+      fromJobs,
+      html: '<main id="main"><h1>Example role</h1><button class="apply-now-button">Apply Now</button></main>',
+      setup(w) {
+        w.document.querySelector("button").onclick = () => {
+          clicks++;
+          w.history.pushState({}, "", posting + "/apply/email");
+          w.document.querySelector("main").replaceChildren();
+        };
+      },
+    });
+    const until = (check) => h.api.JobsDOMWait.until(check, { timeout: 5000 });
+    const phase = (name) => h.sent.some((m) => m.phase === name);
+    if (!fromJobs) {
+      assert(await until(() => phase("ready-to-start")));
+      assert.equal(clicks, 0);
+      assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+      assert.equal((await h.command("start")).ok, true);
+    }
+    assert(await until(() => clicks === 1), "the shared entry opens Apply Now");
+    const main = h.w.document.querySelector("main");
+    main.innerHTML =
+      '<div class="input-row"><label>Email Address<input type="email" name="primary-email" required></label></div>';
+    assert(
+      await until(
+        () => main.querySelector("input").value === profile.contactData.email,
+      ),
+    );
+    assert.equal(
+      h.sent.filter(
+        (m) => m.type === "jobs:application-run" && m.action === "enter",
+      ).length,
+      1,
+    );
+    assert(!h.sent.some((m) => m.type === "saveApplication"));
+  });
+}
+
 test("receipt-only platforms start independently, publish confirmation, and never request an autofill Profile", async (t) => {
   const urls = [
     "https://fixture.avature.net/careers/ApplicationComplete?jobId=123",

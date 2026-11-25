@@ -63,7 +63,7 @@ export async function readModule(file, encoding) {
   for (const node of ast.program.body)
     if (
       node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/rippling-fields.js")
+      /\/(rippling-fields|oracle-site)\.js$/.test(node.source.value)
     )
       pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
   for (const node of ast.program.body)

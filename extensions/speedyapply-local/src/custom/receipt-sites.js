@@ -1,3 +1,5 @@
+import { brandedOraclePosting } from "./oracle-site.js";
+
 export const RECEIPT_WINDOW_MS = 30 * 60 * 1000;
 
 // Receipt-only entry points, in current posting-volume order. No fill routes.
@@ -266,9 +268,9 @@ export function receiptPosting(value) {
       jobUrl = url.origin + p + "?uid=" + id;
     }
   } else if (site === "oracle" && url.hostname === "careers.oracle.com") {
-    const path = (url.hash.replace(/^#/, "/") || p).match(
-      /^(.*\/sites\/[^/]+\/job\/(\d+))(?:\/|$)/,
-    );
+    const path = (
+      brandedOraclePosting(url) ? p : url.hash.replace(/^#/, "/") || p
+    ).match(/^(.*\/sites\/[^/]+\/job\/(\d+))(?:\/|$)/);
     id = path?.[2] || "";
     if (path) jobUrl = url.origin + path[1];
   }

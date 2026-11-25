@@ -1,5 +1,6 @@
 import { receiptSite, receiptPosting, receiptScope } from "./receipt-sites.js";
 import { receiptVisible } from "./receipt-evidence.js";
+import { oracleJobRoute } from "./oracle-site.js";
 
 // Observe the person's submit gesture. This never clicks, fills, blocks the
 // form, or emits an applied event; only a later receipt can do that.
@@ -20,7 +21,12 @@ export function observeReceiptAttempts(doc = document) {
     send("jobs:receipt-context-observed");
   };
   const submit = (event) => {
-    if (!event.isTrusted || !receiptSite(doc.location.href)) return;
+    if (
+      !event.isTrusted ||
+      !receiptSite(doc.location.href) ||
+      oracleJobRoute(doc.location.href)?.applying === false
+    )
+      return;
     const link = event.type === "click" && event.target?.closest?.("a[href]");
     if (
       link &&

@@ -25,7 +25,10 @@ import {
   statusGroup,
   statusText,
 } from "../../src/custom/status-catalog.js";
-import { receiptJobUrl } from "../../src/custom/application-receipts.js";
+import {
+  detectApplicationReceipt,
+  receiptJobUrl,
+} from "../../src/custom/application-receipts.js";
 import {
   receiptSite,
   isCandidateReceiptPage,
@@ -597,11 +600,15 @@ export async function startPage(
   // A receipt-capable URL can also be the posting itself. Observe both
   // outcomes there without starting a filling session or loading a Profile.
   const candidateReceipt = isCandidateReceiptPage(location.href);
-  // Receipt-only hosts may gain a supported form. An observed, visible form
-  // owns filling; a posting/confirmation without that structure stays read-only.
+  // Some sites reuse an active entry or form URL for their inline receipt.
+  // On those routes the receipt needs visible evidence before it owns startup.
   const structuredForm =
     route?.selector && JobsPlatformConfig.root(document, route.id);
-  if ((receiptJobUrl(location.href) && !structuredForm) || candidateReceipt) {
+  const receiptOnly =
+    receiptJobUrl(location.href) &&
+    !structuredForm &&
+    (!route?.inlineReceipt || detectApplicationReceipt(document));
+  if (receiptOnly || candidateReceipt) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
     if (candidateReceipt) restoreSubmissionStatus(context, present);

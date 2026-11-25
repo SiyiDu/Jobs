@@ -1,6 +1,7 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
+import { oracleHost } from "./oracle-site.js";
 
 export var JobsOracleControls;
 export var JobsOraclePhoneControls;
@@ -19,11 +20,11 @@ export function initializeOracleControls() {
     const records = new WeakMap();
     const isControl = (node) =>
       !!node?.matches?.('input.cx-select-input[role="combobox"]') &&
-      /\.oraclecloud\.com$/.test(node.ownerDocument.location.hostname);
+      oracleHost(node.ownerDocument.location.hostname);
     const owner = (node) => node.closest(".input-row");
     const isPhone = (node) =>
       !!node?.matches?.('.phone-row input.phone-row__input[type="tel"]') &&
-      /\.oraclecloud\.com$/.test(node.ownerDocument.location.hostname) &&
+      oracleHost(node.ownerDocument.location.hostname) &&
       !!node.closest(".phone-row").querySelector(".phone-row__prefix");
     const list = (node) =>
       node.ownerDocument.getElementById(node.getAttribute("aria-controls"));
@@ -379,8 +380,7 @@ export function initializeOracleControls() {
       return (await commit(node, chosen, canProceed)) ? node : null;
     }
     function metadata(node) {
-      if (!/\.oraclecloud\.com$/.test(node.ownerDocument.location.hostname))
-        return null;
+      if (!oracleHost(node.ownerDocument.location.hostname)) return null;
       const box = owner(node),
         label = box?.querySelector(".input-row__label");
       if (!box) return null;

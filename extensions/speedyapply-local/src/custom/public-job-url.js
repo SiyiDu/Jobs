@@ -1,4 +1,5 @@
 import { JobsJobMatch } from "./job-match.js";
+import { brandedOraclePosting } from "./oracle-site.js";
 import { ultiproHostedOrigin, ultiproHostedStep } from "./ultipro-account.js";
 const sensitive =
   /secret|credential|token|session|^sid$|auth|^code$|^(?:api[-_]?)?key$|^sig(?:nature)?$|pass(?:word|code)?$|e-?mail|^nonce$|^state$|ticket|jwt|otp|phone/i;
@@ -37,7 +38,7 @@ export function publicPageUrl(value) {
     return ultiproHostedStep(value) ? origin + pathname : origin;
   }
   try {
-    return publicJobUrl(value);
+    return cleanJobUrl(new URL(value));
   } catch {
     const url = new URL(value);
     if (url.protocol !== "https:") return "";
@@ -55,11 +56,14 @@ export function publicPageUrl(value) {
 // would change an unknown URL's identity, decline to archive that URL.
 export function publicJobUrl(value) {
   const url = new URL(value);
+  return brandedOraclePosting(url) || cleanJobUrl(url);
+}
+function cleanJobUrl(url) {
   if (
     url.protocol !== "https:" ||
     url.username ||
     url.password ||
-    ultiproHostedOrigin(value) ||
+    ultiproHostedOrigin(url.href) ||
     /@/.test(decodeURIComponent(url.pathname))
   )
     throw Error("Private or unsupported job URL");

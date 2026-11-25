@@ -5,6 +5,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+import { publicJobUrl, publicPageUrl } from "../src/custom/public-job-url.js";
+import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 const read = (name) =>
   readWithDependencies(new URL("../" + name, import.meta.url), "utf8");
 const codes = await Promise.all(
@@ -48,9 +51,13 @@ test("a history city carries its section and cannot use the applicant's home add
 });
 const grid = (name = "country", label = "Country", required = true) =>
   `<div class="input-row input-row--has-picker"><label class="input-row__label ${required ? "input-row__label--required" : ""}" for="${name}-1">${label}</label><div class="cx-select-container"><input class="cx-select-input" role="combobox" name="${name}" id="${name}-1" aria-controls="${name}-1-listbox" aria-expanded="false" aria-invalid="false"></div></div>`;
-function fixture(t, html = grid()) {
+function fixture(
+  t,
+  html = grid(),
+  url = "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1/apply/section/1",
+) {
   const dom = new JSDOM('<main id="main">' + html + "</main>", {
-    url: "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1/apply/section/1",
+    url,
     runScripts: "outside-only",
   });
   t.after(() => {
@@ -384,8 +391,41 @@ test("Oracle routes cover job details and applications without moving existing p
     "https://x.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/jobs",
     "https://x.taleo.net/job/1/apply",
     "https://oraclecloud.com.evil.test/hcmUI/CandidateExperience/en/sites/Test/job/1/apply",
+    "https://careers.oracle.com.evil.test/en/sites/Test/job/1",
+    "https://careers.oracle.com/en/sites/Test/jobs",
+    "https://careers.oracle.com/en/sites/Test/my-profile/sign-in",
+    "https://docs.oracle.com/en/sites/Test/job/1",
+    "https://x.oraclecloud.com/en/sites/Test/job/1",
   ])
     assert(!pattern.test(url));
+});
+test("Oracle Careers keeps its public posting identity across application steps and handles its grid", async (t) => {
+  initializeJobMatchRules();
+  initializeJobMatch();
+  const posting = "https://careers.oracle.com/en/sites/Fixture/job/123";
+  const step = posting + "/apply/section/2";
+  assert.equal(publicJobUrl(step + "?token=fixture"), posting);
+  assert.equal(publicPageUrl(step + "?token=fixture"), step);
+  assert.equal(
+    JobsJobMatch.key(step),
+    JSON.stringify([
+      "careers.oracle.com",
+      "exact",
+      "/en/sites/Fixture/job/123",
+      "",
+      "",
+    ]),
+  );
+  assert(JobsJobMatch.same(step, posting + "?utm_source=test"));
+  assert(!JobsJobMatch.same(step, posting.replace("123", "456")));
+  assert(!JobsJobMatch.same(step, posting.replace("Fixture", "Other")));
+  const f = fixture(t, grid(), step);
+  menu(f, ["Canada", "United States"]);
+  await f.reader.apply(f.reader.scan()[0], "United States");
+  assert.equal(
+    f.w.JobsOracleControls.value(f.doc.querySelector("input")),
+    "United States",
+  );
 });
 test("Oracle adapter always uses the common fill pipeline without final submission", async (t) => {
   const f = fixture(
