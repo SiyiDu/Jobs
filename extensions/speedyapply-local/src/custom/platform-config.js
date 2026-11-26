@@ -240,14 +240,39 @@ export function initializePlatformConfig() {
           : null;
       },
     };
+    function icimsDateColumnCaption(wrapper, ctx) {
+      const cell = /** @type {HTMLTableCellElement?} */ (wrapper.closest("td"));
+      const row = cell?.closest("tr");
+      const labels = /** @type {HTMLTableRowElement?} */ (
+        row?.previousElementSibling
+      );
+      if (!row || labels?.tagName !== "TR" || row.cells.length < 2) return "";
+      const controls = "input,select,textarea,button,[role='combobox']";
+      // Some IForms render a separate caption row. Only pair cells when the
+      // two rows share a column layout and the previous row is all captions.
+      if (
+        labels.cells.length !== row.cells.length ||
+        [...row.cells].some(
+          (item, index) => item.colSpan !== labels.cells[index].colSpan,
+        ) ||
+        row.parentElement.querySelector(
+          ':scope > tr > :is(td,th)[rowspan]:not([rowspan="1"])',
+        ) ||
+        labels.querySelector(controls) ||
+        [...cell.querySelectorAll(controls)].some(
+          (item) => !wrapper.contains(item),
+        )
+      )
+        return "";
+      return text(ctx.textOnly(labels.cells[cell.cellIndex]));
+    }
+    const icims = {
       // The portal login belongs to the account step, outside Profile answers.
       skip: (node) => node.matches(icimsProfileLogin),
-    const icims = {
       descriptionBox:
         ".customFieldContainer,td:not(:has(input[type=radio])),p:not(:has(input[type=radio]))",
-      // IForms are table/paragraph templates: captions precede a wrapper,
-      // while aria-label often contains only an internal key (e.g. FirstName).
-      // Read only the local prefix, never another control's label or value.
+      // IForm captions sit in the local prefix or a separate table row.
+      // aria-label often contains only an internal key (e.g. FirstName).
       question(node, grouped, ctx) {
         if (node.matches(structure.icims.identifyPhone)) return "Phone Number";
         if (!/^\/forms\/?$/.test(ctx.doc.location.pathname)) return;
@@ -276,6 +301,8 @@ export function initializePlatformConfig() {
           caption = text(ctx.textOnly(prefix));
           if (caption) break;
         }
+        if (!caption && wrapper.matches(".iCIMS_Forms_DateOnlyField"))
+          caption = icimsDateColumnCaption(wrapper, ctx);
         if (!caption || caption.length > 700) return;
         // Generic City/Name inside education, employer and reference tables
         // must not become the applicant's home city or personal name.

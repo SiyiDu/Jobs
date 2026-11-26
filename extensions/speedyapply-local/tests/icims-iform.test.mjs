@@ -589,6 +589,55 @@ test("IForm segmented dates use the surrounding caption and keep incomplete prec
   assert.equal(f.doc.querySelector(".iCIMS_Forms_YearInput").value, "");
 });
 
+test("IForm takes a segmented date's caption from the same column and fills today's date", async (t) => {
+  const options = (length, format = String) =>
+    Array.from({ length }, (_, index) => {
+      const value = format(index + 1);
+      return `<option value="${value}">${value}</option>`;
+    }).join("");
+  const f = fixture(
+    t,
+    `<table><tbody>
+      <tr><td colspan="3"><strong>Applicant declaration</strong></td></tr>
+      <tr><td colspan="2">Your Name</td><td>Today's Date</td></tr>
+      <tr><td colspan="2"><input aria-label="Name" value="Example Applicant"></td>
+        <td><span><div class="iCIMS_Forms_DateOnlyField iCIMS_Forms_RequiredField">
+          <select class="iCIMS_Forms_MonthInput" aria-label="Month"><option value="0"></option>${options(12, (number) => String(number).padStart(2, "0"))}</select>
+          <select class="iCIMS_Forms_DayInput" aria-label="Day"><option value="0"></option>${options(31)}</select>
+          <input class="iCIMS_Forms_YearInput" aria-label="Year">
+        </div></span></td></tr>
+    </tbody></table>`,
+    { portal: { forms: "1/1" } },
+  );
+  const dateRow = () =>
+    f.reader.scan().find((row) => row.public.type === "date");
+  assert.equal(dateRow().public.question, "Today's Date");
+  assert.equal(dateRow().public.supported, true);
+  assert.equal(dateRow().public.required, true);
+  await f.run();
+  assert.equal(dateRow().raw, f.w.JobsProfileAnswers.today());
+  assert.equal(dateRow().public.invalid, false);
+  assert.equal(f.w.JobsFormPipeline.outcome(dateRow().node).by, "rule");
+  assert.equal(f.submits(), 0);
+});
+
+test("IForm dates stay unlabelled when the previous row does not supply matching captions", (t) => {
+  for (const preceding of [
+    '<td colspan="3">Shared heading</td>',
+    '<td>Your Name</td><td colspan="2">Another field</td>',
+    '<td colspan="2">Your Name<input></td><td>Another field</td>',
+  ]) {
+    const f = fixture(
+      t,
+      `<table><tbody><tr>${preceding}</tr>
+        <tr><td colspan="2"><input aria-label="Name"></td><td>${date}</td></tr>
+      </tbody></table>`,
+    );
+    const row = f.reader.scan().find((item) => item.public.type === "date");
+    assert.equal(row.public.supported, false);
+  }
+});
+
 test("IForm keeps entered answers and leaves an employment signature for confirmation", async (t) => {
   const f = fixture(
     t,
