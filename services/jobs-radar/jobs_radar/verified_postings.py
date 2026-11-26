@@ -9,6 +9,7 @@ variants reuse only an already verified embedding in the same URL namespace.
 """
 import json
 
+from .oracle_identity import canonical as oracle_key
 
 SNAP_EVIDENCE = {
     'checked_at': ('2026-10-02T13:36:49.7217908Z', '2026-10-02T13:36:50.0563259Z'),
@@ -61,6 +62,8 @@ def canonical_key(key, c=None):
         row = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (key,)).fetchone()
         if row:
             return row[0]
+    if target := oracle_key(key):
+        return target
     original = _CANONICAL.get(key, legacy_key(source_variant(key, source_bindings(c))))
     if key and _has_dynamic(c):
         row = c.execute('SELECT canonical_key FROM workday_postings WHERE raw_key IN (?,?) ORDER BY raw_key=? DESC LIMIT 1',
