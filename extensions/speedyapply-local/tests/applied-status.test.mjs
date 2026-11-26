@@ -788,6 +788,34 @@ test("late message is observed, failed delivery retries on focus, and pending de
   await until(() => h.messages.at(-1) === "applied-synced");
   assert.equal(attempts, 3);
 });
+test("iCIMS prioritizes the submission receipt and retains it across a sync failure", async (t) => {
+  const posting =
+    "https://fixture.icims.com/jobs/123/engineer/job?mode=submit_apply";
+  const success = "Your application was submitted successfully.";
+  const already = "You are currently submitted to this job.";
+  const pageHtml = (hidden = "") => `
+    <div class="iCIMS_JobContent">
+      <div class="iCIMS_SystemMessage">${already}</div>
+      <div class="iCIMS_SuccessMessage" ${hidden}><font>${success} Thank you for applying.</font></div>
+    </div>`;
+  let attempts = 0;
+  const h = page(t, pageHtml(), posting, async () => {
+    attempts++;
+    if (attempts === 1) return { error: "Delivery unavailable" };
+    return { data: { ok: true, state: "confirmed" } };
+  });
+  await until(() => h.messages.at(-1) === "receipt-unsaved");
+  assert.equal(h.sent[0].quote, success);
+  assert.equal(h.confirmations(), 0);
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await until(() => h.messages.at(-1) === "confirmed");
+  assert.equal(h.sent[1].quote, success);
+  assert.equal(h.confirmations(), 1);
+
+  const historical = page(t, pageHtml("hidden"), posting);
+  await until(() => historical.messages.at(-1) === "applied-synced");
+  assert.equal(historical.sent[0].quote, already);
+});
 test("navigation during asynchronous response does not confirm a replacement posting", async (t) => {
   let resolve;
   const h = page(

@@ -110,7 +110,7 @@ const phases = {
   "resume-upload-timeout": ["error", "简历上传超时，请确认是否已上传"],
   confirmed: ["submitted", "投递成功"],
   "previously-confirmed": ["submitted", "此前已投递成功，请勿重复提交"],
-  "receipt-unsaved": ["submitted", "网站显示已投递，记录尚未保存"],
+  "receipt-unsaved": ["submitted", "网站确认提交成功，Jobs 记录尚未同步"],
   "already-applied": ["submitted", "网站显示已申请过"],
   "applied-record-closed": ["submitted", "网站显示已申请过"],
   "applied-unmatched": ["submitted", "网站显示已申请过"],

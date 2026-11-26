@@ -169,14 +169,10 @@ export function icimsReceiptFrame(doc, jobUrl = icimsReceiptJobUrl(doc.URL)) {
     : null;
 }
 
-function icimsReceiptQuote(doc) {
-  for (const node of doc.querySelectorAll(
-    ".iCIMS_JobContent .iCIMS_SuccessMessage,.iCIMS_JobContent .iCIMS_SystemMessage",
-  )) {
+function icimsReceiptQuote(doc, selector, pattern) {
+  for (const node of doc.querySelectorAll(".iCIMS_JobContent " + selector)) {
     const message = text(node).replace(/^[\uE000-\uF8FF\s]+/, "");
-    const quote = node.matches(".iCIMS_SuccessMessage")
-      ? message.match(acceptance)?.[0]
-      : message.match(/^You are currently submitted to this job\.?$/i)?.[0];
+    const quote = message.match(pattern)?.[0];
     if (quote) return quote.trim();
   }
   return "";
@@ -263,9 +259,25 @@ export function detectReceiptEvidence(doc) {
 export function detectRoutedReceiptEvidence(doc, jobUrl) {
   if (icimsReceiptJobUrl(doc.URL)) {
     const frame = icimsReceiptFrame(doc, jobUrl);
-    const quote = icimsReceiptQuote(doc) || (frame && icimsReceiptQuote(frame));
+    const read = (selector, pattern) =>
+      icimsReceiptQuote(doc, selector, pattern) ||
+      (frame && icimsReceiptQuote(frame, selector, pattern));
+    // The success receipt and the standing status can appear together.
+    const confirmation = read(".iCIMS_SuccessMessage", acceptance);
+    const quote =
+      confirmation ||
+      read(
+        ".iCIMS_SystemMessage",
+        /^You are currently submitted to this job\.?$/i,
+      );
     return quote
-      ? { url: doc.location.href, quote, jobTitle: "", companyName: "" }
+      ? {
+          url: doc.location.href,
+          quote,
+          jobTitle: "",
+          companyName: "",
+          icimsConfirmation: !!confirmation,
+        }
       : null;
   }
   if (new URL(jobUrl).hostname.endsWith(".breezy.hr")) {

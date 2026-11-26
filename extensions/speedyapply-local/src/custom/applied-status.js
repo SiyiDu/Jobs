@@ -136,6 +136,8 @@ export function initializeAppliedStatus() {
     }
     const found = detectAppliedStatus();
     if (!found) return;
+    const explicitReceipt =
+      found.icimsConfirmation !== false && !!receiptJobUrl(found.url);
     const identity = stableStringify(found);
     if (completed === identity) return;
     if (seen !== identity) {
@@ -162,7 +164,7 @@ export function initializeAppliedStatus() {
       } else {
         JobsPageSession?.confirmed();
         present(
-          receiptJobUrl(found.url)
+          explicitReceipt
             ? "confirmed"
             : data.state === "confirmed"
               ? "applied-synced"
@@ -174,7 +176,11 @@ export function initializeAppliedStatus() {
     } catch {
       if (stopped || stableStringify(detectAppliedStatus()) !== identity)
         return;
-      present("applied-sync-failed");
+      present(
+        found.icimsConfirmation === true
+          ? "receipt-unsaved"
+          : "applied-sync-failed",
+      );
       JobsDiagnostics?.note(
         "already_applied_sync_failed",
         null,
