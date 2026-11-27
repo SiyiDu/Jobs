@@ -61,26 +61,31 @@ def test_the_same_title_lands_in_the_tier_its_judged_family_gives(tmp_path):
     assert tiers['unknown'] == (3, 'unknown', 'unknown') and tiers['quant'] == (3, 'quant', 'title')
 
 
-def test_an_unjudged_unsure_or_refused_title_has_no_family(tmp_path):
-    titles = ['Backend Engineer, New Grad', 'Platform Engineer, New Grad', 'Systems Engineer, New Grad', 'Web Engineer, New Grad']
+def test_an_unjudged_or_refused_title_has_no_family_and_a_leaning_software_title_is_software(tmp_path):
+    titles = ['Backend Engineer, New Grad', 'Platform Engineer, New Grad', 'Systems Engineer, New Grad',
+              'Web Engineer, New Grad', 'Hardware Engineer, New Grad']
     store = seed(tmp_path, titles)
     assert set(rows(store).values()) == {(3, 'unknown', 'unknown')}
-    with provider({titles[1]: ('software', title_families.THRESHOLD - 0.01), titles[2]: {'type': 'refusal'},
-                   titles[3]: ('software', title_families.THRESHOLD)}) as client:
-        assert title_families.read(store, client, max_batches=5) == 4
-    assert rows(store) == {titles[0]: (1, 'software', 'title'), titles[1]: (3, 'unknown', 'unknown'),
-                           titles[2]: (3, 'unknown', 'unknown'), titles[3]: (1, 'software', 'title')}
+    with provider({titles[1]: ('software', 0.3), titles[2]: {'type': 'refusal'},
+                   titles[3]: ('software', title_families.THRESHOLD),
+                   titles[4]: ('hardware', title_families.THRESHOLD - 0.01)}) as client:
+        assert title_families.read(store, client, max_batches=5) == 5
+    # A missed software role sinks to tier 3, so a title most likely software
+    # counts at any confidence; a less confident other family stays unknown.
+    assert rows(store) == {titles[0]: (1, 'software', 'title'), titles[1]: (1, 'software', 'title'),
+                           titles[2]: (3, 'unknown', 'unknown'), titles[3]: (1, 'software', 'title'),
+                           titles[4]: (3, 'unknown', 'unknown')}
 
 
-def test_source_titles_judged_into_different_families_leave_the_role_unknown(tmp_path):
-    store = seed(tmp_path, ['Software Engineer, New Grad'])
+def test_source_titles_judged_into_different_families_leave_the_role_unknown_unless_one_is_software(tmp_path):
+    store = seed(tmp_path, ['Trading Engineer, New Grad'])
     url = 'https://example.org/newgrad/0'
     store.ingest('speedyapply:SWE:newgrad', [{**observation('speedyapply', company='Ledgerly', url=url),
                                               'source_id': 'other', 'title': 'Quant Developer, New Grad'}], 'second')
     with store.connect() as c:
         assert {row[0] for row in c.execute('SELECT title FROM board_source_titles')} == {
-            'Software Engineer, New Grad', 'Quant Developer, New Grad'}
-    judge_families(store, {'Software Engineer, New Grad': 'software', 'Quant Developer, New Grad': 'quant'})
+            'Trading Engineer, New Grad', 'Quant Developer, New Grad'}
+    judge_families(store, {'Trading Engineer, New Grad': 'hardware', 'Quant Developer, New Grad': 'quant'})
     assert set(rows(store).values()) == {(3, 'unknown', 'unknown')}
     judge_families(store, {'Quant Developer, New Grad': 'software'})
     assert set(rows(store).values()) == {(1, 'software', 'title')}
@@ -94,7 +99,7 @@ def test_unsure_and_unknown_source_titles_abstain(tmp_path):
                                              {**observation('speedyapply', company='Ledgerly', url=url),
                                               'source_id': 'third', 'title': 'Product Engineer New Grad'}], 'second')
     with provider({'Software Engineer, New Grad': ('software', 0.99), 'Tech Accelerate Program': ('unknown', 0.99),
-                   'Product Engineer New Grad': ('software', title_families.THRESHOLD - 0.01)}) as client:
+                   'Product Engineer New Grad': ('hardware', title_families.THRESHOLD - 0.01)}) as client:
         title_families.read(store, client, max_batches=5)
     assert set(rows(store).values()) == {(1, 'software', 'title')}
 

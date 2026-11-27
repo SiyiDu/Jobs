@@ -132,7 +132,7 @@ def client_for(routes, calls=None):
 
 
 def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='enterprise_software', judged=None,
-              requirement=('no_requirement', 0.99), family='software'):
+              requirement=('requirement', 0.99), family='software'):
     def answer(question):
         offered = {choice['value'] for choice in question['choices']}
         if 'new_grad' in offered: return level, 0.99

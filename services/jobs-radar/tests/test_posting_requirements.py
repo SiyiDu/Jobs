@@ -72,12 +72,21 @@ def test_a_citizenship_or_clearance_requirement_is_removed_under_its_own_reason(
 
 
 def test_an_unconfirmed_quote_keeps_the_role_in_tier_three_with_its_reason(tmp_path):
-    for requirement in (('requirement', 0.85), ('no_requirement', 0.95)):
-        store = seed(tmp_path / requirement[0], [GH + '1'])
+    for index, requirement in enumerate((('requirement', posting_requirements.THRESHOLD - 0.01),
+                                         ('no_requirement', posting_requirements.THRESHOLD - 0.01))):
+        store = seed(tmp_path / str(index), [GH + '1'])
         result = run_once(store, {api(1): {'content': POSTING}}, requirement=requirement)
         assert result['requirements'] == 1 and result['removed'] == 0
         job = Board(store).list()['jobs'][0]
         assert job['tier'] == 3 and job['tier_reasons'] == [{'label': 'JD 写明不担保', 'quote': NO_VISA}]
+
+
+def test_a_quote_judged_to_state_no_requirement_is_no_caution(tmp_path):
+    store = seed(tmp_path, [GH + '1'])
+    result = run_once(store, {api(1): {'content': POSTING}}, requirement=('no_requirement', posting_requirements.THRESHOLD))
+    assert result['requirements'] == 1 and result['removed'] == 0
+    job = Board(store).list()['jobs'][0]
+    assert job['tier'] == 2 and job['tier_reasons'] == []
 
 
 def test_roles_without_stated_facts_are_neither_asked_about_nor_removed(tmp_path):
@@ -133,7 +142,7 @@ def test_a_removal_is_reopened_when_the_confirmation_no_longer_supports_it(tmp_p
     with store.connect(True) as c:
         c.execute('DELETE FROM decisions WHERE judgment=?', (JUDGMENT,))
     judged = []
-    result = run_once(store, routes, requirement=('requirement', 0.6), judged=judged)
+    result = run_once(store, routes, requirement=('requirement', posting_requirements.THRESHOLD - 0.01), judged=judged)
     assert passages(judged) == ['Passage: ' + json.dumps(NO_VISA)]
     assert result['reopened'] == 1 and result['removed'] == 0
     review = reviews(store)[job_id]
@@ -177,4 +186,12 @@ def test_other_removals_are_left_alone(tmp_path):
 
 def test_the_confirmation_policy_covers_its_wording():
     assert len(POLICY) == 16 and set(posting_requirements.CHOICES) == {'requirement', 'no_requirement'}
+    # US-person status required under export-control rules, refused student work
+    # authorization and a role marked as offering no sponsorship each rule out a
+    # candidate who needs sponsorship; plain work authorization leaves it open.
+    requirement, other = posting_requirements.CHOICES['requirement'], posting_requirements.CHOICES['no_requirement']
+    assert 'US-person status (including under export-control rules such as ITAR or EAR)' in requirement
+    assert 'student work authorization such as CPT or OPT is not accepted' in requirement
+    assert 'marks the role as offering no sponsorship' in requirement and 'now and in the future' in requirement
+    assert 'leaving open who can be hired' in other and 'such as being authorized to work in the US' in other
     assert posting_requirements.REASONS == {'no_sponsorship': 'no_sponsorship', 'citizen_or_clearance': 'citizenship'}

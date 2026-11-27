@@ -6,7 +6,7 @@ import time
 
 from .application_progress import job_progress_value
 from .job_priority import order, priority, recent_by_company, salary
-from . import company_directions, title_families, title_levels
+from . import company_directions, posting_requirements, title_families, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
 from .scope import discovery_scope
 from .dover_identity import held_jobs
@@ -26,7 +26,7 @@ BASE = '''WITH board AS (
         CASE WHEN q.job_id IS NOT NULL THEN json_object('job_id',q.job_id,'kind',q.kind,'state',q.state,
             'reason',q.reason,'detail',q.detail,'evidence',q.evidence,'fingerprint',q.fingerprint,
             'reviewed_at',q.reviewed_at,'expires_at',q.expires_at,'version',q.version,'manual_keep',q.manual_keep) END AS review,
-        d.facts AS job_facts,
+        ''' + posting_requirements.FACTS + ''' AS job_facts,
         ''' + title_levels.COLUMN + ''',
         CASE WHEN json_extract(a.progress,'$.stage')='applied' AND json_extract(a.progress,'$.receipt_confirmed')
             THEN 'received' ELSE json_extract(a.progress,'$.stage') END AS progress_stage
