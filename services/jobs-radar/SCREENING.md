@@ -166,9 +166,11 @@ company with an open, undeleted role is looked up once and stored in
 "the" or its legal form (Inc, LLC, Corp, ...) is matched in code. Otherwise the
 model names the legal entities it knows the company employs its US staff
 through, and one Decisions choice picks the company's own employer among the
-filed names that equal those entities or share a distinctive word with them or
-with the company (at most 12), or none; a company with no such filed name has
-none. A refused answer leaves the company unknown. A company without a filed
+filed names that equal those entities, then those beginning with the company's
+or an entity's name word for word ("State Street" → State Street Bank and
+Trust), then those sharing a distinctive word with them (at most 12, larger
+employers first within each group), or none; a company with no such filed name
+has none. A refused answer leaves the company unknown. A company without a filed
 employer, or unknown, is looked up again when another year is loaded; a changed
 judgment asks the model's companies again. Nothing is asked while no year is
 loaded.

@@ -55,7 +55,9 @@ GUIDANCE = ('Match each company to the employer named on its US H-1B petitions. 
             'another employer.\nChoose none when no listed name is the company\'s employer.')
 SUBJECT = 'Match each company named in its question independently.'
 NONE = 'None of these filed employers is this company'
-POLICY = hashlib.sha256(json.dumps([MODEL, NAMES_PROMPT, GUIDANCE, SUBJECT, company_directions.ABOUT, NONE,
+# Raised when the way candidates are found changes, so every company is looked up again.
+CANDIDATES = 'named-beginning-shared'
+POLICY = hashlib.sha256(json.dumps([MODEL, NAMES_PROMPT, GUIDANCE, SUBJECT, company_directions.ABOUT, NONE, CANDIDATES,
                                     sorted(LEGAL_FORMS), COMMON, MAX_CANDIDATES, MAX_NAMES]).encode()).hexdigest()[:16]
 
 
@@ -163,19 +165,30 @@ class Filed:
         self.employers = {row['key']: (row['name'], row['approvals']) for row in c.execute(
             f'SELECT key,max(name) AS name,sum(approvals) AS approvals FROM h1b_employers WHERE fiscal_year IN ({marks}) '
             'GROUP BY key', years)}
-        self.by_word = collections.defaultdict(set)
+        self.by_word, self.by_first = collections.defaultdict(set), collections.defaultdict(set)
         for employer in self.employers:
             for word in set(employer.split()): self.by_word[word].add(employer)
+            self.by_first[employer.split()[0]].add(employer)
 
     def distinctive(self, name):
         return {word for word in key(name).split() if len(word) >= 3 and 0 < len(self.by_word.get(word, ())) <= COMMON}
 
+    def beginning(self, name):
+        """Filed employers whose name begins with this name, word for word ("State Street" → "State Street Bank and Trust")."""
+        start = key(name)
+        return {employer for employer in self.by_first.get(start.split()[0], ()) if employer.startswith(start + ' ')} if start else set()
+
     def candidates(self, name, legal_names):
-        """Filed employers that may be the company: those its named entities equal, then those sharing a distinctive word."""
+        """Filed employers that may be the company: those its named entities equal, then those beginning with its or a
+        named entity's name, then those sharing a distinctive word; larger employers first within each group."""
+        texts = (name, *legal_names)
         named = [found for found in dict.fromkeys(key(legal) for legal in legal_names) if found in self.employers]
-        shared = set().union(*(self.by_word[word] for text in (name, *legal_names) for word in self.distinctive(text)))
-        rest = sorted(shared - set(named), key=lambda employer: (-self.employers[employer][1], employer))
-        return (named + rest)[:MAX_CANDIDATES]
+        beginning = set().union(*(self.beginning(text) for text in texts)) - set(named)
+        shared = set().union(*(self.by_word[word] for text in texts for word in self.distinctive(text))) - set(named) - beginning
+        return (named + sorted(beginning, key=self.larger) + sorted(shared, key=self.larger))[:MAX_CANDIDATES]
+
+    def larger(self, employer):
+        return -self.employers[employer][1], employer
 
 
 def legal_names(client, rows):
