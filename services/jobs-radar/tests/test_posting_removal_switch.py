@@ -82,7 +82,7 @@ def test_other_removals_stay_while_the_switch_is_off(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('requirement,confirmation,confidence', [
-    (('requirement', 0.85), 'requirement', 0.85), (('no_requirement', 0.95), 'no_requirement', 0.95)])
+    (('requirement', 0.45), 'requirement', 0.45), (('no_requirement', 0.95), 'no_requirement', 0.95)])
 def test_the_preview_lists_quotes_below_the_threshold_as_kept(tmp_path, monkeypatch, requirement, confirmation, confidence):
     monkeypatch.delenv(SWITCH, raising=False)
     store = seed(tmp_path, [GH + '1'])

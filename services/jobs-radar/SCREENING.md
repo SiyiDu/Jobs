@@ -82,12 +82,14 @@ data_engineering, qa_ops_support, hardware, unknown), each described by the work
 it covers. Software engineers and developers at trading or quantitative firms are
 software; quantitative researchers and traders are quant. The answers are stored
 in `decisions` (judgment `role_family`); the board index keeps each role's
-distinct source titles in `board_source_titles`, and the board query gives a role
-the family its confident source titles name: those judged with at least
+distinct source titles in `board_source_titles`. The board query makes a role
+software when any of its source titles is judged most likely software, at any
+confidence: a wrong software reading only lifts a role the owner still reviews,
+while a missed one sinks to tier 3. Otherwise the role has the family its
+confident source titles name: those judged with at least
 `title_families.THRESHOLD` (0.7) confidence into a family other than unknown.
-Titles not yet judged, refused, judged with less confidence or judged unknown
-abstain. Confident titles that name different families, or no confident title,
-leave the role unknown. A deep review's duties (`job_role_family`) come first,
+Titles not yet judged, refused or judged unknown abstain. Confident titles that
+name different families, or no confident title, leave the role unknown. A deep review's duties (`job_role_family`) come first,
 then this judgment; ranking puts the posting's stated primary work before both.
 No code reads title wording to decide the work. Changing the judgment's wording
 asks every title again. `deploy/verify_role_families.py --live` compares it with
@@ -135,17 +137,23 @@ companies again.
 
 Last, it confirms stated sponsorship requirements (`posting_requirements.py`).
 Each stored no_sponsorship or citizen_or_clearance quote is asked once, on its
-own, whether it states a hiring requirement that rules out visa sponsorship;
-export-control or licensing wording, preferences, equal-opportunity text and form
-labels do not. A waiting role (application `not_started` at version 0, not
+own, whether it states a hiring requirement that rules out a candidate who needs
+visa sponsorship: no sponsorship now or in the future, authorization required now
+and in the future, student work authorization (CPT or OPT) not accepted, or US
+citizenship, US-person status (export-control rules such as ITAR or EAR included),
+permanent residency or a security clearance required. A note that the work is
+export-controlled while leaving open who can be hired, preferences,
+equal-opportunity text, form questions and plain work authorization are not. A waiting role (application `not_started` at version 0, not
 deleted, not kept by the owner) is deleted to the trash like other automatic
 deletions when its facts were read under the current extraction rules from the
 posting that is still its apply URL and the quote is confirmed with at least
-`posting_requirements.THRESHOLD` (0.9) confidence. The screening row records
+`posting_requirements.THRESHOLD` (0.5) confidence: the judgment's choice is
+steady across runs while its confidence varies. The screening row records
 reason `no_sponsorship` or `citizenship`, a detail and evidence that carry the
 quote, and audit actor `posting-sponsorship-rule`. The owner can restore it from
 the deleted view, which keeps it from then on. An unconfirmed quote stays a tier-3
-caution; a role without posting facts is ranked as usual. A deletion is reopened
+caution; a quote judged to state no requirement, with at least the same
+confidence, is no caution; a role without posting facts is ranked as usual. A deletion is reopened
 for screening when the role's facts no longer state the requirement, a changed
 confirmation no longer supports it, or the role's apply URL changes; the new
 posting is read on the next run. The run output counts `requirements` (quotes
