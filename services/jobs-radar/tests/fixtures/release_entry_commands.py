@@ -96,8 +96,9 @@ elif command == 'ssh':
         if remote[2] == '--rollback':
             print('verified recorded rollback fixture')
         else:
-            assert remote[2] == config['commit'] and remote[-1] == config['image_id']
-            print('Released ' + config['commit'] + ' (fixture)')
+            option = remote[7:]
+            assert remote[2] == config['commit'] and remote[6] == config['image_id'] and option in ([], ['careful'])
+            print('Released ' + config['commit'] + ' (fixture' + (', careful' if option else '') + ')')
     elif remote[0].startswith('mkdir -p '):
         assert data.strip() == 'private archive fixture'
     elif remote[0].startswith('umask 077;'):

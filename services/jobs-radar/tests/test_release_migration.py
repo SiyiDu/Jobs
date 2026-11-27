@@ -21,15 +21,14 @@ def current_database(path):
     return store
 
 
-def test_current_format_validation_is_readonly_and_isolated(tmp_path):
+def test_current_format_validation_is_readonly_and_makes_no_copy(tmp_path):
     database = tmp_path / 'current.sqlite'
     current_database(database)
     before = hashlib.sha256(database.read_bytes()).hexdigest()
-    report = implementation().migrate(database)
-    assert report['dryRun'] and report['formatValidated']
+    report = implementation().check(database)
+    assert report == {'profilesValidated': 0, 'formatValidated': True}
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
-    assert not list(tmp_path.glob('release-rehearsal-*'))
-    assert implementation().migrate(database, dry_run=False)['formatValidated']
+    assert sorted(path.name for path in tmp_path.iterdir() if not path.name.startswith('current.sqlite-')) == ['current.sqlite']
 
 
 @pytest.mark.parametrize('marker', ['applications-v2', 'native-extension-submission-reporting-v1', 'diagnostics-v2-2026-09-26'])
@@ -41,7 +40,7 @@ def test_missing_legacy_completion_marker_rejects_without_writes(tmp_path, marke
             c.execute('DELETE FROM ' + table + ' WHERE name=?', (marker,))
     before = hashlib.sha256(database.read_bytes()).hexdigest()
     with pytest.raises(ValueError, match='Unsupported database format'):
-        implementation().migrate(database, dry_run=False)
+        implementation().check(database)
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
 
 

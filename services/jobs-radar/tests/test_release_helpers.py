@@ -302,3 +302,17 @@ def test_small_json_and_both_streams_are_preserved_without_truncation():
         'import sys;print("{\\\"verified\\\":true}");sys.stderr.write("diagnostic\\n")'])
     assert json.loads(result.stdout) == {'verified': True}
     assert result.stderr == 'diagnostic\n'
+
+
+@pytest.mark.parametrize('extra, expected', [([], None), (['--timeout', '900'], 900.0)])
+def test_command_line_passes_an_explicit_helper_deadline(tmp_path, monkeypatch, capsys, extra, expected):
+    helper = module('release_helpers')
+    seen = {}
+    def start(self, image, args, **options):
+        seen.update(options, args=args)
+        return subprocess.CompletedProcess(args, 0, '{}\n', '')
+    monkeypatch.setattr(helper.Containers, 'start', start)
+    monkeypatch.setattr(sys, 'argv', ['release_helpers.py', '--state', str(tmp_path), '--namespace', 'jobs-radar',
+                                      'run', '--image', 'jobs-radar:candidate', *extra, '--', '-c', 'pass'])
+    helper.main()
+    assert seen['timeout'] == expected and seen['args'] == ['-c', 'pass']
