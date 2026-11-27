@@ -1,16 +1,27 @@
 import json
+import socket
+import time
 
+import httpcore
 import httpx
 import pytest
 
+from jobs_radar import job_details
 from jobs_radar.board import Board
-from jobs_radar.job_details import MIN_POSTING, POLICY, PROMPT, checked_facts, failure, plain_text, posting_request, run
+from jobs_radar.job_details import (MIN_POSTING, POLICY, PROMPT, READERS, checked_facts, failure, plain_text,
+                                    posting_request, public_addresses, public_client, run, wait_seconds)
 from jobs_radar.luna_screening import ScreeningError
 from jobs_radar.role_families import DESCRIPTIONS
 from jobs_radar.store import Store
 from test_store import observation
 
 UUID = '11111111-2222-3333-4444-555555555555'
+ORACLE_API = ('https://acme.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails'
+              '?expand=all&onlyData=true&finder=ById;Id=%221234%22,siteNumber=CX_1')
+ICIMS_PAGE = 'https://careers-acme.icims.com/jobs/2729/job?in_iframe=1'
+AMAZON_PAGE = 'https://www.amazon.jobs/en/jobs/10529546'
+APPLE_PAGE = 'https://jobs.apple.com/en-us/details/200674218-0157'
+ULTIPRO = 'https://recruiting.ultipro.com/ACME1/JobBoard/c06ddd6c-8fd2/OpportunityDetail?opportunityId=2225e962'
 POSTING = ('We build payments software. Visa sponsorship is not available for this role. '
            'Requires 4 years of full-time software experience. Base pay is $80,000 - $95,000 per year. '
            'You will design backend services. ' + 'Additional detail about the team and its mission. ' * 8)
@@ -29,23 +40,45 @@ def item(**values):
     (f'https://jobs.ashbyhq.com/acme/{UUID}', 'ashby', 'https://api.ashbyhq.com/posting-api/job-board/acme'),
     ('https://jobs.smartrecruiters.com/Acme/744000-software-engineer', 'smartrecruiters', 'https://api.smartrecruiters.com/v1/companies/Acme/postings/744000'),
     ('https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin/Engineer_R1', 'workday', 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/job/Austin/Engineer_R1'),
+    ('https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/1234/apply', 'oracle', ORACLE_API),
+    ('https://apply.workable.com/acme/j/ABC123DEF0/apply', 'workable', 'https://apply.workable.com/api/v2/accounts/acme/jobs/ABC123DEF0'),
+    ('https://apply.careers.microsoft.com/careers/job/1970393556986145', 'eightfold',
+     'https://apply.careers.microsoft.com/api/apply/v2/jobs/1970393556986145?domain=microsoft.com'),
+    ('https://careers-acme.icims.com/jobs/2729/strategic-finance-%26-ai-analyst/job?mobile=true', 'icims', ICIMS_PAGE),
+    ('https://www.amazon.jobs/jobs/10529546/apply', 'amazon', AMAZON_PAGE),
+    ('https://www.amazon.jobs/en/jobs/10529546/software-development-engineer', 'amazon', AMAZON_PAGE),
+    ('https://lifeattiktok.com/search/7681779180341709109?spread=X', 'tiktok', 'https://lifeattiktok.com/search/7681779180341709109'),
+    ('https://acme.bamboohr.com/careers/85/', 'bamboohr', 'https://acme.bamboohr.com/careers/85/detail'),
+    ('https://jobs.apple.com/en-us/details/200674218-0157/software-engineer?team=SFTWR', 'apple', APPLE_PAGE),
+    (ULTIPRO + '#top', 'ultipro', ULTIPRO),
+    ('https://careers.example.com/job/1?id=2#apply', 'page', 'https://careers.example.com/job/1?id=2'),
 ])
-def test_feed_urls_map_to_public_posting_apis(url, ats, api):
+def test_feed_urls_map_to_public_posting_readers(url, ats, api):
     assert posting_request(url)[:2] == (ats, api)
 
 
 @pytest.mark.parametrize('url', [
-    'http://boards.greenhouse.io/acme/jobs/123', 'https://user:pw@boards.greenhouse.io/acme/jobs/123',
-    'https://evil.example/boards.greenhouse.io/acme/jobs/123', 'https://job-boards.greenhouse.io/../jobs/123',
-    'https://job-boards.greenhouse.io/acme/jobs/not-a-number', 'https://jobs.lever.co/acme/short',
-    'https://greenhouse.io.evil.example/acme/jobs/123', 'https://careers.example.com/job/1', '', None,
+    'https://evil.example/boards.greenhouse.io/acme/jobs/123', 'https://job-boards.greenhouse.io/acme/jobs/not-a-number',
+    'https://jobs.lever.co/acme/short', 'https://greenhouse.io.evil.example/acme/jobs/123',
 ])
-def test_only_fixed_ats_hosts_and_exact_identifiers_are_read(url):
+def test_ats_apis_read_only_exact_identifiers_on_their_own_hosts(url):
+    # Anything else is an ordinary page, read only for its own JobPosting markup.
+    assert posting_request(url) == ('page', url, None)
+
+
+@pytest.mark.parametrize('url', [
+    'http://boards.greenhouse.io/acme/jobs/123', 'https://user:pw@boards.greenhouse.io/acme/jobs/123',
+    'https://careers.example.com:8443/job/1', 'https://10.0.0.5/job/1', 'https://[::1]/job/1', 'https://localhost/job/1',
+    'https://intranet/job/1', 'ftp://careers.example.com/job/1', '', None,
+])
+def test_pages_are_read_only_over_https_from_named_hosts_without_credentials(url):
     assert posting_request(url) is None
 
 
 def test_html_postings_become_plain_text():
     assert plain_text('&lt;p&gt;Build&amp;nbsp;APIs&lt;/p&gt;<ul><li>Go</li></ul>') == 'Build APIs\n Go'
+    # Some pages escape the posting's HTML twice.
+    assert plain_text('&amp;lt;div class=&amp;quot;x&amp;quot;&amp;gt;R&amp;amp;D&amp;lt;/div&amp;gt;') == 'R&D'
 
 
 def test_facts_keep_only_what_the_posting_quotes():
@@ -125,7 +158,9 @@ def client_for(routes, calls=None):
     def handler(request):
         if calls is not None: calls.append(str(request.url))
         reply = routes.get(str(request.url))
+        if callable(reply): return reply(request)
         if isinstance(reply, int): return httpx.Response(reply)
+        if isinstance(reply, str): return httpx.Response(200, text=reply, headers={'Content-Type': 'text/html'})
         if reply is None: return httpx.Response(404)
         return httpx.Response(200, json=reply)
     return httpx.Client(transport=httpx.MockTransport(handler))
@@ -171,11 +206,11 @@ def details(store):
 def test_each_posting_is_read_once_and_cited_facts_rank_the_role(tmp_path):
     store = seed(tmp_path, [GH + '1', GH + '2', 'https://careers.example.com/job/3'])
     fetches, prompts = [], []
-    routes = {api(1): {'content': POSTING}, api(2): 503}
+    routes = {api(1): {'content': POSTING}, api(2): 503, 'https://careers.example.com/job/3': '<html><p>Apply now</p></html>'}
     reply = item(sponsorship='no_sponsorship', sponsorship_quote='Visa sponsorship is not available')
     with client_for(routes, fetches) as web, model_for(reply, prompts) as ai:
         result = run(store, client=web, model_client=ai)
-    assert result['fetched'] == {'ok': 1, 'unsupported': 1, 'missing': 0, 'error': 1} and result['extracted'] == 1
+    assert result['fetched'] == {'ok': 1, 'unsupported': 1, 'missing': 0, 'error': 1, 'limited': 0} and result['extracted'] == 1
     assert prompts[0][0]['title'] == 'Software Engineer, New Grad' and prompts[0][0]['posting'] == POSTING.strip()
     saved = details(store)
     assert saved[GH + '1']['status'] == 'ok' and saved[GH + '1']['facts_policy'] == POLICY
@@ -266,7 +301,7 @@ def test_processed_and_removed_jobs_are_not_read(tmp_path):
         second['fingerprint'], 0, 'details-remove', actor='web-owner')
     fetches = []
     with client_for({}, fetches) as web, model_for() as ai:
-        assert run(store, client=web, model_client=ai)['fetched'] == {'ok': 0, 'unsupported': 0, 'missing': 0, 'error': 0}
+        assert run(store, client=web, model_client=ai)['fetched'] == {'ok': 0, 'unsupported': 0, 'missing': 0, 'error': 0, 'limited': 0}
     assert fetches == []
 
 
@@ -335,7 +370,7 @@ def test_a_started_role_with_a_caution_keeps_its_rank_and_shows_the_caution(tmp_
 
 
 def test_an_unread_posting_is_read_again_when_its_apply_url_changes(tmp_path):
-    store = seed(tmp_path, ['https://careers.example.com/job/1', GH + '2'])
+    store = seed(tmp_path, ['http://careers.example.com/job/1', GH + '2'])
     fetches = []
     with client_for({api(1): {'content': POSTING}, api(2): {'content': POSTING}}, fetches) as web, model_for() as ai:
         run(store, client=web, model_client=ai)
@@ -343,7 +378,7 @@ def test_an_unread_posting_is_read_again_when_its_apply_url_changes(tmp_path):
         with store.connect(True) as c:
             c.execute("UPDATE job_details SET attempts=3 WHERE status='unsupported'")
             c.execute("UPDATE board_jobs SET payload=json_set(payload,'$.apply_url',?) WHERE json_extract(payload,'$.apply_url')=?",
-                      (GH + '1', 'https://careers.example.com/job/1'))
+                      (GH + '1', 'http://careers.example.com/job/1'))
             c.execute("UPDATE board_jobs SET payload=json_set(payload,'$.apply_url',?) WHERE json_extract(payload,'$.apply_url')=?",
                       (GH + '3', GH + '2'))
         fetches.clear()
@@ -398,3 +433,248 @@ def test_posting_text_is_released_when_a_role_closes_and_read_again_when_it_reop
 def test_a_failed_run_is_reported_under_its_own_name():
     assert failure(ScreeningError('provider_http', http_status=503)) == {
         'details': 'failed', 'error_type': 'ValueError', 'error_code': 'provider_http', 'stage': 'provider', 'http_status': 503}
+
+
+WORKDAY = 'https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin/Engineer_R'
+CXS = 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/job/Austin/Engineer_R'
+
+
+def queue(*replies):
+    """A route answering each request with the next reply."""
+    replies = list(replies)
+    return lambda request: replies.pop(0)
+
+
+def test_a_rate_limited_workday_posting_waits_for_its_host_and_spends_no_attempt(tmp_path):
+    # Workday answers some requests with a 429 security check. A posting that met
+    # one was stored as an error and dropped after three runs.
+    store = seed(tmp_path, [WORKDAY + '1', WORKDAY + '2'])
+    posting = {'jobPostingInfo': {'jobDescription': POSTING}}
+    limited = httpx.Response(429, headers={'Retry-After': '30'})
+    shared = queue(limited, httpx.Response(200, json=posting), httpx.Response(200, json=posting))
+    routes = {CXS + '1': shared, CXS + '2': shared}
+    slept, fetches = [], []
+    with client_for(routes, fetches) as web, model_for() as ai:
+        result = run(store, client=web, model_client=ai, sleep=slept.append)
+        assert result['fetched'] == {'ok': 1, 'unsupported': 0, 'missing': 0, 'error': 0, 'limited': 1}
+        assert len(fetches) == 2 and 29 <= slept[0] <= 30
+        assert [row['attempts'] for row in details(store).values()] == [1]
+        fetches.clear()
+        assert run(store, client=web, model_client=ai, sleep=slept.append)['fetched']['ok'] == 1
+    saved = details(store)
+    assert len(fetches) == 1 and all(row['status'] == 'ok' and row['attempts'] == 1 for row in saved.values())
+    assert {row['reader'] for row in saved.values()} == {f"workday-{READERS['workday']}"}
+
+
+def test_workday_requests_are_spaced_and_stop_for_the_run_after_repeated_rate_limits(tmp_path):
+    store = seed(tmp_path, [WORKDAY + str(i) for i in range(5)])
+    routes = {CXS + str(i): 429 for i in range(5)}
+    slept, fetches = [], []
+    with client_for(routes, fetches) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai, sleep=slept.append)['fetched']['limited'] == job_details.MAX_LIMITED
+    assert len(fetches) == job_details.MAX_LIMITED and details(store) == {}
+    assert len(slept) == job_details.MAX_LIMITED - 1 and all(s > job_details.WORKDAY_PACE for s in slept)
+    store = seed(tmp_path / 'spaced', [WORKDAY + '1', WORKDAY + '2', GH + '3'])
+    routes = {CXS + '1': {'jobPostingInfo': {'jobDescription': POSTING}}, CXS + '2': {'jobPostingInfo': {'jobDescription': POSTING}},
+              api(3): {'content': POSTING}}
+    slept, fetches = [], []
+    with client_for(routes, fetches) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai, sleep=slept.append)['fetched']['ok'] == 3
+    # The Greenhouse posting does not wait behind Workday's spacing.
+    assert len(slept) == 1 and 5 < slept[0] <= job_details.WORKDAY_PACE and fetches.index(api(3)) == 1
+
+
+def test_workday_errors_from_the_previous_reader_are_read_again_once(tmp_path):
+    store = seed(tmp_path, [WORKDAY + '1', GH + '2'])
+    with client_for({api(2): 404}) as web, model_for() as ai:
+        run(store, client=web, model_client=ai)
+    with store.connect(True) as c:
+        # As stored before readers were recorded: errors at the attempt limit.
+        c.execute("UPDATE job_details SET reader=NULL,attempts=3,status=CASE WHEN url LIKE '%workday%' THEN 'error' ELSE status END")
+    fetches = []
+    with client_for({CXS + '1': {'jobPostingInfo': {'jobDescription': POSTING}}}, fetches) as web, model_for() as ai:
+        run(store, client=web, model_client=ai)
+        assert details(store)[WORKDAY + '1']['status'] == 'ok' and details(store)[WORKDAY + '1']['attempts'] == 1
+        fetches.clear()
+        run(store, client=web, model_client=ai)
+    assert fetches == []  # The gone Greenhouse posting was retried once and stays gone.
+
+
+def test_a_long_retry_after_keeps_the_run_lock_while_waiting(tmp_path):
+    store = seed(tmp_path, [WORKDAY + '1', WORKDAY + '2'])
+    posting = {'jobPostingInfo': {'jobDescription': POSTING}}
+    shared = queue(httpx.Response(429, headers={'Retry-After': '300'}), httpx.Response(200, json=posting))
+    slept = []
+
+    def sleep(seconds):
+        # The lock lasts 180 seconds; every wait starts with a renewed lock.
+        with store.connect() as c:
+            assert c.execute("SELECT expires FROM locks WHERE name='job-details'").fetchone()[0] > time.time() + 170
+        slept.append(seconds)
+    with client_for({CXS + '1': shared, CXS + '2': shared}) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai, sleep=sleep)['fetched']['ok'] == 1
+    assert slept[:4] == [60.0] * 4 and 299 < sum(slept) <= 300
+
+
+def test_a_response_slower_than_the_request_limit_is_not_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(job_details, 'REQUEST_SECONDS', -1)
+    url = 'https://careers.example.com/job/1'
+    store = seed(tmp_path, [url])
+    with client_for({url: page({'@type': 'JobPosting', 'description': POSTING})}) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['error'] == 1
+
+
+@pytest.mark.parametrize('value,seconds', [('120', 120), ('0', 1), (None, 60), ('soon', 60),
+                                           ('Wed, 21 Oct 2015 07:28:00 GMT', 1), ('86400', 3600)])
+def test_retry_after_is_honoured_within_bounds(value, seconds):
+    assert wait_seconds(value) == seconds
+
+
+def page(*blocks, body=''):
+    scripts = ''.join(f'<script type="application/ld+json">{b if isinstance(b, str) else json.dumps(b)}</script>' for b in blocks)
+    return f'<html><head>{scripts}</head><body>{body}</body></html>'
+
+
+def test_a_page_is_read_from_its_one_job_posting_markup(tmp_path):
+    url = 'https://careers.example.com/job/1'
+    graph = {'@context': 'https://schema.org', '@graph': [
+        {'@type': 'Organization', 'name': 'Acme'},
+        {'@type': ['JobPosting'], 'title': 'Engineer', 'description': '&lt;p&gt;' + POSTING + '&lt;/p&gt;',
+         'qualifications': 'Bachelor degree in computer science.'}]}
+    store = seed(tmp_path, [url])
+    with client_for({url: page('{not json', graph)}) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['ok'] == 1
+    saved = details(store)[url]
+    assert saved['text'].startswith(POSTING.strip()) and saved['text'].endswith('Bachelor degree in computer science.')
+    assert saved['reader'] == f"page-{READERS['page']}" and saved['facts_policy'] == POLICY
+
+
+@pytest.mark.parametrize('html', [
+    page(),
+    page({'@type': 'JobPosting', 'description': POSTING}, {'@type': 'JobPosting', 'description': 'Other role. ' * 30}),
+    page({'@type': 'Organization', 'description': POSTING}),
+], ids=['no markup', 'listing of several postings', 'no job posting'])
+def test_a_page_without_its_own_posting_markup_is_unsupported(tmp_path, html):
+    url = 'https://careers.example.com/job/1'
+    store = seed(tmp_path, [url])
+    with client_for({url: html}) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['unsupported'] == 1
+        fetches = []
+    with client_for({url: html}, fetches) as web, model_for() as ai:
+        run(store, client=web, model_client=ai)
+    assert details(store)[url]['status'] == 'unsupported' and fetches == []
+
+
+def test_known_career_sites_are_read_from_their_posting_pages_and_apis(tmp_path):
+    urls = {
+        'icims': 'https://careers-acme.icims.com/jobs/2729/analyst/job?mobile=true',
+        'amazon': 'https://www.amazon.jobs/jobs/10529546/apply',
+        'tiktok': 'https://lifeattiktok.com/search/7681779180341709109',
+        'oracle': 'https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/1234',
+        'workable': 'https://apply.workable.com/acme/j/ABC123DEF0/',
+        'eightfold': 'https://apply.careers.microsoft.com/careers/job/1970393556986145',
+        'bamboohr': 'https://acme.bamboohr.com/careers/85',
+        'ultipro': ULTIPRO,
+        'apple': 'https://jobs.apple.com/en-us/details/200674218-0157',
+    }
+    hydration = json.dumps({'loaderData': {'root': {}, 'jobDetails': {'jobsData': {
+        'jobSummary': POSTING, 'minimumQualifications': 'BS in CS', 'postingTitle': 'Engineer'}}}})
+    amazon_slug = AMAZON_PAGE + '/software-development-engineer'
+    routes = {
+        ICIMS_PAGE: page({'@type': 'JobPosting', 'description': POSTING}),
+        AMAZON_PAGE: lambda request: httpx.Response(302, headers={'Location': '/en/jobs/10529546/software-development-engineer'}),
+        amazon_slug: ('<div class="container" id="job-detail-body"><div class="content"><div class="section description"></div>'
+                      f'<div class="section"><h2>Description</h2><p>{POSTING}</p></div>'
+                      '<div class="section"><h2>Basic Qualifications</h2><p>- Bachelor degree</p></div></div></div>'),
+        urls['tiktok']: ('<p class="text-[32px]">Responsibilities</p><p class="tt-text whitespace-pre-line">'
+                         f'{POSTING}</p><p class="tt-text whitespace-pre-line">Minimum Qualifications:\n- BS</p>'),
+        ORACLE_API: {'items': [{'ExternalDescriptionStr': POSTING, 'ExternalQualificationsStr': 'BS in CS'}]},
+        'https://apply.workable.com/api/v2/accounts/acme/jobs/ABC123DEF0': {'description': POSTING, 'requirements': 'BS in CS'},
+        'https://apply.careers.microsoft.com/api/apply/v2/jobs/1970393556986145?domain=microsoft.com': {'job_description': POSTING},
+        'https://acme.bamboohr.com/careers/85/detail': {'result': {'jobOpening': {'description': POSTING}}},
+        ULTIPRO: ('<script>new US.Opportunity.CandidateOpportunityDetail('
+                  + json.dumps({'Id': '2225e962', 'Description': POSTING, 'Links': [{'Href': '/x)'}]}) + ');</script>'),
+        APPLE_PAGE: lambda request: httpx.Response(301, headers={'Location': APPLE_PAGE + '/software-engineer'}),
+        APPLE_PAGE + '/software-engineer': ('<script>window.__staticRouterHydrationData = JSON.parse('
+                                            + json.dumps(hydration) + ');</script>'),
+    }
+    store = seed(tmp_path, list(urls.values()))
+    with client_for(routes) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai, sleep=lambda s: None)['fetched']['ok'] == len(urls)
+    saved = details(store)
+    for reader, url in urls.items():
+        assert saved[url]['reader'] == f'{reader}-{READERS[reader]}' and POSTING.strip()[:60] in saved[url]['text']
+    assert 'Basic Qualifications\n - Bachelor degree' in saved[urls['amazon']]['text']
+    assert saved[urls['tiktok']]['text'].endswith('Minimum Qualifications:\n- BS')
+    assert 'Responsibilities' not in saved[urls['tiktok']]['text']
+    assert saved[urls['apple']]['text'].endswith('BS in CS') and 'Engineer' not in saved[urls['apple']]['text']
+
+
+def test_redirects_are_followed_only_on_the_same_host(tmp_path):
+    url = 'https://careers.example.com/job/1'
+    fetches = []
+    routes = {url: lambda request: httpx.Response(302, headers={'Location': 'https://elsewhere.example/job/1'}),
+              'https://elsewhere.example/job/1': page({'@type': 'JobPosting', 'description': POSTING})}
+    store = seed(tmp_path, [url])
+    with client_for(routes, fetches) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['unsupported'] == 1
+    assert fetches == [url]
+    loop = {url: lambda request: httpx.Response(301, headers={'Location': url})}
+    store = seed(tmp_path / 'loop', [url])
+    fetches.clear()
+    with client_for(loop, fetches) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['error'] == 1
+    assert len(fetches) == job_details.MAX_REDIRECTS + 1
+
+
+def test_an_oversized_page_is_not_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(job_details, 'MAX_RESPONSE', 1_000)
+    url = 'https://careers.example.com/job/1'
+    store = seed(tmp_path, [url])
+    with client_for({url: page({'@type': 'JobPosting', 'description': POSTING * 3})}) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['error'] == 1
+
+
+def test_unread_postings_are_read_again_when_their_reader_changes_and_read_ones_are_kept(tmp_path, monkeypatch):
+    icims = 'https://careers-acme.icims.com/jobs/2729/analyst/job'
+    plain = 'https://careers.example.com/job/2'
+    store = seed(tmp_path, [icims, plain, GH + '3'])
+    routes = {ICIMS_PAGE: page({'@type': 'JobPosting', 'description': POSTING}), plain: page(), api(3): {'content': POSTING}}
+    with client_for(routes) as web, model_for() as ai:
+        run(store, client=web, model_client=ai)
+    with store.connect(True) as c:
+        # Stored before iCIMS had a reader.
+        c.execute("UPDATE job_details SET status='unsupported',text='',reader=NULL,attempts=1 WHERE url=?", (icims,))
+    fetches = []
+    with client_for(routes, fetches) as web, model_for() as ai:
+        assert run(store, client=web, model_client=ai)['fetched']['ok'] == 1
+        assert fetches == [ICIMS_PAGE] and details(store)[icims]['attempts'] == 1
+        fetches.clear()
+        run(store, client=web, model_client=ai)
+        assert fetches == []
+        monkeypatch.setitem(READERS, 'page', READERS['page'] + 1)
+        monkeypatch.setitem(READERS, 'greenhouse', READERS['greenhouse'] + 1)
+        run(store, client=web, model_client=ai)
+    # A new page reader reads the page it could not read; read postings stay read.
+    assert fetches == [plain]
+
+
+@pytest.mark.parametrize('address', ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.0.1', '100.64.0.1', '::1',
+                                     'fe80::1', '224.0.0.1', '0.0.0.0'])
+def test_pages_on_private_addresses_are_not_connected(monkeypatch, address):
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443))])
+    monkeypatch.setattr(httpcore.SyncBackend, 'connect_tcp', lambda *a, **k: pytest.fail('connected'))
+    assert public_addresses('careers.example.com', 443) == []
+    with public_client() as client, pytest.raises(httpx.ConnectError):
+        client.get('https://careers.example.com/job/1')
+
+
+def test_a_host_with_any_private_address_is_refused_and_public_hosts_connect_to_the_checked_address(monkeypatch):
+    answers = {'mixed.example': ['93.184.216.34', '10.0.0.1'], 'public.example': ['93.184.216.34']}
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda host, *a, **k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443)) for ip in answers[host]])
+    assert public_addresses('mixed.example', 443) == []
+    connected = []
+    monkeypatch.setattr(httpcore.SyncBackend, 'connect_tcp', lambda self, host, *a, **k: connected.append(host) or 'stream')
+    assert job_details.PublicBackend().connect_tcp('public.example', 443) == 'stream'
+    assert connected == ['93.184.216.34']
