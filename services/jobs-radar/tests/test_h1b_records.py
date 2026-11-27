@@ -178,6 +178,23 @@ def test_each_company_is_looked_up_once_by_name_then_by_the_model(tmp_path):
         assert json.loads(c.execute("SELECT named FROM company_h1b WHERE name='Orbitly'").fetchone()[0]) == ['Orbital Launch Systems Corp.']
 
 
+def test_a_filed_name_beginning_with_the_company_name_is_offered_when_its_words_are_common(tmp_path, monkeypatch):
+    # Every word of "Granite Bridge" is in more filed names than counts as distinctive.
+    monkeypatch.setattr(h1b_records, 'COMMON', 1)
+    store = seed(tmp_path, ['Granite Bridge'])
+    load(store, 2026, filed={'GRANITE BRIDGE BANK AND TRUST COMPANY': [{'New Employment Approval': 40}],
+                             'GRANITE BRIDGEWATER LLC': [{'New Employment Approval': 90}],
+                             'GRANITE PEAK LLC': [{'New Employment Approval': 5}],
+                             'BRIDGE WORKS INC': [{'New Employment Approval': 5}]})
+    calls = []
+    with provider({'Granite Bridge': ['Granite Bridge Corporation']},
+                  {'Granite Bridge': 'GRANITE BRIDGE BANK AND TRUST COMPANY'}, calls) as client:
+        assert h1b_records.read(store, client, max_batches=5) == 1
+    # Whole words only: Granite Bridgewater is another name and is not offered.
+    assert calls[1:] == [('match', 'Granite Bridge', ['GRANITE BRIDGE BANK AND TRUST COMPANY', h1b_records.NONE])]
+    assert stored(store) == {'Granite Bridge': ('judged', 'GRANITE BRIDGE BANK AND TRUST COMPANY')}
+
+
 def test_a_company_without_a_filed_employer_is_looked_up_again_when_a_year_is_loaded(tmp_path):
     store = seed(tmp_path, ['Ledgerly', 'Zentrix', 'Orbitly', 'Refusing Co'])
     load(store, 2025)
