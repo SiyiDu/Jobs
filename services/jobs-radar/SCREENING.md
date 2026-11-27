@@ -95,11 +95,29 @@ No code reads title wording to decide the work. Changing the judgment's wording
 asks every title again. `deploy/verify_role_families.py --live` compares it with
 `deploy/fixtures/role-families.json`.
 
-It then reads each open posting once from
-public Greenhouse, Lever, Ashby, Workday and SmartRecruiters APIs into
-`job_details`, separately from source payloads so fingerprints do not change.
-Unsupported or unreadable postings are ranked without posting facts. A posting not yet
-read is tried again when its apply URL changes. A posting read again from a
+It then reads each open posting once into `job_details`, separately from source
+payloads so fingerprints do not change. Greenhouse, Lever, Ashby,
+SmartRecruiters, Workday, Oracle Cloud HCM, Workable, BambooHR and Microsoft's
+Eightfold postings come from their public APIs; iCIMS (its page framed for
+embedding), Amazon, TikTok, ByteDance, UKG Pro and Apple from their posting
+pages; any other public HTTPS page from its schema.org JobPosting markup. A page without that markup, or
+listing several postings, is unsupported. Pages are fetched only over HTTPS on
+port 443 from a named host without credentials, connected only when every
+address the host resolves to is public (checked as the connection opens),
+redirected only within the same host and read up to the response cap. Requests
+identify as `Jobs/0.1` and never imitate a browser.
+
+Requests to one host are a second apart; Workday tenants share one host limit of
+six seconds. A rate-limited request (429) is not an attempt: the posting is left
+for a later run, its host waits for `Retry-After` (or a minute), and after three
+rate limits in one run the host waits for the next run. The run output counts
+them as `limited`.
+
+Unsupported or unreadable postings are ranked without posting facts. Each row
+records the reader and reader version that read it (`job_details.reader`;
+versions in `job_details.READERS`). A posting not yet read is tried again when
+its apply URL changes or when its URL's reader is new or has a new version;
+postings already read are not fetched again. A posting read again from a
 different URL has its facts extracted again. Posting text is kept while the
 role is open; when the role closes the text is released and its facts stay, and
 a reopened role is read again.

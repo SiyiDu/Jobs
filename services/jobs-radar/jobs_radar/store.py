@@ -67,7 +67,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS job_details(job_id TEXT PRIMARY KEY,url TEXT NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('ok','unsupported','missing','error')),
                 fetched_at REAL NOT NULL,attempts INTEGER NOT NULL DEFAULT 1,
-                facts TEXT,facts_policy TEXT,facts_at REAL,text TEXT NOT NULL DEFAULT '');
+                facts TEXT,facts_policy TEXT,facts_at REAL,text TEXT NOT NULL DEFAULT '',reader TEXT);
             CREATE TABLE IF NOT EXISTS decisions(judgment TEXT NOT NULL,policy TEXT NOT NULL,input TEXT NOT NULL,
                 choice TEXT,confidence REAL,decided_at REAL NOT NULL,PRIMARY KEY(judgment,policy,input));
             CREATE TABLE IF NOT EXISTS company_directions(company_key TEXT PRIMARY KEY,name TEXT NOT NULL,
@@ -75,6 +75,9 @@ class Store:
                 actor TEXT NOT NULL,policy TEXT NOT NULL,decided_at REAL NOT NULL,version INTEGER NOT NULL DEFAULT 1);
             """)
             c.execute('CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY,created REAL,report TEXT NOT NULL)')
+            # The posting reader and its version that last read a posting.
+            if 'reader' not in {r[1] for r in c.execute('PRAGMA table_info(job_details)')}:
+                c.execute('ALTER TABLE job_details ADD COLUMN reader TEXT')
             if not c.execute('SELECT 1 FROM schema_migrations WHERE name=?', ('search-index-backfill-v1',)).fetchone():
                 self._fill_search_index(c)
                 c.execute('INSERT INTO schema_migrations VALUES(?,?,?)', ('search-index-backfill-v1',time.time(),'{"initialized":true}'))

@@ -2,20 +2,25 @@
 company's direction, for ranking. A posting that states a requirement ruling out
 visa sponsorship removes its role once the quote is confirmed.
 
-Postings come from public ATS APIs on fixed hosts. A posting that cannot be read
-is ranked from its title. A fact whose quote is not in the posting is unstated.
-Facts belong to the posting they were read from: a posting read again from a
-different URL is extracted again.
+Postings come from public ATS APIs, from known career pages and from the
+schema.org JobPosting markup of any other public HTTPS page. A posting that
+cannot be read is ranked from its title. A fact whose quote is not in the
+posting is unstated. Facts belong to the posting they were read from: a posting
+read again from a different URL is extracted again.
 The quote shows where a fact came from; it does not prove the reading is right.
 """
 import hashlib
 import html
+import ipaddress
 import json
 import re
 import secrets
+import socket
 import time
-from urllib.parse import quote, unquote, urlsplit
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
+import httpcore
 import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
@@ -39,6 +44,30 @@ MAX_COMPANY_QUOTE = 1_000
 
 SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,127}')
 UUID = re.compile(r'[0-9a-fA-F-]{36}')
+CODE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+ORACLE = re.compile(r'/hcmUI/CandidateExperience/[A-Za-z_-]{2,8}/sites/([A-Za-z0-9_-]{1,64})/job/([A-Za-z0-9_-]{1,64})(?:/.*)?')
+HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
+
+# The reader each kind of posting URL uses, with its version. A posting not read
+# by the current version of its reader is read again, so a new or changed reader
+# reaches postings stored before it existed. Workday 2 stopped spending
+# attempts on rate limits.
+READERS = {'greenhouse': 1, 'lever': 1, 'ashby': 1, 'smartrecruiters': 1, 'workday': 2, 'oracle': 1,
+           'workable': 1, 'eightfold': 1, 'bamboohr': 1, 'icims': 1, 'amazon': 1, 'tiktok': 1, 'ultipro': 1,
+           'apple': 1, 'page': 1}
+# Readers of public bulk APIs, asked without pacing.
+BULK = {'greenhouse', 'lever', 'ashby', 'smartrecruiters'}
+# Seconds between two requests to one host. Workday tenants share one limit.
+HOST_PACE = 1.0
+WORKDAY_PACE = 6.0
+# A rate-limited host waits for its Retry-After, or this many seconds, and is
+# left for the next run after MAX_LIMITED rate limits in one run.
+LIMITED_WAIT = 60.0
+MAX_LIMITED = 3
+MAX_REDIRECTS = 3
+REDIRECTS = {301, 302, 303, 307, 308}
+# Longest time one posting's response may take to arrive.
+REQUEST_SECONDS = 45.0
 
 # The posting's primary work uses the same family descriptions as the title
 # judgment, so a posting and its title never read one kind of work differently.
@@ -98,7 +127,9 @@ POLICY = hashlib.sha256((PROMPT + json.dumps(FACT_SCHEMA, sort_keys=True)).encod
 
 
 def posting_request(url):
-    """Map a feed URL to (ats, API URL, posting key) on a fixed public host."""
+    """Map a feed URL to (reader, request URL, posting key). Known ATS postings
+    use their public APIs or pages; any other public HTTPS page is read for its
+    JobPosting markup."""
     try:
         p = urlsplit(url or '')
         if p.scheme != 'https' or p.username or p.password or p.port not in (None, 443) or len(url) > 4096:
@@ -106,6 +137,7 @@ def posting_request(url):
     except (TypeError, ValueError):
         return None
     host = (p.hostname or '').lower()
+    if not HOST.fullmatch(host): return None
     parts = [unquote(x) for x in p.path.split('/') if x]
     if host.endswith('.greenhouse.io') and 'jobs' in parts:
         i = parts.index('jobs')
@@ -122,11 +154,47 @@ def posting_request(url):
     elif host.endswith('.myworkdayjobs.com'):
         target = workday_endpoint(url)
         if target: return 'workday', target['cxs_url'], None
-    return None
+    elif host.endswith('.oraclecloud.com') and (match := ORACLE.fullmatch(p.path)):
+        site, job = match.groups()
+        return 'oracle', (f'https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all'
+                          f'&onlyData=true&finder=ById;Id=%22{job}%22,siteNumber={site}'), None
+    elif host == 'apply.workable.com' and len(parts) >= 3 and parts[1] == 'j' and CODE.fullmatch(parts[0]) and CODE.fullmatch(parts[2]):
+        return 'workable', f'https://apply.workable.com/api/v2/accounts/{parts[0]}/jobs/{parts[2]}', None
+    elif host == 'apply.careers.microsoft.com' and parts[:2] == ['careers', 'job'] and len(parts) >= 3 and parts[2].isdigit():
+        return 'eightfold', f'https://{host}/api/apply/v2/jobs/{parts[2]}?domain=microsoft.com', None
+    elif host.endswith('.icims.com') and len(parts) >= 2 and parts[0] == 'jobs' and parts[1].isdigit():
+        # The posting page framed for embedding carries the JobPosting markup.
+        return 'icims', f'https://{host}/jobs/{parts[1]}/job?in_iframe=1', None
+    elif host in {'www.amazon.jobs', 'amazon.jobs'} and 'jobs' in parts:
+        i = parts.index('jobs')
+        if i < len(parts) - 1 and parts[i+1].isdigit():
+            return 'amazon', f'https://www.amazon.jobs/en/jobs/{parts[i+1]}', None
+    elif host in {'lifeattiktok.com', 'joinbytedance.com'} and len(parts) >= 2 and parts[0] == 'search' and parts[1].isdigit():
+        return 'tiktok', f'https://{host}/search/{parts[1]}', None
+    elif host.endswith('.bamboohr.com') and len(parts) >= 2 and parts[0] == 'careers' and parts[1].isdigit():
+        return 'bamboohr', f'https://{host}/careers/{parts[1]}/detail', None
+    elif host == 'jobs.apple.com' and 'details' in parts:
+        i = parts.index('details')
+        if i < len(parts) - 1 and re.fullmatch(r'[0-9]+(?:-[0-9]+)?', parts[i+1]):
+            return 'apple', f'https://jobs.apple.com/en-us/details/{parts[i+1]}', None
+    page = urlunsplit(('https', host, p.path or '/', p.query, ''))
+    if host.endswith('.ultipro.com') and parts[-1:] == ['OpportunityDetail']: return 'ultipro', page, None
+    return 'page', page, None
+
+
+def reader_of(url):
+    """The current reader of a posting URL, or '' when none reads it."""
+    target = posting_request(url)
+    return f'{target[0]}-{READERS[target[0]]}' if target else ''
 
 
 def plain_text(value):
-    value = re.sub(r'<(?:br|/p|/li|/div|/h\d)[^>]*>', '\n', html.unescape(value or ''), flags=re.I)
+    value = value or ''
+    # Some pages escape their posting's HTML twice.
+    for _ in range(3):
+        if (unescaped := html.unescape(value)) == value: break
+        value = unescaped
+    value = re.sub(r'<(?:br|/p|/li|/div|/h\d)[^>]*>', '\n', value, flags=re.I)
     value = html.unescape(re.sub(r'<[^>]+>', ' ', value))
     return re.sub(r'[ \t\xa0]+', ' ', value).strip()[:MAX_POSTING]
 
@@ -143,36 +211,202 @@ def posting_body(ats, data, key):
     if ats == 'smartrecruiters':
         sections = (data.get('jobAd') or {}).get('sections') or {}
         return ' '.join((v or {}).get('text', '') for v in sections.values())
+    if ats == 'oracle':
+        posting = (data.get('items') or [{}])[0]
+        return '\n'.join(posting.get(k) or '' for k in (
+            'ExternalDescriptionStr', 'ExternalResponsibilitiesStr', 'ExternalQualificationsStr', 'CorporateDescriptionStr'))
+    if ats == 'workable': return '\n'.join(data.get(k) or '' for k in ('description', 'requirements', 'benefits'))
+    if ats == 'eightfold': return data.get('job_description') or ''
+    if ats == 'bamboohr': return ((data.get('result') or {}).get('jobOpening') or {}).get('description') or ''
     return ''
+
+
+JSON_LD = re.compile(r'<script\b[^>]*\btype\s*=\s*["\']?application/ld\+json["\']?[^>]*>(.*?)</script\s*>', re.I | re.S)
+# Text fields of a schema.org JobPosting that describe the role.
+POSTING_FIELDS = ('description', 'responsibilities', 'qualifications', 'experienceRequirements',
+                  'educationRequirements', 'skills', 'incentiveCompensation')
+
+
+def job_postings(node):
+    if isinstance(node, list):
+        for value in node: yield from job_postings(value)
+    elif isinstance(node, dict):
+        kind = node.get('@type')
+        if kind == 'JobPosting' or (isinstance(kind, list) and 'JobPosting' in kind): yield node
+        for value in node.values():
+            if isinstance(value, (dict, list)): yield from job_postings(value)
+
+
+def marked_posting(page):
+    """The text of the page's one schema.org JobPosting. A page listing several
+    postings describes none of them."""
+    texts = set()
+    for block in JSON_LD.findall(page):
+        try:
+            data = json.loads(block.strip(), strict=False)
+        except ValueError:
+            continue
+        for posting in job_postings(data):
+            parts = [posting.get(k) for k in POSTING_FIELDS]
+            texts.add('\n'.join(v for v in parts if isinstance(v, str) and v.strip()))
+    texts.discard('')
+    return texts.pop() if len(texts) == 1 else ''
+
+
+def amazon_posting(page):
+    """Amazon renders the posting as sections of the job detail body."""
+    _, found, body = page.partition('id="job-detail-body"')
+    return '\n'.join(re.findall(r'<div class="section">(.*?)</div>', body, re.S)) if found else ''
+
+
+def tiktok_posting(page):
+    """TikTok and ByteDance render each part of the posting as a pre-formatted paragraph."""
+    return '\n'.join(re.findall(r'<p class="[^"]*\bwhitespace-pre-line\b[^"]*">(.*?)</p>', page, re.S))
+
+
+def ultipro_posting(page):
+    """UKG Pro passes the opportunity to its page script as one JSON object."""
+    marker = 'CandidateOpportunityDetail('
+    start = page.find(marker)
+    if start < 0: return ''
+    try:
+        data, _ = json.JSONDecoder(strict=False).raw_decode(page, start + len(marker))
+    except ValueError:
+        return ''
+    value = data.get('Description') if isinstance(data, dict) else None
+    return value if isinstance(value, str) else ''
+
+
+APPLE_FIELDS = ('jobSummary', 'description', 'responsibilities', 'minimumQualifications', 'preferredQualifications')
+
+
+def apple_posting(page):
+    """Apple passes the posting to its page as hydration data."""
+    match = re.search(r'__staticRouterHydrationData\s*=\s*JSON\.parse\("((?:[^"\\]|\\.)*)"\)', page)
+    if not match: return ''
+    try:
+        posting = json.loads(json.loads(f'"{match.group(1)}"'))['loaderData']['jobDetails']['jobsData']
+        return '\n'.join(v for k in APPLE_FIELDS if isinstance(v := posting.get(k), str))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ''
+
+
+PAGES = {'icims': marked_posting, 'page': marked_posting, 'amazon': amazon_posting, 'tiktok': tiktok_posting,
+         'ultipro': ultipro_posting, 'apple': apple_posting}
+
+
+def public_addresses(host, port):
+    """Addresses of a host when every one of them is public, otherwise none."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(info[4][0].split('%')[0]) for info in infos]
+    except (OSError, UnicodeError, ValueError):
+        return []
+    return [str(a) for a in addresses] if addresses and all(a.is_global and not a.is_multicast for a in addresses) else []
+
+
+class PublicBackend(httpcore.SyncBackend):
+    """Connects only to public addresses, checked as each connection opens. TLS
+    still verifies the requested host name."""
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        addresses = public_addresses(host, port)
+        if not addresses: raise httpcore.ConnectError(f'{host} has no public address')
+        return super().connect_tcp(addresses[0], port, timeout, local_address, socket_options)
+
+
+def public_client():
+    transport = httpx.HTTPTransport(trust_env=False)
+    # httpx has no option for a network backend; its pool is replaced instead.
+    transport._pool = httpcore.ConnectionPool(
+        ssl_context=httpx.create_ssl_context(trust_env=False), network_backend=PublicBackend())
+    return httpx.Client(transport=transport, timeout=20, follow_redirects=False, trust_env=False,
+                        headers={'User-Agent': 'Jobs/0.1', 'Accept': 'application/json'})
+
+
+def wait_seconds(value):
+    """Seconds named by a Retry-After header, or the default wait."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (TypeError, ValueError, IndexError):
+            seconds = LIMITED_WAIT
+    return min(max(seconds, 1.0), 3600.0)
+
+
+def same_origin(url, target):
+    try:
+        a, b = urlsplit(url), urlsplit(target)
+        return (b.scheme == 'https' and not b.username and not b.password and b.port in (None, 443)
+                and (b.hostname or '').lower() == (a.hostname or '').lower())
+    except ValueError:
+        return False
+
+
+def fetch(client, url, accept):
+    """Return (status, body or seconds to wait). Follows redirects on the same
+    host only and stops reading past MAX_RESPONSE or REQUEST_SECONDS."""
+    started = time.monotonic()
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            with client.stream('GET', url, headers={'Accept': accept}) as response:
+                code = response.status_code
+                if code in REDIRECTS:
+                    target = urljoin(url, response.headers.get('location', ''))
+                    if not same_origin(url, target): return 'unsupported', None
+                    url = target
+                    continue
+                if code == 429: return 'limited', wait_seconds(response.headers.get('retry-after'))
+                if code in {404, 410}: return 'missing', None
+                if code != 200: return 'error', None
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_RESPONSE or time.monotonic() - started > REQUEST_SECONDS: return 'error', None
+                return 'ok', bytes(body)
+        return 'error', None
+    except httpx.HTTPError:
+        return 'error', None
 
 
 def get_json(client, url, responses):
     """Return (status, data). One board response serves all its postings in a run."""
     if url in responses: return responses[url]
-    try:
-        response = client.get(url)
-        if response.status_code in {404, 410}: outcome = 'missing', None
-        elif response.status_code != 200 or len(response.content) > MAX_RESPONSE: outcome = 'error', None
-        else:
-            data = response.json()
+    status, body = fetch(client, url, 'application/json')
+    if status == 'limited': return status, body
+    if status == 'ok':
+        try:
+            data = json.loads(body)
             outcome = ('ok', data) if isinstance(data, dict) else ('error', None)
-    except (httpx.HTTPError, ValueError):
-        outcome = 'error', None
+        except ValueError:
+            outcome = 'error', None
+    else:
+        outcome = status, None
     responses[url] = outcome
     return outcome
 
 
 def read_posting(client, url, responses):
+    """Return (reader, status, text or seconds to wait). A page without its posting is unsupported."""
     target = posting_request(url)
-    if not target: return 'unsupported', ''
-    ats, api_url, key = target
-    status, data = get_json(client, api_url, responses)
-    if status != 'ok': return status, ''
-    try:
-        text = plain_text(posting_body(ats, data, key))
-    except (AttributeError, TypeError):
-        return 'error', ''
-    return ('ok', text) if len(text) >= MIN_POSTING else ('missing', '')
+    if not target: return '', 'unsupported', ''
+    reader, request_url, key = target
+    name = f'{reader}-{READERS[reader]}'
+    if reader in PAGES:
+        status, body = fetch(client, request_url, 'text/html,application/xhtml+xml')
+        if status != 'ok': return name, status, body if status == 'limited' else ''
+        text = plain_text(PAGES[reader](body.decode('utf-8', 'replace')))
+        if not text: return name, 'unsupported', ''
+    else:
+        status, data = get_json(client, request_url, responses)
+        if status != 'ok': return name, status, data if status == 'limited' else ''
+        try:
+            text = plain_text(posting_body(reader, data, key))
+        except (AttributeError, TypeError, IndexError):
+            return name, 'error', ''
+    return (name, 'ok', text) if len(text) >= MIN_POSTING else (name, 'missing', '')
 
 
 def _normal(value):
@@ -247,16 +481,18 @@ _OPEN = '''JOIN applications a ON a.job_id=b.job_id
 
 def unread(store, limit):
     """Open postings never read, due for a retry, reopened after their text was
-    released, or unread so far and now carrying a different apply URL."""
+    released, unread so far and now carrying a different apply URL, or unread
+    by an earlier version of the reader their URL has now."""
     with store.connect() as c:
-        return c.execute('''SELECT b.job_id,json_extract(b.payload,'$.apply_url') AS url,max(b.added_at) AS added
+        rows = c.execute('''SELECT b.job_id,json_extract(b.payload,'$.apply_url') AS url,max(b.added_at) AS added,
+                d.status,coalesce(d.reader,'') AS reader,
+                d.job_id IS NULL OR (d.status='ok' AND d.text='')
+                    OR (d.status='error' AND d.attempts<? AND d.fetched_at<?)
+                    OR (d.status!='ok' AND sum(d.url=coalesce(json_extract(b.payload,'$.apply_url'),''))=0) AS due
             FROM board_jobs b LEFT JOIN job_details d ON d.job_id=b.job_id ''' + _OPEN + '''
-            GROUP BY b.job_id
-            HAVING d.job_id IS NULL OR (d.status='ok' AND d.text='')
-                OR (d.status='error' AND d.attempts<? AND d.fetched_at<?)
-                OR (d.status!='ok' AND sum(d.url=coalesce(json_extract(b.payload,'$.apply_url'),''))=0)
-            ORDER BY added DESC,b.job_id LIMIT ?''',
-            (MAX_ATTEMPTS, time.time() - RETRY_AFTER, limit)).fetchall()
+            GROUP BY b.job_id ORDER BY added DESC,b.job_id''',
+            (MAX_ATTEMPTS, time.time() - RETRY_AFTER)).fetchall()
+    return [r for r in rows if r['due'] or (r['status'] != 'ok' and r['reader'] != reader_of(r['url']))][:limit]
 
 
 def without_facts(store, limit):
@@ -272,23 +508,59 @@ def renew(c, owner):
         raise ScreeningError('lock_lost')
 
 
-def fetch_unread(store, owner, client, limit):
-    counts = {'ok': 0, 'unsupported': 0, 'missing': 0, 'error': 0}
-    responses = {}
+def pace(url):
+    """(host key, seconds between requests) for a posting URL's request. Bulk
+    APIs wait only after a rate limit; Workday tenants share one key."""
+    target = posting_request(url)
+    if not target: return None, 0.0
+    host = (urlsplit(target[1]).hostname or '').lower()
+    if host.endswith(('.myworkdayjobs.com', '.myworkdaysite.com')): return 'workday', WORKDAY_PACE
+    return host, 0.0 if target[0] in BULK else HOST_PACE
+
+
+def pause(store, owner, seconds, sleep):
+    """Wait while keeping the run's lock."""
+    while seconds > 0:
+        with store.connect(True) as c: renew(c, owner)
+        sleep(min(seconds, 60.0))
+        seconds -= 60.0
+
+
+def fetch_unread(store, owner, client, limit, sleep=time.sleep):
+    """Read due postings, pacing requests per host. A rate-limited posting is
+    left unwritten, so it is tried in a later run without spending an attempt."""
+    counts = {'ok': 0, 'unsupported': 0, 'missing': 0, 'error': 0, 'limited': 0}
+    responses, ready, limited = {}, {}, {}
     deadline = time.monotonic() + FETCH_SECONDS
-    for row in unread(store, limit):
-        if time.monotonic() > deadline: break
-        url = row['url'] or ''
-        status, text = read_posting(client, url, responses)
+    pending = [(row['job_id'], row['url'] or '', *pace(row['url'] or '')) for row in unread(store, limit)]
+    while pending:
+        now = time.monotonic()
+        if now > deadline: break
+        # The first posting whose host is free, or else the one whose host frees first.
+        item = next((p for p in pending if ready.get(p[2], 0) <= now), None)
+        if item is None:
+            item = min(pending, key=lambda p: ready[p[2]])
+            if ready[item[2]] > deadline: break
+            pause(store, owner, ready[item[2]] - now, sleep)
+        pending.remove(item)
+        job_id, url, key, gap = item
+        reader, status, text = read_posting(client, url, responses)
         counts[status] += 1
+        if status == 'limited':
+            limited[key] = limited.get(key, 0) + 1
+            ready[key] = time.monotonic() + text
+            if limited[key] >= MAX_LIMITED: pending = [p for p in pending if p[2] != key]
+            continue
+        ready[key] = time.monotonic() + gap
         with store.connect(True) as c:
             renew(c, owner)
-            c.execute('''INSERT INTO job_details(job_id,url,status,fetched_at,text) VALUES(?,?,?,?,?)
+            c.execute('''INSERT INTO job_details(job_id,url,status,fetched_at,text,reader) VALUES(?,?,?,?,?,?)
                 ON CONFLICT(job_id) DO UPDATE SET url=excluded.url,status=excluded.status,
-                fetched_at=excluded.fetched_at,text=excluded.text,
-                attempts=CASE WHEN job_details.url=excluded.url THEN job_details.attempts+1 ELSE 1 END,
+                fetched_at=excluded.fetched_at,text=excluded.text,reader=excluded.reader,
+                attempts=CASE WHEN job_details.url=excluded.url AND coalesce(job_details.reader,'')=excluded.reader
+                    THEN job_details.attempts+1 ELSE 1 END,
                 facts_policy=CASE WHEN job_details.url=excluded.url THEN job_details.facts_policy END''',
-                (row['job_id'], url, status, time.time(), text))
+                (job_id, url, status, time.time(), text, reader))
     return counts
 
 
@@ -344,7 +616,7 @@ def failure(exc):
     return {'details': summary.pop('screening'), **summary}
 
 
-def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_client=None):
+def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_client=None, sleep=time.sleep):
     owner = secrets.token_hex(12)
     now = time.time()
     with store.connect(True) as c:
@@ -353,11 +625,9 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
         c.execute('INSERT INTO locks VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,expires=excluded.expires', (LOCK, owner, now + 180))
     owned_client, owned_model = client is None, model_client is None
     try:
-        if owned_client:
-            client = httpx.Client(timeout=20, follow_redirects=False, trust_env=False,
-                                  headers={'User-Agent': 'Jobs/0.1', 'Accept': 'application/json'})
+        if owned_client: client = public_client()
         release_closed(store, owner)
-        fetched = fetch_unread(store, owner, client, max_fetch)
+        fetched = fetch_unread(store, owner, client, max_fetch, sleep)
         if owned_model:
             model_client = httpx.Client(timeout=90, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
         titles = title_levels.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
