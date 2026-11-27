@@ -153,6 +153,26 @@ direction (`set_company_direction`) wins; the model never replaces it, and
 `null` hands the company back to the model. A changed judgment asks the model's
 companies again.
 
+Then it looks up each company's H-1B petition record (`h1b_records.py`). USCIS
+publishes each fiscal year's H-1B petition decisions per petitioning employer in
+the H-1B Employer Data Hub, which finds an employer only by its exact filed
+name. `docker compose run --rm admin h1b-fetch 2024 2025 2026` therefore loads
+whole years (about 100 MB each) into `h1b_employers`: per filed name, its new
+hires (new employment, change of employer and concurrent approvals) and all its
+approvals; a name it does business as is a second key. Collection never
+downloads a year; a new fiscal year is loaded with the same command. Each
+company with an open, undeleted role is looked up once and stored in
+`company_h1b`. A name equal to a filed name without case, punctuation, a leading
+"the" or its legal form (Inc, LLC, Corp, ...) is matched in code. Otherwise the
+model names the legal entities it knows the company employs its US staff
+through, and one Decisions choice picks the company's own employer among the
+filed names that equal those entities or share a distinctive word with them or
+with the company (at most 12), or none; a company with no such filed name has
+none. A refused answer leaves the company unknown. A company without a filed
+employer, or unknown, is looked up again when another year is loaded; a changed
+judgment asks the model's companies again. Nothing is asked while no year is
+loaded.
+
 Last, it confirms stated sponsorship requirements (`posting_requirements.py`).
 Each stored no_sponsorship or citizen_or_clearance quote is asked once, on its
 own, whether it states a hiring requirement that rules out a candidate who needs
@@ -209,10 +229,19 @@ The board shows the chosen category.
   engineering; or a full-time maximum, stated per year or per month, below
   `SALARY_FLOOR` a year. Each caution is shown with its quote.
 
-Within a tier, roles at a company with `CROWDED_COMPANY` (3) or more application
-records dated in the last `RECENT_DAYS` (30) come after the others; then newest
-first. An application counts for the company named on its record and for its
-board job's company, both by the normalized company key. Every pending row shows
+Within a tier, roles at a company whose H-1B lookup found no approved petition in
+the `h1b_records.WINDOW` (3) most recent loaded fiscal years, or no filed
+employer at all, come after the others. The 14 past applications that reached an
+assessment or interview went to 13 companies, all with approved petitions; no
+application to a company without one replied (11/2026: 0 of about 300, once
+Headlands and Expedia, filed as Headlands Tech Organization and Expedia Inc,
+count as sponsors). The order never changes a tier, so a legal name the lookup
+misses costs a role only its place within the tier. A company not looked up yet
+or unknown keeps its place. Within each part, roles at a company with
+`CROWDED_COMPANY` (3) or more application records dated in the last
+`RECENT_DAYS` (30) come after the others; then newest first. An application
+counts for the company named on its record and for its board job's company, both
+by the normalized company key. Every pending row shows
 that count when it is above zero.
 
 Ranking itself never deletes. The owner's one-click keep sets `manual_keep`, and the role
@@ -220,8 +249,8 @@ then ranks without cautions. Roles already started or applied to are not moved:
 they keep the tier they have without cautions, and their detail still lists them.
 
 When an application first starts or its record is first created, the role's
-tier, reasons and company direction as ranked for the waiting list are stored
-once on the application (`applications.ranking_snapshot`) and never rewritten.
+tier, reasons, company direction and H-1B record as ranked for the waiting list
+are stored once on the application (`applications.ranking_snapshot`) and never rewritten.
 Records from before this change and records for postings not on the board keep
 it empty. The website's application records and `list_application_states` return
 it as `ranking_snapshot`.

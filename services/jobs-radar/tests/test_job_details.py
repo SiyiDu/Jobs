@@ -227,6 +227,16 @@ def test_each_posting_is_read_once_and_cited_facts_rank_the_role(tmp_path):
     assert fetches == [] and prompts == [] and again['extracted'] == 0
 
 
+def test_a_company_h1b_record_is_looked_up_with_its_direction(tmp_path):
+    from test_h1b_records import load
+    store = seed(tmp_path, [GH + '1'])
+    load(store, 2026, filed={'TEST EMPLOYER, INC.': [{'New Employment Approval': 3}]})
+    with client_for({api(1): {'content': POSTING}}) as web, model_for(item()) as ai:
+        assert run(store, client=web, model_client=ai)['h1b'] == 1
+    assert Board(store).list()['jobs'][0]['company_h1b'] == {
+        'employer': 'TEST EMPLOYER, INC.', 'new_hires': 3, 'approvals': 3, 'years': [2026, 2026]}
+
+
 def test_a_company_is_judged_after_its_postings_with_their_quoted_description(tmp_path):
     store = seed(tmp_path, [GH + '1'])
     reply = item(company_quote='We build payments software.')

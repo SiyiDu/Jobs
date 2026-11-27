@@ -37,6 +37,9 @@ def main():
     details.add_argument('--max-batches',type=int,default=20)
     commands.add_parser("status")
     commands.add_parser('posting-removals', help='List read-only what posting-based removal would delete now')
+    h1b = commands.add_parser('h1b-fetch', help="Load fiscal years' H-1B petition approvals per employer from the "
+                              'USCIS H-1B Employer Data Hub (about 100 MB each)')
+    h1b.add_argument('years', nargs='+', type=int)
     commands.add_parser('rebuild-search-index')
     history = commands.add_parser('compact-management-history')
     history.add_argument('--limit', type=int, default=100)
@@ -72,7 +75,7 @@ def main():
             print(json.dumps((compare if args.compare else replay)(items, client), ensure_ascii=False, indent=2))
         return
     from .maintenance import paused
-    if args.command in {'collect', 'screen', 'job-details', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
+    if args.command in {'collect', 'screen', 'job-details', 'h1b-fetch', 'refresh-workday-identities', 'refresh-posting-identities', 'rebuild-search-index', 'compact-management-history'} and paused():
         print(json.dumps({'status': 'release_maintenance'}))
         return
     if args.command == 'posting-removals':
@@ -125,6 +128,11 @@ def main():
         except Exception as exc:
             print(json.dumps(details_failure(exc)),flush=True)
             raise SystemExit(1)
+    elif args.command == 'h1b-fetch':
+        import httpx
+        from .h1b_records import fetch
+        with httpx.Client(trust_env=False, follow_redirects=False, headers={'User-Agent': 'Jobs/0.1'}) as client:
+            print(json.dumps({str(year): fetch(store, client, year) for year in args.years}))
     elif args.command == 'rebuild-search-index':
         print(json.dumps(store.rebuild_search_index()))
     elif args.command == 'compact-management-history':

@@ -41,7 +41,9 @@ expiring undo permission are joined at read time.
 Pending rows are ordered by tier (see `SCREENING.md`, Ranking); each list row
 carries `tier`, `tier_reasons`, `company_direction` (chosen category, label,
 whether it is a target or AI company, and whether the owner or the model set it,
-or null) and `company_recent_applications`. There is no separate not-recommended
+or null), `company_recent_applications` and `company_h1b` (the matched filed
+employer, its new hires and approvals in the counted fiscal years and those
+years, or null while the company is not looked up). There is no separate not-recommended
 view: roles with cautions are tier 3 in the same list.
 Counts and rows in a list response share a read transaction. Screening tools can
 still explicitly request full source evidence through `Board._rows`.

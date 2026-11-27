@@ -39,7 +39,7 @@ def test_the_ranking_is_recorded_when_an_application_first_starts_and_never_rewr
     assert saved['tier'] == 1 and saved['reasons'] == [] and saved['kind'] == 'newgrad'
     assert saved['company_direction'] == {'direction': 'fintech_payments', 'label': '金融科技或支付', 'target': True,
                                           'ai': False, 'set_by': 'owner'}
-    assert saved['recorded_at'] <= time.time()
+    assert saved['recorded_at'] <= time.time() and saved['company_h1b'] is None
     # Later changes to the company or the application never rewrite it.
     set_direction(store, 'Ledgerly', 'other', 1)
     board.undo_submitted(job['id'], 1, key='snapshot-undo')

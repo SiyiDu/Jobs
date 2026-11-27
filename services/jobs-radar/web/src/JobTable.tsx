@@ -46,6 +46,14 @@ const directionText = (job: Job) =>
     : "公司方向：待判断";
 const recentText = (job: Job) =>
   `这家公司近 30 天已投 ${job.company_recent_applications} 条`;
+const h1bText = ({ company_h1b: h1b }: Job) => {
+  if (!h1b) return null;
+  const years = `FY${h1b.years[0]}–${h1b.years[1]}`;
+  if (!h1b.approvals) return `H-1B：${years} 未找到获批记录，排在本档最后`;
+  return h1b.new_hires
+    ? `H-1B：${years} 新聘获批 ${h1b.new_hires} 份（${h1b.employer}）`
+    : `H-1B：${years} 无新聘，续签等获批 ${h1b.approvals} 份（${h1b.employer}）`;
+};
 function TierBadge({ job }: { job: Job }) {
   if (job.status === "submitted") return null;
   return (
@@ -54,9 +62,19 @@ function TierBadge({ job }: { job: Job }) {
       variant="soft"
       color={job.tier === 1 ? "accent" : "default"}
       className="job-badge"
-      title={[directionText(job), ...job.tier_reasons.map((r) => r.label)].join("\n")}
+      title={[directionText(job), h1bText(job), ...job.tier_reasons.map((r) => r.label)]
+        .filter(Boolean)
+        .join("\n")}
     >
       <Chip.Label>{tierNames[job.tier]}</Chip.Label>
+    </Chip>
+  );
+}
+function H1bBadge({ job }: { job: Job }) {
+  if (job.status === "submitted" || !job.company_h1b || job.company_h1b.approvals) return null;
+  return (
+    <Chip size="sm" variant="soft" className="job-badge" title={h1bText(job) ?? undefined}>
+      <Chip.Label>未找到 H-1B 记录</Chip.Label>
     </Chip>
   );
 }
@@ -148,6 +166,7 @@ export function JobTable({
       ) : (
         <>
           <ScreeningBadge job={job} />
+          <H1bBadge job={job} />
           <RecentBadge job={job} />
           {profile && job.status !== "submitted" && (
             <span
@@ -274,6 +293,9 @@ export function JobTable({
                       <dd>
                         {tierNames[detail.tier]}
                         <span className="block text-muted">{directionText(detail)}</span>
+                        {h1bText(detail) && (
+                          <span className="block text-muted">{h1bText(detail)}</span>
+                        )}
                         {!!detail.company_recent_applications && (
                           <span className="block text-muted">{recentText(detail)}</span>
                         )}

@@ -6,7 +6,7 @@ import time
 
 from .application_progress import job_progress_value
 from .job_priority import order, priority, recent_by_company, salary
-from . import company_directions, posting_requirements, title_families, title_levels
+from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
 from .scope import discovery_scope
 from .dover_identity import held_jobs
@@ -56,7 +56,7 @@ def scope(kind, include_history=False, trash=False):
             + (" OR review_state='trash'" if trash else '') + ')', [kind])
 
 
-def hydrate(rows, c, *, public=False, recent=None):
+def hydrate(rows, c, *, public=False, recent=None, h1b=None):
     mailbox = authorized_mailbox(c,required=False)
     result = []
     for row in rows:
@@ -75,7 +75,8 @@ def hydrate(rows, c, *, public=False, recent=None):
                                           row['direction_probabilities'],row['manual_keep'],started,row['job_facts'])
             item.update(tier_reasons=list(reasons),salary=salary(row['job_facts']),
                         company_direction=company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
-                        company_recent_applications=(recent or {}).get(row['company_key'],0))
+                        company_recent_applications=(recent or {}).get(row['company_key'],0),
+                        company_h1b=(h1b or {}).get(row['company_key']))
             item.pop('all_sources',None)
             if item['review']:
                 item['review']['evidence']=json.loads(item['review']['evidence'])
@@ -92,7 +93,8 @@ def ranking_snapshot(c, job_id, kind=None):
     tier, reasons = priority(row['kind'],row['title'],row['title_level'],row['role_family'],row['company_direction'],
                              row['direction_probabilities'],row['manual_keep'],False,row['job_facts'])
     return {'tier':tier,'reasons':list(reasons),'kind':row['kind'],'recorded_at':time.time(),
-            'company_direction':company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor'])}
+            'company_direction':company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
+            'company_h1b':h1b_records.views(c,[row['company_key']]).get(row['company_key'])}
 
 
 def source_evidence(c, result, kind):
@@ -229,9 +231,11 @@ def listing(store, *, kind, view, status, text,
         candidates = ' AND '.join(conditions)
         params = [now,*values]
         recent = recent_by_company(c, now)
+        h1b = h1b_records.views(c)
+        no_h1b = h1b_records.last(h1b)
         def rank(kind, title, level, family, direction, probabilities, kept, started, facts, company):
             return order(priority(kind, title, level, family, direction, probabilities, kept, started, facts)[0],
-                         recent.get(company, 0))
+                         recent.get(company, 0), company in no_h1b)
         c.create_function('board_rank',10,rank,deterministic=True)
         totals = c.execute(BASE+'SELECT status,count(*) AS n FROM board WHERE '
                            +candidates+' GROUP BY status',params).fetchall()
@@ -243,5 +247,5 @@ def listing(store, *, kind, view, status, text,
                     else (RANK+',' if ranked else '')+'added_at DESC,job_id')
         selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',
                              [*params,page_size,(page-1)*page_size]).fetchall()
-        result.update(jobs=hydrate(selected,c,public=True,recent=recent),page=page,page_size=page_size)
+        result.update(jobs=hydrate(selected,c,public=True,recent=recent,h1b=h1b),page=page,page_size=page_size)
     return result

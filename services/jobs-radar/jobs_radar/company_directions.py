@@ -56,10 +56,10 @@ def view(choice, probabilities_text, actor=None):
             **({'set_by': 'owner' if actor == OWNER else 'model'} if actor else {})}
 
 
-# Every company with an open role that is not deleted, and the longest employer
-# description among its stored postings (SQLite takes `text` from the row with
-# the maximum length).
-_COMPANIES = '''WITH open AS (
+# Every company with an open role that is not deleted (`open`), and the longest
+# employer description among its stored postings (`about`; SQLite takes `text`
+# from the row with the maximum length).
+OPEN_COMPANIES = '''WITH open AS (
         SELECT b.company_key,min(trim(json_extract(b.payload,'$.company'))) AS name,max(b.added_at) AS added
         FROM board_jobs b LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
         WHERE b.active=1 AND b.company_key!='' AND coalesce(q.state,'')!='trash' GROUP BY b.company_key),
@@ -67,8 +67,8 @@ _COMPANIES = '''WITH open AS (
         SELECT b.company_key,json_extract(d.facts,'$.company_quote') AS text,
             max(length(json_extract(d.facts,'$.company_quote'))) AS size
         FROM board_jobs b JOIN job_details d ON d.job_id=b.job_id
-        WHERE coalesce(json_extract(d.facts,'$.company_quote'),'')!='' GROUP BY b.company_key)
-    SELECT o.company_key,o.name,o.added,a.text AS about,cd.choice,cd.basis,cd.actor,cd.policy
+        WHERE coalesce(json_extract(d.facts,'$.company_quote'),'')!='' GROUP BY b.company_key) '''
+_COMPANIES = OPEN_COMPANIES + '''SELECT o.company_key,o.name,o.added,a.text AS about,cd.choice,cd.basis,cd.actor,cd.policy
     FROM open o LEFT JOIN about a ON a.company_key=o.company_key
     LEFT JOIN company_directions cd ON cd.company_key=o.company_key'''
 

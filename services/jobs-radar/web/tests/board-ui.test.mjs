@@ -133,6 +133,24 @@ test('a row shows how many roles at the company were applied to in the last 30 d
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
+test('a row without an approved H-1B petition says so and the tier shows the record',async()=>{
+ const none={employer:null,new_hires:0,approvals:0,years:[2024,2026]};
+ const h=await page(0,{company_h1b:none});try{
+  const row=h.w.document.querySelector('tbody tr');
+  const chip=[...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='未找到 H-1B 记录');
+  assert.equal(chip.title,'H-1B：FY2024–2026 未找到获批记录，排在本档最后');
+  assert.equal([...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='第一档').title,
+   '公司方向：金融科技或支付\nH-1B：FY2024–2026 未找到获批记录，排在本档最后');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+ const found=await page(0,{company_h1b:{employer:'FIXTURE EMPLOYER INC',new_hires:12,approvals:30,years:[2024,2026]}});try{
+  const row=found.w.document.querySelector('tbody tr');
+  assert(!row.textContent.includes('未找到 H-1B 记录'));
+  assert.equal([...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='第一档').title,
+   '公司方向：金融科技或支付\nH-1B：FY2024–2026 新聘获批 12 份（FIXTURE EMPLOYER INC）');
+  assert.deepEqual(found.errors,[]);
+ }finally{found.dom.window.close();}
+});
 test('monthly pay is shown per month',async()=>{
  const h=await page(0,{salary:{min:8500,max:10000,period:'month'}});try{
   assert(h.w.document.querySelector('tbody tr').textContent.includes('$8.5k–$10k/月'));
