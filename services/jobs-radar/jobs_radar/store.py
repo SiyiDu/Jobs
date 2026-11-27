@@ -73,6 +73,14 @@ class Store:
             CREATE TABLE IF NOT EXISTS company_directions(company_key TEXT PRIMARY KEY,name TEXT NOT NULL,
                 choice TEXT,probabilities TEXT,basis TEXT NOT NULL CHECK(basis IN ('name','description','owner')),
                 actor TEXT NOT NULL,policy TEXT NOT NULL,decided_at REAL NOT NULL,version INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS h1b_years(fiscal_year INTEGER PRIMARY KEY,employers INTEGER NOT NULL,
+                fetched_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS h1b_employers(fiscal_year INTEGER NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,
+                new_hires INTEGER NOT NULL,approvals INTEGER NOT NULL,PRIMARY KEY(fiscal_year,key));
+            CREATE INDEX IF NOT EXISTS h1b_employer_key ON h1b_employers(key);
+            CREATE TABLE IF NOT EXISTS company_h1b(company_key TEXT PRIMARY KEY,name TEXT NOT NULL,employer_key TEXT,
+                employer_name TEXT,basis TEXT NOT NULL CHECK(basis IN ('name','judged','none','unknown')),confidence REAL,
+                named TEXT NOT NULL,years TEXT NOT NULL,policy TEXT NOT NULL,decided_at REAL NOT NULL);
             """)
             c.execute('CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY,created REAL,report TEXT NOT NULL)')
             # The posting reader and its version that last read a posting.

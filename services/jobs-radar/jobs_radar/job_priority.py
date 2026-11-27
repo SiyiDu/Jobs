@@ -14,8 +14,9 @@ family; ranking never reads title wording.
 A caution moves a role to tier 3 and is shown with its quote. Ranking never
 deletes. A role the owner kept is ranked without any caution. A role already
 started keeps its place and still lists its cautions. Within a tier, roles at a
-company with CROWDED_COMPANY or more applications in the last RECENT_DAYS come
-last.
+company without an approved H-1B petition in recent years come last, and within
+each part roles at a company with CROWDED_COMPANY or more applications in the
+last RECENT_DAYS come last.
 """
 import json
 from functools import lru_cache
@@ -79,9 +80,10 @@ def priority(kind, title, level, role_family, direction, direction_probabilities
     return 3, found
 
 
-def order(tier, recent):
-    """Sort key: tier, then roles at a crowded company last."""
-    return tier * 2 + (1 if recent >= CROWDED_COMPANY else 0)
+def order(tier, recent, no_h1b=False):
+    """Sort key: tier, then roles at a company without an approved H-1B petition
+    (h1b_records) last, and within each, roles at a crowded company last."""
+    return tier * 4 + (2 if no_h1b else 0) + (1 if recent >= CROWDED_COMPANY else 0)
 
 
 def recent_by_company(c, now):

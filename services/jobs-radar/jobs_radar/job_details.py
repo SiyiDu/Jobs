@@ -24,7 +24,7 @@ import httpcore
 import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
-from . import company_directions, posting_requirements, title_families, title_levels
+from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
 from .role_families import DESCRIPTIONS, FAMILIES
 from .workday_identity import endpoint as workday_endpoint
 
@@ -635,13 +635,14 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
         extracted, unreadable = read_facts(store, owner, model_client, max_batches, batch_size)
         # After the facts, so a company new in this run is judged with its description.
         companies = company_directions.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
+        h1b = h1b_records.read(store, model_client, max_batches, before_write=lambda c: renew(c, owner))
         requirements = posting_requirements.read(store, model_client, max_batches, POLICY,
                                                  before_write=lambda c: renew(c, owner))
         with store.connect(True) as c:
             renew(c, owner)
             screened = posting_requirements.apply(c, POLICY)
         return {'details': 'complete', 'titles': titles, 'families': families, 'fetched': fetched, 'extracted': extracted,
-                'unreadable': unreadable, 'companies': companies, 'requirements': requirements,
+                'unreadable': unreadable, 'companies': companies, 'h1b': h1b, 'requirements': requirements,
                 'removal_enabled': posting_requirements.enabled(), **screened}
     finally:
         if owned_client and client is not None: client.close()

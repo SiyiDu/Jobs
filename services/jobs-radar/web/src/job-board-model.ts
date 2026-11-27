@@ -35,6 +35,12 @@ export type Job = {
     set_by: "owner" | "model";
   };
   company_recent_applications: number;
+  company_h1b: null | {
+    employer: string | null;
+    new_hires: number;
+    approvals: number;
+    years: [number, number];
+  };
   salary: { min: number | null; max: number | null; period: string } | null;
   review: null | {
     reason: string;
