@@ -1,5 +1,11 @@
 #!/bin/bash
 # Server-side transaction. Called only by release.sh with committed source.
+#
+# The website keeps running while the release snapshots the database and starts
+# the new version on a copy of it. When that trial leaves the copy byte-for-byte
+# unchanged, only the running version is replaced. When the new version changes
+# stored data, background writers are paused and a fresh snapshot is taken with
+# the website stopped, right before the change reaches live data.
 set -Eeuo pipefail
 umask 077
 REQUEST=$1
@@ -7,6 +13,8 @@ LIVE=$2
 STAGE=$3
 ARCHIVE=$4
 EXPECTED_IMAGE_ID=${5:-}
+# 'careful' pauses writers and takes the stopped snapshot even for unchanged data.
+FORCE_PAUSE=${6:-}
 IMAGE_PREFIX=${JOBS_RELEASE_IMAGE_PREFIX:-jobs-radar}
 PROJECT=${JOBS_RELEASE_COMPOSE_PROJECT:-jobs-radar}
 VERIFY_MODE=${JOBS_RELEASE_VERIFY_MODE:-host}
@@ -50,6 +58,7 @@ assert not service.get("privileged") and not service.get("devices") and not serv
 else
   [ -z "${COMPOSE_FILE:-}" ] && [ -z "${COMPOSE_PROJECT_NAME:-}" ] || { echo 'Production Compose overrides require review' >&2; exit 2; }
 fi
+[ -z "$FORCE_PAUSE" ] || [ "$FORCE_PAUSE" = careful ] || { echo 'Unknown release option' >&2; exit 2; }
 cd "$LIVE"
 # One auxiliary release transaction per host, across rehearsal namespaces.
 # Keep the existing live-data lock as the shared admin/release exclusion gate.
@@ -113,12 +122,14 @@ if [ "$TARGET" = "$CURRENT" ] && [ "$EXPECTED_IMAGE_ID" != "$CURRENT_IMAGE_ID" ]
 fi
 docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:$CURRENT"
 
-COLLECT_TIMER=inactive
-BACKUP_TIMER=inactive
+
 helper() { helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --mount "$LIVE/data:/data" -- "$@"; }
-# Fail before pausing timers, maintenance, or the public service. Execute the
-# current driver's stdlib-only check even when rollback uses an older image.
+# Fail before taking any copy or pausing anything. Execute the current driver's
+# stdlib-only check even when rollback uses an older image.
 helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --mount "$LIVE/data:/data:ro" -- -c "$(cat "$DRIVER_DIR/../jobs_radar/capacity.py")" /data/jobs.sqlite /data/migrations
+# Copies and digests run this driver's stdlib-only tool, whatever the image.
+snapshot_tool() { helper_cli run --image "$HELPER" --image-id "$HELPER_ID" --memory 768 --timeout 900 --mount "$LIVE/data:/data" -- -c "$(cat "$DRIVER_DIR/release_snapshot.py")" "$@"; }
+sha_of() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read().strip().splitlines()[-1])["sha256"])'; }
 unit_state() {
   local state status
   if state=$(systemctl is-active "$1"); then status=0; else status=$?; fi
@@ -127,15 +138,22 @@ unit_state() {
     *) echo "Cannot establish unit state: $1" >&2; return 2;;
   esac
 }
-if [ "$MANAGE_TIMERS" = 1 ]; then
-  COLLECT_TIMER=$(unit_state jobs-radar-collect.timer)
-  BACKUP_TIMER=$(unit_state jobs-radar-backup.timer)
-fi
+RUN=$TARGET-$(date -u +%Y%m%dT%H%M%SZ)-$$
+RECOVERY=/data/migrations/$RUN
+SNAPSHOT=$RECOVERY/pre-change.sqlite
+TRIAL=$RECOVERY/trial.sqlite
+CODE_BACKUP=$ARCHIVE/code-$CURRENT-$RUN.tgz
+PROBE=$PROJECT-release-probe-$RUN
+COLLECT_TIMER=inactive
+BACKUP_TIMER=inactive
+TIMERS_PAUSED=0
 WRITERS_UNCERTAIN=0
+TRIAL_OPEN=0
 resume_timers() {
   [ "$MANAGE_TIMERS" = 1 ] || return 0
   # The host cannot traverse data owned by the container user. Only a successful
   # absence check as that user can resume writers; permission/I/O failures hold.
+  # While the marker exists, collection commands also stop on their own.
   if ! helper -c 'from pathlib import Path
 try: Path("/data/.release-maintenance").stat()
 except FileNotFoundError: pass
@@ -143,16 +161,20 @@ else: raise SystemExit("Maintenance remains active")'; then
     echo 'Maintenance is active or unreadable; background writers stay paused for recovery.' >&2
     return
   fi
+  [ "$TIMERS_PAUSED" = 1 ] || return 0
   [ "$COLLECT_TIMER" != active ] || sudo systemctl start jobs-radar-collect.timer
   [ "$BACKUP_TIMER" != active ] || sudo systemctl start jobs-radar-backup.timer
 }
 release_exit() {
   helper_cli cleanup || { echo 'Auxiliary container cleanup failed; writers stay paused.' >&2; return 1; }
+  # The trial copy is scratch; the release snapshot itself stays for recovery.
+  if [ "$TRIAL_OPEN" = 1 ]; then
+    snapshot_tool remove "$TRIAL" >/dev/null || echo 'The trial copy remains; release.sh --prune removes it.' >&2
+  fi
   [ "$WRITERS_UNCERTAIN" = 0 ] || { echo 'Writer state remains unknown; timers stay paused.' >&2; return 1; }
   resume_timers
 }
 trap release_exit EXIT
-if [ "$MANAGE_TIMERS" = 1 ]; then sudo systemctl stop jobs-radar-collect.timer jobs-radar-backup.timer; fi
 # Timers can already have started a unit. Wait for both writers to finish.
 writers_busy() {
   [ "$MANAGE_TIMERS" = 1 ] || return 1
@@ -175,19 +197,6 @@ check_writers() {
   fi
   return 1
 }
-for i in $(seq 1 90); do check_writers || break; sleep 20; done
-if check_writers; then echo 'A writer is still running; aborted before pausing the website.' >&2; exit 1; fi
-
-RUN=$TARGET-$(date -u +%Y%m%dT%H%M%SZ)-$$
-RECOVERY=/data/migrations/$RUN
-CODE_BACKUP=$ARCHIVE/code-$CURRENT-$RUN.tgz
-mkdir -p "$ARCHIVE"
-helper -c 'from pathlib import Path; p=Path("/data/.release-maintenance"); assert not p.exists(), "An interrupted release needs review"; p.write_text("release in progress")'
-BACKED_UP=0
-CHANGED=0
-ACTIVATED=0
-PROBE=$PROJECT-release-probe-$RUN
-if [ -f .rollback-target ]; then cp .rollback-target "$ARCHIVE/rollback-target-$RUN"; fi
 restore_code() {
   local archive=$1 folder=$ARCHIVE/recovery-$RUN
   mkdir -p "$folder"
@@ -205,11 +214,11 @@ recover() {
   # Each failed recovery step leaves the durable pause in place. Never start
   # an old image against an uncertain database or claim a partial restore.
   docker compose stop mcp </dev/null || return 1
-  if [ "$CHANGED" = 1 ]; then
+  if [ "$DATA_CHANGED" = 1 ]; then
     [ "$BACKED_UP" = 1 ] || return 1
-    helper /app/deploy/restore_release.py "$RECOVERY/pre-change.sqlite" /data/jobs.sqlite || return 1
-    restore_code "$CODE_BACKUP" || return 1
+    helper /app/deploy/restore_release.py "$SNAPSHOT" /data/jobs.sqlite || return 1
   fi
+  if [ "$CODE_CHANGED" = 1 ]; then restore_code "$CODE_BACKUP" || return 1; fi
   docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:0.1.0" || return 1
   if [ -n "$PREVIOUS_IMAGE" ]; then docker tag "$PREVIOUS_IMAGE" "$IMAGE_PREFIX:previous" || return 1; fi
   if [ -f "$ARCHIVE/rollback-target-$RUN" ]; then cp "$ARCHIVE/rollback-target-$RUN" .rollback-target || return 1; fi
@@ -222,15 +231,15 @@ recover() {
   echo 'Release failed; the previous code, website and database are restored.' >&2
 }
 private_probe() {
-  local expected=$1 image_id=$2 ready=0
+  local expected=$1 image_id=$2 data=${3:-$LIVE/data} database=${4:-/data/jobs.sqlite} ready=0
   local web_args=()
   if [ -z "$REHEARSAL_ROOT" ]; then
     web_args=(--mount "$LIVE/.web:/web:ro" --env JOBS_WEB_ROOT=/web)
   fi
   # No ports and no Docker network: even a pre-maintenance image cannot receive
   # owner/plugin traffic while startup and packaged routes are being checked.
-  helper_cli start --name "$PROBE" --image "$IMAGE_PREFIX:$expected" --image-id "$image_id" --mount "$LIVE/data:/data" "${web_args[@]}" \
-    --env JOBS_DB=/data/jobs.sqlite --env JOBS_ORIGIN=https://jobs.siyidu.com \
+  helper_cli start --name "$PROBE" --image "$IMAGE_PREFIX:$expected" --image-id "$image_id" --mount "$data:/data" "${web_args[@]}" \
+    --env JOBS_DB="$database" --env JOBS_ORIGIN=https://jobs.siyidu.com \
     --env JOBS_HOST=127.0.0.1 --env JOBS_PORT=8796 -- -m jobs_radar.cli serve >/dev/null || return 1
   for i in $(seq 1 30); do
     if docker exec "$PROBE" python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8796/healthz", timeout=3).close()' >/dev/null 2>&1; then
@@ -248,44 +257,101 @@ for path in ("/", "/assets/board.js", "/assets/board.css", "/.well-known/oauth-a
 '; then helper_cli cleanup --name "$PROBE"; return 1; fi
   helper_cli cleanup --name "$PROBE"
 }
-verify() {
-  local expected=$1 state=missing
-  [ "$(cat RELEASE)" = "$expected" ] || return 1
-  for i in $(seq 1 30); do
-    state=$(docker inspect -f '{{.State.Health.Status}}' "$PROJECT-mcp-1" 2>/dev/null || echo missing)
-    [ "$state" = healthy ] && break
-    sleep 3
-  done
-  [ "$state" = healthy ] || return 1
-  [ "$(docker inspect -f '{{index .Config.Labels "release"}}' "$PROJECT-mcp-1")" = "$expected" ] || return 1
+public_checks() {
   if [ "$VERIFY_MODE" = container ]; then
     docker exec "$PROJECT-mcp-1" python -c '
-import urllib.request
-for path in ("/healthz", "/", "/assets/board.js", "/assets/board.css", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp"):
-    with urllib.request.urlopen("http://127.0.0.1:8796"+path,timeout=10) as response:
-        assert response.status==200 and response.read(1), path
-' || return 1
-    return 0
+import sys, urllib.request
+for path in sys.argv[1:]:
+    with urllib.request.urlopen("http://127.0.0.1:8796" + path, timeout=10) as response:
+        assert response.status == 200 and response.read(1), path
+' "$@"
+    return
   fi
-  for path in /healthz / /assets/board.js /assets/board.css /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp; do
+  local path
+  for path in "$@"; do
     curl --connect-timeout 3 --max-time 10 -fsS -o /dev/null "http://127.0.0.1:8796$path" || return 1
   done
 }
+verify() {
+  local expected=$1 ready=0
+  [ "$(cat RELEASE)" = "$expected" ] || return 1
+  [ "$(docker inspect -f '{{index .Config.Labels "release"}}' "$PROJECT-mcp-1")" = "$expected" ] || return 1
+  # Answer as soon as the website does, not on Docker's 30-second health schedule.
+  for i in $(seq 1 45); do
+    if public_checks /healthz >/dev/null 2>&1; then ready=1; break; fi
+    sleep 2
+  done
+  [ "$ready" = 1 ] || return 1
+  public_checks /healthz / /assets/board.js /assets/board.css /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp
+}
+
+# 1. While the website keeps running: snapshot, format check, and a trial start
+#    of the new version on a copy of the snapshot. A failure here changes nothing.
+helper -c 'from pathlib import Path
+if Path("/data/.release-maintenance").exists(): raise SystemExit("An interrupted release needs review")'
+echo "Checking $TARGET on a snapshot while the website stays up"
+mkdir -p "$ARCHIVE"
+snapshot_tool copy /data/jobs.sqlite "$SNAPSHOT" --check >/dev/null
+if [ "$MODE" = release ]; then
+  helper /app/deploy/migrate_release.py "$SNAPSHOT" --report "$RECOVERY/format-check.json" >/dev/null
+fi
+tar czf "$CODE_BACKUP" --exclude=./data --exclude='./.*' .
+TRIAL_OPEN=1
+snapshot_tool copy "$SNAPSHOT" "$TRIAL" >/dev/null
+BEFORE=$(snapshot_tool digest "$TRIAL" | sha_of)
+private_probe "$TARGET" "$EXPECTED_IMAGE_ID" "$LIVE/data/migrations/$RUN" /data/trial.sqlite
+AFTER=$(snapshot_tool digest "$TRIAL" --remove | sha_of)
+TRIAL_OPEN=0
+
+# 2. A version that changes stored data when it starts gets paused writers and
+#    a fresh snapshot taken with the website stopped, right before the change.
+PAUSE=0
+if [ "$BEFORE" != "$AFTER" ]; then
+  PAUSE=1
+  echo "$TARGET changes stored data when it starts; pausing background writers"
+elif [ "$FORCE_PAUSE" = careful ]; then
+  PAUSE=1
+  echo 'Pausing background writers as requested'
+else
+  echo "$TARGET leaves stored data unchanged; background writers keep running"
+fi
+if [ "$PAUSE" = 1 ]; then
+  if [ "$MANAGE_TIMERS" = 1 ]; then
+    COLLECT_TIMER=$(unit_state jobs-radar-collect.timer)
+    BACKUP_TIMER=$(unit_state jobs-radar-backup.timer)
+    TIMERS_PAUSED=1
+    sudo systemctl stop jobs-radar-collect.timer jobs-radar-backup.timer
+  fi
+  for i in $(seq 1 90); do check_writers || break; sleep 20; done
+  if check_writers; then echo 'A writer is still running; aborted before pausing the website.' >&2; exit 1; fi
+fi
+
+# 3. The switch: the only time the website is unavailable.
+if [ -f .rollback-target ]; then cp .rollback-target "$ARCHIVE/rollback-target-$RUN"; fi
+helper -c 'from pathlib import Path; p=Path("/data/.release-maintenance"); assert not p.exists(), "An interrupted release needs review"; p.write_text("release in progress")'
+BACKED_UP=0
+CODE_CHANGED=0
+DATA_CHANGED=0
+ACTIVATED=0
+PAUSED_AT=$(date +%s)
 trap recover ERR
 docker compose stop mcp </dev/null
-helper /app/deploy/verify_restore.py "$RECOVERY/pre-change.sqlite" --source /data/jobs.sqlite
-tar czf "$CODE_BACKUP" --exclude=./data --exclude='./.*' .
+if [ "$PAUSE" = 1 ]; then
+  snapshot_tool copy /data/jobs.sqlite "$SNAPSHOT" --replace >/dev/null
+fi
 BACKED_UP=1
+CODE_CHANGED=1
 if [ "$MODE" = release ]; then
-  helper /app/deploy/migrate_release.py /data/jobs.sqlite --report "$RECOVERY/dry-run.json"
-  CHANGED=1
-  helper /app/deploy/migrate_release.py /data/jobs.sqlite --apply --report "$RECOVERY/applied.json"
   rsync -a --delete --exclude=/data --exclude='/.*' --exclude=__pycache__ "$STAGE/" "$LIVE/"
 else
-  CHANGED=1
   restore_code "$TARGET_CODE"
 fi
-private_probe "$TARGET" "$EXPECTED_IMAGE_ID"
+if [ "$PAUSE" = 1 ]; then
+  # The new version changes the data in a container without ports, before any
+  # request can reach it.
+  DATA_CHANGED=1
+  private_probe "$TARGET" "$EXPECTED_IMAGE_ID"
+fi
 docker tag "$EXPECTED_IMAGE_ID" "$IMAGE_PREFIX:0.1.0"
 # Even an unsuccessful Compose CLI may have started the public container. From
 # the instant this command is issued, restoring a snapshot could discard writes.
@@ -297,9 +363,9 @@ docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:previous"
 mv .rollback-target.pending .rollback-target
 helper -c 'from pathlib import Path; Path("/data/.release-maintenance").unlink()'
 trap - ERR
-echo "Released $TARGET (previous: $CURRENT; mode: $MODE)"
+echo "Released $TARGET (previous: $CURRENT; mode: $MODE; writers: $([ "$PAUSE" = 1 ] && echo paused || echo kept); website paused $(( $(date +%s) - PAUSED_AT )) s)"
 # Retire superseded copies only once the new rollback pair is recorded. Still
-# under both locks with writers paused; a failure here never undoes the release.
+# under both locks; a failure here never undoes the release.
 if [ "$MODE" = release ] && [ -z "$REHEARSAL_ROOT" ]; then
   sudo -n python3 "$DRIVER_DIR/prune_releases.py" --live "$LIVE" --stage "$(dirname "$STAGE")" --archive "$ARCHIVE" --apply \
     || echo 'Release is complete, but retention cleanup failed; inspect with release.sh --prune.' >&2

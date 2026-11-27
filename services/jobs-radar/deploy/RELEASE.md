@@ -157,19 +157,50 @@ manifest records full commit, source archive SHA-256, full image ID and image
 archive SHA-256. The image also carries full commit and source archive hash labels.
 `--build` creates an artifact; it does not certify a real website flow or deploy it.
 
-The one-time migration/recovery runners have been retired. The release validator
+The one-time migration/recovery runners have been retired. The format check
+(`migrate_release.py`, run by the candidate image on the release snapshot)
 requires applications-v2, native-extension-submission-reporting-v1 and
-diagnostics-v2-2026-09-26 completion markers and checks active Profiles and SQLite
-integrity in an isolated dry run before the maintenance-protected final check.
-A populated legacy database must first pass the archived migration release;
-this release does not rerun old repairs. Backup and compatible rollback remain
-part of the ordinary release transaction.
+diagnostics-v2-2026-09-26 completion markers and checks active Profiles. It only
+reads. A populated legacy database must first pass the archived migration
+release; this release does not rerun old repairs. Schema changes happen when the
+new version starts. Backup and compatible rollback remain part of the ordinary
+release transaction.
 
 ## Import and release
 
 ```text
-bash services/jobs-radar/deploy/release.sh release --artifact <local-artifact-directory>
+bash services/jobs-radar/deploy/release.sh release --artifact <local-artifact-directory> [--careful]
 ```
+
+### What the website sees
+
+The switch driver does its checks while the website keeps running:
+
+1. It snapshots the database with SQLite's online backup and checks the
+   snapshot's integrity (`release_snapshot.py`, run from the driver's own text).
+2. The candidate image checks the snapshot's format (above).
+3. It starts the candidate on a copy of the snapshot in a container without
+   ports, checks the website routes, and compares the copy's digest before and
+   after. The copy is then deleted.
+
+A failure in these steps stops nothing and changes nothing.
+
+When the trial leaves the copy byte-for-byte unchanged, the release only swaps
+the running version: the maintenance marker blocks writes, the old container
+stops, the new code and image are installed and started, and the routes are
+polled until they answer. The website is unavailable only for this swap.
+Collection timers keep running; a collector that starts during the swap sees the
+marker and stops at once.
+
+When the trial changes the copy (a new table, column or data repair), the
+release first pauses the collection and backup timers and waits for running
+writers, as before. After the old container stops it replaces the snapshot with a
+fresh copy of the stopped database. The candidate then starts in a container
+without ports against the live database, so the change happens before any request
+can reach it. `--careful` takes this path for any release.
+
+The last output line names the path (`writers: kept` or `writers: paused`) and
+how many seconds the website was paused.
 
 Set `JOBS_RADAR_KEY` to the existing SSH private-key path if it differs from
 `$HOME/.ssh/Siyi.pem`; `JOBS_RADAR_HOST` overrides the deployment host. Local SSH
@@ -233,7 +264,7 @@ commit is rejected before tags or data can change.
 
 The transaction holds a fixed host release lock, followed by the existing
 `$LIVE/.release.lock` shared with admin database operations. It retains both
-through backup, migration, activation and recovery. Helper/probe containers have
+through the snapshot, trial, switch and recovery. Helper/probe containers have
 bounded resources and verified cleanup. These auxiliary budgets do not alter
 the production service's normal Compose startup resources and do not establish
 that the shared host has sufficient spare memory.
@@ -244,9 +275,9 @@ container ID remains pending in the durable cleanup ledger. An empty container
 list cannot prove that the daemon will not finish that create later. Pending
 receipts block another release and background writer resumption; later cleanup
 retries the exact name and ownership label, then records the full verified ID.
-Full database backup verification and recovery retain their row fingerprints,
-integrity and attachment checks with a 15-minute execution deadline; other
-auxiliary jobs keep the 5-minute default. CPU and memory limits are unchanged.
+Snapshot copies and digests, and recovery restores (which keep their row
+fingerprints, integrity and attachment checks), have a 15-minute execution
+deadline; other auxiliary jobs keep the 5-minute default. CPU and memory limits are unchanged.
 
 ## Extension and service order
 
@@ -274,6 +305,8 @@ source tree, an import folder and a commit image tag. Daily backups keep three
 (`prune_backups.py`); these per-release copies are bounded by
 `prune_releases.py`, which a completed release runs under its locks after the
 new rollback pair is recorded. Failed releases and rollbacks remove nothing.
+A trial copy left by an interrupted release is never a recovery point; retention
+always removes it.
 
 Kept: the live release and its recorded rollback commit (stage, image tag and
 code archive), the two newest pre-change database copies (each verified before

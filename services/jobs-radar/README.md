@@ -70,6 +70,6 @@ for compatibility and recovery behavior.
 
 ## Backup and recovery
 
-Database backups stay on the existing server under its current rotation policy. Explicit migration snapshots are outside that rotation. `deploy/verify_restore.py` checks SQLite integrity, every table fingerprint and embedded attachments in an isolated restore. `deploy/restore_release.py` requires a maintenance boundary. Never overwrite an active SQLite database or discard post-release writes to restore an old image.
+Database backups stay on the existing server under its current rotation policy. Each release takes its own snapshot outside that rotation while the website keeps running (`deploy/release_snapshot.py`, with an integrity check); see [what the website sees](deploy/RELEASE.md#what-the-website-sees). `deploy/restore_release.py` requires a maintenance boundary and checks integrity, every table fingerprint and embedded attachments before and after restoring. Never overwrite an active SQLite database or discard post-release writes to restore an old image.
 
 Workspace originals and complete Git history require a separately verified, credential-free controlled backup before personal-data cleanup. Database backup does not cover originals not yet stored on the server. The GitHub code repository is public; check all pushed history for personal data and secrets. Local extension packages contain no pairing credentials; pairing is stored in the existing browser installation.

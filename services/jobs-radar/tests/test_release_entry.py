@@ -150,3 +150,23 @@ def test_capacity_failure_prevents_any_upload_import_or_activation(tmp_path, art
     remotes=[call for call in calls if call[0]=='ssh']
     assert len(remotes)==1 and 'sudo' in remotes[0]
     assert not any('mkdir -p' in arg or 'cat >' in arg or '/import_image.py' in arg or '/switch_release.sh' in arg for call in remotes for arg in call)
+
+
+@pytest.mark.parametrize('careful', [False, True])
+def test_careful_option_reaches_only_the_activation_step(tmp_path, careful):
+    artifact = tmp_path / 'local-build'
+    artifact.mkdir()
+    for name in ['source.tar', 'image.tar', 'manifest.json']:
+        (artifact / name).write_text('private artifact fixture')
+    result, calls = run(tmp_path, ('release', '--artifact', str(artifact), *(['--careful'] if careful else [])))
+    assert result.returncode == 0, result.stderr
+    [activation] = [call for call in calls if call[0] == 'ssh' and any(value.endswith('/switch_release.sh') for value in call)]
+    assert (activation[-1] == 'careful') == careful
+    assert ('careful)' in result.stdout) == careful
+
+
+@pytest.mark.parametrize('args', [('release', '--careful'), ('release', '--careful', '--artifact', 'x'),
+                                  ('release', '--image-id', 'sha256:' + '1' * 64, '--fast')])
+def test_misplaced_or_unknown_release_options_fail_before_any_remote_command(tmp_path, args):
+    result, calls = run(tmp_path, args)
+    assert result.returncode != 0 and not any(call[0] == 'ssh' for call in calls)
