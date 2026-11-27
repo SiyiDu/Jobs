@@ -21,15 +21,14 @@ def current_database(path):
     return store
 
 
-def test_current_format_validation_is_readonly_and_isolated(tmp_path):
+def test_current_format_validation_is_readonly_and_makes_no_copy(tmp_path):
     database = tmp_path / 'current.sqlite'
     current_database(database)
     before = hashlib.sha256(database.read_bytes()).hexdigest()
-    report = implementation().migrate(database)
-    assert report['dryRun'] and report['formatValidated']
+    report = implementation().check(database)
+    assert report == {'profilesValidated': 0, 'formatValidated': True}
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
-    assert not list(tmp_path.glob('release-rehearsal-*'))
-    assert implementation().migrate(database, dry_run=False)['formatValidated']
+    assert sorted(path.name for path in tmp_path.iterdir() if not path.name.startswith('current.sqlite-')) == ['current.sqlite']
 
 
 @pytest.mark.parametrize('marker', ['applications-v2', 'native-extension-submission-reporting-v1', 'diagnostics-v2-2026-09-26'])
@@ -41,7 +40,7 @@ def test_missing_legacy_completion_marker_rejects_without_writes(tmp_path, marke
             c.execute('DELETE FROM ' + table + ' WHERE name=?', (marker,))
     before = hashlib.sha256(database.read_bytes()).hexdigest()
     with pytest.raises(ValueError, match='Unsupported database format'):
-        implementation().migrate(database, dry_run=False)
+        implementation().check(database)
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
 
 
@@ -115,10 +114,10 @@ def test_populated_v2_rehearsal_and_upgrade_preserve_every_field(tmp_path):
         for row in expected:
             c.execute('INSERT INTO applications('+','.join(row)+') VALUES('+','.join('?' for _ in row)+')',list(row.values()))
         c.execute("INSERT INTO applications(job_id,status) VALUES('untouched','not_started')")
-    assert implementation().migrate(path)['dryRun']
+    # The release check only reads; the new version splits the table when it starts.
+    assert implementation().check(path)['formatValidated']
     with sqlite3.connect(path) as c:
         assert c.execute("SELECT type FROM sqlite_master WHERE name='applications'").fetchone()[0]=='table'
-    assert implementation().migrate(path,dry_run=False)['formatValidated']
     reopened = Store(path)
     with reopened.connect(True) as c:
         assert dict(c.execute('SELECT * FROM applications WHERE job_id=?',(original['job_id'],)).fetchone()) == expected[0]

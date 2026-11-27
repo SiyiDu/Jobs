@@ -22,6 +22,9 @@ RUN = r'(?P<commit>[a-f0-9]{12,40})-(?P<stamp>\d{8}T\d{6}Z)-\d+'
 RUN_DIR = re.compile(RUN)
 DATABASE = ('pre-change.sqlite', 'pre-change.sqlite.gz')
 SNAPSHOT_FILE = re.compile(r'pre-change\.sqlite(\.gz)?(-wal|-shm|-journal)?')
+# The trial start's copy is scratch. A release removes it; one left by an
+# interrupted release is never a recovery point and always goes.
+TRIAL_FILE = re.compile(r'trial\.sqlite(-wal|-shm|-journal)?')
 CODE = re.compile(r'code-[a-f0-9]{12,40}-' + RUN + r'\.tgz')
 # Per-transaction scratch: the rollback record copy and code-restore folder.
 SCRATCH = re.compile(r'(rollback-target|recovery)-' + RUN)
@@ -86,7 +89,9 @@ def plan(live, stage_root, archive, *, keep=KEEP_SNAPSHOTS, now=None, docker=doc
         if not match or not plain_dir(path):
             unmanaged.append(path)
             continue
-        payload = [p for p in sorted(path.iterdir()) if SNAPSHOT_FILE.fullmatch(p.name) and plain_file(p)]
+        entries = sorted(path.iterdir())
+        remove.extend(p for p in entries if TRIAL_FILE.fullmatch(p.name) and plain_file(p))
+        payload = [p for p in entries if SNAPSHOT_FILE.fullmatch(p.name) and plain_file(p)]
         if any(p.name in DATABASE for p in payload):
             runs.append((match['stamp'], path.name, payload))
     runs.sort(reverse=True)

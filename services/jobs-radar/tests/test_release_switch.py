@@ -14,7 +14,7 @@ SCRIPT = Path(__file__).parents[1] / 'deploy' / 'switch_release.sh'
 STUB = Path(__file__).parent / 'fixtures' / 'release_commands.py'
 
 
-def setup(tmp_path, failure=None):
+def setup(tmp_path, failure=None, changes_data=False):
     live, stage, archive = [tmp_path / name for name in ('live', 'stage', 'archive')]
     for path in [live / 'data', stage, archive, tmp_path / 'bin']:
         path.mkdir(parents=True)
@@ -24,7 +24,8 @@ def setup(tmp_path, failure=None):
     (stage / 'RELEASE').write_text('bbbbbbbbbbbb')
     (stage / 'website.js').write_text('new website')
     state = {'images': {'jobs-radar:0.1.0': 'aaaaaaaaaaaa', 'jobs-radar:bbbbbbbbbbbb': 'bbbbbbbbbbbb'},
-             'active': 'aaaaaaaaaaaa', 'running': True, 'calls': [], 'fail': failure}
+             'active': 'aaaaaaaaaaaa', 'running': True, 'calls': [], 'fail': failure,
+             'changes_data': ['bbbbbbbbbbbb'] if changes_data else []}
     (tmp_path / 'state.json').write_text(json.dumps(state))
     for name in ['docker', 'systemctl', 'sudo', 'flock', 'sleep', 'curl', 'tar', 'rsync']:
         wrapper = tmp_path / 'bin' / name
@@ -39,7 +40,7 @@ def setup(tmp_path, failure=None):
     return live, stage, archive
 
 
-def run(tmp_path, target='bbbbbbbbbbbb', overrides=None, stage=None, image_id=None):
+def run(tmp_path, target='bbbbbbbbbbbb', overrides=None, stage=None, image_id=None, option=None):
     env = dict(os.environ, RELEASE_TEST_ROOT=str(tmp_path), MSYS_NO_PATHCONV='1')
     env.update(overrides or {})
     bin_path = (tmp_path / 'bin').as_posix()
@@ -49,17 +50,46 @@ def run(tmp_path, target='bbbbbbbbbbbb', overrides=None, stage=None, image_id=No
     command = 'export PATH="' + bin_path + ':$PATH"; exec bash "$@"'
     result = subprocess.run([BASH, '-c', command, 'release-test', str(SCRIPT), target,
                              str(tmp_path / 'live'), str(stage or tmp_path / 'stage'), str(tmp_path / 'archive'),
-                             *([] if target == '--rollback' else [image_id or 'sha256:' + hashlib.sha256(target.encode()).hexdigest()])],
+                             *([] if target == '--rollback' else [image_id or 'sha256:' + hashlib.sha256(target.encode()).hexdigest()]),
+                             *([option] if option else [])],
                             env=env, capture_output=True, text=True, timeout=45)
     state = json.loads((tmp_path / 'state.json').read_text())
     return result, state
 
 
-@pytest.mark.parametrize('failure', ['backup', 'dry_run', 'apply', 'code_copy', 'probe'])
-def test_release_failure_restores_matching_website_code_and_data(tmp_path, failure):
-    live, _, _ = setup(tmp_path, failure)
+def index(calls, prefix):
+    return next(i for i, call in enumerate(calls) if call[:len(prefix)] == prefix)
+
+
+def timer_calls(state, action):
+    return [call for call in state['calls'] if call[:2] == ['systemctl', action]]
+
+
+@pytest.mark.parametrize('failure', ['snapshot', 'format', 'probe'])
+@pytest.mark.parametrize('changes_data', [False, True])
+def test_failure_before_the_switch_never_stops_the_website_or_pauses_writers(tmp_path, failure, changes_data):
+    live, _, _ = setup(tmp_path, failure, changes_data)
     result, state = run(tmp_path)
     assert result.returncode != 0, result.stdout + result.stderr
+    assert state.get('failed') and 'Injected ' + failure in result.stderr
+    assert state['active'] == 'aaaaaaaaaaaa' and state['running']
+    assert not any(call[:2] == ['docker', 'compose'] and call[2] in ('stop', 'up') for call in state['calls'])
+    assert not timer_calls(state, 'stop') and not timer_calls(state, 'start')
+    assert (live / 'RELEASE').read_text() == 'aaaaaaaaaaaa'
+    assert (live / 'website.js').read_text() == 'old website'
+    assert (live / 'data' / 'jobs.sqlite').read_text() == 'old schema with data'
+    assert not (live / 'data' / '.release-maintenance').exists()
+    assert not list((live / 'data').rglob('trial.sqlite'))
+    assert 'probe' not in state
+
+
+@pytest.mark.parametrize('changes_data, failure', [(False, 'code_copy'), (True, 'fresh_snapshot'), (True, 'code_copy'), (True, 'probe_live')])
+def test_failure_during_the_switch_restores_matching_website_code_and_data(tmp_path, changes_data, failure):
+    live, _, _ = setup(tmp_path, failure, changes_data)
+    result, state = run(tmp_path)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'previous code, website and database are restored' in result.stderr
+    assert state.get('failed') and 'Injected ' + failure in result.stderr
     assert state['active'] == 'aaaaaaaaaaaa' and state['running']
     assert (live / 'RELEASE').read_text() == 'aaaaaaaaaaaa'
     assert (live / 'website.js').read_text() == 'old website'
@@ -69,6 +99,53 @@ def test_release_failure_restores_matching_website_code_and_data(tmp_path, failu
         if call[0] == 'curl':
             assert '--connect-timeout' in call and '--max-time' in call
     assert 'probe' not in state
+    assert len(timer_calls(state, 'start')) == (2 if changes_data else 0)
+
+
+def test_unchanged_data_takes_the_snapshot_while_serving_and_keeps_writers_running(tmp_path):
+    live, _, _ = setup(tmp_path)
+    result, state = run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'writers: kept' in result.stdout
+    assert state['active'] == 'bbbbbbbbbbbb' and state['running']
+    assert state['snapshots'] == [{'running': True, 'replace': False}]
+    [trial] = state['probes']
+    assert trial['image'] == 'bbbbbbbbbbbb' and trial['database'].endswith('/trial.sqlite')
+    calls = state['calls']
+    assert index(calls, ['docker', 'exec']) < index(calls, ['docker', 'compose', 'stop'])
+    assert not timer_calls(state, 'stop') and not timer_calls(state, 'start')
+    assert not any(call[:2] == ['systemctl', 'is-active'] for call in calls)
+    assert (live / 'data/jobs.sqlite').read_text() == 'old schema with data'
+    [snapshot] = (live / 'data/migrations').rglob('pre-change.sqlite')
+    assert snapshot.read_text() == 'old schema with data'
+    assert not list((live / 'data').rglob('trial.sqlite'))
+    assert not (live / 'data/.release-maintenance').exists()
+
+
+@pytest.mark.parametrize('reason', ['changes_data', 'requested'])
+def test_changed_data_pauses_writers_and_snapshots_the_stopped_database_first(tmp_path, reason):
+    live, _, _ = setup(tmp_path, changes_data=reason == 'changes_data')
+    result, state = run(tmp_path, option='careful' if reason == 'requested' else None)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'writers: paused' in result.stdout
+    assert state['active'] == 'bbbbbbbbbbbb' and state['running']
+    assert state['snapshots'] == [{'running': True, 'replace': False}, {'running': False, 'replace': True}]
+    calls = state['calls']
+    assert index(calls, ['systemctl', 'stop']) < index(calls, ['docker', 'compose', 'stop'])
+    assert len(timer_calls(state, 'start')) == 2
+    probes = [probe['database'].rsplit('/', 1)[-1] for probe in state['probes']]
+    assert probes == ['trial.sqlite', 'jobs.sqlite'] and all(probe['image'] == 'bbbbbbbbbbbb' for probe in state['probes'])
+    changed = reason == 'changes_data'
+    assert (live / 'data/jobs.sqlite').read_text() == ('new schema with preserved data' if changed else 'old schema with data')
+    [snapshot] = (live / 'data/migrations').rglob('pre-change.sqlite')
+    assert snapshot.read_text() == 'old schema with data'
+    assert not list((live / 'data').rglob('trial.sqlite'))
+
+
+def test_unknown_release_option_is_refused_before_any_command(tmp_path):
+    setup(tmp_path)
+    result, state = run(tmp_path, option='fast')
+    assert result.returncode == 2 and state['calls'] == []
 
 
 @pytest.mark.parametrize('trailing_newline', [True, False])
@@ -141,14 +218,15 @@ def test_same_commit_with_a_different_image_is_refused_before_retagging_or_pause
 
 @pytest.mark.parametrize('failure', ['writer_inventory', 'writer_unit_error', 'writer_unit_unknown'])
 def test_unknown_writer_state_never_reaches_maintenance_or_database_changes(tmp_path, failure):
-    live, _, _ = setup(tmp_path, failure)
+    live, _, _ = setup(tmp_path, failure, changes_data=True)
     result, state = run(tmp_path)
     assert result.returncode != 0 and 'Cannot confirm background writers' in result.stderr
     assert (live / 'data/jobs.sqlite').read_text() == 'old schema with data'
     assert not (live / 'data/.release-maintenance').exists()
     assert state['running'] and state['active'] == 'aaaaaaaaaaaa'
+    assert not any(call[:3] == ['docker', 'compose', 'stop'] for call in state['calls'])
     creates = [call for call in state['calls'] if call[:2] == ['docker', 'create']]
-    assert len(creates) == 1 and 'HEADROOM_BYTES' in creates[0][creates[0].index('-c') + 1]
+    assert 'HEADROOM_BYTES' in creates[0][creates[0].index('-c') + 1]
     assert creates[0][creates[0].index('-v') + 1].endswith('/data:ro')
     assert not any(call[:2] == ['systemctl', 'start'] for call in state['calls'])
 
@@ -187,7 +265,7 @@ def test_failed_public_rollback_keeps_accepted_writes_even_when_cli_reports_fail
 
 
 def test_failed_public_release_preserves_migration_and_holds_service_for_review(tmp_path):
-    live, _, _ = setup(tmp_path, 'health')
+    live, _, _ = setup(tmp_path, 'health', changes_data=True)
     result, state = run(tmp_path)
     assert result.returncode != 0 and not state['running']
     assert state['active'] == 'bbbbbbbbbbbb'
@@ -260,10 +338,19 @@ def test_failed_release_preserves_the_existing_previous_version_and_rollback_rec
     assert state['active'] == 'aaaaaaaaaaaa'
 
 
-def test_candidate_and_recovered_image_are_checked_before_opening_a_port(tmp_path):
+def test_failed_trial_never_stops_or_reopens_the_website(tmp_path):
     setup(tmp_path, 'probe')
     result, state = run(tmp_path)
     assert result.returncode != 0
+    assert state['running'] and state['active'] == 'aaaaaaaaaaaa'
+    assert not any(call[:2] == ['docker', 'compose'] and call[2] in ('stop', 'up') for call in state['calls'])
+
+
+def test_candidate_and_recovered_image_are_checked_before_opening_a_port(tmp_path):
+    setup(tmp_path, 'code_copy')
+    result, state = run(tmp_path)
+    assert result.returncode != 0
+    assert [probe['image'] for probe in state['probes']] == ['bbbbbbbbbbbb', 'aaaaaaaaaaaa']
     calls = state['calls']
     starts = [i for i, call in enumerate(calls) if call[:3] == ['docker', 'compose', 'up']]
     assert len(starts) == 1
@@ -296,7 +383,7 @@ def test_timers_stay_paused_when_container_marker_exists_or_cannot_be_read(tmp_p
 
 
 def test_timers_resume_only_after_the_container_confirms_marker_absence(tmp_path):
-    setup(tmp_path)
+    setup(tmp_path, changes_data=True)
     result, state = run(tmp_path)
     assert result.returncode == 0, result.stderr
     calls = state['calls']
