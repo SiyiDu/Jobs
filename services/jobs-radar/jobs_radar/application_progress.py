@@ -53,10 +53,6 @@ def put(c, value):
     records.write_state(c,row['job_id'],{'progress':json.dumps(value,ensure_ascii=False)},reason='progress')
 
 
-def sync_records(c, previous=None):
-    return records.read(c)
-
-
 def public_state(value):
     result = {k: v for k, v in value.items() if k not in {'manual_updated_at', 'advancement_reset_at', 'advancement_reset_key'}}
     result['assessment_type'] = value.get('assessment_type', 'unknown')
@@ -189,10 +185,9 @@ def job_progress_value(job_id, value):
         summary=current['summary'],version=current['version'])
 
 
-def apply_event(c, row, *, stage, observed_at, source, reference, summary,
+def apply_event(c, application_id, previous, *, stage, observed_at, source, reference, summary,
                 event_key, action='set', interview_round=None, is_final=None,
                 allow=False, assessment_type=None):
-    previous = state(c, row['id'])
     if stage not in STAGES: raise ValueError('Unsupported application stage')
     if action not in {'set','next_interview','correct','history'}: raise ValueError('Invalid action')
     if assessment_type is not None and (assessment_type not in ASSESSMENT_TYPES or stage!='assessment'):
@@ -209,7 +204,7 @@ def apply_event(c, row, *, stage, observed_at, source, reference, summary,
     seen = c.execute('SELECT payload FROM application_events WHERE event_key=?', (event_key,)).fetchone()
     if seen:
         event = json.loads(seen[0])
-        if event['application_id']!=row['id'] or event['to']!=stage:
+        if event['application_id']!=application_id or event['to']!=stage:
             raise ValueError('This event belongs to a different application or stage')
         return dict(duplicate=True, applied=event['applied'], progress=public_state(previous))
     if action=='next_interview':
@@ -243,7 +238,7 @@ def apply_event(c, row, *, stage, observed_at, source, reference, summary,
         if current['stage'] in TERMINAL and RANK.get(stage,0)>RANK.get(before.get('stage'),0):
             current['ended_from']=dict(stage=stage,round=interview_round,final=is_final or False,assessment_type=assessment_type or 'unknown')
         put(c,current)
-        c.execute('UPDATE applications SET version=version+1 WHERE application_id=?',(row['id'],))
+        c.execute('UPDATE applications SET version=version+1 WHERE application_id=?',(application_id,))
     if not reason:
         same_interview = stage=='interview' and previous['stage']=='interview' and action!='correct'
         round_number = interview_round if interview_round is not None else previous['round'] if same_interview else None
@@ -266,15 +261,15 @@ def apply_event(c, row, *, stage, observed_at, source, reference, summary,
         if source in {'owner','web-owner'}:
             # Restoring a pre-submission snapshot must not erase a later owner
             # progress edit. Keep the submission undo guard stale after this edit.
-            c.execute('UPDATE applications SET version=version+1 WHERE application_id=?',(row['id'],))
-    event = dict(application_id=row['id'], **{'from':previous['stage'],'to':stage},
+            c.execute('UPDATE applications SET version=version+1 WHERE application_id=?',(application_id,))
+    event = dict(application_id=application_id, **{'from':previous['stage'],'to':stage},
         round=current['round'] if not reason else interview_round, final=current['final'] if not reason else is_final or False,
         previous_round=previous['round'], observed_at=observed_at, recorded_at=time.time(),
         source=source, reference=reference, summary=summary, action=action,
         assessment_type=current.get('assessment_type','unknown') if not reason else assessment_type or 'unknown',
         applied=not bool(reason), reason=reason)
     c.execute("INSERT INTO application_events(event_key,application_id,kind,payload,created) VALUES(?,?,'progress',?,?)",
-              (event_key,row['id'],json.dumps(event,ensure_ascii=False),time.time()))
+              (event_key,application_id,json.dumps(event,ensure_ascii=False),time.time()))
     return dict(duplicate=False, applied=not bool(reason), progress=public_state(current), reason=reason)
 
 
@@ -317,16 +312,16 @@ class ApplicationProgress:
             pending = c.execute("SELECT payload FROM application_events WHERE event_key=? AND kind='pending'", ('pending:'+review_id,)).fetchone()
             if not pending: raise ProfileConflict('待确认记录已处理，请刷新')
             review = json.loads(pending['payload'])
-            app = c.execute('SELECT * FROM applications WHERE application_id=? AND record IS NOT NULL AND deleted=0', (application_id,)).fetchone()
+            app = c.execute('SELECT job_id,progress FROM applications WHERE application_id=? AND record IS NOT NULL AND deleted=0', (application_id,)).fetchone()
             if not app: raise ValueError('Application not found')
-            current = state(c,application_id)
+            current = json.loads(app['progress']) if app['progress'] else None
             if type(expected_version) is not int or not current or current['version']!=expected_version:
                 raise ProfileConflict('申请进度已更新，请重新读取后操作')
             # The owner confirms the match. Normal timestamp/stage protections
             # still apply, preserving a newer owner decision as historical mail.
             from .recruiting import authorized_mailbox
             mailbox = authorized_mailbox(c)
-            result = apply_event(c,records.record(app),stage=review['stage'],observed_at=review['received_at'],
+            result = apply_event(c,application_id,current,stage=review['stage'],observed_at=review['received_at'],
                 source='email',reference=review['message_id'],summary=review['summary'],
                 event_key='email:'+mailbox+':'+review['message_id'],assessment_type=review.get('assessment_type','unknown') if review['stage']=='assessment' else None)
             c.execute("UPDATE application_events SET kind='pending_resolved',application_id=?,job_id=? WHERE event_key=? AND kind='pending'",
@@ -378,9 +373,10 @@ class ApplicationProgress:
                 expected_version,summary,action,interview_round,is_final,observed_at,source,reference]+
                 ([assessment_type] if assessment_type is not None else []))
             if old is not None:return old
-            row=next((r for r in records.read(c) if r.get('id')==application_id),None)
+            row=c.execute('SELECT progress FROM applications WHERE application_id=? AND record IS NOT NULL AND deleted=0',
+                          (application_id,)).fetchone()
             if not row: raise ValueError('Application not found; list application states first')
-            current=state(c,application_id)
+            current=json.loads(row['progress'])
             from .recruiting import authorized_mailbox
             event_key='email:'+authorized_mailbox(c)+':'+reference.lower() if source=='email' else 'update:'+idempotency_key
             seen=c.execute('SELECT payload FROM application_events WHERE event_key=?',(event_key,)).fetchone()
@@ -390,14 +386,12 @@ class ApplicationProgress:
                 return dict(duplicate=True,applied=event['applied'],progress=public_state(current))
             if type(expected_version) is not int or current['version']!=expected_version:
                 raise ProfileConflict('申请进度已更新，请重新读取后操作')
-            result=apply_event(c,row,stage=stage,observed_at=observed,source=source,reference=reference.lower() if source=='email' else reference,
+            result=apply_event(c,application_id,current,stage=stage,observed_at=observed,source=source,reference=reference.lower() if source=='email' else reference,
                 summary=summary.strip(),event_key=event_key,action=action,interview_round=interview_round,is_final=is_final,
                 assessment_type=assessment_type)
-            if result['applied']:
-                if source=='email':
-                    for pending in pending_reviews(c):
-                        if pending['message_id']==reference.lower() and any(r['id']==application_id for r in pending['candidates']):
-                            c.execute("UPDATE application_events SET kind='pending_resolved' WHERE event_key=?",('pending:'+pending['job_id'],))
-                sync_records(c)
+            if result['applied'] and source=='email':
+                for pending in pending_reviews(c):
+                    if pending['message_id']==reference.lower() and any(r['id']==application_id for r in pending['candidates']):
+                        c.execute("UPDATE application_events SET kind='pending_resolved' WHERE event_key=?",('pending:'+pending['job_id'],))
             c.execute('INSERT INTO idempotency VALUES(?,?,?)',(idempotency_key,checksum,json.dumps(result)))
             return result

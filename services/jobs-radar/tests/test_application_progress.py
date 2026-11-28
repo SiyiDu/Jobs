@@ -44,6 +44,19 @@ def update(p,aid,stage,**kwargs):
 def current(p,aid):return p.list(application_id=aid)['applications'][0]
 
 
+def test_progress_update_reads_only_the_selected_application(subject, monkeypatch):
+    from jobs_radar import application_records
+    store, _, progress, aid = subject
+    version = current(progress, aid)['progress']['version']
+    monkeypatch.setattr(application_records, 'read', lambda c: pytest.fail('loaded the application inventory'))
+    result = progress.update(aid, 'phone_screen', version, 'one-record', 'Phone screen scheduled.')
+    assert result['applied'] and result['progress']['stage'] == 'phone_screen'
+    with store.connect(True) as c:
+        c.execute('UPDATE applications SET deleted=1 WHERE application_id=?', (aid,))
+    with pytest.raises(ValueError, match='Application not found'):
+        progress.update(aid, 'rejected', version + 1, 'deleted-record', 'Fixture update.')
+
+
 def test_owner_can_count_reviewed_oa_without_claiming_employer_screening(subject):
     s,_,p,aid=subject
     update(p,aid,'assessment',assessment_type='owner_confirmed')

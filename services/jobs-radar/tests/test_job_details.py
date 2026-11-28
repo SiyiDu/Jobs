@@ -8,7 +8,7 @@ import pytest
 
 from jobs_radar import job_details
 from jobs_radar.board import Board
-from jobs_radar.job_details import (MIN_POSTING, POLICY, PROMPT, READERS, checked_facts, failure, plain_text,
+from jobs_radar.job_details import (POLICY, PROMPT, READERS, checked_facts, failure, plain_text,
                                     posting_request, public_addresses, public_client, run, wait_seconds)
 from jobs_radar.luna_screening import ScreeningError
 from jobs_radar.role_families import DESCRIPTIONS
@@ -283,12 +283,25 @@ def test_failed_reads_retry_later_with_a_limit_and_gone_postings_stop(tmp_path):
     assert details(store)[GH + '2']['status'] == 'missing'
 
 
-def test_short_postings_count_as_missing_and_stay_ranked_by_title(tmp_path):
-    store = seed(tmp_path, [GH + '1'])
-    with client_for({api(1): {'content': 'x' * (MIN_POSTING - 1)}}) as web, model_for() as ai:
-        assert run(store, client=web, model_client=ai)['extracted'] == 0
-    row = Board(store).list()['jobs'][0]
-    assert details(store)[GH + '1']['status'] == 'missing' and row['tier'] == 2 and row['salary'] is None
+def test_short_posting_recovers_old_missing_row_and_extracts_its_facts_once(tmp_path):
+    store = seed(tmp_path, [GH + '1', GH + '2'])
+    with store.connect(True) as c:
+        job_id = c.execute("SELECT job_id FROM board_jobs WHERE json_extract(payload,'$.apply_url')=?", (GH + '1',)).fetchone()[0]
+        c.execute("INSERT INTO job_details(job_id,url,status,fetched_at,text,reader,facts_policy) VALUES(?,?,'missing',0,'','greenhouse-1',?)",
+                  (job_id, GH + '1', POLICY))
+    posting = 'Develop Python APIs. Base pay is $110,000 per year. New graduates welcome.'
+    reply = item(salary_min=110000, salary_period='year', salary_quote='$110,000 per year')
+    fetches = []
+    with client_for({api(1): {'content': posting}, api(2): {'content': '<p> </p>'}}, fetches) as web, model_for(reply) as ai:
+        result = run(store, client=web, model_client=ai)
+        assert result['extracted'] == 1 and result['fetched']['missing'] == 1
+        fetches.clear()
+        run(store, client=web, model_client=ai)
+        assert fetches == []
+    saved = details(store)
+    assert saved[GH + '1']['status'] == 'ok' and saved[GH + '1']['text'] == posting
+    assert json.loads(saved[GH + '1']['facts'])['salary_min'] == 110000
+    assert saved[GH + '2']['status'] == 'missing' and saved[GH + '2']['text'] == ''
 
 
 def test_one_ashby_board_response_serves_every_posting(tmp_path):

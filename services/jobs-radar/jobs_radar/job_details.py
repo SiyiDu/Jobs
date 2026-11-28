@@ -31,7 +31,6 @@ from .workday_identity import endpoint as workday_endpoint
 LOCK = 'job-details'
 MAX_POSTING = 30_000
 MODEL_POSTING = 16_000
-MIN_POSTING = 200
 MAX_ATTEMPTS = 3
 RETRY_AFTER = 6 * 3600
 FETCH_SECONDS = 900
@@ -51,10 +50,10 @@ HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z
 # The reader each kind of posting URL uses, with its version. A posting not read
 # by the current version of its reader is read again, so a new or changed reader
 # reaches postings stored before it existed. Workday 2 stopped spending
-# attempts on rate limits.
-READERS = {'greenhouse': 1, 'lever': 1, 'ashby': 1, 'smartrecruiters': 1, 'workday': 2, 'oracle': 1,
-           'workable': 1, 'eightfold': 1, 'bamboohr': 1, 'icims': 1, 'amazon': 1, 'tiktok': 1, 'ultipro': 1,
-           'apple': 1, 'page': 1}
+# attempts on rate limits. Every current reader accepts short posting bodies.
+READERS = {'greenhouse': 2, 'lever': 2, 'ashby': 2, 'smartrecruiters': 2, 'workday': 3, 'oracle': 2,
+           'workable': 2, 'eightfold': 2, 'bamboohr': 2, 'icims': 2, 'amazon': 2, 'tiktok': 2, 'ultipro': 2,
+           'apple': 2, 'page': 2}
 # Readers of public bulk APIs, asked without pacing.
 BULK = {'greenhouse', 'lever', 'ashby', 'smartrecruiters'}
 # Seconds between two requests to one host. Workday tenants share one limit.
@@ -406,7 +405,7 @@ def read_posting(client, url, responses):
             text = plain_text(posting_body(reader, data, key))
         except (AttributeError, TypeError, IndexError):
             return name, 'error', ''
-    return (name, 'ok', text) if len(text) >= MIN_POSTING else (name, 'missing', '')
+    return (name, 'ok', text) if text else (name, 'missing', '')
 
 
 def _normal(value):
@@ -559,7 +558,8 @@ def fetch_unread(store, owner, client, limit, sleep=time.sleep):
                 fetched_at=excluded.fetched_at,text=excluded.text,reader=excluded.reader,
                 attempts=CASE WHEN job_details.url=excluded.url AND coalesce(job_details.reader,'')=excluded.reader
                     THEN job_details.attempts+1 ELSE 1 END,
-                facts_policy=CASE WHEN job_details.url=excluded.url THEN job_details.facts_policy END''',
+                facts_policy=CASE WHEN job_details.url=excluded.url AND job_details.status='ok'
+                    THEN job_details.facts_policy END''',
                 (job_id, url, status, time.time(), text, reader))
     return counts
 
