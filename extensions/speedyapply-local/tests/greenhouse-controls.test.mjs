@@ -1100,7 +1100,7 @@ test("large fixed multi-select catalogs retain all offered options and commit ex
   }
 });
 
-test("fixed catalogs beyond the shared option limit stay unselected", async () => {
+test("a 1001-option fixed catalog stays complete without selecting a value", async () => {
   const f = fixture({
     id: "question_oversized_catalog",
     question: "Which catalog entries apply?",
@@ -1113,7 +1113,8 @@ test("fixed catalogs beyond the shared option limit stay unselected", async () =
       write: true,
     });
     const options = await writer.readOptions(writer.scan()[0]);
-    assert.equal(options.length, 0);
+    assert.equal(options.length, 1001);
+    assert.equal(options.at(-1).label, "Catalog entry 1000");
     assert.deepEqual(f.clicks, []);
     assert.equal(f.reader.scan()[0].public.filled, false);
   } finally {

@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -336,14 +337,8 @@ export function initializeAriaControls() {
           found = result.found;
         typed = result.typed;
         const labels = found.map((option) => text(option.textContent));
-        if (
-          !life.current() ||
-          !labels.length ||
-          labels.length > 150 ||
-          new Set(labels.map(normalize)).size !== labels.length
-        )
-          return [];
-        const options = labels.map((label) => ({ value: label, label }));
+        const options = catalogOptions(labels, normalize);
+        if (!life.current() || !options.length) return [];
         cache.set(node, {
           url: node.ownerDocument.location.href,
           question: question(node),
@@ -377,15 +372,12 @@ export function initializeAriaControls() {
         const { found, typed } = await candidates(node, query, life, before);
         const labels = found.map((option) => text(option.textContent)),
           label = labels.length ? pickLabel(labels) : null;
-        if (
-          labels.length &&
-          labels.length <= 150 &&
-          new Set(labels.map(normalize)).size === labels.length
-        )
+        const options = catalogOptions(labels, normalize);
+        if (options.length)
           cache.set(node, {
             url: node.ownerDocument.location.href,
             question: question(node),
-            options: labels.map((label) => ({ value: label, label })),
+            options,
           });
         const matches = label
           ? found.filter((option) => text(option.textContent) === label)

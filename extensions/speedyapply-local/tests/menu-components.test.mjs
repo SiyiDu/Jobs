@@ -4,7 +4,41 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+import { catalogOptions } from "../src/custom/option-catalog.js";
 import { menuFixture } from "./helpers/menu-fixtures.mjs";
+
+test("label catalogs preserve the full field-answer limit and reject ambiguous or partial lists", () => {
+  const labels = Array.from({ length: 5000 }, (_, i) => String(i));
+  assert.equal(catalogOptions(labels).at(-1).label, "4999");
+  assert.deepEqual(catalogOptions([...labels, "5000"]), []);
+  assert.deepEqual(
+    catalogOptions(["Yes", "YES"], (label) => label.toLowerCase()),
+    [],
+  );
+});
+
+test("a BambooHR menu retains and selects the 151st distinct option", async () => {
+  const labels = Array.from({ length: 151 }, (_, i) => "Catalog entry " + i);
+  const h = menuFixture("bamboohr", { labels, nativeBacking: false });
+  try {
+    const reader = h.w.JobsControlFields.create(h.doc, () => h.doc, {
+      write: true,
+    });
+    const row = () => reader.scan().find((field) => field.node === h.node);
+    assert.deepEqual(
+      Array.from(await reader.readOptions(row()), (option) => option.label),
+      labels,
+    );
+    assert.equal(
+      h.trace.some((event) => event.includes(":option:click:")),
+      false,
+    );
+    await reader.apply(row(), labels[150]);
+    assert.equal(reader.response(row()).response, labels[150]);
+  } finally {
+    h.close();
+  }
+});
 
 for (const selection of ["requested", "other", "highlight-only", "ambiguous"]) {
   test(`Ant Select shortened display uses explicit option identity: ${selection}`, async () => {

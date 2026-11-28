@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -860,13 +861,7 @@ export function initializeAtsChoiceControls() {
       );
       const labels = (run.options || []).map(optionLabel);
       const options =
-        op.current() &&
-        !run.partial &&
-        labels.length &&
-        labels.length <= 1000 &&
-        new Set(labels.map(normal)).size === labels.length
-          ? labels.map((label) => ({ value: label, label }))
-          : [];
+        op.current() && !run.partial ? catalogOptions(labels, normal) : [];
       // Close only a popup opened here; restoration is explicit and cannot select.
       if (
         op.current() &&

@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -418,11 +419,8 @@ export function initializeIcimsControls() {
       text(option.getAttribute("title") || option.textContent);
     function listedOptions(control) {
       const labels = options(control).map(optionLabel).filter(Boolean);
-      return labels.length &&
-        labels.length <= 150 &&
-        new Set(labels.map(normalize)).size === labels.length
-        ? labels.map((label) => ({ label, value: label }))
-        : undefined;
+      const listed = catalogOptions(labels, normalize);
+      return listed.length ? listed : undefined;
     }
     const exactOption = (control, answer, visibleOnly = false) => {
       const wanted = normalize(answer),
@@ -747,16 +745,11 @@ export function initializeIcimsControls() {
           3000,
         );
         const labels = result?.map(optionLabel).filter(Boolean) || [];
-        if (
-          !same() ||
-          !labels.length ||
-          labels.length > 150 ||
-          new Set(labels.map(normalize)).size !== labels.length
-        ) {
+        const answers = catalogOptions(labels, normalize);
+        if (!same() || !answers.length) {
           cache.delete(node);
           return [];
         }
-        const answers = labels.map((label) => ({ label, value: label }));
         cache.set(node, {
           backing: control.backing,
           list: control.list,

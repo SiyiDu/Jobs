@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsPageActions } from "./page-actions.js";
@@ -724,13 +725,8 @@ export function initializeShadowControls() {
         });
         if (!current()) return [];
         const labels = candidates(p).map(optionLabel);
-        if (
-          !labels.length ||
-          labels.length > 150 ||
-          new Set(labels.map(norm)).size !== labels.length
-        )
-          return [];
-        const options = labels.map((label) => ({ label, value: label }));
+        const options = catalogOptions(labels, norm);
+        if (!options.length) return [];
         optionsCache.set(node, { options, question, url, input: p.input });
         return options;
       } finally {

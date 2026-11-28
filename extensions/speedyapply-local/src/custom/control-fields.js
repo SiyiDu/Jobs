@@ -5,6 +5,7 @@ import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
 import { readEmailVerification } from "./email-verification.js";
 import { stableStringify } from "./stable-value.js";
+import { MAX_FIELD_OPTIONS } from "./option-catalog.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldSemantics } from "./field-input-type.js";
 import { activateChoice } from "./choice-activation.js";
@@ -542,13 +543,13 @@ export function initializeControlFields() {
         }
         options = [...unique.values()];
         if (
-          options.length > 5000 ||
+          options.length > MAX_FIELD_OPTIONS ||
           options.some((option) => option.value.length > 2000)
         )
           supported = false;
         options = options
           .filter((option) => option.value.length <= 2000)
-          .slice(0, 5000)
+          .slice(0, MAX_FIELD_OPTIONS)
           .map((option) => ({
             ...option,
             label: option.label.slice(0, 500),

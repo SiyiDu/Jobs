@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -536,9 +537,7 @@ export function initializeWorkdayControls() {
         const labels = [
           ...new Set((found || []).map((option) => option.label)),
         ];
-        const result = labels
-          .slice(0, 150)
-          .map((label) => ({ value: label, label }));
+        const result = catalogOptions(labels);
         cache.set(node, { title: title(node), options: result });
         return result;
       } finally {
@@ -662,9 +661,7 @@ export function initializeWorkdayControls() {
         const labels = [...new Set(found.map((option) => option.label))];
         cache.set(node, {
           title: title(node),
-          options: labels
-            .slice(0, 150)
-            .map((label) => ({ value: label, label })),
+          options: catalogOptions(labels),
         });
         const label = pickLabel(labels, found);
         if (!label) return null;

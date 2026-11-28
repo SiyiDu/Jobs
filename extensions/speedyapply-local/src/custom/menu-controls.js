@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -526,16 +527,13 @@ export function initializeMenuControls() {
         const found = await candidates(node, type, before, current);
         if (!current()) return null;
         const labels = found.map((option) => text(option.textContent));
-        if (
-          labels.length &&
-          labels.length <= 150 &&
-          new Set(labels.map(normalize)).size === labels.length
-        )
+        const options = catalogOptions(labels, normalize);
+        if (options.length)
           cache.set(node, {
             host: host(node),
             question: question(node),
             url: node.ownerDocument.location.href,
-            options: labels.map((label) => ({ value: label, label })),
+            options,
           });
         const label = labels.length ? pickLabel(labels) : null;
         const matches = label
@@ -604,14 +602,8 @@ export function initializeMenuControls() {
           return [];
         const found = await candidates(node, type, before, current);
         const labels = found.map((option) => text(option.textContent));
-        if (
-          !current() ||
-          !labels.length ||
-          labels.length > 150 ||
-          new Set(labels.map(normalize)).size !== labels.length
-        )
-          return [];
-        const answers = labels.map((label) => ({ value: label, label }));
+        const answers = catalogOptions(labels, normalize);
+        if (!current() || !answers.length) return [];
         cache.set(node, {
           host: host(node),
           question: question(node),

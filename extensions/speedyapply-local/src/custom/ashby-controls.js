@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageActions } from "./page-actions.js";
@@ -205,9 +206,7 @@ export function initializeAshbyControls() {
         },
         { canProceed, query: answer, inspect: true },
       );
-      return choices.length <= 150 && new Set(choices).size === choices.length
-        ? choices.map((label) => ({ value: label, label }))
-        : [];
+      return catalogOptions(choices);
     }
 
     function watch(xpath, run, onEmpty, ctx, onError = onEmpty) {

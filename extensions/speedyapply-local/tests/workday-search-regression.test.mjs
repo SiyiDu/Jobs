@@ -168,6 +168,25 @@ function fixture({
   };
 }
 
+test("Workday exposes the last option in a long prompt catalog and caches the full list", async () => {
+  const labels = Array.from({ length: 180 }, (_, i) => "Field " + i);
+  const h = fixture({ major: true, stale: true, labels });
+  try {
+    const options = await h.w.JobsWorkdayControls.readOptions(h.input);
+    assert.deepEqual(
+      Array.from(options, (option) => option.label),
+      labels,
+    );
+    assert.equal(
+      h.w.JobsWorkdayControls.cachedOptions(h.input).at(-1).label,
+      labels.at(-1),
+    );
+    assert.deepEqual(h.values(), []);
+  } finally {
+    h.close();
+  }
+});
+
 test("a minimized Workday prompt starts the next search without waiting for a list that Enter creates", async () => {
   const h = fixture({
     major: true,

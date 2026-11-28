@@ -1,3 +1,4 @@
+import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -260,15 +261,8 @@ export function initializeGreenhouseControls() {
                   (label) => spec && JobsOptionMatch.pick([label], spec),
                 )
               : labels;
-          if (
-            relevant.length &&
-            (browse || !search || relevant.length === 1) &&
-            // Match the shared field-answer contract; fixed catalogs can exceed
-            // 150 entries without being ambiguous or requiring a search.
-            relevant.length <= 1000 &&
-            new Set(relevant).size === relevant.length
-          ) {
-            const options = relevant.map((label) => ({ value: label, label }));
+          const options = catalogOptions(relevant);
+          if (options.length && (browse || !search || options.length === 1)) {
             cache.set(input, { title: title(input), options });
             JobsDiagnostics?.note(
               "auto_options_ready",
