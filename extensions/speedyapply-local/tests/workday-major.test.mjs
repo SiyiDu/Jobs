@@ -327,6 +327,75 @@ test("a buffered Workday catalog can scroll through unchanged rows to reach the 
   }
 });
 
+test("Workday selects mounted results without scrolling and traverses a tiny virtual viewport by row", async () => {
+  for (const [size, wanted, mounted, namedScroller] of [
+    [26, 17, 24, true],
+    [26, 17, 2, true],
+    [52, 49, 2, false],
+    [26, 0, 2, false],
+  ]) {
+    const h = setup();
+    try {
+      const list = h.w.document.createElement("div");
+      if (namedScroller) list.dataset.automationId = "activeListContainer";
+      else list.style.overflowY = "auto";
+      list.setAttribute("role", "listbox");
+      h.root.append(list);
+      const rowHeight = 32;
+      Object.defineProperties(list, {
+        clientHeight: { value: 1 },
+        scrollHeight: { value: size * rowHeight },
+      });
+      list.getBoundingClientRect = () => ({ top: 0, bottom: 1 });
+      const inspected = new Set();
+      function render() {
+        list.replaceChildren();
+        const first = Math.floor(list.scrollTop / rowHeight) + 1;
+        for (
+          let pos = first;
+          pos <= Math.min(size, first + mounted - 1);
+          pos++
+        ) {
+          inspected.add(pos);
+          const row = h.option(
+            pos === wanted ? "Astronomy" : `Subject ${pos}`,
+            list,
+          );
+          row.setAttribute("aria-posinset", String(pos));
+          row.setAttribute("aria-setsize", String(size));
+          row.getBoundingClientRect = () => {
+            const top = (pos - 1) * rowHeight - list.scrollTop;
+            return { top, bottom: top + rowHeight, height: rowHeight };
+          };
+        }
+      }
+      let searches = 0;
+      let moves = 0;
+      let pending;
+      const input = h.w.document.querySelector("#major input");
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          searches++;
+          render();
+        }
+      });
+      list.addEventListener("scroll", () => {
+        moves++;
+        h.w.clearTimeout(pending);
+        pending = h.w.setTimeout(render, 5);
+      });
+      assert.equal(await choose(h, "Astronomy"), wanted ? input : null);
+      assert.deepEqual(h.clicks, wanted ? ["Astronomy"] : []);
+      assert.equal(searches, 1);
+      assert.equal(moves, Math.ceil((wanted || size) / mounted) - 1);
+      assert.equal(inspected.size, Math.max(...inspected), "no rows skipped");
+      assert(inspected.has(wanted || size));
+    } finally {
+      h.close();
+    }
+  }
+});
+
 test("a checked option without a committed pill is not reported as successful", async () => {
   const h = setup();
   try {

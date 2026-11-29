@@ -301,6 +301,110 @@ export function initializeWorkdayControls() {
       }
       return found.filter((option) => norm(option.label) === norm(answer));
     }
+    function resultScroller(node, row) {
+      const hosts = popupHosts(node);
+      for (
+        let parent = row.parentElement;
+        parent;
+        parent = parent.parentElement
+      ) {
+        if (!hosts.some((host) => host.contains(parent))) break;
+        if (
+          parent.clientHeight > 0 &&
+          parent.scrollHeight > parent.clientHeight &&
+          (parent.matches('[data-automation-id="activeListContainer"]') ||
+            /^(auto|scroll|overlay)$/.test(
+              node.ownerDocument.defaultView.getComputedStyle(parent).overflowY,
+            ))
+        )
+          return parent;
+      }
+      return null;
+    }
+    // A fresh result may already contain offscreen rows. Only materialize
+    // another window when the answer is missing from the mounted options.
+    async function locateResult(node, rows, answer, policy, current) {
+      const observed = new Map();
+      let lastOffset = -1;
+      while (current() && rows.length) {
+        for (const row of rows) observed.set(row.label, row);
+        if (matchingOptions(rows, policy.target ?? answer, policy).length)
+          return rows;
+        const first = rows[0].node,
+          last = rows.at(-1).node;
+        const list = resultScroller(node, first);
+        if (!list || !list.contains(last)) break;
+        const top = list.scrollTop,
+          bottom = list.scrollHeight - list.clientHeight;
+        const firstPos = Number(first.getAttribute("aria-posinset"));
+        const lastPos = Number(last.getAttribute("aria-posinset"));
+        const size = Number(last.getAttribute("aria-setsize"));
+        const rewind = lastOffset < 0 && top > 0 && firstPos !== 1;
+        if (!rewind && ((size > 0 && lastPos === size) || top >= bottom - 1))
+          break;
+
+        // Move to the first uninspected row. A background popup can be
+        // shorter than a single row; moving a fraction of it makes no progress.
+        const renderedEnd =
+          last.getBoundingClientRect().bottom -
+          (list.getBoundingClientRect().top + list.clientTop);
+        const stride =
+          renderedEnd > 0 ? renderedEnd : Math.max(1, list.clientHeight * 0.8);
+        const offset = rewind ? 0 : Math.min(bottom, top + stride);
+        if (offset <= lastOffset) break;
+        lastOffset = offset;
+        list.scrollTop = offset;
+        JobsPageActions.dispatch(
+          list,
+          new node.ownerDocument.defaultView.Event("scroll", { bubbles: true }),
+        );
+        JobsDiagnostics?.note(
+          "auto_prompt_scroll",
+          node,
+          rewind
+            ? "Reset new search to first window"
+            : "Locating the next uninspected row",
+        );
+        const next = await promptWait(
+          () => {
+            if (loading(node)) return null;
+            const items = options(node, { search: true });
+            if (!items.length) return null;
+            if (firstPos > 0 && lastPos > 0) {
+              const advanced = rewind
+                ? Number(items[0].node.getAttribute("aria-posinset")) === 1
+                : Number(items.at(-1).node.getAttribute("aria-posinset")) >
+                  lastPos;
+              return advanced ||
+                matchingOptions(items, policy.target ?? answer, policy).length
+                ? items
+                : null;
+            }
+            return items.length !== rows.length ||
+              items.some(
+                (item, i) =>
+                  item.node !== rows[i]?.node || item.label !== rows[i]?.label,
+              )
+              ? items
+              : null;
+          },
+          node,
+          current,
+        );
+        if (!next) {
+          JobsDiagnostics?.note(
+            "auto_prompt_failed",
+            node,
+            "Virtual result window unavailable before deadline",
+          );
+          break;
+        }
+        rows = next;
+      }
+      // Detached rows are diagnostic evidence only. The writer rechecks the
+      // selected row's identity and label against the live popup before clicking.
+      return current() ? [...observed.values()] : [];
+    }
     async function search(node, answer, current, policy = {}) {
       if (!current()) return [];
       cache.delete(node);
@@ -397,100 +501,7 @@ export function initializeWorkdayControls() {
         return [];
       }
       note("auto_prompt_results", "Current search response observed");
-      if (!response.length) return response;
-      // Each virtual window is a separate page response. Charging all windows
-      // to the initial search deadline loses valid late candidates, especially
-      // while the site's rendering is delayed in a background tab.
-      let found = response;
-      const observed = new Map();
-      for (let step = 0; current() && step <= 20; step++) {
-        for (const option of found) observed.set(option.label, option);
-        const lists = popupHosts(node).flatMap((host) => [
-          ...(host.matches('[data-automation-id="activeListContainer"]')
-            ? [host]
-            : []),
-          ...host.querySelectorAll(
-            '[data-automation-id="activeListContainer"]',
-          ),
-        ]);
-        const list = lists.find(
-          (item) =>
-            visible(item) &&
-            item.clientHeight > 0 &&
-            item.scrollHeight > item.clientHeight,
-        );
-        // A reused list can retain the previous query's scroll position.
-        const rewind = step === 0 && list?.scrollTop > 0;
-        if (matchingOptions(found, policy.target ?? answer, policy).length)
-          return found;
-        if (
-          !list ||
-          step === 20 ||
-          (!rewind &&
-            list.scrollTop + list.clientHeight >= list.scrollHeight - 1)
-        )
-          break;
-        const previous = found,
-          previousTop = list.scrollTop;
-        list.scrollTop = rewind
-          ? 0
-          : Math.min(
-              list.scrollHeight - list.clientHeight,
-              list.scrollTop + Math.max(1, list.clientHeight * 0.8),
-            );
-        JobsPageActions.dispatch(
-          list,
-          new node.ownerDocument.defaultView.Event("scroll", { bubbles: true }),
-        );
-        note(
-          "auto_prompt_scroll",
-          rewind
-            ? "Reset new search to first window"
-            : "Searching the next rendered result window",
-        );
-        const next = await promptWait(
-          () => {
-            if (loading(node)) return null;
-            const items = options(node, { search: true });
-            if (!items.length) return null;
-            if (
-              items.length !== previous.length ||
-              items.some(
-                (option, index) =>
-                  option.node !== previous[index]?.node ||
-                  option.label !== previous[index]?.label,
-              )
-            )
-              return items;
-            // A virtual list can buffer more rows than fit on screen. Scrolling
-            // within those rows moves the viewport without changing the DOM.
-            if (list.scrollTop === previousTop) return null;
-            const top = list.getBoundingClientRect().top + list.clientTop;
-            const first = items[0].node;
-            const last = items.at(-1).node;
-            return list.contains(first) &&
-              list.contains(last) &&
-              first.getBoundingClientRect().top <= top + 1 &&
-              last.getBoundingClientRect().bottom >= top + list.clientHeight - 1
-              ? items
-              : null;
-          },
-          node,
-          current,
-        );
-        if (!next || !current()) {
-          note(
-            "auto_prompt_failed",
-            "Virtual result window unavailable before deadline",
-          );
-          break;
-        }
-        found = next;
-      }
-      // Return inspected unmatched candidates to the shared rule/trace. Empty
-      // arrays previously mislabeled an actual catalog mismatch as no-options.
-      // Detached candidates remain evidence only: chooseOptions checks liveness.
-      return current() ? [...observed.values()] : [];
+      return locateResult(node, response, answer, policy, current);
     }
     // The education entry a field belongs to (its numbered section): page
     // structure the rule layer uses to pick that entry's facts.
