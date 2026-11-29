@@ -137,12 +137,9 @@ submission. Explicit tool security restrictions cannot be bypassed by switching
 protocols, browser engines or using SSH. Preserve pending forms; do not refresh or
 resubmit to obtain evidence.
 
-Record concrete failures briefly through the existing UI repair procedure and ATS
-index, reusing matching cases and redacting answers/secrets. Diagnose enough to
-continue; code investigation requires a development request. Another targeted repair
-is reasonable when new evidence supports it, rather than repeating an unchanged
-failure. Do not abandon a role solely because a helper is unavailable. Continue
-another role only when missing facts/access/user action block this one and scope permits.
+Report a blocking failure briefly and preserve the form. Investigate code when
+the user requests development work. Continue another role only when missing
+facts, access or user action block this one and scope permits.
 
 Email may update recruiting progress on an existing exact matched application;
 it never creates or verifies a submission or justifies a retry. Preserve historical
