@@ -541,8 +541,9 @@ function oracleRunApplication({
     owner.root.contains(owner.ready) &&
     location.href === owner.url &&
     (!owner.number ||
-      (owner.scope.getAttribute("data-section-number") === owner.number &&
-        visible(owner.scope)));
+      (owner.ready.getAttribute("data-section-number") === owner.number &&
+        owner.scope.contains(owner.ready) &&
+        visible(owner.ready)));
   const run = async (owner) => {
     if (!current(owner)) return;
     setMessage("preparing");
@@ -602,25 +603,36 @@ function oracleRunApplication({
       number = null,
       ready;
     if (sections.length) {
-      // Oracle keeps earlier sections mounted. Start only when the visible
-      // section matches the route, even if either one changes first.
+      // The resume-import presection shares the first section's number.
+      // Paginated forms hide other sections; a one-page form displays them together.
       number = location.pathname.match(/\/apply\/section\/(\d+)\/?$/i)?.[1];
-      const shown = sections.filter(visible);
+      if (!number) return;
+      const shown = sections.filter(
+        (section) =>
+          !section.closest('apply-flow-section[id^="presection-"]') &&
+          visible(section),
+      );
+      const matching = shown.filter(
+        (section) => section.getAttribute("data-section-number") === number,
+      );
+      if (matching.length !== 1) return;
+      ready = matching[0];
+      scope = ready.closest(".apply-flow-page--one-page") || ready;
       if (
-        !number ||
-        shown.length !== 1 ||
-        shown[0].getAttribute("data-section-number") !== number ||
-        !shown[0].querySelector(".apply-flow-page-list > li")
+        shown.some((section) => !scope.contains(section)) ||
+        !ready.querySelector(".apply-flow-page-list > :is(li, div)")
       )
         return;
-      scope = ready = shown[0];
     } else {
       ready = document.querySelector(structure.ready);
     }
     if (!ready) return;
     // Unnumbered forms may mount under the prior route during sign-in.
     const sameForm =
-      root === step?.root && ready === step.ready && number === step.number;
+      root === step?.root &&
+      scope === step.scope &&
+      ready === step.ready &&
+      number === step.number;
     if (sameForm && (location.href === step.url || !step.awaitingRoute)) return;
     const awaitingRoute =
       !number && !!step && !sameForm && step.url === location.href;

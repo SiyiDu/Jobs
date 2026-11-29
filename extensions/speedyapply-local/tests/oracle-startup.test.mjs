@@ -224,6 +224,66 @@ test("Oracle resumes when the new root mounts before the login URL changes durin
   assert.equal(reads, 3);
 });
 
+for (const onePage of [false, true]) {
+  test(`Oracle starts the ${onePage ? "one-page" : "paginated"} application after the resume import section mounts`, async (t) => {
+    const h = await startup(t, {
+      html: emailWithNext,
+      autoNext: true,
+      replies: [{ question: notice, response: "Yes" }],
+    });
+    let submits = 0;
+    h.doc.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submits++;
+    });
+    await h.initial;
+    assert.equal(h.phases.at(-1), "awaiting-transition");
+    const section = (id, number, content, hidden = false) => {
+      const list = onePage ? "div" : "ul",
+        item = onePage ? "div" : "li";
+      return `<apply-flow-section id="${id}"><div class="apply-flow-section" data-section-number="${number}" ${hidden ? "hidden" : ""}>
+        <${list} class="apply-flow-page-list"><${item}>${content}</${item}></${list}>
+      </div></apply-flow-section>`;
+    };
+    h.navigate();
+    h.doc.querySelector("#main").innerHTML =
+      `<form><div class="apply-flow-page ${onePage ? "apply-flow-page--one-page" : ""}">
+      ${section("presection-1", 1, '<input type="file" aria-label="Import your profile from resume">')}
+      </div><button type="submit">Submit</button></form>`;
+    await tick();
+    const starts = () =>
+      h.notes.filter((e) => e.type === "auto_step_started").length;
+    assert.equal(
+      starts(),
+      1,
+      "the resume importer alone cannot start the application",
+    );
+    h.doc
+      .querySelector(".apply-flow-page")
+      .insertAdjacentHTML(
+        "beforeend",
+        section("section-1", 1, application) +
+          section(
+            "section-2",
+            2,
+            '<div class="input-row"><label>Postal Code<input name="postalCode"></label></div>',
+            !onePage,
+          ),
+      );
+    await until(
+      () => h.notes.filter((e) => e.type === "auto_step_finished").length === 2,
+    );
+    assert.equal(h.value('[name="firstName"]'), profile.nameData.firstName);
+    assert.equal(h.value('[name="lastName"]'), "Existing");
+    assert.equal(
+      h.value('[name="postalCode"]'),
+      onePage ? profile.addressData.postalCode : "",
+    );
+    assert.equal(starts(), 2);
+    assert.equal(submits, 1, "only the email step pressed Next");
+  });
+}
+
 for (const urlFirst of [true, false]) {
   test(`Oracle follows the active numbered section when ${urlFirst ? "the URL" : "visibility"} changes first`, async (t) => {
     const section = (number, content, hidden = true) =>
