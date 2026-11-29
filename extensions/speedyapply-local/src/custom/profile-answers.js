@@ -626,14 +626,24 @@ export function initializeProfileAnswers() {
           // A plain postal-code option is the code itself.
           if (parts.length === 1)
             return normalize(parts[0]) === normalize(postal);
-          return (
-            parts.length >= 3 &&
-            normalize(parts[0]) === normalize(postal) &&
-            normalize(parts[1]) === normalize(address.city) &&
-            !!JobsOptionMatch.pick([parts[2]], region) &&
-            (parts.length === 3 ||
+          if (
+            parts.length < 3 ||
+            normalize(parts[0]) !== normalize(postal) ||
+            normalize(parts[1]) !== normalize(address.city)
+          )
+            return false;
+          // Oracle can include a county between city and state. A catalog
+          // that ends in a country must still agree with the Profile country.
+          if (JobsOptionMatch.pick([parts[2]], region))
+            return (
+              parts.length === 3 ||
               !nation ||
-              !!JobsOptionMatch.pick([parts.slice(3).join(", ")], nation))
+              !!JobsOptionMatch.pick([parts.slice(3).join(", ")], nation)
+            );
+          return (
+            parts.length === 4 &&
+            !!parts[2] &&
+            !!JobsOptionMatch.pick([parts[3]], region)
           );
         },
       };

@@ -80,7 +80,12 @@ function fixture(
 function menu(
   f,
   labels,
-  { commit = true, delay = 0, commitValue = (label) => label } = {},
+  {
+    commit = true,
+    delay = 0,
+    listbox = false,
+    commitValue = (label) => label,
+  } = {},
 ) {
   const input = f.doc.querySelector(".cx-select-input");
   const show = () => {
@@ -88,11 +93,11 @@ function menu(
     input.setAttribute("aria-expanded", "true");
     const box = f.doc.createElement("div");
     box.id = input.getAttribute("aria-controls");
-    box.setAttribute("role", "grid");
+    box.setAttribute("role", listbox ? "listbox" : "grid");
     box.setAttribute("aria-busy", "false");
     for (const label of labels) {
       const cell = f.doc.createElement("div");
-      cell.setAttribute("role", "gridcell");
+      cell.setAttribute("role", listbox ? "option" : "gridcell");
       cell.textContent = label;
       cell.onclick = () => {
         if (commit) {
@@ -937,4 +942,238 @@ test("Oracle employer location uses the shared history facts for its optional fi
     "United States",
   );
   assert.equal(f.doc.querySelector('[name="employerCity"]').value, "Boston");
+});
+
+test("Oracle listbox catalogs commit the selected option and refuse duplicate visible labels", async (t) => {
+  for (const duplicate of [false, true]) {
+    const f = fixture(t, grid("region2", "State"));
+    const input = menu(f, duplicate ? ["North", "North"] : ["South", "North"], {
+      listbox: true,
+    });
+    assert.equal(await chooseAnswer(input, "North"), duplicate ? null : input);
+    assert.equal(f.reader.field(input).raw, duplicate ? "" : "North");
+  }
+});
+
+test("Oracle contact selects the Profile city and state from same-code postal results before dependent address fields exist", async (t) => {
+  const f = fixture(
+    t,
+    '<div class="geo-hierarchy-form-element">' +
+      grid("postalCode", "Postal Code") +
+      "</div>",
+  );
+  const candidates = [
+    "91234, Other City, Central County, CA",
+    "91234, Cedar Bay, West County, NY",
+    "91234, Cedar Bay, West County, CA",
+  ];
+  const clicks = [];
+  const input = menu(f, candidates, {
+    commitValue: (label) => {
+      clicks.push(label);
+      return label.split(",")[0];
+    },
+  });
+  const address = {
+    postalCode: "91234",
+    city: "Cedar Bay",
+    state: "California",
+    country: "United States",
+  };
+  await f.w.oracleFillContact(f.root, { addressData: address });
+  assert.deepEqual(clicks, [candidates[2]]);
+  assert.equal(f.reader.field(input).raw, "91234");
+  const spec = f.w.JobsProfileAnswers.postalPlaceSpec(address),
+    pick = (labels) => f.w.JobsOptionMatch.pick(labels, spec);
+  assert.equal(
+    pick([candidates[2], "91234, Cedar Bay, East County, CA"]),
+    null,
+  );
+  assert.equal(pick(["91234, Cedar Bay, CA, Canada"]), null);
+});
+
+test("Oracle street writes wait for the framework to acknowledge a delayed address", async (t) => {
+  const f = fixture(t, grid("addressLine1", "Address", false));
+  const input = f.doc.querySelector("input");
+  input.classList.add("cx-select-input--auto-suggest");
+  input.addEventListener("focusout", () =>
+    f.w.setTimeout(
+      () => input.closest(".input-row").classList.add("input-row--filled"),
+      35,
+    ),
+  );
+  assert.equal(await chooseAnswer(input, "14 Example Lane"), input);
+  assert.equal(f.reader.field(input).raw, "14 Example Lane");
+});
+
+test("Oracle groups screening checkboxes by their question and preserves independent declarations", async (t) => {
+  const group = (key, count, required) =>
+    `<div role="group" class="input-row input-row--radiogroup" aria-labelledby="${key}-label"><div class="input-row__label ${required ? "input-row__label--required" : ""}" id="${key}-label">${key}</div>${Array.from({ length: count }, (_, i) => `<div><input type="checkbox" class="input-row__hidden-control" id="${key}-${i}"><label for="${key}-${i}">Option ${i}</label></div>`).join("")}</div>`;
+  const f = fixture(
+    t,
+    '<div class="apply-flow-block--disqualification-questions">' +
+      group("Studies", 32, true) +
+      group("Source", 14, true) +
+      group("Extras", 3, false) +
+      '</div><label><input type="checkbox" required>Independent declaration</label>',
+  );
+  const rows = f.reader.scan();
+  assert.deepEqual(
+    Array.from(rows, (r) => [
+      r.public.question,
+      r.public.type,
+      r.public.required,
+    ]),
+    [
+      ["Studies", "select-multiple", true],
+      ["Source", "select-multiple", true],
+      ["Extras", "select-multiple", false],
+      ["Independent declaration", "checkbox", true],
+    ],
+  );
+  assert.deepEqual(
+    Array.from(rows.slice(0, 3), (r) => r.public.options.length),
+    [32, 14, 3],
+  );
+  await f.reader.apply(rows[0], [
+    rows[0].public.options[3].value,
+    rows[0].public.options[9].value,
+  ]);
+  assert.deepEqual(
+    [...f.doc.querySelectorAll("input:checked")].map((n) => n.id),
+    ["Studies-3", "Studies-9"],
+  );
+  assert.equal(f.reader.state().ready, false);
+});
+
+test("Oracle location multi-select reads committed pills, preserves them and distinguishes optional from required", async (t) => {
+  for (const required of [false, true]) {
+    const f = fixture(
+      t,
+      `<div class="input-row"><label for="office" class="input-row__label ${required ? "input-row__label--required" : ""}">Office</label><input class="cx-multi-select-input" id="office" role="combobox" aria-controls="locations" aria-expanded="false"><ul class="cx-multi-select-pill__values"></ul></div>`,
+    );
+    f.w.eval(await read("src/custom/aria-controls.js"));
+    const input = f.doc.querySelector("input"),
+      pills = f.doc.querySelector("ul");
+    let clicks = 0;
+    input.onclick = () => {
+      if (f.doc.getElementById("locations")) return;
+      input.setAttribute("aria-expanded", "true");
+      const menu = f.doc.createElement("ul");
+      menu.id = "locations";
+      menu.setAttribute("role", "listbox");
+      for (const label of ["North", "South", "West"]) {
+        const opt = f.doc.createElement("li");
+        opt.setAttribute("role", "option");
+        opt.textContent = label;
+        menu.append(opt);
+        opt.onclick = () => {
+          clicks++;
+          pills.insertAdjacentHTML(
+            "beforeend",
+            `<li>${label}<button>Remove</button></li>`,
+          );
+          menu.remove();
+          input.value = "";
+          input.setAttribute("aria-expanded", "false");
+        };
+      }
+      f.root.append(menu);
+    };
+    input.value = "uncommitted search";
+    const row = f.reader.field(input);
+    assert.equal(row.public.component, "oracle-multi-select");
+    assert.equal(row.public.requiredKnown, true);
+    assert.equal(row.public.required, required);
+    assert.equal(row.public.filled, false);
+    assert.equal(f.reader.state().ready, !required);
+    await f.reader.apply(row, ["North", "West"]);
+    assert.deepEqual(Array.from(f.reader.field(input).raw), ["North", "West"]);
+    assert.equal(f.reader.state().ready, true);
+    assert.equal(clicks, 2);
+    await assert.rejects(f.reader.apply(f.reader.field(input), ["South"]));
+    assert.equal(clicks, 2);
+    input.setAttribute("aria-invalid", "true");
+    assert.equal(f.reader.state().ready, false);
+  }
+});
+
+test("Oracle education distinguishes projected completion, confirmed graduation and attendance end", async (t) => {
+  for (const [entry, expected] of [
+    [
+      { currentlyAttending: true, endDate: "2035-06" },
+      "projectedCompletionDate",
+    ],
+    [{ graduationDate: "2023-06", endDate: "2023-05" }, "dateAcquired"],
+    [{ currentlyAttending: false, endDate: "2023-06" }, null],
+  ]) {
+    const f = fixture(
+      t,
+      ["dateAcquired", "projectedCompletionDate"]
+        .map(
+          (name) =>
+            `<div class="input-row"><label for="year-${name}">Year</label><input id="year-${name}" name="${name}"></div>`,
+        )
+        .join(""),
+    );
+    await f.w.oracleFillHistoryEntry(f.root, "Education", entry);
+    for (const input of f.doc.querySelectorAll("input"))
+      assert.equal(
+        input.value,
+        input.name === expected
+          ? (entry.graduationDate || entry.endDate).slice(0, 4)
+          : "",
+      );
+  }
+});
+
+test("Oracle leaves an unidentified imported job for review without creating a duplicate", async (t) => {
+  const f = fixture(
+    t,
+    '<div role="region" aria-label="Work Experience "><article class="apply-flow-profile-item-tile apply-flow-profile-item-tile--invalid"><div class="apply-flow-profile-item-tile__summary"><div class="apply-flow-profile-item-tile__summary-title">Unnamed Job Title</div><div class="apply-flow-profile-item-tile__summary-validation">Fields to fix: 1</div><button class="apply-flow-profile-item-tile__edit-item-icon"></button></div></article><button class="apply-flow-profile-item-tile__new-tile">ADD EXPERIENCE</button></div>',
+  );
+  let clicks = 0;
+  f.root.addEventListener("click", () => clicks++);
+  const result = await f.w.oracleFillApplication(f.root, {
+    jobData: [{ company: "Example Co", jobTitle: "Developer" }],
+  });
+  assert.equal(result?.hold, "oracle_history_pending");
+  assert.equal(clicks, 0);
+});
+
+test("Oracle discovers Work Experience by its scoped Add action and verifies the saved record", async (t) => {
+  const f = fixture(
+    t,
+    '<section role="region" aria-label="Profile"><section role="region" aria-label="Work Experience "><button class="apply-flow-profile-item-tile__new-tile">ADD EXPERIENCE</button></section></section>',
+  );
+  const r = f.doc.querySelector('[aria-label="Work Experience "]'),
+    button = r.querySelector("button");
+  let adds = 0,
+    saves = 0;
+  button.onclick = () => {
+    adds++;
+    r.insertAdjacentHTML(
+      "beforeend",
+      '<div class="editor"><label>Employer<input name="employerName" required></label><label>Title<input name="jobTitle" required></label><button class="save-btn">Save</button></div>',
+    );
+    r.querySelector(".save-btn").onclick = () => {
+      saves++;
+      const job = r.querySelector('[name="jobTitle"]').value,
+        co = r.querySelector('[name="employerName"]').value;
+      r.querySelector(".editor").remove();
+      r.insertAdjacentHTML(
+        "beforeend",
+        `<div class="apply-flow-profile-item-tile"><div class="apply-flow-profile-item-tile__summary"><div class="apply-flow-profile-item-tile__summary-title">${job}</div><div class="apply-flow-profile-item-tile__summary-subtitle">${co}</div></div></div>`,
+      );
+    };
+  };
+  const profile = {
+    jobData: [
+      { jobTitle: "Developer", company: "Example One" },
+      { jobTitle: "Developer", company: "Example Two" },
+    ],
+  };
+  for (let i = 0; i < 2; i++)
+    assert.equal(await f.w.oracleFillHistory(f.root, profile), true);
+  assert.deepEqual([adds, saves], [2, 2]);
 });

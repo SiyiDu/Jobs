@@ -330,3 +330,36 @@ for (const urlFirst of [true, false]) {
     assert.equal(submitted, 0);
   });
 }
+
+for (const autoNext of [true, false])
+  test(`Oracle waits for controls inside a rendered section and respects auto-next=${autoNext}`, async (t) => {
+    const section =
+      '<div class="apply-flow-section" data-section-number="1"><ul class="apply-flow-page-list"><li class="block"><input type="hidden"><span hidden><input></span></li></ul></div>';
+    const markup =
+      '<main id="main"><apply-flow-section id="presection-1"><div class="apply-flow-section" data-section-number="1"><input type="file"></div></apply-flow-section>' +
+      section +
+      '<footer class="apply-flow-pagination__buttons"><button type="button" data-qa="applyFlowPaginationNextButton">Next</button><button type="submit">Submit</button></footer></main>';
+    const h = await startup(t, { html: markup, autoNext, route: "section/1" });
+    let presses = 0,
+      submits = 0;
+    h.doc.addEventListener("click", (event) => {
+      if (event.target.matches("[data-qa]")) presses++;
+      if (event.target.type === "submit") submits++;
+    });
+    await h.initial;
+    const runs = () =>
+      h.notes.filter((event) => event.type === "auto_step_finished").length;
+    assert.equal(runs(), 0);
+    h.doc.querySelector(".block").insertAdjacentHTML("beforeend", application);
+    await until(() => runs() === 1);
+    assert.equal(h.value('[name="firstName"]'), profile.nameData.firstName);
+    assert.equal(h.value('[name="lastName"]'), "Existing");
+    assert.equal(presses, autoNext ? 1 : 0);
+    h.doc.querySelector("#main").outerHTML = markup.replace(
+      "</li>",
+      application + "</li>",
+    );
+    await until(() => runs() === 2);
+    assert.equal(presses, autoNext ? 1 : 0);
+    assert.equal(submits, 0);
+  });

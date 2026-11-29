@@ -5,6 +5,7 @@ import { workdayReceiptPath } from "./receipt-sites.js";
 import { ashbyAlreadyApplied } from "./receipt-evidence.js";
 import { awaitUpload } from "./upload-completion.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
+import { oracleHost } from "./oracle-site.js";
 import {
   greenhouseHostedRoot,
   greenhouseHostedSubmit,
@@ -964,6 +965,8 @@ export function initializePlatformConfig() {
         ready: "#main .input-row",
         emailNext:
           '.apply-flow__content form:has(input[type="email"][name="primary-email"]) > footer.apply-flow-pagination__buttons > button.apply-flow-pagination__button',
+        sectionNext:
+          '.apply-flow-pagination__buttons > button[type="button"][data-qa="applyFlowPaginationNextButton"]',
         manualSubmitText: /^(?:submit|submit application)$/i,
       },
       paylocity: {
@@ -1284,11 +1287,42 @@ export function initializePlatformConfig() {
       },
       skip: (node) => !!node.closest(".datasetField__row--sample"),
     });
+    const oracleCheckGroup =
+      '.apply-flow-block--disqualification-questions .input-row--radiogroup[role="group"][aria-labelledby]';
+    const oracle = Object.freeze({
+      id: "oracle",
+      selectors: oracleCheckGroup,
+      choiceGroup(node, ctx) {
+        if (!node.matches(oracleCheckGroup)) return null;
+        const controls = [
+          ...node.querySelectorAll(
+            'input:not([type="hidden"]),textarea,select,button',
+          ),
+        ];
+        if (
+          controls.length < 2 ||
+          controls.some(
+            (input) =>
+              !input.matches('input[type="checkbox"]') ||
+              input.required ||
+              input.getAttribute("aria-required") === "true" ||
+              input.closest('[role="group"]') !== node,
+          )
+        )
+          return null;
+        return {
+          multiple: true,
+          requiredAsGroup: true,
+          question: ctx.labelled(node),
+        };
+      },
+    });
     function detect(doc) {
       if (doc?.querySelector("form.tpt_wizard .WizardFieldInput"))
         return avature;
       if (doc?.querySelector(greenhouseHostedRoot)) return hostedGreenhouse;
       const hostname = doc?.location?.hostname || "";
+      if (oracleHost(hostname)) return oracle;
       return (
         entries.find((entry) => entry.host.test(hostname))?.features || generic
       );

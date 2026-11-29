@@ -18,10 +18,27 @@ export function initializeOracleControls() {
         .trim();
     const normal = (value) => text(value).normalize("NFKC").toLowerCase();
     const records = new WeakMap();
+    const optionSelector = '[role="gridcell"],[role="option"]';
+    const selector =
+      'input:is(.cx-select-input,.cx-multi-select-input)[role="combobox"]';
     const isControl = (node) =>
-      !!node?.matches?.('input.cx-select-input[role="combobox"]') &&
+      !!node?.matches?.(selector) &&
       oracleHost(node.ownerDocument.location.hostname);
     const owner = (node) => node.closest(".input-row");
+    const multiple = (node) => node.matches(".cx-multi-select-input");
+    const pillList = (node) =>
+      owner(node)?.querySelector(".cx-multi-select-pill__values");
+    function selections(node) {
+      return [...(pillList(node)?.children || [])]
+        .map((item) => {
+          const copy = item.cloneNode(true);
+          copy
+            .querySelectorAll('button,svg,[aria-hidden="true"]')
+            .forEach((child) => child.remove());
+          return text(copy.textContent);
+        })
+        .filter(Boolean);
+    }
     const isPhone = (node) =>
       !!node?.matches?.('.phone-row input.phone-row__input[type="tel"]') &&
       oracleHost(node.ownerDocument.location.hostname) &&
@@ -53,37 +70,41 @@ export function initializeOracleControls() {
           if (!node.value) entry.dirty = false;
         });
         // User selection and adapter selection must commit the same state.
-        node.ownerDocument.addEventListener(
-          "click",
-          (event) => {
-            const cell = event.target.closest?.('[role="gridcell"]');
-            if (!cell || !list(node)?.contains(cell)) return;
-            const selected = committedText(node, cell.textContent);
-            setTimeout(() => {
-              if (
-                node.isConnected &&
-                normal(node.value) === normal(selected) &&
-                node.getAttribute("aria-expanded") !== "true"
-              ) {
-                entry.dirty = false;
-                entry.committedValue = selected;
-                entry.options = [{ value: selected, label: selected }];
-              }
-            }, 100);
-          },
-          true,
-        );
+        if (!multiple(node))
+          node.ownerDocument.addEventListener(
+            "click",
+            (event) => {
+              const cell = event.target.closest?.(optionSelector);
+              if (!cell || !list(node)?.contains(cell)) return;
+              const selected = committedText(node, cell.textContent);
+              setTimeout(() => {
+                if (
+                  node.isConnected &&
+                  normal(node.value) === normal(selected) &&
+                  node.getAttribute("aria-expanded") !== "true"
+                ) {
+                  entry.dirty = false;
+                  entry.committedValue = selected;
+                  entry.options = [{ value: selected, label: selected }];
+                }
+              }, 100);
+            },
+            true,
+          );
       }
       return records.get(node);
     }
     function find(root) {
-      return [
-        ...root.querySelectorAll('input.cx-select-input[role="combobox"]'),
-      ].filter(isControl);
+      return [...root.querySelectorAll(selector)].filter(isControl);
     }
     function options(node) {
-      return [...(list(node)?.querySelectorAll('[role="gridcell"]') || [])]
-        .filter((e) => e.getAttribute("aria-disabled") !== "true")
+      return [...(list(node)?.querySelectorAll(optionSelector) || [])]
+        .filter(
+          (e) =>
+            !e.closest(
+              '[hidden],[aria-hidden="true"],[aria-disabled="true"],[disabled]',
+            ),
+        )
         .map((e) => ({
           node: e,
           value: text(e.textContent),
@@ -92,6 +113,7 @@ export function initializeOracleControls() {
         .filter((e) => e.label);
     }
     function value(node) {
+      if (multiple(node)) return selections(node);
       const state = record(node);
       if (
         node.matches(".cx-select-input--auto-suggest") &&
@@ -140,7 +162,7 @@ export function initializeOracleControls() {
           : undefined;
       return {
         answerContext,
-        type: "combobox",
+        type: multiple(node) ? "select-multiple" : "combobox",
         question,
         value: value(node),
         group: [node],
@@ -151,10 +173,13 @@ export function initializeOracleControls() {
         invalid:
           node.getAttribute("aria-invalid") === "true" ||
           !!box?.classList.contains("input-row--invalid"),
-        supported: !node.disabled && !node.readOnly,
+        supported:
+          !node.disabled &&
+          !node.readOnly &&
+          (!multiple(node) || !!pillList(node)),
         readable: true,
         options: record(node).options,
-        component: "oracle-grid",
+        component: multiple(node) ? "oracle-multi-select" : "oracle-grid",
         ...(record(node).dirty && text(node.value) && !value(node)
           ? { commitState: "unconfirmed" }
           : {}),
@@ -333,7 +358,17 @@ export function initializeOracleControls() {
         const result = await JobsControlFields.writeText(node, label, {
           canProceed,
         });
-        if (result && value(node)) {
+        // Some tenants apply the row's filled state after the focusout task.
+        if (
+          result &&
+          (await JobsDOMWait.until(
+            () =>
+              JobsPageActions.live(canProceed) &&
+              node.isConnected &&
+              normal(value(node)) === normal(label),
+            { root: owner(node), timeout: 2500 },
+          ))
+        ) {
           record(node).dirty = false;
           return node;
         }
@@ -437,14 +472,76 @@ export function initializeOracleControls() {
     }
     // The only public component transaction. Selection belongs to the caller;
     // this component exposes page facts, commits the selection and reads it back.
-    async function chooseFrom(node, pick, options = {}) {
-      return chooseOptions(node, pick, options);
+    async function chooseFrom(node, pick, settings = {}) {
+      if (!multiple(node)) return chooseOptions(node, pick, settings);
+      const canProceed = JobsPageActions.guard(settings.canProceed),
+        current = () =>
+          JobsPageActions.live(canProceed) &&
+          node.isConnected &&
+          !!pillList(node) &&
+          !node.disabled &&
+          !node.readOnly;
+      const same = (a, b) =>
+        a.length === b.length && a.every((label) => b.includes(label));
+      let expected = selections(node);
+      if (
+        !current() ||
+        (expected.length && !settings.replace && !settings.append)
+      )
+        return null;
+      if (!(await open(node, current))) return null;
+      try {
+        const catalog = options(node).map((item) => item.label);
+        const picked = pick([...new Set([...expected, ...catalog])]);
+        if (picked == null) return null;
+        const desired = [
+          ...new Set([
+            ...(settings.append ? expected : []),
+            ...[picked].flat(),
+          ]),
+        ];
+        if (
+          !desired.length ||
+          expected.some((label) => !desired.includes(label))
+        )
+          return null;
+        const additions = desired.filter((label) => !expected.includes(label));
+        if (
+          additions.some(
+            (label) => catalog.filter((item) => item === label).length !== 1,
+          )
+        )
+          return null;
+        for (const label of additions) {
+          if (
+            !(await open(node, current)) ||
+            !current() ||
+            !same(selections(node), expected)
+          )
+            return null;
+          const matches = options(node).filter(
+            (option) => option.label === label,
+          );
+          if (matches.length !== 1 || !JobsPageActions.click(matches[0].node))
+            return null;
+          expected = [...expected, label];
+          await JobsDOMWait.until(
+            () => !current() || same(selections(node), expected),
+            { root: owner(node), timeout: 2500 },
+          );
+          if (!current() || !same(selections(node), expected)) return null;
+        }
+        return current() && same(selections(node), desired) ? node : null;
+      } finally {
+        if (current()) node.blur();
+      }
     }
     JobsOracleControls = {
       isControl,
       find,
       describe,
       value,
+      multiple,
       readOptions,
       cachedOptions: (node) => record(node).options,
       chooseFrom,

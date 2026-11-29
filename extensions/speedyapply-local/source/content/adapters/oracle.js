@@ -96,7 +96,7 @@ async function oracleFillContact(root, profile) {
       root,
       "postal-code",
       'input[name="postalCode"]',
-      address.postalCode,
+      answers.postalPlaceSpec(address) || address.postalCode,
     ),
     oracleBinding(
       root,
@@ -236,7 +236,11 @@ async function oracleFillHistoryEntry(
         answers.skillSpec(entry.skill),
       ),
     ]);
-  if (label === "Education")
+  if (label === "Education") {
+    const date = entry.graduationDate || entry.endDate;
+    const projected =
+      entry.currentlyAttending === true ||
+      (date && date.slice(0, 7) > new Date().toISOString().slice(0, 7));
     return bind([
       oracleBinding(region, "major", 'input[name="major"]', entry.fieldOfStudy),
       // The shared degree rule over this list's own options (subtype, then level).
@@ -259,8 +263,13 @@ async function oracleFillHistoryEntry(
       ),
       oracleBinding(region, "city", 'input[name="city"]', entry.city),
       // A planned end date does not assert that the degree has been completed.
-      ...oracleMonthBindings(region, "dateAcquired", entry.endDate),
+      ...oracleMonthBindings(
+        region,
+        projected ? "projectedCompletionDate" : "dateAcquired",
+        projected ? date : entry.graduationDate,
+      ),
     ]);
+  }
   if (label === "Experience")
     return bind(
       [
@@ -348,6 +357,16 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
     const region = [...root.querySelectorAll('[role="region"]')].find(
       (node) =>
         node.getAttribute("aria-label")?.trim() === label ||
+        [
+          ...node.querySelectorAll(
+            "button.apply-flow-profile-item-tile__new-tile",
+          ),
+        ].some(
+          (button) =>
+            button.closest('[role="region"]') === node &&
+            button.textContent.trim().toLowerCase() ===
+              "add " + label.toLowerCase(),
+        ) ||
         (label === "Skills" && node.querySelector(".skills-desired")),
     );
     if (!region || !entries?.length) continue;
@@ -366,6 +385,11 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
               ".apply-flow-profile-item-tile__summary-subtitle",
             )?.textContent,
           ]),
+        );
+      const invalidTile = (tile) =>
+        !!tile?.closest(".apply-flow-profile-item-tile--invalid") ||
+        !!tile?.querySelector(
+          ".apply-flow-profile-item-tile__summary-validation",
         );
       const missingDates = (entry) =>
         label === "Experience" &&
@@ -406,14 +430,29 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
         ...(currentEntry ? [currentEntry] : []),
         ...entries.filter(
           (entry) =>
-            entry !== currentEntry && (!existing(entry) || missingDates(entry)),
+            entry !== currentEntry &&
+            (!existing(entry) ||
+              invalidTile(existing(entry)) ||
+              missingDates(entry)),
         ),
       ];
       // An unidentified saved record cannot safely be deduplicated.
       if (
-        !currentEntry &&
-        region.querySelector(".apply-flow-profile-item-tile__edit-item-icon") &&
-        !summaries().length
+        (!currentEntry &&
+          region.querySelector(
+            ".apply-flow-profile-item-tile__edit-item-icon",
+          ) &&
+          !summaries().length) ||
+        (pending.length &&
+          ["Education", "Experience"].includes(label) &&
+          summaries().some(
+            (tile) =>
+              !tile
+                .querySelector(
+                  ".apply-flow-profile-item-tile__summary-subtitle",
+                )
+                ?.textContent.trim(),
+          ))
       ) {
         complete = false;
         continue;
@@ -472,7 +511,11 @@ async function oracleFillHistory(root, profile, canProceed = () => true) {
         }
         if (
           !(await JobsDOMWait.until(
-            () => canProceed() && !open() && existing(entry),
+            () =>
+              canProceed() &&
+              !open() &&
+              existing(entry) &&
+              !invalidTile(existing(entry)),
             { root: region, timeout: 3000 },
           ))
         ) {
@@ -510,10 +553,14 @@ async function oracleFillApplication(root, profile, canProceed = () => true) {
         root,
       );
   });
-  await section("history", () => oracleFillHistory(root, profile, canProceed));
+  const historyComplete = await section("history", () =>
+    oracleFillHistory(root, profile, canProceed),
+  );
   await section("demographics", () =>
     oracleFillDemographics(root, profile, canProceed),
   );
+  if (historyComplete !== true)
+    return { hold: "oracle_history_pending", manualReview: true };
 }
 // The Oracle page runs as one page pipeline: declared Profile facts and
 // history, then the rules, AI for remaining required answers and review.
@@ -530,8 +577,8 @@ function oracleRunApplication({
     { visible } = JobsControlFields.create(document);
   let step,
     stopped = false,
-    emailNextPressed = false,
     pending = Promise.resolve();
+  let lastNextUrl = null;
   const current = (owner) =>
     !stopped &&
     !context?.isInvalid &&
@@ -557,20 +604,25 @@ function oracleRunApplication({
         (button) =>
           button instanceof HTMLButtonElement && button.type === "submit",
       );
-      if (buttons.length === 1) owner.emailNext = buttons[0];
+      if (buttons.length === 1) owner.next = buttons[0];
+    } else if (owner.number && owner.scope === owner.ready) {
+      const buttons = [...root.querySelectorAll(structure.sectionNext)].filter(
+        visible,
+      );
+      if (buttons.length === 1) owner.next = buttons[0];
     }
     const fill = () =>
       JobsAutomatic.advance({
         root,
         profile,
         action:
-          owner.emailNext &&
+          owner.next &&
           autofillSettings?.autoClickNextPage &&
-          !emailNextPressed
+          lastNextUrl !== owner.url
             ? "next"
             : "fill",
-        target: owner.emailNext,
-        stopBefore: owner.emailNext ? "next" : undefined,
+        target: owner.next,
+        stopBefore: owner.next ? "next" : undefined,
         retry: true,
         setMessage,
         canProceed,
@@ -579,11 +631,10 @@ function oracleRunApplication({
     JobsPageSession?.setAutofill(fill);
     await fill();
   };
-  // An email request can remount the form before the route changes. Once its
-  // Next click was dispatched, leave any retry on this document to the person.
-  const recordEmailNext = (event) => {
-    if (step?.emailNext && event.composedPath().includes(step.emailNext))
-      emailNextPressed = true;
+  // Oracle can remount a form before the route changes. Do not replay Next.
+  const recordNext = (event) => {
+    if (step?.next && event.composedPath().includes(step.next))
+      lastNextUrl = step.url;
   };
   const release = () => {
     if (step && !step.released) {
@@ -620,13 +671,18 @@ function oracleRunApplication({
       scope = ready.closest(".apply-flow-page--one-page") || ready;
       if (
         shown.some((section) => !scope.contains(section)) ||
-        !ready.querySelector(".apply-flow-page-list > :is(li, div)")
+        ![
+          ...ready.querySelectorAll(
+            ".apply-flow-page-list :is(input:not([type=hidden]), textarea, select, button, [role=combobox], [role=checkbox], [role=radio])",
+          ),
+        ].some(visible)
       )
         return;
     } else {
       ready = document.querySelector(structure.ready);
     }
     if (!ready) return;
+    if (number && lastNextUrl !== location.href) lastNextUrl = null;
     // Unnumbered forms may mount under the prior route during sign-in.
     const sameForm =
       root === step?.root &&
@@ -667,12 +723,12 @@ function oracleRunApplication({
       "inert",
     ],
   });
-  document.addEventListener("click", recordEmailNext, true);
+  document.addEventListener("click", recordNext, true);
   window.addEventListener("jobs:locationchange", check);
   const stop = () => {
     stopped = true;
     observer.disconnect();
-    document.removeEventListener("click", recordEmailNext, true);
+    document.removeEventListener("click", recordNext, true);
     window.removeEventListener("jobs:locationchange", check);
     window.removeEventListener("pagehide", stop);
     release();
