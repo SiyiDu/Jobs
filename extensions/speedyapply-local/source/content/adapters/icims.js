@@ -11,6 +11,8 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { inspectIcimsProgress } from "../../../src/custom/icims-progress.js";
+import { accountFieldHolds } from "../../../src/custom/account-observation.js";
+import { icimsPasswordPage } from "../../../src/custom/sign-in-scope.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -555,25 +557,51 @@ async function icimsRunApplication({
   }
   jobsWaitForXPathNodes(
     `//main[@class= '_widget login-id' or @class= '_widget login']`,
-  ).then(() =>
-    jobsAccountStep({
+  ).then(([widget]) => {
+    const hosted = icimsPasswordPage.test(location.href);
+    const username = hosted
+      ? 'main._widget.login form input[name="username"][readonly]'
+      : "#username";
+    const password = hosted
+      ? 'main._widget.login form #password[type="password"]'
+      : "#password";
+    const form =
+      hosted && widget.querySelector('#password[type="password"]')?.form;
+    const current = () => {
+      if (!hosted) return true;
+      const user = jobsStepControl(username);
+      return (
+        !!form?.isConnected &&
+        user?.form === form &&
+        jobsStepControl(password)?.form === form &&
+        accountFieldHolds(user, accountSettings.accountEmail)
+      );
+    };
+    if (!current()) return setMessage("sign-in-yours");
+    return jobsAccountStep({
       email: accountSettings.accountEmail,
       password: accountSettings.accountPassword,
       version: accountSettings.accountVersion || 0,
-      credentialFields: "#username,#password,#email,#auth-entry-email-input",
+      credentialFields: hosted
+        ? `${username},${password}`
+        : "#username,#password,#email,#auth-entry-email-input",
+      button: hosted
+        ? 'main._widget.login form:has(#password[type="password"]) button[type="submit"][name="action"][value="default"][data-action-button-primary="true"]'
+        : undefined,
+      canProceed: current,
       fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
-            { find: `#username`, value: accountSettings.accountEmail },
-            { find: `#password`, value: accountSettings.accountPassword },
+            { find: username, value: accountSettings.accountEmail },
+            { find: password, value: accountSettings.accountPassword },
           ],
           { canProceed, onFields, ...writeOptions },
         ),
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
-    }),
-  );
+    });
+  });
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_LoginPage')]`).then(() =>
     jobsAccountStep({
       email: accountSettings.accountEmail,

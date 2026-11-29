@@ -15,6 +15,7 @@ const phases = {
   "company-queued": ["idle", "等待同公司的前一份申请完成"],
   "application-handoff": ["idle", "已在新标签页继续申请"],
   "signing-in": ["working", "正在登录"],
+  "device-enrollment": ["attention", "请在网页选择是否设置设备快捷登录"],
   "choose-sign-in": ["attention", "请在网页选择登录方式并完成登录"],
   "choose-google": ["attention", "这家上次用 Google，请在网页点 Google 登录"],
   "choose-linkedin": [

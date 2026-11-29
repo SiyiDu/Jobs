@@ -1,6 +1,9 @@
 import { JobsJobMatch } from "./job-match.js";
 import { ultiproHostedOrigin, ultiproTenant } from "./ultipro-account.js";
 
+export const icimsPasswordPage =
+  /^https:\/\/login\.icims\.com\/u\/login\/password\/?(?:[?#].*)?$/;
+
 export function signInPlatform(url) {
   const host = new URL(url).hostname;
   if (/(^|\.)myworkday(?:jobs|site)\.com$/.test(host)) return "workday";

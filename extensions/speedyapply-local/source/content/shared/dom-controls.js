@@ -133,10 +133,7 @@ async function jobsFillAccount(
         canProceed: live,
       });
     else if (value) {
-      if (
-        !overwrite &&
-        /** @type {HTMLInputElement} */ (node.value || autofilled(node))
-      ) {
+      if (node.readOnly || (!overwrite && (node.value || autofilled(node)))) {
         if (accountFieldHolds(node, value)) {
           entered++;
           credentialNodes.push(node);

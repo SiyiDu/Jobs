@@ -1,4 +1,4 @@
-import { signInScope } from "./sign-in-scope.js";
+import { icimsPasswordPage, signInScope } from "./sign-in-scope.js";
 import { clearSignInAttempts } from "./application-run.js";
 import {
   accountRunKey,
@@ -78,6 +78,13 @@ export function createSignInMemory({ local, session, context }) {
           ? "default"
           : "unknown";
     const runKey = accountRunKey(current.applicationId, accountUrl);
+    // The hosted password step follows identification. One default login
+    // attempt here need not create a remembered account choice.
+    const identifiedLogin =
+      !!key &&
+      mode === "unknown" &&
+      (!saved.provider || saved.provider === "email") &&
+      icimsPasswordPage.test(sender.url);
     let flow = {
       ...emptyAccountRun(),
       ...(runKey ? (await session.get(runKey))[runKey] : {}),
@@ -94,6 +101,7 @@ export function createSignInMemory({ local, session, context }) {
       remembered: !!key,
       active: current.active,
       mode,
+      identifiedLogin,
       provider: saved.provider || "",
       version,
       defaultsCurrent:
@@ -172,7 +180,8 @@ export function createSignInMemory({ local, session, context }) {
             ? mode !== "unknown"
             : options.automatic === "register"
               ? !!key && mode === "unknown"
-              : mode === "default";
+              : mode === "default" ||
+                (options.automatic === "login" && identifiedLogin);
       if (!allowed) return { ok: false };
     }
     const at = Number(options.at) || Date.now();

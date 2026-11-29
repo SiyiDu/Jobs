@@ -122,6 +122,14 @@ var jobsAdapterRoutes = [
       steps: [
         "//a[contains(concat(@href,'&'),'?mode=apply&') or contains(concat(@href,'&'),'&mode=apply&') or normalize-space(.)='Apply for this job online']",
       ],
+      continuation: {
+        page: /^https:\/\/login\.icims\.com\/u\/mfa-webauthn-platform-enrollment\/?(?:[?#].*)?$/,
+        action: "continue-entry",
+        manualPhase: "device-enrollment",
+        steps: [
+          'main form button[type="submit"][name="action"][value="snooze-enrollment"]',
+        ],
+      },
     },
     pattern: RegExp(`^https?://[^/?#]+\\.icims\\.(com|eu)/.*`),
   },

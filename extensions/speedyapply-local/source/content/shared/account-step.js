@@ -175,7 +175,9 @@ export async function runAccountStep({
       jobsStepControl(declaration) !== target ||
       !latest.active ||
       (submitting &&
-        (latest.mode !== (name === "register" ? "unknown" : "default") ||
+        ((name === "register"
+          ? latest.mode !== "unknown"
+          : latest.mode !== "default" && !latest.identifiedLogin) ||
           latest.version !== version ||
           latest.defaultsCurrent === false ||
           !defaultCredentials() ||
@@ -316,7 +318,10 @@ export async function runAccountStep({
         activity !== initialActivity)
     )
       return report("create-account");
-    if (!state || (!registering && state.mode === "unknown"))
+    if (
+      !state ||
+      (!registering && state.mode === "unknown" && !state.identifiedLogin)
+    )
       return report("unknown-account");
     if (state.flow?.overridden || activity !== initialActivity)
       return report("manual-account");
