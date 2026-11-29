@@ -430,7 +430,8 @@ export function initializeWorkdayControls() {
             list.scrollTop + list.clientHeight >= list.scrollHeight - 1)
         )
           break;
-        const previous = found;
+        const previous = found,
+          previousTop = list.scrollTop;
         list.scrollTop = rewind
           ? 0
           : Math.min(
@@ -451,11 +452,26 @@ export function initializeWorkdayControls() {
           () => {
             if (loading(node)) return null;
             const items = options(node, { search: true });
-            return items.some(
-              (option, index) =>
-                option.node !== previous[index]?.node ||
-                option.label !== previous[index]?.label,
+            if (!items.length) return null;
+            if (
+              items.length !== previous.length ||
+              items.some(
+                (option, index) =>
+                  option.node !== previous[index]?.node ||
+                  option.label !== previous[index]?.label,
+              )
             )
+              return items;
+            // A virtual list can buffer more rows than fit on screen. Scrolling
+            // within those rows moves the viewport without changing the DOM.
+            if (list.scrollTop === previousTop) return null;
+            const top = list.getBoundingClientRect().top + list.clientTop;
+            const first = items[0].node;
+            const last = items.at(-1).node;
+            return list.contains(first) &&
+              list.contains(last) &&
+              first.getBoundingClientRect().top <= top + 1 &&
+              last.getBoundingClientRect().bottom >= top + list.clientHeight - 1
               ? items
               : null;
           },

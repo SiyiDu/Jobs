@@ -278,6 +278,55 @@ test("exact option below the visible list viewport is selected directly from DOM
   }
 });
 
+test("a buffered Workday catalog can scroll through unchanged rows to reach the exact major", async () => {
+  const h = setup();
+  try {
+    const list = h.w.document.createElement("div");
+    list.dataset.automationId = "activeListContainer";
+    h.root.append(list);
+    const labels = Array.from({ length: 26 }, (_, i) => `Subject ${i + 1}`);
+    labels[0] = "Applied Astronomy";
+    labels[16] = "Astronomy";
+    Object.defineProperties(list, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: labels.length * 30 },
+    });
+    list.getBoundingClientRect = () => ({ top: 0, bottom: 100 });
+    function appendRows(start, end) {
+      labels.slice(start, end).forEach((label, offset) => {
+        const row = h.option(label, list);
+        row.getBoundingClientRect = () => {
+          const top = (start + offset) * 30 - list.scrollTop;
+          return { top, bottom: top + 30 };
+        };
+      });
+    }
+    const input = h.w.document.querySelector("#major input");
+    let searches = 0;
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      searches++;
+      appendRows(0, 10);
+    });
+    list.addEventListener("scroll", () => {
+      if (list.children.length === 10) appendRows(10, 11);
+      if (
+        list.scrollTop + list.clientHeight >= 330 &&
+        list.children.length === 11
+      )
+        appendRows(11, 20);
+    });
+    assert.equal(await choose(h, "Astronomy"), input);
+    assert.deepEqual(h.clicks, ["Astronomy"]);
+    assert.deepEqual(Array.from(h.w.JobsWorkdayControls.value(input)), [
+      "Astronomy",
+    ]);
+    assert.equal(searches, 1);
+  } finally {
+    h.close();
+  }
+});
+
 test("a checked option without a committed pill is not reported as successful", async () => {
   const h = setup();
   try {
