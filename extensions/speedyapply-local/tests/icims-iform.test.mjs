@@ -1,7 +1,9 @@
 import { fixtureAnswers } from "./helpers/fixture-provider.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { JSDOM } from "jsdom";
+import { panelWorker } from "./helpers/panel-worker.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import {
@@ -306,6 +308,92 @@ test("ambiguous or stale portal progress permits filling without a click", async
     assert.equal(f.submits(), 0);
     assert.ok(f.phases.includes("page-complete"));
   }
+});
+
+test("a filled IForm can review the posting's drafts without a form counter or cached job", async (t) => {
+  const f = fixture(
+    t,
+    field("First Name", '<input required value="Example">'),
+    {
+      path: "/forms?form=example",
+      portal: {
+        forms: "",
+        step: "4 of 4",
+        sectionName: "Portal Specific Forms",
+      },
+    },
+  );
+  const h = panelWorker({
+    send: async (_id, message, target) => {
+      assert.equal(message.type, "jobs:document-check");
+      if (target.documentId === h.page.documentId)
+        return { active: true, url: portalUrl };
+      assert.equal(target.documentId, "form-document");
+      return { active: true, url: f.w.location.href };
+    },
+  });
+  h.tabs.get(1).url = portalUrl;
+  h.chrome.runtime.onConnect = { addListener() {} };
+  const sender = {
+    ...h.page,
+    frameId: 2,
+    documentId: "form-document",
+    url: f.w.location.href,
+  };
+  const worker = vm.createContext({
+    chrome: h.chrome,
+    URL,
+    setTimeout,
+    clearTimeout,
+    JobsTabProfiles: { verify: async () => ({ id: "fixture", profile: {} }) },
+  });
+  for (const name of [
+    "src/custom/job-match-rules.js",
+    "src/custom/job-match.js",
+    "src/custom/automatic-background.js",
+    "src/custom/draft-journal.js",
+    "src/custom/draft-background.js",
+    "source/background-api.js",
+  ])
+    vm.runInContext(await read(name), worker);
+  for (const name of ["draft-checklist", "draft-review"])
+    f.w.eval(await read("src/custom/" + name + ".js"));
+  const send = f.w.chrome.runtime.sendMessage;
+  const reads = [];
+  f.w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type !== "jobs:drafts") return send(message);
+    const response = await h.call(message, sender);
+    reads.push(response.error || message.action);
+    return response;
+  };
+  await f.run();
+  assert.deepEqual(
+    { phase: f.phases.at(-1), reads, clicks: f.submits() },
+    {
+      phase: "page-complete",
+      reads: ["read", "read"],
+      clicks: 0,
+    },
+  );
+
+  const draft = {
+    key: "earlier",
+    question: "Why this role?",
+    answer: "Example",
+  };
+  const parent = { ...h.page, url: portalUrl };
+  await h.call(
+    { type: "storeJobDetails", title: "Example role", appUrl: portalUrl },
+    parent,
+  );
+  await h.call({ type: "jobs:drafts", action: "put", items: [draft] }, parent);
+  await h.call({ type: "storeJobDetails", appUrl: sender.url }, sender);
+  assert.equal(h.storage.job_1.title, "Example role");
+  assert.equal(h.storage.job_1.appUrl, portalUrl);
+  assert.deepEqual(
+    (await h.call({ type: "jobs:drafts", action: "read" }, sender)).data.items,
+    [draft],
+  );
 });
 
 test("worker requires the exact IForm document, current tab and unambiguous portal", async (t) => {

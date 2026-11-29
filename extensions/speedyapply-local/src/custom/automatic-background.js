@@ -1,5 +1,6 @@
 import { canReadAccount } from "../../source/account-access.js";
 import { applicationSender } from "./application-sender.js";
+import { icimsFormJobUrl } from "./public-job-url.js";
 import { stableStringify } from "./stable-value.js";
 import {
   ANSWER_PROTOCOL,
@@ -86,7 +87,9 @@ export function initializeAutomaticBackground() {
       return {
         bound,
         job,
-        url,
+        // The nested IForm has no posting ID. Use its portal for the checklist
+        // and answer requests; current() still verifies the exact form URL.
+        url: icimsFormJobUrl({ ...sender, url, tab }) || url,
         async verify() {
           const after = await JobsTabProfiles.verify(sender);
           if (stableStringify(after) !== snapshot)

@@ -1,5 +1,6 @@
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { applicationSender } from "../src/custom/application-sender.js";
+import { icimsFormJobUrl } from "../src/custom/public-job-url.js";
 import { icimsIformStep } from "../src/custom/icims-progress.js";
 import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
 import { ANSWER_PROTOCOL } from "../src/custom/answer-proof.js";
@@ -153,6 +154,7 @@ export async function handle(message, sender) {
       !/^https?:\/\//.test(message.appUrl)
     )
       throw Error("Invalid job URL");
+    const appUrl = icimsFormJobUrl(sender) || message.appUrl;
     const key = "job_" + id;
     const previous =
       /** @type {{appUrl:string,title:string,description:string,company?:string}|undefined} */ (
@@ -161,21 +163,17 @@ export async function handle(message, sender) {
     // Receipt metadata can arrive before asynchronous attempt persistence.
     // Keep the original posting context intact; panel readers expose it only
     // after matching this tab's recent attempt to both URLs.
-    if (
-      previous &&
-      workdayReceiptMatchesAttempt(message.appUrl, previous.appUrl)
-    )
+    if (previous && workdayReceiptMatchesAttempt(appUrl, previous.appUrl))
       return { ok: true };
-    const sameJob =
-      previous && JobsJobMatch.same(previous.appUrl, message.appUrl);
+    const sameJob = previous && JobsJobMatch.same(previous.appUrl, appUrl);
     // Opening another posting in this tab ends the earlier attempt's window
     // for an unattributed receipt.
     const attempt = await readSubmitAttempt(id);
     if (
       attempt &&
-      JobsJobMatch.key(message.appUrl) &&
-      !JobsJobMatch.same(attempt.jobUrl, message.appUrl) &&
-      !sameReceiptPosting(attempt.jobUrl, message.appUrl)
+      JobsJobMatch.key(appUrl) &&
+      !JobsJobMatch.same(attempt.jobUrl, appUrl) &&
+      !sameReceiptPosting(attempt.jobUrl, appUrl)
     )
       await forgetSubmitAttempt(id);
     await JobsPrivateSession.commit(epoch, {
@@ -192,7 +190,7 @@ export async function handle(message, sender) {
         company: String(
           message.company || (sameJob && previous.company) || "",
         ).slice(0, 200),
-        appUrl: message.appUrl,
+        appUrl,
       },
     });
     return { ok: true };
