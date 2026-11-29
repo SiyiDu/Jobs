@@ -355,7 +355,7 @@ def pin(c, history_id, case_ref=None):
     elif isinstance(case_ref, str) and re.fullmatch(r'notes/[\w./-]+\.md', case_ref):
         c.execute('INSERT OR REPLACE INTO browser_diagnostic_pins VALUES(?,?)', (history_id, case_ref))
     else:
-        raise ValueError('A workspace diagnostic case path is required')
+        raise ValueError('Expected a notes/...md path for case_ref')
 
 
 class Diagnostics:

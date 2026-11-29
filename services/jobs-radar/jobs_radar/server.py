@@ -163,7 +163,7 @@ def create_server(store, origin=None):
 
     @server.tool(annotations=write)
     def retain_browser_diagnostic(history_id: str, case_ref: str | None = None) -> dict[str, Any]:
-        """Pin a redacted diagnostic run to an unresolved notes/...md case. Omit case_ref only after its fix is verified to release the retention hold."""
+        """Keep a diagnostic run past normal expiry. Pass its archive ID and a case_ref such as notes/open-items.md. Omit case_ref to release the hold after resolution."""
         require('applications:write')
         return diagnostics.retain(history_id, case_ref)
 

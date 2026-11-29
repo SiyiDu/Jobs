@@ -25,11 +25,11 @@ For an actual application run, use the installed `jobs-apply` skill. Resolve its
 
 When a specific investigation needs a personal fact, obtain it from the application's bound server Profile with native `get_profiles`; keep it in memory only while needed. The contract excludes credentials and attachment binary data. Missing access is a blocker, not a reason to reconstruct facts from recovery archives. Later user corrections win. Keep unknown answers unresolved. Terms consent follows the standing `terms` preference in `services/jobs-radar/jobs_radar/answer-policy.json`, which includes employer terms such as non-compete, arbitration and repayment agreements; only payments and commitments outside it stay unresolved.
 
-## Fixing bugs
+## Investigating and fixing bugs
 
-The user reports problems as they meet them during applications. Fix from the live page: read the page and the plugin's state for that document (a `get_browser_pages` snapshot gives each field's ledger outcome), read the code involved, find the mechanism, fix it generally, add a synthetic regression test and deliver it. The commit and the test are the record. Do not write case files or maintain a bug index. When the page is already gone, `get_browser_history` and `get_page_outcomes` hold the plugin's decisions for that run; read the index's `uploadHealth` when a run is missing.
+For a diagnosis or assessment, report the findings and what remains uncertain. For a live form, check the page, its field outcomes in `get_browser_pages`, and the relevant code. If the page has closed, use `get_browser_history` and `get_page_outcomes`. Check `uploadHealth` if a run is missing. Preserve the live form.
 
-A problem that cannot be fixed now is one line in `notes/open-items.md`, deleted when fixed. Preserve the live form; never refresh or resubmit to obtain evidence. Keep personal answers and secrets out of commits, tests and notes. Wrong critical answers and duplicate submissions come first, then blocked flows, then friction.
+When the user asks for a fix, resolve the cause, add a synthetic regression test and deliver the fix. The commit and test record the repair. If a requested fix must wait, keep one line in `notes/open-items.md` until it is fixed. Never refresh or resubmit to obtain evidence. Keep personal answers and secrets out of commits, tests and notes. Wrong critical answers and duplicate submissions come first, then blocked flows, then friction.
 
 ## Changing the autofill code or the service
 
