@@ -27,7 +27,7 @@ When a specific investigation needs a personal fact, obtain it from the applicat
 
 ## Investigating and fixing bugs
 
-For a diagnosis or assessment, report the findings and what remains uncertain. For a live form, check the page, its field outcomes in `get_browser_pages`, and the relevant code. If the page has closed, use `get_browser_history` and `get_page_outcomes`. Check `uploadHealth` if a run is missing. Preserve the live form.
+When the user reports a bug, trace the symptom to the decision or code path that caused it. Give the cause and its evidence. If available evidence runs out, say where the trace stops and what evidence is missing. For a live form, use the field outcomes in `get_browser_pages` and the relevant code. If the page has closed, use `get_browser_history` and `get_page_outcomes`. Check `uploadHealth` if a run is missing. Preserve the live form.
 
 When the user asks for a fix, resolve the cause, add a synthetic regression test and deliver the fix. The commit and test record the repair. If a requested fix must wait, keep one line in `notes/open-items.md` until it is fixed. Never refresh or resubmit to obtain evidence. Keep personal answers and secrets out of commits, tests and notes. Wrong critical answers and duplicate submissions come first, then blocked flows, then friction.
 
