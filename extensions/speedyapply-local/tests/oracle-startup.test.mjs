@@ -334,7 +334,7 @@ for (const urlFirst of [true, false]) {
 for (const autoNext of [true, false])
   test(`Oracle waits for controls inside a rendered section and respects auto-next=${autoNext}`, async (t) => {
     const section =
-      '<div class="apply-flow-section" data-section-number="1"><ul class="apply-flow-page-list"><li class="block"><input type="hidden"><span hidden><input></span></li></ul></div>';
+      '<div class="apply-flow-section" data-section-number="1"><ul class="apply-flow-page-list"><li class="block apply-flow-block--personal-information-basic"><input type="hidden"><span hidden><input></span></li><li><label>Address<input name="addressLine1"></label></li></ul></div>';
     const markup =
       '<main id="main"><apply-flow-section id="presection-1"><div class="apply-flow-section" data-section-number="1"><input type="file"></div></apply-flow-section>' +
       section +

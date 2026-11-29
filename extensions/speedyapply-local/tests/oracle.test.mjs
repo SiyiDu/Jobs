@@ -990,6 +990,21 @@ test("Oracle contact selects the Profile city and state from same-code postal re
     null,
   );
   assert.equal(pick(["91234, Cedar Bay, CA, Canada"]), null);
+  const fromPage = f.w.JobsProfileAnswers.knownSpec(
+    "ZIP Code",
+    address.postalCode,
+    {
+      geography: { kind: "postalCode", ...address },
+    },
+  );
+  for (const rule of [spec, fromPage]) {
+    assert.equal(rule.equals("91234, Cedar Bay, West County, CA, USA"), true);
+    assert.equal(
+      rule.equals("91234, Cedar Bay, West County, CA, Canada"),
+      false,
+    );
+    assert.equal(rule.equals("91234, Cedar Bay, West County, NY, USA"), false);
+  }
 });
 
 test("Oracle street writes wait for the framework to acknowledge a delayed address", async (t) => {

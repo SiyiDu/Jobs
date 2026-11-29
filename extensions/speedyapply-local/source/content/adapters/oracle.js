@@ -669,15 +669,7 @@ function oracleRunApplication({
       if (matching.length !== 1) return;
       ready = matching[0];
       scope = ready.closest(".apply-flow-page--one-page") || ready;
-      if (
-        shown.some((section) => !scope.contains(section)) ||
-        ![
-          ...ready.querySelectorAll(
-            ".apply-flow-page-list :is(input:not([type=hidden]), textarea, select, button, [role=combobox], [role=checkbox], [role=radio])",
-          ),
-        ].some(visible)
-      )
-        return;
+      if (shown.some((section) => !scope.contains(section))) return;
     } else {
       ready = document.querySelector(structure.ready);
     }
@@ -690,6 +682,24 @@ function oracleRunApplication({
       ready === step.ready &&
       number === step.number;
     if (sameForm && (location.href === step.url || !step.awaitingRoute)) return;
+    if (number) {
+      // Contact and address blocks mount independently. When the section
+      // declares a contact form, its siblings cannot signal that it is ready.
+      const list = ready.querySelector(".apply-flow-page-list");
+      const contact = list?.querySelector(
+        ".apply-flow-block--personal-information-basic",
+      );
+      const form = contact && visible(contact) ? contact : list;
+      if (
+        !form ||
+        ![
+          ...form.querySelectorAll(
+            'input:not([type="hidden"]),textarea,select,button,[role="combobox"],[role="checkbox"],[role="radio"]',
+          ),
+        ].some(visible)
+      )
+        return;
+    }
     const awaitingRoute =
       !number && !!step && !sameForm && step.url === location.href;
     release();

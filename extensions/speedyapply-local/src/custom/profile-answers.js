@@ -471,36 +471,29 @@ export function initializeProfileAnswers() {
     }
     function knownSpec(question, value, context = {}) {
       const rule = classify(question);
-      if (["city", "postalCode"].includes(context.geography?.kind)) {
-        const spec = literalSpec("geography", value),
-          facts = context.geography;
-        if (!spec) return null;
-        const key = (text) =>
-          String(text ?? "")
-            .normalize("NFKC")
-            .toLowerCase()
-            .replace(/\s+/g, " ")
-            .trim();
-        return {
-          ...spec,
-          query: value,
-          equals: (label, answer) => {
-            if (key(label) === key(answer)) return true;
-            const parts = String(label)
-              .split(",")
-              .map((part) => part.trim());
-            if (parts.length < 2 || key(parts[0]) !== key(answer)) return false;
-            if (!facts.state || key(parts.at(-1)) !== key(facts.state))
-              return false;
-            if (facts.kind === "postalCode")
+      const geography = context.geography;
+      if (geography?.kind === "postalCode")
+        return (
+          postalPlaceSpec({ ...geography, postalCode: value }) ||
+          literalSpec("geography", value)
+        );
+      if (geography?.kind === "city") {
+        const spec = literalSpec("geography", value);
+        return (
+          spec && {
+            ...spec,
+            query: value,
+            equals: (label, answer) => {
+              const parts = String(label).split(",").map(normalize);
               return (
-                parts.length >= 3 &&
-                !!facts.city &&
-                key(parts[1]) === key(facts.city)
+                parts[0] === normalize(answer) &&
+                (parts.length === 1 ||
+                  (!!geography.state &&
+                    parts.at(-1) === normalize(geography.state)))
               );
-            return true;
-          },
-        };
+            },
+          }
+        );
       }
       if (rule?.educationField === "school") return schoolSpec(value);
       if (rule?.educationField === "fieldOfStudy")
@@ -632,19 +625,20 @@ export function initializeProfileAnswers() {
             normalize(parts[1]) !== normalize(address.city)
           )
             return false;
-          // Oracle can include a county between city and state. A catalog
-          // that ends in a country must still agree with the Profile country.
-          if (JobsOptionMatch.pick([parts[2]], region))
+          // A place can include intermediate administrative levels before its
+          // region and a country after it. Check every known endpoint.
+          const levels = parts.slice(2);
+          if (levels.some((level) => !level)) return false;
+          return levels.some((level, index) => {
+            if (!JobsOptionMatch.pick([level], region)) return false;
+            const suffix = levels.slice(index + 1).join(", ");
             return (
-              parts.length === 3 ||
-              !nation ||
-              !!JobsOptionMatch.pick([parts.slice(3).join(", ")], nation)
+              !suffix ||
+              (nation
+                ? !!JobsOptionMatch.pick([suffix], nation)
+                : !!country(suffix, { exact: true }))
             );
-          return (
-            parts.length === 4 &&
-            !!parts[2] &&
-            !!JobsOptionMatch.pick([parts[3]], region)
-          );
+          });
         },
       };
     }
