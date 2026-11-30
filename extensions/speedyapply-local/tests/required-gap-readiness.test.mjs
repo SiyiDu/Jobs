@@ -142,6 +142,34 @@ test("a late readiness callback still sends a stable required checkbox gap to AI
   }
 });
 
+test("an Oracle picker loading its own value does not starve unrelated questions", async () => {
+  const h = setup(
+    '<div class="input-row"><div class="cx-select-container"><div class="cx-select--loading" role="progressbar" aria-busy="true"></div></div></div>' +
+      '<label>Preferred shift<select required><option value=""></option><option>Day</option><option>Night</option></select></label>' +
+      '<label>Preferred location<select required><option value=""></option><option>North</option><option>South</option></select></label>',
+    "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1/apply/section/1",
+  );
+  try {
+    h.delayPoll();
+    await h.run();
+    assert.deepEqual(
+      Array.from(
+        h.requests.flatMap((request) =>
+          Array.from(request.fields, (field) => field.question),
+        ),
+      ),
+      ["Preferred shift", "Preferred location"],
+    );
+    assert.equal(h.clicks(), 0);
+    assert.equal(h.reader.state().busy, true);
+    assert.equal(h.reader.state().ready, false);
+    h.root.querySelector('[role="progressbar"]').remove();
+    assert.equal(h.reader.state().busy, false);
+  } finally {
+    h.close();
+  }
+});
+
 for (const scenario of ["required", "invalid-optional", "optional-only"])
   test(`readiness timeout leaves valid optional blanks out of review: ${scenario}`, async () => {
     const h = setup(

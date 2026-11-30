@@ -1,6 +1,7 @@
 import { canReadAccount } from "../../source/account-access.js";
 import { applicationSender } from "./application-sender.js";
 import { icimsFormJobUrl } from "./public-job-url.js";
+import { oracleAnswerPosting } from "./oracle-site.js";
 import { stableStringify } from "./stable-value.js";
 import {
   ANSWER_PROTOCOL,
@@ -18,7 +19,7 @@ export function initializeAutomaticBackground() {
   initialized = true;
   (() => {
     const requests = new Map();
-    async function context(sender) {
+    async function context(sender, { postingDetails = false } = {}) {
       sender = await applicationSender(sender);
       if (!sender) throw Error("申请页面已变化，请重新开始");
       const bound = await JobsTabProfiles.verify(sender);
@@ -78,15 +79,19 @@ export function initializeAutomaticBackground() {
             "job_" + sender.tab.id
           ]
         );
-      const job =
+      const matched =
         cached?.appUrl &&
         (JobsJobMatch.same(cached.appUrl, url) ||
           (frameId > 0 && JobsJobMatch.same(cached.appUrl, tab.url)))
           ? cached
           : null;
+      const posting = postingDetails ? await oracleAnswerPosting(url) : null;
+      if (posting) await current();
       return {
         bound,
-        job,
+        job: posting
+          ? { ...matched, ...posting, title: posting.title || matched?.title }
+          : matched,
         // The nested IForm has no posting ID. Use its portal for the checklist
         // and answer requests; current() still verifies the exact form URL.
         url: icimsFormJobUrl({ ...sender, url, tab }) || url,
@@ -164,7 +169,9 @@ export function initializeAutomaticBackground() {
         if (requests.has(sender.tab.id)) throw Error("本页已有 Luna 请求");
         requests.set(sender.tab.id, true);
         try {
-          const operation = await context(sender),
+          const operation = await context(sender, {
+              postingDetails: !accountConsent,
+            }),
             { bound, job } = operation;
           if (
             !bound ||

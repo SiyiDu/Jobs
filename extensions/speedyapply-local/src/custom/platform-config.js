@@ -1292,6 +1292,15 @@ export function initializePlatformConfig() {
     const oracle = Object.freeze({
       id: "oracle",
       selectors: oracleCheckGroup,
+      // This skeleton replaces one picker while its initial value loads.
+      loadingField(node) {
+        const picker = node.closest(".cx-select-container");
+        return node.matches(".cx-select--loading") &&
+          picker &&
+          !picker.querySelector("input")
+          ? picker
+          : null;
+      },
       choiceGroup(node, ctx) {
         if (!node.matches(oracleCheckGroup)) return null;
         const controls = [

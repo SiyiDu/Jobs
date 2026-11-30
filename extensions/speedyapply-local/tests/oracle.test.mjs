@@ -699,6 +699,113 @@ test("Oracle finite-menu misses return without typing or waiting for remote sear
   assert(Date.now() - start < 1000);
 });
 
+test("Oracle searches a declared remote picker past its default catalog", async (t) => {
+  const f = fixture(t, grid("catalogItem", "Subject"));
+  const input = menu(f, ["Applied Mechanics"], { listbox: true });
+  input.parentElement.parentElement.setAttribute(
+    "data-bind",
+    "react: { props: { getOptions: getOptions } }",
+  );
+  const terms = [];
+  input.addEventListener("input", () => {
+    terms.push(input.value);
+    const list = f.doc.getElementById(input.getAttribute("aria-controls"));
+    const option = list.firstElementChild.cloneNode();
+    option.textContent = "Mechanics";
+    option.onclick = () => {
+      input.value = option.textContent;
+      input.setAttribute("aria-expanded", "false");
+      input.closest(".input-row").classList.add("input-row--filled");
+      list.remove();
+    };
+    list.replaceChildren(option);
+  });
+  assert.equal(await chooseAnswer(input, "Mechanics"), input);
+  assert.deepEqual(terms, ["Mechanics"]);
+  assert.equal(f.reader.scan()[0].raw, "Mechanics");
+});
+
+test("Oracle accepts a selected model with a retired field error and preserves real validation", async (t) => {
+  const f = fixture(t, grid("contentItemId", "Qualification"));
+  const input = menu(f, ["Certificate"], { listbox: true });
+  const box = input.closest(".input-row");
+  input.setAttribute("aria-invalid", "true");
+  input.setAttribute("aria-describedby", input.id + "-error");
+  input.addEventListener("click", () => {
+    f.doc.querySelector('[role="option"]').addEventListener("click", () => {
+      const clear = f.doc.createElement("button");
+      clear.id = input.id + "-reset-button";
+      input.parentElement.append(clear);
+    });
+  });
+  assert.equal(f.reader.scan()[0].public.invalid, true);
+  assert.equal(await chooseAnswer(input, "Certificate"), input);
+  assert.equal(f.reader.state().ready, true);
+  const error = f.doc.createElement("p");
+  error.id = input.id + "-error";
+  error.className = "input-row__validation";
+  error.textContent = "Check this selection";
+  box.append(error);
+  assert.equal(f.reader.scan()[0].public.invalid, true);
+  error.remove();
+  box.classList.add("input-row--invalid");
+  assert.equal(f.reader.scan()[0].public.invalid, true);
+});
+
+test("Oracle reads a restored half date and uses the year's own toggle when the month is filled", async (t) => {
+  const f = fixture(
+    t,
+    '<div class="input-row"><label class="input-row__label">Start Date</label>' +
+      ["month", "year"]
+        .map((part) => {
+          const id = part + "-startDate-1";
+          return `<div class="cx-select-container"><input id="${id}" name="startDate" role="combobox" class="cx-select-input" aria-expanded="false" aria-controls="${id}-listbox">
+        <button type="button" id="${id}-toggle-button" aria-controls="${id}-listbox"></button></div>`;
+        })
+        .join("") +
+      "</div>",
+  );
+  const [month, year] = f.doc.querySelectorAll("input");
+  month.value = "June";
+  month.insertAdjacentHTML(
+    "afterend",
+    `<button id="${month.id}-reset-button"></button>`,
+  );
+  assert.deepEqual(
+    Array.from(f.reader.scan(), (r) => r.raw),
+    ["June", ""],
+  );
+  const toggle = f.doc.getElementById(year.id + "-toggle-button");
+  let openings = 0;
+  toggle.onclick = () => {
+    const id = year.getAttribute("aria-controls");
+    if (f.doc.getElementById(id)) {
+      f.doc.getElementById(id).remove();
+      year.setAttribute("aria-expanded", "false");
+      return;
+    }
+    openings++;
+    year.setAttribute("aria-expanded", "true");
+    year.insertAdjacentHTML(
+      "afterend",
+      `<div role="listbox" id="${id}"><div role="option">2024</div></div>`,
+    );
+    f.doc.querySelector('[role="option"]').onclick = () => {
+      year.value = "2024";
+      toggle.click();
+    };
+  };
+  const options = await f.w.JobsOracleControls.readOptions(year);
+  assert.equal(options[0].label, "2024");
+  assert.equal(year.getAttribute("aria-expanded"), "false");
+  assert.equal(await chooseAnswer(year, "2024"), year);
+  assert.deepEqual(
+    Array.from(f.reader.scan(), (r) => r.raw),
+    ["June", "2024"],
+  );
+  assert.equal(openings, 2);
+});
+
 test("Oracle resumes a matching education editor and adds only missing employment records", async (t) => {
   const tile = (a, b) =>
     `<article class="apply-flow-profile-item-tile"><div class="apply-flow-profile-item-tile__summary"><div class="apply-flow-profile-item-tile__summary-title">${a}</div><div class="apply-flow-profile-item-tile__summary-subtitle">${b}</div></div><button class="apply-flow-profile-item-tile__edit-item-icon"></button></article>`;

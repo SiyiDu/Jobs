@@ -258,6 +258,97 @@ test("reusing a tab for a new job cannot send the previous employer context to A
   );
   assert.equal(calendar.dateAnswerFormat, "YYYY-MM-DD");
 });
+test("Oracle sends the current requisition's qualifications from a direct application step", async () => {
+  const base =
+    "https://example.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_8/job/";
+  const url = base + "114/apply/section/2?session=private";
+  const profile = { profileName: "Test" };
+  let listener,
+    payload,
+    itemId = "114",
+    cachedJob = { appUrl: base + "113", description: "Previous job" };
+  const chrome = {
+    runtime: {
+      id: "jobs",
+      onMessage: { addListener: (fn) => (listener = fn) },
+    },
+    tabs: { get: async () => ({ id: 1, url }) },
+    storage: { session: { get: async () => ({ job_1: cachedJob }) } },
+  };
+  let request;
+  const ctx = vm.createContext({
+    chrome,
+    URL,
+    AbortSignal,
+    fetch: async (endpoint, init) => {
+      request = { endpoint, init };
+      return {
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              Id: itemId,
+              Title: "Test role",
+              ExternalDescriptionStr: "<p>Overview</p>",
+              ExternalResponsibilitiesStr: "<p>Role responsibilities</p>",
+              ExternalQualificationsStr:
+                "<ul><li>Education &amp; experience required</li></ul>",
+            },
+          ],
+        }),
+      };
+    },
+    JobsProfileAnswers: {
+      signature: JSON.stringify,
+      today: () => "2030-05-19",
+    },
+    JobsTabProfiles: { verify: async () => ({ id: "test", profile }) },
+    JobsSync: {
+      generateAnswer: async (data) => {
+        payload = data;
+        return { answers: [] };
+      },
+    },
+  });
+  vm.runInContext(matchCode + "\n" + source, ctx);
+  const answer = () =>
+    new Promise((resolve) =>
+      listener(
+        {
+          type: "jobs:auto-answers",
+          profileStamp: JSON.stringify(profile),
+          fields: [],
+        },
+        { id: "jobs", tab: { id: 1, url }, url, frameId: 0 },
+        resolve,
+      ),
+    );
+  assert((await answer()).data);
+  assert.equal(request.endpoint.origin, new URL(url).origin);
+  assert.equal(
+    request.endpoint.pathname,
+    "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails",
+  );
+  assert.equal(
+    request.endpoint.searchParams.get("finder"),
+    'ById;Id="114",siteNumber=CX_8',
+  );
+  assert.equal(request.endpoint.searchParams.has("session"), false);
+  assert.equal(request.init.credentials, "omit");
+  assert.equal(payload.jobUrl, base + "114");
+  assert.equal(
+    payload.jobDescription,
+    "Education & experience required\n\nOverview\n\nRole responsibilities",
+  );
+  // A stale response must not replace the current posting or borrow a previous job.
+  itemId = "113";
+  assert((await answer()).data);
+  assert.equal(payload.jobDescription, "");
+  cachedJob = { appUrl: base + "114", description: "Current overview" };
+  assert((await answer()).data);
+  assert.equal(payload.jobDescription, "Current overview");
+});
+
 test("Luna accepts an active ATS iframe without observation registration and rejects unrelated frames", async () => {
   const profile = { profileName: "Intern" },
     bound = { id: "intern", profile };

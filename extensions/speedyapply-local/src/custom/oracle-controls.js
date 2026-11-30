@@ -46,8 +46,55 @@ export function initializeOracleControls() {
     const list = (node) =>
       node.ownerDocument.getElementById(node.getAttribute("aria-controls"));
     const datePart = (node) => /^(month|year)-/.test(node.id);
+    function pickerButton(node, suffix) {
+      const button = node.ownerDocument.getElementById(node.id + suffix);
+      return button?.matches("button") &&
+        node.closest(".cx-select-container")?.contains(button)
+        ? button
+        : null;
+    }
+    function toggle(node) {
+      const button = pickerButton(node, "-toggle-button");
+      return button?.getAttribute("aria-controls") ===
+        node.getAttribute("aria-controls")
+        ? button
+        : null;
+    }
+    function close(node, canProceed) {
+      if (!JobsPageActions.live(canProceed) || !node.isConnected) return;
+      const button = toggle(node);
+      if (button && node.getAttribute("aria-expanded") === "true")
+        JobsPageActions.click(button);
+      else node.blur();
+    }
+    function invalid(node) {
+      const box = owner(node);
+      if (box?.classList.contains("input-row--invalid")) return true;
+      if (node.getAttribute("aria-invalid") !== "true") return false;
+      // The inner React picker can retain its old invalid flag after the
+      // form model accepts the selection and removes its validation message.
+      return !(
+        box?.classList.contains("input-row--filled") &&
+        text(node.value) &&
+        node.getAttribute("aria-expanded") === "false" &&
+        pickerButton(node, "-reset-button") &&
+        !box.querySelector(".input-row__validation") &&
+        node.validity?.valid &&
+        !node.hasAttribute("aria-errormessage") &&
+        node
+          .getAttribute("aria-describedby")
+          ?.split(/\s+/)
+          .includes(node.id + "-error") &&
+        !node.ownerDocument.getElementById(node.id + "-error")
+      );
+    }
     // Remote searches: their list is filled by typing a term.
     const remote = (node) =>
+      /\bgetOptions\s*:/.test(
+        node
+          .closest(".cx-select-container")
+          ?.parentElement?.getAttribute("data-bind") || "",
+      ) ||
       ["educationalEstablishment", "city", "postalCode", "skills"].includes(
         node.name,
       );
@@ -134,8 +181,10 @@ export function initializeOracleControls() {
       // Oracle's filled class belongs to the model, unlike temporary search text.
       return owner(node)?.classList.contains("input-row--filled") ||
         (datePart(node) &&
-          normal(state.committedValue) &&
-          normal(state.committedValue) === normal(node.value))
+          ((normal(state.committedValue) &&
+            normal(state.committedValue) === normal(node.value)) ||
+            (node.getAttribute("aria-expanded") === "false" &&
+              pickerButton(node, "-reset-button"))))
         ? text(node.value)
         : "";
     }
@@ -170,9 +219,7 @@ export function initializeOracleControls() {
           node.getAttribute("aria-required") === "true" ||
           !!label?.classList.contains("input-row__label--required"),
         requiredKnown: !!box || node.hasAttribute("aria-required"),
-        invalid:
-          node.getAttribute("aria-invalid") === "true" ||
-          !!box?.classList.contains("input-row--invalid"),
+        invalid: invalid(node),
         supported:
           !node.disabled &&
           !node.readOnly &&
@@ -185,32 +232,41 @@ export function initializeOracleControls() {
           : {}),
       };
     }
-    async function open(node, canProceed) {
+    async function open(node, canProceed, allowEmpty = false) {
       canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !JobsPageActions.live(canProceed) ||
-        !node.isConnected ||
-        node.disabled ||
-        node.readOnly
-      )
-        return false;
+      const current = () =>
+        JobsPageActions.live(canProceed) &&
+        node.isConnected &&
+        !node.disabled &&
+        !node.readOnly;
+      if (!current()) return false;
       record(node);
       if (node.getAttribute("aria-expanded") !== "true") {
-        node.focus();
-        JobsPageActions.click(node);
+        const button = toggle(node);
+        if (button) JobsPageActions.click(button);
+        else {
+          node.focus();
+          if (node.getAttribute("aria-expanded") !== "true")
+            JobsPageActions.click(node);
+        }
       }
-      return !!(await JobsDOMWait.until(
+      const ready = await JobsDOMWait.until(
         () =>
-          JobsPageActions.live(canProceed) &&
-          node.isConnected &&
-          node.getAttribute("aria-expanded") === "true" &&
-          list(node) &&
-          list(node).getAttribute("aria-busy") !== "true" &&
-          // Fixed catalogs mount their empty grid before rendering its cells.
-          // Remote catalogs may stay empty until a search term is entered.
-          (remote(node) || options(node).length > 0),
-        { root: node.ownerDocument, timeout: 5000 },
-      ));
+          !current() ||
+          (node.getAttribute("aria-expanded") === "true" &&
+            list(node) &&
+            list(node).getAttribute("aria-busy") !== "true" &&
+            // Fixed catalogs mount their empty grid before rendering its cells.
+            // Remote catalogs may stay empty until a search term is entered.
+            (allowEmpty || options(node).length > 0)),
+        // Oracle may schedule list rendering behind a throttled background
+        // timer. A DOM mutation still resolves this wait immediately.
+        {
+          root: node.ownerDocument,
+          timeout: node.ownerDocument.hidden && toggle(node) ? 65000 : 5000,
+        },
+      );
+      return !!ready && current();
     }
     // Observe the response to this query, not a guessed debounce duration.
     async function search(node, term, canProceed, found) {
@@ -270,37 +326,43 @@ export function initializeOracleControls() {
       { answer } = /** @type {{answer?: string}} */ ({}),
     ) {
       canProceed = JobsPageActions.guard(canProceed);
-      if (!(await open(node, canProceed))) return [];
-      const labels = () =>
-        options(node).map(({ value, label }) => ({ value, label }));
-      if (
+      const searchable =
         remote(node) &&
         !node.matches(".cx-select-input--auto-suggest") &&
-        text(answer)
-      ) {
-        try {
-          const ready = await search(
-            node,
-            answer,
-            canProceed,
-            () => options(node).length > 0,
-          );
-          return (record(node).options = ready ? labels() : []);
-        } finally {
-          const found = record(node).options;
-          if (
-            JobsPageActions.live(canProceed) &&
-            node.value &&
-            !record(node).committedValue
-          )
-            await JobsControlFields.writeText(node, "", {
+        !!text(answer);
+      const wasOpen = node.getAttribute("aria-expanded") === "true";
+      try {
+        if (!(await open(node, canProceed, searchable))) return [];
+        const labels = () =>
+          options(node).map(({ value, label }) => ({ value, label }));
+        if (searchable) {
+          try {
+            const ready = await search(
+              node,
+              answer,
               canProceed,
-              blur: false,
-            });
-          record(node).options = found;
+              () => options(node).length > 0,
+            );
+            return (record(node).options = ready ? labels() : []);
+          } finally {
+            const found = record(node).options;
+            if (
+              JobsPageActions.live(canProceed) &&
+              node.value &&
+              !record(node).committedValue
+            )
+              await JobsControlFields.writeText(node, "", {
+                canProceed,
+                blur: false,
+              });
+            record(node).options = found;
+          }
         }
+        return (record(node).options = labels());
+      } finally {
+        if (!wasOpen && node.getAttribute("aria-expanded") === "true")
+          close(node, canProceed);
       }
-      return (record(node).options = labels());
     }
     // Click the chosen option and verify the field committed it. Oracle marks
     // a date row filled only after BOTH parts are selected, so each part's click
@@ -327,7 +389,7 @@ export function initializeOracleControls() {
           node.isConnected &&
           node.getAttribute("aria-expanded") !== "true" &&
           normal(node.value) === normal(committedText(node, chosen.label)) &&
-          node.getAttribute("aria-invalid") !== "true" &&
+          !invalid(node) &&
           (datePart(node) ||
             owner(node)?.classList.contains("input-row--filled")),
         { root: node.ownerDocument, timeout: 3000 },
@@ -374,45 +436,51 @@ export function initializeOracleControls() {
         }
         return null;
       }
-      if (!(await open(node, canProceed))) return null;
-      const pickFrom = () => {
-        const found = options(node),
-          label = found.length
-            ? pickLabel(found.map((option) => option.label))
-            : null,
-          same = label ? found.filter((option) => option.label === label) : [];
-        return same.length === 1 ? same[0] : null;
-      };
-      let chosen = pickFrom();
-      if (!chosen && remote(node) && text(query)) {
-        const ready = await search(
-          node,
-          query,
-          canProceed,
-          // The opening request can return its default catalog after typing.
-          // Keep waiting for a selectable answer instead of ending the search
-          // at the first nonempty (but unrelated) response.
-          () => !!pickFrom(),
-        );
-        chosen = ready ? pickFrom() : null;
-        if (!chosen) {
-          if (
-            JobsPageActions.live(canProceed) &&
-            node.value &&
-            !record(node).committedValue
-          )
-            await JobsControlFields.writeText(node, "", {
-              canProceed,
-              blur: false,
-            });
-          return null;
+      const searchable = remote(node) && !!text(query);
+      const wasOpen = node.getAttribute("aria-expanded") === "true";
+      try {
+        if (!(await open(node, canProceed, searchable))) return null;
+        const pickFrom = () => {
+          const found = options(node),
+            label = found.length
+              ? pickLabel(found.map((option) => option.label))
+              : null,
+            same = label
+              ? found.filter((option) => option.label === label)
+              : [];
+          return same.length === 1 ? same[0] : null;
+        };
+        let chosen = pickFrom();
+        if (!chosen && searchable) {
+          const ready = await search(
+            node,
+            query,
+            canProceed,
+            // The opening request can return its default catalog after typing.
+            // Keep waiting for a selectable answer instead of ending the search
+            // at the first nonempty (but unrelated) response.
+            () => !!pickFrom(),
+          );
+          chosen = ready ? pickFrom() : null;
+          if (!chosen) {
+            if (
+              JobsPageActions.live(canProceed) &&
+              node.value &&
+              !record(node).committedValue
+            )
+              await JobsControlFields.writeText(node, "", {
+                canProceed,
+                blur: false,
+              });
+            return null;
+          }
         }
+        if (!chosen) return null;
+        return (await commit(node, chosen, canProceed)) ? node : null;
+      } finally {
+        if (!wasOpen && node.getAttribute("aria-expanded") === "true")
+          close(node, canProceed);
       }
-      if (!chosen) {
-        node.blur();
-        return null;
-      }
-      return (await commit(node, chosen, canProceed)) ? node : null;
     }
     function metadata(node) {
       if (!oracleHost(node.ownerDocument.location.hostname)) return null;

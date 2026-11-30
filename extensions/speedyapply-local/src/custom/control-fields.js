@@ -1535,11 +1535,12 @@ export function initializeControlFields() {
             (completion(row.public) === "required-empty" &&
               (!next || row.public.supported || row.public.type === "file")),
         );
-        const busy = [
+        const loading = [
           ...(scope?.querySelectorAll(
             '[aria-busy="true"],[role="progressbar"]',
           ) || []),
-        ].some(visible);
+        ].filter(visible);
+        const busy = loading.length > 0;
         const unsupported = rows.some(
           (row) => blocksCompletion(row.public) && !invalid.includes(row),
         );
@@ -1563,6 +1564,7 @@ export function initializeControlFields() {
           errors,
           invalid,
           busy,
+          pageBusy: loading.some((node) => !platform.loadingField?.(node)),
           failure,
           verification,
           blockers,
@@ -1641,7 +1643,7 @@ export function initializeControlFields() {
           // An empty intermediate render is no more authoritative than a filled
           // one. Both must survive the same quiet interval before acting.
           if (
-            current.busy ||
+            (gaps ? current.pageBusy : current.busy) ||
             fingerprint !== previous ||
             (!gaps &&
               (!current.ready ||

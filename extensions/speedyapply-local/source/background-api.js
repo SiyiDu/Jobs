@@ -377,7 +377,9 @@ chrome.runtime.onConnect.addListener((port) => {
       const sender = port.sender;
       if (sender?.id !== chrome.runtime.id || !sender.tab?.id)
         throw Error("Application tab required");
-      const operation = await JobsAnswerContext.create(sender),
+      const operation = await JobsAnswerContext.create(sender, {
+          postingDetails: true,
+        }),
         { bound, job } = operation;
       const result = await JobsSync.generateAnswer({
         answerProtocol: ANSWER_PROTOCOL,
