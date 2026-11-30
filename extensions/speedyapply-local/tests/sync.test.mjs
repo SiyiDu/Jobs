@@ -1811,6 +1811,41 @@ for (const state of ["prepared", "attempted", "validation_error"])
     assert.match((await h.prepare()).error || "", /提交保护记录/);
     assert.deepEqual(h.local().jobsSubmissionGuardsV1, guards);
   });
+test("Workday keys normalize the entire requisition within its tenant", () => {
+  const { JobsJobMatch: match } = harness(connected()).context;
+  const shared =
+    "https://wd1.myworkdaysite.com/recruiting/acme/external/job/Place/Role_Jr123-2";
+  assert.equal(
+    match.key(shared),
+    '["wd1.myworkdaysite.com","workday","acme","JR123-2"]',
+  );
+  assert(match.same(shared, shared.replace("Jr123-2", "jr123-2/apply")));
+  assert(!match.same(shared, shared.replace("acme", "other")));
+  assert(!match.same(shared, shared.replace("123-2", "123-3")));
+});
+test("case-normalized Workday postings keep pre-update local submission and removal guards", async () => {
+  const lower = workdayA.toLowerCase();
+  const oldKey = workdayKeys[0].toLowerCase();
+  const guards = {
+    [oldKey]: {
+      id: "older-case",
+      state: "prepared",
+      documentId: "old-document",
+    },
+  };
+  const h = await submissionAliases({ jobsSubmissionGuardsV1: guards });
+  assert.match((await h.prepare(lower)).error || "", /提交保护记录/);
+  assert.deepEqual(h.local().jobsSubmissionGuardsV1, guards);
+  const removal = await submissionAliases({
+    jobsSyncV1: {
+      ...connected().jobsSyncV1,
+      availability: {
+        [oldKey]: { payload: { proof: "manual_remove", job_url: lower } },
+      },
+    },
+  });
+  assert.match((await removal.prepare(workdayB)).error || "", /移除/);
+});
 test("fresh verified alias blocks preparation while another public URL has a pending local removal", async () => {
   const h = await submissionAliases({
     jobsSyncV1: {

@@ -19,6 +19,11 @@ SHARED_SITE = re.compile(
 )
 
 
+def requisition_key(parts):
+    """The URL's requisition is case-insensitive within its Workday tenant."""
+    return json.dumps([*parts[:-1], parts[-1].upper()], separators=(',', ':'))
+
+
 def legacy_shared_key(key):
     """Recover the key used before shared Workday hosts carried a tenant."""
     parts = json.loads(key) if key else []
@@ -39,10 +44,10 @@ def migrate_shared_keys(c):
     updated_jobs = updated_apps = 0
     for jid, old, record_url in c.execute('''SELECT j.id,j.job_key,json_extract(a.record,'$.jobLink')
         FROM jobs j LEFT JOIN applications a ON a.job_id=j.id WHERE j.job_key LIKE ?''', (prefix,)).fetchall():
-        sources = {job_key(row[0]) for row in c.execute(
+        sources = {job_key(row[0], preserve_workday_case=True) for row in c.execute(
             "SELECT json_extract(payload,'$.apply_url') FROM observations WHERE job_id=?", (jid,))}
         if record_url:
-            sources.add(job_key(record_url))
+            sources.add(job_key(record_url, preserve_workday_case=True))
         # Older keys can cover several tenants. Do not assign a mixed row to
         # any of them. Fresh collection gives its sources separate identities.
         if len(sources) == 1 and legacy_shared_key(new := next(iter(sources))) == old:
@@ -51,12 +56,52 @@ def migrate_shared_keys(c):
             updated_jobs += 1
     for jid, old, record_url in c.execute('''SELECT job_id,job_key,json_extract(record,'$.jobLink')
         FROM applications WHERE job_key LIKE ?''', (prefix,)).fetchall():
-        key = job_key(record_url) if record_url else jobs.get(jid)
+        key = job_key(record_url, preserve_workday_case=True) if record_url else jobs.get(jid)
         if key and legacy_shared_key(key) == old:
             c.execute('UPDATE applications SET job_key=? WHERE job_id=?', (key, jid))
             updated_apps += 1
     c.execute('INSERT INTO schema_migrations VALUES(?,?,?)',
               (marker, time.time(), json.dumps({'jobs': updated_jobs, 'applications': updated_apps})))
+
+
+def migrate_requisition_case(c):
+    from .application_records import reconcile
+    from .job_duplicates import consolidate
+    from .job_match import job_index
+    from .verified_postings import canonical_key
+
+    marker = 'workday-requisition-case-v1'
+    if c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (marker,)).fetchone():
+        return
+    # Preserve CXS evidence under its original spelling for existing clients.
+    # Register its normalized key under the same verified official identity.
+    affected = set()
+    for row in c.execute('SELECT * FROM workday_postings ORDER BY checked_at').fetchall():
+        new = requisition_key(json.loads(row['raw_key']))
+        if new != row['raw_key']:
+            latest = c.execute('SELECT canonical_key,checked_at FROM workday_postings WHERE raw_key=?', (new,)).fetchone()
+            if not latest or latest['canonical_key'] != row['canonical_key'] or latest['checked_at'] < row['checked_at']:
+                register(c, {**dict(row), 'raw_key': new})
+            affected.add(new)
+    for table in ('jobs', 'applications'):
+        rows = c.execute(f"""SELECT DISTINCT job_key FROM {table}
+            WHERE job_key LIKE '%,"workday",%'""").fetchall()
+        for old, in rows:
+            parts = json.loads(old)
+            if parts[1] != 'workday' or len(parts) not in (3, 4):
+                continue  # The CXS @official key carries the exact official ID.
+            new = requisition_key(parts)
+            if new != old:
+                c.execute(f'UPDATE {table} SET job_key=? WHERE job_key=?', (new, old))
+                affected.add(new)
+    if affected:
+        keys = {canonical_key(key, c) for key in affected}
+        consolidate(c, False, keys=keys)
+        index = job_index(c)
+        ids = {jid for key in keys for jid in index.get(key, ())}
+        reconcile(c, ids, index=index)
+    c.execute('INSERT INTO schema_migrations VALUES(?,?,?)',
+              (marker, time.time(), json.dumps({'normalized_keys': len(affected)})))
 
 
 def initialize(c):

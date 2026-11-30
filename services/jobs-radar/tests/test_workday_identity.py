@@ -2,6 +2,7 @@
 import asyncio
 import json
 import uuid
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -38,6 +39,61 @@ def run(store, handler=None, **kwargs):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler or (lambda r: httpx.Response(200, json=response())))) as client:
             return await refresh(store, client, **kwargs)
     return asyncio.run(execute())
+
+
+@pytest.mark.parametrize('receipt_first', [True, False])
+def test_requisition_case_survives_reingest_restart_and_receipt_replay(tmp_path, receipt_first):
+    db = tmp_path / 'jobs.sqlite'
+    store = Store(db)
+    listed, applied = url(req='jr1234'), url(req='JR1234') + '/apply/applyManually'
+    others = [url(req='JR1234-1'), url(tenant='other', req='JR1234')]
+    sync, device = ExtensionSync(store), str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    event = {**receipt('ats_confirmation'), 'job_url': applied}
+    # Reproduce the two independent rows written by the previous version.
+    with patch('jobs_radar.job_match.requisition_key', lambda parts: json.dumps(parts, separators=(',', ':'))):
+        if receipt_first:
+            original = sync.receive(device, event)
+        add(store, [listed, *others])
+        if not receipt_first:
+            original = sync.receive(device, event)
+        jid = sync.resolve({'url': listed})['job_id']
+        assert not sync.resolve({'url': listed})['application']['submitted']
+        assert sync.resolve({'url': applied})['state'] == 'unmatched'
+    with store.connect(True) as c:
+        c.execute("DELETE FROM schema_migrations WHERE name='workday-requisition-case-v1'")
+
+    store = Store(db)
+    for cycle in range(2):
+        sync = ExtensionSync(store)
+        assert store.get_jobs([jid])[0]['status'] == 'submitted'
+        assert len(store.search(statuses=['not_started'])['jobs']) == len(others)
+        for page in (listed, applied, url(req='Jr1234')):
+            found = sync.resolve({'url': page})
+            assert found['job_id'] == jid
+            assert found['application']['id'] == original['application_id'] and found['application']['confirmed']
+            assert not found['queue']['allowed'] and found['queue']['reason'] == 'application_history'
+        assert all(sync.resolve({'url': page})['queue']['allowed'] for page in others)
+        sync.receive(device, event)
+        assert len(ApplicationRecords(store).list()['applications']) == 1
+        if cycle == 0:
+            add(store, [listed, *others, applied])
+            store = Store(db)
+
+
+def test_case_migration_reuses_verified_cxs_identity(tmp_path):
+    db = tmp_path / 'jobs.sqlite'
+    store = Store(db)
+    page = url(req='aBc12-2')
+    with patch('jobs_radar.job_match.requisition_key', lambda parts: json.dumps(parts, separators=(',', ':'))):
+        add(store, [page])
+        assert run(store)['verified'] == 1
+        with store.connect(True) as c:
+            official = posting_key(page, c)
+            c.execute("DELETE FROM schema_migrations WHERE name='workday-requisition-case-v1'")
+    with Store(db).connect() as c:
+        assert posting_key(url(req='ABC12-2'), c) == official
+        assert posting_key(url(req='ABC12-3'), c) != official
 
 
 @pytest.mark.parametrize('tenant,req', [('snapchat', 'Q426SWEI2'), ('anothercompany', 'JR-00123'), ('thirdcompany', 'ENG2027')])

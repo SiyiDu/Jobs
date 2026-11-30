@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, parse_qsl, urlencode
 from .verified_postings import canonical_key
-from .workday_identity import SHARED_HOST, SHARED_SITE, legacy_shared_key
+from .workday_identity import SHARED_HOST, SHARED_SITE, legacy_shared_key, requisition_key
 
 RULES = json.loads(Path(__file__).with_name('job_match_rules.json').read_text())
 # Marketing/referral parameters never identify a posting. Everything else in an
@@ -23,7 +23,7 @@ def normalized_host(host):
     return 'job-boards.greenhouse.io' if host == 'boards.greenhouse.io' else host
 
 
-def job_key(url):
+def job_key(url, *, preserve_workday_case=False):
     try:
         p = urlsplit(url)
         if p.scheme not in {'http','https'} or not p.hostname or p.username or p.password:
@@ -52,11 +52,14 @@ def job_key(url):
                 parts = list(m.groups()) if m else []
             if 'partPattern' in rule and any(not re.fullmatch(rule['partPattern'], part) for part in parts): continue
             if parts and all(parts):
-                if rule['name'] == 'workday' and SHARED_HOST.fullmatch(host):
-                    scope = SHARED_SITE.match(p.path)
-                    if not scope:
-                        return None
-                    parts.insert(0, scope[1])
+                if rule['name'] == 'workday':
+                    if SHARED_HOST.fullmatch(host):
+                        scope = SHARED_SITE.match(p.path)
+                        if not scope:
+                            return None
+                        parts.insert(0, scope[1])
+                    if not preserve_workday_case:
+                        return requisition_key([host, 'workday', *parts])
                 if rule.get('lowercaseParts'):
                     parts = [part.lower() for part in parts]
                 return json.dumps([host,rule['name'],*parts],separators=(',',':'),ensure_ascii=False)
@@ -109,8 +112,13 @@ def identity_job_keys(c, ids, url):
     # Keep current-page validation working for the installed extension, which
     # still uses the old shared-host key. Never export that ambiguous key for
     # another URL or use it to associate server records.
-    compatibility_key = legacy_shared_key(current)
-    return sorted([*keys, compatibility_key]) if compatibility_key and len(keys) < 64 else keys
+    if json.loads(current)[1] == 'workday':
+        original = job_key(url, preserve_workday_case=True)
+        old_client = legacy_shared_key(original) or original
+        keys = sorted(set(keys) | {old_client})
+        if len(keys) > 64:
+            raise ValueError('Invalid posting identity key group')
+    return keys
 
 
 def _tokens(url):

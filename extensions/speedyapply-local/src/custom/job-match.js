@@ -26,6 +26,8 @@ export function initializeJobMatch() {
           (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
         )
         .replace(/%20/g, "+");
+    const workdayKey = (parts) =>
+      JSON.stringify([...parts.slice(0, -1), parts.at(-1).toUpperCase()]);
     function key(value) {
       try {
         const page = new URL(value);
@@ -68,7 +70,17 @@ export function initializeJobMatch() {
                 part &&
                 (!rule.partPattern || new RegExp(rule.partPattern).test(part)),
             )
-          )
+          ) {
+            if (rule.name === "workday") {
+              if (/^wd\d+\.myworkdaysite\.com$/.test(host)) {
+                const tenant = u.pathname.match(
+                  /^\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\/([a-z0-9][a-z0-9-]*)\/[A-Za-z0-9_-]+\/job\//,
+                )?.[1];
+                if (!tenant) return null;
+                parts.unshift(tenant);
+              }
+              return workdayKey([host, rule.name, ...parts]);
+            }
             return JSON.stringify([
               host,
               rule.name,
@@ -76,6 +88,7 @@ export function initializeJobMatch() {
                 ? parts.map((part) => part.toLowerCase())
                 : parts),
             ]);
+          }
           // A generic identifier rule does not own its host; keep looking.
           if (!rule.fallthrough) return null;
         }
@@ -99,6 +112,26 @@ export function initializeJobMatch() {
       const k = key(a);
       return !!k && k === key(b);
     };
+    // Local submission and removal journals can predate case normalization.
+    function storedKeys(records, keys) {
+      const wanted = new Set(keys);
+      if (!keys.some((k) => k?.includes(',"workday",')))
+        return keys.filter((k) => Object.hasOwn(records, k));
+      return Object.keys(records).filter((k) => {
+        if (wanted.has(k)) return true;
+        if (!k.includes(',"workday",')) return false;
+        try {
+          const parts = JSON.parse(k);
+          return (
+            parts[1] === "workday" &&
+            [3, 4].includes(parts.length) &&
+            wanted.has(workdayKey(parts))
+          );
+        } catch {
+          return false;
+        }
+      });
+    }
     // Saved answers reuse the employer tenant, while application identity stays
     // posting-specific. Derive from old keys too, without rewriting private data.
     function companyFromKey(value) {
@@ -192,6 +225,7 @@ export function initializeJobMatch() {
     JobsJobMatch = Object.freeze({
       key,
       same,
+      storedKeys,
       companyFromKey,
       tracking: (name) => tracking.test(name),
     });

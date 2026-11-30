@@ -486,15 +486,17 @@ export function initializeSync() {
         throw Error("岗位身份校验失败，暂不继续");
       await ready;
       const state = await serial(read);
-      return keys.some((key) => {
-        const row = state.availability?.[key];
-        return (
-          !!row &&
-          (["removed", "already_removed"].includes(row.result?.state) ||
-            (row.payload.proof === "manual_remove" &&
-              (!row.result || row.result.state === "protected")))
-        );
-      });
+      return JobsJobMatch.storedKeys(state.availability || {}, keys).some(
+        (key) => {
+          const row = state.availability?.[key];
+          return (
+            !!row &&
+            (["removed", "already_removed"].includes(row.result?.state) ||
+              (row.payload.proof === "manual_remove" &&
+                (!row.result || row.result.state === "protected")))
+          );
+        },
+      );
     }
     async function jobAction(msg, sender) {
       if (

@@ -34,13 +34,19 @@ export function initializeSubmissionBackground() {
         throw Error("Application identity unavailable");
       const state = (await chrome.storage.local.get(KEY))[KEY] || {},
         observed = message.type === "jobs:submission-observed",
-        root = state[key],
+        storageKey =
+          JobsJobMatch.storedKeys(state, [key]).find(
+            (k) =>
+              state[k].documentId === sender.documentId ||
+              state[k].observed?.[sender.documentId],
+          ) ?? key,
+        root = state[storageKey],
         child = !!root && root.documentId !== sender.documentId;
       let old = child ? root.observed?.[sender.documentId] : root;
       const persist = async (row) => {
         // A later manual click has its own document/Profile identity. Keep the
         // original automatic guard intact so it can never authorize a retry.
-        state[key] = child
+        state[storageKey] = child
           ? {
               ...root,
               observed: { ...root.observed, [sender.documentId]: row },
@@ -80,7 +86,7 @@ export function initializeSubmissionBackground() {
           )
             throw Error("岗位已停止并请求移除，暂不提交");
           const identities = application.identity_job_keys ?? [key];
-          if (identities.some((identity) => state[identity]))
+          if (JobsJobMatch.storedKeys(state, identities).length)
             throw Object.assign(
               Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交"),
               { code: "submission_pending" },
