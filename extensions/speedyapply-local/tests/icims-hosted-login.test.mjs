@@ -24,13 +24,16 @@ async function passwordPage(
     site: "icims",
     url: login + "?state=fixture",
     html: `<main class="_widget login"><form>
-      <input name="username" type="text" readonly>
+      <span class="ulp-authenticator-selector-text"></span>
+      <input name="username" type="text" readonly hidden>
       <input name="password" id="password" type="password" required>
       <button type="button">Show password</button>
       <button type="submit" name="action" value="default" data-action-button-primary="true">登录</button>
     </form></main>`,
   });
   p.doc.querySelector("[readonly]").value = username;
+  p.doc.querySelector(".ulp-authenticator-selector-text").textContent =
+    username;
   p.doc.querySelector("#password").value = password;
   const backend = memoryFixture();
   backend.sender.url = p.w.location.href;
@@ -66,12 +69,12 @@ async function passwordPage(
   return { ...p, run, presses, backend };
 }
 
-test("iCIMS identified email and default password use one login claim even without an account memory", async (t) => {
+test("iCIMS fills a blank password for the hidden matching email and signs in once only with automatic Next", async (t) => {
   const p = await passwordPage(t, {
     username: account.accountEmail.toUpperCase(),
-    password: account.accountPassword,
   });
   await p.run(false);
+  assert.equal(p.value("#password"), account.accountPassword);
   assert.deepEqual(p.presses, []);
   assert(p.phases.includes("ready-sign-in"));
   await p.run();
@@ -84,6 +87,7 @@ test("iCIMS identified email and default password use one login claim even witho
 
 test("iCIMS recognized password login also fills a blank password for the default account", async (t) => {
   const p = await passwordPage(t, { mode: "default" });
+  p.doc.querySelector("[readonly]").hidden = false;
   await p.run();
   assert.deepEqual(p.presses, ["default"]);
   assert.equal(p.value("#password"), account.accountPassword);

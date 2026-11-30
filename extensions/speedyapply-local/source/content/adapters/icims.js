@@ -565,11 +565,12 @@ async function icimsRunApplication({
     const password = hosted
       ? 'main._widget.login form #password[type="password"]'
       : "#password";
-    const form =
-      hosted && widget.querySelector('#password[type="password"]')?.form;
+    const form = hosted && jobsStepControl(password, widget)?.form;
+    // iCIMS displays the email as text and keeps its read-only input hidden.
+    const lockedUsername = () => form?.querySelector(username);
     const current = () => {
       if (!hosted) return true;
-      const user = jobsStepControl(username);
+      const user = lockedUsername();
       return (
         !!form?.isConnected &&
         user?.form === form &&
@@ -592,8 +593,14 @@ async function icimsRunApplication({
       fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
-            { find: username, value: accountSettings.accountEmail },
-            { find: password, value: accountSettings.accountPassword },
+            {
+              find: hosted ? lockedUsername : username,
+              value: accountSettings.accountEmail,
+            },
+            {
+              find: hosted ? () => jobsStepControl(password, form) : password,
+              value: accountSettings.accountPassword,
+            },
           ],
           { canProceed, onFields, ...writeOptions },
         ),
