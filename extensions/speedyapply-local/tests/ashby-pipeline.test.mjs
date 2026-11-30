@@ -271,6 +271,43 @@ test("an AI city and state query commits the country-qualified search result", a
 });
 
 const onsite = "Will you be able to work onsite?";
+test("new candidates reach the closed-choice fallback when the open picker aria-hides its instructions", async (t) => {
+  const title = "Current Location";
+  const description = "Select your residence for scheduling.";
+  const selectedLabel = "Boston, Massachusetts, United States";
+  const replies = { [title]: "Boston MA" };
+  const f = fixture(t, [], replies);
+  const { input, selected } = locationField(f, { title, description });
+  const help = input
+    .closest(".ashby-application-form-field-entry")
+    .querySelector("p");
+  input.addEventListener("input", () => {
+    if (input.getAttribute("aria-expanded") === "true") {
+      help.setAttribute("aria-hidden", "true");
+      replies[title] = selectedLabel;
+    }
+  });
+  await f.run(false);
+  await f.until(() => f.phases.includes("ready-submit"), "candidate chosen");
+  const fields = f.requests
+    .flatMap((request) => request.fields)
+    .filter((field) => field.question === title);
+  assert.deepEqual(
+    fields.map((field) => [field.type, field.description]),
+    [
+      ["search-choice", description],
+      ["combobox", description],
+    ],
+  );
+  assert.equal(fields[0].options.length, 0);
+  assert.deepEqual(
+    Array.from(fields[1].options, (option) => option.label),
+    [selectedLabel, "United States", "Canada"],
+  );
+  assert.deepEqual(selected, [selectedLabel]);
+  assert.equal(f.submits(), 0);
+});
+
 test("an Ashby form fills in one pipeline run: bindings, rule answers with the Yes/No policy, then AI for the gap", async (t) => {
   const f = fixture(t, [
     {

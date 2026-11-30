@@ -314,19 +314,16 @@ export function initializeControlFields() {
           identity.ids.set(node, "field-" + ++identity.counter);
         return identity.ids.get(node);
       };
-      function visible(node) {
-        if (
-          !node.isConnected ||
-          node.closest('[hidden],[inert],[aria-hidden="true"]')
-        )
-          return false;
+      const visible = (node) =>
+        rendered(node, '[hidden],[inert],[aria-hidden="true"]');
+      function rendered(node, excluded = "[hidden],[inert]") {
+        if (!node.isConnected || node.closest(excluded)) return false;
         for (
           let current = node;
           current?.nodeType === 1;
           current = current.parentElement || current.getRootNode?.().host
         ) {
-          if (current.matches('[hidden],[inert],[aria-hidden="true"]'))
-            return false;
+          if (current.matches(excluded)) return false;
           // Native visibility checks handle CSS ancestors in one operation;
           // still inspect attributes across shadow hosts. display:contents
           // groups intentionally have no box and use the compatible fallback.
@@ -341,8 +338,7 @@ export function initializeControlFields() {
               host;
               host = host.getRootNode?.().host
             )
-              if (host.closest('[hidden],[inert],[aria-hidden="true"]'))
-                return false;
+              if (host.closest(excluded)) return false;
             return true;
           }
           const style = doc.defaultView.getComputedStyle(current);
@@ -958,6 +954,7 @@ export function initializeControlFields() {
             scope,
             platform,
             visible,
+            rendered,
           );
           const descriptor = {
             id: id(node),

@@ -88,6 +88,32 @@ test("explicit description references stay in their own shadow tree", (t) => {
   assert.equal(reader.scan()[0].description, "Shadow description");
 });
 
+test("an open picker reads its still-rendered instructions, including edits, until they are hidden or removed", (t) => {
+  const { root, reader } = fixture(
+    t,
+    `<fieldset><label for="place">Place</label>
+    <div id="help"><p>Original instructions</p><span aria-hidden="true">Decorative text</span></div>
+    <input id="place" role="combobox" aria-expanded="false"></fieldset>`,
+  );
+  const input = root.querySelector("input");
+  const help = root.querySelector("#help");
+  const description = () => reader.field(input).description;
+  assert.equal(description(), "Original instructions");
+  input.setAttribute("aria-expanded", "true");
+  help.setAttribute("aria-hidden", "true");
+  assert.equal(description(), "Original instructions");
+  help.querySelector("p").textContent = "Updated instructions";
+  assert.equal(description(), "Updated instructions");
+  help.style.display = "none";
+  assert.equal(description(), "");
+  help.style.display = "";
+  input.setAttribute("aria-expanded", "false");
+  assert.equal(description(), "");
+  input.setAttribute("aria-expanded", "true");
+  help.remove();
+  assert.equal(description(), "");
+});
+
 test("transient validation messages are not instructions or answer identity", (t) => {
   const h = fixture(
     t,

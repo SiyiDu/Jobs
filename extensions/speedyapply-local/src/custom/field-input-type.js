@@ -115,8 +115,16 @@ export function fieldSemantics(
   scope,
   platform,
   visible,
+  rendered,
 ) {
-  const description = fieldDescription(node, group, scope, platform, visible);
+  const description = fieldDescription(
+    node,
+    group,
+    scope,
+    platform,
+    visible,
+    rendered,
+  );
   const section =
     platform.section?.(node) ||
     node

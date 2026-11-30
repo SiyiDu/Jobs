@@ -4,6 +4,7 @@ export const FIELD_DESCRIPTION_LIMIT = 20000;
 // Some forms temporarily replace instructions with a bare progress message.
 // Retain the instructions only for controls that actually saw this same node.
 const sharedInstructionsByControl = new WeakMap();
+const visibleHelpByPicker = new WeakMap();
 const progressOnly =
   /^(?:loading(?: complete)?|saving|saved|[0-9]+\s*(?:of|\/)\s*[0-9]+\s+(?:complete|completed))[.!…]*$/i;
 
@@ -16,7 +17,14 @@ function sharedInstruction(control, source, text) {
   return text;
 }
 
-export function fieldDescription(node, group, scope, platform, visible) {
+export function fieldDescription(
+  node,
+  group,
+  scope,
+  platform,
+  visible,
+  rendered,
+) {
   const boxes = [
     "fieldset",
     '[role="group"]',
@@ -38,6 +46,18 @@ export function fieldDescription(node, group, scope, platform, visible) {
     .filter(Boolean)
     .join(",");
   const members = [node, ...(group || [])];
+  const picker = members.find((member) =>
+    member.matches('[role="combobox"],[aria-haspopup="listbox"]'),
+  );
+  let seenHelp = picker && visibleHelpByPicker.get(picker);
+  if (picker && !seenHelp)
+    visibleHelpByPicker.set(picker, (seenHelp = new WeakSet()));
+  const open =
+    picker &&
+    (picker.getAttribute("aria-expanded") === "true" ||
+      members.some(
+        (member) => member.matches('[role="listbox"]') && visible(member),
+      ));
   const errors = new Set(
     members.flatMap((member) =>
       (member.getAttribute("aria-errormessage") || "")
@@ -57,9 +77,14 @@ export function fieldDescription(node, group, scope, platform, visible) {
       element.matches(omitted) ||
       ([...element.classList].some((name) => name.endsWith("__placeholder")) &&
         members.some((member) => member.getAttribute("role") === "combobox")) ||
-      (!explicit && !visible(element))
+      (!explicit &&
+        !visible(element) &&
+        !(open && seenHelp.has(element) && rendered(element)))
     )
       return "";
+    // Open listboxes can aria-hide surrounding instructions that remain on screen.
+    // Read their current text only from elements previously visible to this picker.
+    if (!explicit) seenHelp?.add(element);
     return [...element.childNodes]
       .map((child) => {
         if (child.nodeType === 3) return child.textContent;
