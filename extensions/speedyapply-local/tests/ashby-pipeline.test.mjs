@@ -249,6 +249,27 @@ test("Ashby explicit city location still uses the shared Profile rule without an
   f.answerers.check(f.doc.querySelector("form"));
 });
 
+test("an AI city and state query commits the country-qualified search result", async (t) => {
+  const title = "Current Location";
+  const query = "Boston, Massachusetts";
+  const f = fixture(t, [], { [title]: query });
+  const { input, selected } = locationField(f, {
+    title,
+    description: "Choose your place of residence for scheduling.",
+  });
+  await f.run(false);
+  await f.until(() => f.phases.includes("ready-submit"), "place committed");
+  const sent = f.requests.flatMap((request) => request.fields);
+  assert(
+    sent.some(
+      (field) => field.question === title && field.type === "search-choice",
+    ),
+  );
+  assert.deepEqual(selected, [query + ", United States"]);
+  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "ai");
+  assert.equal(f.submits(), 0);
+});
+
 const onsite = "Will you be able to work onsite?";
 test("an Ashby form fills in one pipeline run: bindings, rule answers with the Yes/No policy, then AI for the gap", async (t) => {
   const f = fixture(t, [

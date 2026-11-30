@@ -1340,6 +1340,7 @@ export function initializeAutomaticFill() {
               answer,
               previous.field,
               profile,
+              row.public.component,
             );
             if (previous.field.type === "search-choice" && !searchSpec) {
               leave(row, "control_failure");
