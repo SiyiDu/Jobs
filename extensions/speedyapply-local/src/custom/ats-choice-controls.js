@@ -21,6 +21,8 @@ export function initializeAtsChoiceControls() {
     const normal = (value) => text(value).normalize("NFKC").toLowerCase();
     const paylocitySearchSelector =
       '.pcty-input-select-full-container[data-automation-id$="-input-base"],[data-automation-id^="public-site-address-"][data-automation-id$="-input-base"]';
+    const paylocityAddressSelect =
+      '.pcty-input-select-full-container:is([data-automation-id$="-country-input-base"],[data-automation-id$="-us-state-input-base"])';
     const monthNames = [
       "january",
       "february",
@@ -286,9 +288,7 @@ export function initializeAtsChoiceControls() {
       // input on blur. The separate caption is absent while that input has focus.
       const closedAddressSelect =
         kindOf(node) === "paylocity-search" &&
-        node.matches(
-          '.pcty-input-select-full-container:is([data-automation-id$="-country-input-base"],[data-automation-id$="-us-state-input-base"])',
-        ) &&
+        node.matches(paylocityAddressSelect) &&
         node.getAttribute("aria-expanded") === "false" &&
         input !== node.ownerDocument.activeElement;
       if (
@@ -945,10 +945,23 @@ export function initializeAtsChoiceControls() {
         op.entry.options = run.seen.map((label) => ({ value: label, label }));
       if (!op.current() || run.partial || !run.option) return null;
       const label = optionLabel(run.option);
+      // The focused search can still show the query after the row closes the
+      // list. Paylocity renders its selected address caption on focusout.
+      const addressSelect = node.matches(paylocityAddressSelect);
+      if (addressSelect) {
+        const closed = await JobsDOMWait.until(
+          () => !op.current() || node.getAttribute("aria-expanded") === "false",
+          { root: node.ownerDocument, timeout },
+        );
+        if (!closed || !op.current()) return null;
+        const input = searchInput(node);
+        if (input && input === node.ownerDocument.activeElement) input.blur();
+      }
       const accepted = () => {
         if (!op.current()) return false;
         if (run.choiceInput) return run.choiceInput.checked;
         if (normal(explicitDisplay(node)) === normal(label)) return true;
+        if (addressSelect) return false;
         const input = searchInput(node);
         return (
           normal(input?.value) === normal(label) &&

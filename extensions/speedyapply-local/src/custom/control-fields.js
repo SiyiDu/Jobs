@@ -2029,6 +2029,19 @@ export function initializeControlFields() {
               append,
               query: term,
               optionSpec: wanted,
+              acceptCustomValue: (value) => {
+                const selector = JobsPlatformConfig.detect(
+                  node.ownerDocument,
+                ).editableSuggestion;
+                if (
+                  !selector ||
+                  !node.matches(selector) ||
+                  value !== wanted.answer
+                )
+                  return false;
+                picked = { label: value, method: "literal" };
+                return true;
+              },
               timeout,
             },
           );
@@ -2274,8 +2287,9 @@ export function initializeControlFields() {
         append = false,
         query = "",
         optionSpec,
+        acceptCustomValue,
         timeout,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, optionSpec?: import('./control-types.js').ControlAnswerSpec, timeout?: number}} */ ({}),
+      } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, optionSpec?: import('./control-types.js').ControlAnswerSpec, acceptCustomValue?: (value:string) => boolean, timeout?: number}} */ ({}),
     ) {
       return api.chooseFrom(node, pick, {
         canProceed: JobsPageActions.guard(canProceed),
@@ -2283,6 +2297,7 @@ export function initializeControlFields() {
         append,
         query,
         optionSpec,
+        acceptCustomValue,
         ...(timeout == null ? {} : { timeout }),
       });
     }

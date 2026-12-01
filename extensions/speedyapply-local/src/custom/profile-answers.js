@@ -789,7 +789,7 @@ export function initializeProfileAnswers() {
     }
     function historyLocation(entry = {}) {
       const explicit = Object.fromEntries(
-        ["city", "state", "country"]
+        ["line1", "line2", "city", "county", "state", "postalCode", "country"]
           .filter((key) => typeof entry[key] === "string" && entry[key].trim())
           .map((key) => [key, entry[key].trim()]),
       );

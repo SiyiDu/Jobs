@@ -12,7 +12,7 @@ export function initializeAriaControls() {
   // Standard ARIA comboboxes and listbox buttons that no site component owns.
   // The fallback reads the linked listbox's options, clicks exactly one matching
   // option and accepts it only when the control then displays that option.
-  // Typing is only a search query; free text is never committed as an answer.
+  // Search text alone is an answer only in a declared editable suggestion field.
   (() => {
     const text = (value) =>
       String(value ?? "")
@@ -360,7 +360,8 @@ export function initializeAriaControls() {
         canProceed = /** @type {() => boolean} */ (() => true),
         replace = false,
         query,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean, query?: string}} */ ({}),
+        acceptCustomValue,
+      } = /** @type {{canProceed?: () => boolean, replace?: boolean, query?: string, acceptCustomValue?: (value:string) => boolean}} */ ({}),
     ) {
       if (!isControl(node) || multiple(node) || typeof pickLabel !== "function")
         return null;
@@ -382,6 +383,31 @@ export function initializeAriaControls() {
         const matches = label
           ? found.filter((option) => text(option.textContent) === label)
           : [];
+        // Some text fields offer address completions but also accept the typed
+        // street. A lookup alias is never a substitute for the requested value.
+        if (
+          !label &&
+          typed &&
+          life.current() &&
+          node.value === query &&
+          acceptCustomValue?.(query)
+        ) {
+          node.blur();
+          if (
+            await until(
+              node,
+              () =>
+                !expanded(node) &&
+                node.value === query &&
+                !node.matches(":invalid"),
+              life.current,
+              1200,
+            )
+          ) {
+            pending.delete(node);
+            return node;
+          }
+        }
         if (!life.current() || matches.length !== 1) {
           if (life.current()) await close(node, typed);
           return null;

@@ -21,9 +21,11 @@ import assert from "node:assert/strict";
 
 // Paylocity's street search: the label wraps a live result count and the
 // suggestion list; choosing a suggestion fills the derived address parts.
-function page(suggestions) {
+function page(suggestions, nativeStreet = false) {
+  const id = nativeStreet ? "public-site-address-address-1" : "a1";
+  const listId = id + "-autocomplete-list";
   const dom = new JSDOM(
-    `<!doctype html><form><label for="a1"><span>Address Line 1</span><div><div role="status" aria-live="polite" id="status"></div><input id="a1" role="combobox" aria-autocomplete="list" aria-controls="a1-list" aria-expanded="false" required type="text"></div></label><input id="city"></form>`,
+    `<!doctype html><form><label for="${id}"><span>Address Line 1</span><div><div role="status" aria-live="polite" id="status"></div><input id="${id}" data-automation-id="${id}" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="false" required type="text"></div></label><input id="city"></form>`,
     {
       url: "https://recruiting.paylocity.com/Recruiting/Jobs/Apply/1",
       runScripts: "outside-only",
@@ -31,13 +33,13 @@ function page(suggestions) {
   );
   const w = dom.window,
     doc = w.document,
-    input = doc.getElementById("a1");
+    input = doc.getElementById(id);
   input.addEventListener("input", () =>
     w.setTimeout(() => {
-      doc.getElementById("a1-list")?.remove();
+      doc.getElementById(listId)?.remove();
       if (!input.value) return;
       const list = doc.createElement("ul");
-      list.id = "a1-list";
+      list.id = listId;
       list.setAttribute("role", "listbox");
       for (const label of suggestions) {
         const option = doc.createElement("li");
@@ -97,6 +99,25 @@ test("a street search with no suggestion for the Profile's city chooses nothing"
   try {
     const spec = h.w.JobsProfileAnswers.streetAddressSpec(address);
     assert.equal(await h.w.JobsControlFields.chooseSpec(h.input, spec), null);
+    assert.equal(h.doc.getElementById("city").value, "");
+  } finally {
+    h.w.close();
+  }
+});
+
+test("Paylocity retains a typed street when its optional suggestions do not match", async () => {
+  const h = page(["1600 Amphitheatre Pkwy, Palo Alto, CA 94301"], true);
+  try {
+    h.input.addEventListener("blur", () => {
+      h.doc.querySelector('[role="listbox"]')?.remove();
+      h.input.setAttribute("aria-expanded", "false");
+    });
+    const spec = h.w.JobsProfileAnswers.streetAddressSpec(address);
+    assert.equal(
+      await h.w.JobsControlFields.chooseSpec(h.input, spec),
+      h.input,
+    );
+    assert.equal(h.input.value, address.line1);
     assert.equal(h.doc.getElementById("city").value, "");
   } finally {
     h.w.close();

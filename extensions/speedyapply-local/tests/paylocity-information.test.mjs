@@ -108,8 +108,17 @@ test("Paylocity country and region are one field per widget, with a stable title
       option.className = "ListItemOdd";
       option.textContent = "WA";
       option.onclick = () => {
-        input.value = "";
-        display.textContent = "WA";
+        // The row accepts the option while the editable input retains focus.
+        // Its caption only becomes visible when the search loses focus.
+        display.textContent = "";
+        input.addEventListener(
+          "blur",
+          () => {
+            input.value = "";
+            display.textContent = "WA";
+          },
+          { once: true },
+        );
         wrapper.setAttribute("aria-expanded", "false");
         list.remove();
       };
@@ -225,8 +234,50 @@ function work(index) {
     <div class="form-group"><label>Company Name</label><input data-automation-id="workHistoryCompanyName${index}"></div>
     <label>City<input required data-automation-id="${address}-city"></label>
     <label>Address Line 1<input required data-automation-id="${address}-address-1"></label>
+    <label>County<input required data-automation-id="${address}-county"></label>
     <label>Zip Code<input required data-automation-id="${address}-zip"></label></div>`;
 }
+
+test("worksite address parts come from the matching employment record", async (t) => {
+  const h = await page(
+    t,
+    `<button type="button" data-automation-id="btnAddWorkHistory"></button>${work(0)}${work(1)}`,
+  );
+  const current = {
+    ...profile,
+    jobData: [
+      {
+        company: "First fixture",
+        location: "Boston, MA",
+        line1: "15 Example Way",
+        county: "Fixture County",
+        postalCode: "02111",
+      },
+      { company: "Second fixture", location: "Boston, MA" },
+    ],
+  };
+  await h.fill((w, live) => w.paylocityFillInformationPage(current, live), {
+    current,
+  });
+  for (const [suffix, value] of [
+    ["address-1", "15 Example Way"],
+    ["county", "Fixture County"],
+    ["zip", "02111"],
+  ]) {
+    assert.equal(
+      h.value(
+        `[data-automation-id="public-candidate-work-history-address-0-${suffix}"]`,
+      ),
+      value,
+    );
+    assert.equal(
+      h.value(
+        `[data-automation-id="public-candidate-work-history-address-1-${suffix}"]`,
+      ),
+      "",
+    );
+  }
+});
 
 test("Paylocity fills each employer's recorded city, scopes missing addresses to that employer and formats its numeric GPA", async (t) => {
   const h = await page(

@@ -29,8 +29,22 @@ export function initializePlatformConfig() {
     const greenhouseGroup = '[id^="question_"][id$="[]"]';
     const paylocityRecord = (node) =>
       node.closest(".work-history-group,.education-history-group");
+    const paylocityScreener = ".editable-screener .form-group";
+    const paylocityChoices = paylocityScreener + ".multi-question";
     const paylocity = {
       fieldScope: paylocityRecord,
+      editableSuggestion:
+        'input[role="combobox"][data-automation-id$="-address-1"][aria-controls$="-autocomplete-list"]',
+      selectors: paylocityChoices,
+      choiceGroup(node) {
+        if (
+          node.matches(paylocityChoices) &&
+          node.querySelector(
+            ':scope > .drag-edit-radios > input[type="checkbox"]',
+          )
+        )
+          return { multiple: true, requiredAsGroup: true };
+      },
       section(node) {
         const record = paylocityRecord(node);
         if (record) {
@@ -52,6 +66,10 @@ export function initializePlatformConfig() {
           return "Applicant address";
       },
       question(node, grouped, ctx) {
+        const prompt = node
+          .closest(paylocityScreener)
+          ?.querySelector(":scope > p > :is(.type-semibold,label)");
+        if (prompt) return ctx.textOnly(prompt);
         const control = grouped
           ? node.closest('[role="radiogroup"]') || node
           : node;
@@ -72,9 +90,20 @@ export function initializePlatformConfig() {
       fieldState(node, ctx) {
         const group = node.closest(".form-group");
         if (!group) return;
-        const error = group.querySelector(":scope > .type-footnote.show");
+        const screener = group.matches(paylocityScreener);
+        const prompt = group.querySelector(":scope > p");
+        const error = group.querySelector(
+          screener ? ":scope > .type-footnote" : ":scope > .type-footnote.show",
+        );
         return {
-          required: group.classList.contains("form-required"),
+          required:
+            group.classList.contains("form-required") ||
+            (screener &&
+              [...(prompt?.childNodes || [])].some(
+                (child) =>
+                  child.nodeType === 3 &&
+                  text(child.textContent) === "(required)",
+              )),
           invalid:
             group.classList.contains("form-error") &&
             !!error &&
@@ -82,7 +111,8 @@ export function initializePlatformConfig() {
             !!text(error.textContent),
         };
       },
-      errorSelector: ".form-error > .type-footnote.show",
+      errorSelector:
+        ".form-error > .type-footnote.show,.editable-screener .form-error > .type-footnote",
     };
     const dayforceRecord = (node) =>
       node?.closest(
