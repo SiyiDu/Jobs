@@ -201,6 +201,7 @@ export async function adapterPage(
       root = doc.querySelector("form") || doc.body,
       current = profile,
       action = "fill",
+      selector,
     } = {},
   ) {
     active = current;
@@ -208,6 +209,7 @@ export async function adapterPage(
       root,
       profile: current,
       action,
+      selector,
       setMessage: (message) => phases.push(message),
       resolveAnswers: w.JobsAnswerResolver.resolve,
       fill: (canProceed) => run(w, canProceed),

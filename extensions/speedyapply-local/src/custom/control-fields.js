@@ -889,22 +889,24 @@ export function initializeControlFields() {
           if (!label) supported = false;
           const siteState = platform.fieldState?.(node, ctx);
           const required =
-            siteState?.required === true ||
-            (details?.requiredKnown === true
-              ? details.required === true
-              : oracle?.required === true ||
-                details?.required === true ||
-                facts?.required === true ||
-                node.getAttribute("aria-required") === "true" ||
-                node.closest('[role="radiogroup"][aria-required="true"]') !=
-                  null ||
-                group.some(
-                  (other) =>
-                    other.required ||
-                    other.getAttribute("aria-required") === "true",
-                ) ||
-                markedRequired(node, platform, label, labelled(node)) ||
-                !!platform.required?.(node, ctx));
+            siteState?.requiredKnown === true
+              ? siteState.required
+              : siteState?.required === true ||
+                (details?.requiredKnown === true
+                  ? details.required === true
+                  : oracle?.required === true ||
+                    details?.required === true ||
+                    facts?.required === true ||
+                    node.getAttribute("aria-required") === "true" ||
+                    node.closest('[role="radiogroup"][aria-required="true"]') !=
+                      null ||
+                    group.some(
+                      (other) =>
+                        other.required ||
+                        other.getAttribute("aria-required") === "true",
+                    ) ||
+                    markedRequired(node, platform, label, labelled(node)) ||
+                    !!platform.required?.(node, ctx));
           const conflictingYesNo =
             choice?.singleYesNo &&
             Array.isArray(value) &&

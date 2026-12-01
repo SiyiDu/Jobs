@@ -31,8 +31,11 @@ export function initializePlatformConfig() {
       node.closest(".work-history-group,.education-history-group");
     const paylocityScreener = ".editable-screener .form-group";
     const paylocityChoices = paylocityScreener + ".multi-question";
+    const workAddressDetails =
+      '.work-history-group [data-automation-id^="public-candidate-work-history-address-"]:is([data-automation-id$="-address-1"],[data-automation-id$="-address-1-input-base"],[data-automation-id$="-county"],[data-automation-id$="-zip"],[data-automation-id$="-postal-code"])';
     const paylocity = {
       fieldScope: paylocityRecord,
+      requiredOnlyAutofill: workAddressDetails,
       editableSuggestion:
         'input[role="combobox"][data-automation-id$="-address-1"][aria-controls$="-autocomplete-list"]',
       selectors: paylocityChoices,
@@ -89,12 +92,36 @@ export function initializePlatformConfig() {
       },
       fieldState(node, ctx) {
         const group = node.closest(".form-group");
-        if (!group) return;
-        const screener = group.matches(paylocityScreener);
-        const prompt = group.querySelector(":scope > p");
-        const error = group.querySelector(
+        const screener = group?.matches(paylocityScreener);
+        const error = group?.querySelector(
           screener ? ":scope > .type-footnote" : ":scope > .type-footnote.show",
         );
+        const invalid =
+          !!group?.classList.contains("form-error") &&
+          !!error &&
+          ctx.visible(error) &&
+          !!text(error.textContent);
+        // Citrus sets native required on the address parts regardless of the
+        // posting's policy. Use the application's own marker or rejection.
+        if (node.matches(workAddressDetails)) {
+          const input = node.matches("input")
+            ? node
+            : node.querySelector("input");
+          const rejected =
+            invalid ||
+            input?.matches('[aria-invalid="true"]') ||
+            !!input?.validity?.customError ||
+            node.matches('[aria-invalid="true"]');
+          const required =
+            !!rejected ||
+            !!group?.classList.contains("form-required") ||
+            node.matches('[aria-required="true"]') ||
+            !!input?.matches('[aria-required="true"]') ||
+            /(?:\(required\)|\*)\s*$/i.test(ctx.labelled(input || node));
+          return { required, requiredKnown: true, invalid: !!rejected };
+        }
+        if (!group) return;
+        const prompt = group.querySelector(":scope > p");
         return {
           required:
             group.classList.contains("form-required") ||
@@ -104,11 +131,7 @@ export function initializePlatformConfig() {
                   child.nodeType === 3 &&
                   text(child.textContent) === "(required)",
               )),
-          invalid:
-            group.classList.contains("form-error") &&
-            !!error &&
-            ctx.visible(error) &&
-            !!text(error.textContent),
+          invalid,
         };
       },
       errorSelector:
