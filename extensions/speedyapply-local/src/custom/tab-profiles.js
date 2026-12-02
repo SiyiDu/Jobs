@@ -36,6 +36,7 @@ export function initializeTabProfiles() {
         )),
       });
     const resolved = new Map();
+    const pendingProfileReads = new Map();
     const recordEpoch = new WeakMap();
     let queue = Promise.resolve();
     const tabQueues = new Map();
@@ -571,12 +572,19 @@ export function initializeTabProfiles() {
     const same = (a, b) => JobsManagementModel.same(a, b);
     async function latest(id, operation = undefined) {
       const epoch = JobsPrivateSession.epoch;
-      let record;
-      try {
-        record = await JobsSync.profileRequest({
+      // Share only an outstanding read. The next filling round after it settles
+      // checks the server again, and a replacement connection never joins it.
+      const key = epoch + ":" + id;
+      if (!pendingProfileReads.has(key)) {
+        const request = JobsSync.profileRequest({
           path: "/api/extension/profiles/" + encodeURIComponent(id),
           method: "GET",
-        });
+        }).finally(() => pendingProfileReads.delete(key));
+        pendingProfileReads.set(key, request);
+      }
+      let record;
+      try {
+        record = await pendingProfileReads.get(key);
       } catch {
         throw Error("无法获取最新 Profile，已暂停填写；请检查连接后重试");
       }

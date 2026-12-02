@@ -1310,6 +1310,53 @@ test("a first filling round binds once and a later round still fetches fresh fac
   assert.equal(h.session.profile_91.profileName, "Updated synthetic profile");
 });
 
+test("48 simultaneous filling rounds wait on one live download per Profile", async () => {
+  const h = setup();
+  const tabs = Array.from({ length: 48 }, (_, index) => ({
+    id: index + 2,
+    url: "https://jobs.example/role/" + index,
+  }));
+  const profileId = (tab) => (tab.id % 2 === 0 ? "ng" : "intern");
+  for (const tab of tabs) {
+    h.tabs.set(tab.id, tab);
+    await h.scope.select(tab.id, h.cloud[profileId(tab)]);
+  }
+  // Each already-bound tab has completed its async posting lookup when it
+  // checks its binding metadata. Hold both network responses past that point.
+  const arrived = new Set();
+  const allBound = Promise.withResolvers();
+  const get = h.chrome.storage.session.get;
+  h.chrome.storage.session.get = async (key) => {
+    if (typeof key === "string" && key.startsWith("jobsTabBinding:")) {
+      arrived.add(key);
+      if (arrived.size === tabs.length) allBound.resolve();
+    }
+    return get(key);
+  };
+  const downloads = Promise.withResolvers();
+  const read = h.sync.profileRequest;
+  h.sync.profileRequest = async (args) => {
+    const result = await read(args);
+    await downloads.promise;
+    return result;
+  };
+  const filling = Promise.all(
+    tabs.map((tab) => h.scope.context({ tab }, { refresh: true })),
+  );
+  await allBound.promise;
+  await new Promise(setImmediate);
+  downloads.resolve();
+  const results = await filling;
+  assert.deepEqual(h.reads.toSorted(), ["intern", "ng"]);
+  for (const [index, result] of results.entries()) {
+    const expected = h.cloud[profileId(tabs[index])];
+    assert.equal(result.id, expected.id);
+    assert.equal(result.revision, expected.last_sync);
+    assert.deepEqual(result.profile, expected.profile);
+  }
+  assert.equal(h.reloaded.length, 0);
+});
+
 test("concurrent filling rounds each verify their own Profile record in order", async () => {
   const h = setup();
   const tab = {

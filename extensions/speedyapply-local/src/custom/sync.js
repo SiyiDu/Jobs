@@ -836,6 +836,48 @@ export function initializeSync() {
         throw Error(result?.error || fallback);
       return result;
     }
+    // Profile facts and saved answers must both arrive before a tab can fill.
+    // Retry only reads, within the same connection, on transient failures.
+    async function profileJson(path, method, body, token, fallback, epoch) {
+      const options = {
+        method,
+        credentials: /** @type {const} */ ("omit"),
+        headers: {
+          "X-Jobs-Protocol": "2",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      };
+      for (let attempt = 0; ; attempt++) {
+        JobsPrivateSession.assertCurrent(epoch);
+        const signal = AbortSignal.timeout(20000);
+        let response;
+        try {
+          response = await fetch(ORIGIN + path, { ...options, signal });
+          const result = await profileResult(response, token, fallback, epoch);
+          JobsPrivateSession.assertCurrent(epoch);
+          return result;
+        } catch (error) {
+          const transient =
+            response?.ok || !response
+              ? signal.aborted ||
+                ["TimeoutError", "TypeError"].includes(error.name)
+              : [408, 500, 502, 503, 504].includes(response.status);
+          if (
+            method !== "GET" ||
+            attempt >= 2 ||
+            !transient ||
+            error.code === "recovery_application_pause"
+          )
+            throw error;
+          JobsPrivateSession.assertCurrent(epoch);
+          await new Promise((resolve) =>
+            setTimeout(resolve, 500 * (attempt + 1)),
+          );
+        }
+      }
+    }
     async function profileRequest(payload) {
       const epoch = JobsPrivateSession.epoch;
       await ready;
@@ -846,25 +888,14 @@ export function initializeSync() {
         !/^\/api\/extension\/profiles(?:\/[a-f0-9-]{36})?$/.test(payload.path)
       )
         throw Error("Invalid Profile endpoint");
-      const response = await fetch(ORIGIN + payload.path, {
-        method: payload.method || "GET",
-        credentials: "omit",
-        headers: {
-          "X-Jobs-Protocol": "2",
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + state.profileToken,
-        },
-        ...(payload.body ? { body: JSON.stringify(payload.body) } : {}),
-        signal: AbortSignal.timeout(20000),
-      });
-      const result = await profileResult(
-        response,
+      return profileJson(
+        payload.path,
+        payload.method || "GET",
+        payload.body,
         state.profileToken,
         "资料同步暂时失败，本地资料已保留",
         epoch,
       );
-      JobsPrivateSession.assertCurrent(epoch);
-      return result;
     }
     async function corpusRequest(method, body) {
       const epoch = JobsPrivateSession.epoch;
@@ -906,25 +937,14 @@ export function initializeSync() {
           "&since=" +
           encodeURIComponent(JSON.stringify(selection.since));
       }
-      const response = await fetch(ORIGIN + "/api/manage/state?" + query, {
+      return profileJson(
+        "/api/manage/state?" + query,
         method,
-        credentials: "omit",
-        headers: {
-          "X-Jobs-Protocol": "2",
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + state.profileToken,
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(20000),
-      });
-      const result = await profileResult(
-        response,
+        body,
         state.profileToken,
         "管理同步失败，本地数据已保留",
         epoch,
       );
-      JobsPrivateSession.assertCurrent(epoch);
-      return result;
     }
     // Which supported question each field asks. Only the employer's question,
     // its description, section, control and option labels are sent.

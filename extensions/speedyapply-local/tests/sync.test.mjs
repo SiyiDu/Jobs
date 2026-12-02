@@ -554,6 +554,41 @@ test("explicit recovery pause stops pages from Profile, answer, job, title reque
   }
 });
 
+test("a transient timeout and a busy gateway recover during the same Profile or saved-answer read", async () => {
+  for (const read of [
+    (api) => api.profileRequest({ path: "/api/extension/profiles" }),
+    (api) => api.managementRequest("GET"),
+  ]) {
+    const initial = connected();
+    initial.jobsSyncV1.profileToken = "b".repeat(64);
+    let attempts = 0;
+    const h = harness(initial, () => {
+      attempts++;
+      if (attempts === 1) throw new DOMException("Timed out", "TimeoutError");
+      if (attempts === 2) return new Response(null, { status: 503 });
+      return Response.json({ revision: "current" });
+    });
+    assert.deepEqual(await read(h.api), { revision: "current" });
+    assert.equal(attempts, 3);
+    assert.equal(h.announced.length, 0);
+  }
+});
+
+test("Profile writes and a missing Profile do not replay on the read retry path", async () => {
+  const initial = connected();
+  initial.jobsSyncV1.profileToken = "b".repeat(64);
+  for (const [method, status] of [
+    ["PUT", 504],
+    ["GET", 404],
+  ]) {
+    const h = harness(initial, () => new Response(null, { status }));
+    await assert.rejects(
+      h.api.profileRequest({ path: "/api/extension/profiles", method }),
+    );
+    assert.equal(h.requests.length, 1);
+  }
+});
+
 test("ordinary 503 and malformed gateway replies do not invalidate active pages", async () => {
   for (const body of [
     JSON.stringify({ code: "upstream_unavailable" }),
@@ -571,6 +606,7 @@ test("ordinary 503 and malformed gateway replies do not invalidate active pages"
     await assert.rejects(
       h.api.profileRequest({ path: "/api/extension/profiles" }),
     );
+    assert.equal(h.requests.length, 3);
     assert.equal(h.announced.length, 0);
     assert.deepEqual(session.profile_1, { profile: "Synthetic profile" });
   }
