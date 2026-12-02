@@ -1,4 +1,9 @@
+import asyncio
+import sqlite3
+import threading
 import uuid
+from contextlib import closing
+import httpx
 import pytest
 from starlette.testclient import TestClient
 from jobs_radar.store import Store
@@ -16,6 +21,53 @@ def profile(name='SWE'):
 def subject(tmp_path):
     s=Store(tmp_path/'profiles.sqlite');e=ExtensionSync(s);p=Profiles(s)
     return s,e,p
+
+
+def test_extension_can_read_profile_and_saved_answers_while_all_ordinary_workers_wait_for_sqlite(subject):
+    from jobs_radar.async_work import run_sync
+
+    store, extension, profiles = subject
+    device = str(uuid.uuid4())
+    extension.pair(device, EXTENSION_ID)
+    headers = {'authorization': 'Bearer ' + profiles.grant(device)}
+    record = profiles.get(profiles.save(profile())['id'])
+    origin = 'https://jobs.siyidu.com'
+    app = create_server(store, origin).streamable_http_app()
+    # A due board refresh would turn an ordinary store connection into a writer.
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute("INSERT INTO board_refresh VALUES('synthetic-pending',0)")
+        db.commit()
+        db.execute('BEGIN IMMEDIATE')
+
+        async def exercise():
+            loop = asyncio.get_running_loop()
+            all_started = asyncio.Event()
+            barrier = threading.Barrier(8, action=lambda: loop.call_soon_threadsafe(all_started.set), timeout=8)
+
+            def queued_writer():
+                barrier.wait()
+                with closing(sqlite3.connect(store.path, timeout=10)) as waiter:
+                    waiter.execute('BEGIN IMMEDIATE')
+
+            writers = [asyncio.create_task(run_sync(queued_writer)) for _ in range(8)]
+            try:
+                await asyncio.wait_for(all_started.wait(), 8)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin, headers=headers) as client:
+                    path = '/api/extension/profiles'
+                    listing, detail, saved = await asyncio.wait_for(asyncio.gather(
+                        client.get(path), client.get(path + '/' + record['id']),
+                        client.get('/api/manage/state?applications=0&keys=settings'),
+                    ), timeout=3)
+                assert [r.status_code for r in (listing, detail, saved)] == [200, 200, 200]
+                assert listing.json()[0]['id'] == record['id']
+                assert detail.json()['last_sync'] == record['last_sync']
+                assert detail.json()['profile'] == record['profile']
+                assert db.execute("SELECT count(*) FROM board_refresh WHERE job_id='synthetic-pending'").fetchone()[0] == 1
+            finally:
+                db.rollback()
+                await asyncio.gather(*writers)
+
+        asyncio.run(exercise())
 
 def test_crud_contract_and_restart(subject):
     s,_,p=subject
