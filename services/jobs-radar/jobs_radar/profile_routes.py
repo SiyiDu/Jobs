@@ -2,6 +2,7 @@
 from typing import Literal
 from pydantic import Field
 from .http_routes import RequestModel, json_response
+from .async_work import run_read
 from .profile_contract import VERSION
 from .client_protocol import upgrade_required
 
@@ -30,7 +31,7 @@ class ProfileMeta(RequestModel):
 
 def register_profile_routes(api, profiles, authorize, *, prefix="/api/manage/profiles"):
     """The host supplies owner/origin authorization or the dedicated Profile grant."""
-    @api.route(prefix, ["GET"], authorize)
+    @api.route(prefix, ["GET"], authorize, worker_for=lambda _: run_read)
     def listing(request, payload, principal):
         return profiles.list()
 
@@ -48,7 +49,7 @@ def register_profile_routes(api, profiles, authorize, *, prefix="/api/manage/pro
     def tag_migration(request, payload, principal):
         return profiles.tag_migration()
 
-    @api.route(prefix + "/{profile_id}", ["GET"], authorize)
+    @api.route(prefix + "/{profile_id}", ["GET"], authorize, worker_for=lambda _: run_read)
     def read(request, payload, principal):
         try:
             return profiles.get(request.path_params["profile_id"])

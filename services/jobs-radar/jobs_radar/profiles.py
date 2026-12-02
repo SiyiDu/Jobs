@@ -267,7 +267,7 @@ class Profiles:
 
     def list(self):
         # The resume name is read in SQL so attachment bytes are never parsed.
-        with self.store.connect() as connection:
+        with self.store.connect(read_only=True) as connection:
             return [{'id': row['id'], 'profileName': row['name'], 'tag': row['tag'], 'isDefault': bool(row['is_default']),
                      'resumeFileName': row['resume'] if isinstance(row['resume'], str) and row['resume'] else None,
                      'last_sync': row['last_sync']}
@@ -305,7 +305,7 @@ class Profiles:
     def get(self, profile_id=None, *, include_attachment=True):
         from .profile_contract import VERSION
         identifier = self.identifier(profile_id) if profile_id else None
-        with self.store.connect() as connection:
+        with self.store.connect(read_only=True) as connection:
             row = (connection.execute('SELECT * FROM owner_profiles WHERE id=? AND deleted=0', (identifier,)).fetchone()
                    if identifier else connection.execute('SELECT * FROM owner_profiles WHERE deleted=0 ORDER BY rowid LIMIT 1').fetchone())
         if not row:

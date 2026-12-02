@@ -17,7 +17,7 @@ from mcp.server.auth.provider import (AccessToken, AuthorizationCode, Authorizat
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.responses import HTMLResponse, RedirectResponse
 
-from .async_work import worker, run_sync
+from .async_work import worker, run_read, run_sync
 
 SCOPES = ["jobs:read", "applications:write"]
 OWNER = "siyidu-owner"
@@ -193,9 +193,9 @@ class OwnerOAuth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToke
             c.execute("DELETE FROM oauth_codes WHERE hash=?", (digest(authorization_code.code),))
             return self._issue(c, client.client_id, authorization_code.scopes)
 
-    @worker
-    def load_access_token(self, token):
-        return self._load_token(token, "access", AccessToken)
+    async def load_access_token(self, token):
+        # The bearer middleware runs before REST routes, including Profile reads.
+        return await run_read(self._load_token, token, "access", AccessToken)
 
     @worker
     def load_refresh_token(self, client, refresh_token):

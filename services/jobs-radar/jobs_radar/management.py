@@ -84,7 +84,7 @@ class Management:
             raise ValueError('Invalid management keys')
         if revisions is not None and (not isinstance(revisions, dict) or any(not self.valid_key(k) or type(v) is not int or v < 0 for k,v in revisions.items())):
             raise ValueError('Invalid management revisions')
-        with self.store.connect() as c:
+        with self.store.connect(read_only=not include_applications) as c:
             c.execute('BEGIN')
             clauses, params = [], []
             if keys is not None:
