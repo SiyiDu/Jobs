@@ -193,3 +193,56 @@ def test_summary_endpoint_keeps_auth_and_does_not_serialize_application_records(
         monkeypatch.setattr('jobs_radar.application_records.read',lambda *args:pytest.fail('Full history on a lightweight read'))
         assert 'appliedList' not in client.get('/api/manage/state?applications=0').json()
         assert client.get('/api/application-counts?today=nan&week=0').status_code==400
+
+
+def test_compact_board_counts_equal_filtered_rows_across_views_and_pages(tmp_path):
+    from collections import Counter
+    from itertools import product
+
+    store = Store(tmp_path / 'membership.sqlite')
+    board = Board(store)
+    rows = [source(i, title=f'Engineer {i % 2}', company=f'Team {i % 3}',
+                   locations=['Toronto, Canada'] if i % 4 == 0 else ['New York, NY'])
+            for i in range(16)]
+    store.ingest('simplify:newgrad', rows, 'seed')
+    with store.connect(True) as c:
+        ids = {int(r[0]): r[1] for r in c.execute('SELECT source_id,job_id FROM observations')}
+        states = ('not_started', 'submitted', 'needs_input', 'submitted_unconfirmed')
+        for i, jid in ids.items():
+            c.execute('UPDATE applications SET status=?,version=? WHERE job_id=?', (states[i % 4], i % 3, jid))
+    for status, text, exclude in product(('not_started', 'recent', 'submitted', 'unsubmitted', 'needs_input'),
+                                         ('', 'Engineer 1'), ('', 'Team 2')):
+        filters = dict(status=status, text=text, exclude_companies=exclude)
+        all_rows = board.list(**filters, page_size=100)['jobs']
+        counts = dict(submitted=0, not_started=0)
+        counts.update(Counter(r['status'] for r in all_rows))
+        assert board.list(**filters, count_only=True) == {'total': len(all_rows), 'application_counts': counts}
+        for page in (1, 2):
+            result = board.list(**filters, page=page, page_size=2)
+            assert result['total'] == len(all_rows)
+            assert result['application_counts'] == counts
+            assert result['jobs'] == all_rows[(page - 1) * 2:page * 2]
+
+
+def test_count_route_uses_normal_access_and_filters_without_ranking(tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+    from jobs_radar import board_query
+    from jobs_radar.server import create_server
+    from jobs_radar.web import WebAccess
+    store = Store(tmp_path / 'counts.sqlite')
+    store.ingest('simplify:newgrad', [source()], 'seed')
+    origin = 'https://radar.test'
+    with TestClient(create_server(store, origin).streamable_http_app(), base_url=origin) as client:
+        path = '/api/jobs?status=unsubmitted'
+        assert client.get(path + '&count_only=1').status_code == 401
+        rid = client.get('/api/session').json()['request_id']
+        WebAccess(store, origin).approve(rid)
+        page = client.get(path).json()
+        assert page == client.get(path + '&count_only=0').json()
+        assert client.get(path + '&count_only=false').status_code == 400
+        def unexpected(*args, **kwargs):
+            pytest.fail('A count query tried to rank or hydrate a page')
+        monkeypatch.setattr(board_query, 'hydrate', unexpected)
+        monkeypatch.setattr(board_query, 'recent_by_company', unexpected)
+        assert client.get(path + '&count_only=1').json() == {
+            'total': page['total'], 'application_counts': page['application_counts']}

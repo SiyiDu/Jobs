@@ -9,10 +9,8 @@ asked again under the same policy.
 import math
 import time
 
-import httpx
-
 from .decision_answers import ENDPOINT
-from .luna_screening import MODEL, PROVIDER_CODES, ScreeningError
+from .luna_screening import MODEL, ScreeningError, provider_json
 
 MAX_QUESTIONS = 400
 
@@ -44,25 +42,9 @@ def probabilities(row, allowed, chosen, confidence):
 def answers(client, guidance, subject, questions):
     """Like ask, as {'choice', 'confidence', 'probabilities'} or None."""
     if not 1 <= len(questions) <= MAX_QUESTIONS: raise ScreeningError('batch_limit')
-    try:
-        response = client.post(ENDPOINT, json={
-            'model': MODEL, 'questions': questions,
-            'input': [{'role': 'developer', 'content': guidance}, {'role': 'user', 'content': subject}]})
-    except httpx.RequestError as exc:
-        raise ScreeningError('provider_transport') from exc
-    # Never log a response body, request headers, or arbitrary provider exceptions.
-    if response.status_code != 200:
-        provider_code = None
-        try:
-            error = response.json().get('error', {})
-            candidate = error.get('code') if isinstance(error, dict) else None
-            if isinstance(candidate, str) and candidate in PROVIDER_CODES: provider_code = candidate
-        except (ValueError, AttributeError): pass
-        raise ScreeningError('provider_http', http_status=response.status_code, provider_code=provider_code)
-    try:
-        body = response.json()
-    except ValueError as exc:
-        raise ScreeningError('provider_json') from exc
+    body = provider_json(client, ENDPOINT, {
+        'model': MODEL, 'questions': questions,
+        'input': [{'role': 'developer', 'content': guidance}, {'role': 'user', 'content': subject}]})
     rows = body.get('answers') if isinstance(body, dict) else None
     if not isinstance(rows, list) or len(rows) != len(questions): raise ScreeningError('provider_shape')
     result = []
@@ -83,3 +65,17 @@ def remember(c, judgment, policy, answers):
     c.executemany('INSERT OR REPLACE INTO decisions VALUES(?,?,?,?,?,?)',
                   [(judgment, policy, text, *(answer or (None, None)), now) for text, answer in answers.items()])
     c.execute('DELETE FROM decisions WHERE judgment=? AND policy!=?', (judgment, policy))
+
+
+def read_pending(store, client, max_batches, pending, decide, judgment, policy, before_write):
+    """Ask outside the transaction, then renew the lease and save that batch atomically."""
+    decided = 0
+    for _ in range(max_batches):
+        inputs = pending()
+        if not inputs: break
+        answers = decide(client, inputs)
+        with store.connect(True) as c:
+            if before_write: before_write(c)
+            remember(c, judgment, policy, answers)
+        decided += len(inputs)
+    return decided

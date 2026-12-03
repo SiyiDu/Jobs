@@ -12,32 +12,37 @@ from .scope import discovery_scope
 from .dover_identity import held_jobs
 
 
-BASE = '''WITH board AS (
-    SELECT b.*,a.status,a.version AS application_version,a.detail AS application_detail,
-        a.progress,cd.choice AS company_direction,cd.probabilities AS direction_probabilities,cd.actor AS direction_actor,
-        (a.status IN ('submitted','submitted_unconfirmed') AND u.version=a.version AND u.expires>?) AS can_undo_submission,
-        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE ''' + title_families.COLUMN + ''' END AS role_family,
-        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties'
-            WHEN ''' + title_families.COLUMN + '''!='unknown' THEN 'title' ELSE 'unknown' END AS role_basis,
-        CASE WHEN q.job_id IS NULL OR (q.fingerprint IS NOT b.fingerprint AND q.state!='trash' AND coalesce(q.manual_keep,0)=0)
-            THEN 'pending' ELSE q.state END AS screening,
+# Membership is shared by the total and the rows on a page. Joining ranking
+# evidence just to count forces SQLite to probe unrelated tables for each job.
+MEMBER_COLUMNS = """b.*,a.status,a.version AS application_version,
         q.state AS review_state,q.expires_at,q.manual_keep,q.version AS review_version,
         q.reason AS review_reason,q.reviewed_at,
+        CASE WHEN json_extract(a.progress,'$.stage')='applied' AND json_extract(a.progress,'$.receipt_confirmed')
+            THEN 'received' ELSE json_extract(a.progress,'$.stage') END AS progress_stage"""
+MEMBER_JOINS = """FROM board_jobs b JOIN applications a ON a.job_id=b.job_id
+    LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind"""
+MEMBERS = f'WITH board AS (SELECT {MEMBER_COLUMNS} {MEMBER_JOINS}) '
+BASE = f"""WITH board AS (
+    SELECT {MEMBER_COLUMNS},a.detail AS application_detail,
+        a.progress,cd.choice AS company_direction,cd.probabilities AS direction_probabilities,cd.actor AS direction_actor,
+        (a.status IN ('submitted','submitted_unconfirmed') AND u.version=a.version AND u.expires>?) AS can_undo_submission,
+        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE {title_families.COLUMN} END AS role_family,
+        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties'
+            WHEN {title_families.COLUMN}!='unknown' THEN 'title' ELSE 'unknown' END AS role_basis,
+        CASE WHEN q.job_id IS NULL OR (q.fingerprint IS NOT b.fingerprint AND q.state!='trash' AND coalesce(q.manual_keep,0)=0)
+            THEN 'pending' ELSE q.state END AS screening,
         CASE WHEN q.job_id IS NOT NULL THEN json_object('job_id',q.job_id,'kind',q.kind,'state',q.state,
             'reason',q.reason,'detail',q.detail,'evidence',q.evidence,'fingerprint',q.fingerprint,
             'reviewed_at',q.reviewed_at,'expires_at',q.expires_at,'version',q.version,'manual_keep',q.manual_keep) END AS review,
-        ''' + posting_requirements.FACTS + ''' AS job_facts,
-        ''' + title_levels.COLUMN + ''',
-        CASE WHEN json_extract(a.progress,'$.stage')='applied' AND json_extract(a.progress,'$.receipt_confirmed')
-            THEN 'received' ELSE json_extract(a.progress,'$.stage') END AS progress_stage
-    FROM board_jobs b JOIN applications a ON a.job_id=b.job_id
-    LEFT JOIN job_screening q ON q.job_id=b.job_id AND q.kind=b.kind
+        {posting_requirements.FACTS} AS job_facts,
+        {title_levels.COLUMN}
+    {MEMBER_JOINS}
     LEFT JOIN job_role_family f ON f.job_id=b.job_id AND f.kind=b.kind
     LEFT JOIN company_directions cd ON cd.company_key=b.company_key
     LEFT JOIN owner_submission_undo u ON u.job_id=b.job_id
     LEFT JOIN job_details d ON d.job_id=b.job_id
-    ''' + title_levels.JOIN + '''
-) '''
+    {title_levels.JOIN}
+) """
 
 # A role already started keeps its place in the list whatever its cautions say.
 STARTED = "(status!='not_started' OR application_version>0)"
@@ -171,7 +176,10 @@ def schedule(store, *, kind, tiers, status, limit, cursor):
         c.execute('BEGIN')
         params = [time.time(), *values, json.dumps(held_jobs(c)), *tier_filter]
         c.create_function('board_tier', 9, lambda *args: priority(*args)[0], deterministic=True)
-        total = c.execute(source + 'SELECT count(*) FROM ranked WHERE ' + selected_tiers, params).fetchone()[0]
+        if tier_filter:
+            total = c.execute(source + 'SELECT count(*) FROM ranked WHERE ' + selected_tiers, params).fetchone()[0]
+        else:
+            total = c.execute(MEMBERS + 'SELECT count(*) FROM board WHERE ' + ' AND '.join(candidates), params[1:]).fetchone()[0]
         rows = c.execute(source + 'SELECT * FROM ranked WHERE ' + selected_tiers + after
                          + ' ORDER BY posted_at DESC,job_id LIMIT ?', [*params, *seek, limit + 1]).fetchall()
     jobs = []
@@ -203,7 +211,7 @@ def schedule_anchor(cursor, query):
 def listing(store, *, kind, view, status, text,
             page, page_size, added_since, added_before,
             excluded_companies,
-            removal='', removed_since=None):
+            removal='', removed_since=None, count_only=False):
     now = time.time()
     base, values = scope(kind,view=='jobs' and status not in {'not_started','recent','unsubmitted'},view=='trash')
     conditions = [base]
@@ -232,6 +240,13 @@ def listing(store, *, kind, view, status, text,
             values.append(json.dumps(held_jobs(c)))
         candidates = ' AND '.join(conditions)
         params = [now,*values]
+        totals = c.execute(MEMBERS+'SELECT status,count(*) AS n FROM board WHERE '
+                           +candidates+' GROUP BY status',values).fetchall()
+        application_counts = {'submitted':0,'not_started':0}
+        for row in totals:
+            application_counts[row['status']]=row['n']
+        result = {'total':sum(row['n'] for row in totals),'application_counts':application_counts}
+        if count_only: return result
         recent = recent_by_company(c, now)
         h1b = h1b_records.views(c)
         no_h1b = h1b_records.last(h1b)
@@ -239,12 +254,6 @@ def listing(store, *, kind, view, status, text,
             return order(priority(kind, title, level, family, direction, probabilities, kept, started, facts)[0],
                          recent.get(company, 0), company in no_h1b)
         c.create_function('board_rank',10,rank,deterministic=True)
-        totals = c.execute(BASE+'SELECT status,count(*) AS n FROM board WHERE '
-                           +candidates+' GROUP BY status',params).fetchall()
-        application_counts = {'submitted':0,'not_started':0}
-        for row in totals:
-            application_counts[row['status']]=row['n']
-        result = {'total':sum(row['n'] for row in totals),'application_counts':application_counts}
         ordering = ('reviewed_at IS NULL,reviewed_at DESC,job_id' if view=='trash'
                     else (RANK+',' if ranked else '')+'added_at DESC,job_id')
         selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',

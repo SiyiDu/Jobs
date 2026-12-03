@@ -17,6 +17,7 @@ import re
 import secrets
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
@@ -529,38 +530,50 @@ def fetch_unread(store, owner, client, limit, sleep=time.sleep):
     """Read due postings, pacing requests per host. A rate-limited posting is
     left unwritten, so it is tried in a later run without spending an attempt."""
     counts = {'ok': 0, 'unsupported': 0, 'missing': 0, 'error': 0, 'limited': 0}
-    responses, ready, limited = {}, {}, {}
+    ready, limited, responses = {}, {}, {}
     deadline = time.monotonic() + FETCH_SECONDS
     pending = [(row['job_id'], row['url'] or '', *pace(row['url'] or '')) for row in unread(store, limit)]
-    while pending:
-        now = time.monotonic()
-        if now > deadline: break
-        # The first posting whose host is free, or else the one whose host frees first.
-        item = next((p for p in pending if ready.get(p[2], 0) <= now), None)
-        if item is None:
-            item = min(pending, key=lambda p: ready[p[2]])
-            if ready[item[2]] > deadline: break
-            pause(store, owner, ready[item[2]] - now, sleep)
-        pending.remove(item)
-        job_id, url, key, gap = item
-        reader, status, text = read_posting(client, url, responses)
-        counts[status] += 1
-        if status == 'limited':
-            limited[key] = limited.get(key, 0) + 1
-            ready[key] = time.monotonic() + text
-            if limited[key] >= MAX_LIMITED: pending = [p for p in pending if p[2] != key]
-            continue
-        ready[key] = time.monotonic() + gap
-        with store.connect(True) as c:
-            renew(c, owner)
-            c.execute('''INSERT INTO job_details(job_id,url,status,fetched_at,text,reader) VALUES(?,?,?,?,?,?)
-                ON CONFLICT(job_id) DO UPDATE SET url=excluded.url,status=excluded.status,
-                fetched_at=excluded.fetched_at,text=excluded.text,reader=excluded.reader,
-                attempts=CASE WHEN job_details.url=excluded.url AND coalesce(job_details.reader,'')=excluded.reader
-                    THEN job_details.attempts+1 ELSE 1 END,
-                facts_policy=CASE WHEN job_details.url=excluded.url AND job_details.status='ok'
-                    THEN job_details.facts_policy END''',
-                (job_id, url, status, time.time(), text, reader))
+    # A host owns its pace, retries and response cache. Only distinct hosts
+    # run together. The coordinator owns every lease renewal and SQLite write.
+    workers = 4
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while pending and time.monotonic() <= deadline:
+            now = time.monotonic()
+            batch = {}
+            for item in pending:
+                key = item[2]
+                if key not in batch and ready.get(key, 0) <= now:
+                    batch[key] = item
+                    if len(batch) == workers: break
+            if not batch:
+                item = min(pending, key=lambda p: ready[p[2]])
+                key = item[2]
+                if ready[key] > deadline: break
+                pause(store, owner, ready[key] - now, sleep)
+                batch[key] = item
+            reads = [(item, pool.submit(read_posting, client, item[1], responses.setdefault(key, {})))
+                     for key, item in batch.items()]
+            for item, task in reads:
+                pending.remove(item)
+                job_id, url, key, gap = item
+                reader, status, text = task.result()
+                counts[status] += 1
+                if status == 'limited':
+                    limited[key] = limited.get(key, 0) + 1
+                    ready[key] = time.monotonic() + text
+                    if limited[key] >= MAX_LIMITED: pending = [p for p in pending if p[2] != key]
+                    continue
+                ready[key] = time.monotonic() + gap
+                with store.connect(True) as c:
+                    renew(c, owner)
+                    c.execute('''INSERT INTO job_details(job_id,url,status,fetched_at,text,reader) VALUES(?,?,?,?,?,?)
+                        ON CONFLICT(job_id) DO UPDATE SET url=excluded.url,status=excluded.status,
+                        fetched_at=excluded.fetched_at,text=excluded.text,reader=excluded.reader,
+                        attempts=CASE WHEN job_details.url=excluded.url AND coalesce(job_details.reader,'')=excluded.reader
+                            THEN job_details.attempts+1 ELSE 1 END,
+                        facts_policy=CASE WHEN job_details.url=excluded.url AND job_details.status='ok'
+                            THEN job_details.facts_policy END''',
+                        (job_id, url, status, time.time(), text, reader))
     return counts
 
 

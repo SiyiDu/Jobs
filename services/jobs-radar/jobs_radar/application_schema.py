@@ -26,6 +26,12 @@ def create(c):
         c.execute('ALTER TABLE jobs ADD COLUMN job_key TEXT')
     c.execute('CREATE UNIQUE INDEX IF NOT EXISTS application_record_id ON applications(application_id)')
     c.execute('CREATE INDEX IF NOT EXISTS application_job_key ON applications(job_key)')
+    c.execute('CREATE INDEX IF NOT EXISTS application_board_status ON applications(job_id,status,version)')
+    c.execute('''CREATE INDEX IF NOT EXISTS application_recent_records ON applications(job_id)
+                 WHERE record IS NOT NULL AND deleted=0''')
+    c.execute("""CREATE INDEX IF NOT EXISTS application_attempted_keys ON applications(job_key,job_id)
+                 WHERE attempted_at IS NOT NULL OR confirmed_at IS NOT NULL
+                    OR status IN ('submitted','submitted_unconfirmed')""")
     c.execute('CREATE INDEX IF NOT EXISTS jobs_job_key ON jobs(job_key)')
     c.execute('''CREATE TABLE IF NOT EXISTS application_events(
         event_key TEXT PRIMARY KEY, application_id TEXT, job_id TEXT, kind TEXT NOT NULL,

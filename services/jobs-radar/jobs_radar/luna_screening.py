@@ -96,15 +96,9 @@ def failure_summary(exc):
     return result
 
 
-def request_output(client, instructions, inputs, schema):
+def provider_json(client, endpoint, payload):
     try:
-        response = client.post('https://api.openai.com/v1/responses', json={
-            'model':MODEL,'store':False,
-            'instructions':instructions,
-            'input':json.dumps(inputs,ensure_ascii=False),
-            'reasoning':{'effort':'low'},'max_output_tokens':8192,
-            'text':{'format':{'type':'json_schema','name':'job_screening','strict':True,'schema':schema}},
-        })
+        response = client.post(endpoint, json=payload)
     except httpx.RequestError as exc:
         raise ScreeningError('provider_transport') from exc
     # Never log a response body, request headers, or arbitrary provider exceptions.
@@ -117,9 +111,19 @@ def request_output(client, instructions, inputs, schema):
         except (ValueError, AttributeError): pass
         raise ScreeningError('provider_http', http_status=response.status_code, provider_code=provider_code)
     try:
-        data = response.json()
+        return response.json()
     except ValueError as exc:
         raise ScreeningError('provider_json') from exc
+
+
+def request_output(client, instructions, inputs, schema):
+    data = provider_json(client, 'https://api.openai.com/v1/responses', {
+        'model':MODEL,'store':False,
+        'instructions':instructions,
+        'input':json.dumps(inputs,ensure_ascii=False),
+        'reasoning':{'effort':'low'},'max_output_tokens':8192,
+        'text':{'format':{'type':'json_schema','name':'job_screening','strict':True,'schema':schema}},
+    })
     if not isinstance(data, dict): raise ScreeningError('provider_shape')
     if data.get('status') != 'completed':
         details = data.get('incomplete_details')

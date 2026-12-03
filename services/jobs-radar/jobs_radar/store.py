@@ -131,6 +131,8 @@ class Store:
             # path does not change the versioned board payloads.
             c.execute("""CREATE INDEX IF NOT EXISTS board_jobs_posted
                 ON board_jobs(kind,active,json_extract(payload,'$.posted_at') DESC,job_id)""")
+            c.execute("""CREATE INDEX IF NOT EXISTS board_jobs_membership
+                ON board_jobs(kind,active,job_id,foreign_only)""")
         self._board_ready = True
 
     @staticmethod

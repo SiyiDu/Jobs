@@ -1,13 +1,14 @@
 import hashlib
 import json
 import subprocess
+from threading import Barrier
 
 import pytest
 
 from deploy_module import module
 
 
-@pytest.mark.parametrize('fault', [None, 'failed', 'lint-failed', 'mutated'])
+@pytest.mark.parametrize('fault', [None, 'failed', 'lint-failed', 'mutated', 'web', 'speedyapply-local'])
 def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_path, fault):
     checks = module('release_checks')
     root, output = tmp_path / 'source', tmp_path / 'artifact'
@@ -22,10 +23,15 @@ def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Synthetic source')
     commit = git('rev-parse', 'HEAD')
     calls = []
+    installing = Barrier(2, timeout=5)
     def invoke(args, **kwargs):
         if args[0] == 'git':
             return subprocess.run(args, capture_output=True, text=True, **kwargs)
         calls.append(args)
+        if args[1] == 'ci':
+            installing.wait()
+            failed = kwargs['cwd'].name == fault
+            return subprocess.CompletedProcess(args, 1 if failed else 0, 'synthetic install', '')
         service_test = args[1:3] == ['-m', 'pytest']
         lint = args[1:] == ['-m', 'ruff', 'check', '.']
         if service_test and fault == 'mutated':
@@ -46,6 +52,8 @@ def test_receipt_exists_only_after_all_checks_on_unchanged_committed_inputs(tmp_
         assert any(args[1:] == ['-m', 'ruff', 'check', '.'] for args in calls)
     if fault == 'lint-failed':
         assert not any(args[1:3] == ['-m', 'pytest'] for args in calls)
+    if fault in {'web', 'speedyapply-local'}:
+        assert len(calls) == 2 and all(args[1] == 'ci' for args in calls)
     assert not any('docker' in str(arg) for command in calls for arg in command)
 
 

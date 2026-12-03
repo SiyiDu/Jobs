@@ -280,6 +280,9 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     def jobs(request):
         try:
             p=dict(request.query_params)
+            if 'count_only' in p:
+                if p['count_only'] not in {'0','1'}: raise ValueError('count_only must be 0 or 1')
+                p['count_only'] = p['count_only'] == '1'
             p['page']=int(p.get('page',1));p['page_size']=int(p.get('page_size',50))
             for key in ('added_since','added_before','removed_since'):
                 if key in p: p[key]=float(p[key]) if p[key] else None

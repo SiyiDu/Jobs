@@ -58,7 +58,6 @@ class Management:
         inspect(value)
         if key.startswith('jobsResponses:'):
             if not isinstance(value, list): raise ValueError('Expected a list')
-        if key.startswith('jobsResponses:'):
             from .saved_responses import normalize_list
             with self.store.connect() as c:
                 previous = c.execute('SELECT value FROM management_documents WHERE key=?', (key,)).fetchone()

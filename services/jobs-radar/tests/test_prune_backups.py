@@ -1,6 +1,9 @@
+from itertools import product
 import gzip
 import os
 import sqlite3
+
+import pytest
 
 from deploy_module import module
 
@@ -23,13 +26,19 @@ def backup(directory, name, mtime, compressed=False):
     return path
 
 
-def test_removing_compressed_backup_also_removes_its_database_sidecars(tmp_path, monkeypatch):
+@pytest.mark.parametrize('compressed', tuple(product((False, True), repeat=3)))
+@pytest.mark.parametrize('keep', (1, 2, 3))
+def test_retention_removes_only_old_backups_and_their_orphaned_sidecars(tmp_path, monkeypatch, compressed, keep):
     monkeypatch.setattr(prune_backups, 'BACKUPS', tmp_path.resolve())
-    old = backup(tmp_path, 'jobs-1.sqlite', 1, compressed=True)
-    kept = [backup(tmp_path, f'jobs-{day}.sqlite', day, compressed=day == 2) for day in (2, 3, 4)]
-    (tmp_path / 'pre-board-state.json').write_text('{}')
-    prune_backups.prune(tmp_path)
-    assert not old.exists()
-    assert not (tmp_path / 'jobs-1.sqlite-wal').exists() and not (tmp_path / 'jobs-1.sqlite-shm').exists()
-    assert all(path.exists() for path in kept)
-    assert (tmp_path / 'jobs-2.sqlite-shm').exists() and (tmp_path / 'pre-board-state.json').exists()
+    backups = [backup(tmp_path, f'jobs-{i}.sqlite', i, zipped) for i, zipped in enumerate(compressed)]
+    audit = tmp_path / 'pre-board-state.json'
+    audit.write_text('{}')
+    prune_backups.prune(tmp_path, keep)
+    for i, db in enumerate(backups):
+        retained = i >= len(backups) - keep
+        assert db.exists() == retained
+        for suffix in ('-shm', '-wal'):
+            sidecar = tmp_path / f'jobs-{i}.sqlite{suffix}'
+            if compressed[i] or not retained:
+                assert sidecar.exists() == retained
+    assert audit.read_text() == '{}'

@@ -109,28 +109,24 @@ export function applicationFlow(rows: Application[]) {
       parent = id;
     });
   });
-  const maxDepth = Math.max(1, ...[...nodes.values()].map((n) => n.depth));
-  const columns = Array.from({ length: maxDepth + 1 }, (_, depth) =>
-    [...nodes.values()].filter((n) => n.depth === depth),
-  );
-  const sortChildren = (parent: string): FlowNode[] =>
-    [...nodes.values()]
-      .filter((n) => n.parent === parent)
-      .sort(
-        (a, b) =>
-          order.indexOf(a.stage) - order.indexOf(b.stage) ||
-          a.label.localeCompare(b.label, undefined, { numeric: true }),
-      );
-  const rank = new Map<string, number>();
-  let sequence = 0;
-  const walk = (id: string) => {
-    rank.set(id, sequence++);
-    sortChildren(id).forEach((n) => walk(n.id));
+  const children = new Map<string, FlowNode[]>();
+  for (const node of nodes.values()) {
+    if (node.parent === null) continue;
+    const siblings = children.get(node.parent);
+    if (siblings) siblings.push(node);
+    else children.set(node.parent, [node]);
+  }
+  const collator = new Intl.Collator(undefined, { numeric: true });
+  for (const siblings of children.values())
+    siblings.sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage) || collator.compare(a.label, b.label));
+  const columns: FlowNode[][] = [[], []];
+  const walk = (node: FlowNode) => {
+    (columns[node.depth] ??= []).push(node);
+    children.get(node.id)?.forEach(walk);
   };
-  walk("applications");
-  columns.forEach((col) =>
-    col.sort((a, b) => (rank.get(a.id) || 0) - (rank.get(b.id) || 0)),
-  );
+  const root = nodes.get("applications");
+  if (root) walk(root);
+  const maxDepth = columns.length - 1;
   const gap = 42,
     height = Math.max(330, Math.max(...columns.map((c) => c.length)) * 50 + 80);
   const scale = rows.length
@@ -173,14 +169,19 @@ export function applicationFlow(rows: Application[]) {
         n.y -= shift;
       });
   }
+  const offsets = new Map<FlowNode, number>();
+  for (const siblings of children.values()) {
+    let offset = 0;
+    for (const node of siblings) {
+      offsets.set(node, offset);
+      offset += node.height;
+    }
+  }
   const links = [...nodes.values()]
     .filter((n) => n.parent)
     .map((target) => {
       const source = nodes.get(target.parent!)!;
-      const siblings = sortChildren(source.id);
-      const offset = siblings
-        .slice(0, siblings.indexOf(target))
-        .reduce((v, n) => v + n.height, 0);
+      const offset = offsets.get(target)!;
       const x1 = source.x + 12,
         x2 = target.x,
         y1 = source.y + offset,

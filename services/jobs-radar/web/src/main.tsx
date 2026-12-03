@@ -113,9 +113,9 @@ export function JobsBoard({
           // workspace does not count the view it shows: read the count here.
           if (weekOnly)
             void api(
-              `/api/jobs?kind=${kind}&view=${trash ? "trash" : "jobs"}&status=${trash ? "" : "unsubmitted"}&page=1&page_size=1`,
+              `/api/jobs?kind=${kind}&view=${trash ? "trash" : "jobs"}&status=${trash ? "" : "unsubmitted"}&count_only=1`,
             )
-              .then((all: Listing) => {
+              .then((all: Pick<Listing, "total">) => {
                 if (current()) onTotal?.(all.total);
               })
               .catch(() => {});

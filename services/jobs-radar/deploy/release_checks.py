@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
 
 from release_helpers import bounded
 
@@ -74,9 +75,11 @@ def run_checks(root, commit, source_hash, folder, stage_vendor, invoke=None):
     npm = 'npm.cmd' if os.name == 'nt' else 'npm'
     # Install only inside this generated checkout. No credentials are forwarded;
     # the licensed package is the existing integrity-checked local tarball.
-    for relative in ('services/jobs-radar/web', 'extensions/speedyapply-local'):
+    def install(relative):
         run([npm, 'ci', '--no-audit', '--no-fund'], workspace / relative,
             'dependencies-' + Path(relative).name)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(install, ('services/jobs-radar/web', 'extensions/speedyapply-local')))
     run([npm, 'test'], service / 'web', 'website-tests')
     run([npm, 'run', 'build'], service / 'web', 'website-build')
     run([npm, 'run', 'test:build'], service / 'web', 'website-artifacts')

@@ -115,16 +115,8 @@ def decide(client, quotes):
 
 def read(store, client, max_batches, facts_policy, batch_size=100, before_write=None):
     """Confirm stated quotes not yet judged; return how many."""
-    decided = 0
-    for _ in range(max_batches):
-        quotes = undecided(store, facts_policy, batch_size)
-        if not quotes: break
-        answers = decide(client, quotes)
-        with store.connect(True) as c:
-            if before_write: before_write(c)
-            decisions.remember(c, JUDGMENT, POLICY, answers)
-        decided += len(quotes)
-    return decided
+    return decisions.read_pending(store, client, max_batches, lambda: undecided(store, facts_policy, batch_size),
+                                  decide, JUDGMENT, POLICY, before_write)
 
 
 def _sources(c, job_id, kind, now):
