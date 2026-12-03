@@ -3,6 +3,7 @@ import sqlite3
 import threading
 import uuid
 from contextlib import closing
+from itertools import permutations
 import httpx
 import pytest
 from starlette.testclient import TestClient
@@ -23,7 +24,8 @@ def subject(tmp_path):
     return s,e,p
 
 
-def test_extension_can_read_profile_and_saved_answers_while_all_ordinary_workers_wait_for_sqlite(subject):
+@pytest.mark.parametrize('order', tuple(permutations(('listing', 'detail', 'saved'))))
+def test_extension_can_read_profile_and_saved_answers_while_all_ordinary_workers_wait_for_sqlite(subject, order):
     from jobs_radar.async_work import run_sync
 
     store, extension, profiles = subject
@@ -54,14 +56,17 @@ def test_extension_can_read_profile_and_saved_answers_while_all_ordinary_workers
                 await asyncio.wait_for(all_started.wait(), 8)
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin, headers=headers) as client:
                     path = '/api/extension/profiles'
-                    listing, detail, saved = await asyncio.wait_for(asyncio.gather(
-                        client.get(path), client.get(path + '/' + record['id']),
-                        client.get('/api/manage/state?applications=0&keys=settings'),
-                    ), timeout=3)
-                assert [r.status_code for r in (listing, detail, saved)] == [200, 200, 200]
-                assert listing.json()[0]['id'] == record['id']
-                assert detail.json()['last_sync'] == record['last_sync']
-                assert detail.json()['profile'] == record['profile']
+                    endpoints = {'listing': path, 'detail': path + '/' + record['id'],
+                                 'saved': '/api/manage/state?applications=0&keys=settings'}
+                    requests = (*order, order[0])  # A second tab starts the same read.
+                    results = await asyncio.wait_for(asyncio.gather(
+                        *(client.get(endpoints[name]) for name in requests)), timeout=3)
+                assert all(r.status_code == 200 for r in results)
+                assert results[-1].json() == results[0].json()
+                responses = dict(zip(requests, (r.json() for r in results)))
+                assert responses['listing'][0]['id'] == record['id']
+                assert responses['detail']['last_sync'] == record['last_sync']
+                assert responses['detail']['profile'] == record['profile']
                 assert db.execute("SELECT count(*) FROM board_refresh WHERE job_id='synthetic-pending'").fetchone()[0] == 1
             finally:
                 db.rollback()

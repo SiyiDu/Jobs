@@ -11,10 +11,15 @@ EXAMPLES = json.loads((Path(__file__).parent/'fixtures'/'saved-response-contract
 
 @pytest.mark.parametrize('example', EXAMPLES, ids=lambda row: row['name'])
 def test_browser_server_saved_response_contract(example):
+    original = example['input']
+    reordered = dict(reversed(original.items())) if isinstance(original, dict) else original
     if not example['valid']:
-        with pytest.raises(ValueError): normalize_record(example['input'])
+        for candidate in (original, reordered):
+            with pytest.raises(ValueError): normalize_record(candidate)
         return
-    result = normalize_record(example['input'])
+    result = normalize_record(original)
+    assert normalize_record(reordered) == result
+    assert normalize_record(json.loads(json.dumps(result))) == result
     assert result['keywords'] == example['keywords']
     assert result['response'] == example['response']
     assert result['fromAutofill'] is False
