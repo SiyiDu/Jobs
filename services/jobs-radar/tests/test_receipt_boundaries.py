@@ -148,3 +148,23 @@ def test_new_receipt_metadata_updates_until_owner_edits_it(model):
     for field in ('jobTitle', 'companyName', 'profileName', 'date', 'jobLink', 'version'):
         assert after[field] == before[field]
     assert after['submission']['confirmed']
+
+
+def test_reordering_and_replaying_late_proofs_preserves_the_original_confirmation(model):
+    from itertools import permutations
+    store, sync, device = model
+    for index, proofs in enumerate(permutations(('submit_attempt','submit_validation_error','tracker_record'))):
+        url = f'https://example.org/fixture/{index}'
+        store.ingest('simplify:newgrad', [{**observation(url=url), 'source_id': str(index)}], 'synthetic')
+        confirmation = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': url})
+        events = [{**receipt(proof), 'job_url': url, 'detail': 'Synthetic status'} for proof in proofs]
+        results = [sync.receive(device, event) for event in events]
+        for event, original in zip(reversed(events), reversed(results)):
+            assert sync.receive(device, event) == original
+            assert original['application_id'] == confirmation['application_id']
+        with store.connect() as c:
+            row = c.execute('SELECT status,confirmed_at,submission_error FROM applications WHERE application_id=?',
+                            (confirmation['application_id'],)).fetchone()
+            assert row['status'] == 'submitted' and row['confirmed_at'] and row['submission_error'] is None
+            assert c.execute("SELECT count(*) FROM application_events WHERE application_id=? AND kind='extension'",
+                             (confirmation['application_id'],)).fetchone()[0] == 4

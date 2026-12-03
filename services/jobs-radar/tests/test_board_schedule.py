@@ -111,3 +111,33 @@ def test_native_board_matches_web_membership_and_tiers_with_publication_order(tm
             visited.extend(row['id'] for row in following['jobs'])
             cursor = following['next_cursor']
         assert visited == [row['id'] for row in page['jobs']]
+
+
+def test_unfiltered_schedule_equals_union_of_all_tiers_in_publication_order(tmp_path, monkeypatch):
+    from jobs_radar import board_query
+    store = Store(tmp_path/'tiers.sqlite')
+    rows = [{**observation(url=f'https://example.org/{i}'), 'source_id': str(i), 'posted_at': None if i % 3 == 0 else 100 + i % 2}
+            for i in range(11)]
+    store.ingest('simplify:newgrad', rows, 'seed')
+    def all_pages(tiers, limit):
+        jobs = []
+        cursor = None
+        while True:
+            result = board_query.schedule(store, kind='newgrad', tiers=tiers, status='unsubmitted', limit=limit, cursor=cursor)
+            jobs.extend(result['jobs'])
+            cursor = result['next_cursor']
+            if cursor is None:
+                assert len(jobs) == result['total']
+                return jobs
+            assert len(jobs) < result['total']
+    # Use all three ranking outcomes so the SQL predicate is independently exercised.
+    monkeypatch.setattr(board_query, 'priority', lambda kind, title, *args: (1 + int(title) % 3, ()))
+    with store.connect(True) as c:
+        for i, row in enumerate(c.execute('SELECT rowid FROM board_jobs ORDER BY job_id').fetchall()):
+            c.execute('UPDATE board_jobs SET title=? WHERE rowid=?', (str(i),row[0]))
+    parts = [job for tier in (1,2,3) for job in all_pages([tier], 2)]
+    assert {job['tier'] for job in parts} == {1,2,3}
+    ordered = sorted(parts, key=lambda job: (job['posted_at'] is None, -(job['posted_at'] or 0), job['id']))
+    for tiers in (None, [1,2,3], [3,1,3,2]):
+        for limit in (1,3,11):
+            assert all_pages(tiers,limit) == ordered

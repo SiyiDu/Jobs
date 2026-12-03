@@ -183,3 +183,17 @@ def test_routes_list_edit_delete_and_conflict(tmp_path):
         deleted = c.request('DELETE', item, json={'expected_revision': 2}, headers=headers).json()
         assert deleted == {'revision': 3, 'answerSince': listing['answerSince'], 'rows': []}
         assert c.get(f'/api/manage/profiles/{uuid.uuid4()}/saved-answers').status_code == 404
+
+
+def test_only_unique_nonempty_string_keys_are_editable_for_every_multiplicity(tmp_path, monkeypatch):
+    from itertools import product
+
+    a, p = setup(tmp_path)
+    api = ProfileAnswers(a.store)
+    for first, second in product(range(4), repeat=2):
+        keys = ['a'] * first + [None, [], '', {}, 42] + ['b'] * second
+        rows = [{'key': key, 'response': 'Yes'} for key in keys]
+        monkeypatch.setattr(api, 'read', lambda pid: {'revision': 1, 'value': rows})
+        actual = api.listing(p['profileId'])['rows']
+        assert [r['editable'] for r in actual] == [
+            isinstance(key, str) and bool(key) and keys.count(key) == 1 for key in keys]

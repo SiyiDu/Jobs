@@ -27,8 +27,7 @@ export function useWeeklyRemovals(kind: "newgrad" | "internship") {
         view: "trash",
         status: "",
         ...weekRemovalParams(),
-        page: "1",
-        page_size: "1",
+        count_only: "1",
       });
       void api(`/api/jobs?${params}`, { signal: request.signal })
         .then((value) => {

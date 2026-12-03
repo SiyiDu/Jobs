@@ -167,3 +167,31 @@ def test_salary_display():
     assert salary(facts()) is None
     assert salary(facts(salary_min=1, salary_max=2, salary_period='hour')) == {'min': 1, 'max': 2, 'period': 'hour'}
     assert salary(facts(salary_min=8000, salary_max=9000, salary_period='month')) == {'min': 8000, 'max': 9000, 'period': 'month'}
+
+
+def test_ranking_properties_across_judgments_and_owner_history():
+    from itertools import product
+    from jobs_radar import title_levels
+    for kind, level, family, company in product(('newgrad','internship'), [*title_levels.LEVELS, None],
+            ('software','data_engineering','unknown'), (FINTECH,ENTERPRISE,UNJUDGED)):
+        clean, _ = rank(kind=kind, level=level, family=family, company=company, kept=1)
+        for kept, started in product((False,True), repeat=2):
+            options = dict(kind=kind, level=level, family=family, company=company, kept=kept, started=started,
+                           posting=facts(sponsorship='no_sponsorship', sponsorship_quote='Synthetic restriction'))
+            tier, reasons = rank(title='Software Engineer', **options)
+            assert tier in (1,2,3)
+            assert rank(title='Different title with the same judgments', **options)[0] == tier
+            assert tier == (clean if kept or started else 3)
+            assert bool(reasons) == (not kept)
+            assert kept or any(r['quote'] == 'Synthetic restriction' for r in reasons)
+
+
+def test_sort_key_is_order_equivalent_to_tier_then_h1b_then_crowding():
+    from itertools import product
+    cases = list(product((1,2,3), (0, CROWDED_COMPANY-1,CROWDED_COMPANY,CROWDED_COMPANY+1), (False,True)))
+    def specification(case):
+        tier,recent,no_h1b = case
+        return tier,no_h1b,recent >= CROWDED_COMPANY
+    for left,right in product(cases, repeat=2):
+        assert (order(*left) < order(*right)) == (specification(left) < specification(right))
+        assert (order(*left) == order(*right)) == (specification(left) == specification(right))

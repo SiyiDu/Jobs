@@ -106,7 +106,7 @@ export function JobWorkspace({
       for (const view of ["jobs", "trash"]) {
         if (activeView.current === view) continue;
         void api(
-          `/api/jobs?kind=${kind}&view=${view}&status=${view === "jobs" ? "unsubmitted" : ""}&page=1&page_size=1`,
+          `/api/jobs?kind=${kind}&view=${view}&status=${view === "jobs" ? "unsubmitted" : ""}&count_only=1`,
           { signal: controller.signal },
         )
           .then((data) =>

@@ -57,13 +57,5 @@ def decide(client, titles):
 
 def read(store, client, max_batches, batch_size=100, before_write=None):
     """Judge titles not yet judged under the current policy; return how many."""
-    decided = 0
-    for _ in range(max_batches):
-        titles = undecided(store, batch_size)
-        if not titles: break
-        answers = decide(client, titles)
-        with store.connect(True) as c:
-            if before_write: before_write(c)
-            decisions.remember(c, JUDGMENT, POLICY, answers)
-        decided += len(titles)
-    return decided
+    return decisions.read_pending(store, client, max_batches, lambda: undecided(store, batch_size),
+                                  decide, JUDGMENT, POLICY, before_write)

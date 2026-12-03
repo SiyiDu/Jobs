@@ -18,6 +18,7 @@ def normalized(value):
 
 def company_key(value):
     """The same conservative ATS tenant boundary used by JobsJobMatch."""
+    if not value: return None
     try:
         parts = json.loads(value)
         if not isinstance(parts, list) or len(parts) < 3 or any(not isinstance(p, str) or not p for p in parts):
@@ -90,6 +91,7 @@ def applies(record, context):
 
 
 def moment(value):
+    if not value: return None
     try:
         stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
         return stamp.timestamp() if stamp.tzinfo else None
@@ -117,10 +119,9 @@ def reuse_status(row, answer_since):
     if record.get('origin') != 'person':
         reasons.append('not_person')
     captured = captured_time(record)
-    since = moment(answer_since)
     if captured is None:
         reasons.append('missing_context')
-    elif since is None or captured <= since:
+    elif (since := moment(answer_since)) is None or captured <= since:
         reasons.append('profile_changed')
     context = record.get('context', {})
     top, latest = record.get('jobKey'), context.get('jobKey')

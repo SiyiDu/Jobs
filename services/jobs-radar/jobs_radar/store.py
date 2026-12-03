@@ -43,6 +43,7 @@ class Store:
                 PRIMARY KEY(stream,source_id));
             CREATE INDEX IF NOT EXISTS search_posted ON search_index(active,visible,posted_at);
             CREATE INDEX IF NOT EXISTS search_job ON search_index(job_id);
+            CREATE INDEX IF NOT EXISTS search_active_jobs ON search_index(active,visible,job_id);
             CREATE TABLE IF NOT EXISTS snapshots(stream TEXT,source_id TEXT,hash TEXT,observed_at REAL,payload TEXT,
                 PRIMARY KEY(stream,source_id,hash));
             CREATE TABLE IF NOT EXISTS source_health(stream TEXT PRIMARY KEY,last_attempt REAL,last_success REAL,
@@ -122,6 +123,12 @@ class Store:
         from .board_index import initialize as initialize_board
         with self.connect(True) as c:
             initialize_board(c)
+            # The native board seeks by publication date and job ID. This access
+            # path does not change the versioned board payloads.
+            c.execute("""CREATE INDEX IF NOT EXISTS board_jobs_posted
+                ON board_jobs(kind,active,json_extract(payload,'$.posted_at') DESC,job_id)""")
+            c.execute("""CREATE INDEX IF NOT EXISTS board_jobs_membership
+                ON board_jobs(kind,active,job_id,foreign_only)""")
         self._board_ready = True
 
     @staticmethod
@@ -309,23 +316,39 @@ class Store:
         if not ids:
             return []
         with self.connect() as c:
+            c.execute('BEGIN')
             requested = json.dumps(ids)
             aliases = {r['alias_id']: r['canonical_id'] for r in c.execute(
                 'SELECT alias_id,canonical_id FROM job_aliases WHERE alias_id IN (SELECT value FROM json_each(?))', (requested,))}
             canonical = list(dict.fromkeys(aliases.get(jid, jid) for jid in ids))
-            selection = json.dumps(canonical)
-            jobs = {r['id']: dict(r) for r in c.execute("""SELECT j.*,a.status,a.version,a.detail,a.evidence
-                FROM jobs j JOIN applications a ON j.id=a.job_id WHERE j.id IN (SELECT value FROM json_each(?))""", (selection,))}
-            for job in jobs.values():
-                job['evidence'] = json.loads(job['evidence'])
-                job['all_sources'] = []
-            for source in c.execute('SELECT * FROM observations WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY stream', (selection,)):
-                job = jobs.get(source['job_id'])
-                if job is None: continue
-                value = {**json.loads(source['payload']), **{k:source[k] for k in ('stream','first_seen','last_seen')}, 'present':bool(source['present'])}
-                if not include_raw: value.pop('raw', None)
-                job['all_sources'].append(value)
-            return [jobs[jid] for jid in canonical if jid in jobs]
+            return self._job_rows(c, canonical, include_raw=include_raw)
+
+    @staticmethod
+    def _job_rows(c, ids, *, include_raw=False, matching_rows=None):
+        selection = json.dumps(ids)
+        jobs = {r['id']: dict(r) for r in c.execute("""SELECT j.*,a.status,a.version,a.detail,a.evidence
+            FROM jobs j JOIN applications a ON j.id=a.job_id WHERE j.id IN (SELECT value FROM json_each(?))""", (selection,))}
+        for job in jobs.values():
+            job['evidence'] = json.loads(job['evidence'])
+            job['all_sources'] = []
+            if matching_rows is not None:
+                job['matched_sources'] = []
+        for source in c.execute("""SELECT rowid,* FROM observations WHERE job_id IN (SELECT value FROM json_each(?))
+                                ORDER BY stream,rowid""", (selection,)):
+            job = jobs.get(source['job_id'])
+            if job is None: continue
+            value = {**json.loads(source['payload']), **{k:source[k] for k in ('stream','first_seen','last_seen')}, 'present':bool(source['present'])}
+            if not include_raw: value.pop('raw', None)
+            job['all_sources'].append(value)
+            if matching_rows is not None:
+                value.pop('description', None)
+                if source['rowid'] not in matching_rows: continue
+                streams = job['matched_sources']
+                if not streams:
+                    job.update({k: value.get(k) for k in ('title','company','locations','kind','apply_url','source_url','posted_at','time_precision')})
+                if not streams or streams[-1] != source['stream']:
+                    streams.append(source['stream'])
+        return [jobs[jid] for jid in ids if jid in jobs]
 
     def search(self, *, text="", location="", kind=None, sources=None, categories=None,
                posted_within_hours=None, active_only=True,
@@ -353,23 +376,22 @@ class Store:
                 conditions.append(column + " IN (" + ",".join("?" for _ in items) + ")"); values.extend(items)
         if posted_within_hours is not None:
             conditions.append("s.posted_at>=?"); values.append(time.time() - posted_within_hours * 3600)
-        with self.connect() as c:
+        with self.connect(read_only=True) as c:
+            c.execute('BEGIN')
             if statuses is not None and 'not_started' in statuses:
                 from .dover_identity import held_jobs
                 conditions.append("(a.status!='not_started' OR s.job_id NOT IN (SELECT value FROM json_each(?)))")
                 values.append(json.dumps(held_jobs(c)))
-            rows = c.execute("SELECT s.job_id,group_concat(DISTINCT s.stream) AS streams FROM search_index s JOIN observations o ON o.stream=s.stream AND o.source_id=s.source_id JOIN applications a ON a.job_id=s.job_id WHERE " + " AND ".join(conditions) + " GROUP BY s.job_id ORDER BY s.job_id LIMIT ?", [*values, limit + 1]).fetchall()
-        matched = {r["job_id"]: sorted(r["streams"].split(",")) for r in rows}
-        ids = sorted(matched)[:limit]
-        jobs = self.get_jobs(ids)
-        for job in jobs:
-            job["matched_sources"] = matched[job["id"]]
-            primary = next(s for s in job["all_sources"] if s["stream"] in job["matched_sources"])
-            job.update({k: primary.get(k) for k in ["title", "company", "locations", "kind", "apply_url", "source_url", "posted_at", "time_precision"]})
-            for source in job["all_sources"]:
-                source.pop("description", None)
-        sources = self.source_health()
-        return {"jobs": jobs, "next_cursor": ids[-1] if len(matched) > limit else None,
+            rows = c.execute("""SELECT s.job_id,json_group_array(o.rowid) AS matches
+                FROM search_index s JOIN observations o USING(stream,source_id)
+                JOIN applications a ON a.job_id=s.job_id WHERE """ + " AND ".join(conditions) +
+                " GROUP BY s.job_id ORDER BY s.job_id LIMIT ?", [*values, limit + 1]).fetchall()
+            page = rows[:limit]
+            ids = [r['job_id'] for r in page]
+            matches = {rowid for r in page for rowid in json.loads(r['matches'])}
+            jobs = self._job_rows(c, ids, matching_rows=matches) if ids else []
+            sources = self._source_health(c)
+        return {"jobs": jobs, "next_cursor": ids[-1] if len(rows) > limit else None,
                 "data_as_of": min((s["last_success"] for s in sources if s["last_success"]), default=None),
                 "source_health": sources, "location_semantics": "case-insensitive substring; not geographic verification"}
 

@@ -56,3 +56,28 @@ test('server-classified automatic and unclassified OA remain in No Answer',()=>{
  assert.equal(graph.nodes.find(n=>n.stage==='assessment').count,1);
  assert.deepEqual(graph.nodes.find(n=>n.stage==='assessment').ids,['whatnot']);
 });
+
+test('every observed subset of interview rounds keeps its path and conserves application counts', () => {
+  const rounds = [1, 2, 3, 4, 5];
+  const rows = Array.from({length: 32}, (_, mask) => {
+    const path = rounds.filter(round => mask & (1 << (round - 1))).map(round => ({stage: 'interview', round}));
+    if (!path.length) path.push({stage: 'interview'});
+    if (mask % 2) path.push({stage: 'rejected'});
+    return row(String(mask), path);
+  });
+  for (const inputs of [rows, [...rows].reverse()]) {
+    const {nodes, links} = applicationFlow(inputs);
+    for (const r of inputs) {
+      const labels = nodes.filter(n => n.stage === 'interview' && n.ids.includes(r.id))
+        .sort((a, b) => a.depth - b.depth).map(n => n.label);
+      assert.deepEqual(labels, r.progress.chart_path.filter(p => p.stage === 'interview')
+        .map(p => p.round ? 'Interview ' + p.round : 'Interview'));
+    }
+    for (const n of nodes) {
+      assert.equal(n.count, new Set(n.ids).size);
+      const childIds = links.filter(l => l.source === n).flatMap(l => l.target.ids);
+      assert.equal(new Set(childIds).size, childIds.length);
+      assert(childIds.every(id => n.ids.includes(id)));
+    }
+  }
+});

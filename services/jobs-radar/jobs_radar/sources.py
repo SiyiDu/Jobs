@@ -5,6 +5,8 @@ import re
 import time
 import json
 import os
+from contextlib import aclosing
+from itertools import batched
 from pathlib import Path
 from dataclasses import dataclass
 from hashlib import sha256
@@ -265,6 +267,31 @@ async def fetch_stream(client, stream, store=None):
     return speedy_rows(stream, response.text)
 
 
+def require_collection_space(store):
+    if store.storage_health()["low_disk"]:
+        raise ValueError("Collection paused: less than 1 GiB free disk space")
+
+
+async def fetch_batches(client, streams, store):
+    async def fetch(stream):
+        try:
+            require_collection_space(store)
+            return await fetch_stream(client, stream, store)
+        except Exception as error:
+            return error
+
+    # Download at most four feeds at a time. A failed download belongs to its
+    # stream. The caller still checks aliases and commits in configured order.
+    for batch in batched(streams, 4):
+        tasks = [asyncio.create_task(fetch(stream)) for stream in batch]
+        try:
+            for stream, task in zip(batch, tasks):
+                yield stream, await task
+        finally:
+            for task in tasks: task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def collect(store, selected=None):
     import secrets
     from .cross_platform_identity import check_redirects
@@ -278,14 +305,17 @@ async def collect(store, selected=None):
         c.execute("INSERT INTO locks VALUES('collector',?,?) ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,expires=excluded.expires", (run_id, now + 3600))
     results = []
     try:
-        async with httpx.AsyncClient(timeout=45, follow_redirects=False, headers={"User-Agent": "Jobs/0.1 (+https://jobs.siyidu.com)"}) as client:
-            for stream in ACTIVE_STREAMS:
-                if selected and stream.id not in selected:
-                    continue
+        streams = [s for s in ACTIVE_STREAMS if not selected or s.id in selected]
+        async with (
+            httpx.AsyncClient(timeout=45, follow_redirects=False, limits=httpx.Limits(max_connections=8),
+                              headers={"User-Agent": "Jobs/0.1 (+https://jobs.siyidu.com)"}) as client,
+            aclosing(fetch_batches(client, streams, store)) as downloads,
+        ):
+            async for stream, rows in downloads:
                 try:
-                    if store.storage_health()["low_disk"]:
-                        raise ValueError("Collection paused: less than 1 GiB free disk space")
-                    rows = await fetch_stream(client, stream, store)
+                    if isinstance(rows, BaseException):
+                        raise rows
+                    require_collection_space(store)
                     redirects = await check_redirects(store, client, rows)
                     count = store.ingest(stream.id, rows, run_id, scoped_only=True, redirects=redirects)
                     results.append({"stream": stream.id, "count": count, "ok": True})
@@ -296,7 +326,7 @@ async def collect(store, selected=None):
                     results.append({"stream": stream.id, "ok": False, "error": error})
                 with store.connect(True) as c:
                     c.execute("UPDATE locks SET expires=? WHERE name='collector' AND owner=?", (time.time() + 3600, run_id))
-                print(__import__("json").dumps(results[-1]), flush=True)
+                print(json.dumps(results[-1]), flush=True)
             from .workday_identity import refresh
             identity_result = await refresh(store, client)
             print(json.dumps({'workday_identity': identity_result}), flush=True)

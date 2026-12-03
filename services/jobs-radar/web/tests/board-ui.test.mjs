@@ -42,6 +42,8 @@ async function page(actionFailures=0,jobState={},saved={},applications=[],profil
    value={version:jobState.application_version};
    }
   }
+  else if(u.pathname==='/api/jobs' && u.searchParams.get('count_only')==='1')
+   value={total:u.searchParams.get('removal')==='automatic'?3:100,application_counts:{submitted:0}};
   else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('removal')==='automatic'?3:100,application_counts:{submitted:0},source_health:[],jobs:[{
    tier:1,salary:{min:120000,max:150000,period:'year'},tier_reasons:[],company_recent_applications:0,
    company_direction:{direction:'fintech_payments',label:'金融科技或支付',target:true,ai:false,set_by:'model'},
@@ -364,7 +366,7 @@ test('each board kind and view retains its own search and page through navigatio
  }finally{h.dom.window.close();}
 });
 
-const weekRequests=h=>h.requests.filter(p=>p.startsWith('/api/jobs?')&&p.includes('removal=automatic')&&p.includes('page_size=1')).map(p=>new URL(p,'https://fixture.test').searchParams);
+const weekRequests=h=>h.requests.filter(p=>p.startsWith('/api/jobs?')&&p.includes('removal=automatic')&&p.includes('count_only=1')).map(p=>new URL(p,'https://fixture.test').searchParams);
 const weekEntry=h=>h.w.document.querySelector('button[aria-label="本周自动删除"]');
 // A figure of the job board's summary, by its title.
 const figure=(h,title)=>[...h.w.document.querySelectorAll('.summary-strip .kpi')].find(n=>n.querySelector('.kpi__title')?.textContent===title)?.querySelector('.kpi__value')?.textContent;
@@ -398,7 +400,7 @@ test('the 已删除 count stays the whole view\'s total while this week\'s filte
  try{
   await until(()=>lastJobs(h).get('view')==='trash'&&lastJobs(h).get('removal')==='automatic');
   await until(()=>count()==='100');
-  assert(h.requests.some(p=>p.startsWith('/api/jobs?')&&p.includes('view=trash')&&!p.includes('removal=')&&p.includes('page_size=1')),
+  assert(h.requests.some(p=>p.startsWith('/api/jobs?')&&p.includes('view=trash')&&!p.includes('removal=')&&p.includes('count_only=1')),
    'the unfiltered total is read separately');
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}

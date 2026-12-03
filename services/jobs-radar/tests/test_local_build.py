@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -469,10 +470,13 @@ def test_artifact_verification_compares_bytes_with_the_exact_committed_archive(t
         assert local.verify_artifact(folder, tmp_path, manifest['commit'], manifest['release']) == manifest
 
 
+@pytest.mark.parametrize('free_delta', [-1, 0, 1])
 @pytest.mark.parametrize('failure', [None, 'hash', 'identity', 'existing', 'lock'])
-def test_import_never_builds_or_starts_and_verifies_both_locks_and_image_identity(tmp_path, monkeypatch, failure):
+def test_import_never_builds_or_starts_and_verifies_both_locks_and_image_identity(tmp_path, monkeypatch, failure, free_delta):
     imported, local = module('import_image'), module('local_build')
     folder, manifest = artifact(tmp_path, local)
+    required = 2 * (folder / 'image.tar').stat().st_size + 2 * 1024**3
+    monkeypatch.setattr(imported.shutil, 'disk_usage', lambda path: SimpleNamespace(free=required + free_delta))
     calls = []
     def invoke(args, **kwargs):
         calls.append((args, kwargs))
@@ -489,6 +493,11 @@ def test_import_never_builds_or_starts_and_verifies_both_locks_and_image_identit
         return ''
     if failure == 'hash':
         (folder / 'image.tar').write_bytes(b'changed')
+    if free_delta < 0 and failure != 'hash':
+        with pytest.raises(ValueError, match='Insufficient disk headroom'):
+            imported.import_artifact(folder, manifest['commit'], root=tmp_path, invoke=invoke)
+        assert not calls
+        return
     if failure == 'lock':
         with local.build_lock(tmp_path / '.jobs-radar-release-host.lock'):
             with pytest.raises(OSError):

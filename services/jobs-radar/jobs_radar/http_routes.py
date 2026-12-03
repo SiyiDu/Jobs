@@ -24,16 +24,17 @@ class RouteAPI:
         self.server = server
         self.write_paused = write_paused
 
-    def route(self, path, methods, authorize, model=None, max_bytes=120000, *, admission=None, decoder=json.loads, error_response=None, on_invalid_request=None):
+    def route(self, path, methods, authorize, model=None, max_bytes=120000, *, admission=None, decoder=json.loads, error_response=None, on_invalid_request=None, worker_for=None):
         def decorate(handler):
             @wraps(handler)
             async def dispatch(request):
+                work = worker_for(request) if worker_for else run_sync
                 if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
                     from .client_protocol import require_current
                     incompatible = require_current(request)
                     if incompatible is not None:
                         return incompatible
-                principal = await authorize(request) if inspect.iscoroutinefunction(authorize) else await run_sync(authorize, request)
+                principal = await authorize(request) if inspect.iscoroutinefunction(authorize) else await work(authorize, request)
                 if inspect.isawaitable(principal):
                     principal = await principal
                 if isinstance(principal, Response):
@@ -62,7 +63,7 @@ class RouteAPI:
                             payload = model.model_validate(payload)
                         elif not isinstance(payload, dict):
                             raise ValueError('JSON object required')
-                    result = await handler(request, payload, principal) if inspect.iscoroutinefunction(handler) else await run_sync(handler, request, payload, principal)
+                    result = await handler(request, payload, principal) if inspect.iscoroutinefunction(handler) else await work(handler, request, payload, principal)
                     if inspect.isawaitable(result):
                         result = await result
                     return result if isinstance(result, Response) else json_response(result)

@@ -1,15 +1,9 @@
 """Profile-scoped exact reuse and labelled retrieval of historical answers."""
 import json
-from datetime import datetime
 from .answer_cache import digest
 from .answer_context import question_qualifiers, context_records, applicable_content, applies, captured_time, normalized, request_context as request_context
+from .answer_context import moment as timestamp
 from .answer_context import company_key as company_key  # Read by the corpus replay tool.
-
-def timestamp(value):
-    try:
-        stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
-        return stamp.timestamp() if stamp.tzinfo else None
-    except (ValueError, TypeError, AttributeError): return None
 
 # The most specific applicable answer wins: a company exception beats a later
 # global answer, a job exception beats both.

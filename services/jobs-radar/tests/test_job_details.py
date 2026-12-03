@@ -504,7 +504,7 @@ def test_workday_requests_are_spaced_and_stop_for_the_run_after_repeated_rate_li
     with client_for(routes, fetches) as web, model_for() as ai:
         assert run(store, client=web, model_client=ai, sleep=slept.append)['fetched']['ok'] == 3
     # The Greenhouse posting does not wait behind Workday's spacing.
-    assert len(slept) == 1 and 5 < slept[0] <= job_details.WORKDAY_PACE and fetches.index(api(3)) == 1
+    assert len(slept) == 1 and 5 < slept[0] <= job_details.WORKDAY_PACE and api(3) in fetches[:2]
 
 
 def test_workday_errors_from_the_previous_reader_are_read_again_once(tmp_path):
@@ -701,3 +701,36 @@ def test_a_host_with_any_private_address_is_refused_and_public_hosts_connect_to_
     monkeypatch.setattr(httpcore.SyncBackend, 'connect_tcp', lambda self, host, *a, **k: connected.append(host) or 'stream')
     assert job_details.PublicBackend().connect_tcp('public.example', 443) == 'stream'
     assert connected == ['93.184.216.34']
+
+
+@pytest.mark.parametrize('host_count', [2, 3, 4, 5])
+def test_posting_workers_overlap_across_hosts_and_serialize_each_hosts_cache(tmp_path, monkeypatch, host_count):
+    import threading
+
+    urls = [f'https://employer-{host}.example.org/jobs/{i}' for i in range(2) for host in range(host_count)]
+    store = seed(tmp_path, urls)
+    barrier = threading.Barrier(min(host_count, 4), timeout=5)
+    active, seen, caches = set(), set(), {}
+    lock = threading.Lock()
+    def read(client, url, cache):
+        host, _ = job_details.pace(url)
+        with lock:
+            assert host not in active
+            active.add(host)
+            assert len(active) <= 4
+            first_wave = len(seen) < barrier.parties
+            seen.add(url)
+            assert caches.setdefault(host, cache) is cache
+        try:
+            if first_wave:
+                barrier.wait()
+            return 'synthetic', 'ok', POSTING
+        finally:
+            with lock:
+                active.remove(host)
+    monkeypatch.setattr(job_details, 'read_posting', read)
+    with store.connect(True) as c:
+        c.execute('INSERT INTO locks VALUES(?,?,?)', (job_details.LOCK, 'owner', time.time() + 180))
+    assert job_details.fetch_unread(store, 'owner', None, len(urls), sleep=lambda _: None)['ok'] == len(urls)
+    assert seen == set(urls) == set(details(store))
+    assert len({id(cache) for cache in caches.values()}) == host_count

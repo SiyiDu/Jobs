@@ -338,3 +338,126 @@ def test_vansh_broad_redirect_failure_keeps_previous_snapshot():
             return await sources.resolve_go_links(client, rows, {})
     with pytest.raises(ValueError, match='old snapshot retained'):
         asyncio.run(run())
+
+
+def test_downloads_yield_in_source_order_for_every_four_feed_completion_order(monkeypatch, tmp_path):
+    from itertools import permutations
+
+    store = Store(tmp_path / 'feeds.sqlite')
+    monkeypatch.setattr(store, 'storage_health', lambda: {'low_disk': False})
+    streams = sources.ACTIVE_STREAMS[:4]
+    async def exercise(order):
+        tasks_started = asyncio.Event()
+        release = {s.id: asyncio.Event() for s in streams}
+        finished = {s.id: asyncio.Event() for s in streams}
+        started = []
+        async def fetch(client, stream, store):
+            started.append(stream.id)
+            if len(started) == 4:
+                tasks_started.set()
+            await release[stream.id].wait()
+            finished[stream.id].set()
+            if stream == streams[1]:
+                raise ValueError('synthetic unavailable feed')
+            return stream.id
+        monkeypatch.setattr(sources, 'fetch_stream', fetch)
+        async def download():
+            return [(s.id, rows) async for s, rows in sources.fetch_batches(None, streams, store)]
+        task = asyncio.create_task(download())
+        await asyncio.wait_for(tasks_started.wait(), 3)
+        for stream in order:
+            release[stream.id].set()
+            await finished[stream.id].wait()
+        rows = await task
+        assert [key for key, _ in rows] == [s.id for s in streams]
+        assert [isinstance(value, ValueError) for _, value in rows] == [False, True, False, False]
+        assert all(key == value for key, value in rows if not isinstance(value, ValueError))
+    for order in permutations(streams):
+        asyncio.run(exercise(order))
+
+
+def test_cancelling_collection_releases_the_lock_and_all_inflight_downloads(monkeypatch, tmp_path):
+    store = Store(tmp_path / 'cancel.sqlite')
+    monkeypatch.setattr(store, 'storage_health', lambda: {'low_disk': False})
+    async def exercise():
+        ready = asyncio.Event()
+        active = set()
+        async def wait(client, stream, store):
+            active.add(stream.id)
+            if len(active) == 4:
+                ready.set()
+            try:
+                await asyncio.Future()
+            finally:
+                active.remove(stream.id)
+        monkeypatch.setattr(sources, 'fetch_stream', wait)
+        task = asyncio.create_task(sources.collect(store))
+        await asyncio.wait_for(ready.wait(), 3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not active
+    asyncio.run(exercise())
+    with store.connect() as c:
+        assert c.execute("SELECT 1 FROM locks WHERE name='collector'").fetchone() is None
+
+
+@pytest.mark.parametrize('failure_index', [0, 3, 4, 7])
+def test_failed_parallel_feed_keeps_its_old_snapshot_and_other_feeds_advance(monkeypatch, tmp_path, failure_index):
+    store = Store(tmp_path / 'snapshots.sqlite')
+    streams = sources.ACTIVE_STREAMS
+    monkeypatch.setattr(store, 'storage_health', lambda: {'low_disk': False})
+    def rows(s, revision):
+        return [{**observation(s.source, url=f'https://example.org/{s.id}/{revision}'),
+                 'source_id': revision, 'kind': s.kind, 'category': 'Software'}]
+    for stream in streams:
+        store.ingest(stream.id, rows(stream, 'old'), 'previous')
+    async def fetch(client, stream, store):
+        if stream == streams[failure_index]:
+            raise ValueError('synthetic unavailable feed')
+        return rows(stream, 'new')
+    async def offline(*args):
+        return []
+    monkeypatch.setattr(sources, 'fetch_stream', fetch)
+    monkeypatch.setattr('jobs_radar.cross_platform_identity.check_redirects', offline)
+    monkeypatch.setattr('jobs_radar.workday_identity.refresh', offline)
+    monkeypatch.setattr('jobs_radar.public_posting_identity.refresh', offline)
+    commits = []
+    ingest = store.ingest
+    def save(stream, *args, **kwargs):
+        count = ingest(stream, *args, **kwargs)
+        commits.append(stream)
+        return count
+    monkeypatch.setattr(store, 'ingest', save)
+    results = asyncio.run(sources.collect(store))
+    assert [r['stream'] for r in results] == [s.id for s in streams]
+    assert commits == [s.id for i, s in enumerate(streams) if i != failure_index]
+    assert [r['ok'] for r in results] == [i != failure_index for i in range(len(streams))]
+    with store.connect() as c:
+        live = dict(c.execute('SELECT stream,source_id FROM observations WHERE present=1'))
+    assert live == {s.id: 'old' if i == failure_index else 'new' for i, s in enumerate(streams)}
+
+
+def test_first_feed_can_be_consumed_while_a_later_download_is_still_pending(tmp_path, monkeypatch):
+    from contextlib import aclosing
+
+    store = Store(tmp_path / 'blocked-peer.sqlite')
+    monkeypatch.setattr(store, 'storage_health', lambda: {'low_disk': False})
+    first, later = sources.ACTIVE_STREAMS[:2]
+    async def exercise():
+        started, stopped = asyncio.Event(), asyncio.Event()
+        async def fetch(client, stream, store):
+            if stream == first:
+                await started.wait()
+                return 'ready'
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+        monkeypatch.setattr(sources, 'fetch_stream', fetch)
+        async with aclosing(sources.fetch_batches(None, (first, later), store)) as feeds:
+            assert await asyncio.wait_for(anext(feeds), 2) == (first, 'ready')
+            assert not stopped.is_set()
+        assert stopped.is_set()
+    asyncio.run(exercise())

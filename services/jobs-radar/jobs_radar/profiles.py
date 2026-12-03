@@ -22,6 +22,10 @@ KIND_KEYS = {'newgrad': 'newgrad', 'internship': 'intern'}
 INTERN_NAME = re.compile(r'^(intern|internship|实习)$', re.I)
 NEWGRAD_NAME = re.compile(r'^(new[ -]?grad|ng|全职)$', re.I)
 UNSET = object()
+# Keep list reads proportional to metadata, including after another process
+# edits a Profile. Guard indexing so a malformed legacy row cannot block startup.
+LIST_FIELDS = "json_extract(profile,'$.profileName','$.resumeData.fileName')"
+INDEXED_FIELDS = f'CASE WHEN json_valid(profile) THEN {LIST_FIELDS} END'
 
 
 def _table(c, name):
@@ -205,6 +209,8 @@ class Profiles:
               CREATE UNIQUE INDEX IF NOT EXISTS profile_tags_one_default ON profile_tags(tag) WHERE is_default=1;
               CREATE TABLE IF NOT EXISTS profile_answer_versions(id TEXT PRIMARY KEY,last_sync TEXT NOT NULL,answer_digest TEXT NOT NULL,answer_since TEXT NOT NULL);
             ''')
+            c.execute(f"""CREATE INDEX IF NOT EXISTS owner_profiles_list ON owner_profiles(
+                       id,last_sync,{INDEXED_FIELDS}) WHERE deleted=0""")
             # One-time backfill: history before this table is unknown, so the
             # current revision is where its answer content last changed.
             for row in c.execute('''SELECT o.id,o.profile,o.last_sync FROM owner_profiles o
@@ -266,14 +272,17 @@ class Profiles:
         return {'digest': answer, 'since': since}
 
     def list(self):
-        # The resume name is read in SQL so attachment bytes are never parsed.
-        with self.store.connect() as connection:
+        with self.store.connect(read_only=True) as connection:
+            rows = connection.execute(f"""
+                WITH listed AS (
+                    SELECT id,last_sync,rowid AS position,coalesce({INDEXED_FIELDS},{LIST_FIELDS}) AS fields
+                    FROM owner_profiles INDEXED BY owner_profiles_list WHERE deleted=0)
+                SELECT p.id,p.last_sync,json_extract(p.fields,'$[0]') AS name,
+                       json_extract(p.fields,'$[1]') AS resume,t.tag,coalesce(t.is_default,0) AS is_default
+                FROM listed p LEFT JOIN profile_tags t ON t.id=p.id ORDER BY p.position""")
             return [{'id': row['id'], 'profileName': row['name'], 'tag': row['tag'], 'isDefault': bool(row['is_default']),
                      'resumeFileName': row['resume'] if isinstance(row['resume'], str) and row['resume'] else None,
-                     'last_sync': row['last_sync']}
-                    for row in connection.execute('''SELECT p.id,json_extract(p.profile,'$.profileName') AS name,
-                        json_extract(p.profile,'$.resumeData.fileName') AS resume,p.last_sync,t.tag,coalesce(t.is_default,0) AS is_default
-                        FROM owner_profiles p LEFT JOIN profile_tags t ON t.id=p.id WHERE p.deleted=0 ORDER BY p.rowid''')]
+                     'last_sync': row['last_sync']} for row in rows]
 
     def tag_migration(self):
         """What the one-time tag migration could not carry over, while it still
@@ -305,7 +314,7 @@ class Profiles:
     def get(self, profile_id=None, *, include_attachment=True):
         from .profile_contract import VERSION
         identifier = self.identifier(profile_id) if profile_id else None
-        with self.store.connect() as connection:
+        with self.store.connect(read_only=True) as connection:
             row = (connection.execute('SELECT * FROM owner_profiles WHERE id=? AND deleted=0', (identifier,)).fetchone()
                    if identifier else connection.execute('SELECT * FROM owner_profiles WHERE deleted=0 ORDER BY rowid LIMIT 1').fetchone())
         if not row:

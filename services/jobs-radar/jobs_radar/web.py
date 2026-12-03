@@ -7,7 +7,7 @@ import secrets
 import time
 from pathlib import Path
 from functools import wraps
-from .async_work import run_sync, worker
+from .async_work import run_read, run_sync, worker
 
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from .board import Board
@@ -200,7 +200,12 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
             return await run_sync(answer_jobs.status, request.query_params.get('id', ''))
         return json_response(await answer_jobs.start_async(payload.model_dump(exclude_none=True)), 202)
 
-    @api.route('/api/manage/state', ['GET', 'POST'], management_access, StateRequest, max_bytes=24*1024*1024)
+    def state_worker(request):
+        if request.method == 'GET' and request.query_params.get('applications') == '0':
+            return run_read
+        return run_sync
+
+    @api.route('/api/manage/state', ['GET', 'POST'], management_access, StateRequest, max_bytes=24*1024*1024, worker_for=state_worker)
     def management_state(request, payload, principal):
         if payload and any(change.get('key') == 'appliedList' for change in payload.changes):
             return upgrade_required()
@@ -275,6 +280,9 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     def jobs(request):
         try:
             p=dict(request.query_params)
+            if 'count_only' in p:
+                if p['count_only'] not in {'0','1'}: raise ValueError('count_only must be 0 or 1')
+                p['count_only'] = p['count_only'] == '1'
             p['page']=int(p.get('page',1));p['page_size']=int(p.get('page_size',50))
             for key in ('added_since','added_before','removed_since'):
                 if key in p: p[key]=float(p[key]) if p[key] else None

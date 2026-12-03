@@ -3,6 +3,7 @@ import hashlib
 import json
 import copy
 import re
+from collections import Counter
 from datetime import datetime, timezone
 
 from .answer_context import question_qualifiers, company_key, normalized, request_context, reuse_status
@@ -152,7 +153,7 @@ class ProfileAnswers:
         since = profiles.answer_version(pid, current['last_sync'], current['profile'])['since']
         document = self.read(pid)
         rows = [row for row in document['value'] if isinstance(row, dict)]
-        keys = [row.get('key') for row in rows]
+        key_counts = Counter(row['key'] for row in rows if isinstance(row.get('key'), str))
         jobs = []
         for row in rows:
             context = row.get('context') if isinstance(row.get('context'), dict) else {}
@@ -165,7 +166,7 @@ class ProfileAnswers:
             def text(name):
                 return row.get(name) if isinstance(row.get(name), str) else ''
             result.append({
-                'key': text('key'), 'editable': bool(text('key')) and keys.count(row['key']) == 1,
+                'key': text('key'), 'editable': bool(text('key')) and key_counts[row['key']] == 1,
                 'question': text('question'), 'response': text('response'),
                 **{name: row[name] for name in ('keywords', 'options') if isinstance(row.get(name), list)},
                 **{name: row[name] for name in ('questionZh', 'answerZh') if isinstance(row.get(name), str)},
