@@ -1,26 +1,19 @@
-import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
 const memoryCode = (
-  await Promise.all(
-    [
-      "job-match-rules",
-      "job-match",
-      "control-fields",
-      "workday-controls",
-      "answer-memory",
-      "manual-answer",
-    ].map((name) =>
-      readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    ),
-  )
+  await readCustomModules([
+    "job-match-rules",
+    "job-match",
+    "control-fields",
+    "workday-controls",
+    "answer-memory",
+    "manual-answer",
+  ])
 ).join("\n");
 
 function setup(enabled = true) {
@@ -270,10 +263,7 @@ test("actual Luna callback respects disabled saving and cannot save a removed te
 });
 
 test("Luna worker sends the initiating tab Profile reference and version without personal facts", async () => {
-  const background = await readModule(
-    new URL("../source/background-api.js", import.meta.url),
-    "utf8",
-  );
+  const background = await readTestModule("source/background-api.js");
   const dom = new JSDOM("", { runScripts: "outside-only" }),
     w = dom.window,
     payloads = [],

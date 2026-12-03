@@ -2,27 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
-const sources = await Promise.all(
-  [
-    "job-match-rules",
-    "job-match",
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "greenhouse-controls",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const sources = await readCustomModules([
+  "job-match-rules",
+  "job-match",
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "greenhouse-controls",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 
 async function fixture(t, acceptCurrent) {
   const w = new JSDOM(

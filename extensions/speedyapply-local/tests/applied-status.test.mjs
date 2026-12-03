@@ -2,24 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 initializeJobMatchRules();
 initializeJobMatch();
-const config = await readModule(
-  new URL("../src/custom/platform-config.js", import.meta.url),
-  "utf8",
-);
-const content = await readModule(
-  new URL("../src/custom/applied-status.js", import.meta.url),
-  "utf8",
-);
-const worker = await readModule(
-  new URL("../source/applied-status-background.js", import.meta.url),
-  "utf8",
-);
+const config = await readTestModule("src/custom/platform-config.js");
+const content = await readTestModule("src/custom/applied-status.js");
+const worker = await readTestModule("source/applied-status-background.js");
 const url =
   "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_01879030";
 const quote = "You already applied to this job.";

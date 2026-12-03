@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 
-const routing = await readModule(
-  new URL("../source/content/routing.js", import.meta.url),
-  "utf8",
-);
+const routing = await readTestModule("source/content/routing.js");
 
 test("the iCIMS wrapper delegates to its content frame without claiming or timing out an Apply", async (t) => {
   const p = await adapterPage(t, {

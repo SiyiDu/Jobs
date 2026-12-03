@@ -2,13 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { createOperatorState } from "../src/custom/operator-state.js";
 import { createReviewLoader } from "../src/custom/deferred-review-view.js";
-const pageSource = await readModule(
-  new URL("../src/custom/page-review.js", import.meta.url),
-  "utf8",
-);
+const pageSource = await readTestModule("src/custom/page-review.js");
 const gate = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => {

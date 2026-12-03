@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { functionBlock } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
 const adapter = async (name) =>
   fs.readFile(
@@ -16,14 +16,8 @@ const greenhouse = functionBlock(
   await adapter("greenhouse"),
   "greenhouseUploadResume",
 );
-const wait = await readWithDependencies(
-  new URL("../src/custom/dom-wait.js", import.meta.url),
-  "utf8",
-);
-const controls = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const wait = await readRuntime("src/custom/dom-wait.js");
+const controls = await readRuntime("src/custom/control-fields.js");
 const resume = { resumeBase64: "JVBERg==", fileName: "fixture.pdf" };
 function fixture(t, html) {
   const dom = new JSDOM(html, {

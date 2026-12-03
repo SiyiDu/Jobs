@@ -1,4 +1,8 @@
-import { functionBlock, readModule } from "./helpers/module-source.mjs";
+import {
+  functionBlock,
+  readModule,
+  readTestModule,
+} from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -6,17 +10,12 @@ import vm from "node:vm";
 import { randomUUID, webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
 
-const privateSessionSource = await readModule(
-  new URL("../src/custom/private-session.js", import.meta.url),
-  "utf8",
+const privateSessionSource = await readTestModule(
+  "src/custom/private-session.js",
 );
-const source = await readModule(
-  new URL("../src/custom/sync.js", import.meta.url),
-  "utf8",
-);
-const submissionSource = await readModule(
-  new URL("../src/custom/submission-background.js", import.meta.url),
-  "utf8",
+const source = await readTestModule("src/custom/sync.js");
+const submissionSource = await readTestModule(
+  "src/custom/submission-background.js",
 );
 // The background loads the shared job identity before sync.js.
 const matchRules = await readModule(
@@ -26,14 +25,8 @@ const matchRules = await readModule(
   ),
   "utf8",
 );
-const publicUrlSource = await readModule(
-  new URL("../src/custom/public-job-url.js", import.meta.url),
-  "utf8",
-);
-const matchSource = await readModule(
-  new URL("../src/custom/job-match.js", import.meta.url),
-  "utf8",
-);
+const publicUrlSource = await readTestModule("src/custom/public-job-url.js");
+const matchSource = await readTestModule("src/custom/job-match.js");
 const origin = "https://jobs.siyidu.com",
   url = "https://jobs.ashbyhq.com/acme/11111111-2222-3333-4444-555555555555";
 const app = {
@@ -1627,10 +1620,7 @@ test("the Ashby success wait records nothing until completion resolves", async (
 });
 
 test("website bridge connects on load without website-ready and never posts token to page", async () => {
-  const code = await readModule(
-    new URL("../src/custom/site-bridge.js", import.meta.url),
-    "utf8",
-  );
+  const code = await readTestModule("src/custom/site-bridge.js");
   const dom = new JSDOM(
       '<body><a data-jobs-id="fixture" data-jobs-kind="intern" href="https://example.test/job">申请 ↗</a></body>',
       { url: origin, runScripts: "outside-only" },

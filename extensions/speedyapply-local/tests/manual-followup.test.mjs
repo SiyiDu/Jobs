@@ -1,21 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
-const modules = await Promise.all(
-  ["control-fields", "answer-memory", "manual-answer"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const ui = await readModule(
-  new URL("../source/content/shared/answer-ui.js", import.meta.url),
-  "utf8",
-);
+const modules = await readCustomModules([
+  "control-fields",
+  "answer-memory",
+  "manual-answer",
+]);
+const ui = await readTestModule("source/content/shared/answer-ui.js");
 const parentQuestion = "Which access category applies to you?";
 const prompt =
   'If you selected "A protected Individual" OR "Other" to the above question, please explain further.';

@@ -1,5 +1,5 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -18,18 +18,8 @@ Object.assign(globalThis, {
 const React = await import("react"),
   { createRoot } = await import("react-dom/client"),
   { flushSync } = await import("react-dom");
-w.eval(
-  await readWithDependencies(
-    new URL("../src/custom/control-fields.js", import.meta.url),
-    "utf8",
-  ),
-);
-w.eval(
-  await readWithDependencies(
-    new URL("../src/custom/ashby-controls.js", import.meta.url),
-    "utf8",
-  ),
-);
+w.eval(await readRuntime("src/custom/control-fields.js"));
+w.eval(await readRuntime("src/custom/ashby-controls.js"));
 
 // Ashby's public Jje/Gj text control maintains a draft, saves on blur and
 // debounces saving by 500ms otherwise. Blur reads rendered state, not DOM value.

@@ -1,21 +1,12 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const adapter = await readWithDependencies(
-  new URL("../source/content/adapters/breezy.js", import.meta.url),
-  "utf8",
-);
-const wait = await readWithDependencies(
-  new URL("../src/custom/dom-wait.js", import.meta.url),
-  "utf8",
-);
-const fields = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const adapter = await readRuntime("source/content/adapters/breezy.js");
+const wait = await readRuntime("src/custom/dom-wait.js");
+const fields = await readRuntime("src/custom/control-fields.js");
 const tick = () => new Promise(setImmediate);
 
 function fixture(t) {

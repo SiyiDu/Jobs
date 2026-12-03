@@ -1,29 +1,19 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules, readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { resolverWith } from "./helpers/answer-resolver.mjs";
 
-const source = await readWithDependencies(
-  new URL("../source/content/adapters/comeet.js", import.meta.url),
-  "utf8",
-);
-const modules = await Promise.all(
-  [
-    "dom-wait",
-    "control-fields",
-    "disclosure-controls",
-    "option-match",
-    "profile-answers",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const source = await readRuntime("source/content/adapters/comeet.js");
+const modules = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "disclosure-controls",
+  "option-match",
+  "profile-answers",
+  "form-pipeline",
+]);
 function fixture({ evidence = "aria", commit = true, duplicate = false } = {}) {
   const groups = {
     Gender: ["Male", "Female", "Prefer not to say"],

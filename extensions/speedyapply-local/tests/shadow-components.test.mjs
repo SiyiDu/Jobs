@@ -1,18 +1,15 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import fs from "node:fs/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
-const modules = await Promise.all(
-  ["dom-wait", "control-fields", "shadow-controls"].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const modules = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "shadow-controls",
+]);
 function setup(type, { required = false, commit = true } = {}) {
   const dom = new JSDOM("<form></form>", {
     url: "https://careers.smartrecruiters.com/fixture",

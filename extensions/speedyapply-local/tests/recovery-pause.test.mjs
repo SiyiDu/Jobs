@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 
-const source = await readModule(
-  new URL("../src/custom/recovery-pause.js", import.meta.url),
-  "utf8",
-);
+const source = await readTestModule("src/custom/recovery-pause.js");
 const pause = () =>
   Response.json({ code: "recovery_application_pause" }, { status: 503 });
 

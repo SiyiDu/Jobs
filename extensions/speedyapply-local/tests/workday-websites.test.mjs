@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 
-const adapter = await readWithDependencies(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
+const adapter = await readRuntime("source/content/adapters/workday.js");
 const dependencies = await Promise.all(
   [
     "src/custom/control-fields.js",

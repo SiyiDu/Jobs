@@ -123,3 +123,36 @@ def test_avature_receipt_matches_detail_and_legacy_exact_keys(tmp_path):
     sync.receive(device,{**receipt('ats_confirmation'),'job_url':url+'JobDetail/123'})
     with s.connect() as c:
         assert [(r['job_id'],r['status']) for r in c.execute('select * from applications')]==[(job,'submitted')]
+
+
+@pytest.mark.parametrize('order', [('old', 'live'), ('live', 'old')])
+@pytest.mark.parametrize('field,filters', [
+    ('title', {'text': 'needle'}), ('locations', {'location': 'needle'}),
+    ('category', {'categories': ['needle']}), ('visible', {}),
+])
+def test_search_projects_a_matching_observation_even_in_one_stream(tmp_path, order, field, filters):
+    store = Store(tmp_path / 'observations.sqlite')
+    def source(key, job):
+        live = key == 'live'
+        value = (['Needle'] if live else ['Elsewhere']) if field == 'locations' else (
+            live if field == 'visible' else 'needle' if live else 'other')
+        return {**observation(url=f'https://example.org/{job}', company=key), 'source_id': f'{job}-{key}',
+                field: value}
+    entries = [source(key, job) for job in range(3) for key in order]
+    store.ingest('simplify:newgrad', entries, 'seed')
+    expected = sorted(job['id'] for job in store.search(limit=100, **filters)['jobs'])
+    assert len(expected) == 3
+    for size in (1, 2, 3, 4):
+        seen = []
+        cursor = None
+        while True:
+            page = store.search(limit=size, cursor=cursor, **filters)
+            for job in page['jobs']:
+                assert job['company'] == 'live'
+                assert job['matched_sources'] == ['simplify:newgrad']
+                assert {s['company'] for s in job['all_sources']} == {'live', 'old'}
+                seen.append(job['id'])
+            cursor = page['next_cursor']
+            if cursor is None: break
+            assert cursor == seen[-1] and len(seen) < len(expected)
+        assert seen == expected

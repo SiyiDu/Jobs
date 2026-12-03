@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { nativePackage } from "./helpers/native-package.mjs";
 import {
   choosePage,
@@ -326,14 +326,8 @@ async function worker({
     focused = [],
     created = [],
     handlers = {};
-  const source = await readModule(
-    new URL("../src/custom/console-background.js", import.meta.url),
-    "utf8",
-  );
-  const panelState = await readModule(
-    new URL("../src/custom/panel-state.js", import.meta.url),
-    "utf8",
-  );
+  const source = await readTestModule("src/custom/console-background.js");
+  const panelState = await readTestModule("src/custom/panel-state.js");
   const chrome = {
     runtime: {
       id: "jobs",

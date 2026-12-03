@@ -104,10 +104,25 @@ export function initializeFormPipeline() {
       // A record whose element the page replaced moves to its field's new row
       // (same question and type, not already recorded). Ambiguity moves nothing.
       function followAll(rows) {
-        for (const record of [...records.values()]) {
-          if (record.node.isConnected || !record.key) continue;
-          const row = follow(rows, record.node, record.key);
-          if (!row || records.has(row.node)) continue;
+        const missing = new Map();
+        for (const record of records.values()) {
+          if (!record.node.isConnected && record.key)
+            missing.set(
+              record.key,
+              missing.has(record.key) ? null : { record, row: null },
+            );
+        }
+        if (!missing.size) return;
+        for (const row of rows) {
+          const key = fieldKey(row),
+            match = missing.get(key);
+          if (!match) continue;
+          if (match.row) missing.delete(key);
+          else match.row = row;
+        }
+        for (const match of missing.values()) {
+          if (!match?.row || records.has(match.row.node)) continue;
+          const { record, row } = match;
           records.delete(record.node);
           record.node = row.node;
           records.set(row.node, record);
@@ -116,7 +131,8 @@ export function initializeFormPipeline() {
       }
       // The record of the field that holds this node, following a re-render.
       function find(node, rows) {
-        if (known(node)) return { record: known(node), node };
+        const existing = known(node);
+        if (existing) return { record: existing, node };
         rows ??= scan();
         followAll(rows);
         // A radio member or a binding's wrapper maps to the row that owns it.
@@ -133,7 +149,8 @@ export function initializeFormPipeline() {
         stats: { writes: 0, ms: 0, heldMs: 0, scans: 0 },
         // A lookup scans only when an earlier record may have lost its element.
         peek(node) {
-          if (known(node)) return known(node);
+          const existing = known(node);
+          if (existing) return existing;
           if (![...records.values()].some((record) => !record.node.isConnected))
             return null;
           return find(node).record;

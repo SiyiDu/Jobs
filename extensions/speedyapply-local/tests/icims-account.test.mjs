@@ -2,13 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { canReadAccount } from "../source/account-access.js";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 
-const worker = await readModule(
-  new URL("../source/background-api.js", import.meta.url),
-  "utf8",
-);
+const worker = await readTestModule("source/background-api.js");
 
 test("iframe startup recovers a blank sender URL from the exact application document", async () => {
   const job = "https://fixture.icims.com/jobs/123/engineer/candidate";

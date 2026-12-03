@@ -1,4 +1,4 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -19,18 +19,8 @@ Object.assign(globalThis, {
 });
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-w.eval(
-  await readWithDependencies(
-    new URL("../src/custom/control-fields.js", import.meta.url),
-    "utf8",
-  ),
-);
-w.eval(
-  await readWithDependencies(
-    new URL("../src/custom/workday-controls.js", import.meta.url),
-    "utf8",
-  ),
-);
+w.eval(await readRuntime("src/custom/control-fields.js"));
+w.eval(await readRuntime("src/custom/workday-controls.js"));
 w.DataTransfer = class {
   items = new Map();
   setData(type, value) {

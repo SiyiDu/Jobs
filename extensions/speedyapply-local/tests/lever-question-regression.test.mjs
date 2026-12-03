@@ -1,7 +1,7 @@
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 import { fixtureAnswers } from "./helpers/fixture-provider.mjs";
 import { confirmedAnswer, confirmedDraft } from "./helpers/verified-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -9,23 +9,16 @@ import { JSDOM } from "jsdom";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import { withQuestionTypes } from "./helpers/question-types.mjs";
 
-const modules = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const modules = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const profile = {
   profileName: "Fixture",
   educationData: [{ degree: "Bachelor's", currentlyAttending: true }],

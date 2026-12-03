@@ -2,12 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MessageChannel } from "node:worker_threads";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const source = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const source = await readRuntime("src/custom/control-fields.js");
 function fixture(t) {
   const dom = new JSDOM('<input id="phone" type="tel"><input id="next">', {
     runScripts: "outside-only",

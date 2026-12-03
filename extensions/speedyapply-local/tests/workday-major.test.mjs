@@ -1,25 +1,16 @@
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { functionBlock, readTestModule } from "./helpers/module-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const source = await readModule(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
-const wait = await readWithDependencies(
-  new URL("../src/custom/dom-wait.js", import.meta.url),
-  "utf8",
-);
-const workday = await readWithDependencies(
-  new URL("../src/custom/workday-controls.js", import.meta.url),
-  "utf8",
-);
-const fields = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const source = await readTestModule("source/content/adapters/workday.js");
+const wait = await readRuntime("src/custom/dom-wait.js");
+const workday = await readRuntime("src/custom/workday-controls.js");
+const fields = await readRuntime("src/custom/control-fields.js");
 const profileAnswers = await Promise.all(
   ["option-match", "profile-answers"].map((n) =>
     readWithDependencies(

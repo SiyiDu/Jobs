@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { leverLocationFixture } from "./helpers/lever-location-fixture.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const adapter = await readWithDependencies(
-  new URL("../source/content/adapters/lever.js", import.meta.url),
-  "utf8",
-);
+const adapter = await readRuntime("source/content/adapters/lever.js");
 const markers = {
   working: ".resume-upload-working",
   success: ".resume-upload-success",

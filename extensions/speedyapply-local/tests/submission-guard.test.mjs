@@ -1,16 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
-const sources = await Promise.all(
-  ["job-match-rules", "job-match", "submission-guard"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const sources = await readCustomModules([
+  "job-match-rules",
+  "job-match",
+  "submission-guard",
+]);
 function fixture(respond) {
   const w = new JSDOM(
     '<form><input required><button type="button">Submit</button></form>',

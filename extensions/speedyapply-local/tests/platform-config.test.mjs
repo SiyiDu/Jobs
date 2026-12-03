@@ -1,25 +1,13 @@
-import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const platform = await readModule(
-  new URL("../src/custom/platform-config.js", import.meta.url),
-  "utf8",
-);
-const fields = await readModule(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
-const fieldsRuntime = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
-const automatic = await readModule(
-  new URL("../src/custom/automatic-fill.js", import.meta.url),
-  "utf8",
-);
+const platform = await readTestModule("src/custom/platform-config.js");
+const fields = await readTestModule("src/custom/control-fields.js");
+const fieldsRuntime = await readRuntime("src/custom/control-fields.js");
+const automatic = await readTestModule("src/custom/automatic-fill.js");
 
 test("scanner and fill observer have no host routing outside platform configuration", async () => {
   // Inspect the maintained modules themselves, not dependencies inlined by the

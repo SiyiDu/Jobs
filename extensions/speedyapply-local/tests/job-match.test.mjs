@@ -99,7 +99,7 @@ urls.push(
   "https://www.comeet.co/jobs/01.ABC/13.DEF/apply",
 );
 
-test("server and extension consume the same rules and produce identical keys", () => {
+function serverPostingKeys(urls) {
   const python =
     process.platform === "win32"
       ? path.join(service, ".venv/Scripts/python.exe")
@@ -118,9 +118,13 @@ test("server and extension consume the same rules and produce identical keys", (
     },
   );
   assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test("server and extension consume the same rules and produce identical keys", () => {
   assert.deepEqual(
     urls.map((u) => context.JobsJobMatch.key(u)),
-    JSON.parse(result.stdout),
+    serverPostingKeys(urls),
   );
   for (const [a, b] of [
     [0, 1],
@@ -266,4 +270,32 @@ test("saved answer company scope agrees with the server for every ATS fixture", 
       context.JobsJobMatch.companyFromKey(context.JobsJobMatch.key(url)),
     ),
   );
+});
+
+test("tracking parameters and query order preserve posting keys across both runtimes", () => {
+  const cases = [];
+  for (const original of urls.filter((url) => URL.canParse(url))) {
+    const expected = context.JobsJobMatch.key(original);
+    for (const tracking of ["utm_campaign", "UTM_source", "gclid"]) {
+      for (const reverse of [false, true]) {
+        const url = new URL(original);
+        const query = [...url.searchParams];
+        // Ordering between repeated keys can carry meaning. Move complete key
+        // groups while preserving their original values and relative order.
+        const keys = [...new Set(query.map(([key]) => key))];
+        url.search = "";
+        for (const key of reverse ? keys.reverse() : keys)
+          for (const [name, value] of query)
+            if (name === key) url.searchParams.append(key, value);
+        url.searchParams.append(tracking, "synthetic + /");
+        cases.push([url.href, expected]);
+      }
+    }
+  }
+  const keys = serverPostingKeys(cases.map(([url]) => url));
+  assert.equal(keys.length, cases.length);
+  for (const [i, [url, expected]] of cases.entries()) {
+    assert.equal(context.JobsJobMatch.key(url), expected, url);
+    assert.equal(keys[i], expected, url);
+  }
 });

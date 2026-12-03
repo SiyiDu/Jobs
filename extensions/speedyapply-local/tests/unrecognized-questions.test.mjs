@@ -1,5 +1,8 @@
 import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -25,10 +28,7 @@ const diagnostics = await Promise.all(
     "control-content",
   ].map(read),
 );
-const historySource = await readWithDependencies(
-  new URL("../src/custom/event-log-background.js", import.meta.url),
-  "utf8",
-);
+const historySource = await readRuntime("src/custom/event-log-background.js");
 
 function reader(body, url = "https://careers.example.test/apply") {
   const dom = new JSDOM("<!doctype html><form>" + body + "</form>", {

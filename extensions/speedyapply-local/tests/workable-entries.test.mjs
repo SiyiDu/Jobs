@@ -1,20 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
-const sources = await Promise.all(
-  ["dom-wait", "control-fields", "form-pipeline"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const adapter = await readModule(
-  new URL("../source/content/adapters/workable.js", import.meta.url),
-  "utf8",
-);
+import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+const sources = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "form-pipeline",
+]);
+const adapter = await readTestModule("source/content/adapters/workable.js");
 
 function page(
   t,

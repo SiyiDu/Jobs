@@ -1,15 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import {
   updateDraftJournal,
   approveDraftJournal,
 } from "../src/custom/draft-journal.js";
-const code = await readModule(
-  new URL("../src/custom/draft-background.js", import.meta.url),
-  "utf8",
-);
+const code = await readTestModule("src/custom/draft-background.js");
 function fixture() {
   const data = {};
   let removed;

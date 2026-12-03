@@ -1,24 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
-const codes = await Promise.all(
-  [
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-    "operation-context",
-    "review-presenter",
-    "ai-review",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+  "operation-context",
+  "review-presenter",
+  "ai-review",
+  "automatic-fill",
+]);
 function fixture(
   t,
   { count = 6, filled = false, latency = 0, workday = false } = {},

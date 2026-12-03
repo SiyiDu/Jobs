@@ -4,12 +4,9 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { captureFormDocument } from "../src/custom/form-context.js";
 import { initializePlatformConfig } from "../src/custom/platform-config.js";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const source = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const source = await readRuntime("src/custom/control-fields.js");
 initializePlatformConfig();
 function fixture(t, html, url = "https://fixture.icims.com/forms") {
   const w = new JSDOM(

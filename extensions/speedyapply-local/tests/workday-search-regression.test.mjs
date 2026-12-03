@@ -1,29 +1,19 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { functionBlock, readTestModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const current = await readModule(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
-const modules = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const current = await readTestModule("source/content/adapters/workday.js");
+const modules = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+]);
 const block = functionBlock;
 function fixture({
   major = false,

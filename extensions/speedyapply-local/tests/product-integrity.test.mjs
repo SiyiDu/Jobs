@@ -1,4 +1,4 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import { readModule, functionBlock } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,12 +27,7 @@ test("Workday records a submission attempt immediately, per the user policy", as
   w.jobsReportJobTitle = async () => false;
   w.jobsSaveApplicationRecord = (record) => records.push(record);
   w.eval(await read("src/custom/platform-config.js"));
-  w.eval(
-    await readWithDependencies(
-      new URL("../src/custom/control-fields.js", import.meta.url),
-      "utf8",
-    ),
-  );
+  w.eval(await readRuntime("src/custom/control-fields.js"));
   w.eval(block(workday, "workdayTrackReviewSubmitClick"));
   try {
     await w.workdayTrackReviewSubmitClick();

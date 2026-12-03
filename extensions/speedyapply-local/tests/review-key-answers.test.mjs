@@ -1,33 +1,26 @@
 import { confirmedDraft } from "./helpers/verified-answer.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
 // The review a page publishes for the answer console: the key answers the
 // person sees before confirming, and the click confirming now performs.
-const codes = await Promise.all(
-  [
-    "job-match-rules",
-    "job-match",
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "answer-resolver",
-    "workday-controls",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "job-match-rules",
+  "job-match",
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "answer-resolver",
+  "workday-controls",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const form =
   '<label>Will you now or in the future require visa sponsorship?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>' +
   "<label>Why this team?*<textarea required></textarea></label>";

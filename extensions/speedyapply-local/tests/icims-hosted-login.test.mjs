@@ -2,14 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 import { account, memoryFixture } from "./helpers/account-flow.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 
 const login = "https://login.icims.com/u/login/password";
 const enrollment = "https://login.icims.com/u/mfa-webauthn-platform-enrollment";
-const routing = await readModule(
-  new URL("../source/content/routing.js", import.meta.url),
-  "utf8",
-);
+const routing = await readTestModule("source/content/routing.js");
 
 async function passwordPage(
   t,

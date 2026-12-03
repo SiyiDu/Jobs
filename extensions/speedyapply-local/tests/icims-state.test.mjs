@@ -1,21 +1,12 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
-const waitCode = await readWithDependencies(
-  new URL("../src/custom/dom-wait.js", import.meta.url),
-  "utf8",
-);
-const readerCode = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
-const componentCode = await readWithDependencies(
-  new URL("../src/custom/icims-controls.js", import.meta.url),
-  "utf8",
-);
+const waitCode = await readRuntime("src/custom/dom-wait.js");
+const readerCode = await readRuntime("src/custom/control-fields.js");
+const componentCode = await readRuntime("src/custom/icims-controls.js");
 // An iCIMS search list: typing clears the results and the site answers a moment later.
 function setup(labels = ["Alabama", "California"], commit = true) {
   const dom = new JSDOM(

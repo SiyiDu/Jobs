@@ -1,4 +1,4 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -26,12 +26,7 @@ test("an unconfirmed component neither queues AI again nor becomes required-empt
     }),
   };
   try {
-    w.eval(
-      await readWithDependencies(
-        new URL("../src/custom/control-fields.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    w.eval(await readRuntime("src/custom/control-fields.js"));
     const reader = w.JobsControlFields.create(
         w.document,
         () => w.document.querySelector("form"),

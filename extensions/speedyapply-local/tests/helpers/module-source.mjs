@@ -6,6 +6,7 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 const traverse = traverseModule.default ?? traverseModule;
 export function functionBlock(source, name) {
+  const namespaces = new Set();
   let found;
   traverse(parse(source, { sourceType: "unambiguous" }), {
     FunctionDeclaration(path) {
@@ -14,10 +15,6 @@ export function functionBlock(source, name) {
         found = path.node;
       }
     },
-  });
-  if (!found) throw new Error("Missing function " + name);
-  const namespaces = new Set();
-  traverse(parse(source, { sourceType: "unambiguous" }), {
     VariableDeclarator(p) {
       if (
         p.node.id.type === "Identifier" &&
@@ -27,11 +24,49 @@ export function functionBlock(source, name) {
         namespaces.add(p.node.id.name);
     },
   });
+  if (!found) throw new Error("Missing function " + name);
   return (
     [...namespaces].map((name) => "var " + name + "=globalThis;").join("\n") +
     "\n" +
     source.slice(found.start, found.end)
   );
+}
+// Preserve global initialization order for fixtures that supply some dependencies themselves.
+const fixtureImports = [
+  ["rippling-fields oracle-site option-catalog", null],
+  ["greenhouse-hosted-form", null],
+  ["upload-completion", null],
+  ["retained-form-errors", "trackRetainedErrors"],
+  [
+    "application-sender application-steps completion-issues ultipro-account panel-availability",
+    null,
+  ],
+  [
+    "history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case corpus-content field-outcome field-outcome-vocabulary tab-submissions application-storage",
+    null,
+  ],
+  ["review-recovery", null],
+  ["recovery-pause", "checkRecoveryPause"],
+  ["private-session", "JobsPrivateSession"],
+  ["brand", null],
+].map(([names, guard]) => [new Set(names.split(" ")), guard]);
+
+// Cache only a source string's compilation. Every read still resolves the current
+// file and its dependencies, including fixtures that edit a dependency in place.
+const compilations = new Map();
+function compile(source) {
+  if (!compilations.has(source)) {
+    const imports = parse(source, { sourceType: "module" })
+      .program.body.filter((node) => node.type === "ImportDeclaration")
+      .map((node) => node.source.value);
+    compilations.set(
+      source,
+      transform(source, { format: "cjs", target: "es2023" }).then(
+        ({ code }) => ({ code, imports }),
+      ),
+    );
+  }
+  return compilations.get(source);
 }
 // Isolated DOM fixtures execute standard module output. Dependencies are explicit
 // test doubles or previously loaded modules, linked through their real exports.
@@ -41,7 +76,6 @@ export async function readModule(file, encoding) {
   const fileURL =
     file instanceof URL ? file : pathToFileURL(path.resolve(file));
   if (encoding !== "utf8" || !/^import |^export /m.test(source)) return source;
-  const ast = parse(source, { sourceType: "module" });
   // Preserve the viewer's top-level-await completion. Link named imports to
   // the real dependencies loaded in its isolated JSDOM realm.
   if (fileURL.pathname.endsWith("/diagnostics-ui.js"))
@@ -58,111 +92,37 @@ export async function readModule(file, encoding) {
         ) +
       "})()"
     );
-  const compiled = await transform(source, { format: "cjs", target: "es2023" });
+  const { code, imports } = await compile(source);
   const pure = [];
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      /\/(rippling-fields|oracle-site|option-catalog)\.js$/.test(
-        node.source.value,
-      )
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/greenhouse-hosted-form.js")
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/upload-completion.js")
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/retained-form-errors.js")
-    )
-      pure.push(
-        "if (!globalThis.trackRetainedErrors) {" +
-          (await readModule(new URL(node.source.value, fileURL), "utf8")) +
-          "}",
-      );
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      /\/(application-sender|application-steps|completion-issues|ultipro-account|panel-availability)\.js$/.test(
-        node.source.value,
-      )
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      /\/(history-rows|availability-context|posting-evidence|account-observation|sign-in-scope|sign-in-credit|embedded-posting|human-verification|email-verification|receipt-sites|receipt-evidence|receipt-observation|receipt-context|receipt-context-background|history-date|calendar-date|application-receipts|continuation|autofill-settings|stable-value|answer-policy|answer-vocabulary|answer-proof|run-state|run-stop|status-catalog|automatic-flow|field-description|field-input-type|file-field|choice-activation|form-context|profile-extra|profile-question-types|question-type-vocabulary|profile-contract|signature-answer|migration-maintenance|migration-context-fields|storage-migration-policy|diagnostic-evidence|corpus-observations|corpus-case|corpus-content|field-outcome|field-outcome-vocabulary|tab-submissions|application-storage)\.js$/.test(
-        node.source.value,
-      )
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/review-recovery.js")
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/recovery-pause.js")
-    )
-      pure.push(
-        "if (!globalThis.checkRecoveryPause) {" +
-          (await readModule(new URL(node.source.value, fileURL), "utf8")) +
-          "}",
-      );
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/private-session.js")
-    )
-      pure.push(
-        "if (!globalThis.JobsPrivateSession) {" +
-          (await readModule(new URL(node.source.value, fileURL), "utf8")) +
-          "}",
-      );
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/brand.js")
-    )
-      pure.push(await readModule(new URL(node.source.value, fileURL), "utf8"));
-  for (const node of ast.program.body)
-    if (
-      node.type === "ImportDeclaration" &&
-      node.source.value.endsWith("/public-job-url.js")
-    ) {
-      const base = new URL(node.source.value, fileURL);
-      for (const [name, exported] of [
-        ["job-match-rules.js", "JobsMatchRules"],
-        ["job-match.js", "JobsJobMatch"],
-        ["public-job-url.js", "publicJobUrl"],
-      ])
-        pure.push(
-          "if (!globalThis." +
-            exported +
-            ") {" +
-            (await readModule(new URL(name, base), "utf8")) +
-            "}",
-        );
-    }
+  const include = async (url, guard = null) => {
+    const dependency = await readModule(url, "utf8");
+    pure.push(guard ? `if (!globalThis.${guard}) {${dependency}}` : dependency);
+  };
+  for (const [names, guard] of fixtureImports)
+    for (const spec of imports)
+      if (names.has(path.posix.basename(spec, ".js")) && spec.endsWith(".js"))
+        await include(new URL(spec, fileURL), guard);
+  for (const spec of imports.filter((spec) =>
+    spec.endsWith("/public-job-url.js"),
+  )) {
+    const base = new URL(spec, fileURL);
+    for (const [name, guard] of [
+      ["job-match-rules.js", "JobsMatchRules"],
+      ["job-match.js", "JobsJobMatch"],
+      ["public-job-url.js", "publicJobUrl"],
+    ])
+      await include(new URL(name, base), guard);
+  }
   return (
     pure.join("\n") +
     "\n(()=>{const module={exports:{}};const exports=module.exports;" +
     "const require=()=>new Proxy({}, {get:(_target,key)=>globalThis[key]});\n" +
-    compiled.code +
+    code +
     "\nfor(const [name,value] of Object.entries(module.exports)) if(name.startsWith('initialize')&&typeof value==='function') value();" +
     "\nObject.assign(globalThis,module.exports);})();"
   );
+}
+
+export function readTestModule(file) {
+  return readModule(new URL("../../" + file, import.meta.url), "utf8");
 }

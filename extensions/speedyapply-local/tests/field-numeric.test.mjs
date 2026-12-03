@@ -1,15 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 import { prepareAnswerBatch } from "../src/custom/prepare-answers.js";
 
-const source = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const source = await readRuntime("src/custom/control-fields.js");
 function fixture(t, html, url = "https://jobs.example.test/apply") {
   const w = new JSDOM(`<form>${html}</form>`, {
     url,

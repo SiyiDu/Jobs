@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
-const source = await readModule(
-  new URL("../src/custom/runtime-version.js", import.meta.url),
-  "utf8",
-);
+import { readTestModule } from "./helpers/module-source.mjs";
+const source = await readTestModule("src/custom/runtime-version.js");
 test("running, disk and UI versions remain distinguishable without reloading pages", async () => {
   let disk = "current";
   const context = vm.createContext({

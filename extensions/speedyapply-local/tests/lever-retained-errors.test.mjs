@@ -3,24 +3,17 @@ import assert from "node:assert/strict";
 import { leverLocationFixture } from "./helpers/lever-location-fixture.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 
 const answer = "Example City, Example Region";
-const code = await Promise.all(
-  [
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-    "submission-guard",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const code = await readCustomModules([
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+  "submission-guard",
+]);
 
 function fixture(message = "Previous server rejection") {
   const f = leverLocationFixture();

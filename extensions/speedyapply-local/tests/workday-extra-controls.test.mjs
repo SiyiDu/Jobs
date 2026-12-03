@@ -1,29 +1,19 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules, readRuntime } from "./helpers/runtime-source.mjs";
 import fs from "node:fs/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
-const source = await readWithDependencies(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
-const scripts = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const source = await readRuntime("source/content/adapters/workday.js");
+const scripts = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+  "form-pipeline",
+]);
 async function fixture(
   kind,
   {

@@ -1,12 +1,9 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
-const source = await readWithDependencies(
-  new URL("../src/custom/event-log-background.js", import.meta.url),
-  "utf8",
-);
+const source = await readRuntime("src/custom/event-log-background.js");
 function setup(local = {}, session = {}, now = Date.now()) {
   const context = vm.createContext({
     URL,

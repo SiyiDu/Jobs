@@ -1,14 +1,11 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { tagFixture as fixture } from "./helpers/tag-fixtures.mjs";
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const ultipro = await readModule(
-  new URL("../source/content/adapters/ultipro.js", import.meta.url),
-  "utf8",
-);
+const ultipro = await readTestModule("source/content/adapters/ultipro.js");
 
 test("a tag matching only by containment is a different skill", async () => {
   const f = fixture("seek", { initial: ["JavaScript"] });

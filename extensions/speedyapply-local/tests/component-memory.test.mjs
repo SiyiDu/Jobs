@@ -1,5 +1,8 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readCustomModules,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -7,14 +10,7 @@ import { JSDOM } from "jsdom";
 import { fixture } from "./helpers/ats-choice-fixtures.mjs";
 
 const memoryCode = (
-  await Promise.all(
-    ["job-match-rules", "job-match", "answer-memory"].map((name) =>
-      readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    ),
-  )
+  await readCustomModules(["job-match-rules", "job-match", "answer-memory"])
 ).join("\n");
 function observe(h) {
   h.w.history.replaceState(
@@ -236,14 +232,11 @@ test("manual component multiselect still learns the committed complete selection
   }
 });
 
-const workdayCode = await Promise.all(
-  ["dom-wait", "control-fields", "workday-controls"].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const workdayCode = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+]);
 function workdayFixture(exclusive) {
   const question = exclusive
     ? "Please choose one option"

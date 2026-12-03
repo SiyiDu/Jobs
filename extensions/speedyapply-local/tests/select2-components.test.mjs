@@ -1,16 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
-const sources = await Promise.all(
-  ["control-fields", "aria-controls", "menu-controls"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const sources = await readCustomModules([
+  "control-fields",
+  "aria-controls",
+  "menu-controls",
+]);
 
 function fixture({
   required = true,

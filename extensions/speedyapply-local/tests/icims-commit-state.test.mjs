@@ -1,5 +1,5 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules, readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -132,25 +132,15 @@ test("an iCIMS result can display its selected value instead of its full label",
   }
 });
 
-const sources = await Promise.all(
-  [
-    "dom-wait",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "icims-controls",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const adapter = await readWithDependencies(
-  new URL("../source/content/adapters/icims.js", import.meta.url),
-  "utf8",
-);
+const sources = await readCustomModules([
+  "dom-wait",
+  "option-match",
+  "profile-answers",
+  "control-fields",
+  "icims-controls",
+  "form-pipeline",
+]);
+const adapter = await readRuntime("source/content/adapters/icims.js");
 const html = `<form><div class="iCIMS_InfoData"><label for="country">Country</label>
 <select id="country" icimsdropdown-enabled="1" hidden><option value="12781" selected>United States</option></select>
 <a id="country_icimsDropdown" role="combobox" aria-required="true" aria-label="Country"><span class="dropdown-text"><span class="dropdown-placeholder">Make a Selection</span></span></a>

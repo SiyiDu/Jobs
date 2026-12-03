@@ -76,8 +76,14 @@ export function initializeControlFields() {
           structureCaches.delete(root);
         }
     }
+    const nativeTextSelector =
+      'textarea,input:not([type]),input[type="text"],input[type="email"],input[type="tel"],input[type="url"],input[type="number"]';
+    const plainText = (node) =>
+      node.matches(nativeTextSelector) &&
+      !node.matches('[role="combobox"],[aria-haspopup],[aria-autocomplete]') &&
+      !component(node);
     function structure(scope, platform, ctx, enabled) {
-      if (!scope) return { nodes: [], discovered: [] };
+      if (!scope) return { nodes: [], discovered: [], textNodes: null };
       const scopes = [scope, ...(platform.fieldRoots?.(scope) || [])];
       for (const root of structureCaches.keys())
         if (root.nodeType !== 9 && !root.isConnected) dispose(root);
@@ -109,11 +115,27 @@ export function initializeControlFields() {
           ...scopes.flatMap((part) => [...part.querySelectorAll(selectors)]),
         ]),
       ];
+      // Ordinary native radios and selects cannot own a neighbouring text
+      // input. Declared widgets and platform groups may own other inputs.
+      const nativeOnly =
+        !discovered.length &&
+        nodes.every(
+          (node) =>
+            node.matches("input,textarea,select") &&
+            !node.hasAttribute("role") &&
+            !node.matches("[aria-haspopup],[aria-autocomplete]") &&
+            !component(node) &&
+            !platform.dateParts?.(node, ctx) &&
+            !platform.choiceGroup?.(node, ctx),
+        );
+      const textNodes = nativeOnly
+        ? new Set(nodes.filter((node) => node.matches(nativeTextSelector)))
+        : null;
+      const result = { nodes, discovered, textNodes };
       if (enabled) {
         const view = (scope.ownerDocument || scope).defaultView;
         const entry = {
-          nodes,
-          discovered,
+          ...result,
           scopes,
           dirty: false,
           observer: null,
@@ -136,7 +158,7 @@ export function initializeControlFields() {
           });
         structureCaches.set(scope, entry);
       }
-      return { nodes, discovered };
+      return result;
     }
     // A field outlives its element: a page may replace a control when it
     // commits (Workday). The field is the row that holds the node (or whose group
@@ -584,22 +606,27 @@ export function initializeControlFields() {
         platform.conditions?.(rows, ctx);
         return rows;
       }
-      let scannedNodes;
       const visibleChildren = (node, selector) =>
         Array.from(node.querySelectorAll(selector)).filter(visible);
-      function scan(only = null) {
+      function scan(
+        only = null,
+        layout = structure(root(), platform, ctx, cache),
+      ) {
         if (!only) scanned++;
+        return describe(
+          only ? layout.nodes.filter((node) => only.has(node)) : layout.nodes,
+          layout.discovered,
+        );
+      }
+      function describe(nodes, discovered) {
         const rows = [],
           seen = new Set();
         const scope = root();
         // Component and platform discovery is read-only. Canonical fields come
         // before their search inputs/backing selects so one question is scanned
         // exactly once.
-        const { discovered, nodes } = structure(scope, platform, ctx, cache);
-        scannedNodes = nodes;
         const canonical = new Set(discovered);
         for (const node of nodes) {
-          if (only && !only.has(node)) continue;
           const owner = component(node);
           const details = owner?.api.describe?.(node);
           const facts = details
@@ -1024,32 +1051,20 @@ export function initializeControlFields() {
       // and cross-field conditions require the complete canonical scan again.
       // Error-summary titles also need every row to detect ambiguous matches.
       function field(node) {
-        const narrow =
+        const layout = structure(root(), platform, ctx, cache);
+        if (
+          layout.textNodes?.has(node) &&
           !platform.conditions &&
-          !errorSummary().titles.length &&
-          !component(node) &&
-          node.matches(
-            'textarea,input:not([type]),input[type="text"],input[type="email"],input[type="tel"],input[type="url"],input[type="number"]',
-          ) &&
-          !node.matches(
-            '[role="combobox"],[aria-haspopup],[aria-autocomplete]',
-          );
-        return scan(narrow ? new Set([node]) : null).find(
+          !errorSummary().titles.length
+        )
+          return describe([node], layout.discovered)[0];
+        return scan(null, layout).find(
           (row) => row.node === node || row.group?.includes(node),
         );
       }
       function read(row) {
-        const current = structure(root(), platform, ctx, cache);
-        const narrow =
-          current.nodes === scannedNodes &&
-          row.node.isConnected &&
-          !platform.conditions &&
-          !errorSummary().titles.length &&
-          !component(row.node) &&
-          !row.dependsOn?.length;
-        return scan(narrow ? new Set([row.node]) : null).find(
-          (item) => item.node === row.node,
-        );
+        const live = field(row.node);
+        return live?.node === row.node ? live : undefined;
       }
       // Every value written by the supplement, known answers, AI, remote review and
       // shared adapter entrances leaves one decision record: what was asked,
@@ -1286,8 +1301,7 @@ export function initializeControlFields() {
           )
             throw Error("Input value was not committed");
         }
-        const after =
-          scan().find((item) => item.node === node) || replacement(row);
+        const after = read(row) || replacement(row);
         if (after?.public.invalid) throw Error("Field still fails validation");
         JobsDiagnostics?.note(
           "auto_control_result",
@@ -1850,12 +1864,7 @@ export function initializeControlFields() {
       // simply not written.
       if (!node?.isConnected || !answer || !JobsPageActions.live(canProceed))
         return null;
-      const plain =
-        node.matches(
-          'textarea,input:not([type]),input[type="text"],input[type="email"],input[type="tel"],input[type="url"],input[type="number"]',
-        ) &&
-        !component(node) &&
-        !node.matches('[role="combobox"],[aria-haspopup],[aria-autocomplete]');
+      const plain = plainText(node);
       // Adapters may name a field container. Resolve only a single registered
       // component inside that container; never fall through to another field.
       const described = create(
@@ -2085,9 +2094,7 @@ export function initializeControlFields() {
         () => node.closest("form,main") || node.ownerDocument,
         { write: true },
       );
-      const row = reader
-        .scan()
-        .find((row) => row.node === node || row.group?.includes(node));
+      const row = reader.field(node);
       // Independent inputs of one question (Lever's checkboxes share only a name):
       // the rule picks among their captions; each is set with its own primitive.
       const siblings =

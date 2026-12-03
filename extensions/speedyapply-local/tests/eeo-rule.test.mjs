@@ -1,5 +1,8 @@
 import { typedAnswer } from "./helpers/typed-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 // One EEO rule for every ATS: the site vocabularies the adapters used to map by
 // hand must still produce the same option, from the shared rule.
 import test from "node:test";
@@ -558,12 +561,7 @@ test("the real Lever additional questionnaire keeps choices inside their own que
     ).singleNodeValue;
   w.jobsLowercaseXPath = (value) =>
     `translate(${value}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')`;
-  w.eval(
-    await readWithDependencies(
-      new URL("../source/content/adapters/lever.js", import.meta.url),
-      "utf8",
-    ),
-  );
+  w.eval(await readRuntime("source/content/adapters/lever.js"));
   try {
     await w.leverFillAdditionalDisclosures({
       addressData: { country: "United States" },

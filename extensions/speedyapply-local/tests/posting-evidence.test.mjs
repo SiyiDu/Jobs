@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 
 const sources = await Promise.all(
   [
@@ -16,9 +16,8 @@ const sources = await Promise.all(
     ),
   ),
 );
-const background = await readModule(
-  new URL("../src/custom/posting-probe-background.js", import.meta.url),
-  "utf8",
+const background = await readTestModule(
+  "src/custom/posting-probe-background.js",
 );
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function page(t, url, html, response = {}) {

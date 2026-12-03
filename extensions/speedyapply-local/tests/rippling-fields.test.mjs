@@ -2,16 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { installLegacyFixtureLibraries } from "./helpers/legacy-select-fixtures.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const aria = await readWithDependencies(
-  new URL("../src/custom/aria-controls.js", import.meta.url),
-  "utf8",
-);
-const review = await readWithDependencies(
-  new URL("../src/custom/ai-review.js", import.meta.url),
-  "utf8",
-);
+const aria = await readRuntime("src/custom/aria-controls.js");
+const review = await readRuntime("src/custom/ai-review.js");
 function fixture(html, withReview = false) {
   const window = new JSDOM(`<form>${html}</form>`, {
     url: "https://ats.rippling.com/fixture/jobs/example/apply",

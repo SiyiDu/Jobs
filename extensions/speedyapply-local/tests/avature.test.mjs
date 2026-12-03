@@ -2,37 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { format, parse } from "date-fns";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { receiptSite, receiptPosting } from "../src/custom/receipt-sites.js";
-const sources = await Promise.all(
-  [
-    "control-fields",
-    "form-pipeline",
-    "menu-controls",
-    "aria-controls",
-    "rich-text-controls",
-    "select2-multiple-controls",
-    "operation-context",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
+const sources = await readCustomModules([
+  "control-fields",
+  "form-pipeline",
+  "menu-controls",
+  "aria-controls",
+  "rich-text-controls",
+  "select2-multiple-controls",
+  "operation-context",
+]);
+const profileFormat = await readTestModule(
+  "source/content/shared/profile-format.js",
 );
-const profileFormat = await readModule(
-  new URL("../source/content/shared/profile-format.js", import.meta.url),
-  "utf8",
-);
-const selectState = await readModule(
-  new URL("../src/custom/select-state.js", import.meta.url),
-  "utf8",
-);
-const adapter = await readModule(
-  new URL("../source/content/adapters/avature.js", import.meta.url),
-  "utf8",
-);
+const selectState = await readTestModule("src/custom/select-state.js");
+const adapter = await readTestModule("source/content/adapters/avature.js");
 const field = (label, control) =>
   `<div class="fieldSpec"><label class="WizardFieldLabel">${label}</label>${control}</div>`;
 const native = (label, type = "text") =>

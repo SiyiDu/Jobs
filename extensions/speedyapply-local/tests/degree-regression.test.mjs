@@ -1,29 +1,23 @@
 import { functionBlock } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readCustomModules,
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { resolverWith } from "./helpers/answer-resolver.mjs";
-const adapter = await readWithDependencies(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
-const scripts = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "workday-controls",
-    "dom-wait",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const adapter = await readRuntime("source/content/adapters/workday.js");
+const scripts = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "control-fields",
+  "workday-controls",
+  "dom-wait",
+  "form-pipeline",
+]);
 const supplemental = await Promise.all(
   ["review-presenter", "ai-review", "operation-context", "automatic-fill"].map(
     (name) =>

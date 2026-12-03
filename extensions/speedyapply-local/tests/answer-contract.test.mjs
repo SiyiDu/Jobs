@@ -1,4 +1,7 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readCustomModules,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -6,24 +9,17 @@ import { JSDOM } from "jsdom";
 import { parse } from "@babel/parser";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 
-const modules = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "form-pipeline",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const modules = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "form-pipeline",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const profile = {
   nameData: { firstName: "Example", lastName: "Applicant" },
   addressData: { country: "United States" },

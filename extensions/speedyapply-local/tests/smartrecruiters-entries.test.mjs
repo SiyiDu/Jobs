@@ -1,20 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 
-const sources = await Promise.all(
-  ["dom-wait", "control-fields", "form-pipeline"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const adapter = await readModule(
-  new URL("../source/content/adapters/smartrecruiters.js", import.meta.url),
-  "utf8",
+const sources = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "form-pipeline",
+]);
+const adapter = await readTestModule(
+  "source/content/adapters/smartrecruiters.js",
 );
 
 test("SmartRecruiters keeps a replaced field in its entry but never follows another entry", async () => {

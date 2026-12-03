@@ -1,7 +1,10 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { runAnswerStage } from "./helpers/answer-stage.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -21,22 +24,9 @@ const { default: React, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const h = React.createElement;
-const source = await readModule(
-  new URL("../source/content/adapters/ashby.js", import.meta.url),
-  "utf8",
-);
-window.eval(
-  await readWithDependencies(
-    new URL("../src/custom/dom-wait.js", import.meta.url),
-    "utf8",
-  ),
-);
-window.eval(
-  await readWithDependencies(
-    new URL("../src/custom/control-fields.js", import.meta.url),
-    "utf8",
-  ),
-);
+const source = await readTestModule("source/content/adapters/ashby.js");
+window.eval(await readRuntime("src/custom/dom-wait.js"));
+window.eval(await readRuntime("src/custom/control-fields.js"));
 window.eval(
   await Promise.all(
     ["option-match", "profile-answers"].map((n) =>
@@ -47,18 +37,8 @@ window.eval(
     ),
   ).then((parts) => parts.join("\n")),
 );
-window.eval(
-  await readWithDependencies(
-    new URL("../src/custom/ashby-controls.js", import.meta.url),
-    "utf8",
-  ),
-);
-window.eval(
-  await readWithDependencies(
-    new URL("../src/custom/form-pipeline.js", import.meta.url),
-    "utf8",
-  ),
-);
+window.eval(await readRuntime("src/custom/ashby-controls.js"));
+window.eval(await readRuntime("src/custom/form-pipeline.js"));
 const controls = window.JobsAshbyControls;
 // Run the maintained resolver, with only its storage boundary replaced.
 window.eval(
@@ -473,20 +453,10 @@ test("native Generate Answer button commits controlled textareas and preserves t
         disconnect() {},
       };
       window.chrome = { runtime: { connect: () => port } };
-      window.eval(
-        await readWithDependencies(
-          new URL("../src/custom/manual-answer.js", import.meta.url),
-          "utf8",
-        ),
-      );
+      window.eval(await readRuntime("src/custom/manual-answer.js"));
       window.jobsFindAllXPath = () => [root.querySelector("textarea")];
       window.jobsFindXPath = () => root.querySelector("label");
-      window.eval(
-        await readModule(
-          new URL("../source/content/shared/answer-ui.js", import.meta.url),
-          "utf8",
-        ),
-      );
+      window.eval(await readTestModule("source/content/shared/answer-ui.js"));
       await window.jobsMountManualAnswerControls({}, [
         ["//textarea", "../label"],
       ]);

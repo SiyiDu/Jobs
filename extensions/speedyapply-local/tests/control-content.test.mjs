@@ -1,5 +1,8 @@
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { functionBlock, readTestModule } from "./helpers/module-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -26,19 +29,13 @@ const modules = Object.fromEntries(
     ]),
   ),
 );
-const reviewSource = await readWithDependencies(
-  new URL("../src/custom/ai-review.js", import.meta.url),
-  "utf8",
-);
+const reviewSource = await readRuntime("src/custom/ai-review.js");
 const content = await fs.readFile(
   new URL("../source/content/routing.js", import.meta.url),
   "utf8",
 );
 // The adapter runner binds the page session for the real shared waits.
-const controls = await readModule(
-  new URL("../source/content/shared/dom-controls.js", import.meta.url),
-  "utf8",
-);
+const controls = await readTestModule("source/content/shared/dom-controls.js");
 const copy = (value) => JSON.parse(JSON.stringify(value));
 function harness(
   html,
@@ -1494,12 +1491,7 @@ test("recovery pause releases a bound page while an answer is pending and preven
       sendMessage: async (_id, message) => h.send(message),
     };
     h.w.JobsManagementSync = { pendingSnapshot: async () => ({}) };
-    h.w.eval(
-      await readModule(
-        new URL("../src/custom/recovery-pause.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    h.w.eval(await readTestModule("src/custom/recovery-pause.js"));
     let clicks = 0;
     h.doc.querySelector("button").addEventListener("click", () => clicks++);
     const run = h.w.JobsAutomatic.advance({

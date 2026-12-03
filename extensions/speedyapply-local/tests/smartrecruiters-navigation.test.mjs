@@ -1,38 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
 
-const fields = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
+const fields = await readRuntime("src/custom/control-fields.js");
+const adapter = await readTestModule(
+  "source/content/adapters/smartrecruiters.js",
 );
-const adapter = await readModule(
-  new URL("../source/content/adapters/smartrecruiters.js", import.meta.url),
-  "utf8",
+const navigation = await readTestModule(
+  "source/content/shared/dom-controls.js",
 );
-const navigation = await readModule(
-  new URL("../source/content/shared/dom-controls.js", import.meta.url),
-  "utf8",
-);
-const watcher = await readModule(
-  new URL("../source/content/shared/step-watcher.js", import.meta.url),
-  "utf8",
-);
-const guard = await readWithDependencies(
-  new URL("../src/custom/submission-guard.js", import.meta.url),
-  "utf8",
-);
-const matchRules = await readModule(
-  new URL("../src/custom/job-match-rules.js", import.meta.url),
-  "utf8",
-);
-const jobMatch = await readModule(
-  new URL("../src/custom/job-match.js", import.meta.url),
-  "utf8",
-);
+const watcher = await readTestModule("source/content/shared/step-watcher.js");
+const guard = await readRuntime("src/custom/submission-guard.js");
+const matchRules = await readTestModule("src/custom/job-match-rules.js");
+const jobMatch = await readTestModule("src/custom/job-match.js");
 function fixture(t, root, buttons) {
   const w = new JSDOM(
     `<${root}><label>First name<input required value="Ada"></label>${buttons}</${root}>`,

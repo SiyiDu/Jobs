@@ -1,4 +1,8 @@
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
+import {
+  readModule,
+  functionBlock,
+  readTestModule,
+} from "./helpers/module-source.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -24,10 +28,7 @@ const codes = await Promise.all(
     ),
   ),
 );
-const bundle = await readModule(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
+const bundle = await readTestModule("source/content/adapters/workday.js");
 const shared = await Promise.all(
   ["dom-controls", "answer-helpers"].map((name) =>
     readModule(

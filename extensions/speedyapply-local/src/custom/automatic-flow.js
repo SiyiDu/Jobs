@@ -24,7 +24,7 @@ const transitions = Object.freeze({
   resolving: ["writing", "scanning", "checking", "review"],
   writing: ["resolving", "scanning", "checking", "review"],
   review: ["verifying", "checking"],
-  checking: ["scanning", "review", "complete", "navigation-attempted"],
+  checking: ["scanning", "review", "complete"],
   complete: [],
   blocked: [],
   cancelled: [],
@@ -34,14 +34,7 @@ export function createFlow(onTransition = (_from, _to) => {}) {
   let state = "created",
     navigation = null;
   const history = [];
-  const terminal = () =>
-    ["complete", "blocked", "cancelled", "navigation-attempted"].includes(
-      state,
-    );
-  function move(next) {
-    if (next === state) return;
-    if (!transitions[state]?.includes(next))
-      throw Error(`Invalid fill transition: ${state} -> ${next}`);
+  function enter(next) {
     const before = state;
     state = next;
     history.push({ from: before, to: next });
@@ -49,15 +42,17 @@ export function createFlow(onTransition = (_from, _to) => {}) {
     onTransition(before, next);
   }
   function stop(next) {
-    if (terminal()) return false;
-    const before = state;
-    state = next;
-    history.push({ from: before, to: next });
-    onTransition(before, next);
+    if (!transitions[state].length) return false;
+    enter(next);
     return true;
   }
   return Object.freeze({
-    move,
+    move(next) {
+      if (next === state) return;
+      if (!transitions[state].includes(next))
+        throw Error(`Invalid fill transition: ${state} -> ${next}`);
+      enter(next);
+    },
     get state() {
       return state;
     },
@@ -71,7 +66,7 @@ export function createFlow(onTransition = (_from, _to) => {}) {
       // Journal the attempt before invoking a click. A thrown click or lost
       // acknowledgement is uncertain; it must never reset this latch.
       navigation = action;
-      move("navigation-attempted");
+      enter("navigation-attempted");
     },
     block: () => stop("blocked"),
     cancel: () => stop("cancelled"),

@@ -1,4 +1,4 @@
-import { functionBlock, readModule } from "./helpers/module-source.mjs";
+import { functionBlock, readTestModule } from "./helpers/module-source.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
@@ -365,10 +365,7 @@ test("Oracle never duplicates existing history or takes over an open editor", as
   }
 });
 test("Oracle routes cover job details and applications without moving existing protocol indexes", async () => {
-  const source = await readModule(
-    new URL("../source/content/routing.js", import.meta.url),
-    "utf8",
-  );
+  const source = await readTestModule("source/content/routing.js");
   const dom = new JSDOM("", { runScripts: "outside-only" });
   const oracle = () => {},
     dayforce = () => {};

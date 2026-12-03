@@ -1,6 +1,6 @@
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -16,10 +16,7 @@ vm.runInContext(
     ),
   ).then((parts) => parts.join("\n"))) +
     "\n" +
-    (await readModule(
-      new URL("../src/custom/answer-resolver.js", import.meta.url),
-      "utf8",
-    )),
+    (await readTestModule("src/custom/answer-resolver.js")),
   c,
 );
 

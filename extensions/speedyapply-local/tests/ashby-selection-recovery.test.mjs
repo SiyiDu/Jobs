@@ -1,21 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 
-const sources = await Promise.all(
-  ["control-fields", "ashby-controls", "legacy-select-controls"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const bridge = await readModule(
-  new URL("../src/custom/ashby-page-state.js", import.meta.url),
-  "utf8",
-);
+const sources = await readCustomModules([
+  "control-fields",
+  "ashby-controls",
+  "legacy-select-controls",
+]);
+const bridge = await readTestModule("src/custom/ashby-page-state.js");
 
 function fixture(t, question = "Location") {
   const w = new JSDOM(

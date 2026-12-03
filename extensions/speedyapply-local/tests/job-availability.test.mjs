@@ -1,4 +1,4 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -806,10 +806,7 @@ test("foreign senders, subframes, stale page URLs and arbitrary errors cannot en
 });
 
 test("status sends literal removal text to the side panel and keeps restore/dismiss in its source document", async () => {
-  const shell = await readModule(
-    new URL("../source/content/shell.js", import.meta.url),
-    "utf8",
-  );
+  const shell = await readTestModule("source/content/shell.js");
   const w = new JSDOM("<body/>", { url, runScripts: "outside-only" }).window;
   let listener,
     restored = 0,

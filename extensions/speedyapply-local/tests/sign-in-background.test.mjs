@@ -1,13 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { canReadAccount } from "../source/account-access.js";
-const code = await readModule(
-  new URL("../source/sign-in-memory-background.js", import.meta.url),
-  "utf8",
-);
+const code = await readTestModule("source/sign-in-memory-background.js");
 const storage = () => {
   const values = {};
   return {

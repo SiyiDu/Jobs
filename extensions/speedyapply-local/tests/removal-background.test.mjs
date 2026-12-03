@@ -1,14 +1,11 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-const source = await readModule(
-  new URL("../src/custom/removal-background.js", import.meta.url),
-  "utf8",
-);
+import { readRuntime } from "./helpers/runtime-source.mjs";
+const source = await readTestModule("src/custom/removal-background.js");
 const integrationSource = (
   await Promise.all(
     ["sync"].map((name) =>
@@ -114,20 +111,13 @@ function pendingAlias(h) {
     },
   };
 }
-const submissionCode = await readModule(
-  new URL("../src/custom/submission-background.js", import.meta.url),
-  "utf8",
+const submissionCode = await readTestModule(
+  "src/custom/submission-background.js",
 );
 const pageCode =
-  (await readModule(
-    new URL("../src/custom/platform-config.js", import.meta.url),
-    "utf8",
-  )) +
+  (await readTestModule("src/custom/platform-config.js")) +
   "\n" +
-  (await readWithDependencies(
-    new URL("../src/custom/submission-guard.js", import.meta.url),
-    "utf8",
-  ));
+  (await readRuntime("src/custom/submission-guard.js"));
 const aliasResponse = {
   state: "matched",
   application: { submitted: false },

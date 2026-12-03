@@ -1,5 +1,5 @@
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -16,10 +16,7 @@ const scripts = await Promise.all(
     "src/custom/workday-controls.js",
   ].map(read),
 );
-const adapter = await readModule(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
+const adapter = await readTestModule("source/content/adapters/workday.js");
 function page(html) {
   const w = new JSDOM(
       '<form data-automation-id="applyFlowPage">' + html + "</form>",

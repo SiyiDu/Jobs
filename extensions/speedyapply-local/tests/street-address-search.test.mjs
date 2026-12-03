@@ -1,21 +1,14 @@
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
-const sources = await Promise.all(
-  [
-    "dom-wait",
-    "control-fields",
-    "aria-controls",
-    "option-match",
-    "profile-answers",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const sources = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "aria-controls",
+  "option-match",
+  "profile-answers",
+  "form-pipeline",
+]);
 import test from "node:test";
 import assert from "node:assert/strict";
 

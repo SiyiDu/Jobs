@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
-const code = await readModule(
-  new URL("../src/custom/platform-config.js", import.meta.url),
-  "utf8",
-);
+import { readTestModule } from "./helpers/module-source.mjs";
+const code = await readTestModule("src/custom/platform-config.js");
 function setup(html) {
   const dom = new JSDOM(html, {
     runScripts: "outside-only",

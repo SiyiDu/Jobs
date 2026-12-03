@@ -1,4 +1,4 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -182,12 +182,7 @@ test("the Workday Review submit click is an attempt, never an ATS confirmation",
   const records = [];
   w.jobsReportJobTitle = async () => false;
   w.jobsSaveApplicationRecord = async (value) => records.push(value);
-  w.eval(
-    await readWithDependencies(
-      new URL("../src/custom/control-fields.js", import.meta.url),
-      "utf8",
-    ),
-  );
+  w.eval(await readRuntime("src/custom/control-fields.js"));
   w.eval(adapters.get("workday"));
   await w.workdayTrackReviewSubmitClick();
   assert.equal(records.length, 0);

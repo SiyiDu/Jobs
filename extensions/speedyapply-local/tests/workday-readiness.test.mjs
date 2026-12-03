@@ -1,24 +1,17 @@
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const codes = await Promise.all(
-  [
-    "control-fields",
-    "workday-controls",
-    "operation-context",
-    "dom-wait",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "control-fields",
+  "workday-controls",
+  "operation-context",
+  "dom-wait",
+  "automatic-fill",
+]);
 function setup(body) {
   const dom = new JSDOM(
     `<main data-automation-id="ApplyFlowPage"><section data-automation-id="contactInformationPage">${body}</section><button id="next" type="button">Save and Continue</button></main>`,

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 const modules = await Promise.all(
   ["job-match-rules", "job-match", "submission-background"].map((name) =>
     readModule(
@@ -220,10 +220,7 @@ test("a replaced document, changed Profile and foreign sender cannot prepare or 
   assert.equal(h.events.length, 0);
 });
 test("native worker preserves phase proof and reports event persistence failure without maintaining a second application list", async () => {
-  const source = await readModule(
-      new URL("../source/background-api.js", import.meta.url),
-      "utf8",
-    ),
+  const source = await readTestModule("source/background-api.js"),
     events = [];
   let fail = false;
   const context = vm.createContext({

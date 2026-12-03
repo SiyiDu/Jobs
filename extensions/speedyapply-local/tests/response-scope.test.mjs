@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 const scripts = await Promise.all(
   [
     "response-contract",
@@ -15,10 +15,7 @@ const scripts = await Promise.all(
     ),
   ),
 );
-const writer = await readModule(
-  new URL("../source/saved-responses.js", import.meta.url),
-  "utf8",
-);
+const writer = await readTestModule("source/saved-responses.js");
 const A = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
   B = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
   question = "Are you willing to work in this office?";

@@ -1,30 +1,17 @@
-import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const waitSource = await readWithDependencies(
-  new URL("../src/custom/dom-wait.js", import.meta.url),
-  "utf8",
+const waitSource = await readRuntime("src/custom/dom-wait.js");
+const contentSource = await readTestModule(
+  "source/content/shared/dom-controls.js",
 );
-const contentSource = await readModule(
-  new URL("../source/content/shared/dom-controls.js", import.meta.url),
-  "utf8",
-);
-const ashbySource = await readWithDependencies(
-  new URL("../src/custom/ashby-controls.js", import.meta.url),
-  "utf8",
-);
-const pipelineSource = await readWithDependencies(
-  new URL("../src/custom/form-pipeline.js", import.meta.url),
-  "utf8",
-);
-const fieldsSource = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const ashbySource = await readRuntime("src/custom/ashby-controls.js");
+const pipelineSource = await readRuntime("src/custom/form-pipeline.js");
+const fieldsSource = await readRuntime("src/custom/control-fields.js");
 const helperNames = [
   "jobsWaitForCssNodes",
   "jobsWaitForXPathNodes",

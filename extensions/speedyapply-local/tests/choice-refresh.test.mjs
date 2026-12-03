@@ -1,17 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { legacySelectFixture } from "./helpers/legacy-select-fixtures.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 
-const automatic = await Promise.all(
-  ["ai-review", "operation-context", "automatic-fill"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const automatic = await readCustomModules([
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const original = "Fixtureville, California, 美国";
 const localized = [
   "Other City, 加利福尼亚美国",

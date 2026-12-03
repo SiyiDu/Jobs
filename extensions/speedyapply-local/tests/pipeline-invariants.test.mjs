@@ -1,24 +1,18 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 // The architecture's promises as direct assertions (from the 2026-09-25 audit):
 // a field keeps one decider across a re-render, a value the page dropped was
 // not kept, and a cancelled run takes no page action.
-const scripts = await Promise.all(
-  ["dom-wait", "control-fields", "workday-controls"].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const tiktok = await readModule(
-  new URL("../source/content/adapters/tiktok.js", import.meta.url),
-  "utf8",
-);
+const scripts = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+]);
+const tiktok = await readTestModule("source/content/adapters/tiktok.js");
 function page(t, html) {
   const w = new JSDOM("<form>" + html + "</form>", {
     url: "https://fixture.myworkdayjobs.com/apply",
@@ -397,3 +391,27 @@ for (const visibility of ["visible", "hidden"])
     // a hidden page gets its throttled period before being judged.
     assert.equal(result, visibility === "hidden");
   });
+
+test("a field record follows a replacement only when both sides identify one field", (t) => {
+  const { w, root } = page(t, "");
+  const field = "<label>School<input></label>";
+  for (const oldCount of [1, 2, 3])
+    for (const newCount of [0, 1, 2, 3]) {
+      root.innerHTML = field.repeat(oldCount);
+      const book = w.JobsFormPipeline.ledger(root);
+      for (const [i, node] of Array.from(
+        root.querySelectorAll("input"),
+      ).entries()) {
+        book.claim(node, "binding:" + i);
+        book.decide(node, "binding:" + i);
+      }
+      root.innerHTML = field.repeat(newCount);
+      for (const node of root.querySelectorAll("input")) {
+        assert.equal(
+          book.peek(node)?.decider,
+          oldCount === 1 && newCount === 1 ? "binding:0" : undefined,
+          `${oldCount} old, ${newCount} new`,
+        );
+      }
+    }
+});

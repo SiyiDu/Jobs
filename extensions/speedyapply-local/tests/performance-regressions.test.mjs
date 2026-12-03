@@ -1,22 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 const code = (
-  await Promise.all(
-    [
-      "job-match-rules",
-      "job-match",
-      "response-contract",
-      "control-fields",
-      "answer-memory",
-    ].map((name) =>
-      readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    ),
-  )
+  await readCustomModules([
+    "job-match-rules",
+    "job-match",
+    "response-contract",
+    "control-fields",
+    "answer-memory",
+  ])
 ).join("\n");
 
 test("typing reuses discovery but reads current values, validity, labels and replacement fields", async () => {

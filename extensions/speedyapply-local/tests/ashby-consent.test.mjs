@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const runtime = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const runtime = await readRuntime("src/custom/control-fields.js");
 const prompt = "Choose whether to receive text updates from Example Company.";
 const labels = [
   "Yes - I consent to receiving text messages",

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import { installPageLifecycle } from "./helpers/page-lifecycle.mjs";
 
 // The fixture loads complete maintained adapter functions and the actual DOM
@@ -22,10 +22,7 @@ const common = await Promise.all(
     "source/content/shared/runtime-messages.js",
   ].map(read),
 );
-const controlFields = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const controlFields = await readRuntime("src/custom/control-fields.js");
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 async function flush() {
   await turn();

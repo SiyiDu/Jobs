@@ -1,29 +1,22 @@
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const codes = await Promise.all(
-  [
-    "dom-wait",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "icims-controls",
-    "answer-resolver",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "dom-wait",
+  "option-match",
+  "profile-answers",
+  "control-fields",
+  "icims-controls",
+  "answer-resolver",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const choices = (
   id,
   label,

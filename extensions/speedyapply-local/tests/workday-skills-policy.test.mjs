@@ -1,31 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules, readRuntime } from "./helpers/runtime-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 
-const scripts = await Promise.all(
-  [
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-    "answer-memory",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const adapter = await readWithDependencies(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
+const scripts = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+  "answer-memory",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
+const adapter = await readRuntime("source/content/adapters/workday.js");
 
 for (const [name, marker, host] of [
   ["optional skills skipped", "", "fixture.myworkdayjobs.com"],

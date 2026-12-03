@@ -1,28 +1,16 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import { spawnSync } from "node:child_process";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 import { randomUUID, webcrypto } from "node:crypto";
 
-const source = await readModule(
-  new URL("../src/custom/control-background.js", import.meta.url),
-  "utf8",
-);
-const historySource = await readWithDependencies(
-  new URL("../src/custom/event-log-background.js", import.meta.url),
-  "utf8",
-);
-const matchSource = await readModule(
-  new URL("../src/custom/job-match.js", import.meta.url),
-  "utf8",
-);
-const publicUrlSource = await readModule(
-  new URL("../src/custom/public-job-url.js", import.meta.url),
-  "utf8",
-);
+const source = await readTestModule("src/custom/control-background.js");
+const historySource = await readRuntime("src/custom/event-log-background.js");
+const matchSource = await readTestModule("src/custom/job-match.js");
+const publicUrlSource = await readTestModule("src/custom/public-job-url.js");
 const matchRules = JSON.parse(
   await fs.readFile(
     new URL(

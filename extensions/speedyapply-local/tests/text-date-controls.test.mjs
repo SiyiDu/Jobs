@@ -1,18 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { readerWindow } from "../scripts/corpus-runner.mjs";
 
-const codes = await Promise.all(
-  ["control-fields", "review-presenter", "ai-review"].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "control-fields",
+  "review-presenter",
+  "ai-review",
+]);
 function setup(t) {
   const dom = new JSDOM(
     '<form><label for="date">Fixture deadline *</label><input id="date" type="text" class="form-control resumator-field resumator-datepicker resumator-textfield-small hasDatepicker" aria-required="true"><label>Describe a date<input id="plain"></label></form>',

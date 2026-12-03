@@ -1,17 +1,18 @@
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
+import {
+  readModule,
+  functionBlock,
+  readTestModule,
+} from "./helpers/module-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { withQuestionTypes } from "./helpers/question-types.mjs";
 
-const current = await readModule(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
+const current = await readTestModule("source/content/adapters/workday.js");
 const shared = await Promise.all(
   ["runtime-messages", "dom-controls", "answer-helpers", "profile-format"].map(
     (name) =>
@@ -21,26 +22,19 @@ const shared = await Promise.all(
       ),
   ),
 );
-const codes = await Promise.all(
-  [
-    "answer-policy",
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-    "form-pipeline",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "answer-policy",
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+  "form-pipeline",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const block = functionBlock;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(predicate, details = () => undefined) {

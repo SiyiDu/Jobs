@@ -1,17 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 
-const scripts = await Promise.all(
-  ["control-fields", "form-pipeline"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const scripts = await readCustomModules(["control-fields", "form-pipeline"]);
 const shared = await Promise.all(
   ["answer-helpers", "dom-controls"].map((name) =>
     readModule(
@@ -20,9 +13,8 @@ const shared = await Promise.all(
     ),
   ),
 );
-const adapter = await readModule(
-  new URL("../source/content/adapters/successfactors.js", import.meta.url),
-  "utf8",
+const adapter = await readTestModule(
+  "source/content/adapters/successfactors.js",
 );
 function fixture(t, html) {
   const dom = new JSDOM(html, {
@@ -174,10 +166,7 @@ test("a replaced or disabled button stops an in-flight press before more events 
 });
 
 test("Workday keeps a restored panel coupled to the right employer while filling missing fields", async (t) => {
-  const adapter = await readModule(
-    new URL("../source/content/adapters/workday.js", import.meta.url),
-    "utf8",
-  );
+  const adapter = await readTestModule("source/content/adapters/workday.js");
   const panel = (n, name) =>
     `<div data-automation-id="workExperience-${n}"><label>Company<input name="companyName" value="${name}"></label><label>Job title<input name="jobTitle"></label></div>`;
   const w = fixture(
@@ -196,10 +185,7 @@ test("Workday keeps a restored panel coupled to the right employer while filling
   );
 });
 test("Dayforce preserves saved records and an open editor, and confirms a newly saved row before continuing", async (t) => {
-  const adapter = await readModule(
-    new URL("../source/content/adapters/dayforce.js", import.meta.url),
-    "utf8",
-  );
+  const adapter = await readTestModule("source/content/adapters/dayforce.js");
   const record = (company, title) =>
     `<div test-id="workhistory-record"><span>${company}</span><span>${title}</span><button test-id="workHistory-delete-button">Delete</button></div>`;
   const w = fixture(

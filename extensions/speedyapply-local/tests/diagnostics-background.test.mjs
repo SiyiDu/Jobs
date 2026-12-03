@@ -1,4 +1,4 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import { JSDOM } from "jsdom";
 import test from "node:test";
@@ -6,10 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 import { randomUUID } from "node:crypto";
-const source = await readModule(
-  new URL("../src/custom/diagnostics-background.js", import.meta.url),
-  "utf8",
-);
+const source = await readTestModule("src/custom/diagnostics-background.js");
 function harness() {
   const data = {},
     listeners = [],

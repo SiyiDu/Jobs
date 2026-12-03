@@ -6,7 +6,7 @@ import {
   mountCorpus,
 } from "../src/custom/corpus-case.js";
 import { readerWindow, seedCorpus } from "../scripts/corpus-runner.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { webcrypto } from "node:crypto";
 
 function capture(html, profile = {}) {
@@ -118,12 +118,7 @@ test("background archives the sender posting identity without session tokens or 
         return body.action === "probe" ? { known: false } : { stored: true };
       },
     };
-    w.eval(
-      await readModule(
-        new URL("../src/custom/corpus-background.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    w.eval(await readTestModule("src/custom/corpus-background.js"));
     w.initializeCorpusBackground();
     const page = seedCorpus()[0].page;
     page.jobIdentity = "https://wrong.example/claimed";
@@ -206,12 +201,7 @@ test("failure pages require a server failure acknowledgement and private UI acce
           : { stored: true };
       },
     };
-    w.eval(
-      await readModule(
-        new URL("../src/custom/corpus-background.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    w.eval(await readTestModule("src/custom/corpus-background.js"));
     w.initializeCorpusBackground();
     const sender = {
       id: "extension",
@@ -288,12 +278,7 @@ test("an unacknowledged page outcome is kept per page, retried, and replaced by 
         return { stored: true, failureId: "outcome-1" };
       },
     };
-    w.eval(
-      await readModule(
-        new URL("../src/custom/corpus-background.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    w.eval(await readTestModule("src/custom/corpus-background.js"));
     w.initializeCorpusBackground();
     const sender = {
       id: "extension",

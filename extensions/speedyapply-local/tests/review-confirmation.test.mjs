@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const code = await readWithDependencies(
-  new URL("../src/custom/review-view.js", import.meta.url),
-  "utf8",
-);
+const code = await readRuntime("src/custom/review-view.js");
 function fixture(t, act) {
   const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
   t.after(() => dom.window.close());

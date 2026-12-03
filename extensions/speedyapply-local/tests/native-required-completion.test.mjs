@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const code = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const code = await readRuntime("src/custom/control-fields.js");
 
 test("untouched native required controls report missing answers while real validation errors remain blocking", (t) => {
   const w = new JSDOM(

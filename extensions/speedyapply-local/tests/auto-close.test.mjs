@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 import {
@@ -18,9 +18,8 @@ const sources = await Promise.all(
       readModule(new URL("../src/custom/" + name, import.meta.url), "utf8"),
   ),
 );
-const runtimeMessages = await readModule(
-  new URL("../source/content/shared/runtime-messages.js", import.meta.url),
-  "utf8",
+const runtimeMessages = await readTestModule(
+  "source/content/shared/runtime-messages.js",
 );
 const url =
   "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/City/Engineer_R1";

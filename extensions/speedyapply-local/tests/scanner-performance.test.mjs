@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-const source = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+import { readRuntime } from "./helpers/runtime-source.mjs";
+const source = await readRuntime("src/custom/control-fields.js");
 test("stable representative form reuses discovery and re-reads current values; mutations invalidate immediately", (t) => {
   const w = new JSDOM(
     "<form>" +
@@ -51,4 +48,49 @@ test("stable representative form reuses discovery and re-reads current values; m
       target: "at least 90% fewer structural scans on stable pages",
     }),
   );
+});
+
+test("single-field reads agree with full discovery after generated page edits", (t) => {
+  // A date part may look like a text input while its wrapper owns the answer.
+  const w = new JSDOM(
+    '<form><label>Notes<textarea></textarea></label><div id="date"></div></form>',
+    {
+      url: "https://fixture.wd1.myworkdayjobs.com/apply",
+      runScripts: "outside-only",
+    },
+  ).window;
+  t.after(() => w.close());
+  w.eval(source);
+  const root = w.document.querySelector("form"),
+    date = root.querySelector("#date");
+  const reader = w.JobsControlFields.create(w.document, () => root);
+  for (const part of ["Month", "Day", "Year"]) {
+    const input = w.document.createElement("input");
+    input.setAttribute("aria-label", part);
+    input.setAttribute("data-automation-id", `dateSection${part}-input`);
+    date.append(input);
+  }
+  for (const grouped of [false, true, false]) {
+    date.setAttribute(
+      "data-automation-id",
+      grouped ? "dateInputWrapper" : "independent",
+    );
+    for (const required of [false, true])
+      for (const edited of ["", "12"]) {
+        for (const input of date.children) {
+          input.value = edited;
+          input.required = required;
+        }
+        const expected = reader.scan();
+        for (const node of root.querySelectorAll("input,textarea")) {
+          const row = expected.find(
+            (item) => item.node === node || item.group.includes(node),
+          );
+          const result = reader.field(node);
+          assert.equal(result?.node, row?.node);
+          assert.deepEqual(result?.public, row?.public);
+          assert.deepEqual(result?.raw, row?.raw);
+        }
+      }
+  }
 });

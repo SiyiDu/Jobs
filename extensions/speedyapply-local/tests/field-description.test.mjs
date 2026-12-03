@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const source = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const source = await readRuntime("src/custom/control-fields.js");
 function fixture(t, html, url = "https://fixture.myworkdayjobs.com/apply") {
   const w = new JSDOM(`<form>${html}</form>`, {
     url,

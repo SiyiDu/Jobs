@@ -1,4 +1,4 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -17,12 +17,7 @@ Object.assign(globalThis, {
 });
 const React = await import("react"),
   { createRoot } = await import("react-dom/client");
-w.eval(
-  await readWithDependencies(
-    new URL("../src/custom/control-fields.js", import.meta.url),
-    "utf8",
-  ),
-);
+w.eval(await readRuntime("src/custom/control-fields.js"));
 
 // Workday's downloaded TextAreaField uses defaultValue and updates its form
 // model only in React onBlur. It has no onInput/onChange model update.
@@ -89,12 +84,7 @@ test("retained-focus searches and cancelled or detached writes never emit fallba
         runScripts: "outside-only",
       }),
       w = dom.window;
-    w.eval(
-      await readWithDependencies(
-        new URL("../src/custom/control-fields.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    w.eval(await readRuntime("src/custom/control-fields.js"));
     const node = w.document.querySelector("textarea");
     let commits = 0,
       proceed = true;

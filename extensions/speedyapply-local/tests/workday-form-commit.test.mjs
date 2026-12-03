@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MessageChannel } from "node:worker_threads";
 import { JSDOM } from "jsdom";
 import { installWorkdayCommitObserver } from "../src/custom/workday-page-state.js";
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import { functionBlock } from "./helpers/module-source.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 
@@ -227,10 +227,7 @@ async function assertSelfIdentifyWaitsForDate(endpoint) {
     );
   w.eval(
     functionBlock(
-      await readModule(
-        new URL("../source/content/adapters/workday.js", import.meta.url),
-        "utf8",
-      ),
+      await readTestModule("source/content/adapters/workday.js"),
       "workdayFillSelfIdentification",
     ),
   );

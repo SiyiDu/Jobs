@@ -156,7 +156,9 @@ def schedule(store, *, kind, tiers, status, limit, cursor):
                board_tier({PRIORITY_ARGS}) AS tier
         FROM board WHERE {' AND '.join(candidates)}
     ) '''
-    selected_tiers = 'tier IN (' + ','.join('?' for _ in tiers) + ')'
+    # Every priority is in 1..3. Counting an unfiltered board needs no title or posting judgment.
+    tier_filter = tiers if len(tiers) < 3 else []
+    selected_tiers = 'tier IN (' + ','.join('?' for _ in tier_filter) + ')' if tier_filter else '1'
     after, seek = '', []
     if cursor is not None:
         posted, job_id = schedule_anchor(cursor, query)
@@ -167,7 +169,7 @@ def schedule(store, *, kind, tiers, status, limit, cursor):
             seek = [posted, posted, job_id]
     with store.connect() as c:
         c.execute('BEGIN')
-        params = [time.time(), *values, json.dumps(held_jobs(c)), *tiers]
+        params = [time.time(), *values, json.dumps(held_jobs(c)), *tier_filter]
         c.create_function('board_tier', 9, lambda *args: priority(*args)[0], deterministic=True)
         total = c.execute(source + 'SELECT count(*) FROM ranked WHERE ' + selected_tiers, params).fetchone()[0]
         rows = c.execute(source + 'SELECT * FROM ranked WHERE ' + selected_tiers + after

@@ -1,16 +1,10 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 const c = vm.createContext({});
-vm.runInContext(
-  await readModule(
-    new URL("../src/custom/management-model.js", import.meta.url),
-    "utf8",
-  ),
-  c,
-);
+vm.runInContext(await readTestModule("src/custom/management-model.js"), c);
 const m = c.JobsManagementModel;
 const profiles = [
   { id: "ng", profileName: "Newgrad" },

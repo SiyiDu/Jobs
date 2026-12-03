@@ -1,18 +1,15 @@
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const codes = await Promise.all(
-  ["control-fields", "review-presenter", "ai-review"].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "control-fields",
+  "review-presenter",
+  "ai-review",
+]);
 function setup() {
   const dom = new JSDOM(
     `<form><div data-automation-id="formField-date"><fieldset><legend>Available date *</legend><div data-automation-id="dateInputWrapper">${["Month", "Day", "Year"].map((part) => `<input data-automation-id="dateSection${part}-input">`).join("")}</div></fieldset></div></form>`,

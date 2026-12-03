@@ -1,5 +1,8 @@
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import {
+  readCustomModules,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -324,14 +327,11 @@ test("a stale saved answer confirmed unchanged on a Workday prompt is renewed on
     await h.reader.apply(h.reader.scan()[0], "Physics");
     h.w.eval(
       (
-        await Promise.all(
-          ["job-match-rules", "job-match", "answer-memory"].map((name) =>
-            readWithDependencies(
-              new URL("../src/custom/" + name + ".js", import.meta.url),
-              "utf8",
-            ),
-          ),
-        )
+        await readCustomModules([
+          "job-match-rules",
+          "job-match",
+          "answer-memory",
+        ])
       ).join("\n"),
     );
     h.w.JobsOperator.update({ mode: "person", epoch: "fixture" });

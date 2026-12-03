@@ -193,3 +193,16 @@ export async function readWithDependencies(path, encoding, ancestors = []) {
     );
   return [...prefix, value].join("\n");
 }
+
+export function readRuntime(file) {
+  return readWithDependencies(
+    new URL("../../" + file, import.meta.url),
+    "utf8",
+  );
+}
+
+export function readCustomModules(names) {
+  return Promise.all(
+    names.map((name) => readRuntime("src/custom/" + name + ".js")),
+  );
+}

@@ -15,16 +15,12 @@ import { detectReceiptEvidence } from "../src/custom/receipt-evidence.js";
 import { observeReceiptAttempts } from "../src/custom/receipt-observation.js";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 initializeJobMatchRules();
 initializeJobMatch();
-const worker = await readModule(
-  new URL("../source/applied-status-background.js", import.meta.url),
-  "utf8",
-);
-const contextWorker = await readModule(
-  new URL("../source/receipt-context-background.js", import.meta.url),
-  "utf8",
+const worker = await readTestModule("source/applied-status-background.js");
+const contextWorker = await readTestModule(
+  "source/receipt-context-background.js",
 );
 const acceptance = "Your application has been submitted successfully.";
 const fixtures = [

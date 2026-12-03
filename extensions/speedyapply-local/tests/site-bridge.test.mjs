@@ -1,12 +1,9 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const code = await readModule(
-  new URL("../src/custom/site-bridge.js", import.meta.url),
-  "utf8",
-);
+const code = await readTestModule("src/custom/site-bridge.js");
 const origin = "https://jobs.siyidu.com";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 

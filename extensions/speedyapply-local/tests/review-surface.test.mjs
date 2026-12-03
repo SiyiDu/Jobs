@@ -1,16 +1,13 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import { panelWorker, dispatch } from "./helpers/panel-worker.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-const [presenter, review, fields] = await Promise.all(
-  ["review-presenter", "ai-review", "control-fields"].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const [presenter, review, fields] = await readCustomModules([
+  "review-presenter",
+  "ai-review",
+  "control-fields",
+]);
 const settle = async (check) => {
   for (let n = 0; n < 100; n++) {
     if (await check()) return;

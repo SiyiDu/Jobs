@@ -1,4 +1,4 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -22,14 +22,8 @@ const matchRules = JSON.parse(
     "utf8",
   ),
 );
-const profileReader = await readModule(
-  new URL("../source/content/shared/profiles.js", import.meta.url),
-  "utf8",
-);
-const contract = await readModule(
-  new URL("../src/custom/profile-contract.js", import.meta.url),
-  "utf8",
-);
+const profileReader = await readTestModule("source/content/shared/profiles.js");
+const contract = await readTestModule("src/custom/profile-contract.js");
 const minimalProfile = {
   nameData: {},
   addressData: {},

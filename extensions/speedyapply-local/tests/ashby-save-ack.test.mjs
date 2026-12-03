@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
 import { ASHBY_FIELD_ERROR } from "../src/custom/ashby-page-state.js";
 const dom = new JSDOM('<div id="root"></div>', {
@@ -29,16 +32,8 @@ for (const file of [
       "utf8",
     ),
   );
-w.eval(
-  await readModule(
-    new URL("../src/custom/ashby-page-state.js", import.meta.url),
-    "utf8",
-  ),
-);
-const savedSource = await readWithDependencies(
-  new URL("../src/custom/ashby-saved-controls.js", import.meta.url),
-  "utf8",
-);
+w.eval(await readTestModule("src/custom/ashby-page-state.js"));
+const savedSource = await readRuntime("src/custom/ashby-saved-controls.js");
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(read) {
   for (let i = 0; i < 100; i++) {

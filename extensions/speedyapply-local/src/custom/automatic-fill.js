@@ -624,7 +624,7 @@ export function initializeAutomaticFill() {
       async function unchanged(row, expected) {
         await binding();
         assertCurrent();
-        const live = reader.scan().find((item) => item.node === row.node);
+        const live = reader.read(row);
         if (live && shape(live) === expected && !live.public.filled)
           return live;
         note(
@@ -1142,7 +1142,7 @@ export function initializeAutomaticFill() {
               theme: result.profileAnswer?.theme || null,
               profileField: result.field || result.profileAnswer?.field || null,
             });
-            const row = reader.scan().find((row) => row.node === item.row.node);
+            const row = reader.read(item.row);
             if (!row || !open(row) || shape(row) !== item.shape) {
               note("auto_answer_obsolete", item.row.node, "control_changed");
               continue;
@@ -1367,8 +1367,7 @@ export function initializeAutomaticFill() {
               ),
             );
             assertCurrent();
-            const after =
-              reader.scan().find((item) => item.node === row.node) || row;
+            const after = reader.read(row) || row;
             // Changed candidates get a fresh answer; one field never stops the others.
             if (!outcome.ok) {
               handleAnswerWriteFailure(

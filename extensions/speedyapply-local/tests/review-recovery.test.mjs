@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 
 const workerCode = (
   await build({
@@ -18,21 +18,14 @@ const workerCode = (
     globalName: "RecoveryWorker",
   })
 ).outputFiles[0].text;
-const codes = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "workday-controls",
-    "ai-review",
-    "recover-review",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "control-fields",
+  "workday-controls",
+  "ai-review",
+  "recover-review",
+]);
 const until = async (check) => {
   for (let i = 0; i < 150; i++) {
     if (await check()) return;

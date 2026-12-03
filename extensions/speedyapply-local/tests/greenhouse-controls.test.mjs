@@ -2,8 +2,11 @@ import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readModule } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
+import {
+  readRuntime,
+  readWithDependencies,
+} from "./helpers/runtime-source.mjs";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -38,10 +41,7 @@ for (const name of [
       "utf8",
     ),
   );
-const source = await readModule(
-  new URL("../source/content/adapters/greenhouse.js", import.meta.url),
-  "utf8",
-);
+const source = await readTestModule("source/content/adapters/greenhouse.js");
 w.J = (path) =>
   w.document.evaluate(
     path,
@@ -50,12 +50,7 @@ w.J = (path) =>
     w.XPathResult.FIRST_ORDERED_NODE_TYPE,
     null,
   ).singleNodeValue;
-w.eval(
-  await readWithDependencies(
-    new URL("../src/custom/form-pipeline.js", import.meta.url),
-    "utf8",
-  ),
-);
+w.eval(await readRuntime("src/custom/form-pipeline.js"));
 // The adapter writes a labelled Greenhouse select through a pipeline binding:
 // this control's own options, the shared answer rule and a verified commit.
 w.greenhouseSelect = async (labelXPath, answer) => {

@@ -1,27 +1,20 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const codes = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const questions = [
   "Are you able to perform the essential functions of the job for which you are applying, either with or without accommodation?",
   "Are you at 18 years old? (If under 18, hire is subject to verification that you are of minimum legal age.)",
@@ -265,12 +258,7 @@ for (const autoSubmit of [false, true]) {
     const { w } = h;
     const form = w.document.querySelector("form");
     form.id = "resumator-application-form";
-    w.eval(
-      await readModule(
-        new URL("../source/content/adapters/jazzhr.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    w.eval(await readTestModule("source/content/adapters/jazzhr.js"));
     w.jobsWaitForCssNodes = async (selector) => [
       w.document.querySelector(selector),
     ];

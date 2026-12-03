@@ -1,5 +1,5 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -105,12 +105,7 @@ test("generic input containers on other platforms are not claimed as ADP menus",
     },
   );
   try {
-    dom.window.eval(
-      await readModule(
-        new URL("../src/custom/menu-controls.js", import.meta.url),
-        "utf8",
-      ),
-    );
+    dom.window.eval(await readTestModule("src/custom/menu-controls.js"));
     assert.equal(
       dom.window.JobsMenuControls.find(dom.window.document).length,
       0,

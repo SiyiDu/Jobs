@@ -1,19 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readRuntime } from "./helpers/runtime-source.mjs";
 import { createOperatorState } from "../src/custom/operator-state.js";
 
 test("a replaced body retains the same review editor and disposal never resurrects it", async () => {
   const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
   const w = dom.window;
   w.chrome = { runtime: { getURL: (path) => path } };
-  w.eval(
-    await readWithDependencies(
-      new URL("../src/custom/page-review.js", import.meta.url),
-      "utf8",
-    ),
-  );
+  w.eval(await readRuntime("src/custom/page-review.js"));
   const operator = createOperatorState();
   operator.update({ mode: "agent", epoch: "one" });
   let mounts = 0;
@@ -52,12 +47,7 @@ test("reloaded page review retires its predecessor and disables a legacy handle"
   const w = dom.window;
   t.after(() => w.close());
   w.chrome = { runtime: { getURL: (path) => path } };
-  w.eval(
-    await readWithDependencies(
-      new URL("../src/custom/page-review.js", import.meta.url),
-      "utf8",
-    ),
-  );
+  w.eval(await readRuntime("src/custom/page-review.js"));
   const options = { operator: createOperatorState(), claim: async () => {} };
   const active = () =>
     w.document.querySelector('aside[data-jobs-operator="true"]');
@@ -91,12 +81,7 @@ test("page and panel share one editor; reads never claim control and writes cann
       getURL: (path) => "chrome-extension://fixture/" + path,
     },
   };
-  dom.window.eval(
-    await readWithDependencies(
-      new URL("../src/custom/page-review.js", import.meta.url),
-      "utf8",
-    ),
-  );
+  dom.window.eval(await readRuntime("src/custom/page-review.js"));
   const { createPageReview } = dom.window;
   const operator = createOperatorState(),
     claims = [],

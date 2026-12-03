@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
-const source = await readModule(
-  new URL("../src/custom/private-session.js", import.meta.url),
-  "utf8",
-);
+import { readTestModule } from "./helpers/module-source.mjs";
+const source = await readTestModule("src/custom/private-session.js");
 
 test("quota recovery evicts only observations and preserves pending answers and no-replay receipts", async () => {
   const pendingKey = "jobsResponses:synthetic";

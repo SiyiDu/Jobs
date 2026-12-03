@@ -1,30 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 
-const codes = await Promise.all(
-  [
-    "job-match-rules",
-    "job-match",
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const codes = await readCustomModules([
+  "job-match-rules",
+  "job-match",
+  "option-match",
+  "profile-answers",
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+  "review-presenter",
+  "ai-review",
+  "operation-context",
+  "automatic-fill",
+]);
 const reasons = `<fieldset><legend>Reasons for applying*</legend>
   <fieldset data-automation-id="reasons-CheckboxGroup" aria-required="true">
     <div role="grid"><div role="row">${["Career growth", "Company reputation"].map((label, i) => `<div role="cell"><input type="checkbox" id="reason-${i}"><label for="reason-${i}">${label}</label></div>`).join("")}</div></div>

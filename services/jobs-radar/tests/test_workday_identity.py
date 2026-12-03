@@ -465,3 +465,18 @@ def test_owner_change_keeps_older_alias_ids_resolvable(tmp_path):
     assert run(store)['merged'] == 1
     assert len(store.get_jobs(old_ids)) == 1
     assert store.get_jobs(old_ids)[0]['status'] == 'submitted'
+
+
+def test_workday_keys_ignore_display_variants_and_distinguish_every_tenant_and_requisition():
+    from itertools import product
+    for builder in (url, shared_url):
+        keys = {}
+        for tenant, number, suffix in product(('alpha','beta','a-b'), ('1234','5678'), ('','-1','-2')):
+            req = 'JR' + number + suffix
+            expected = job_key(builder(tenant=tenant,req=req))
+            assert expected and json.loads(expected)[1] == 'workday'
+            assert expected not in keys, (keys.get(expected), tenant, req)
+            keys[expected] = (tenant,req)
+            for case, tail in product((req.upper(),req.lower(),req.capitalize()), ('','/apply','/apply/applyManually')):
+                page = builder(tenant=tenant,req=case).replace('/California/Engineer_', '/Other/Updated-Title_')
+                assert job_key(page + tail + '?utm_source=fixture') == expected

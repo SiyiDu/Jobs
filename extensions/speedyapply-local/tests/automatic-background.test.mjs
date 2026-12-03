@@ -1,13 +1,10 @@
 import { canReadAccount } from "../source/account-access.js";
-import { readModule } from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
-const source = await readModule(
-  new URL("../src/custom/automatic-background.js", import.meta.url),
-  "utf8",
-);
+const source = await readTestModule("src/custom/automatic-background.js");
 const matchCode = (
   await Promise.all(
     ["job-match-rules", "job-match"].map((name) =>

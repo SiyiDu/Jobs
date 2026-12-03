@@ -1,16 +1,13 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { readCustomModules } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const scripts = await Promise.all(
-  ["dom-wait", "control-fields", "workday-controls"].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+const scripts = await readCustomModules([
+  "dom-wait",
+  "control-fields",
+  "workday-controls",
+]);
 
 // Models delayed input processing followed by a focusout model commit. The
 // observed Priceline error clears on focus/Tab without changing company text.
