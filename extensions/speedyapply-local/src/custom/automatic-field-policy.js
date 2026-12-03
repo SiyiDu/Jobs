@@ -19,6 +19,17 @@ const retainFailure = (run) =>
   submissionStopPhases.has(run?.phase) ||
   (retainedFailurePhases.has(run?.phase) &&
     run.controller?.signal.reason !== "manual_navigation");
+const readyBefore = new Map([
+  ["submit", "ready-submit"],
+  ["next", "ready-next"],
+  ["update-profile", "review-icims-profile-update"],
+  ["register-profile", "review-icims-profile-registration"],
+]);
+const completionPhases = new Set([
+  "page-complete",
+  "autofill-complete",
+  ...readyBefore.values(),
+]);
 export const stoppedPhases = new Set([
   ...submissionStopPhases,
   "human-verification",
@@ -28,24 +39,11 @@ export const stoppedPhases = new Set([
   "review-unconfirmed",
   "unsupported-fields",
   "plugin-error",
-  "page-complete",
-  "ready-submit",
-  "ready-next",
-  "autofill-complete",
-  "review-icims-profile-update",
-  "review-icims-profile-registration",
+  ...completionPhases,
 ]);
 
 export function retainRunFailure(run, message) {
-  return retainFailure(run) &&
-    [
-      "page-complete",
-      "autofill-complete",
-      "ready-next",
-      "ready-submit",
-    ].includes(message)
-      "review-icims-profile-update",
-      "review-icims-profile-registration",
+  return retainFailure(run) && completionPhases.has(message)
     ? run.phase
     : message;
 }
@@ -85,13 +83,8 @@ export function readyPhase(run) {
   if (retainFailure(run)) return run.phase;
   if (run?.phase === "ready-submit") return run.phase;
   if (run?.action !== "fill") return "page-complete";
-  if (run.stopBefore === "submit") return "ready-submit";
-  if (run.stopBefore === "next") return "ready-next";
-  return "page-complete";
+  return readyBefore.get(run.stopBefore) ?? "page-complete";
 }
-  if (run.stopBefore === "update-profile") return "review-icims-profile-update";
-  if (run.stopBefore === "register-profile")
-    return "review-icims-profile-registration";
 
 export function canRetryRun(run, options, reviewPending) {
   return (

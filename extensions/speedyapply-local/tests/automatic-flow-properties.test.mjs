@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {
+  readyPhase,
+  retainRunFailure,
+  stoppedPhases,
+} from "../src/custom/automatic-field-policy.js";
 import { createFlow } from "../src/custom/automatic-flow.js";
 
 // The phase and the navigation latch are the only inputs to the guards.
@@ -110,5 +115,37 @@ test("the journal keeps the latest 80 transitions across every terminal exit", (
       flow.snapshot().history[0].to = "modified";
       assert.deepEqual(flow.snapshot().history, expected);
     }
+  }
+});
+
+test("every passive completion preserves a held failure and names only the pending action", () => {
+  const ready = [
+    ["submit", "ready-submit"],
+    ["next", "ready-next"],
+    ["update-profile", "review-icims-profile-update"],
+    ["register-profile", "review-icims-profile-registration"],
+    [undefined, "page-complete"],
+  ];
+  for (const [stopBefore, message] of ready) {
+    for (const action of ["fill", "next", "submit"]) {
+      assert.equal(
+        readyPhase({ action, stopBefore }),
+        action === "fill" ? message : "page-complete",
+      );
+      for (const phase of [
+        "plugin-error",
+        "profile-unavailable",
+        "review-unconfirmed",
+        "submission-unconfirmed",
+        "previously-confirmed",
+      ]) {
+        const run = { action, stopBefore, phase };
+        assert.equal(readyPhase(run), phase);
+        assert.equal(retainRunFailure(run, message), phase);
+        assert.equal(retainRunFailure(run, "autofill-complete"), phase);
+        assert.equal(retainRunFailure(run, "form-error"), "form-error");
+      }
+    }
+    assert(stoppedPhases.has(message));
   }
 });
