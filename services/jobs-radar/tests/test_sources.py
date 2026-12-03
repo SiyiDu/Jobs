@@ -436,3 +436,28 @@ def test_failed_parallel_feed_keeps_its_old_snapshot_and_other_feeds_advance(mon
     with store.connect() as c:
         live = dict(c.execute('SELECT stream,source_id FROM observations WHERE present=1'))
     assert live == {s.id: 'old' if i == failure_index else 'new' for i, s in enumerate(streams)}
+
+
+def test_first_feed_can_be_consumed_while_a_later_download_is_still_pending(tmp_path, monkeypatch):
+    from contextlib import aclosing
+
+    store = Store(tmp_path / 'blocked-peer.sqlite')
+    monkeypatch.setattr(store, 'storage_health', lambda: {'low_disk': False})
+    first, later = sources.ACTIVE_STREAMS[:2]
+    async def exercise():
+        started, stopped = asyncio.Event(), asyncio.Event()
+        async def fetch(client, stream, store):
+            if stream == first:
+                await started.wait()
+                return 'ready'
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+        monkeypatch.setattr(sources, 'fetch_stream', fetch)
+        async with aclosing(sources.fetch_batches(None, (first, later), store)) as feeds:
+            assert await asyncio.wait_for(anext(feeds), 2) == (first, 'ready')
+            assert not stopped.is_set()
+        assert stopped.is_set()
+    asyncio.run(exercise())

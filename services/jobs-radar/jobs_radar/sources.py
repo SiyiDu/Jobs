@@ -5,6 +5,7 @@ import re
 import time
 import json
 import os
+from contextlib import aclosing
 from itertools import batched
 from pathlib import Path
 from dataclasses import dataclass
@@ -273,16 +274,22 @@ def require_collection_space(store):
 
 async def fetch_batches(client, streams, store):
     async def fetch(stream):
-        require_collection_space(store)
-        return await fetch_stream(client, stream, store)
+        try:
+            require_collection_space(store)
+            return await fetch_stream(client, stream, store)
+        except Exception as error:
+            return error
 
     # Download at most four feeds at a time. A failed download belongs to its
     # stream. The caller still checks aliases and commits in configured order.
     for batch in batched(streams, 4):
-        results = await asyncio.gather(*(fetch(s) for s in batch), return_exceptions=True)
-        for stream, result in zip(batch, results):
-            yield stream, result
-        del results
+        tasks = [asyncio.create_task(fetch(stream)) for stream in batch]
+        try:
+            for stream, task in zip(batch, tasks):
+                yield stream, await task
+        finally:
+            for task in tasks: task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def collect(store, selected=None):
@@ -298,9 +305,13 @@ async def collect(store, selected=None):
         c.execute("INSERT INTO locks VALUES('collector',?,?) ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,expires=excluded.expires", (run_id, now + 3600))
     results = []
     try:
-        async with httpx.AsyncClient(timeout=45, follow_redirects=False, limits=httpx.Limits(max_connections=8), headers={"User-Agent": "Jobs/0.1 (+https://jobs.siyidu.com)"}) as client:
-            streams = [s for s in ACTIVE_STREAMS if not selected or s.id in selected]
-            async for stream, rows in fetch_batches(client, streams, store):
+        streams = [s for s in ACTIVE_STREAMS if not selected or s.id in selected]
+        async with (
+            httpx.AsyncClient(timeout=45, follow_redirects=False, limits=httpx.Limits(max_connections=8),
+                              headers={"User-Agent": "Jobs/0.1 (+https://jobs.siyidu.com)"}) as client,
+            aclosing(fetch_batches(client, streams, store)) as downloads,
+        ):
+            async for stream, rows in downloads:
                 try:
                     if isinstance(rows, BaseException):
                         raise rows
