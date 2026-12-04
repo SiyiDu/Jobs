@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
-from . import dover_identity, greenhouse_identity, workable_identity
+from . import dover_identity, greenhouse_identity, pinpoint_identity, workable_identity
 from .job_match import job_key, job_index
 
 
@@ -45,6 +45,9 @@ def target(url):
                 return None
             short = workable_identity.short_url(number)
             return dict(raw_key=job_key(short), kind='workable', number=number, url=short)
+        if posting := pinpoint_identity.route(p):
+            url = f'https://{host}{p.path.rstrip("/")}'
+            return dict(raw_key=job_key(url), kind='pinpoint', number=posting[1], url=url)
         raw = job_key(url)
         if not raw:
             return None
@@ -72,12 +75,22 @@ class Page(HTMLParser):
     def __init__(self, text):
         super().__init__()
         self.scripts, self.styles, self.buffer = [], [], None
+        self.head_links, self.structured = {}, []
+        self.in_head = self.is_jsonld = False
         self.feed(text)
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == 'script':
             self.buffer = []
+            self.is_jsonld = attrs.get('type') == 'application/ld+json'
+        if tag == 'head':
+            self.in_head = True
+        if tag == 'link' and self.in_head:
+            if attrs.get('rel') == 'canonical':
+                self.head_links.setdefault('canonical', []).append(attrs.get('href', ''))
+            if attrs.get('rel') == 'alternate' and attrs.get('type') == 'application/rss+xml':
+                self.head_links.setdefault('rss', []).append(attrs.get('href', ''))
         if tag == 'link' and attrs.get('rel') == 'stylesheet':
             self.styles.append(attrs.get('href', ''))
 
@@ -87,8 +100,13 @@ class Page(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == 'script' and self.buffer is not None:
-            self.scripts.append(''.join(self.buffer))
+            source = ''.join(self.buffer)
+            self.scripts.append(source)
+            if self.is_jsonld:
+                self.structured.append(source)
             self.buffer = None
+        if tag == 'head':
+            self.in_head = False
 
 
 def assignment(page, pattern):
@@ -196,6 +214,8 @@ async def fetch(client, request):
     elif kind == 'greenhouse':
         document = assignment(Page(body.decode('utf-8')), r'\bwindow\.__remixContext\s*=\s*')
         canonical, keys = greenhouse_identity.evidence(document, url, request['number'])
+    elif kind == 'pinpoint':
+        canonical, keys = pinpoint_identity.evidence(Page(body.decode('utf-8')), request)
     else:
         keys = None
     if keys is not None:
@@ -312,7 +332,7 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
         roots = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')}
         reattach = {key for key in roots if any(matches(key) for matches in can_reattach)}
         keys = reattach | {key for key in roots
-                if workable_identity.official(key)
+                if workable_identity.official(key) or pinpoint_identity.official(key)
                 or json.loads(key)[:3] in (
                     ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
         merged = consolidate(c, False, keys=keys)

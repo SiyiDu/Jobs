@@ -20,6 +20,17 @@ APPLE = 'https://jobs.apple.com/en-us/details/900123456'
 ICIMS = 'https://careers-example.icims.com/jobs/12345/job'
 INTERNAL = 'https://internal-example.icims.com/jobs/12345/engineer/job'
 CUSTOM = 'https://careers.example.com/jobs/12345?icims=1'
+PINPOINT_ID = '11111111-1111-4111-8111-111111111111'
+PINPOINT = f'https://example.pinpointhq.com/en/postings/{PINPOINT_ID}?ats=pinpointhq'
+PINPOINT_BRANDED = f'https://careers.example.com/en/postings/{PINPOINT_ID}'
+
+
+def pinpoint(*, number=PINPOINT_ID, brand='careers.example.com'):
+    identifier = {'@type': 'PropertyValue', 'name': 'Pinpoint Job Posting ID', 'value': number}
+    posting = {'@type': 'JobPosting', 'title': 'Software Engineer', 'identifier': identifier}
+    return (f'<head><link rel="canonical" href="https://example.pinpointhq.com/postings/{PINPOINT_ID}">'
+            f'<link rel="alternate" type="application/rss+xml" href="https://{brand}/en/jobs.rss"></head>'
+            '<script type="application/ld+json">' + json.dumps(posting) + '</script>')
 
 
 def apple(number='900123456', position='900123456'):
@@ -59,6 +70,46 @@ def respond(request):
     else:
         text = icims(url)
     return httpx.Response(200, text=text)
+
+
+def test_pinpoint_hosted_posting_joins_branded_sources_and_keeps_the_confirmed_job(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite')
+    unrelated = PINPOINT_BRANDED[:-1] + '2'
+    same_uuid_other_employer = PINPOINT_BRANDED.replace('careers.example.com', 'careers.unrelated.com')
+    add(store, [PINPOINT, PINPOINT_BRANDED, unrelated, same_uuid_other_employer])
+    board = Board(store)
+    sync = ExtensionSync(store)
+    branded = sync.resolve({'url': PINPOINT_BRANDED})
+    confirmed = board.mark_submitted(branded['job_id'], 0, 'synthetic official receipt', 'pinpoint-receipt')
+
+    def handler(request):
+        assert str(request.url) == PINPOINT.split('?')[0]
+        return httpx.Response(200, text=pinpoint())
+
+    result = run(store, handler)
+    assert result['merged'] == result['verified'] == 1
+    variants = [PINPOINT, PINPOINT_BRANDED, PINPOINT_BRANDED + '?ats=pinpointhq',
+                PINPOINT_BRANDED.replace('/en/postings/', '/postings/')]
+    for url in variants:
+        resolved = sync.resolve({'url': url})
+        assert resolved['job_id'] == confirmed['job_id'] and not resolved['queue']['allowed']
+        assert {job_key(variant) for variant in variants} <= set(resolved['identity_job_keys'])
+    add(store, [PINPOINT, PINPOINT_BRANDED, unrelated, same_uuid_other_employer, variants[2]])
+    assert len(store.search()['jobs']) == 3
+    assert board.list(status='submitted')['total'] == 1
+    assert board.list(status='not_started')['total'] == 2
+    assert run(store, handler)['checked'] == 0
+
+
+@pytest.mark.parametrize('body', [pinpoint(number='22222222-2222-4222-8222-222222222222'),
+    pinpoint().replace('example.pinpointhq.com', 'other.pinpointhq.com'),
+    pinpoint().replace('application/rss+xml', 'text/html'),
+    pinpoint(brand='other.pinpointhq.com')])
+def test_pinpoint_requires_its_official_tenant_identity_and_custom_host(tmp_path, body):
+    store = Store(tmp_path/'jobs.sqlite')
+    add(store, [PINPOINT, PINPOINT_BRANDED])
+    assert run(store, lambda r: httpx.Response(200, text=body))['unavailable'] == 1
+    assert len(store.search()['jobs']) == 2
 
 
 @pytest.mark.parametrize('urls', [[APPLE, APPLE+'-4321'], [ICIMS, INTERNAL], [ICIMS, CUSTOM]])
