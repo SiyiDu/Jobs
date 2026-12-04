@@ -1615,6 +1615,7 @@ export function initializeControlFields() {
         // Reconcile a previously pending save before using cached completion.
         // This reads acknowledgements only; it never retries the write.
         if (!(await verify(canProceed))) return null;
+        const quietMs = 200;
         let deadline = Date.now() + timeout;
         let previous = "",
           since = Date.now(),
@@ -1667,7 +1668,7 @@ export function initializeControlFields() {
           ) {
             since = Date.now();
             previous = fingerprint;
-          } else if (Date.now() - since >= 200) {
+          } else if (Date.now() - since >= quietMs) {
             // A throttled tab may wake past the deadline. This current read
             // matched the last one: gaps still go to supplementation and a
             // ready page still passes the authorization barrier below.
@@ -1715,9 +1716,16 @@ export function initializeControlFields() {
           }
           // One throttled sleep can outlast the budget: read a changed page again.
           if (Date.now() >= deadline && reads > 2) break;
+          const backgroundGap = gaps && doc.visibilityState === "hidden";
+          const sleeping = Date.now();
           await new Promise((resolve) =>
             doc.defaultView.setTimeout(resolve, 50),
           );
+          // A late callback gives us only one observation of a background form.
+          // Charge at most one quiet interval for that sleep. Persistent loading
+          // still exhausts the budget; a late wake never makes a field writable.
+          if (backgroundGap)
+            deadline += Math.max(0, Date.now() - sleeping - quietMs);
         }
         if (JobsPageActions.live(canProceed) && root() && visible(root())) {
           const blocked = state({ review, next });

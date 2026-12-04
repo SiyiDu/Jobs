@@ -135,6 +135,50 @@ test("a late readiness callback still sends a stable required checkbox gap to AI
   }
 });
 
+test("parallel hidden forms finish discovering gaps after several throttled busy polls", async () => {
+  const pages = Array.from({ length: 6 }, () => setup());
+  try {
+    await Promise.all(
+      pages.map(async (h, index) => {
+        Object.defineProperty(h.w.document, "visibilityState", {
+          value: "hidden",
+        });
+        const spinner = h.w.document.createElement("div");
+        spinner.setAttribute("aria-busy", "true");
+        h.root.append(spinner);
+        assert.equal(h.reader.state().pageBusy, true);
+        let wakes = 0;
+        h.delayPoll(() => {
+          if (++wakes === 3 + index) spinner.remove();
+        }, true);
+        await h.run();
+        assert.equal(h.requests.length, 1);
+        assert.equal(h.requests[0].fields[0].type, "select-multiple");
+        assert.equal(h.clicks(), 0);
+      }),
+    );
+  } finally {
+    pages.forEach((h) => h.close());
+  }
+});
+
+test("a persistently busy hidden form still stops without requesting answers", async () => {
+  const h = setup();
+  try {
+    Object.defineProperty(h.w.document, "visibilityState", { value: "hidden" });
+    h.root.insertAdjacentHTML("beforeend", '<div aria-busy="true"></div>');
+    let wakes = 0;
+    h.delayPoll(() => wakes++, true);
+    const settled = await h.reader.settle({ pending: () => true });
+    assert.equal(settled, null);
+    assert(wakes > 2 && wakes <= 13);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 test("an Oracle picker loading its own value does not starve unrelated questions", async () => {
   const h = setup(
     '<div class="input-row"><div class="cx-select-container"><div class="cx-select--loading" role="progressbar" aria-busy="true"></div></div></div>' +
