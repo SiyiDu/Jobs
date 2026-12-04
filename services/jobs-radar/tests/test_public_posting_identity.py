@@ -72,7 +72,8 @@ def respond(request):
     return httpx.Response(200, text=text)
 
 
-def test_pinpoint_hosted_posting_joins_branded_sources_and_keeps_the_confirmed_job(tmp_path):
+@pytest.mark.parametrize('provider_status', [200, 301, 308])
+def test_pinpoint_hosted_posting_joins_branded_sources_and_keeps_the_confirmed_job(tmp_path, provider_status):
     store = Store(tmp_path/'jobs.sqlite')
     unrelated = PINPOINT_BRANDED[:-1] + '2'
     same_uuid_other_employer = PINPOINT_BRANDED.replace('careers.example.com', 'careers.unrelated.com')
@@ -84,7 +85,9 @@ def test_pinpoint_hosted_posting_joins_branded_sources_and_keeps_the_confirmed_j
 
     def handler(request):
         assert str(request.url) == PINPOINT.split('?')[0]
-        return httpx.Response(200, text=pinpoint())
+        if provider_status == 200:
+            return httpx.Response(200, text=pinpoint())
+        return httpx.Response(provider_status, headers={'Location': PINPOINT_BRANDED})
 
     result = run(store, handler)
     assert result['merged'] == result['verified'] == 1
@@ -109,6 +112,24 @@ def test_pinpoint_requires_its_official_tenant_identity_and_custom_host(tmp_path
     store = Store(tmp_path/'jobs.sqlite')
     add(store, [PINPOINT, PINPOINT_BRANDED])
     assert run(store, lambda r: httpx.Response(200, text=body))['unavailable'] == 1
+    assert len(store.search()['jobs']) == 2
+
+
+@pytest.mark.parametrize('status,location', [
+    (302, PINPOINT_BRANDED), (301, PINPOINT_BRANDED[:-1] + '2'),
+    (301, PINPOINT_BRANDED + '/applications/new'),
+    (301, PINPOINT_BRANDED.replace('careers.example.com', 'other.pinpointhq.com')),
+    (301, PINPOINT_BRANDED.replace('careers.example.com', '127.0.0.1')),
+    (301, PINPOINT_BRANDED.replace('careers.example.com', 'careers.local')),
+    (301, PINPOINT_BRANDED.replace('https:', 'http:')),
+])
+def test_pinpoint_rejects_unverified_redirects_without_following_them(tmp_path, status, location):
+    store = Store(tmp_path/'jobs.sqlite')
+    add(store, [PINPOINT, PINPOINT_BRANDED])
+    def handler(request):
+        assert str(request.url) == PINPOINT.split('?')[0]
+        return httpx.Response(status, headers={'Location': location})
+    assert run(store, handler)['unavailable'] == 1
     assert len(store.search()['jobs']) == 2
 
 

@@ -9,11 +9,12 @@ UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 LOCALE = r'[a-z]{2}(?:-[A-Za-z]{2})?'
 TENANT = re.compile(r'(?!app\.|api\.|www\.)[a-z0-9][a-z0-9-]*\.pinpointhq\.com')
 DOMAIN = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}')
+POSTING = re.compile(rf'/(?:(?P<locale>{LOCALE})/)?postings/(?P<number>{UUID})/?')
 
 
 def route(page):
     if TENANT.fullmatch(page.hostname or ''):
-        return re.fullmatch(rf'/(?:{LOCALE}/)?postings/({UUID})/?', page.path)
+        return POSTING.fullmatch(page.path)
     return None
 
 
@@ -39,19 +40,38 @@ def evidence(page, request):
     feed = urlsplit(feeds[0])
     brand = feed.hostname or ''
     locale = re.fullmatch(rf'/({LOCALE})/jobs\.rss', feed.path)
-    if (feed.scheme != 'https' or feed.netloc != brand or not DOMAIN.fullmatch(brand)
-            or feed.query or feed.fragment or not locale):
+    if not clean_https(feed) or not locale:
         raise ValueError('pinpoint_custom_domain_missing')
-    key = request['raw_key']
     if brand == hosted:
-        return key, (key,)
+        return request['raw_key'], (request['raw_key'],)
+    return aliases(request, brand, locale[1])
+
+
+def clean_https(url):
+    return (url.scheme == 'https' and url.netloc == url.hostname
+            and not url.query and not url.fragment)
+
+
+def redirect(request, status, location):
+    destination = urlsplit(location or '')
+    path = POSTING.fullmatch(destination.path)
+    if (status not in {301, 308} or not clean_https(destination) or not path
+            or path['number'] != request['number']):
+        raise ValueError('pinpoint_redirect_identity_mismatch')
+    return aliases(request, destination.hostname or '', path['locale'])
+
+
+def aliases(request, brand, locale):
+    if not DOMAIN.fullmatch(brand) or brand.endswith(('.local', '.localhost', '.test', '.invalid', '.example')):
+        raise ValueError('pinpoint_custom_domain_mismatch')
     if brand == 'pinpointhq.com' or brand.endswith('.pinpointhq.com'):
         raise ValueError('pinpoint_custom_domain_mismatch')
-    # The tenant explicitly publishes the custom host in its public head. Never
-    # fetch a feed-supplied host or derive one from an untrusted listing.
-    aliases = tuple(job_key(f'https://{brand}{prefix}/postings/{number}{query}')
-                    for prefix in ('', '/' + locale[1])
-                    for query in ('', '?ats=pinpointhq'))
-    if any(not alias or json.loads(alias)[1] != 'exact' for alias in aliases):
+    # Only the official tenant declares this origin. It is never fetched by the
+    # verifier or taken from an untrusted listing parameter.
+    prefixes = ('', '/' + locale) if locale else ('',)
+    keys = tuple(job_key(f"https://{brand}{prefix}/postings/{request['number']}{query}")
+                 for prefix in prefixes for query in ('', '?ats=pinpointhq'))
+    if any(not key or json.loads(key)[1] != 'exact' for key in keys):
         raise ValueError('pinpoint_custom_domain_mismatch')
-    return key, (key, *aliases)
+    key = request['raw_key']
+    return key, (key, *keys)

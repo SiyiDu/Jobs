@@ -47,7 +47,7 @@ def target(url):
             return dict(raw_key=job_key(short), kind='workable', number=number, url=short)
         if posting := pinpoint_identity.route(p):
             url = f'https://{host}{p.path.rstrip("/")}'
-            return dict(raw_key=job_key(url), kind='pinpoint', number=posting[1], url=url)
+            return dict(raw_key=job_key(url), kind='pinpoint', number=posting['number'], url=url)
         raw = job_key(url)
         if not raw:
             return None
@@ -179,6 +179,12 @@ async def fetch(client, request):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
                                  headers={'Accept': accept}) as response:
             if response.status_code in {301, 302, 303, 307, 308}:
+                if hop == 0 and kind == 'pinpoint':
+                    location = response.headers.get('location')
+                    canonical, keys = pinpoint_identity.redirect(request, response.status_code, location)
+                    proof = json.dumps([response.status_code, url, location]).encode()
+                    return dict(raw_keys=keys, canonical_key=canonical, endpoint=url,
+                                response_sha256=hashlib.sha256(proof).hexdigest(), checked_at=time.time())
                 if hop == 0 and kind == 'workable':
                     url = workable_identity.permanent_redirect(url, response.status_code,
                                                                 response.headers.get('location'))
