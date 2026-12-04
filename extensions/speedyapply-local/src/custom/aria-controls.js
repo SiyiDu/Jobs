@@ -278,9 +278,8 @@ export function initializeAriaControls() {
           option.getAttribute("aria-disabled") !== "true" &&
           text(option.textContent),
       );
-    // Open the popup; for a searchable textbox with no initial list, type the
-    // query to retrieve candidates. Reports whether a query was typed.
-    async function candidates(node, query, life, before) {
+    // An autocomplete list can expose only the first page before a search.
+    async function candidates(node, query, life, before, pick) {
       const input = textbox(node);
       if (!expanded(node)) {
         life.perform(() => {
@@ -303,16 +302,39 @@ export function initializeAriaControls() {
             ? null
             : await until(node, read, life.current, 1500),
         typed = false;
-      if (!found && searchable) {
+      const labels = (options) =>
+        (options || []).map((option) => text(option.textContent));
+      let chosen = found ? pick?.(labels(found)) : null;
+      if (
+        searchable &&
+        (!found ||
+          (pick &&
+            !chosen &&
+            input.getAttribute("aria-autocomplete") === "list"))
+      ) {
+        const initialLabels = labels(found);
         typed = !!(await life.perform(() =>
           JobsControlFields.writeText(input, String(query), {
             blur: false,
             canProceed: life.current,
           }),
         ));
-        if (typed) found = await until(node, read, life.current, 3000);
+        if (typed) {
+          const fresh = () => {
+            const options = read();
+            return options &&
+              (options.length !== initialLabels.length ||
+                labels(options).some(
+                  (label, index) => label !== initialLabels[index],
+                ))
+              ? options
+              : null;
+          };
+          found = await until(node, fresh, life.current, 3000);
+          chosen = found ? pick?.(labels(found)) : null;
+        }
       }
-      return { found: found || [], typed };
+      return { found: found || [], typed, chosen };
     }
     async function close(node, typed) {
       if (expanded(node)) press(textbox(node) || node, "Escape");
@@ -370,9 +392,12 @@ export function initializeAriaControls() {
         previous = value(node);
       try {
         if (!life.current() || (previous && !replace)) return null;
-        const { found, typed } = await candidates(node, query, life, before);
-        const labels = found.map((option) => text(option.textContent)),
-          label = labels.length ? pickLabel(labels) : null;
+        const {
+          found,
+          typed,
+          chosen: label,
+        } = await candidates(node, query, life, before, pickLabel);
+        const labels = found.map((option) => text(option.textContent));
         const options = catalogOptions(labels, normalize);
         if (options.length)
           cache.set(node, {

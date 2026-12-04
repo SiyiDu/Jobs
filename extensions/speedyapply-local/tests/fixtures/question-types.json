@@ -260,6 +260,7 @@
   "Expected graduation year": "graduation_date",
   "expected salary currency": "salary_currency",
   "Family members' Veterans Status": "relatives_detail",
+  "discipline": "field_of_study",
   "field of study": "field_of_study",
   "first name": "first_name",
   "for your current / most recent education please provide result scale*": "gpa_scale",

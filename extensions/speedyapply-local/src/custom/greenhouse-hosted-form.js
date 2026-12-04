@@ -1,9 +1,38 @@
-// Greenhouse API forms rendered by an employer's CMS use native controls,
-// with labels and survey groups outside the standard job-board markup.
-export const greenhouseHostedRoot =
+// Employers can render the Greenhouse form in their own document.
+const nativeForm =
   'form.job_application_form[action="/bin/greenhouse/submitForm"]';
-export const greenhouseHostedSubmit =
-  greenhouseHostedRoot + ' .submit_button_container button[type="submit"]';
+const typeaheadForm =
+  'form.gh-apply-form:has(input#gh-first_name[name="first_name"]):has(input[name="email"]):has(button[type="submit"])';
+export const greenhouseHostedRoot = `${nativeForm},${typeaheadForm}`;
+export const greenhouseHostedSubmit = [
+  `${nativeForm} .submit_button_container button[type="submit"]`,
+  `${typeaheadForm} button[type="submit"]`,
+].join(",");
+
+// A posting hint lets the worker look in the top document. The form's
+// structure, rather than this query parameter, grants the Greenhouse route.
+export function greenhouseCareerPostingHint(url) {
+  if (!URL.canParse(url)) return false;
+  const page = new URL(url);
+  const ids = page.searchParams.getAll("gh_jid");
+  return (
+    page.protocol === "https:" &&
+    !page.username &&
+    !page.password &&
+    !/(^|\.)greenhouse\.io$/.test(page.hostname) &&
+    ids.length === 1 &&
+    /^\d+$/.test(ids[0])
+  );
+}
+
+export const greenhouseResumeInput = 'input[type="file"][name="resume"]';
+export function greenhousePastedResume(form) {
+  if (!form?.matches(typeaheadForm)) return false;
+  const pasted = /** @type {HTMLTextAreaElement | null} */ (
+    form.querySelector('textarea[name="resume_text"]')
+  );
+  return !!pasted?.value.trim();
+}
 
 const groupSelector = ".multivalueselect";
 function heading(node) {
@@ -51,5 +80,25 @@ export const greenhouseHostedFeatures = {
   },
   required(node) {
     return node.classList.contains("mandatory");
+  },
+  educationIndex(node) {
+    const row = node.closest(".education-row");
+    if (row?.closest(typeaheadForm))
+      return [
+        ...row.parentElement.querySelectorAll(":scope > .education-row"),
+      ].indexOf(row);
+  },
+  skip(node) {
+    return (
+      node.matches('textarea[name="resume_text"]') &&
+      !!node.closest(typeaheadForm)?.querySelector(greenhouseResumeInput)
+    );
+  },
+  fieldState(node) {
+    if (
+      node.matches(greenhouseResumeInput) &&
+      greenhousePastedResume(node.closest("form"))
+    )
+      return { requiredKnown: true, required: false };
   },
 };

@@ -6,6 +6,7 @@ import { readModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 import { canReadAccount } from "../source/account-access.js";
+import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 initializeJobMatchRules();
 initializeJobMatch();
@@ -754,6 +755,8 @@ test("custom-domain injection uses locally registered job candidates and include
     checked = [];
   let updated;
   vm.runInNewContext(registration, {
+    URL,
+    greenhouseCareerPostingHint,
     chrome: {
       tabs: { onUpdated: { addListener: (fn) => (updated = fn) } },
       scripting: { executeScript: async (options) => calls.push(options) },
@@ -776,13 +779,27 @@ test("custom-domain injection uses locally registered job candidates and include
     { id: 7, url: "https://custom-careers.example/job/fixture" },
   );
   updated(8, { status: "complete" }, { id: 8, url: "chrome://settings" });
+  const greenhouse = "https://careers.fixture.test/roles/456?gh_jid=456";
+  const invalid = greenhouse + "&gh_jid=789";
+  updated(9, { status: "complete" }, { id: 9, url: greenhouse });
+  updated(10, { status: "complete" }, { id: 10, url: invalid });
   await tick();
-  assert.equal(calls.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), {
+  assert.equal(calls.length, 2);
+  const target = (id) =>
+    JSON.parse(JSON.stringify(calls.find((call) => call.target.tabId === id)));
+  assert.deepEqual(target(9), {
+    target: { tabId: 9, allFrames: false },
+    files: ["custom/runtime-bundle.js"],
+  });
+  assert.deepEqual(target(7), {
     target: { tabId: 7, allFrames: true },
     files: ["custom/runtime-bundle.js"],
   });
-  assert.equal(checked.length, 2);
+  assert.deepEqual(checked, [
+    "https://example.test/news",
+    "https://custom-careers.example/job/fixture",
+    invalid,
+  ]);
 });
 
 const postingUrl =

@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
-import { hostedForm } from "./helpers/greenhouse-hosted-fixture.mjs";
+import {
+  hostedForm,
+  hostedTypeaheadForm,
+  mountHostedTypeaheads,
+} from "./helpers/greenhouse-hosted-fixture.mjs";
+import {
+  greenhouseHostedRoot,
+  greenhouseHostedSubmit,
+} from "../src/custom/greenhouse-hosted-form.js";
 
 async function fixture(t, extra = {}) {
   return adapterPage(t, {
@@ -172,3 +180,130 @@ for (const retained of [true, false])
     assert.equal(h.doc.getElementById("cover_letter").files.length, 0);
     assert.equal(h.phases.at(-1) === "ready-submit", retained);
   });
+
+async function typeaheadFixture(t) {
+  const h = await fixture(t, {
+    html: hostedTypeaheadForm,
+    url: "https://careers.fixture.test/openings/123?gh_jid=123",
+  });
+  const current = {
+    ...profile,
+    addressData: { ...profile.addressData, country: "CA" },
+    educationData: [
+      {
+        ...profile.educationData[0],
+        school: "Maple University",
+      },
+      {
+        school: "Cedar College",
+        degree: "Master's",
+        fieldOfStudy: "History",
+      },
+    ],
+    resumeData: { resumeBase64: "Zml4dHVyZQ==", fileName: "fixture.pdf" },
+  };
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (m) =>
+    m.type === "jobs:tab-profile"
+      ? { data: { id: "fixture", profile: current } }
+      : send(m);
+  const searches = [];
+  mountHostedTypeaheads(h.doc, (input, query) => {
+    if (input.name === "country_short_name")
+      return ["United States", "Canada", "Chile"];
+    if (input.id.includes("-schools-")) {
+      searches.push(query);
+      return ["Other", "Aalto University", "Maple University", "Cedar College"]
+        .slice(0, query ? undefined : 2)
+        .filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+    }
+    return input.id.endsWith("-Degree")
+      ? ["Other", "Bachelor's Degree", "Master's Degree"]
+      : ["Other", "Physics", "History"];
+  });
+  const run = () =>
+    h.w.greenhouseRunApplication(
+      h.w.JobsAutomatic.observe({
+        ctx: { isInvalid: false, onInvalidated() {}, addEventListener() {} },
+        pageSession: { phase: "idle" },
+        getProfile: async () => current,
+        setMessage: (phase) => h.phases.push(phase),
+        autofillSettings: {
+          saveApplications: false,
+          saveResponses: false,
+          autoSubmit: false,
+        },
+      }),
+    );
+  return { ...h, searches, run };
+}
+
+test("custom Greenhouse typeaheads use the shared pipeline, remote school search and native resume input", async (t) => {
+  const h = await typeaheadFixture(t);
+  const form = h.doc.querySelector(greenhouseHostedRoot);
+  assert.equal(h.w.JobsPlatformConfig.detect(h.doc).id, "greenhouse");
+  assert.equal(h.w.JobsPlatformConfig.root(h.doc, "greenhouse"), form);
+  assert.equal(h.doc.querySelector(greenhouseHostedSubmit).form, form);
+  h.w.DataTransfer = class {
+    files = [];
+    items = { add: (file) => this.files.push(file) };
+  };
+  const resume = form.querySelector('input[name="resume"]');
+  let files = [];
+  Object.defineProperty(resume, "files", {
+    get: () => files,
+    set: (value) => {
+      files = value;
+    },
+  });
+  let attached = 0;
+  let submitted = 0;
+  resume.addEventListener("change", () => attached++);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitted++;
+  });
+  await h.run();
+  assert.equal(h.value("#gh-country_short_name"), "Canada");
+  assert.deepEqual(
+    [...form.querySelectorAll(".education-row")].map((row) =>
+      [...row.querySelectorAll('[role="combobox"]')].map(
+        (input) => input.value,
+      ),
+    ),
+    [
+      ["Maple University", "Bachelor's Degree", "Physics"],
+      ["Cedar College", "Master's Degree", "History"],
+    ],
+  );
+  assert(h.searches.includes("Maple University"));
+  assert(h.searches.includes("Cedar College"));
+  assert.equal(attached, 1);
+  assert.equal(resume.files[0].name, "fixture.pdf");
+  assert.equal(
+    form.querySelector('input[name="cover_letter"]').files.length,
+    0,
+  );
+  assert.equal(h.value('textarea[name="resume_text"]'), "");
+  assert.equal(h.value('input[name="search"]'), "");
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.phases.at(-1), "ready-submit");
+  assert.equal(submitted, 0);
+});
+
+test("custom Greenhouse preserves an existing pasted resume and needs no duplicate attachment", async (t) => {
+  const h = await typeaheadFixture(t);
+  const pasted = h.doc.querySelector('textarea[name="resume_text"]');
+  pasted.value = "Synthetic resume text";
+  await h.run();
+  assert.equal(pasted.value, "Synthetic resume text");
+  assert.equal(h.doc.querySelector('input[name="resume"]').files.length, 0);
+  assert.equal(h.phases.at(-1), "ready-submit");
+});
+
+test("the hosted Greenhouse route requires an application form, beyond the posting URL or class", async (t) => {
+  const h = await typeaheadFixture(t);
+  h.doc.querySelector('input[name="email"]').remove();
+  assert.equal(h.doc.querySelector(greenhouseHostedRoot), null);
+  assert.equal(h.w.JobsPlatformConfig.detect(h.doc).id, "generic");
+});

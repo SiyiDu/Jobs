@@ -1,6 +1,8 @@
 import {
   greenhouseHostedRoot,
   greenhouseHostedSubmit,
+  greenhousePastedResume,
+  greenhouseResumeInput,
 } from "../../../src/custom/greenhouse-hosted-form.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -50,20 +52,22 @@ export async function greenhouseHostedRunApplication({
       return JobsFormPipeline.section(
         "resume",
         () => {
+          const form = root();
           const input = /** @type {HTMLInputElement} */ (
-            root()?.querySelector('input[type="file"][name="resume"]')
+            form?.querySelector(greenhouseResumeInput)
           );
           if (
             !input ||
             input.files?.length ||
+            greenhousePastedResume(form) ||
             !profile.resumeData?.resumeBase64
           )
             return;
           jobsUploadResume(
             profile.resumeData,
-            'input[type="file"][name="resume"]',
+            greenhouseResumeInput,
             false,
-            root(),
+            form,
           );
           // Verify the native attachment. The sibling Cover Letter input and
           // decorative filename text are not evidence of a selected file.

@@ -974,7 +974,9 @@ export function initializeControlFields() {
           // Which education entry a field belongs to is page structure (its
           // section); the rule layer uses it to pick that entry's facts.
           const educationIndex =
-            details?.educationIndex ?? facts?.educationIndex;
+            details?.educationIndex ??
+            facts?.educationIndex ??
+            platform.educationIndex?.(node);
           const description = fieldSemantics(
             node,
             kind,

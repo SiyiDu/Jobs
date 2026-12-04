@@ -1,3 +1,5 @@
+import { greenhouseCareerPostingHint } from "./greenhouse-hosted-form.js";
+
 // Reattach existing ATS documents after a connection reset or extension reload.
 // The current form is preserved while its normal step/receipt observers resume.
 let running;
@@ -20,16 +22,18 @@ export async function reconnectPages() {
     for (const script of scripts) {
       if (!script.js?.includes("custom/runtime-bundle.js")) continue;
       const tabs = await chrome.tabs.query({ url: script.matches });
+      const known = new Set(tabs.map((tab) => tab.id));
       for (const tab of open) {
+        if (known.has(tab.id)) continue;
         const key = "jobsReconnectTab:" + tab.id;
         const origin = saved[key];
-        if (!origin) continue;
         try {
-          if (
-            new URL(tab.url).origin === origin &&
-            !tabs.some((item) => item.id === tab.id)
-          )
+          if (origin && new URL(tab.url).origin === origin) {
             tabs.push(tab);
+            known.add(tab.id);
+          } else if (greenhouseCareerPostingHint(tab.url)) {
+            tabs.push(tab);
+          }
         } catch {
           await chrome.storage.local.remove(key);
         }
@@ -45,7 +49,10 @@ export async function reconnectPages() {
           // Check every frame: a healthy parent must not hide a disconnected ATS
           // iframe. These functions execute only in the extension's isolated world.
           const frames = await chrome.scripting.executeScript({
-            target: { tabId: tab.id, allFrames: script.all_frames === true },
+            target: {
+              tabId: tab.id,
+              allFrames: known.has(tab.id) && script.all_frames === true,
+            },
             func: async () => {
               if (!globalThis.__jobsReconnectPage) return false;
               await globalThis.__jobsReconnectPage();
