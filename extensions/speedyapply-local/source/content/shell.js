@@ -701,7 +701,7 @@ export async function startPage(
       void present("idle");
       return true;
     }
-    const run = await applicationState(config, !!entryStage?.steps?.length);
+    const run = await applicationState(config, entering);
     if (context.isInvalid) return true;
     context.run = run;
     if (context.announcedRun && context.announcedRun !== run) {

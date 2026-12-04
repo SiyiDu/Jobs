@@ -52,15 +52,6 @@ export function avatureCareerPosting(value) {
   );
 }
 
-export function avatureHostedApplication(value) {
-  const url = parsed(value);
-  return (
-    !!url &&
-    /(^|\.)avature\.net$/.test(url.hostname) &&
-    /\/[A-Za-z0-9_-]+\/JobApplication\/?$/i.test(url.pathname)
-  );
-}
-
 // The branded posting ID and the ATS requisition are in different namespaces.
 // Only an observed Apply control can link them.
 export function avatureCareerApplyLink(source, target) {

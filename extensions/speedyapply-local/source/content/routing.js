@@ -8,7 +8,6 @@ import { greenhouseHostedRoot } from "../../src/custom/greenhouse-hosted-form.js
 import {
   avatureCareerApplyLink,
   avatureCareerPosting,
-  avatureHostedApplication,
 } from "../../src/custom/receipt-sites.js";
 import { ultiproPosting } from "../../src/custom/ultipro-account.js";
 import { avatureRunApplication } from "./adapters/avature.js";
@@ -51,13 +50,6 @@ import { tiktokRunApplication } from "./adapters/tiktok.js";
 import { ultiproRunApplication } from "./adapters/ultipro.js";
 import { workableRunApplication } from "./adapters/workable.js";
 import { workdayRunApplication } from "./adapters/workday.js";
-const avatureMethodPage = {
-  test: (url) =>
-    avatureHostedApplication(url) &&
-    !!document.querySelector("form#submitForm.form--login") &&
-    !!document.querySelector("form#manualRegisterMethodsForm.form--methods"),
-};
-
 function jobsRunAdapter({ id, script, entry = undefined }, options) {
   // Waits and watchers the adapter starts end with its page session, so a
   // paused or restarted application leaves nothing behind that writes later.
@@ -85,15 +77,8 @@ var jobsAdapterRoutes = [
           match: (anchor) => avatureCareerApplyLink(location.href, anchor.href),
         },
       ],
-      continuation: {
-        page: avatureMethodPage,
-        form: "form.tpt_wizard .WizardFieldInput",
-        manualPhase: "choose-resume-or-sign-in",
-      },
     },
-    pattern: {
-      test: (url) => avatureCareerPosting(url) || avatureMethodPage.test(url),
-    },
+    pattern: { test: avatureCareerPosting },
   },
   {
     id: "workday",

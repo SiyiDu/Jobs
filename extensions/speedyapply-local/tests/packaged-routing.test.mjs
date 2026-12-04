@@ -1653,33 +1653,3 @@ test("packaged Intuit career page enters Avature through one visible official Ap
   );
   assert(!manual.sent.some((message) => message.action === "enter"));
 });
-
-test("packaged Avature first step reports the login or resume choice without picking one", async (t) => {
-  const h = await fixture(t, {
-    url: "https://intuit.avature.net/en_US/externalCareers/JobApplication?pipelineId=456",
-    autoClickNextPage: true,
-    html: `<form class="form form--login" id="submitForm"><input id="username">
-      <input id="password" type="password"><button id="login">Log in</button></form>
-      <form class="form form--methods" id="manualRegisterMethodsForm">
-        <a id="methodButton--later" href="/en_US/externalCareers/Register?pipelineId=456">Without Resume</a>
-        <input id="resumeFile" type="file"><button>My Computer</button>
-      </form>`,
-  });
-  assert(
-    await h.api.JobsDOMWait.until(
-      () =>
-        h.sent.some((message) => message.phase === "choose-resume-or-sign-in"),
-      { timeout: 3000 },
-    ),
-  );
-  assert(
-    !h.sent.some(
-      (message) =>
-        message.type === "jobs:tab-profile" ||
-        message.type === "jobs:control-register" ||
-        ["enter", "continue-entry"].includes(message.action),
-    ),
-  );
-  assert.equal(h.w.document.querySelector("#username").value, "");
-  assert.equal(h.w.document.querySelector("#password").value, "");
-});

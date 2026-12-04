@@ -104,10 +104,7 @@ export async function jobsOpenApplication(
   const here = location.href;
   const active = () => live() && location.href === here && jobsEntryPage(entry);
   const manualPhase = entry.manualPhase;
-  if (
-    manualPhase &&
-    (!entry.steps?.length || !autofillSettings?.autoClickNextPage)
-  ) {
+  if (manualPhase && !autofillSettings?.autoClickNextPage) {
     if (active()) setMessage(manualPhase);
     return;
   }
