@@ -72,6 +72,11 @@ test("iCIMS: a short Apply link uses the platform action query, excluding referr
 // Synthetic controls reproduce the observed public selectors in the survey.
 const entries = [
   [
+    "avature",
+    "https://jobs.intuit.com/job/city/engineer/123/987654",
+    '<a class="job-apply" href="https://intuit.avature.net/externalCareers/JobApplication?pipelineId=456">Apply Now</a>',
+  ],
+  [
     "workday",
     "https://example.wd5.myworkdayjobs.com/en-US/careers/job/City/Role_R1",
     '<a data-automation-id="adventureButton">Apply</a>',
