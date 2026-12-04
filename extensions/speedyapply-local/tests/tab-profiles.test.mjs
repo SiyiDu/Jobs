@@ -1273,6 +1273,31 @@ test("another listed posting opened in the same tab is rebound when filling star
   assert.equal(h.session["jobsTabBinding:2"].websiteJobId, second);
 });
 
+test("a linked Avature requisition binds the originating Jobs posting's Profile", async () => {
+  const h = setup();
+  const source =
+    "https://jobs.intuit.com/job/city/engineer/123/987654?cid=board";
+  const jobId = "b".repeat(24);
+  const tab = {
+    id: 74,
+    url: "https://intuit.avature.net/en_US/externalCareers/Register?pipelineId=456",
+  };
+  h.tabs.set(tab.id, tab);
+  h.server.push({ url: source, jobId, kind: "newgrad" });
+  h.session["jobsReceiptContext:74"] = {
+    jobUrl: source,
+    targetUrl: "https://intuit.avature.net/externalCareers/JobDetail/456",
+    at: Date.now(),
+  };
+  assert.equal((await h.scope.ensure({ tab })).id, "ng");
+  assert.equal(h.session["jobsTabBinding:74"].websiteJobId, jobId);
+
+  const other = { id: 75, url: tab.url.replace("456", "789") };
+  h.tabs.set(other.id, other);
+  h.session["jobsReceiptContext:75"] = h.session["jobsReceiptContext:74"];
+  assert.equal(await h.scope.ensure({ tab: other }, false), null);
+});
+
 test("a first filling round binds once and a later round still fetches fresh facts", async () => {
   const h = setup();
   const tab = {

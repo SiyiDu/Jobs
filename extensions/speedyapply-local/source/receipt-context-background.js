@@ -1,4 +1,9 @@
-import { receiptPosting, receiptSite } from "../src/custom/receipt-sites.js";
+import {
+  avatureCareerApplyLink,
+  avatureCareerPosting,
+  receiptPosting,
+  receiptSite,
+} from "../src/custom/receipt-sites.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 import { JobsPrivateSession } from "../src/custom/private-session.js";
 import {
@@ -62,10 +67,18 @@ export async function observeReceiptContext(message, sender) {
       if (
         next &&
         next.scope === receiptScope(sender.url) &&
-        new URL(sender.url).origin !== new URL(message.targetUrl).origin
+        new URL(sender.url).origin !== new URL(message.targetUrl).origin &&
+        (!avatureCareerPosting(sender.url) ||
+          avatureCareerApplyLink(sender.url, message.targetUrl))
       ) {
         await JobsPrivateSession.commit(epoch, {
-          [key(tabId)]: { ...context, targetUrl: publicJobUrl(next.jobUrl) },
+          [key(tabId)]: {
+            ...context,
+            jobUrl: avatureCareerPosting(sender.url)
+              ? publicJobUrl(sender.url)
+              : context.jobUrl,
+            targetUrl: publicJobUrl(next.jobUrl),
+          },
         });
       }
     }

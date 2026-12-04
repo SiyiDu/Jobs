@@ -36,3 +36,15 @@ export async function receiptContext(tabId, url) {
     ? { ...value, jobUrl: posting.jobUrl }
     : value;
 }
+
+// A linked ATS form can resolve the same Jobs record and Profile as the
+// branded posting. A different requisition or a jobless login cannot use it.
+export async function linkedReceiptSource(tabId, url) {
+  if (!receiptPosting(url)) return "";
+  const context = await receiptContext(tabId, url);
+  return context?.targetUrl &&
+    sameReceiptPosting(context.targetUrl, url) &&
+    new URL(url).origin === new URL(context.targetUrl).origin
+    ? context.jobUrl
+    : "";
+}

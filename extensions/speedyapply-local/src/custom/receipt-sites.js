@@ -42,6 +42,43 @@ function parsed(value) {
   }
 }
 
+export function avatureCareerPosting(value) {
+  const url = parsed(value);
+  return (
+    url?.origin === "https://jobs.intuit.com" &&
+    /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?job\/[^/]+\/[^/]+\/\d+\/\d+\/?$/i.test(
+      url.pathname,
+    )
+  );
+}
+
+export function avatureHostedApplication(value) {
+  const url = parsed(value);
+  return (
+    !!url &&
+    /(^|\.)avature\.net$/.test(url.hostname) &&
+    /\/[A-Za-z0-9_-]+\/JobApplication\/?$/i.test(url.pathname)
+  );
+}
+
+// The branded posting ID and the ATS requisition are in different namespaces.
+// Only an observed Apply control can link them.
+export function avatureCareerApplyLink(source, target) {
+  const url = parsed(target);
+  if (
+    !avatureCareerPosting(source) ||
+    url?.origin !== "https://intuit.avature.net" ||
+    !/^\/(?:[a-z]{2}_[a-z]{2}\/)?externalCareers\/JobApplication\/?$/i.test(
+      url.pathname,
+    )
+  )
+    return false;
+  const ids = url.searchParams.getAll("pipelineId");
+  return (
+    ids.length === 1 && /^\d+$/.test(ids[0]) && !url.searchParams.has("jobId")
+  );
+}
+
 export function leverReceiptJobUrl(value) {
   const url = parsed(value);
   if (!url || !/^jobs(?:\.[a-z]+)?\.lever\.co$/.test(url.hostname)) return "";

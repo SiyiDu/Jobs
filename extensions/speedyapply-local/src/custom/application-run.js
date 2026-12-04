@@ -8,7 +8,14 @@ import { JobsJobMatch } from "./job-match.js";
 import { brandedOraclePosting } from "./oracle-site.js";
 import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
 import { JobsBrand } from "./brand.js";
-import { breezyReceiptJobUrl, leverReceiptJobUrl } from "./receipt-sites.js";
+import {
+  avatureCareerApplyLink,
+  avatureCareerPosting,
+  breezyReceiptJobUrl,
+  leverReceiptJobUrl,
+  receiptPosting,
+  receiptScope,
+} from "./receipt-sites.js";
 import {
   ultiproAuthDigest,
   ultiproHostedStep,
@@ -60,11 +67,23 @@ async function doverQueueScope(tabId, url, previous) {
 }
 
 function scope(url) {
+  const page = new URL(url);
+  if (
+    page.origin === "https://intuit.avature.net" ||
+    avatureCareerPosting(url)
+  ) {
+    const site = receiptScope(url);
+    return {
+      queueScope: site,
+      company: site,
+      host: page.host,
+      job: JobsJobMatch.key(receiptPosting(url)?.jobUrl) || "",
+    };
+  }
   const ukg = ultiproPosting(url);
   const key = JobsJobMatch.key(
     ukg || breezyReceiptJobUrl(url) || leverReceiptJobUrl(url) || url,
   );
-  const page = new URL(url);
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
@@ -97,7 +116,9 @@ const accountSite = (host) =>
       ? "tiktok"
       : "";
 const posting = (url) =>
-  JobsJobMatch.key(url) || new URL(url).origin + new URL(url).pathname;
+  JobsJobMatch.key(
+    avatureCareerPosting(url) ? receiptPosting(url).jobUrl : url,
+  ) || new URL(url).origin + new URL(url).pathname;
 // Sign-in and account pages carry no posting identity; within one site they
 // still belong to the application that led there. A tab Jobs opened belongs
 // to the first employer it reaches.
@@ -122,6 +143,7 @@ function sameApplication(record, current) {
 // The SmartRecruiters posting links to a form with a different publication ID.
 // Only the claimed same-employer link can carry this run to that form.
 function linkedFormJob(source, target) {
+  if (avatureCareerApplyLink(source, target)) return scope(target).job;
   const form = new URL(target);
   const job = JobsJobMatch.key(target);
   const company = JobsJobMatch.companyFromKey(job);

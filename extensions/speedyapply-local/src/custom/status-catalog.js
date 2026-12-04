@@ -30,6 +30,7 @@ const phases = {
     "attention",
     "请在网页选择申请方式。有免账号入口时，可点「Apply without an Account」",
   ],
+  "choose-resume-or-sign-in": ["attention", "请在网页登录，或选择简历提交方式"],
   "job-unavailable": ["attention", "岗位已失效，已停止申请"],
   "entry-opened": ["attention", "已点 Apply，请继续新打开的申请页面"],
   "entry-unavailable": [

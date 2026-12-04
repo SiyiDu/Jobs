@@ -467,10 +467,15 @@ test("an observed Intuit apply link keeps its original board identity across the
   assert.equal(h.records[0][0].jobLink, original);
   const unrelated =
     "https://another.avature.net/externalCareers/JobApplication?pipelineId=456";
-  await h.ctx.observeReceiptContext(
-    { type: "jobs:receipt-link-observed", url: original, targetUrl: unrelated },
-    sender(original),
-  );
+  for (const targetUrl of [
+    unrelated,
+    target.replace("JobApplication", "JobDetail/789"),
+    target + "&pipelineId=789",
+  ])
+    await h.ctx.observeReceiptContext(
+      { type: "jobs:receipt-link-observed", url: original, targetUrl },
+      sender(original),
+    );
   assert.equal(
     h.storage["jobsReceiptContext:7"].targetUrl,
     "https://intuit.avature.net/externalCareers/JobDetail/456",

@@ -7,6 +7,7 @@ import { JobsManagementModel } from "./management-model.js";
 import { JobsManagementSync } from "./management-sync.js";
 import { JobsSync } from "./sync.js";
 import { JobsRemovalBackground } from "./removal-background.js";
+import { linkedReceiptSource } from "./receipt-context.js";
 /** @typedef {import('../../../../services/jobs-radar/web/src/manage/profile-types').Profile} Profile */
 /** @typedef {{id:string, profile:Profile, last_sync?:string}} ProfileRecord */
 /** @typedef {{id:string, profile:Profile, profileName:string, selectionSource:string, timestamp:string, lastSync?:string, resumeRef?:string}} TabProfile */
@@ -296,7 +297,10 @@ export function initializeTabProfiles() {
       const destination =
         tab.url === "about:blank" ? tab.pendingUrl : tab.url || tab.pendingUrl;
       if (hostedSource && destination !== sender.url) return null;
-      const url = hostedSource || destination;
+      const url =
+        hostedSource ||
+        (await linkedReceiptSource(id, destination)) ||
+        destination;
       let website = await websiteLink(url);
       const embedded = hostedSource ? null : await embeddedPosting(sender);
       const authoritative = embedded?.sourceUrl
@@ -686,7 +690,7 @@ export function initializeTabProfiles() {
           record,
           meta?.websiteJobId,
           "manual",
-          tab.url,
+          (await linkedReceiptSource(id, tab.url)) || tab.url,
         );
         await remember(tab, value, meta?.websiteJobId);
         return value;

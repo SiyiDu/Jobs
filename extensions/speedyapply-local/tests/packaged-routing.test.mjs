@@ -1605,3 +1605,81 @@ test("packaged Avature injects on ManTech and starts the real native field pipel
     false,
   );
 });
+
+test("packaged Intuit career page enters Avature through one visible official Apply link", async (t) => {
+  const url = "https://jobs.intuit.com/job/city/engineer/123/987654?cid=board";
+  const target =
+    "https://intuit.avature.net/externalCareers/JobApplication?pipelineId=456&cid=board";
+  const clicked = [];
+  const h = await fixture(t, {
+    url,
+    fromJobs: true,
+    html: `<a class="job-apply" id="other" href="${target.replace("intuit.avature.net", "other.avature.net")}">Apply Now</a>
+      <a class="job-apply" id="hidden" hidden href="${target}">Apply Now</a>
+      <a class="job-apply top" id="main" href="${target}">Apply Now</a>
+      <a class="job-apply bottom" id="footer" href="${target}">Apply Now</a>`,
+    setup(w) {
+      for (const link of w.document.querySelectorAll("a"))
+        link.onclick = (event) => {
+          event.preventDefault();
+          clicked.push(link.id);
+        };
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => h.sent.some((message) => message.phase === "entry-opened"),
+      { timeout: 3000 },
+    ),
+  );
+  assert.deepEqual(clicked, ["main"]);
+  assert.deepEqual(
+    h.sent
+      .filter((message) => message.action === "enter")
+      .map((message) => message.entryTarget),
+    [target],
+  );
+  assert(!h.sent.some((message) => message.type === "jobs:tab-profile"));
+
+  const manual = await fixture(t, {
+    url,
+    html: `<a class="job-apply" href="${target}">Apply Now</a>`,
+  });
+  assert(
+    await manual.api.JobsDOMWait.until(
+      () => manual.sent.some((message) => message.phase === "ready-to-start"),
+      { timeout: 3000 },
+    ),
+  );
+  assert(!manual.sent.some((message) => message.action === "enter"));
+});
+
+test("packaged Avature first step reports the login or resume choice without picking one", async (t) => {
+  const h = await fixture(t, {
+    url: "https://intuit.avature.net/en_US/externalCareers/JobApplication?pipelineId=456",
+    autoClickNextPage: true,
+    html: `<form class="form form--login" id="submitForm"><input id="username">
+      <input id="password" type="password"><button id="login">Log in</button></form>
+      <form class="form form--methods" id="manualRegisterMethodsForm">
+        <a id="methodButton--later" href="/en_US/externalCareers/Register?pipelineId=456">Without Resume</a>
+        <input id="resumeFile" type="file"><button>My Computer</button>
+      </form>`,
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.sent.some((message) => message.phase === "choose-resume-or-sign-in"),
+      { timeout: 3000 },
+    ),
+  );
+  assert(
+    !h.sent.some(
+      (message) =>
+        message.type === "jobs:tab-profile" ||
+        message.type === "jobs:control-register" ||
+        ["enter", "continue-entry"].includes(message.action),
+    ),
+  );
+  assert.equal(h.w.document.querySelector("#username").value, "");
+  assert.equal(h.w.document.querySelector("#password").value, "");
+});

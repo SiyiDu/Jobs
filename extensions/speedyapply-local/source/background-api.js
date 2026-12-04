@@ -28,7 +28,9 @@ import {
   ultiproHostedStep,
 } from "../src/custom/ultipro-account.js";
 import { observeReceiptContext } from "./receipt-context-background.js";
+import { linkedReceiptSource } from "../src/custom/receipt-context.js";
 import {
+  avatureCareerApplyLink,
   sameReceiptPosting,
   isWorkdayReceipt,
   workdayReceiptMatchesAttempt,
@@ -71,6 +73,18 @@ export async function handle(message, sender) {
       (sender.frameId !== 0 || sender.url !== page.url)
     )
       throw Error("申请入口页面已改变");
+    if (
+      message.action === "enter" &&
+      avatureCareerApplyLink(page.url, message.entryTarget)
+    )
+      await observeReceiptContext(
+        {
+          type: "jobs:receipt-link-observed",
+          url: page.url,
+          targetUrl: message.entryTarget,
+        },
+        sender,
+      );
     const result = await applicationRun(
       id,
       page.url,
@@ -231,7 +245,8 @@ export async function handle(message, sender) {
     return { ok: true };
   }
   if (message.type === "jobs:application-status") {
-    const key = JobsJobMatch.key(message.url);
+    const jobUrl = (await linkedReceiptSource(id, message.url)) || message.url;
+    const key = JobsJobMatch.key(jobUrl);
     const attempt = await readSubmitAttempt(id);
     // A full navigation loses the content script's terminal phase. Restore
     // only this tab's own recent attempt, including Workday Candidate Home.
@@ -247,8 +262,8 @@ export async function handle(message, sender) {
         unknown: !localAttempt,
       };
     const epoch = JobsPrivateSession.epoch;
-    const result = await JobsSync.resolveJob(message.url);
-    await JobsTabProfiles.rememberResolution?.(message.url, result, epoch);
+    const result = await JobsSync.resolveJob(jobUrl);
+    await JobsTabProfiles.rememberResolution?.(jobUrl, result, epoch);
     if (result?.application?.submitted) {
       if (result.application.confirmed && !isWorkdayReceipt(message.url))
         await endConfirmedApplication(id, message.url).catch(() => false);

@@ -683,3 +683,40 @@ test("Workday registration is filled and left for the person to press Create Acc
     w.close();
   }
 });
+
+test("the Intuit Apply link carries one application across the localized Avature pages", async () => {
+  const posting =
+    "https://jobs.intuit.com/job/city/engineer/123/987654?cid=board";
+  const apply =
+    "https://intuit.avature.net/externalCareers/JobApplication?pipelineId=456";
+  const chooser = apply.replace("/externalCareers/", "/en_US/externalCareers/");
+  const form = chooser.replace("/JobApplication?", "/Register?");
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.opened({ id: 2, openerTabId: 1 });
+  await applicationRun(2, posting, "start");
+  const started = await realApplicationRun(2, posting, "read");
+  const other = form.replace("456", "789");
+  assert.equal((await applicationRun(3, other, "start")).state, "queued");
+
+  for (const wrong of [
+    apply.replace("intuit.avature.net", "other.avature.net"),
+    apply.replace("https://", "http://"),
+    apply + "&pipelineId=789",
+    form,
+  ])
+    await assert.rejects(realApplicationRun(2, posting, "enter", wrong));
+  assert.deepEqual(await realApplicationRun(2, posting, "enter", apply), {
+    ok: true,
+  });
+  assert.deepEqual(await realApplicationRun(2, chooser, "read"), started);
+  assert.deepEqual(await realApplicationRun(2, form, "read"), started);
+  assert.equal((await realApplicationRun(2, posting, "read")).entered, true);
+  assert.equal(
+    (await realApplicationRun(2, posting, "enter", apply)).ok,
+    false,
+  );
+  assert.equal((await realApplicationRun(2, other, "read")).state, "");
+  assert.equal((await applicationRun(3, other, "read")).state, "started");
+});
