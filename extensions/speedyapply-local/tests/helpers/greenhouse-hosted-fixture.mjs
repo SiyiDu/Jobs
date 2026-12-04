@@ -54,9 +54,9 @@ const education = [
   ["Discipline", "Discipline"],
 ];
 const required = '<span class="required">*</span>';
-const typeahead = (id, label, name = "") => `
+const typeahead = (id, label, name = "", mandatory = true) => `
   <div class="control typeahead">
-    <label for="${id}">${label}${required}</label>
+    <label class="labell" for="${id}">${label}${mandatory ? required : ""}</label>
     <div class="typeahead-control">
       <input id="${id}" ${name ? `name="${name}"` : ""} class="typeahead-input"
         role="combobox" aria-autocomplete="list" aria-controls="${id}-listbox"
@@ -64,6 +64,16 @@ const typeahead = (id, label, name = "") => `
       <button type="button" aria-label="Toggle ${label} options"></button>
     </div>
   </div>`;
+
+export const hostedOptionalTypeaheads = [
+  "Event follow-up",
+  "Voluntary question A",
+  "Voluntary question B",
+  "Voluntary question C",
+  "Voluntary question D",
+]
+  .map((label, index) => typeahead(`gh-extra-${index}`, label, "", false))
+  .join("");
 
 export const hostedTypeaheadForm = `
   <form class="global-search"><label>Search<input name="search"></label><button type="submit">Search</button></form>

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
 import {
   hostedForm,
+  hostedOptionalTypeaheads,
   hostedTypeaheadForm,
   mountHostedTypeaheads,
 } from "./helpers/greenhouse-hosted-fixture.mjs";
@@ -306,4 +307,45 @@ test("the hosted Greenhouse route requires an application form, beyond the posti
   h.doc.querySelector('input[name="email"]').remove();
   assert.equal(h.doc.querySelector(greenhouseHostedRoot), null);
   assert.equal(h.w.JobsPlatformConfig.detect(h.doc).id, "generic");
+});
+
+test("hosted Greenhouse dropdowns use their own required marker for review blockers", async (t) => {
+  const h = await fixture(t, { html: hostedTypeaheadForm });
+  const form = h.doc.querySelector(greenhouseHostedRoot);
+  form.insertAdjacentHTML("beforeend", hostedOptionalTypeaheads);
+  h.doc.querySelector("#gh-extra-1").value = "Choice A";
+  h.doc.querySelector("#gh-extra-3").value = "Choice B";
+  form.insertAdjacentHTML(
+    "beforeend",
+    '<input role="combobox" aria-label="Another control" id="unrelated-box">',
+  );
+  const reader = h.w.JobsControlFields.create(h.doc, () => form);
+  const field = (id) => reader.field(h.doc.getElementById(id)).public;
+  let blockers = new Set(reader.state().blockers.map(({ fieldId }) => fieldId));
+  for (let index = 0; index < 5; index++) {
+    const row = field(`gh-extra-${index}`);
+    assert.equal(row.required, false);
+    assert.equal(row.requiredKnown, true);
+    assert.equal(row.completion, index % 2 ? "filled" : "optional-empty");
+    assert(!blockers.has(row.id));
+  }
+  assert.equal(field("gh-country_short_name").completion, "required-empty");
+  assert.equal(field("unrelated-box").completion, "unknown-requiredness");
+  assert(blockers.has(field("gh-country_short_name").id));
+  assert(blockers.has(field("unrelated-box").id));
+
+  h.doc.querySelector("#gh-extra-0").setAttribute("aria-required", "true");
+  h.doc.querySelector("#gh-extra-2").required = true;
+  h.doc.querySelector("#gh-extra-1").setAttribute("aria-invalid", "true");
+  h.doc
+    .querySelector('label[for="gh-extra-4"]')
+    .insertAdjacentHTML("beforeend", '<span class="required">*</span>');
+  blockers = new Set(reader.state().blockers.map(({ fieldId }) => fieldId));
+  for (const index of [0, 2, 4]) {
+    const row = field(`gh-extra-${index}`);
+    assert.equal(row.completion, "required-empty");
+    assert(blockers.has(row.id));
+  }
+  assert.equal(field("gh-extra-1").completion, "invalid");
+  assert(blockers.has(field("gh-extra-1").id));
 });

@@ -95,10 +95,20 @@ export const greenhouseHostedFeatures = {
     );
   },
   fieldState(node) {
-    if (
-      node.matches(greenhouseResumeInput) &&
-      greenhousePastedResume(node.closest("form"))
-    )
+    const form = node.closest("form");
+    if (node.matches(greenhouseResumeInput) && greenhousePastedResume(form))
       return { requiredKnown: true, required: false };
+    if (
+      !node.matches('input.typeahead-input[role="combobox"]') ||
+      !form?.matches(typeaheadForm)
+    )
+      return;
+    const input = /** @type {HTMLInputElement} */ (node);
+    const label = Array.from(input.labels || []).find(
+      (entry) => entry.classList.contains("labell") && form.contains(entry),
+    );
+    // This form marks mandatory dropdowns in their own labels. Declaring the
+    // label's state lets the shared reader also honor native and ARIA requiredness.
+    if (label) return { required: !!label.querySelector(".required") };
   },
 };
