@@ -1,5 +1,6 @@
 import { JobsMatchRules } from "./job-match-rules.js";
 import { brandedOraclePosting } from "./oracle-site.js";
+import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
 export var JobsJobMatch;
 let initialized = false;
 export function initializeJobMatch() {
@@ -31,7 +32,9 @@ export function initializeJobMatch() {
     function key(value) {
       try {
         const page = new URL(value);
-        const posting = brandedOraclePosting(page);
+        // Keep the existing server key for the branded public posting.
+        const posting =
+          brandedOraclePosting(page) || pinpointBrandedJobUrl(page.href);
         const u = posting ? new URL(posting) : page;
         if (
           !["http:", "https:"].includes(u.protocol) ||

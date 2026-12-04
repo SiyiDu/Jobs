@@ -3,6 +3,7 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { pinpointPosting } from "../../../src/custom/pinpoint-site.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -160,13 +161,11 @@ async function pinpointFillDisclosures(employment) {
 }
 function pinpointReadApplication() {
   const url = window.location.href;
+  const posting = pinpointPosting(url);
   return {
     jobsSyncProof: "ats_confirmation",
     jobTitle: jobsFindXPath(`//a/span`)?.textContent || ``,
-    jobLink:
-      url.match(
-        /^(https:\/\/[^/]+\.pinpointhq\.com\/[^/]+\/postings\/[a-f0-9-]+)(\/applications\/thanks)?/,
-      )?.[1] || ``,
+    jobLink: posting?.hosted || posting?.branded ? posting.jobUrl : ``,
     companyLink: `https://${new URL(url).hostname}`,
   };
 }

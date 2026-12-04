@@ -6,6 +6,7 @@ import { companyApplication } from "./company-applications.js";
 import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
 import { brandedOraclePosting } from "./oracle-site.js";
+import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
 import { JobsBrand } from "./brand.js";
 import { breezyReceiptJobUrl, leverReceiptJobUrl } from "./receipt-sites.js";
 import {
@@ -73,6 +74,7 @@ function scope(url) {
   const hasJob =
     ukg ||
     brandedOraclePosting(page) ||
+    pinpointBrandedJobUrl(url) ||
     (kind !== "exact" && (kind !== "path" || company || dayforceTenant));
   return {
     queueScope:

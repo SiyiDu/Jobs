@@ -32,6 +32,10 @@ import { oracleJobRoute } from "../../src/custom/oracle-site.js";
 import { paylocityRunApplication } from "./adapters/paylocity.js";
 import { phenomRunApplication } from "./adapters/phenom.js";
 import { pinpointRunApplication } from "./adapters/pinpoint.js";
+import {
+  pinpointApplyLink,
+  pinpointPosting,
+} from "../../src/custom/pinpoint-site.js";
 import { polymerRunApplication } from "./adapters/polymer.js";
 import { ripplingRunApplication } from "./adapters/rippling.js";
 import { seekRunApplication } from "./adapters/seek.js";
@@ -222,14 +226,26 @@ var jobsAdapterRoutes = [
   {
     id: "pinpoint",
     script: pinpointRunApplication,
+    inlineReceipt: true,
     entry: {
-      page: /^https:\/\/[^/?#]+\/(?:[a-z]{2}\/)?postings\/[^/?#]+\/?(?:[?#].*)?$/,
+      page: { test: (url) => pinpointPosting(url)?.applying === false },
       form: "form#application-form",
-      steps: ['a[href$="/applications/new"]'],
+      steps: [
+        {
+          find: 'a[href*="/applications/new"]',
+          match: (anchor) => pinpointApplyLink(location.href, anchor.href),
+        },
+      ],
     },
     selector:
       'a[href*="/postings/"][href$="/applications/new"],a[href^="https://app.pinpointhq.com/auth/"]',
-    pattern: RegExp(`^https://[^/]+\\.pinpointhq\\.com/.*`),
+    pattern: {
+      test: (url) => {
+        if (/^https:\/\/[^/]+\.pinpointhq\.com\//.test(url)) return true;
+        const posting = pinpointPosting(url);
+        return !!posting?.branded && !posting.thanks;
+      },
+    },
   },
   {
     id: "comeet",

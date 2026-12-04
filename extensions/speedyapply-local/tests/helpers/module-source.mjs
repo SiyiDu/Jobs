@@ -33,7 +33,7 @@ export function functionBlock(source, name) {
 }
 // Preserve global initialization order for fixtures that supply some dependencies themselves.
 const fixtureImports = [
-  ["rippling-fields oracle-site option-catalog", null],
+  ["rippling-fields oracle-site pinpoint-site option-catalog", null],
   ["greenhouse-hosted-form", null],
   ["upload-completion", null],
   ["retained-form-errors", "trackRetainedErrors"],

@@ -1038,6 +1038,60 @@ for (const fromJobs of [false, true]) {
   });
 }
 
+test("a branded Pinpoint posting opens its own form once and publishes form progress", async (t) => {
+  const posting =
+    "https://careers.wolve.com/en/postings/11111111-1111-4111-8111-111111111111";
+  const form = `${posting}/applications/new`;
+  const clicked = [];
+  let submits = 0;
+  const h = await fixture(t, {
+    url: posting + "?ats=pinpointhq",
+    html: `<main>
+      <a id="other" href="/en/postings/another-role/applications/new">Apply Now</a>
+      <a id="hidden-copy" hidden href="${form}">Apply Now</a>
+      <a id="primary" href="${form}">Apply Now</a>
+      <a id="copy" href="${form}">Apply Now</a>
+    </main>`,
+    setup(w) {
+      for (const link of w.document.querySelectorAll("main a"))
+        link.onclick = (event) => {
+          event.preventDefault();
+          clicked.push(link.id);
+          w.history.pushState({}, "", link.href);
+          w.document.querySelector("main").innerHTML = `
+            <form id="application-form">
+              <label for="application_form_application_first_name">First name</label>
+              <input id="application_form_application_first_name" required>
+              <fieldset id="application-fieldset-questions"></fieldset>
+              <button type="submit">Submit Application</button>
+            </form>`;
+          w.document.querySelector("form").onsubmit = (event) => {
+            event.preventDefault();
+            submits++;
+          };
+        };
+    },
+  });
+  const until = (check) => h.api.JobsDOMWait.until(check, { timeout: 5000 });
+  const phase = (name) => h.sent.some((m) => m.phase === name);
+  assert(await until(() => phase("ready-to-start")));
+  assert.deepEqual(clicked, []);
+  assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+  assert.equal((await h.command("start")).ok, true);
+  assert(
+    await until(
+      () =>
+        h.w.document.getElementById("application_form_application_first_name")
+          ?.value === profile.nameData.firstName,
+    ),
+  );
+  assert.deepEqual(clicked, ["primary"]);
+  assert.equal(h.w.location.href, form);
+  assert.equal(submits, 0);
+  assert(!h.sent.some((m) => m.type === "saveApplication"));
+  assert(h.sent.some((m) => m.type === "jobs:panel-status" && m.canFill));
+});
+
 test("receipt-only platforms start independently, publish confirmation, and never request an autofill Profile", async (t) => {
   const urls = [
     "https://fixture.avature.net/careers/ApplicationComplete?jobId=123",
@@ -1051,6 +1105,7 @@ test("receipt-only platforms start independently, publish confirmation, and neve
     "https://www.google.com/about/careers/applications/jobs/apply/123",
     "https://apply.careers.microsoft.com/careers/job/123",
     "https://careers.wolve.com/en/postings/abc123/applications/new",
+    "https://careers.wolve.com/en/postings/abc123/applications/thanks",
     "https://career.innovativesystems.com/apply/abc123/Engineer",
     "https://www.nimbleway.com/open-position?uid=AB.123",
     "https://careers.oracle.com/en/sites/jobsearch/job/123/apply",

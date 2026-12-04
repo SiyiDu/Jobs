@@ -4,6 +4,10 @@ import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAshbyControls } from "./ashby-controls.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
+import {
+  pinpointBrandedJobUrl,
+  pinpointHostedDomain,
+} from "./pinpoint-site.js";
 
 export var JobsLegacySelectControls;
 let initialized = false;
@@ -46,7 +50,9 @@ export function initializeLegacySelectControls() {
       const doc = node.ownerDocument,
         host = doc.location.hostname;
       if (
-        /\.pinpointhq\.com$/.test(host) &&
+        (pinpointHostedDomain(host) ||
+          (node.closest("form#application-form") &&
+            pinpointBrandedJobUrl(doc.URL))) &&
         (node.matches(".react-select__control") ||
           (node.matches(
             ".react-select__placeholder,.react-select__single-value",

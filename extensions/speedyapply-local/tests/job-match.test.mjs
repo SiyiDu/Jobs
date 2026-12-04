@@ -19,6 +19,30 @@ vm.runInContext(
   await readModule(path.join(root, "src/custom/job-match.js"), "utf8"),
   context,
 );
+test("a branded Pinpoint run retains the server posting key across entry, form and receipt", () => {
+  const posting =
+    "https://careers.wolve.com/en/postings/11111111-1111-4111-8111-111111111111";
+  const { key, same } = context.JobsJobMatch;
+  assert.deepEqual(JSON.parse(key(posting)), [
+    "careers.wolve.com",
+    "exact",
+    new URL(posting).pathname,
+    "",
+    "",
+  ]);
+  assert(same(posting + "?ats=pinpointhq", posting + "/applications/new"));
+  assert(same(posting, posting + "/applications/thanks"));
+  assert(
+    !same(posting, posting.replace(/1111$/, "2222") + "/applications/new"),
+  );
+  assert(
+    !same(
+      posting,
+      posting.replace("careers.wolve.com", "other.pinpointhq.com"),
+    ),
+  );
+});
+
 const urls = [
   "https://hpe.wd5.myworkdayjobs.com/en-US/jobs/job/San-Jose/AI_1211885",
   "https://hpe.wd5.myworkdayjobs.com/en-US/jobs/job/San-Jose%2C-California/AI_1211885",

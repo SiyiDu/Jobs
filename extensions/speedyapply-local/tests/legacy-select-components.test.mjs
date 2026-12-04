@@ -16,6 +16,18 @@ const kinds = [
   "seek",
 ];
 
+test("Pinpoint commits and reads the same select on a branded application form", async () => {
+  const f = fixture("pinpoint", {
+    url: "https://careers.wolve.com/en/postings/abc123/applications/new",
+  });
+  try {
+    assert(await chooseAnswer(f.canonical, "California", { timeout: 100 }));
+    assert.equal(f.controls.value(f.canonical), "California");
+  } finally {
+    f.close();
+  }
+});
+
 test("Lever reads the website's retained location without fabricated ARIA selection", () => {
   const f = fixture("lever", { initial: "Example City, CA, USA" });
   try {

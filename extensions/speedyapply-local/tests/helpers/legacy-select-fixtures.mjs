@@ -63,13 +63,14 @@ export function legacySelectFixture(
     initial = "",
     preselected = "",
     includeLeverWrapper = true,
+    url = "https://" + hosts[kind] + "/apply",
   } = {},
 ) {
   const dom = new JSDOM(
-    '<!doctype html><form class="application-field">' +
+    `<!doctype html><form class="application-field"${kind === "pinpoint" ? ' id="application-form"' : ""}>` +
       markup[kind] +
       "</form>",
-    { url: "https://" + hosts[kind] + "/apply", runScripts: "outside-only" },
+    { url, runScripts: "outside-only" },
   );
   const { window } = dom,
     doc = window.document,

@@ -8,7 +8,7 @@ import { runAccountStep } from "./account-step.js";
 // Pick the visible copy: career sites often keep a second mobile header hidden.
 export function jobsStepControl(declaration, root = document) {
   if (!declaration) return null;
-  const { find, name, shadow } =
+  const { find, name, shadow, match } =
     typeof declaration === "string" ? { find: declaration } : declaration;
   const nodes = /^\(*\.?\//.test(find)
     ? (() => {
@@ -40,6 +40,7 @@ export function jobsStepControl(declaration, root = document) {
     targets.find(
       (node) =>
         available(node) &&
+        (!match || match(node)) &&
         (!name ||
           (
             node.getAttribute("aria-label") ||

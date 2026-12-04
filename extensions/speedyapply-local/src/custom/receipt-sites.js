@@ -3,6 +3,7 @@ import {
   oracleCareersTenantPosting,
   oracleJobRoute,
 } from "./oracle-site.js";
+import { pinpointBrandedHost, pinpointPosting } from "./pinpoint-site.js";
 
 export const RECEIPT_WINDOW_MS = 30 * 60 * 1000;
 
@@ -24,7 +25,7 @@ export const receiptMatches = [
   "https://www.google.com/about/careers/applications/",
   "https://careers.google.com/*",
   "https://apply.careers.microsoft.com/*",
-  "https://careers.wolve.com/*",
+  `https://${pinpointBrandedHost}/*`,
   "https://career.innovativesystems.com/*",
   "https://www.nimbleway.com/open-position*",
   "https://careers.oracle.com/*",
@@ -151,7 +152,7 @@ export function receiptSite(value) {
   )
     return "google";
   if (h === "apply.careers.microsoft.com") return "eightfold";
-  if (h === "careers.wolve.com") return "pinpoint";
+  if (h === pinpointBrandedHost) return "pinpoint";
   if (h === "career.innovativesystems.com") return "jazzhr";
   if (h === "www.nimbleway.com" && p === "/open-position") return "comeet";
   if (h === "careers.oracle.com" || oracleCandidateRoute(value))
@@ -260,9 +261,9 @@ export function receiptPosting(value) {
     id = p.match(/\/careers\/job\/(\d+)(?:\/|$)/)?.[1] || q.get("pid") || "";
     if (/^\d+$/.test(id)) jobUrl = url.origin + "/careers/job/" + id;
   } else if (site === "pinpoint") {
-    const path = p.match(/^(.*\/postings\/([a-z\d-]+))(?:\/|$)/i);
-    id = path?.[2] || "";
-    if (path) jobUrl = url.origin + path[1];
+    const posting = pinpointPosting(value);
+    id = posting?.id || "";
+    jobUrl = posting?.jobUrl || "";
   } else if (site === "jazzhr") {
     const path = p.match(/^(\/apply\/([a-z\d]+)\/[^/]+)(?:\/|$)/i);
     id = path?.[2] || "";

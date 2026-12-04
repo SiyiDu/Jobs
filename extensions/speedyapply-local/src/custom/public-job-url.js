@@ -1,5 +1,6 @@
 import { JobsJobMatch } from "./job-match.js";
 import { brandedOraclePosting } from "./oracle-site.js";
+import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
 import { ultiproHostedOrigin, ultiproHostedStep } from "./ultipro-account.js";
 const sensitive =
   /secret|credential|token|session|^sid$|auth|^code$|^(?:api[-_]?)?key$|^sig(?:nature)?$|pass(?:word|code)?$|e-?mail|^nonce$|^state$|ticket|jwt|otp|phone/i;
@@ -56,7 +57,11 @@ export function publicPageUrl(value) {
 // would change an unknown URL's identity, decline to archive that URL.
 export function publicJobUrl(value) {
   const url = new URL(value);
-  return brandedOraclePosting(url) || cleanJobUrl(url);
+  return (
+    brandedOraclePosting(url) ||
+    pinpointBrandedJobUrl(url.href) ||
+    cleanJobUrl(url)
+  );
 }
 function cleanJobUrl(url) {
   if (
