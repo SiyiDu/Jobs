@@ -473,19 +473,39 @@ test("concurrent extension writers wait in order rather than starting overlappin
     f.close();
   }
 });
-test("a save timeout holds later writes without clearing or replaying the pending field", async () => {
-  const f = fixture();
-  try {
-    assert.equal(await chooseAnswer(f.nodes[0], "Pending fixture"), null);
-    assert.equal(await chooseAnswer(f.nodes[1], "Must not start"), null);
-    assert.equal(f.pending.length, 1);
-    assert.equal(f.nodes[1].value, "");
-    f.pending.shift()();
-    assert.equal(await w.JobsAshbySavedControls.verify(f.nodes[0]), true);
-  } finally {
-    f.close();
-  }
-});
+test(
+  "a slow save keeps the queued field and resumes it once on acknowledgement",
+  { timeout: 5000 },
+  async () => {
+    const f = fixture();
+    const probe = w.chrome.runtime.sendMessage;
+    const waiting = Promise.withResolvers();
+    w.chrome.runtime.sendMessage = async (m) => {
+      const reply = await probe(m);
+      if (reply.data.state === "saving") waiting.resolve();
+      return reply;
+    };
+    try {
+      const first = chooseAnswer(f.nodes[0], "Pending fixture");
+      await waiting.promise;
+      const next = chooseAnswer(f.nodes[1], "Queued fixture");
+      assert.deepEqual(f.calls, ["field-0"]);
+      assert.equal(f.nodes[1].value, "");
+      f.pending.shift()();
+      assert.ok(await first);
+      await until(() => f.pending.length === 1);
+      f.pending.shift()();
+      assert.ok(await next);
+      assert.deepEqual(f.calls, ["field-0", "field-1"]);
+      assert.deepEqual(f.server, {
+        "field-0": "Pending fixture",
+        "field-1": "Queued fixture",
+      });
+    } finally {
+      f.close();
+    }
+  },
+);
 test("user edit during acknowledgement is retained and the superseded write fails", async () => {
   const f = fixture(["text"]);
   try {
@@ -514,31 +534,45 @@ test("changed private page structure is reported unsupported, never inferred as 
   }
 });
 
-test("resume save acknowledgement holds subsequent questions and retains the uploaded file", async () => {
-  const f = fixture(["file", "text"]);
-  try {
-    const upload = w.JobsAshbySavedControls.upload(f.nodes[0], () => {
-      Object.defineProperty(f.nodes[0], "files", {
-        value: [new w.File(["synthetic"], "fixture.pdf")],
+test(
+  "resume save acknowledgement holds subsequent questions and retains the uploaded file",
+  { timeout: 5000 },
+  async () => {
+    const f = fixture(["file", "text"]);
+    const probe = w.chrome.runtime.sendMessage;
+    const waiting = Promise.withResolvers();
+    let pendingReads = 0;
+    w.chrome.runtime.sendMessage = async (message) => {
+      const reply = await probe(message);
+      if (reply.data.state === "saving" && ++pendingReads === 2)
+        waiting.resolve();
+      return reply;
+    };
+    try {
+      const upload = w.JobsAshbySavedControls.upload(f.nodes[0], () => {
+        Object.defineProperty(f.nodes[0], "files", {
+          value: [new w.File(["synthetic"], "fixture.pdf")],
+        });
+        f.nodes[0].dispatchEvent(new w.Event("change", { bubbles: true }));
       });
-      f.nodes[0].dispatchEvent(new w.Event("change", { bubbles: true }));
-    });
-    const answer = chooseAnswer(f.nodes[1], "Synthetic question");
-    await until(() => f.pending.length === 1);
-    assert.equal(f.nodes[1].value, "");
-    f.pending.shift()();
-    assert.equal(await upload, undefined);
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await answer);
-    assert.deepEqual(f.server, {
-      "field-0": "fixture.pdf",
-      "field-1": "Synthetic question",
-    });
-  } finally {
-    f.close();
-  }
-});
+      const answer = chooseAnswer(f.nodes[1], "Synthetic question");
+      await waiting.promise;
+      assert.deepEqual(f.calls, ["field-0"]);
+      assert.equal(f.nodes[1].value, "");
+      f.pending.shift()();
+      assert.equal(await upload, undefined);
+      await until(() => f.pending.length === 1);
+      f.pending.shift()();
+      assert.ok(await answer);
+      assert.deepEqual(f.server, {
+        "field-0": "fixture.pdf",
+        "field-1": "Synthetic question",
+      });
+    } finally {
+      f.close();
+    }
+  },
+);
 test("a rejected upload returns a hold and prevents subsequent writes", async () => {
   const f = fixture(["file", "text"]);
   try {
@@ -551,7 +585,7 @@ test("a rejected upload returns a hold and prevents subsequent writes", async ()
     });
     await until(() => f.pending.length === 1);
     f.pending.shift()();
-    assert.ok((await upload).hold);
+    assert.equal((await upload).phase, "resume-save-unconfirmed");
     assert.equal(await chooseAnswer(f.nodes[1], "Must not start"), null);
     assert.equal(f.nodes[1].value, "");
     assert.equal(f.calls.length, 1);

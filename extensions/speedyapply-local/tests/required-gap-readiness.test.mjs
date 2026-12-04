@@ -12,6 +12,7 @@ const codes = await readCustomModules([
   "profile-answers",
   "dom-wait",
   "control-fields",
+  "ashby-saved-controls",
   "workday-controls",
   "review-presenter",
   "ai-review",
@@ -44,6 +45,7 @@ function setup(
     events = [],
     requests = [],
     phases = [];
+  const waiting = Promise.withResolvers();
   let clicks = 0;
   w.JobsDiagnostics = { note: (...args) => events.push(args) };
   w.JobsPageSession = { root: () => root, profile: () => profile };
@@ -83,7 +85,7 @@ function setup(
     w.setTimeout = (callback, delay, ...args) =>
       schedule(
         () => {
-          if (delay === 50 && (!delayed || repeat)) {
+          if ((delay === 50 || delay === 200) && (!delayed || repeat)) {
             delayed = true;
             offset += 3000;
             onWake();
@@ -100,6 +102,7 @@ function setup(
     events,
     requests,
     phases,
+    waiting: waiting.promise,
     delayPoll,
     clicks: () => clicks,
     run: (options = {}) =>
@@ -110,7 +113,10 @@ function setup(
         selector: "#next",
         autoConfirm: true,
         resolveAnswers: async () => [],
-        setMessage: (phase) => phases.push(phase),
+        setMessage: (phase) => {
+          phases.push(phase);
+          if (phase === "waiting-form") waiting.resolve();
+        },
         ...options,
       }),
     close: () => w.close(),
@@ -135,49 +141,68 @@ test("a late readiness callback still sends a stable required checkbox gap to AI
   }
 });
 
-test("parallel hidden forms finish discovering gaps after several throttled busy polls", async () => {
-  const pages = Array.from({ length: 6 }, () => setup());
-  try {
-    await Promise.all(
-      pages.map(async (h, index) => {
+test(
+  "parallel hidden forms resume on load completion in their own order, with one answer request each",
+  { timeout: 15000 },
+  async () => {
+    const pages = Array.from({ length: 8 }, (_, index) =>
+      setup(index % 2 ? reasons : ""),
+    );
+    try {
+      const tasks = pages.map((h) => {
         Object.defineProperty(h.w.document, "visibilityState", {
           value: "hidden",
         });
-        const spinner = h.w.document.createElement("div");
-        spinner.setAttribute("aria-busy", "true");
-        h.root.append(spinner);
-        assert.equal(h.reader.state().pageBusy, true);
-        let wakes = 0;
-        h.delayPoll(() => {
-          if (++wakes === 3 + index) spinner.remove();
-        }, true);
-        await h.run();
+        h.root.setAttribute("aria-busy", "true");
+        return h.run();
+      });
+      await Promise.all(pages.map((h) => h.waiting));
+      // Advance the clock independently of the page. All previous wall-clock
+      // deadlines have expired and half of the forms have yet to mount fields.
+      for (const h of pages) {
+        const now = h.w.Date.now.bind(h.w.Date);
+        h.w.Date.now = () => now() + 120000;
+        assert.equal(h.requests.length, 0);
+        assert.equal(h.w.JobsAIReview.pending(), false);
+      }
+      for (const index of [7, 2, 0, 6, 3, 1, 5, 4]) {
+        const h = pages[index];
+        if (!h.root.querySelector("fieldset")) h.root.innerHTML = reasons;
+        h.root.removeAttribute("aria-busy");
+        await tasks[index];
         assert.equal(h.requests.length, 1);
         assert.equal(h.requests[0].fields[0].type, "select-multiple");
         assert.equal(h.clicks(), 0);
-      }),
-    );
-  } finally {
-    pages.forEach((h) => h.close());
-  }
-});
+      }
+    } finally {
+      pages.forEach((h) => {
+        h.w.JobsAutomatic.cancel(h.root);
+        h.close();
+      });
+    }
+  },
+);
 
-test("a persistently busy hidden form still stops without requesting answers", async () => {
-  const h = setup();
-  try {
-    Object.defineProperty(h.w.document, "visibilityState", { value: "hidden" });
-    h.root.insertAdjacentHTML("beforeend", '<div aria-busy="true"></div>');
-    let wakes = 0;
-    h.delayPoll(() => wakes++, true);
-    const settled = await h.reader.settle({ pending: () => true });
-    assert.equal(settled, null);
-    assert(wakes > 2 && wakes <= 13);
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
+test(
+  "cancelling a page that remains busy releases the wait and leaves its gaps open",
+  { timeout: 3000 },
+  async () => {
+    const h = setup();
+    try {
+      h.root.setAttribute("aria-busy", "true");
+      const task = h.run();
+      await h.waiting;
+      h.w.JobsAutomatic.cancel(h.root);
+      assert.equal(await task, false);
+      h.root.removeAttribute("aria-busy");
+      assert.equal(h.requests.length, 0);
+      assert.equal(h.w.JobsAIReview.pending(), false);
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  },
+);
 
 test("an Oracle picker loading its own value does not starve unrelated questions", async () => {
   const h = setup(
@@ -207,115 +232,87 @@ test("an Oracle picker loading its own value does not starve unrelated questions
   }
 });
 
-for (const scenario of ["required", "invalid-optional", "optional-only"])
-  test(`readiness timeout leaves valid optional blanks out of review: ${scenario}`, async () => {
+test(
+  "when a busy page becomes ready, only current unanswered fields reach the answer service",
+  { timeout: 5000 },
+  async () => {
     const h = setup(
-      `<label>Website<input id="website"></label>
-       <label>Extra details<textarea id="details"></textarea></label>
-       <fieldset><legend>Preferred session</legend>
-         <label><input type="radio" name="session" value="a">Session A</label>
-         <label><input type="radio" name="session" value="b">Session B</label>
-       </fieldset>
-       ${scenario === "optional-only" ? "" : `<label>Availability<input id="gap" ${scenario === "required" ? "required" : 'aria-invalid="true"'}></label>`}
-       <div aria-busy="true"></div>`,
+      '<label>Availability<input id="edit" required></label><label>Notes<input id="optional"></label><label>Preferred team<input id="answer" required></label>',
       "https://jobs.ashbyhq.com/fixture/role/application",
     );
     try {
-      h.delayPoll();
-      assert.equal(await h.run(), false);
-      assert.equal(h.requests.length, 0);
-      assert.equal(h.clicks(), 0, "a busy page still cannot continue");
-      const review = h.w.JobsAIReview.remoteState(h.root);
-      const expected = scenario === "optional-only" ? [] : ["Availability"];
-      const rows = h.reader.scan();
-      assert.deepEqual(
-        Array.from(
-          review?.items || [],
-          (item) =>
-            rows.find((row) => row.public.id === item.fieldId).public.question,
-        ),
-        expected,
-      );
-      for (const row of rows.filter((row) => row.node.id !== "gap")) {
-        assert.equal(row.public.required, false);
-        assert.equal(row.node.hasAttribute("data-jobs-ai-review"), false);
-        assert.equal(h.w.JobsFormPipeline.outcome(row.node).review, undefined);
-      }
-    } finally {
-      h.close();
-    }
-  });
-
-for (const unconfirmed of [false, true])
-  test(`an unsettled gap names ${unconfirmed ? "an unconfirmed earlier save" : "the readiness timeout"}`, async () => {
-    const h = setup(
-      `<label>Availability<input id="gap" required></label><div aria-busy="true"></div>`,
-      "https://jobs.ashbyhq.com/fixture/role/application",
-    );
-    // The site never confirmed an earlier answer's save (Ashby holds later
-    // writes until it does); everything else on the page is unchanged.
-    const create = h.w.JobsControlFields.create;
-    h.w.JobsControlFields.create = (...args) => {
-      const reader = create(...args);
-      if (unconfirmed) reader.verify = async () => false;
-      return reader;
-    };
-    try {
-      h.delayPoll();
-      assert.equal(await h.run(), false);
-      assert.equal(h.requests.length, 0);
-      const gap = h.w.document.getElementById("gap");
-      assert.equal(
-        h.w.JobsFormPipeline.outcome(gap).reason,
-        unconfirmed ? "page_unconfirmed" : "readiness_timeout",
-      );
+      const send = h.w.chrome.runtime.sendMessage;
+      h.w.chrome.runtime.sendMessage = async (message) => {
+        if (message.type !== "jobs:auto-answers") return send(message);
+        h.requests.push(message);
+        return {
+          data: {
+            answers: message.fields.map((field) =>
+              confirmedAnswer(field, {
+                fieldId: field.fieldId,
+                state: "answer",
+                value: "Platform",
+                source: "ai",
+                needsConfirmation: true,
+              }),
+            ),
+          },
+        };
+      };
+      h.root.setAttribute("aria-busy", "true");
+      const task = h.run({
+        action: "fill",
+        autoConfirm: false,
+        resolveAnswers: async (fields) =>
+          fields.flatMap((field, index) =>
+            field.required
+              ? []
+              : [{ index, status: "omit", reason: "optional_skipped" }],
+          ),
+      });
+      await h.waiting;
+      h.root.querySelector("#edit").value = "Operator entry";
+      h.root.removeAttribute("aria-busy");
+      await task;
+      assert.equal(h.root.querySelector("#edit").value, "Operator entry");
+      assert.equal(h.requests.length, 1);
+      assert.equal(h.requests[0].fields.length, 1);
+      assert.match(h.requests[0].fields[0].question, /Preferred team/);
+      assert.equal(h.root.querySelector("#answer").value, "Platform");
       assert.equal(h.clicks(), 0);
+      assert.equal(
+        h.root.querySelector("#optional").hasAttribute("data-jobs-ai-review"),
+        false,
+      );
     } finally {
       h.close();
     }
-  });
+  },
+);
 
-for (const [name, body] of [
-  ["reasons", reasons],
-  ["veteran", veteran],
-])
-  test(`a busy ${name} form exposes its required gap for manual review after timeout`, async () => {
-    const h = setup(body);
-    try {
-      h.root.insertAdjacentHTML("beforeend", '<div aria-busy="true"></div>');
-      h.delayPoll();
-      assert.equal(await h.run(), false);
-      assert.equal(
-        h.requests.length,
-        0,
-        "no AI request from an unsettled form",
-      );
-      assert.equal(h.w.JobsAIReview.pending(), true);
-      assert.equal(h.phases.at(-1), "ai-review");
-      const review = h.w.JobsAIReview.remoteState(h.root);
-      assert.equal(review.items.length, 1);
-      assert.equal(review.items[0].fieldId, h.reader.scan()[0].public.id);
-      const card = h.w.document.getElementById("jobs-ai-review").shadowRoot;
-      assert.equal(card.querySelector("[data-group='pending']").hidden, false);
-      assert.equal(card.querySelector(".answer").textContent, "待补充");
-      assert.equal(
-        card.querySelector(".question").textContent,
-        h.reader.scan()[0].public.question,
-      );
-      assert.equal(await h.w.JobsAIReview.confirm(), true);
-      assert.equal(h.w.JobsAIReview.pending(), false);
-      assert.equal(h.w.JobsAIReview.remoteState(h.root), null);
-      assert.equal(h.phases.at(-1), "review-unconfirmed");
-      assert.equal(
-        h.clicks(),
-        0,
-        "acknowledging an empty card cannot continue",
-      );
-      assert.equal(h.reader.scan()[0].public.filled, false);
-    } finally {
-      h.close();
-    }
-  });
+test("an unconfirmed save stops the page without assigning failures to unrelated fields", async () => {
+  const h = setup(
+    '<div data-field-path="already"><label>Saved item<input required value="Present"></label></div><label>Availability<input required></label>',
+    "https://jobs.ashbyhq.com/fixture/role/application",
+  );
+  try {
+    const send = h.w.chrome.runtime.sendMessage;
+    let reads = 0;
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type !== "jobs:ashby-commit") return send(message);
+      reads++;
+      return { data: { state: "rejected" } };
+    };
+    assert.equal(await h.run(), false);
+    assert(reads > 0);
+    assert.equal(h.phases.at(-1), "page-save-unconfirmed");
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
 
 test("a field changed during a delayed poll is reviewed without sending the obsolete question to AI", async () => {
   const h = setup();
@@ -324,7 +321,8 @@ test("a field changed during a delayed poll is reviewed without sending the obso
       h.root.querySelector("legend").textContent = "New required question*";
     });
     assert.equal(await h.run(), false);
-    assert.equal(h.requests.length, 0);
+    assert.equal(h.requests.length, 1);
+    assert.match(h.requests[0].fields[0].question, /New required question/);
     assert.equal(h.w.JobsAIReview.pending(), true);
     assert.equal(
       h.w.document

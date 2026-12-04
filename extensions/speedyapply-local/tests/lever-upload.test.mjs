@@ -112,7 +112,8 @@ for (const failure of ["failure", "cancel", "detached"])
       await f.w.JobsDOMWait.until(() => uploads === 1, { timeout: 500 });
       if (failure === "cancel") live = false;
       if (failure === "detached") f.uploadInput.remove();
-      f.show("working", false);
+      // A newly reported error can arrive before the stale spinner is cleared.
+      f.show("working", failure === "failure");
       f.show("failure", true);
       const result = await pending;
       assert(result.hold);
@@ -123,18 +124,47 @@ for (const failure of ["failure", "cancel", "detached"])
     }
   });
 
-test("a stale upload success does not outrank current parsing, and timeout is a hold", async () => {
+test("an explicitly working parser continues past probe timeouts with one upload", async () => {
+  const f = fixture();
+  try {
+    f.show("success", true);
+    let uploads = 0,
+      settled = false;
+    const upload = f.w
+      .awaitUpload(
+        f.uploadInput,
+        () => {
+          uploads++;
+          f.begin();
+          return f.uploadInput;
+        },
+        markers,
+        { timeout: 25 },
+      )
+      .then((result) => {
+        settled = true;
+        return result;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(settled, false);
+    f.show("working", false);
+    f.show("success", true);
+    assert.equal(await upload, f.uploadInput);
+    assert.equal(uploads, 1);
+  } finally {
+    f.close();
+  }
+});
+
+test("an idle parser without a fresh receipt remains unconfirmed", async () => {
   const f = fixture();
   try {
     f.show("success", true);
     const result = await f.w.awaitUpload(
       f.uploadInput,
-      () => {
-        f.show("working", true);
-        return f.uploadInput;
-      },
+      () => f.uploadInput,
       markers,
-      { timeout: 30 },
+      { timeout: 25 },
     );
     assert(result.hold);
     assert.equal(f.requests.length, 0);

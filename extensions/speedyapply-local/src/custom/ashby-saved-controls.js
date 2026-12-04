@@ -77,27 +77,34 @@ export function initializeAshbySavedControls() {
   ) {
     if (phase !== "upload-start" && !value(node)) return true;
     const before = value(node),
+      file = node.files?.[0],
       url = node.ownerDocument.location.href;
-    let result;
-    try {
-      result = (
-        await chrome.runtime.sendMessage({
-          type: "jobs:ashby-commit",
-          path: node
-            .closest("[data-field-path]")
-            .getAttribute("data-field-path"),
-          phase,
-        })
-      )?.data;
-    } catch {
-      result = { state: "unavailable" };
-    }
-    const ok =
-      result?.state === "confirmed" &&
+    canProceed = JobsPageActions.guard(canProceed);
+    const current = () =>
       node.isConnected &&
       node.ownerDocument.location.href === url &&
       value(node) === before &&
+      node.files?.[0] === file &&
       JobsPageActions.live(canProceed);
+    let result;
+    try {
+      const path = node
+        .closest("[data-field-path]")
+        .getAttribute("data-field-path");
+      while (current()) {
+        result = (
+          await chrome.runtime.sendMessage({
+            type: "jobs:ashby-commit",
+            path,
+            phase,
+          })
+        )?.data;
+        if (result?.state !== "saving") break;
+      }
+    } catch {
+      result = { state: "unavailable" };
+    }
+    const ok = result?.state === "confirmed" && current();
     if (phase === "saved" || !ok)
       states.set(node, { value: before, ok, status: result?.state });
     JobsDiagnostics?.note(
@@ -153,8 +160,12 @@ export function initializeAshbySavedControls() {
     },
     verify,
     async upload(node, run) {
-      if (!node.closest("[data-field-path]"))
-        return { hold: "Attachment save cannot be verified" };
+      const hold = {
+        hold: "Attachment save not confirmed",
+        phase: "resume-save-unconfirmed",
+        waitForAttachment: true,
+      };
+      if (!node.closest("[data-field-path]")) return hold;
       if (
         await transaction(node, async () => {
           if (!(await verify(node, { phase: "upload-start" }))) return false;
@@ -164,7 +175,7 @@ export function initializeAshbySavedControls() {
         })
       )
         return;
-      return { hold: "Attachment save not confirmed" };
+      return hold;
     },
     async chooseFrom(node, pick, { canProceed = () => true } = {}) {
       canProceed = JobsPageActions.guard(canProceed);

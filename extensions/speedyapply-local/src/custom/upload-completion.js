@@ -30,23 +30,31 @@ export async function awaitUpload(
       ? markers.success(scope)
       : shown(markers.success);
   const before = receipt();
+  let priorFailure = shown(markers.failure);
   let started = false;
   const result = await run();
   if (result?.hold) return result;
-  const outcome = await JobsDOMWait.until(
-    () => {
-      if (!live()) return { hold: "Attachment upload interrupted" };
-      if (shown(markers.working)) {
-        started = true;
-        return null;
-      }
-      if (shown(markers.failure)) return { hold: "Attachment upload failed" };
-      const after = receipt();
-      if (!after) started = true;
-      return after && (started || after !== before) ? { ready: true } : null;
-    },
-    { root: scope, timeout },
-  );
+  const observe = () => {
+    if (!live()) return { hold: "Attachment upload interrupted" };
+    const working = shown(markers.working);
+    const failed = shown(markers.failure);
+    if (failed && (!working || !priorFailure))
+      return { hold: "Attachment upload failed" };
+    if (!failed) priorFailure = false;
+    if (working) {
+      started = true;
+      return null;
+    }
+    const after = receipt();
+    if (!after) started = true;
+    return after && (started || after !== before) ? { ready: true } : null;
+  };
+  let outcome;
+  do {
+    outcome = await JobsDOMWait.until(observe, { root: scope, timeout });
+    // Only observe the upload already started. An explicitly active parser
+    // can outlive any single check; an idle site without a receipt is a hold.
+  } while (!outcome && live() && shown(markers.working));
   return outcome?.ready
     ? result
     : outcome || { hold: "Attachment upload not confirmed" };

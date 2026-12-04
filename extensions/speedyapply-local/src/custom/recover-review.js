@@ -1,6 +1,12 @@
 import { createReviewRecovery } from "./review-recovery.js";
 import { optionalBlank } from "./completion-issues.js";
 
+// Older builds kept page waits as needs-input cards with these exact reasons.
+const legacyPageWait = new Set([
+  "页面一直没有稳定，插件没有写这道题，请手动填写。",
+  "前面有答案网站还没确认保存，插件暂停写入这道题。请先在网页上检查前面的题。",
+]);
+
 export async function restoreReview(
   root,
   operation,
@@ -26,15 +32,30 @@ export async function restoreReview(
         add(row, options);
     },
     context,
+    resume,
   );
 }
 
 // Recovery reads the website's current values. It never fills or navigates.
-export function recoverReview(reader, add, context = new Map()) {
+export function recoverReview(
+  reader,
+  add,
+  context = new Map(),
+  resume = false,
+) {
   for (const row of reader.scan()) {
     // Older runs may have marked optional blanks as needing input. Drop that
     // stale review state without writing a value or approving a saved answer.
-    if (optionalBlank(row.public)) {
+    const old = context.get(row.node);
+    const waiting =
+      resume &&
+      !row.public.filled &&
+      !row.public.invalid &&
+      row.node.getAttribute("data-jobs-ai-review") === "needs-input" &&
+      old?.recoveryShape &&
+      old.source === "unknown" &&
+      legacyPageWait.has(old.reason);
+    if (waiting || optionalBlank(row.public)) {
       row.node.removeAttribute("data-jobs-ai-review");
       row.node.removeAttribute("data-jobs-review-pending");
       continue;
@@ -51,7 +72,7 @@ export function recoverReview(reader, add, context = new Map()) {
         needsConfirmation:
           row.node.getAttribute("data-jobs-ai-review") !== "filled",
         needsInput: !row.public.filled,
-        ...context.get(row.node),
+        ...old,
       });
       row.node.removeAttribute("data-jobs-review-pending");
     }

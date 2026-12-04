@@ -190,7 +190,11 @@ for (const scenario of ["filled", "no-profile-skills", "no-matching-options"]) {
     mountReviewPanel(w);
     const until = w.JobsDOMWait.until;
     w.JobsDOMWait.until = (read, options = {}) =>
-      until(read, { ...options, timeout: 120 });
+      until(read, {
+        ...options,
+        timeout:
+          options?.timeout == null ? null : Math.min(options.timeout, 120),
+      });
     const doc = w.document,
       input = doc.querySelector("input");
     let host;

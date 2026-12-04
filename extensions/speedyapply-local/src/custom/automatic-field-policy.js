@@ -12,6 +12,8 @@ export const submissionStopPhases = new Set([
 ]);
 const retainedFailurePhases = new Set([
   "plugin-error",
+  "page-save-unconfirmed",
+  "resume-save-unconfirmed",
   "profile-unavailable",
   "review-unconfirmed",
 ]);
@@ -38,6 +40,8 @@ export const stoppedPhases = new Set([
   "complete-manually",
   "review-unconfirmed",
   "unsupported-fields",
+  "resume-save-unconfirmed",
+  "page-save-unconfirmed",
   "plugin-error",
   ...completionPhases,
 ]);
@@ -110,14 +114,8 @@ export function reviewFailure(code) {
     unrecognized_question: "尚未获得可用回答，请补充或重试。",
     draft_unavailable: "文字草稿未生成，请重试。",
   };
-  // Left unwritten while the page was not ready: still the person's to fill.
-  const pending = {
-    readiness_timeout: "页面一直没有稳定，插件没有写这道题，请手动填写。",
-    page_unconfirmed:
-      "前面有答案网站还没确认保存，插件暂停写入这道题。请先在网页上检查前面的题。",
-  };
   return {
-    reason: messages[code] || pending[code] || "缺少作答所需的资料。",
+    reason: messages[code] || "缺少作答所需的资料。",
     failure: !!messages[code],
     failureLabel:
       code === "control_failure"
@@ -126,16 +124,6 @@ export function reviewFailure(code) {
           ? "未获得可用回答"
           : "",
   };
-}
-
-// Unsettled gaps are shown without writing answers or weakening navigation.
-// An earlier answer whose save the site never confirmed holds every later
-// write (Ashby): name that rather than a readiness timeout.
-export async function gapReason(reader, canProceed, assertCurrent) {
-  assertCurrent();
-  const saved = await reader.verify(canProceed);
-  assertCurrent();
-  return saved ? "readiness_timeout" : "page_unconfirmed";
 }
 
 // A saved answer confirmed before the Profile's answer content changed comes

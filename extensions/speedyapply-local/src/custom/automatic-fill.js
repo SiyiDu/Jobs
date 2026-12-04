@@ -53,7 +53,6 @@ import {
   stoppedPhases,
   retainRunFailure,
   createAttemptReader,
-  gapReason,
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
 let initialized = false;
@@ -143,6 +142,7 @@ export function initializeAutomaticFill() {
                 "ai-thinking",
                 "ai-filling",
                 "checking",
+                "waiting-form",
                 "profile-unavailable",
                 "human-verification-submit",
               ].includes(page.phase)
@@ -559,6 +559,13 @@ export function initializeAutomaticFill() {
         canProceed,
       });
       const { current, assertCurrent, stamp } = operation;
+      const onWaiting = () => setMessage("waiting-form");
+      async function waitForLoad() {
+        if (!(await reader.waitForLoad(current, operation.signal, onWaiting))) {
+          assertCurrent();
+          throw Error("网页加载中断，请检查网页提示");
+        }
+      }
       bindCorpusPage(root, profile, reader, () => review);
       const drafts = createDraftReview?.(
         root,
@@ -1053,6 +1060,7 @@ export function initializeAutomaticFill() {
         setMessage("in-progress");
         const fillStep = resume ? repairOnResume : fill;
         if (fillStep && !recover) {
+          await waitForLoad();
           note(
             "auto_adapter_fill_started",
             null,
@@ -1070,7 +1078,9 @@ export function initializeAutomaticFill() {
           if (filled?.hold) {
             hold = {
               reason: String(filled.hold).slice(0, 80),
-              phase: filled.manualReview ? "complete-manually" : "plugin-error",
+              phase:
+                filled.phase ||
+                (filled.manualReview ? "complete-manually" : "plugin-error"),
             };
             note("auto_fill_held", null, hold.reason);
             // A live parser can still replace contact/history values. Wait for
@@ -1436,6 +1446,7 @@ export function initializeAutomaticFill() {
             // before this step can navigate.
             flow.move("scanning");
             assertCurrent();
+            await waitForLoad();
             const written = await fillByRules();
             assertCurrent();
             flow.move("scanning");
@@ -1469,15 +1480,17 @@ export function initializeAutomaticFill() {
               target: action === "fill" ? undefined : target,
               canProceed: current,
               pending,
+              signal: operation.signal,
+              onWaiting,
               beforeReady,
             });
-            if (!settled) {
-              const reason = await gapReason(reader, current, assertCurrent);
-              for (const row of reader.scan().filter(pending))
-                leave(row, reason);
-              if (needsReview()) break;
-              throw Error("页面尚未就绪，请检查校验提示和继续按钮");
+            assertCurrent();
+            if (settled?.blocked) {
+              flow.block();
+              setMessage(settled.blocked);
+              return false;
             }
+            if (!settled) throw Error("页面尚未就绪，请检查校验提示和继续按钮");
             if (!settled.pending) {
               prepared = settled.state.ready ? settled : null;
               break;

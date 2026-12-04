@@ -558,7 +558,10 @@ test("actual questionnaire leaves a dropdown without options unanswered, with di
   };
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
-    until(read, { ...options, timeout: 20 });
+    until(read, {
+      ...options,
+      timeout: options?.timeout == null ? null : Math.min(options.timeout, 20),
+    });
   const resolve = async (questions) => {
     assert.deepEqual(JSON.parse(JSON.stringify(questions[0].options)), []);
     return [];

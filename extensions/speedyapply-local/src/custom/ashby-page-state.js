@@ -241,6 +241,14 @@ export async function readAshbyCommit(
         error.checkVisibility?.({ visibilityProperty: true }) !== false
       )
         return { state: "invalid" };
+      // A probe ending cannot reject an outstanding save. The content-side
+      // owner decides whether the same operation still needs its receipt.
+      if (
+        mutation?.loading === true ||
+        (file?.disabled &&
+          window[Symbol.for("jobs.ashby.upload-observations.v1")]?.has(entry))
+      )
+        return { state: "saving" };
       return { state: "timeout" };
     }
     await new Promise((resolve) => setTimeout(resolve, 40));

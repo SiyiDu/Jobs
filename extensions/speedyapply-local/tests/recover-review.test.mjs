@@ -56,3 +56,42 @@ test("recovery discards stale optional blank cards while retaining answers and r
     false,
   );
 });
+
+test("only a resumed, unchanged blank with verified legacy wait metadata re-enters autofill", () => {
+  const reason = "页面一直没有稳定，插件没有写这道题，请手动填写。";
+  for (const resume of [true, false]) {
+    const doc = new JSDOM("<form></form>").window.document;
+    const rows = [],
+      context = new Map();
+    for (const [id, filled, meta] of [
+      ["timeout", false, { reason, recoveryShape: "same", source: "unknown" }],
+      [
+        "choice",
+        false,
+        { reason: "请你选择", recoveryShape: "same", source: "unknown" },
+      ],
+      ["edited", true, { reason, recoveryShape: "same", source: "unknown" }],
+      ["unverified", false, { reason, source: "unknown" }],
+    ]) {
+      const node = doc.createElement("input");
+      node.id = id;
+      node.setAttribute("data-jobs-ai-review", "needs-input");
+      rows.push({ node, public: { required: true, filled } });
+      context.set(node, meta);
+    }
+    const retained = [];
+    recoverReview(
+      { scan: () => rows },
+      (row) => retained.push(row.node.id),
+      context,
+      resume,
+    );
+    assert.deepEqual(
+      retained,
+      resume
+        ? ["choice", "edited", "unverified"]
+        : ["timeout", "choice", "edited", "unverified"],
+    );
+    assert.equal(rows[0].node.hasAttribute("data-jobs-ai-review"), !resume);
+  }
+});

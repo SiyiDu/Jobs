@@ -1534,6 +1534,36 @@ export function initializeControlFields() {
         }
         return found;
       }
+      const loadingSelector = '[aria-busy="true"],[role="progressbar"]';
+      function loadingControls(scope) {
+        if (!scope) return [];
+        const controls = [...scope.querySelectorAll(loadingSelector)];
+        if (scope.matches?.(loadingSelector)) controls.unshift(scope);
+        return controls.filter(visible);
+      }
+      const pageLoader = (node) => !platform.loadingField?.(node);
+      // A reported load belongs to the page, never to an unanswered question.
+      // Read only the loading indicators while waiting, including on a form
+      // whose actual fields have not mounted yet.
+      async function waitForLoad(canProceed, signal, onWaiting) {
+        const scope = root();
+        const live = () =>
+          !signal?.aborted &&
+          JobsPageActions.live(canProceed) &&
+          scope &&
+          scope === root() &&
+          scope.isConnected &&
+          visible(scope);
+        const busy = () => loadingControls(scope).some(pageLoader);
+        if (!live()) return false;
+        if (!busy()) return true;
+        onWaiting?.();
+        await JobsDOMWait.until(() => !live() || pageFailure() || !busy(), {
+          root: scope,
+          signal,
+        });
+        return live() && !pageFailure();
+      }
       function state({ review = false, next = false } = {}) {
         const scope = root(),
           rows = scan();
@@ -1553,11 +1583,7 @@ export function initializeControlFields() {
             (completion(row.public) === "required-empty" &&
               (!next || row.public.supported || row.public.type === "file")),
         );
-        const loading = [
-          ...(scope?.querySelectorAll(
-            '[aria-busy="true"],[role="progressbar"]',
-          ) || []),
-        ].filter(visible);
+        const loading = loadingControls(scope);
         const busy = loading.length > 0;
         const unsupported = rows.some(
           (row) => blocksCompletion(row.public) && !invalid.includes(row),
@@ -1582,7 +1608,7 @@ export function initializeControlFields() {
           errors,
           invalid,
           busy,
-          pageBusy: loading.some((node) => !platform.loadingField?.(node)),
+          pageBusy: loading.some(pageLoader),
           failure,
           verification,
           blockers,
@@ -1609,14 +1635,22 @@ export function initializeControlFields() {
           canProceed = /** @type {() => boolean} */ (() => true),
           timeout = 2500,
           pending,
+          signal,
+          onWaiting,
           beforeReady,
           onVerification,
-        } = /** @type {{review?:boolean, next?:boolean, selector?:string, target?:HTMLButtonElement|HTMLInputElement, canProceed?:()=>boolean, timeout?:number, pending?:(row:ReturnType<typeof scan>[number])=>boolean, beforeReady?:()=>unknown, onVerification?:()=>Promise<boolean>}} */ ({}),
+        } = /** @type {{review?:boolean, next?:boolean, selector?:string, target?:HTMLButtonElement|HTMLInputElement, canProceed?:()=>boolean, timeout?:number, pending?:(row:ReturnType<typeof scan>[number])=>boolean, signal?:AbortSignal, onWaiting?:()=>void, beforeReady?:()=>unknown, onVerification?:()=>Promise<boolean>}} */ ({}),
       ) {
         canProceed = JobsPageActions.guard(canProceed);
         // Reconcile a previously pending save before using cached completion.
         // This reads acknowledgements only; it never retries the write.
-        if (!(await verify(canProceed))) return null;
+        if (!(await verify(canProceed)))
+          return pending
+            ? {
+                state: state({ review, next }),
+                blocked: "page-save-unconfirmed",
+              }
+            : null;
         const quietMs = 200;
         let deadline = Date.now() + timeout;
         let previous = "",
@@ -1634,20 +1668,67 @@ export function initializeControlFields() {
               !node.disabled &&
               node.getAttribute("aria-disabled") !== "true",
           );
-        const fingerprintOf = (current) =>
-          stableStringify(current.rows.map((row) => [row.public, row.raw]));
-        while (JobsPageActions.live(canProceed) && root() && visible(root())) {
+        const fingerprintOf = (rows) =>
+          stableStringify(rows.map((row) => [row.public, row.raw]));
+        const live = () =>
+          JobsPageActions.live(canProceed) && root() && visible(root());
+        while (live()) {
           const current = state({ review, next });
           reads++;
           if (current.failure) return null;
+          if (pending && current.pageBusy) {
+            if (!(await waitForLoad(canProceed, signal, onWaiting)))
+              return null;
+            previous = "";
+            since = Date.now();
+            deadline = since + timeout;
+            reads = 0;
+            continue;
+          }
+          if (pending && current.rows.some(pending)) {
+            // Discovery waits on the questions we can act on. An unrelated
+            // field changing or a background timer waking late is not an answer.
+            let shape = null,
+              stableSince = 0,
+              notified = false;
+            const started = Date.now();
+            let first = current;
+            const result = await JobsDOMWait.until(
+              () => {
+                if (!live()) return { stopped: true };
+                const observed = first || state({ review, next });
+                first = null;
+                if (observed.failure) return { stopped: true };
+                if (observed.pageBusy) return { rescan: true };
+                const fields = observed.rows.filter(pending);
+                if (!fields.length) return { rescan: true };
+                const now = Date.now();
+                const key = fingerprintOf(fields);
+                if (key === shape && now - stableSince >= quietMs)
+                  return { state: observed, pending: true };
+                if (key !== shape) stableSince = now;
+                shape = key;
+                if (!notified && now - started >= timeout) {
+                  notified = true;
+                  onWaiting?.();
+                }
+                return null;
+              },
+              { root: root(), signal, interval: quietMs },
+            );
+            if (!result || result.stopped) return null;
+            if (result.pending) return result;
+            // Loading resumed or the last candidate disappeared. Re-evaluate
+            // the page before authorizing any write or navigation.
+            previous = "";
+            since = Date.now();
+            deadline = since + timeout;
+            reads = 0;
+            continue;
+          }
           const buttons = buttonsNow();
-          const fingerprint = fingerprintOf(current);
-          const gaps = !!pending && current.rows.some(pending);
-          if (
-            (current.verification.pending ||
-              current.phase === "email-verification") &&
-            !gaps
-          ) {
+          const fingerprint = fingerprintOf(current.rows);
+          if (current.verification.pending || current.phase === "email-verification") {
             // Field discovery is complete. Let the run show any answer or
             // draft review before waiting for verification at final submit.
             if (pending) return { state: current, pending: false };
@@ -1662,19 +1743,16 @@ export function initializeControlFields() {
           // An empty intermediate render is no more authoritative than a filled
           // one. Both must survive the same quiet interval before acting.
           if (
-            (gaps ? current.pageBusy : current.busy) ||
+            current.busy ||
             fingerprint !== previous ||
-            (!gaps &&
-              (!current.ready ||
-                ((selector || target) && buttons.length !== 1)))
+            !current.ready ||
+            ((selector || target) && buttons.length !== 1)
           ) {
             since = Date.now();
             previous = fingerprint;
           } else if (Date.now() - since >= quietMs) {
             // A throttled tab may wake past the deadline. This current read
-            // matched the last one: gaps still go to supplementation and a
-            // ready page still passes the authorization barrier below.
-            if (gaps) return { state: current, pending: true };
+            // matched the last one and still passes authorization below.
             // Async authorization belongs inside the readiness barrier. Its
             // result cannot authorize a DOM snapshot that changed while waiting.
             // Network authorization has its own timeout. Its elapsed time must
@@ -1693,7 +1771,7 @@ export function initializeControlFields() {
                 verifiedButtons = buttonsNow();
               if (
                 !verified.ready ||
-                fingerprintOf(verified) !== fingerprint ||
+                fingerprintOf(verified.rows) !== fingerprint ||
                 verifiedButtons.length !== buttons.length ||
                 verifiedButtons[0] !== buttons[0]
               ) {
@@ -1718,16 +1796,9 @@ export function initializeControlFields() {
           }
           // One throttled sleep can outlast the budget: read a changed page again.
           if (Date.now() >= deadline && reads > 2) break;
-          const backgroundGap = gaps && doc.visibilityState === "hidden";
-          const sleeping = Date.now();
           await new Promise((resolve) =>
             doc.defaultView.setTimeout(resolve, 50),
           );
-          // A late callback gives us only one observation of a background form.
-          // Charge at most one quiet interval for that sleep. Persistent loading
-          // still exhausts the budget; a late wake never makes a field writable.
-          if (backgroundGap)
-            deadline += Math.max(0, Date.now() - sleeping - quietMs);
         }
         if (JobsPageActions.live(canProceed) && root() && visible(root())) {
           const blocked = state({ review, next });
@@ -1769,6 +1840,7 @@ export function initializeControlFields() {
               readOptions,
               visible,
               state,
+              waitForLoad,
               settle,
               verify,
               pageFailure,
@@ -1782,6 +1854,7 @@ export function initializeControlFields() {
               response,
               visible,
               state,
+              waitForLoad,
               settle,
               verify,
               pageFailure,

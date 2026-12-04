@@ -87,7 +87,10 @@ function fixture(t) {
   scripts.forEach((code) => w.eval(code));
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
-    until(read, { ...options, timeout: Math.min(options?.timeout || 50, 50) });
+    until(read, {
+      ...options,
+      timeout: options?.timeout == null ? null : Math.min(options.timeout, 50),
+    });
   const reader = w.JobsControlFields.create(doc, () => root, { write: true });
   return {
     w,

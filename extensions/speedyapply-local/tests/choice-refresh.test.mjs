@@ -91,7 +91,10 @@ function fixture(
   automatic.forEach((code) => w.eval(code));
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
-    until(read, { ...options, timeout: Math.min(options?.timeout || 50, 50) });
+    until(read, {
+      ...options,
+      timeout: options?.timeout == null ? null : Math.min(options.timeout, 50),
+    });
   return {
     ...f,
     root,
