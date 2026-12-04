@@ -1728,7 +1728,10 @@ export function initializeControlFields() {
           }
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current.rows);
-          if (current.verification.pending || current.phase === "email-verification") {
+          if (
+            current.verification.pending ||
+            current.phase === "email-verification"
+          ) {
             // Field discovery is complete. Let the run show any answer or
             // draft review before waiting for verification at final submit.
             if (pending) return { state: current, pending: false };
