@@ -61,7 +61,11 @@ async function leverRunApplication({
   autofillSettings.saveApplications &&
     jobsWaitForConfirmation("lever").then(leverRecordApplication);
 }
-async function leverFillApplication(profile, canProceed, captureResumePrefill) {
+async function leverFillApplication(
+  profile,
+  canProceed = () => true,
+  captureResumePrefill = (upload) => upload(),
+) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const upload = await section(
