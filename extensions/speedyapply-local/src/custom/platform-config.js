@@ -886,7 +886,7 @@ export function initializePlatformConfig() {
       avature: {
         root: "form.tpt_wizard",
         nextXPath:
-          "//form[contains(concat(' ',normalize-space(@class),' '),' tpt_wizard ')]//button[@name='next' and normalize-space(.)='Continue']",
+          "//form[contains(concat(' ',normalize-space(@class),' '),' tpt_wizard ')]//button[(@name='next' and normalize-space(.)='Continue') or (@type='submit' and contains(concat(' ',normalize-space(@class),' '),' nextButton ') and normalize-space(.)='Next')]",
         records: ".datasetField",
         row: ".datasetField__row:not(.datasetField__row--sample)",
         add: ".action--add",
@@ -1324,9 +1324,22 @@ export function initializePlatformConfig() {
       fieldScope: (node) => node.closest(".datasetField__row"),
       question(node, grouped, ctx) {
         const field = node.closest(".fieldSpec");
-        return (
-          ctx.textOnly(field?.querySelector(".WizardFieldLabel")) || undefined
-        );
+        const title = field?.querySelector(".WizardFieldLabel");
+        if (title?.matches(".WizardEmptyLabel")) {
+          const prompt = field?.querySelector(".WizardFieldDescription");
+          if (ctx.visible(prompt)) return ctx.textOnly(prompt) || undefined;
+        }
+        return ctx.textOnly(title) || undefined;
+      },
+      errorSummary(scope, ctx) {
+        // Avature can reject the step without marking any surviving controls.
+        const banner =
+          scope &&
+          find(
+            scope.ownerDocument,
+            "//*[self::p or self::span or self::div or @role='alert'][starts-with(normalize-space(.), 'There are some errors, please correct them.')]",
+          ).findLast(ctx.visible);
+        return { nodes: banner ? [banner] : [], titles: [] };
       },
       questionContext(row) {
         const entry = row.node.closest(".datasetField__row");

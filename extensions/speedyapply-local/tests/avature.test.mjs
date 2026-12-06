@@ -472,3 +472,164 @@ test("an end of attendance or a future day this month does not supply a year rec
   );
   assert.equal(f.w.avatureField(f.root, "University").value, "Graduated today");
 });
+
+test("Avature advances through its Next button only when enabled and there is no visible registration prompt", async (t) => {
+  const f = fixture(
+    t,
+    `<div hidden><input type="password" autocomplete="new-password"></div>
+     <button class="nextButton WizardButtonPrimary" type="submit" name="step-2">Next</button>`,
+  );
+  const { w, root } = f;
+  const next = root.querySelector("button");
+  const runs = [];
+  w.jobsWaitForCssNodes = async () => [root];
+  w.jobsReportJobTitle = () => {};
+  w.JobsAutomatic = { advance: async (options) => runs.push(options) };
+  const run = (autoClickNextPage) =>
+    w.avatureRunApplication({
+      getProfile: async () => ({}),
+      setMessage: () => {},
+      autofillSettings: { autoClickNextPage },
+    });
+  await run(true);
+  await run(false);
+  root.querySelector("div").hidden = false;
+  await run(true);
+  next.textContent = "Submit";
+  await run(true);
+  assert.deepEqual(
+    runs.map(({ action, stopBefore, target }) => [action, stopBefore, target]),
+    [
+      ["next", "next", next],
+      ["fill", "next", next],
+      ["fill", undefined, next],
+      ["fill", undefined, null],
+    ],
+  );
+  next.name = "next";
+  next.textContent = "Continue";
+  assert.equal(w.JobsPlatformConfig.navigation(f.doc, "avature", "next"), next);
+});
+
+test("Avature Personal Info fills typed contact facts, distinct employment rows and enrollment", async (t) => {
+  const yesNo = (label) =>
+    field(
+      label,
+      '<select class="WizardFieldInput"><option value="">Select</option><option>Yes</option><option>No</option></select>',
+    );
+  const job = `<fieldset class="datasetField__row">${native("Employer")}${native("Position title")}${yesNo("Current position?")}${native("Start date", "month")}${native("End date", "month")}</fieldset>`;
+  const f = fixture(
+    t,
+    [
+      native("Mobile phone number", "tel"),
+      native("Home phone number", "tel"),
+      native("Professional site URL (i.e. LinkedIn)"),
+      field(
+        "Home country *",
+        '<select><option value="">Select</option><option>United States</option></select>',
+      ),
+      field(
+        "Home state/province",
+        '<select><option value="">Select</option><option>California</option></select>',
+      ),
+      native("Home city"),
+      native("Home zip code/postal code"),
+      `<div class="datasetField">${job}${job}</div>`,
+      `<div class="datasetField"><fieldset class="datasetField__row">
+      ${field("Degree", '<select class="WizardFieldInput"><option value="">Select</option><option>Bachelor\'s Degree</option></select>')}
+      ${field('University/School <span aria-hidden="true">Select an option</span>', "<div hidden><input></div>")}
+      ${field("Major", "<div hidden><input></div>")}
+      ${yesNo("Did you graduate?")}${yesNo("Are you actively pursuing this degree?")}
+    </fieldset></div>`,
+    ].join(""),
+  );
+  const { w, root } = f;
+  const school = w.avatureField(root, "University/School");
+  const major = w.avatureField(root, "Major");
+  w.avatureField(root, "Degree").addEventListener("change", () => {
+    school.parentElement.hidden = major.parentElement.hidden = false;
+  });
+  const jobs = [
+    {
+      company: "First Employer",
+      jobTitle: "Developer",
+      currentlyWorkHere: false,
+      startDate: "2021-02",
+      endDate: "2023-03",
+    },
+    {
+      company: "Second Employer",
+      jobTitle: "Analyst",
+      currentlyWorkHere: true,
+      startDate: "2024-05",
+    },
+  ];
+  const profile = {
+    jobData: jobs,
+    contactData: { phoneDeviceType: "Mobile", phoneNumber: "4155550101" },
+    websiteData: { linkedin: "https://www.linkedin.com/in/example" },
+    addressData: {
+      city: "Example City",
+      state: "CA",
+      country: "US",
+      postalCode: "94103",
+    },
+    educationData: [
+      {
+        school: "Example University",
+        degree: "Bachelor of Science",
+        fieldOfStudy: "Physics",
+        currentlyAttending: true,
+      },
+    ],
+  };
+  const book = w.JobsFormPipeline.ledger(root);
+  const outcome = await w.JobsFormPipeline.within({ root, ledger: book }, () =>
+    w.avatureFillApplication(profile, root),
+  );
+  assert.equal(outcome, undefined);
+  for (const [label, value] of [
+    ["Mobile phone number", "4155550101"],
+    ["Home phone number", ""],
+    ["Professional site URL (i.e. LinkedIn)", profile.websiteData.linkedin],
+    ["Home country", "United States"],
+    ["Home state/province", "California"],
+    ["Home city", "Example City"],
+    ["Home zip code/postal code", "94103"],
+    ["Degree", "Bachelor's Degree"],
+    ["University/School", "Example University"],
+    ["Major", "Physics"],
+    ["Did you graduate?", "No"],
+    ["Are you actively pursuing this degree?", "Yes"],
+  ])
+    assert.equal(w.avatureField(root, label).value, value, label);
+  const rows = root.querySelectorAll(".datasetField__row");
+  assert.equal(w.avatureField(rows[0], "Current position?").value, "No");
+  assert.equal(w.avatureField(rows[0], "End date").value, "2023-03");
+  assert.equal(w.avatureField(rows[1], "Current position?").value, "Yes");
+  assert.equal(w.avatureField(rows[1], "End date").value, "");
+});
+
+test("Avature reads a description-only radio prompt and holds for a visible step error", (t) => {
+  const f = fixture(
+    t,
+    `<div class="fieldSpec fieldSpec--label--hidden isRequired">
+    <fieldset><legend class="requiredField WizardEmptyLabel WizardFieldLabel" hidden>*</legend>
+      <div class="WizardFieldDescription">Would you like to receive recruiting updates?</div>
+      <div class="WizardFieldInput"><input type="radio" name="community" id="yes" value="yes"><label for="yes">Yes</label></div>
+      <div class="WizardFieldInput"><input type="radio" name="community" id="no" value="no" checked><label for="no">No</label></div>
+    </fieldset></div>`,
+  );
+  assert.equal(
+    f.reader.scan()[0].public.question,
+    "Would you like to receive recruiting updates?",
+  );
+  assert.equal(f.reader.state().ready, true);
+  const error = f.doc.createElement("div");
+  error.innerHTML =
+    "There are some errors, please correct them. <a>Show details</a><ul hidden><li>Field rejected</li></ul>";
+  f.root.before(error);
+  assert.equal(f.reader.state().phase, "form-error");
+  error.hidden = true;
+  assert.equal(f.reader.state().ready, true);
+});
