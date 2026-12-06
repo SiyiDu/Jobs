@@ -1,6 +1,10 @@
 import { answerDescription } from "./field-description.js";
 import { continuation } from "./continuation.js";
-import { completionPhase, nativeValidationError } from "./completion-issues.js";
+import {
+  completionPhase,
+  nativeValidationError,
+  optionalBlank,
+} from "./completion-issues.js";
 import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
 import { readEmailVerification } from "./email-verification.js";
@@ -1090,6 +1094,18 @@ export function initializeControlFields() {
           fresh.public.conditional.active !== true
         )
           throw Error("Field condition is not active");
+        if (
+          value === "" &&
+          options.replace &&
+          optionalBlank({ ...fresh.public, filled: false }) &&
+          plainText(fresh.node)
+        ) {
+          const result = await writeText(fresh.node, value, { canProceed });
+          const after = read(fresh) || replacement(fresh);
+          if (!result || !after || !optionalBlank(after.public))
+            throw Error("Input was not cleared");
+          return result;
+        }
         let failure;
         const result = await chooseSpec(
           row.node,

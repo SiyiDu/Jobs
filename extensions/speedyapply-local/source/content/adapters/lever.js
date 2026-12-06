@@ -53,21 +53,24 @@ async function leverRunApplication({
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.lever.submit,
-        fill: (current) => leverFillApplication(profile, current),
+        fill: (current, captureResumePrefill) =>
+          leverFillApplication(profile, current, captureResumePrefill),
       });
     },
   );
   autofillSettings.saveApplications &&
     jobsWaitForConfirmation("lever").then(leverRecordApplication);
 }
-async function leverFillApplication(profile, canProceed = () => true) {
+async function leverFillApplication(profile, canProceed, captureResumePrefill) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const upload = await section(
     `resume`,
     () =>
       profile.resumeData?.resumeBase64 &&
-      jobsUploadResume(profile.resumeData, `#resume-upload-input`),
+      captureResumePrefill(() =>
+        jobsUploadResume(profile.resumeData, `#resume-upload-input`),
+      ),
   );
   if (upload?.hold) return upload;
   await section(`contact`, () => leverFillContact(profile));

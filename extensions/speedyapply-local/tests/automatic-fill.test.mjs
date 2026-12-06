@@ -155,6 +155,84 @@ test("applicant instructions on the page and question allow ordinary autofill", 
   }
 });
 
+for (const [scenario, expected] of [
+  ["ended", ""],
+  ["late parser", ""],
+  ["current", "Current Labs"],
+  ["preexisting", "Former Labs"],
+  ["operator", "Former Labs"],
+  ["unconfirmed upload", "Former Labs"],
+]) {
+  test(`resume parsing reconciles optional current employment: ${scenario}`, async () => {
+    const h = setup(
+      '<input name="org">',
+      async () => assert.fail("Current employment should be handled locally"),
+      { url: "https://jobs.lever.co/example/role/apply" },
+    );
+    try {
+      h.profile.jobData = [
+        { company: "Former Labs", currentlyWorkHere: false },
+        ...(scenario === "current"
+          ? [{ company: "Current Labs", currentlyWorkHere: true }]
+          : []),
+      ];
+      const input = h.w.document.querySelector('[name="org"]');
+      if (scenario === "preexisting") input.value = "Former Labs";
+      const result = await h.run({
+        action: "fill",
+        stopBefore: "submit",
+        fill: (_current, captureResumePrefill) =>
+          captureResumePrefill(async () => {
+            await Promise.resolve();
+            if (scenario === "late parser")
+              h.w.setTimeout(() => (input.value = "Former Labs"), 60);
+            else input.value = "Former Labs";
+            if (scenario === "operator")
+              h.w.JobsFormPipeline.ledgerFor(input.form).take(input, "user");
+            return scenario === "unconfirmed upload" ? null : input;
+          }),
+      });
+      assert.equal(input.value, expected);
+      assert.equal(
+        result,
+        ["ended", "late parser", "current"].includes(scenario),
+      );
+      assert.equal(h.clicks(), 0);
+      assert.equal(h.calls(), 0);
+    } finally {
+      h.close();
+    }
+  });
+}
+
+test("the review can clear a former company from an optional text field", async () => {
+  const h = setup(
+    '<label>Current company<input value="Former Labs"></label>',
+    async () => assert.fail("Current employment should be handled locally"),
+  );
+  try {
+    h.profile.jobData = [{ company: "Former Labs", currentlyWorkHere: false }];
+    assert.equal(await h.run({ action: "fill", stopBefore: "submit" }), false);
+    const form = h.w.document.querySelector("form");
+    const review = h.w.JobsAIReview.remoteState(form);
+    const [item] = review.items;
+    const result = await h.w.JobsAIReview.remoteAnswer(
+      form,
+      review.id,
+      item.itemId,
+      { value: "", version: item.version },
+      () => true,
+    );
+    assert.equal(result.ok, true, result.error);
+    assert.equal(form.querySelector("input").value, "");
+    assert.equal(h.saved.length, 0);
+    assert.equal(await h.w.JobsAIReview.confirm(), true);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 for (const [label, former, action = "submit"] of [
   ["Current company", true],
   ["Current company", true, "fill"],

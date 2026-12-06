@@ -16,6 +16,7 @@ import { JobsOperator } from "./operator-state.js";
 import {
   completionIssues,
   completionIssueLabels,
+  optionalBlank,
   verificationIssue,
 } from "./completion-issues.js";
 import {
@@ -989,6 +990,14 @@ export function initializeAiReview() {
         if (!current() || !after) throw Error("页面已变化，请核对当前题目。");
         if (after.public.invalid)
           throw Error("网页未接受这个答案，请检查该题。");
+        if (payload.value === "") {
+          if (!optionalBlank(after.public))
+            throw Error("网页未保留空白，请核对当前题目。");
+          reviewed(after);
+          item.omitted = true;
+          JobsAnswerMemory?.discardReview?.([node]);
+          return { ok: true };
+        }
         if (
           origin === "person" &&
           own.reader.response(after)?.response !== item.originalResponse
