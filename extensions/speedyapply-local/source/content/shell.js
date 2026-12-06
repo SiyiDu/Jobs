@@ -32,6 +32,7 @@ import {
 import {
   receiptSite,
   isCandidateReceiptPage,
+  leverReceiptJobUrl,
 } from "../../src/custom/receipt-sites.js";
 
 const postingHeading =
@@ -605,9 +606,10 @@ export async function startPage(
   const structuredForm =
     route?.selector && JobsPlatformConfig.root(document, route.id);
   const receiptOnly =
-    receiptJobUrl(location.href) &&
-    !structuredForm &&
-    (!route?.inlineReceipt || detectApplicationReceipt(document));
+    leverReceiptJobUrl(location.href, "already-received") ||
+    (receiptJobUrl(location.href) &&
+      !structuredForm &&
+      (!route?.inlineReceipt || detectApplicationReceipt(document)));
   if (receiptOnly || candidateReceipt) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);

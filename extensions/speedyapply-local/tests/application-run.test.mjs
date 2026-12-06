@@ -261,7 +261,11 @@ test("Lever's receipt retains the Jobs application and another posting clears it
     await realApplicationRun(2, listing + "/thanks", "read"),
     before,
   );
-  const unrelated = listing.replace("97f4f811", "97f4f812") + "/thanks";
+  const duplicate = listing + "/already-received?ms=1700000000000";
+  assert.deepEqual(await realApplicationRun(2, duplicate, "read"), before);
+  const unrelated = duplicate.replace("97f4f811", "97f4f812");
+  assert.equal(await finishApplication(2, unrelated), false);
+  assert.equal(await finishApplication(2, duplicate), true);
   assert.equal((await applicationRun(2, unrelated, "read")).fromJobs, false);
 });
 

@@ -746,6 +746,41 @@ test("packaged JazzHR confirmation reports the receipt without starting the fill
   }
 });
 
+test("packaged Lever already-received page reports the prior application without starting autofill", async (t) => {
+  const url =
+    "https://jobs.lever.co/fixture/123/already-received?ms=1700000000000";
+  const h = await fixture(t, {
+    url,
+    html: `<div class="posting-page">
+      <div class="message message-warning"><strong>Your application was already submitted.</strong></div>
+    </div>`,
+    saveApplications: true,
+    initialRun: "started",
+  });
+  const messages = () => h.sent.filter((m) => m.type === "jobs:panel-status");
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => messages().at(-1)?.phase === "already-applied",
+      { timeout: 3000 },
+    ),
+  );
+  assert.equal(messages().at(-1).text, "网站显示已申请过");
+  assert.equal(messages().at(-1).canFill, false);
+  assert.equal(messages().at(-1).submissionUrl, url);
+  assert(
+    !h.sent.some((m) =>
+      [
+        "getAutofillConfig",
+        "jobs:tab-profile",
+        "jobs:control-register",
+        "saveApplication",
+        "jobs:applied-status-observed",
+        "jobs:submitted-notice-observed",
+      ].includes(m.type),
+    ),
+  );
+});
+
 test("packaged Ashby duplicate replaces waiting status without saving a new application", async (t) => {
   const h = await fixture(t, {
     url: "https://jobs.ashbyhq.com/fixture/123/application",

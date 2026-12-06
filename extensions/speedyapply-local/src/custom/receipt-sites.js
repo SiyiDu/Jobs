@@ -70,11 +70,13 @@ export function avatureCareerApplyLink(source, target) {
   );
 }
 
-export function leverReceiptJobUrl(value) {
+export function leverReceiptJobUrl(value, outcome = "thanks") {
   const url = parsed(value);
   if (!url || !/^jobs(?:\.[a-z]+)?\.lever\.co$/.test(url.hostname)) return "";
-  const match = url.pathname.match(/^(\/[^/]+\/[^/]+)\/thanks\/?$/);
-  return match ? url.origin + match[1] : "";
+  const match = url.pathname.match(
+    /^(\/[^/]+\/[^/]+)\/(thanks|already-received)\/?$/,
+  );
+  return match?.[2] === outcome ? url.origin + match[1] : "";
 }
 
 export function breezyReceiptJobUrl(value) {

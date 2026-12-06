@@ -3,6 +3,7 @@ import {
   receiptPosting,
   jazzhrPosting,
   icimsReceiptJobUrl,
+  leverReceiptJobUrl,
   workdayReceiptMatchesAttempt,
   oracleCandidateRoute,
   receiptMatchesAttempt,
@@ -178,7 +179,17 @@ function icimsReceiptQuote(doc, selector, pattern) {
   return "";
 }
 
-export function ashbyAlreadyApplied(doc) {
+export function detectDuplicateApplication(doc) {
+  if (leverReceiptJobUrl(doc.URL, "already-received")) {
+    for (const node of doc.querySelectorAll(
+      ".posting-page .message.message-warning > strong",
+    )) {
+      const quote = text(node);
+      if (/^Your application was already submitted[.!]?$/i.test(quote))
+        return { quote, node };
+    }
+    return null;
+  }
   if (
     doc.location?.origin !== "https://jobs.ashbyhq.com" ||
     !/^\/[^/]+\/[^/]+\/application\/?$/.test(doc.location.pathname)

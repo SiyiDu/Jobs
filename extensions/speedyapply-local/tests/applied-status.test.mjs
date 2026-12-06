@@ -141,6 +141,37 @@ test("Ashby duplicate requires an explicit visible result on the application rou
   }
 });
 
+test("Lever's already-received warning confirms a past application without saving a new receipt", async (t) => {
+  const posting = "https://jobs.eu.lever.co/fixture/123";
+  const duplicate = posting + "/already-received?ms=1700000000000";
+  const quote = "Your application was already submitted.";
+  const warning = `<div class="message message-warning"><strong>${quote}</strong></div>`;
+  const html = (body) => `<div class="posting-page">${body}</div>`;
+  for (const [href, body] of [
+    [duplicate, "<h1>Application already received</h1>"],
+    [duplicate, `<div hidden>${warning}</div>`],
+    [duplicate, `<div class="job-description">${warning}</div>`],
+    [duplicate, `<p>${quote}</p>`],
+    [posting + "/apply", warning],
+    [posting + "/thanks", warning],
+    [duplicate.replace("lever.co", "example.test"), warning],
+  ]) {
+    const h = page(t, html(body), href);
+    await tick();
+    assert.deepEqual(h.messages, [], href);
+    assert.deepEqual(h.sent, [], href);
+  }
+  const h = page(t, html(""), duplicate);
+  h.w.document.querySelector(".posting-page").innerHTML = warning;
+  await until(() => h.messages.at(-1) === "already-applied");
+  assert.equal(
+    h.w.JobsPlatformConfig.appliedStatus(h.w.document)?.quote,
+    quote,
+  );
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.confirmations(), 1);
+});
+
 test("Oracle's already-applied step confirms the existing tenant posting after the form disappears", async (t) => {
   const writes = [],
     lookups = [];

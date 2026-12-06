@@ -2,7 +2,7 @@ import { JobsControlFields } from "./control-fields.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { workdayReceiptPath } from "./receipt-sites.js";
-import { ashbyAlreadyApplied } from "./receipt-evidence.js";
+import { detectDuplicateApplication } from "./receipt-evidence.js";
 import { awaitUpload } from "./upload-completion.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
 import { oracleHost } from "./oracle-site.js";
@@ -1442,7 +1442,8 @@ export function initializePlatformConfig() {
       );
     }
     function appliedStatus(doc, platform = detect(doc).id) {
-      if (platform === "ashby") return ashbyAlreadyApplied(doc);
+      if (platform === "ashby" || platform === "lever")
+        return detectDuplicateApplication(doc);
       const config = structure[platform]?.appliedStatus;
       if (!config || !config.url.test(doc.location.pathname)) return null;
       // Mutation observers call this for every page change. Every receipt and

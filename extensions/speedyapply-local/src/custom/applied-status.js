@@ -6,6 +6,7 @@ import { JobsPageSession } from "./control-content.js";
 import { JobsAutomatic } from "./automatic-fill.js";
 import { detectApplicationReceipt } from "./application-receipts.js";
 import {
+  detectDuplicateApplication,
   detectReceiptEvidence,
   icimsReceiptFrame,
   oracleReceivedRow,
@@ -118,7 +119,7 @@ export function initializeAppliedStatus() {
   async function scan() {
     void scanNotice();
     if (stopped || pending) return;
-    const duplicate = JobsPlatformConfig.appliedStatus(document, "ashby");
+    const duplicate = detectDuplicateApplication(document);
     if (duplicate) {
       // This posting rejected a duplicate. Its earlier application may be
       // tracked under a different posting URL.

@@ -81,9 +81,9 @@ function scope(url) {
     };
   }
   const ukg = ultiproPosting(url);
-  const key = JobsJobMatch.key(
-    ukg || breezyReceiptJobUrl(url) || leverReceiptJobUrl(url) || url,
-  );
+  const lever =
+    leverReceiptJobUrl(url) || leverReceiptJobUrl(url, "already-received");
+  const key = JobsJobMatch.key(ukg || breezyReceiptJobUrl(url) || lever || url);
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
