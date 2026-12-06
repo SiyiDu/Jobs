@@ -205,6 +205,29 @@ for (const [scenario, expected] of [
   });
 }
 
+test("resume parsing cannot overwrite an edit made while awaiting review", async () => {
+  const h = setup(
+    '<label>Current company<input name="org"></label><label>Team<select required><option value="">Choose</option><option value="Platform">Platform</option></select></label>',
+    async ({ fields }) => fields.map((field) => reply(field, "Platform")),
+  );
+  try {
+    h.profile.jobData = [{ company: "Former Labs", currentlyWorkHere: false }];
+    const input = h.w.document.querySelector('[name="org"]');
+    await h.run({
+      action: "fill",
+      stopBefore: "submit",
+      fill: (_current, captureResumePrefill) =>
+        captureResumePrefill(() => ({})),
+    });
+    assert.equal(h.w.JobsAIReview.pending(), true);
+    input.value = "Former Labs";
+    await h.w.JobsAIReview.confirm();
+    assert.equal(input.value, "Former Labs");
+  } finally {
+    h.close();
+  }
+});
+
 test("the review can clear a former company from an optional text field", async () => {
   const h = setup(
     '<label>Current company<input value="Former Labs"></label>',

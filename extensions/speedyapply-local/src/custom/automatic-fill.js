@@ -1113,6 +1113,8 @@ export function initializeAutomaticFill() {
         }
       }
       function attachReview() {
+        // The active fill stops tracking direct page edits during review.
+        resumeEmploymentFields = [];
         operation.pause();
         // A navigation adopted later (adoptNavigation) is what confirming does.
         JobsAIReview.ready(approve, () => navigation?.()?.action || action, {
@@ -1546,7 +1548,10 @@ export function initializeAutomaticFill() {
                 round,
               }),
             );
-            if (needsReview() && !rows.some(pending)) break;
+            if (needsReview() && !rows.some(pending)) {
+              await reconcileResumeEmployment();
+              break;
+            }
             const settled = await reader.settle({
               review,
               next: action === "next",
