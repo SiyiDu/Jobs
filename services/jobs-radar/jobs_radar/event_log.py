@@ -4,6 +4,7 @@ import hmac
 import json
 import re
 import secrets
+import threading
 import time
 
 from .diagnostic_evidence import evidence, trace as validate_trace, decision as validate_decision, explain, evict_event
@@ -14,10 +15,13 @@ RETENTION_DAYS = 30
 MAX_RUNS = 2000
 MAX_BYTES = 160_000
 MAX_DEVICES = 50
-# Cleanup scans every archive under the write lock. Uploads from parallel
-# tabs must not each pay for it; one schedule per store, shared by instances.
+# Choosing what has expired can read every archive. Uploads from parallel tabs
+# must not each pay for it: one schedule per store, shared by instances. It
+# only reads; the writer's turn is taken for the deletions alone, in batches.
 CLEANUP_INTERVAL_MS = 10 * 60 * 1000
+REMOVE_BATCH = 100
 _cleaned = {}
+_schedule = threading.Lock()
 # Fixed reasons and event types only; exception text from parsers can echo input.
 SAFE_CODE = re.compile(r'[a-z][a-z0-9_]{0,59}')
 SAFE_REASON = re.compile(r'[A-Za-z][A-Za-z0-9 ;,.\[\]_-]{2,119}')
@@ -331,20 +335,46 @@ def save(c, device, items, now=None):
                   (key, device, item['url'], item['firstSeen'], item['lastSeen'], encoded(item)))
 
 
-def cleanup(c, now=None):
-    now = int(time.time() * 1000) if now is None else now
-    failed = "AND NOT EXISTS (SELECT 1 FROM corpus_failures f WHERE f.run_id=json_extract(data,'$.runId') AND f.resolved=0)" if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='corpus_failures'").fetchone() else ''
-    c.execute(f'''WITH ordinary AS (
-        SELECT id,last_seen FROM browser_diagnostic_history
-        WHERE id NOT IN (SELECT id FROM browser_diagnostic_pins)
+def _ordinary(c):
+    """The condition for a run nothing holds on to: no pin, no unresolved case,
+    no unresolved reported failure."""
+    failed = ("AND NOT EXISTS (SELECT 1 FROM corpus_failures f WHERE f.run_id=json_extract(data,'$.runId') AND f.resolved=0)"
+              if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='corpus_failures'").fetchone() else '')
+    return f"""id NOT IN (SELECT id FROM browser_diagnostic_pins)
           AND coalesce(json_array_length(json_extract(data,'$.caseRetention.unresolvedCaseIds')),0)=0
-          {failed}
-        ) DELETE FROM browser_diagnostic_history WHERE id IN (SELECT id FROM ordinary)
-        AND (last_seen<? OR id NOT IN (SELECT id FROM ordinary ORDER BY last_seen DESC,id DESC LIMIT ?))''',
-        (now - RETENTION_DAYS * 86400000, MAX_RUNS))
-    c.execute('''DELETE FROM browser_diagnostic_devices WHERE updated_at<? OR device NOT IN
-        (SELECT device FROM browser_diagnostic_devices ORDER BY updated_at DESC LIMIT ?)''',
-        (now - RETENTION_DAYS * 86400000, MAX_DEVICES))
+          {failed}"""
+
+
+def expired(c, now=None):
+    """What retention no longer keeps, as ([(run id, last_seen)], [(device, updated_at)]).
+
+    It only reads. An archive is opened only when its age or the number of
+    runs can make it expire, so the usual visit reads the few old ones."""
+    now = int(time.time() * 1000) if now is None else now
+    cutoff, ordinary = now - RETENTION_DAYS * 86400000, _ordinary(c)
+    runs = {(r['id'], r['last_seen']) for r in c.execute(
+        f'SELECT id,last_seen FROM browser_diagnostic_history WHERE last_seen<? AND {ordinary}', (cutoff,))}
+    if c.execute('SELECT count(*) FROM browser_diagnostic_history').fetchone()[0] > MAX_RUNS:
+        runs |= {(r['id'], r['last_seen']) for r in c.execute(f"""WITH ordinary AS (
+            SELECT id,last_seen FROM browser_diagnostic_history WHERE {ordinary})
+            SELECT id,last_seen FROM ordinary
+            WHERE id NOT IN (SELECT id FROM ordinary ORDER BY last_seen DESC,id DESC LIMIT ?)""", (MAX_RUNS,))}
+    devices = [(r['device'], r['updated_at']) for r in c.execute(
+        """SELECT device,updated_at FROM browser_diagnostic_devices WHERE updated_at<? OR device NOT IN
+        (SELECT device FROM browser_diagnostic_devices ORDER BY updated_at DESC LIMIT ?)""", (cutoff, MAX_DEVICES))]
+    return sorted(runs), devices
+
+
+def remove(c, runs=(), devices=()):
+    """Delete what expired() chose. A run or device seen again since then, and
+    a run that gained a pin, an unresolved case or a reported failure, stays."""
+    c.executemany(f'DELETE FROM browser_diagnostic_history WHERE id=? AND last_seen=? AND {_ordinary(c)}', runs)
+    c.executemany('DELETE FROM browser_diagnostic_devices WHERE device=? AND updated_at=?', devices)
+
+
+def cleanup(c, now=None):
+    """Choose and delete within one transaction, for a caller that already writes."""
+    remove(c, *expired(c, now))
 
 
 def pin(c, history_id, case_ref=None):
@@ -397,12 +427,27 @@ class Diagnostics:
 
     def maintain(self, now=None):
         now = self.clock() if now is None else now
-        last = _cleaned.get(str(self.store.path))
-        if last is not None and 0 <= now - last < CLEANUP_INTERVAL_MS:
-            return
-        with self.store.connect(True) as c:
-            cleanup(c, now)
-        _cleaned[str(self.store.path)] = now
+        key = str(self.store.path)
+        with _schedule:
+            last = _cleaned.get(key)
+            if last is not None and 0 <= now - last < CLEANUP_INTERVAL_MS:
+                return
+            _cleaned[key] = now  # parallel uploads find this interval taken
+        try:
+            with self.store.connect(read_only=True) as c:
+                runs, devices = expired(c, now)
+            # Other writers take their turns between batches.
+            for start in range(0, len(runs), REMOVE_BATCH):
+                with self.store.connect(True) as c:
+                    remove(c, runs[start:start + REMOVE_BATCH])
+            if devices:
+                with self.store.connect(True) as c:
+                    remove(c, devices=devices)
+        except BaseException:
+            with _schedule:
+                if _cleaned.get(key) == now:
+                    _cleaned.pop(key) if last is None else _cleaned.__setitem__(key, last)
+            raise
 
     def history(self, application_id=None):
         self.maintain()
