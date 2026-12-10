@@ -15,7 +15,7 @@ APOLOGY = r"(?:(?:we(?:'re| are) )?sorry[.!…,: -]*\s*)?"
 SUBJECT = r"(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: requested|(?: are|'re) (?:trying to apply for|applying for|looking for|interested in)))?"
 MESSAGES = {
     "page_missing": r"the page you are looking for (?:doesn't|does not) exist[.!]?",
-    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been closed|has been filled|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?|Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\.",
+    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been (?:closed|filled)|has expired|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?|Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\.",
     "applications_closed": (
         APOLOGY + rf"(?:(?:{SUBJECT} is )?no longer accepting applications|"
         rf"hiring for {SUBJECT} has been put on hold(?: at this time)?)[.!]?"
