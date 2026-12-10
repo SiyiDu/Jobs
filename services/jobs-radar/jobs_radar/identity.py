@@ -9,6 +9,21 @@ def identity(url: str) -> str:
     return key
 
 
+def source_identity(observation) -> str:
+    """A source row's job identity. A public link to a company's job board names
+    no posting, so that row is identified by its source and never merged by URL."""
+    from urllib.parse import urlsplit
+    from .job_match import job_key
+    url = observation.get('apply_url')
+    if url:
+        if key := job_key(url):
+            return key
+        parsed = urlsplit(url)
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError('Expected an identifiable public application URL')
+    return f"{observation['source']}:{observation['source_id']}"
+
+
 def stable_id(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
