@@ -38,6 +38,8 @@ def company_key(value):
                 r'[^.]+\.(?:icims\.com|eightfold\.ai|taleo\.net|avature\.net|pinpointhq\.com|bamboohr\.com|breezy\.hr|applytojob\.com|theresumator\.com|freshteam\.com)', host
                 ) and not re.match(r'^(?:www|jobs|careers|apply|app|ats)\.', host):
             tenant = host
+        elif kind == 'avature' and host == 'careers.mantech.com':
+            tenant = host
         elif kind == 'oracle' and re.fullmatch(r'[^.]+\.fa\.[^.]+\.oraclecloud\.com', host):
             tenant = host
         elif kind in {'microsoft','amd','tesla','tiktok','amazon','google','bytedance','apple','meta','greenhouse_custom'}:
