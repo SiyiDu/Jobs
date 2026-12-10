@@ -130,3 +130,10 @@ def test_newer_than_profile_compares_with_when_answer_content_last_changed():
     from jobs_radar.answer_context import context_records
     rows = [record(), record(key='later', context={**record()['context'], 'capturedAt': '2026-10-06T00:00:00Z'})]
     assert [r['newerThanProfile'] for r in context_records(rows, 'k', at(OTHER), SINCE)] == [False, True]
+
+
+def test_postings_on_one_avature_career_domain_share_an_employer_key():
+    first = job_key('https://careers.mantech.com/en_US/careers/JobDetail/Example/123')
+    second = job_key('https://careers.mantech.com/en_US/careers/Register?jobId=456')
+    assert first and second and first != second
+    assert company_key(first) == company_key(second) is not None
