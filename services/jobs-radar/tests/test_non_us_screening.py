@@ -6,7 +6,7 @@ import pytest
 from jobs_radar.board import Board
 from jobs_radar.geography import non_us_only
 from jobs_radar.luna_screening import ScreeningError, classify, public_input
-from jobs_radar.luna_screening import response_schema
+from jobs_radar.luna_screening import evidence_choices
 
 
 def test_ambiguous_state_country_code_cannot_be_used_as_foreign_only_evidence():
@@ -15,9 +15,7 @@ def test_ambiguous_state_country_code_cannot_be_used_as_foreign_only_evidence():
     source={'company':'Bosch','title':'Public Cloud Migration/Build Specialist','locations':['Telengana, IN']}
     row={'id':'canonical','kind':'newgrad','company':source['company'],'title':source['title'],'all_sources':[source]}
     assert public_input(row,'job_0')['foreign_only_confirmed'] is False
-    schema=response_schema({'job_0':row})
-    quotes=schema['properties']['jobs']['properties']['job_0']['properties']['evidence_quote']['enum']
-    assert quotes==[source['title']]
+    assert evidence_choices(row)==[source['title']]
 from jobs_radar.store import Store
 from test_store import observation
 
@@ -164,10 +162,13 @@ def test_model_receives_locations_and_geographic_evidence_has_its_own_reason(loc
     assert public_input(row,'job_0')['sources'][0]['locations']==locations
     def handler(request):
         payload=json.loads(request.content)
-        assert json.loads(payload['input'])[0]['locations']==locations
+        sent = json.loads(payload['input'])[0]
+        assert sent['locations']==locations
         assert 'source location' in payload['instructions']
+        choices = sent['evidence_choices']
+        evidence_index = choices.index('London, UK') if valid else len(choices)
         return httpx.Response(200,json={'status':'completed', 'output':[{'content':[{'type':'output_text',
-            'text':json.dumps({'jobs':{'job_0':{'decision':'trash','reason':'仅限英国','evidence_quote':'London, UK'}}})}]}]})
+            'text':json.dumps({'jobs':{'job_0':{'decision':'trash','reason':'仅限英国','evidence_index':evidence_index}}})}]}]})
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         if valid:
             decisions,_=classify(client,[row])

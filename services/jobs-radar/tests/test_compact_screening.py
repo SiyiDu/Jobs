@@ -27,7 +27,8 @@ def seed(tmp_path):
 
 def model(request):
     payload=json.loads(request.content);rows=json.loads(payload['input'])
-    result={'jobs':{r['id']:{'decision':'keep','reason':'岗位方向符合','evidence_quote':r['title']} for r in rows}}
+    result={'jobs':{r['id']:{'decision':'keep','reason':'岗位方向符合',
+                             'evidence_index':r['evidence_choices'].index(r['title'])} for r in rows}}
     return httpx.Response(200,json={'status':'completed','output':[{'content':[
         {'type':'output_text','text':json.dumps(result)}]}]})
 

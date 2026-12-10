@@ -91,9 +91,10 @@ def test_degree_evidence_crosses_provider_validation_and_board_write(tmp_path):
     row=board._rows('internship')[0]
     def provider(request):
         payload=json.loads(request.content)
-        sent=json.loads(payload['input'])[0]['sources'][0]
-        assert sent['degrees']==['PhD']
-        value={'jobs':{'job_0':{'decision':'trash','reason':'来源明确仅限博士','evidence_quote':'PhD'}}}
+        sent=json.loads(payload['input'])[0]
+        assert sent['sources'][0]['degrees']==['PhD']
+        evidence_index = sent['evidence_choices'].index('PhD')
+        value={'jobs':{'job_0':{'decision':'trash','reason':'来源明确仅限博士','evidence_index':evidence_index}}}
         jsonschema.validate(value,payload['text']['format']['schema'])
         return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':json.dumps(value)}]}]})
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
@@ -111,7 +112,9 @@ def test_mixed_degree_label_cannot_be_used_as_removal_evidence(tmp_path):
     row=board._rows('internship')[0]
     def provider(request):
         payload=json.loads(request.content)
-        value={'jobs':{'job_0':{'decision':'trash','reason':'Wrongly exclude mixed degrees','evidence_quote':'PhD'}}}
+        choices = json.loads(payload['input'])[0]['evidence_choices']
+        assert 'PhD' not in choices
+        value={'jobs':{'job_0':{'decision':'trash','reason':'Wrongly exclude mixed degrees','evidence_index':len(choices)}}}
         with pytest.raises(jsonschema.ValidationError):jsonschema.validate(value,payload['text']['format']['schema'])
         return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':json.dumps(value)}]}]})
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:

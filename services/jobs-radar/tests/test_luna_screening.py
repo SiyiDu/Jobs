@@ -12,10 +12,10 @@ from jobs_radar.store import Store
 from test_store import observation
 
 
-def setup_store(tmp_path):
+def setup_store(tmp_path, titles=('Software Engineer', 'Firmware Engineer')):
     s=Store(tmp_path/'luna.sqlite')
     rows=[{**observation(url='https://example.org/'+str(i)),'source_id':str(i),'source_url':'https://example.org/'+str(i),'title':title}
-          for i,title in enumerate(['Software Engineer','Firmware Engineer'])]
+          for i,title in enumerate(titles)]
     s.ingest('simplify:newgrad',rows,'seed',scoped_only=True)
     ScreeningProgress(s).initialize(time.time()-10)
     return s
@@ -25,7 +25,8 @@ def reply(rows,partial=False,bad_quote=False):
     if rows and rows[0]['id'].startswith('company_'):
         return {'status':'completed','output':[{'content':[{'type':'output_text','text':json.dumps({'companies':{r['id']:True for r in rows}})}]}]}
     jobs={r['id']:{'decision':'trash' if r['title']=='Firmware Engineer' else 'keep',
-           'reason':'Title-based occupation decision','evidence_quote':'Invented title' if bad_quote else r['title']} for r in rows}
+           'reason':'Title-based occupation decision',
+           'evidence_index':-1 if bad_quote else r['evidence_choices'].index(r['title'])} for r in rows}
     if partial:jobs=dict(list(jobs.items())[:1])
     return {'status':'completed','model':'gpt-6-luna','usage':{'input_tokens':10,'output_tokens':10},
             'output':[{'content':[{'type':'output_text','text':json.dumps({'jobs':jobs})}]}]}
@@ -175,6 +176,32 @@ def test_requested_schema_rejects_partial_batch_before_generation(tmp_path):
         return httpx.Response(200,json=full)
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert run(s,client=client)['status']=='complete'
+
+
+def test_quoted_source_text_does_not_break_strict_schema_or_alter_saved_evidence(tmp_path):
+    title = 'Software Engineer, "Data Platform"'
+    store = setup_store(tmp_path, (title, 'Firmware Engineer'))
+    original = ScreeningProgress(store).manage('begin')
+
+    def provider(request):
+        payload = json.loads(request.content)
+        rows = json.loads(payload['input'])
+        schema = payload['text']['format']['schema']
+        row = next(row for row in rows if row['title'] == title)
+        assert row['evidence_choices'] == [title]
+        fields = schema['properties']['jobs']['properties'][row['id']]['properties']
+        assert fields['evidence_index'] == {'type': 'integer', 'enum': [0]}
+        assert title not in str(schema)
+        response = reply(rows)
+        jsonschema.validate(json.loads(response['output'][0]['content'][0]['text']), schema)
+        return httpx.Response(200, json=response)
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        result = run(store, client=client)
+    assert result['run_id'] == original['id'] and result['status'] == 'complete'
+    reviewed = Board(store).list()['jobs']
+    assert [job['title'] for job in reviewed] == [title]
+    assert reviewed[0]['review']['evidence'][0]['quote'] == title
 
 
 @pytest.mark.parametrize('failure',['missing','foreign','extra','duplicate'])

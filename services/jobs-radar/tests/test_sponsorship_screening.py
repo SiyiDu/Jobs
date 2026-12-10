@@ -44,8 +44,9 @@ def test_provider_restriction_quote_can_be_validated_and_saved_for_internship(tm
     with store.connect(True) as c: c.execute('DELETE FROM job_screening')
     row=board._rows('internship')[0]
     def provider(request):
+        choices = json.loads(json.loads(request.content)['input'])[0]['evidence_choices']
         return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':json.dumps({'jobs':{'job_0':{
-            'decision':'trash','reason':'明确不提供签证支持','evidence_quote':s['sponsorship']}}})}]}]})
+            'decision':'trash','reason':'明确不提供签证支持','evidence_index':choices.index(s['sponsorship'])}}})}]}]})
     with httpx.Client(transport=httpx.MockTransport(provider)) as client: decisions,_=classify(client,[row])
     d=decisions[0]
     board.review(row['id'],'internship',d['decision'],d['reason_code'],d['reason'],[

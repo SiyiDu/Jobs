@@ -18,36 +18,37 @@ from .education import restriction as education_restriction
 MODEL = 'gpt-6-luna'
 from .screening_policy import POLICY, PROMPT
 
-DECISION_SCHEMA = {
-    'type':'object','properties':{'decision':{'type':'string','enum':['keep','trash']},
-                                'reason':{'type':'string'},'evidence_quote':{'type':'string'}},
-    'required':['decision','reason','evidence_quote'],'additionalProperties':False,
-}
+def evidence_choices(row):
+    sources = row['all_sources']
+    quotes = [source.get(field, '') for source in sources for field in ('title', 'description')]
+    if education := education_restriction(sources):
+        quotes.append(education[1])
+    if non_us_only(screening_locations(sources)):
+        quotes.extend(location for source in sources for location in source.get('locations', []))
+    if limited := restriction(sources):
+        quotes.append(limited[1])
+    return list(dict.fromkeys(quote for quote in quotes if isinstance(quote, str) and quote.strip()))
 
 
-def response_schema(references):
+def response_schema(choices_by_job):
     # Fixed required keys make an incomplete/foreign identity set invalid in
-    # Structured Outputs itself, instead of merely discovering it after billing.
-    properties={}
-    for ref in references:
-        schema=DECISION_SCHEMA
-        if isinstance(references,dict):
-            row=references[ref]
-            quotes=[s.get(field,'') for s in row['all_sources'] for field in ('title','description')]
-            education=education_restriction(row['all_sources'])
-            if education: quotes.append(education[1])
-            if non_us_only(screening_locations(row['all_sources'])):
-                quotes.extend(loc for s in row['all_sources'] for loc in s.get('locations',[]))
-            limited=restriction(row['all_sources'])
-            if limited: quotes.append(limited[1])
-            quotes=list(dict.fromkeys(q for q in quotes if isinstance(q,str) and q.strip()))
-            if quotes:
-                schema={**DECISION_SCHEMA,'properties':{**DECISION_SCHEMA['properties'],
-                    'evidence_quote':{'type':'string','enum':quotes}}}
-        properties[ref]=schema
+    # Structured Outputs. Quote text stays in the input because strict schema
+    # string literals reject characters that can occur in source text.
+    properties = {}
+    for ref, choices in choices_by_job.items():
+        properties[ref] = {
+            'type': 'object',
+            'properties': {
+                'decision': {'type': 'string', 'enum': ['keep', 'trash']},
+                'reason': {'type': 'string'},
+                'evidence_index': {'type': 'integer', 'enum': list(range(len(choices)))},
+            },
+            'required': ['decision', 'reason', 'evidence_index'],
+            'additionalProperties': False,
+        }
     return {'type':'object','properties':{'jobs':{
         'type':'object','properties':properties,
-        'required':list(references),'additionalProperties':False,
+        'required':list(choices_by_job),'additionalProperties':False,
     }},'required':['jobs'],'additionalProperties':False}
 
 
@@ -143,13 +144,19 @@ def classify(client, rows):
     # One short reference per (job, kind) row; copying long canonical IDs is
     # unnecessary, and one job can legitimately occur in both kind queues.
     references = {f'job_{index}':row for index,row in enumerate(rows)}
-    decoded,usage=request_output(client,PROMPT,[public_input(row,ref) for ref,row in references.items()],response_schema(references))
+    choices_by_job = {ref: evidence_choices(row) for ref, row in references.items()}
+    if not all(choices_by_job.values()):
+        raise ScreeningError('evidence_mismatch')
+    inputs = [{**public_input(row, ref), 'evidence_choices': choices_by_job[ref]}
+              for ref, row in references.items()]
+    decoded,usage=request_output(client,PROMPT,inputs,response_schema(choices_by_job))
     try:
         if not isinstance(decoded,dict) or set(decoded)!={'jobs'}: raise ScreeningError('provider_shape')
         decisions = decoded['jobs']
         if not isinstance(decisions, dict) or not all(isinstance(item,dict) and
-                set(item)=={'decision','reason','evidence_quote'} and
-                all(isinstance(item[k],str) for k in ('decision','reason','evidence_quote')) for item in decisions.values()):
+                set(item)=={'decision','reason','evidence_index'} and
+                isinstance(item['decision'], str) and isinstance(item['reason'], str) and
+                type(item['evidence_index']) is int for item in decisions.values()):
             raise ScreeningError('provider_shape')
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         if isinstance(exc, ScreeningError): raise
@@ -161,7 +168,11 @@ def classify(client, rows):
         item=decisions[ref]
         if item['decision'] not in {'keep','trash'} or not item['reason'].strip() or len(item['reason'])>1200:
             raise ScreeningError('decision_invalid')
-        quote=item['evidence_quote'].strip()
+        choices = choices_by_job[ref]
+        index = item['evidence_index']
+        if not 0 <= index < len(choices):
+            raise ScreeningError('evidence_mismatch')
+        quote = choices[index].strip()
         title_quote = any(quote in source.get('title','') for source in row['all_sources'])
         description_quote = any(quote == source.get('description') for source in row['all_sources'])
         education = education_restriction(row['all_sources'])
@@ -177,7 +188,8 @@ def classify(client, rows):
         # The code names the kind of evidence: a structured degrees, location or
         # sponsorship field, or a title or description the model judged; the
         # model's reason says which removal rule applies.
-        checked.append({**item,'id':row['id'],'kind':row['kind'],
+        checked.append({'decision': item['decision'], 'reason': item['reason'], 'evidence_quote': quote,
+                        'id':row['id'],'kind':row['kind'],
                         'reason_code':'phd' if education_quote else sponsored[2] if restriction_quote else 'non_us_only' if geographic
                         else 'off_target_role'})
     return checked, usage
