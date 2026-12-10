@@ -7,4 +7,4 @@ After=docker.service
 Type=oneshot
 WorkingDirectory=/home/ubuntu/siyi/jobs-radar
 ExecStart=/bin/bash /home/ubuntu/siyi/jobs-radar/deploy/backup.sh
-TimeoutStartSec=5min
+TimeoutStartSec=20min
