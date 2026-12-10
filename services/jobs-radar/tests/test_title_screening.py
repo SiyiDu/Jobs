@@ -30,7 +30,7 @@ def luna(removed, calls=None):
         if calls is not None: calls.extend(r['title'] for r in rows)
         jobs={r['id']:{'decision':'trash' if r['title'] in removed else 'keep',
                        'reason':'标题所述岗位属于初筛排除类别' if r['title'] in removed else '岗位方向符合',
-                       'evidence_quote':r['title']} for r in rows}
+                       'evidence_index':r['evidence_choices'].index(r['title'])} for r in rows}
         return httpx.Response(200,json={'status':'completed','output':[{'content':[
             {'type':'output_text','text':json.dumps({'jobs':jobs})}]}]})
     return httpx.Client(transport=httpx.MockTransport(handler))

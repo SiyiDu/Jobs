@@ -57,8 +57,11 @@ def test_available_description_is_transmitted_and_can_support_model_evidence():
     assert public_input(row,'job_0')['sources'][0]['description']==description
     def provider(request):
         payload=json.loads(request.content)
-        assert description in payload['text']['format']['schema']['properties']['jobs']['properties']['job_0']['properties']['evidence_quote']['enum']
-        value={'jobs':{'job_0':{'decision':'trash','reason':'Primary occupation is support','evidence_quote':description}}}
+        choices = json.loads(payload['input'])[0]['evidence_choices']
+        evidence_index = choices.index(description)
+        fields = payload['text']['format']['schema']['properties']['jobs']['properties']['job_0']['properties']
+        assert evidence_index in fields['evidence_index']['enum']
+        value={'jobs':{'job_0':{'decision':'trash','reason':'Primary occupation is support','evidence_index':evidence_index}}}
         return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':json.dumps(value)}]}]})
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
         assert classify(client,[row])[0][0]['reason_code']=='off_target_role'
