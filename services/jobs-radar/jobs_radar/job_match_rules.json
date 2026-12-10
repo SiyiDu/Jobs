@@ -6,6 +6,7 @@
   {"host":"^careers\\.amd\\.com$","pattern":"/jobs/([0-9]+)(?:/|$)","name":"amd"},
   {"host":"(^|\\.)greenhouse\\.io$","name":"greenhouse"},
   {"host":"^jobs\\.ashbyhq\\.com$","pattern":"^(.*?)(?:/apply|/application)?/?$","name":"path","lowercaseParts":true},
+  {"host":"(^|\\.)dayforcehcm\\.com$","pattern":"^(/.+/jobs/\\d+)/apply/manualApplication/?$","name":"path","fallthrough":true},
   {"host":"(^|\\.)(lever\\.co|workable\\.com|rippling-ats\\.com|ats\\.rippling\\.com|breezy\\.hr|applytojob\\.com|theresumator\\.com|ashbyhq\\.com|paylocity\\.com|freshteam\\.com|dover\\.com|comeet\\.com|gusto\\.com|polymer\\.co|jobvite\\.com|bamboohr\\.com|dayforcehcm\\.com|dayforce\\.com)$","pattern":"^(.*?)(?:/apply|/application)?/?$","name":"path"},
   {"host":"(^|\\.)pinpointhq\\.com$","pattern":"/postings/([^/]+)","name":"pinpoint"},
   {"host":"(^|\\.)adp\\.com$","query":[["cid"],["jobId"]],"name":"adp"},
