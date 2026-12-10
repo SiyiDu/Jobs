@@ -445,8 +445,8 @@ def test_parallel_uploads_share_one_cleanup_per_interval(tmp_path, monkeypatch):
     # Regression: every upload, even an empty probe, scanned all archives under
     # the write lock, so parallel tabs timed out and the upload queue grew.
     from jobs_radar import event_log
-    calls, real = [], event_log.cleanup
-    monkeypatch.setattr(event_log, 'cleanup', lambda c, now=None: (calls.append(now), real(c, now)))
+    calls, real = [], event_log.expired
+    monkeypatch.setattr(event_log, 'expired', lambda c, now=None: (calls.append(now), real(c, now))[1])
     clock = [NOW]
     store = Store(tmp_path / 'uploads.sqlite')
     def send(items):
@@ -458,3 +458,90 @@ def test_parallel_uploads_share_one_cleanup_per_interval(tmp_path, monkeypatch):
     clock[0] += event_log.CLEANUP_INTERVAL_MS
     send([])
     assert len(calls) == 2
+
+
+def run(job, at):
+    return {**packet(job, at), 'runId': f'run-{job}'}
+
+
+def test_cleanup_chooses_without_the_writers_turn_and_takes_it_only_to_delete(tmp_path, monkeypatch):
+    # Regression: the choice read every archive inside the write transaction,
+    # so one cleanup kept the database's one writer for seconds every interval.
+    import sqlite3
+    from jobs_radar import event_log, request_budget
+    monkeypatch.setattr(request_budget, 'remaining', lambda default=30.0: .05)
+    clock = [NOW]
+    store = Store(tmp_path / 'held.sqlite')
+    diagnostics = Diagnostics(store, lambda: clock[0])
+    diagnostics.receive('device', {'protocolVersion': 1, 'history': [run(1, NOW)]})
+    writer = sqlite3.connect(store.path)
+    writer.execute('BEGIN IMMEDIATE')
+    try:
+        clock[0] += event_log.CLEANUP_INTERVAL_MS
+        diagnostics.maintain()  # nothing has expired, so no turn is asked for
+        clock[0] += (RETENTION_DAYS + 1) * 86400000
+        with pytest.raises(sqlite3.OperationalError):
+            diagnostics.maintain()  # an expired run needs the turn to be deleted
+    finally:
+        writer.rollback()
+        writer.close()
+    # The interval was given back, so the next visit deletes what the last one could not.
+    diagnostics.maintain()
+    with store.connect(read_only=True) as c:
+        assert c.execute('SELECT count(*) FROM browser_diagnostic_history').fetchone()[0] == 0
+        assert c.execute('SELECT count(*) FROM browser_diagnostic_devices').fetchone()[0] == 0
+
+
+def test_a_run_seen_pinned_held_or_reported_after_it_was_chosen_is_kept(history):
+    from jobs_radar.event_log import expired, pin, remove
+    from jobs_radar.question_corpus import QuestionCorpus, encoded
+    store, control, send = history
+    QuestionCorpus(store)
+    for job in range(1, 6):
+        send([run(job, NOW + job)])
+    with store.connect(read_only=True) as c:
+        runs, devices = expired(c, NOW + (RETENTION_DAYS + 1) * 86400000)
+        ids = {r['run']: r['id'] for r in c.execute("SELECT id,json_extract(data,'$.runId') AS run FROM browser_diagnostic_history")}
+    assert sorted(run_id for run_id, _ in runs) == sorted(ids.values())
+    with store.connect(True) as c:
+        pin(c, ids['run-1'], 'notes/cases/synthetic-kept.md')
+        c.execute('UPDATE browser_diagnostic_history SET last_seen=last_seen+1 WHERE id=?', (ids['run-2'],))
+        c.execute("""UPDATE browser_diagnostic_history SET data=json_set(data,'$.caseRetention',
+            json('{"revision":1,"unresolvedCaseIds":["case-1"]}')) WHERE id=?""", (ids['run-3'],))
+        c.execute('INSERT INTO corpus_failures VALUES(?,?,?,?,?,?,?,?)',
+                  ('failure-4', 'page-1', 'run-4', 'doc-1', encoded(['field-1']).decode(), 'site_error', NOW / 1000, 0))
+    with store.connect(True) as c:
+        remove(c, runs, devices)
+        kept = {r[0] for r in c.execute("SELECT json_extract(data,'$.runId') FROM browser_diagnostic_history")}
+    assert kept == {'run-1', 'run-2', 'run-3', 'run-4'}
+
+
+def test_the_newest_runs_are_kept_up_to_the_limit_and_a_pinned_run_does_not_count(tmp_path, monkeypatch):
+    from jobs_radar import event_log
+    monkeypatch.setattr(event_log, 'MAX_RUNS', 3)
+    clock = [NOW + 100]
+    store = Store(tmp_path / 'limit.sqlite')
+    diagnostics = Diagnostics(store, lambda: clock[0])
+    for job in range(1, 7):
+        diagnostics.receive('device', {'protocolVersion': 1, 'history': [run(job, NOW + job)]})
+    oldest = next(row['id'] for row in diagnostics.history()['applications'] if row['lastSeen'] == NOW + 1)
+    diagnostics.retain(oldest, 'notes/cases/synthetic-oldest.md')
+    clock[0] += event_log.CLEANUP_INTERVAL_MS
+    diagnostics.maintain()
+    with store.connect(read_only=True) as c:
+        kept = {r[0] for r in c.execute("SELECT json_extract(data,'$.runId') FROM browser_diagnostic_history")}
+    assert kept == {'run-1', 'run-4', 'run-5', 'run-6'}
+
+
+def test_choosing_opens_an_archive_only_when_its_age_or_the_number_of_runs_can_expire_it(history):
+    from jobs_radar.event_log import expired
+    store, control, send = history
+    send([run(1, NOW)])
+    old = NOW - (RETENTION_DAYS + 1) * 86400000
+    with store.connect(True) as c:
+        # A recent archive that could not be opened at all, and an old ordinary one.
+        c.execute('INSERT INTO browser_diagnostic_history VALUES(?,?,?,?,?,?)', ('recent', 'device', 'https://example.test', NOW, NOW, 'not an archive'))
+        c.execute('INSERT INTO browser_diagnostic_history VALUES(?,?,?,?,?,?)', ('old', 'device', 'https://example.test', old, old, '{"runId":"run-old"}'))
+    with store.connect(read_only=True) as c:
+        runs, devices = expired(c, NOW)
+    assert runs == [('old', old)] and devices == []
