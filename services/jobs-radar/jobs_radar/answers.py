@@ -1,14 +1,14 @@
 """Entry point for answer requests: a page of fields or one free-text prompt."""
-from .answer_timing import database
 from .simple_answers import SimpleAnswers
 
 
 class Answers:
     def __init__(self, store):
         self.store = store
+        self.engine = SimpleAnswers(store)
 
     async def generate(self, payload, client=None):
-        engine = await database(SimpleAnswers, self.store)
+        engine = self.engine
         if isinstance(payload,dict) and 'fields' in payload: return await engine.generate(payload,client)
         prompt = payload.get('prompt')
         if not isinstance(prompt,str) or not 1 <= len(prompt) <= 8000: raise ValueError('题目为空或过长')

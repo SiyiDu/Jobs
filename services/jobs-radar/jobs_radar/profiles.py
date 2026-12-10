@@ -264,7 +264,7 @@ class Profiles:
         answer content began. Unknown history counts as the requested revision."""
         identifier = self.identifier(profile_id)
         answer = self.answer_digest(profile if profile is not None else self.at_version(identifier, version))
-        with self.store.connect() as connection:
+        with self.store.connect(read_only=True) as connection:
             row = connection.execute('''SELECT o.last_sync,v.last_sync AS tracked,v.answer_digest,v.answer_since
                 FROM owner_profiles o LEFT JOIN profile_answer_versions v ON v.id=o.id WHERE o.id=?''', (identifier,)).fetchone()
         since = (row['answer_since'] if row and row['tracked'] == row['last_sync'] and row['answer_digest'] == answer
@@ -340,7 +340,7 @@ class Profiles:
         identifier = self.identifier(profile_id)
         if not isinstance(version, str) or not 1 <= len(version) <= 100:
             raise ValueError('A Profile version is required')
-        with self.store.connect() as connection:
+        with self.store.connect(read_only=True) as connection:
             current = connection.execute('SELECT * FROM owner_profiles WHERE id=? AND deleted=0', (identifier,)).fetchone()
             if not current:
                 raise ValueError('本页 Profile 不可用')
@@ -356,7 +356,7 @@ class Profiles:
     def answer_facts_at(self, profile_id, captured, version):
         """Facts in force at confirmation, bounded by the revision the page is using."""
         cutoff = min(datetime.fromtimestamp(captured, timezone.utc).isoformat(), version)
-        with self.store.connect() as c:
+        with self.store.connect(read_only=True) as c:
             row = c.execute("""SELECT json_remove(profile,'$.resumeData','$.profileName') FROM
                 (SELECT last_sync,profile FROM owner_profiles WHERE id=? AND deleted=0 AND last_sync<=?
                  UNION ALL SELECT last_sync,profile FROM owner_profile_revisions WHERE id=? AND last_sync<=?

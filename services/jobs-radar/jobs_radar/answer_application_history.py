@@ -8,7 +8,7 @@ def read(store, context):
     company = context.get('companyKey')
     if not company:
         return []
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         rows = c.execute('''SELECT a.application_id,a.confirmed_at,a.record,j.job_key
             FROM applications a JOIN jobs j ON j.id=a.job_id
             WHERE a.confirmed_at IS NOT NULL AND a.deleted=0 ORDER BY a.confirmed_at DESC''').fetchall()

@@ -1,14 +1,21 @@
 """Shared bounded JSON transport for authenticated private REST routes."""
 import inspect
 import json
+import logging
+import time
 from functools import wraps
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import JSONResponse, Response
 
-from .async_work import run_sync
+from .async_work import WAITED, run_sync
 from .profiles import ProfileConflict
 from .validation import ControlConflict
+
+
+logger = logging.getLogger(__name__)
+# A request that takes this long is named in the log with what it waited for.
+SLOW_REQUEST_SECONDS = 2.0
 
 
 class RequestModel(BaseModel):
@@ -28,6 +35,18 @@ class RouteAPI:
         def decorate(handler):
             @wraps(handler)
             async def dispatch(request):
+                meter, began = [0.0], time.monotonic()
+                token = WAITED.set(meter)
+                try:
+                    return await handle(request)
+                finally:
+                    WAITED.reset(token)
+                    total = time.monotonic() - began
+                    if total >= SLOW_REQUEST_SECONDS:
+                        logger.warning('slow_request %s %s total=%.1fs waited_for_worker=%.1fs',
+                                       request.method, path, total, meter[0])
+
+            async def handle(request):
                 work = worker_for(request) if worker_for else run_sync
                 if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
                     from .client_protocol import require_current

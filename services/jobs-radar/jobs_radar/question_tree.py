@@ -34,6 +34,7 @@ from pathlib import Path
 import httpx
 
 from . import decisions, question_types
+from .answer_timing import after_reply
 from .luna_screening import MODEL, ScreeningError, api_key
 
 SWITCH = 'question_tree'
@@ -66,7 +67,7 @@ POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, CHOICES], sort_key
 
 def enabled(store):
     """Whether two-round recognition is on. Off when never set."""
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='service_switches'").fetchone(): return False
         row = c.execute('SELECT enabled FROM service_switches WHERE name=?', (SWITCH,)).fetchone()
     return bool(row and row['enabled'])
@@ -149,7 +150,7 @@ def _detail_choices(detail):
 
 def _remembered(store, judgment, policy, inputs):
     known = {}
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         for start in range(0, len(inputs), 500):
             part = inputs[start:start + 500]
             marks = ','.join('?' * len(part))
@@ -201,8 +202,10 @@ def _judged(store, judgment, policy, inputs, ask):
     missing = [text for text in inputs if text not in known]
     if missing:
         answers = ask(missing)
-        with store.connect(True) as c:
-            decisions.remember(c, judgment, policy, answers)
+        def remember():
+            with store.connect(True) as c:
+                decisions.remember(c, judgment, policy, answers)
+        after_reply(remember)
         known |= answers
     return known
 
@@ -231,16 +234,31 @@ def outcome(text, answer, details):
     return mapped(type_id, values), confidence
 
 
+class _Unjudged(Exception):
+    pass
+
+
 def recognize(store, fields, client=None):
     """{fieldId: {'type': question-types.json id or None, 'confidence': lowest confidence or None}}.
 
     Provider failures raise ScreeningError; a round already answered stays remembered."""
+    return _recognize(store, fields, client, False)
+
+
+def known(store, fields):
+    """recognize from remembered judgments alone: it only reads, and is None
+    when a field still has to be asked."""
+    return _recognize(store, fields, None, True)
+
+
+def _recognize(store, fields, client, known_only):
     texts = {field['fieldId']: question_types.field_text(field) for field in fields}
     options = {texts[field['fieldId']]: field.get('options') or [] for field in fields}
     owned = client is None
 
     def provider():
         nonlocal client
+        if known_only: raise _Unjudged()
         if client is None: client = httpx.Client(timeout=30, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()})
         return client
     try:
@@ -249,6 +267,8 @@ def recognize(store, fields, client=None):
                   for text, answer in types.items() if (type_id := named(answer)) for detail in deciding(type_id)}
         details = _judged(store, DETAIL_JUDGMENT, DETAIL_POLICY, sorted(wanted),
                           lambda missing: ask_details(provider(), [wanted[text] for text in missing], options)) if wanted else {}
+    except _Unjudged:
+        return None
     finally:
         if owned and client is not None: client.close()
     result = {}
@@ -262,7 +282,7 @@ def asked_types(store):
     """{normalized question: {type}} from the confident remembered round-1 judgments."""
     from .answer_context import normalized
     kinds = {}
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone(): return kinds
         for row in c.execute('SELECT input,choice FROM decisions WHERE judgment=? AND policy=? AND choice IS NOT NULL AND choice!=? '
                              'AND confidence>=?', (TYPE_JUDGMENT, POLICY, OTHER, THRESHOLD)):
@@ -274,6 +294,11 @@ def asked_types(store):
 def recognize_active(store, fields, client=None):
     """The recognition of the mode the switch selects."""
     return (recognize if enabled(store) else question_types.recognize)(store, fields, client)
+
+
+def known_active(store, fields):
+    """What the selected mode already remembers, or None when a field still has to be asked."""
+    return (known if enabled(store) else question_types.known)(store, fields)
 
 
 def asked_types_active(store):

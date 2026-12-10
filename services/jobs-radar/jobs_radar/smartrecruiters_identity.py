@@ -32,7 +32,7 @@ def ensure(store, url, client=None):
     if not request:
         return
     raw_key, company, posting, endpoint = request
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         old = c.execute('SELECT checked_at FROM official_posting_aliases WHERE raw_key=?', (raw_key,)).fetchone()
     if old and old[0] > time.time() - 7 * 86400:
         return

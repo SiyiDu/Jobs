@@ -1,7 +1,9 @@
 import hashlib
 import json
+import logging
 import shutil
 import sqlite3
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,6 +12,29 @@ from .identity import source_identity, stable_id
 from .scope import STREAM_IDS, discovery_scope
 
 STATES = {"not_started", "in_progress", "needs_input", "submitted_unconfirmed", "submitted", "retryable_failure", "skipped"}
+
+logger = logging.getLogger(__name__)
+# The database allows one writer. A writer that keeps the others waiting this
+# long, or waits this long itself, is named in the log.
+SLOW_WRITE_SECONDS = 2.0
+
+
+def _report_slow_write(opened, began, write, changed):
+    now = time.monotonic()
+    if began is not None:
+        waited, held = began - opened, now - began
+    elif write:
+        waited, held = now - opened, 0.0
+    else:
+        waited, held = 0.0, now - opened if changed else 0.0
+    if max(waited, held) < SLOW_WRITE_SECONDS:
+        return
+    try:
+        caller = sys._getframe(3)
+        place = f'{Path(caller.f_code.co_filename).name}:{caller.f_lineno} {caller.f_code.co_name}'
+    except ValueError:
+        place = 'unknown'
+    logger.warning('slow_write waited=%.1fs held=%.1fs at %s', waited, held, place)
 
 
 def encoded(value):
@@ -159,6 +184,7 @@ class Store:
             raise ValueError("A read-only connection cannot start a write")
         deadline = DEADLINE.get()
         timeout = remaining()
+        opened, began = time.monotonic(), None
         c = sqlite3.connect(self.path, timeout=timeout)
         try:
             c.row_factory = sqlite3.Row
@@ -170,6 +196,7 @@ class Store:
                 c.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             if write:
                 c.execute("BEGIN IMMEDIATE")
+                began = time.monotonic()
             if self._board_ready and not read_only:
                 from .board_index import pending, refresh
                 if pending(c):
@@ -192,6 +219,8 @@ class Store:
                 raise BudgetExceeded('request_budget_exceeded') from None
             raise
         finally:
+            if not read_only:
+                _report_slow_write(opened, began, write, c.total_changes)
             c.close()
 
     def ingest(self, stream, observations, run_id, *, scoped_only=False, redirects=()):
