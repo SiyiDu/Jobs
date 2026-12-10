@@ -156,3 +156,13 @@ def test_search_projects_a_matching_observation_even_in_one_stream(tmp_path, ord
             if cursor is None: break
             assert cursor == seen[-1] and len(seen) < len(expected)
         assert seen == expected
+
+
+def test_a_link_to_a_company_job_board_keeps_the_rest_of_its_snapshot(tmp_path):
+    s = Store(tmp_path / 'board-link.sqlite')
+    board = {**observation(url='https://www.comeet.com/jobs/example/E5.002'), 'source_id': 'board-only'}
+    for _ in range(2):
+        s.ingest('speedyapply:SWE:internship', [observation(), board], 'test')
+        with s.connect() as c:
+            jobs = {r['identity']: r['id'] for r in c.execute('SELECT identity,id FROM jobs')}
+    assert len(jobs) == 2 and 'simplify:board-only' in jobs

@@ -6,7 +6,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .identity import identity, stable_id
+from .identity import source_identity, stable_id
 from .scope import STREAM_IDS, discovery_scope
 
 STATES = {"not_started", "in_progress", "needs_input", "submitted_unconfirmed", "submitted", "retryable_failure", "skipped"}
@@ -228,7 +228,7 @@ class Store:
                 if previous:
                     remember_source_variant(c, json.loads(previous['payload']).get('apply_url'))
                 remember_source_variant(c, observation.get('apply_url'))
-                key = identity(observation["apply_url"]) if observation.get("apply_url") else f"{observation['source']}:{observation['source_id']}"
+                key = source_identity(observation)
                 jid = stable_id(key)
                 match_key = posting_key(observation.get("apply_url"), c)
                 candidates = matches.get(match_key, set())
