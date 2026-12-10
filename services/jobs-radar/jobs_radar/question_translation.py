@@ -38,12 +38,17 @@ def _key(field):
     return digest([POLICY, field['question'], field.get('description', ''), [o['label'] for o in field['options']]])
 
 
+def initialize(store):
+    with store.connect() as c:
+        _ensure(c)
+
+
 def remembered(store, fields):
     """{fieldId: {'questionZh', 'optionsZh'}} for fields translated before."""
     keys = {field['fieldId']: _key(field) for field in fields if translatable(field)}
     if not keys: return {}
-    with store.connect(True) as c:
-        _ensure(c)
+    with store.connect(read_only=True) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_translations'").fetchone(): return {}
         marks = ','.join('?' * len(keys))
         rows = {row['key']: row for row in c.execute(
             f'SELECT key,question_zh,options_zh FROM question_translations WHERE key IN ({marks})', tuple(keys.values()))}

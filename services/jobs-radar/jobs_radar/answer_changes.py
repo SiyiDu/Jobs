@@ -64,12 +64,9 @@ def changed_fields(before, after, schema=SCHEMA, prefix=""):
     return {prefix}
 
 
-def differences(store, pid, version, profile, saved):
-    from .profiles import Profiles
-
+def differences(profiles, pid, version, profile, saved):
     history = {}
     result = {}
-    profiles = Profiles(store)
     for fid, answer in saved.items():
         if not answer or not answer["stale"]:
             continue
@@ -83,16 +80,27 @@ def differences(store, pid, version, profile, saved):
     return result
 
 
+RELEVANCE_TABLE = "CREATE TABLE IF NOT EXISTS saved_answer_relevance(key TEXT PRIMARY KEY, labels TEXT NOT NULL)"
+
+
+def initialize(store):
+    with store.connect() as c:
+        c.execute(RELEVANCE_TABLE)
+
+
 def cache_rows(store, keys, updates=None):
-    with store.connect(True) as c:
-        c.execute(
-            "CREATE TABLE IF NOT EXISTS saved_answer_relevance(key TEXT PRIMARY KEY, labels TEXT NOT NULL)"
-        )
-        if updates:
+    if updates:
+        with store.connect(True) as c:
+            c.execute(RELEVANCE_TABLE)
             c.executemany(
                 "INSERT OR REPLACE INTO saved_answer_relevance VALUES(?,?)",
                 [(k, json.dumps(v, ensure_ascii=False)) for k, v in updates.items()],
             )
+    if not keys:
+        return {}
+    with store.connect(read_only=True) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saved_answer_relevance'").fetchone():
+            return {}
         return {
             fid: json.loads(row[0])
             for fid, key in keys.items()

@@ -206,11 +206,27 @@ class ExtensionSync:
                 (payload['event_id'],application_id,result['job_id'],raw,now,device_id,checksum,now,result['state'],json.dumps(result)))
             return result
 
-    def resolve(self, payload):
+    def resolve(self, payload, *, reading=False):
         """Which listed job (and employment kind) a page belongs to.
 
         The extension binds the matching Profile for pages opened outside the
-        website (agent tools, bookmarks, a reloaded extension)."""
+        website (agent tools, bookmarks, a reloaded extension).
+
+        Most pages show nothing new about their posting, so the answer is only
+        read. With reading, a page that does have something to record returns
+        None instead: it needs a writer's turn, which the caller then takes."""
+        import sqlite3
+        def learning():
+            return self.store.connect(read_only=True) if reading else self.store.connect(True)
+        looking = (lambda: self.store.connect(read_only=True)) if reading else self.store.connect
+        try:
+            return self._resolve(payload, learning, looking, reading)
+        except sqlite3.OperationalError as error:
+            if reading and 'readonly' in str(error):
+                return None
+            raise
+
+    def _resolve(self, payload, learning, looking, reading):
         if not isinstance(payload, dict) or set(payload) - {'url', 'website_job_id', 'embedded_source_url'}:
             raise ValueError('Invalid resolve request')
         url, hint = payload.get('url'), payload.get('website_job_id')
@@ -230,20 +246,22 @@ class ExtensionSync:
             if not isinstance(payload['embedded_source_url'], str) or len(payload['embedded_source_url']) > 2000:
                 raise ValueError('Invalid embedded source URL')
             from .comeet_identity import observe
-            with self.store.connect(True) as c:
+            with learning() as c:
                 observe(c, url, payload['embedded_source_url'])
         from .comeet_identity import source_parts, remember_source_variant
         from .job_match import job_key
         if source_parts(job_key(url)):
-            with self.store.connect(True) as c:
+            with learning() as c:
                 remember_source_variant(c, url)
         from .ashby_identity import link, plan
-        with self.store.connect() as c:
+        with looking() as c:
             linking = (plan(c, job_key(url)) or (None, ()))[1]
         if linking:
+            if reading:
+                return None
             with self.store.connect(True) as c:
                 link(c, url)
-        with self.store.connect() as c:
+        with looking() as c:
             ids, method = resolve(c, url, hint)
             dover = dover_identity.route(url)
             possible_attempt = bool(dover and dover_identity.attempted(c).get(dover[1], set()) - set(ids))

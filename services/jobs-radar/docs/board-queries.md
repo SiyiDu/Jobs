@@ -50,7 +50,12 @@ still explicitly request full source evidence through `Board._rows`.
 
 There is no server response cache or Redis dependency. Normal reads do not rerun
 classification, recompute fingerprints or issue one progress query per job.
-Blocking board and management work runs in a bounded worker pool.
+Blocking work runs in bounded worker pools kept apart by what the work may wait for
+(`async_work.py`): reads, ordinary board and management work that may wait for the
+database's one writer, and calls to outside services. Writes no request waits for
+queue in the process and are made when the writer is free. A request slower than
+two seconds logs `slow_request` with its route and the time it waited for a worker;
+a writer that kept the database or waited for it that long logs `slow_write`.
 
 ## Deleted view
 

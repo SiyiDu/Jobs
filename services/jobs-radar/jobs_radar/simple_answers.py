@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 import httpx
 import sqlite3
 from . import answer_changes, ai_answers, decision_answers, question_translation, question_tree
-from .answer_timing import database, bookkeeping, request_state, add
+from .answer_timing import database, bookkeeping, outside, add
 from .answer_cache import AnswerCache, digest, form_evidence
 from .answer_result import result
 from .answer_transport import record_failure
@@ -26,9 +26,11 @@ DECLARATION_TYPES = {t['id']: t['rule']['serverDeclaration'] for t in question_t
 
 class SimpleAnswers:
     def __init__(self, store):
+        """Built once: what answering reads is prepared here, so a batch only reads."""
+        from . import answer_cache
         self.store = store
-        with store.connect() as c:
-            c.execute('CREATE TABLE IF NOT EXISTS answer_requests(id TEXT PRIMARY KEY,created REAL,state TEXT)')
+        self.profiles = Profiles(store)
+        answer_cache.initialize(store); answer_changes.initialize(store); question_translation.initialize(store)
 
     async def generate(self, payload, client=None):
         started = time.monotonic()
@@ -36,9 +38,9 @@ class SimpleAnswers:
         validated = fields_input(payload)
         fields = validated['fields']
         pid = Profiles.identifier(payload.get('profileId')); version = payload.get('profileVersion')
-        profile = await database(lambda: Profiles(self.store).at_version(pid,version))
+        profile = await database(self.profiles.at_version,pid,version)
         # Renames, attachments and Profile tags never change what an answer depends on.
-        answer_version = await database(lambda: Profiles(self.store).answer_version(pid,version,profile))
+        answer_version = await database(self.profiles.answer_version,pid,version,profile)
         # Protocol 4 clients review a stale exact answer; protocol 3 clients ask anew.
         confirm_stale = payload.get('answerProtocol') == 4
         context = request_context(payload)
@@ -53,7 +55,7 @@ class SimpleAnswers:
             if _exact_date(supplied): today = supplied
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
-        cache = await database(AnswerCache,self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
+        cache = AnswerCache(self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
             question_tree.POLICY, question_tree.DETAIL_POLICY, question_tree.question_types.POLICY, decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
             today, form_evidence(validated['formDocument'], validated['formContext'])])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
@@ -69,11 +71,12 @@ class SimpleAnswers:
         readable = render_profile(profile,date.fromisoformat(today)); answers = {}; pending = []
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
         exact = {f['fieldId']:memory.exact(f, with_capture=True) for f in fields}
-        differences = (await database(answer_changes.differences, self.store, pid, version, profile, exact)
+        differences = (await database(answer_changes.differences, self.profiles, pid, version, profile, exact)
                        if confirm_stale and any(a and a['stale'] for a in exact.values()) else {})
         rid = str(uuid.uuid4()); failures = []
         async def prepare(active):
             changed = await answer_changes.relevant(active, self.store, fields, differences, rid, failures)
+            unsaved = []
             for field in fields:
                 fid = field['fieldId']
                 saved = exact[fid]
@@ -94,7 +97,10 @@ class SimpleAnswers:
                         answers[field['fieldId']] = {**row,'source':'saved',**({'needsConfirmation':True,
                             **({'savedKey':saved['savedKey']} if 'savedKey' in saved else {})} if review else {})}
                         continue
-                cached = await database(cache.get,field,job,memory.fingerprint(field))
+                unsaved.append(field)
+            found = await database(cache.lookup,[(f,job,memory.fingerprint(f)) for f in unsaved]) if unsaved else {}
+            for field in unsaved:
+                cached = found.get(field['fieldId'])
                 if cached and not (cached.get('signingDate') and cached['value'] != today):
                     answers[field['fieldId']] = {**cached,'binding':{'profileId':pid,'profileVersion':version,'field':field}}
                     usage['cacheHits'] += 1
@@ -127,7 +133,6 @@ class SimpleAnswers:
             await prepare(active)
             add('preparationMs',time.monotonic()-started)
             if pending:
-                if active: await bookkeeping(request_state,self.store,rid,'started',created=time.time())
                 decided = [f for f in pending if decision_answers.eligible(f)]
                 modeled = [f for f in pending if not decision_answers.eligible(f)]
                 kinds = await database(question_tree.asked_types_active,self.store)
@@ -173,7 +178,10 @@ class SimpleAnswers:
                 enabled = declarations(profile)
                 if uncertain and any(key in enabled for key in DECLARATION_TYPES.values()):
                     try:
-                        recognized = await database(question_tree.recognize_active, self.store, uncertain)
+                        # Judgments remembered earlier are read; a new one is asked of the provider.
+                        recognized = await database(question_tree.known_active, self.store, uncertain)
+                        if recognized is None:
+                            recognized = await outside(question_tree.recognize_active, self.store, uncertain)
                     except (ValueError, httpx.HTTPError, sqlite3.Error):
                         recognized = {}
                     for f in uncertain:
@@ -181,14 +189,13 @@ class SimpleAnswers:
                             answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
                                 answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
                 await chinese(active,decided,decision_rows)
-                for field in pending:
-                    await bookkeeping(cache.put,field,job,answers[field['fieldId']],memory.fingerprint(field))
+                await bookkeeping(cache.store_entries,[cache.entry(f,job,answers[f['fieldId']],memory.fingerprint(f)) for f in pending])
+            outdated = set(await database(memory.outdated,fields))
             for field in fields:
-                if not await database(memory.current,field):
+                if field['fieldId'] in outdated:
                     answers[field['fieldId']] = result(field,pid,version,interruptionReason='saved_answer_changed',
                         questionZh=answers[field['fieldId']].get('questionZh',''),reasonZh='这道题参考的已存回答刚刚改变，请重试此题')
             rows = [answers[f['fieldId']] for f in fields]
-            await bookkeeping(request_state,self.store,rid,'needs_input' if any(r['kind']=='unknown' for r in rows) else 'answer')
             return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
         try:
             if client is not None: return await run(client)

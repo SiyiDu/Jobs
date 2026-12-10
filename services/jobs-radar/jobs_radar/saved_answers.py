@@ -21,7 +21,7 @@ class SavedAnswers:
         self.revision, self.rows = self.read()
 
     def read(self):
-        with self.store.connect() as c:
+        with self.store.connect(read_only=True) as c:
             if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='management_documents'").fetchone(): return 0, []
             row = c.execute('SELECT value,revision FROM management_documents WHERE key=?', (self.key,)).fetchone()
         return (row['revision'], json.loads(row['value'])) if row else (0, [])
@@ -36,13 +36,17 @@ class SavedAnswers:
         return digest([applicable_content(context_records(self.rows, self.key, self.context, self.since)), exact])
 
     def current(self, field):
+        return not self.outdated([field])
+
+    def outdated(self, fields):
+        """The fields whose applicable saved answers changed since this was read, from one read."""
         revision, rows = self.read()
-        if revision == self.revision: return True
+        if revision == self.revision: return []
         snapshot = self.rows
-        before = self.fingerprint(field)
+        before = {field['fieldId']: self.fingerprint(field) for field in fields}
         try:
             self.rows = rows
-            return self.fingerprint(field) == before
+            return [field['fieldId'] for field in fields if self.fingerprint(field) != before[field['fieldId']]]
         finally:
             self.rows = snapshot
 

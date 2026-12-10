@@ -256,9 +256,10 @@ def test_provider_failure_distinct_from_missing_profile(tmp_path):
     assert row['kind']=='unknown' and row['interruptionReason']=='ai_unavailable'
 
 def test_hourly_volume_does_not_block_answers(tmp_path):
-    from jobs_radar.simple_answers import SimpleAnswers
-    a,p=setup(tmp_path);SimpleAnswers(a.store)
+    a,p=setup(tmp_path)
+    # A database from before the request log was retired still holds its rows.
     with a.store.connect(True) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS answer_requests(id TEXT PRIMARY KEY,created REAL,state TEXT)')
         c.executemany('INSERT INTO answer_requests VALUES(?,?,?)', [(str(i),time.time(),'started') for i in range(60)])
     client=Client([answer()]);result=run(a,p,client)
     assert result['answers'][0]['value']=='y' and result['answers'][0]['kind']=='answer'

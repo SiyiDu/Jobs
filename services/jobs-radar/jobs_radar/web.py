@@ -7,7 +7,7 @@ import secrets
 import time
 from pathlib import Path
 from functools import wraps
-from .async_work import run_read, run_sync, worker
+from .async_work import run_outside, run_read, run_sync, worker
 
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from .board import Board
@@ -186,18 +186,28 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
         if isinstance(error, ScreeningError):
             return json_response({'error': 'question_types_unavailable'}, 502)
 
+    # A judgment remembered earlier is read. A new one waits on the provider
+    # with its own workers and is remembered behind the reply.
     @api.route('/api/manage/question-types', ['POST'], management_access, QuestionTypeRequest, max_bytes=1024*1024,
-               error_response=question_types_failed)
-    def management_question_types(request, payload, principal):
-        return {'types': question_tree.recognize_active(store, question_types.fields_input(payload.model_dump()))}
+               error_response=question_types_failed, worker_for=lambda _: run_read)
+    async def management_question_types(request, payload, principal):
+        from .answer_timing import replying
+        fields = question_types.fields_input(payload.model_dump())
+        types = await run_read(question_tree.known_active, store, fields)
+        if types is None:
+            types = await replying(answer_jobs.behind, question_tree.recognize_active, store, fields)
+        return {'types': types}
 
     # Large native selects carry their complete offered choices, alongside the
     # bounded form context. The generic 120 KB limit rejects valid answer batches
     # before a task exists (and therefore before any model work can start).
-    @api.route('/api/manage/answer/jobs', ['GET', 'POST'], management_access, AnswerJobRequest, max_bytes=2*1024*1024)
+    # Starting a task and asking for its state only read: they keep answering
+    # while a writer holds the database.
+    @api.route('/api/manage/answer/jobs', ['GET', 'POST'], management_access, AnswerJobRequest, max_bytes=2*1024*1024,
+               worker_for=lambda _: run_read)
     async def management_answer_jobs(request, payload, principal):
         if request.method == 'GET':
-            return await run_sync(answer_jobs.status, request.query_params.get('id', ''))
+            return await answer_jobs.status_async(request.query_params.get('id', ''))
         return json_response(await answer_jobs.start_async(payload.model_dump(exclude_none=True)), 202)
 
     def state_worker(request):
@@ -258,11 +268,17 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     def extension_event(request, payload, device):
         return extension.receive(device, payload.model_dump(exclude_none=True))
 
-    @api.route('/api/extension/resolve', ['POST'], receipt_access, ResolveRequest, max_bytes=4000)
-    def extension_resolve(request, payload, device):
-        from .smartrecruiters_identity import ensure
-        ensure(store, payload.url)
-        return extension.resolve(payload.model_dump(exclude_none=True))
+    # Which job a page belongs to is read. A posting the service has to look
+    # up outside, or a page with something new to record, takes its own turn.
+    @api.route('/api/extension/resolve', ['POST'], receipt_access, ResolveRequest, max_bytes=4000,
+               worker_for=lambda _: run_read)
+    async def extension_resolve(request, payload, device):
+        from .smartrecruiters_identity import ensure, target
+        if target(payload.url):
+            await run_outside(ensure, store, payload.url)
+        body = payload.model_dump(exclude_none=True)
+        found = await run_read(extension.resolve, body, reading=True)
+        return found if found is not None else await run_sync(extension.resolve, body)
 
     @api.route('/api/extension/disconnect', ['POST'], owner_write, DeviceRequest, max_bytes=1000)
     def extension_disconnect(request, payload, principal):

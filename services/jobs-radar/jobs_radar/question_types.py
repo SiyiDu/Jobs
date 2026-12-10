@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 
 from . import decisions
+from .answer_timing import after_reply
 from .luna_screening import MODEL, ScreeningError, api_key
 
 JUDGMENT = 'question_type'
@@ -75,7 +76,7 @@ def fields_input(payload):
 
 def remembered(store, texts, judgment=JUDGMENT):
     if not texts: return {}
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         marks = ','.join('?' * len(texts))
         return {row['input']: (row['choice'], row['confidence']) if row['choice'] else None for row in c.execute(
             f'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=? AND input IN ({marks})',
@@ -105,7 +106,7 @@ def asked_types(store):
     a saved answer can be matched to the type of question it answered."""
     from .answer_context import normalized
     kinds = {}
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decisions'").fetchone(): return kinds
         for row in c.execute('SELECT input,choice FROM decisions WHERE judgment=? AND policy=? AND choice IS NOT NULL AND choice!=? '
                              'AND confidence>=?', (JUDGMENT, POLICY, OTHER, THRESHOLD)):
@@ -120,6 +121,16 @@ def recognize(store, fields, client=None):
     A type is given only at or above the threshold; the confidence is reported
     either way. An unsure field may name the candidate types it is torn
     between instead. Provider failures raise ScreeningError and remember nothing."""
+    return _recognize(store, fields, client, False)
+
+
+def known(store, fields):
+    """recognize from remembered judgments alone: it only reads, and is None
+    when a field still has to be asked."""
+    return _recognize(store, fields, None, True)
+
+
+def _recognize(store, fields, client, known_only):
     texts = {field['fieldId']: field_text(field) for field in fields}
     distinct = sorted(set(texts.values()))
     known = remembered(store, distinct)
@@ -127,6 +138,8 @@ def recognize(store, fields, client=None):
     # An unsure judgment remembered before its candidates were kept is asked
     # once more; the same input under the same policy is judged the same.
     missing = [text for text in distinct if text not in known or (unsure(known[text]) and text not in torn)]
+    if missing and known_only:
+        return None
     if missing:
         questions = [decisions.choice(f'q{index}', text, CHOICES) for index, text in enumerate(missing)]
         owned = client is None
@@ -138,9 +151,11 @@ def recognize(store, fields, client=None):
         answers = {text: (row['choice'], row['confidence']) if row else None for text, row in rows.items()}
         spread = {text: (json.dumps(listed), None) if (listed := candidates(rows[text]['probabilities'])) else None
                   for text, answer in answers.items() if unsure(answer)}
-        with store.connect(True) as c:
-            decisions.remember(c, JUDGMENT, POLICY, answers)
-            decisions.remember(c, CANDIDATES, POLICY, spread)
+        def remember():
+            with store.connect(True) as c:
+                decisions.remember(c, JUDGMENT, POLICY, answers)
+                decisions.remember(c, CANDIDATES, POLICY, spread)
+        after_reply(remember)
         known |= answers
         torn |= spread
     result = {}
@@ -153,4 +168,4 @@ def recognize(store, fields, client=None):
     return result
 
 
-__all__ = ['recognize', 'asked_types', 'field_text', 'CATALOG', 'THRESHOLD', 'ScreeningError']
+__all__ = ['recognize', 'known', 'asked_types', 'field_text', 'CATALOG', 'THRESHOLD', 'ScreeningError']

@@ -47,7 +47,7 @@ def test_answer_status_reads_completed_results_without_waiting_for_writer(tmp_pa
         writer.rollback(); writer.close()
 
 
-def test_blocked_answer_registration_keeps_event_loop_available_and_schedules_once(tmp_path):
+def test_held_writer_delays_no_answer_task_and_its_row_follows(tmp_path):
     store = Store(tmp_path/'async.sqlite')
     class Provider:
         calls = 0
@@ -61,17 +61,25 @@ def test_blocked_answer_registration_keeps_event_loop_available_and_schedules_on
         writer = sqlite3.connect(store.path); writer.execute('BEGIN IMMEDIATE')
         payload = {'requestId':str(uuid.uuid4()),'prompt':'Synthetic'}
         try:
-            first = asyncio.create_task(jobs.start_async(payload))
-            await asyncio.sleep(.03)
-            assert not first.done()  # worker is waiting; this loop still runs
+            # The task starts, answers and reports its result while another
+            # writer holds the database; nothing about it waits for the writer.
+            assert (await asyncio.wait_for(jobs.start_async(payload), 1))['state'] == 'pending'
+            for _ in range(200):
+                shown = await asyncio.wait_for(jobs.status_async(payload['requestId']), 1)
+                if shown['state'] != 'pending': break
+                await asyncio.sleep(.005)
+            assert shown['state'] == 'completed' and shown['result']['text'] == 'Synthetic'
+            assert (await asyncio.wait_for(jobs.start_async(payload), 1))['state'] == 'completed'
+            with store.connect(read_only=True) as c:
+                assert not c.execute('SELECT 1 FROM answer_jobs').fetchone()
         finally:
             writer.rollback(); writer.close()
-        result = await first
         await asyncio.gather(*list(jobs.tasks.values()))
-        assert result['state'] in {'pending','completed'}
-        assert (await jobs.start_async(payload))['state'] == 'completed'
         assert provider.calls == 1
         assert set(jobs.status(payload['requestId'])['result']['answerTimings']) >= {'queueMs','processingMs'}
+        # Once the writer is gone the row is there for a later process, which never runs the task again.
+        later = AnswerJobs(store,provider)
+        assert (await later.start_async(payload))['result']['text'] == 'Synthetic' and provider.calls == 1
     asyncio.run(exercise())
 
 
@@ -173,8 +181,9 @@ def test_answering_keeps_database_connections_off_the_request_loop(tmp_path,monk
     def checked(*args,**kwargs):
         assert threading.get_ident() != owner_thread, 'Database connection on event loop'
         with original(*args,**kwargs) as c: yield c
+    answers = Answers(store)  # startup prepares what answering reads
     monkeypatch.setattr(store,'connect',checked)
-    result = asyncio.run(Answers(store).generate({'profileId':profile['id'],'profileVersion':profile['last_sync'],
+    result = asyncio.run(answers.generate({'profileId':profile['id'],'profileVersion':profile['last_sync'],
         'answerProtocol':3,'fields':[field()]},Client([answer()])))
     assert len(result['answers']) == 1
 
