@@ -7,8 +7,8 @@ from datetime import datetime
 from urllib.parse import urlsplit, parse_qs
 
 from .board import fingerprint, safe_url
-from .job_match import resolve, job_key
-from .application_records import can_remove_unsubmitted
+from .job_match import resolve
+from .public_job_url import public_job_url
 
 # Whole terminal messages, not arbitrary occurrences of 'closed' in a job description.
 APOLOGY = r"(?:(?:we(?:'re| are) )?sorry[.!…,: -]*\s*)?"
@@ -106,10 +106,25 @@ class JobAvailability:
             candidates.update(matched)
             if method: methods.add(method)
         if not candidates: return {'state':'unmatched'}
-        # An external application can share this posting before reconciliation.
-        from .application_records import matching_applications
-        if any(not can_remove_unsubmitted(row) for identity in identities for row in matching_applications(c, job_key(identity))):
-            return {'state':'protected','reason':'application_history','job_id':sorted(candidates)[0]}
+        if p['code'] == 'page_missing':
+            # A missing page describes this entry URL only. Keep a posting
+            # listed if a different current entry can still reach it.
+            def entry_url(url):
+                try:
+                    return public_job_url(url).rstrip('/')
+                except (TypeError, ValueError):
+                    return None
+            observed_url = entry_url(p['job_url'])
+            exact = set()
+            for jid in candidates:
+                urls = {entry_url(row[0]) for row in c.execute(
+                    "SELECT json_extract(payload,'$.apply_url') FROM observations WHERE job_id=? AND present=1",
+                    (jid,))}
+                if observed_url and urls == {observed_url}:
+                    exact.add(jid)
+            if not exact:
+                return {'state':'reported','reason':'entry_only','job_ids':sorted(candidates)}
+            candidates = exact
         # All IDs indexed by the same scoped requisition key are source aliases.
         # Remove the complete group atomically, never just the hinted source row.
         ordered = sorted(candidates, key=lambda jid: (jid != hinted, jid))
@@ -127,12 +142,9 @@ class JobAvailability:
 
     def _remove_one(self,c,p,now,jid):
         manual = p['proof'] == 'manual_remove'
-        app = c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
         sources = [json.loads(row[0]) for row in c.execute('SELECT payload FROM observations WHERE job_id=?',(jid,))]
         source = sources[0] if sources else {}
         result = {'state':'protected','job_id':jid,'company':source.get('company',''),'title':source.get('title','')}
-        if not can_remove_unsubmitted(app) or (not manual and (app['status']!='not_started' or app['version']!=0)):
-            return {**result,'reason':'application_history'}
         previous = {row['kind']:row for row in c.execute('SELECT * FROM job_screening WHERE job_id=?',(jid,))}
         if not manual and any(row['manual_keep'] for row in previous.values()):
             return {**result,'reason':'manually_kept'}

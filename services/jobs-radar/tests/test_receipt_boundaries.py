@@ -55,6 +55,8 @@ def test_mixed_legacy_aliases_keep_each_rows_confirmation(tmp_path, confirmed_pr
     confirmed_id = ids[0] if confirmed_primary else ids[1]
     # Reproduce a legacy pair with confirmation on only one retained row.
     with store.connect(True) as c:
+        # Pre-split retained aliases had separate state and fencing versions.
+        c.execute("UPDATE applications SET version=version+1 WHERE job_id=?", (ids[1],))
         c.execute("UPDATE applications SET confirmed_at=attempted_at,detail='网站已确认' WHERE job_id=?", (confirmed_id,))
     sync.receive(device, {**receipt('submit_validation_error', detail='Synthetic rejection'),
                           'job_url': URL, 'website_job_id': ids[0]})
@@ -108,7 +110,9 @@ def test_external_receipts_keep_one_application_across_devices_and_ingestion(mod
     assert rows[0]['submission']['confirmed']
     with store.connect() as c:
         events = c.execute("SELECT application_id,job_id FROM application_events WHERE kind='extension'").fetchall()
-        assert {(e['application_id'], e['job_id']) for e in events} == {(original['application_id'], third['job_id'])}
+        assert len(events) == 3
+        assert {e['application_id'] for e in events} == {original['application_id']}
+        assert sorted(e['job_id'] for e in events) == sorted([original['job_id'], second['job_id'], third['job_id']])
 
 
 @pytest.mark.parametrize('proof', ['submit_validation_error', 'submit_attempt', 'tracker_record', 'ats_confirmation'])
@@ -130,6 +134,40 @@ def test_stale_receipts_keep_confirmed_metadata_and_record_version(model, proof,
     with store.connect() as c:
         raw = c.execute('SELECT payload FROM application_events WHERE event_key=?', (late['event_id'],)).fetchone()[0]
         assert json.loads(raw) == late
+
+
+@pytest.mark.parametrize('listed', [True, False])
+def test_concurrent_confirmations_preserve_one_owner_record_and_its_first_receipt(model, listed):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    store, sync, device = model
+    other = str(uuid.uuid4())
+    sync.pair(other, EXTENSION_ID)
+    url = observation()['apply_url'] if listed else 'https://jobs.lever.co/fixture/external'
+    barrier = Barrier(2)
+
+    def deliver(args):
+        sender, title = args
+        event = {**receipt('ats_confirmation'), 'job_url': url, 'job_title': title}
+        barrier.wait(timeout=10)
+        return sync.receive(sender, event), sender, event
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deliveries = list(pool.map(deliver, [(device, 'First tab'), (other, 'Second tab')]))
+    first, duplicate = sorted(deliveries, key=lambda row: row[0]['state'] == 'already_submitted')
+    assert [first[0]['state'], duplicate[0]['state']] == ['submitted', 'already_submitted']
+    assert first[0]['application_id'] == duplicate[0]['application_id']
+    assert sync.receive(duplicate[1], duplicate[2]) == duplicate[0]
+    records = ApplicationRecords(store).list()['applications']
+    assert len(records) == 1 and records[0]['jobTitle'] == first[2]['job_title']
+    with store.connect() as c:
+        row = c.execute('SELECT evidence FROM applications WHERE application_id=?', (first[0]['application_id'],)).fetchone()
+        assert [entry['event_id'] for entry in json.loads(row['evidence'])] == [first[2]['event_id']]
+
+    saved = records[0]
+    sync.receive(device, {**receipt('ats_confirmation'), 'job_url': url, 'job_title': 'Later tab'})
+    assert ApplicationRecords(store).list()['applications'][0] == saved
 
 
 def test_new_receipt_metadata_updates_until_owner_edits_it(model):

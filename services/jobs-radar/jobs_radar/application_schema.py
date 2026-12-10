@@ -52,7 +52,10 @@ def initialize(store):
         ready = table_exists(c, 'schema_migrations') and c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (VERSION,)).fetchone()
         if not ready and (old_data(c) or c.execute('SELECT 1 FROM applications LIMIT 1').fetchone()):
             raise ValueError('Unsupported legacy application database; restore a verified current-format backup or use the archived migration release')
-        create(c)
+        from .application_storage import migrate, VERSION as independent
+        if not c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (independent,)).fetchone():
+            create(c)
+            migrate(c)
         from .application_kind import backfill
         backfill(c)
         if not ready:

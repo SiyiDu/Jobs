@@ -17,7 +17,12 @@ def observed_timestamp(value):
 
 def blocked_by_owner_undo(connection, job_id, observed):
     undo = connection.execute(
-        "SELECT max(created) FROM audit WHERE job_id=? AND event='owner_submission_undo'",
-        (job_id,),
+        """SELECT max(created) FROM (
+             SELECT created FROM audit WHERE job_id=? AND event='owner_submission_undo'
+             UNION ALL
+             SELECT created FROM application_events WHERE application_id=(
+                 SELECT application_id FROM applications WHERE job_id=?) AND kind='state_change'
+                 AND json_extract(payload,'$.reason')='owner_undo')""",
+        (job_id, job_id),
     ).fetchone()[0]
     return bool(undo and undo >= observed_timestamp(observed))

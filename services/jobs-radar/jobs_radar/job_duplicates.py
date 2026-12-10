@@ -58,7 +58,7 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         # outcome. Conflicting processed states or an explicit reset stay held.
         if not independent and len(states - {'not_started'}) > 1: reason = 'application_state_conflict'
         if len(states)>1 and any(r['status']=='not_started' and r['version']>0 for r in apps): reason = 'owner_reset_conflict'
-        # The owner's undo restores the canonical record and its screening rows.
+        # The owner's undo restores the canonical application only.
         # An untouched source may join it meanwhile, so a submitted posting is
         # not listed again as new; the canonical's screening is left as is.
         undo = {r[0] for r in c.execute(f'SELECT job_id FROM owner_submission_undo WHERE job_id IN ({marks}) AND expires>?', [*ids, now])}

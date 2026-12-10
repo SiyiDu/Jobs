@@ -87,15 +87,16 @@ def test_owner_can_delete_after_undo_but_automation_stays_protected(subject):
 
 
 @pytest.mark.parametrize('protected',['submitted','submitted_unconfirmed'])
-def test_owner_delete_still_protects_submitted_or_claimed(subject,protected):
+def test_owner_delete_keeps_personal_submission(subject,protected):
     b,jid=subject
     with b.store.connect(True) as c:
         c.execute('UPDATE applications SET status=?,version=1',(protected,))
     row=b._rows('newgrad')[0]
-    with pytest.raises(ValueError,match='protected'):
-        b.review(jid,'newgrad','trash','manual','Owner delete',
-                 [{'url':row['apply_url'],'quote':row['title'],'observed_at':'test'}],
-                 row['fingerprint'],0,'blocked-owner-delete',actor='web-owner')
+    result=b.review(jid,'newgrad','trash','manual','Owner delete',
+             [{'url':row['apply_url'],'quote':row['title'],'observed_at':'test'}],
+             row['fingerprint'],0,'owner-delete',actor='web-owner')
+    assert result['state']=='trash'
+    assert b.store.get_jobs([jid])[0]['status']==protected
 
 
 
@@ -110,16 +111,17 @@ def test_undo_cannot_overwrite_newer_version_or_expired_window(subject):
     with pytest.raises(ValueError,match='期限'): b.undo_submitted(jid,2,'expired-undo')
 
 
-def test_undo_restores_deleted_tag(subject):
+def test_submit_and_undo_leave_deleted_tag_unchanged(subject):
     b,jid=subject
     row=b.list()['jobs'][0]
     b.review(jid,'newgrad','trash','manual','Not interested',[{'url':row['apply_url'],'quote':row['title'],'observed_at':'test'}],row['fingerprint'],0,'owner-trash',actor='web-owner')
     b.mark_submitted(jid,0,key='confirm-trashed')
-    assert b.list(status='submitted')['jobs'][0]['review']['manual_keep']==1
+    assert b.list(status='submitted')['total']==0
+    assert b.list(view='trash')['jobs'][0]['review']['manual_keep']==0
     b.undo_submitted(jid,1,'undo-trashed')
     assert b.list()['total']==0
     restored=b.list(view='trash')['jobs'][0]['review']
-    assert restored['state']=='trash' and restored['manual_keep']==0 and restored['version']==3
+    assert restored['state']=='trash' and restored['manual_keep']==0 and restored['version']==1
 
 
 def test_private_http_actions_no_receipt_prompt(subject):

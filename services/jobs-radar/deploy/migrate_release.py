@@ -33,6 +33,8 @@ def migrate(database, *, dry_run=True):
                 for table, version in [('schema_migrations', APPLICATIONS), ('schema_migrations', SUBMISSIONS), ('diagnostic_migrations', DIAGNOSTICS)]:
                     if not table_exists(connection, table) or not connection.execute(f'SELECT 1 FROM {table} WHERE name=?', (version,)).fetchone():
                         raise ValueError('Unsupported database format: ' + version + '; use the archived migration release before upgrading')
+                from jobs_radar.application_storage import migrate as split_applications
+                split_applications(connection)
                 report = {'profilesValidated': profiles, 'dryRun': dry_run, 'formatValidated': True}
                 if connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok' or connection.execute('PRAGMA foreign_key_check').fetchone():
                     raise ValueError('Migrated database integrity failed')

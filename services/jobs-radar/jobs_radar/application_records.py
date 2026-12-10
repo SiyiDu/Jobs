@@ -304,17 +304,16 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
 def reconcile(c,job_ids=None,*,index=None):
     """Attach records and reuse their outcome across verified source identities."""
     changed=0
-    # Reattaching rewrites applications only, so one index of jobs serves every
+    # Reattaching changes the link only, so one index of jobs serves every
     # record; rebuilding it per record held the collector's write lock for minutes.
     if index is None: index=job_index(c)
-    from .dover_identity import official as official_dover
+    selected = set(job_ids) if job_ids is not None else None
     from .greenhouse_identity import official as official_greenhouse
     for external in c.execute("SELECT * FROM applications WHERE job_id LIKE 'external:%' OR job_id LIKE 'historical:%'").fetchall():
         key=canonical_key(external['job_key'], c)
         ids=set(index.get(key,()))
-        if job_ids is not None: ids &= set(job_ids)
-        if len(ids)!=1: continue
-        if official_dover(key) and len({r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1:
+        if len(ids)!=1 or (selected is not None and ids.isdisjoint(selected)): continue
+        if not official_greenhouse(key) and len({r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1:
             continue
         jid=next(iter(ids));target=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
         if not target or target['record'] or target['status']!='not_started' or target['version']>0:continue
@@ -325,16 +324,17 @@ def reconcile(c,job_ids=None,*,index=None):
             primary = min(records, key=lambda r: (r['confirmed_at'] is None, r['attempted_at'] is None,
                 r['attempted_at'] or r['confirmed_at'] or r['updated'], r['application_id']), default=None)
             if primary is None or primary['job_id'] != external['job_id']: continue
-        c.execute('DELETE FROM applications WHERE job_id=?',(jid,))
-        c.execute('UPDATE applications SET job_id=?,job_key=? WHERE job_id=?',(jid,key,external['job_id']))
-        c.execute('UPDATE application_events SET job_id=? WHERE job_id=?',(jid,external['job_id']))
+        if c.execute('SELECT entry_id FROM application_links WHERE job_id=?',(jid,)).fetchone()[0] is not None:
+            continue
+        c.execute('DELETE FROM application_links WHERE job_id=?',(jid,))
+        c.execute('UPDATE application_links SET job_id=?,job_key=? WHERE job_id=?',(jid,key,external['job_id']))
+        c.execute('UPDATE owner_submission_undo SET job_id=? WHERE job_id=?',(jid,external['job_id']))
         changed+=1
     # A newly verified source can join a posting whose record already belongs
     # to another job row. Moving discovery sources to that owner preserves its
     # receipt/timeline instead of manufacturing another submission. The shared
     # consolidator retains explicit resets, conflicting records and undo holds.
     from .job_duplicates import consolidate
-    selected = set(job_ids) if job_ids is not None else None
     keys = {key for key, ids in index.items() if selected is None or ids & selected}
     consolidate(c, False, keys=keys, index=index)
     return changed

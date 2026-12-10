@@ -254,9 +254,10 @@ class Store:
                      (observation["title"] + " " + observation["company"] + " " + observation.get("description", "")).casefold(),
                      " ".join(observation.get("locations", [])).casefold(), observation.get("h1b"),
                      observation.get("active", True), observation.get("visible", True), observation.get("posted_at")))
-                c.execute("INSERT OR IGNORE INTO applications(job_id,status,updated) VALUES(?,?,?)", (jid, "not_started", now))
+                c.execute("""INSERT INTO application_links(job_id,job_key,updated) VALUES(?,?,?)
+                          ON CONFLICT(job_id) DO UPDATE SET job_key=excluded.job_key
+                          WHERE application_links.entry_id IS NULL""", (jid, match_key, now))
                 c.execute("UPDATE jobs SET job_key=? WHERE id=?", (match_key, jid))
-                c.execute("UPDATE applications SET job_key=? WHERE job_id=?", (match_key, jid))
             c.execute('''UPDATE observations SET present=0 WHERE stream=? AND present=1
                 AND source_id NOT IN (SELECT value FROM json_each(?))''',(stream,json.dumps(sorted(accepted_sources))))
             if scoped_only:
@@ -435,7 +436,6 @@ class Store:
                 c.execute("DELETE FROM observations WHERE (stream,source_id) IN (SELECT stream,source_id FROM discarded)")
                 # Shared-source jobs and all application history survive.
                 orphaned = "SELECT job_id FROM discarded WHERE NOT EXISTS (SELECT 1 FROM observations o WHERE o.job_id=discarded.job_id)"
-                c.execute("DELETE FROM applications WHERE job_id IN (" + orphaned + ")")
                 c.execute("DELETE FROM jobs WHERE id IN (" + orphaned + ")")
             return result
 

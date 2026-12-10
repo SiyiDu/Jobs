@@ -97,7 +97,7 @@ class ExtensionSync:
             from .job_availability import JobAvailability
             return JobAvailability(self.store).receive(device_id, payload)
         self.validate(payload)
-        from .application_records import upsert, write_state, receipt_application, matching_applications
+        from .application_records import upsert, write_state, receipt_application, matching_applications, replace_assumed
         from . import dover_identity
         from .submission_events import observed_timestamp
         observed=observed_timestamp(payload.get('observed_at'))
@@ -129,8 +129,15 @@ class ExtensionSync:
             ids,method=resolve(c,payload['job_url'],payload.get('website_job_id'))
             dover=dover_identity.route(payload['job_url'])
             key=posting_key(payload['job_url'], c)
-            if any(blocked_by_owner_undo(c,jid,payload['observed_at']) for jid in ids):
-                result={'event_id':payload['event_id'],'state':'ignored_after_undo','job_id':ids[0],'job_ids':ids,'retryable':False,'matched_by':method}
+            undo_ids = set(ids) | {row['job_id'] for row in matching_applications(c, key) if row['application_id']}
+            undone = next((jid for jid in sorted(undo_ids) if blocked_by_owner_undo(c,jid,payload['observed_at'])), None)
+            def acknowledge(result, application_id):
+                c.execute("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created,device_id,checksum,updated,state,result) VALUES(?,?,?,'extension',?,?,?,?,?,?,?) ON CONFLICT(event_key) DO UPDATE SET application_id=excluded.application_id,job_id=excluded.job_id,updated=excluded.updated,state=excluded.state,result=excluded.result",
+                    (payload['event_id'],application_id,result['job_id'],raw,now,device_id,checksum,now,result['state'],json.dumps(result)))
+                return result
+
+            if undone:
+                result={'event_id':payload['event_id'],'state':'ignored_after_undo','job_id':undone,'job_ids':ids,'retryable':False,'matched_by':method}
                 application_id=None
             elif dover and (dover_identity.disputed(c, dover[1]) or len({
                     r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1):
@@ -143,6 +150,18 @@ class ExtensionSync:
                 jid=payload.get('website_job_id') if payload.get('website_job_id') in ids else ids[0] if ids else None
                 before=receipt_application(c,jid,key)
                 if before is not None:jid=before['job_id']
+                # Multiple devices may independently verify the same receipt. Decide
+                # under the write transaction, before touching the owner's record.
+                if (payload['proof'] == 'ats_confirmation' and before is not None
+                        and before['application_id'] and before['record'] and before['confirmed_at'] is not None):
+                    # A user-marked default Profile can be corrected by the actual
+                    # form binding. A historical page observation has no snapshot.
+                    snapshot = receipt_snapshot(payload)
+                    if snapshot:
+                        replace_assumed(c, before, {'profileSnapshot': snapshot})
+                    aid = before['application_id']
+                    return acknowledge(dict(event_id=payload['event_id'], state='already_submitted',
+                        job_id=jid, job_ids=ids, application_id=aid, retryable=False, matched_by=method), aid)
                 value=upsert(c,dict(job_id=jid,jobTitle=payload.get('job_title',''),jobLink=payload['job_url'],companyName=payload.get('company',''),
                     companyLink='',date=payload['observed_at'],status='applied',profileName=payload.get('profile_name',''),
                     **({'profileSnapshot':receipt_snapshot(payload)} if receipt_snapshot(payload) else {})),receipt_proof=payload['proof'])
@@ -169,9 +188,8 @@ class ExtensionSync:
                 evidence.append(dict(type=evidence_type,reference=payload['job_url'],
                     observed_at=payload['observed_at'],reported_by='jobs-extension',event_id=payload['event_id']))
                 if app['attempted_at'] is None:
-                    reviews=[dict(r) for r in c.execute("SELECT * FROM job_screening WHERE job_id=? AND state='trash'",(jid,))]
                     c.execute('INSERT OR REPLACE INTO owner_submission_undo VALUES(?,?,?,?,?)',
-                        (jid,app['version']+1,now+86400,json.dumps(dict(before or app)),json.dumps(reviews)))
+                        (jid,app['version']+1,now+86400,json.dumps(dict(before or app)),'[]'))
                 unchanged=bool(app['status']==new_status and app['submission_error']==error and (
                     app['confirmed_at'] is not None or app['attempted_at'] is not None and payload['proof'] in {'submit_attempt','tracker_record'}))
                 write_state(c,jid,dict(status=new_status,updated=now,evidence=json.dumps(evidence),
@@ -187,7 +205,14 @@ class ExtensionSync:
                         (app['version']+1,jid,app['version']))
                 for alias in ids:
                     if alias==jid:continue
+                    link = c.execute('SELECT entry_id FROM application_links WHERE job_id=?',(alias,)).fetchone()
+                    if link['entry_id'] is None:
+                        c.execute('''UPDATE application_links SET submission_source=(
+                            SELECT entry_id FROM application_links WHERE job_id=?) WHERE job_id=?''',(jid,alias))
+                        continue
                     alias_app=c.execute('SELECT * FROM applications WHERE job_id=?',(alias,)).fetchone()
+                    if alias_app['application_id'] and alias_app['application_id'] != application_id:
+                        continue
                     alias_confirmed=confirmed or alias_app['confirmed_at'] is not None
                     alias_error=None if alias_confirmed else receipt_error
                     write_state(c,alias,dict(status='submitted_unconfirmed' if not alias_confirmed and
@@ -197,14 +222,9 @@ class ExtensionSync:
                         submission_error=alias_error,
                         detail='网站已确认' if alias_confirmed else alias_error or '插件已记录投递'),
                         version_step=1,reason='extension_alias')
-                # Late submission evidence remains authoritative, but must not
-                # undo the owner's explicit removal or restart the application.
-                c.execute("UPDATE job_screening SET state='keep',manual_keep=1,expires_at=NULL,version=version+1 WHERE job_id=? AND state='trash' AND reason!='manual'",(jid,))
                 result={'event_id':payload['event_id'],'state':'already_submitted' if unchanged and app['confirmed_at'] is not None else new_status,'job_id':jid,'job_ids':ids,
                         'application_id':application_id,'retryable':False,'matched_by':method}
-            c.execute("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created,device_id,checksum,updated,state,result) VALUES(?,?,?,'extension',?,?,?,?,?,?,?) ON CONFLICT(event_key) DO UPDATE SET application_id=excluded.application_id,job_id=excluded.job_id,updated=excluded.updated,state=excluded.state,result=excluded.result",
-                (payload['event_id'],application_id,result['job_id'],raw,now,device_id,checksum,now,result['state'],json.dumps(result)))
-            return result
+            return acknowledge(result, application_id)
 
     def resolve(self, payload):
         """Which listed job (and employment kind) a page belongs to.
@@ -218,7 +238,7 @@ class ExtensionSync:
             raise ValueError('Invalid resolve request')
         identity(url)
         from .job_match import resolve, posting_key, identity_job_keys
-        from .application_records import submission_state, can_remove_unsubmitted, matching_applications
+        from .application_records import submission_state, matching_applications
         from . import dover_identity
         def application_state(rows):
             held = sorted(rows, key=lambda row: (row['confirmed_at'] is not None,
@@ -266,9 +286,8 @@ class ExtensionSync:
             applications = list({r['job_id']:r for r in [
                 *c.execute(f'SELECT * FROM applications WHERE job_id IN ({marks})', ids).fetchall(),
                 *matching_applications(c, posting_key(url, c))]}.values())
-            statuses = [r['status'] for r in applications]
             removed = c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='trash' LIMIT 1", ids).fetchone() is not None
-            removal = {'allowed': len(statuses) >= len(ids) and all(can_remove_unsubmitted(r) for r in applications), 'removed': removed}
+            removal = {'allowed': bool(ids), 'removed': removed}
             pending_screening = c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='pending' LIMIT 1", ids).fetchone()
             missing_application = set(ids) - {r['job_id'] for r in applications}
             pending_identity = possible_attempt or dover and (

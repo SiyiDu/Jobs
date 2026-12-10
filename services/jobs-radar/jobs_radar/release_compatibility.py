@@ -7,4 +7,5 @@ MANAGEMENT_HISTORY = 'zlib-sha256-v1'
 
 
 def data_contract():
-    return {'applications': APPLICATIONS, 'profile': PROFILE, 'diagnostics': DIAGNOSTICS, 'management_history': MANAGEMENT_HISTORY}
+    from .application_storage import VERSION
+    return {'applications': VERSION, 'profile': PROFILE, 'diagnostics': DIAGNOSTICS, 'management_history': MANAGEMENT_HISTORY}

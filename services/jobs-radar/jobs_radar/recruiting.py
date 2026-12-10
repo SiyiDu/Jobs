@@ -134,5 +134,5 @@ class Recruiting:
                     'progress_version': progress['version'] if progress else 0,
                     'stage': progress['stage'] if progress else None,
                     'sources': [{k:s.get(k) for k in ('company','title','kind','locations','apply_url','source_id')} for s in sources],
-                    'processed_message_ids': [json.loads(r[0])['message_id'] for r in c.execute("SELECT payload FROM application_events WHERE job_id=? AND kind='mail'", (jid,))]})
+                    'processed_message_ids': [json.loads(r[0])['message_id'] for r in c.execute("SELECT payload FROM application_events WHERE (job_id=? OR application_id=(SELECT application_id FROM applications WHERE job_id=?)) AND kind='mail'", (jid,jid))]})
         return {'mailbox': self.mailbox, 'jobs': jobs, 'next_cursor': rows[limit-1]['job_id'] if len(rows)>limit else None}
