@@ -222,7 +222,7 @@ class Board:
             evidence=[{'type':'official_success' if reference.strip() else 'owner_confirmation','reference':reference.strip() or 'Owner clicked 已投递 to confirm their completed application','observed_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'reported_by':'owner'}]
             from .application_records import write_state
             write_state(c,job_id,dict(status='submitted',updated=time.time(),detail='Owner confirmed submission on the board',
-                evidence=json.dumps(evidence),attempted_at=app['attempted_at'] or time.time(),confirmed_at=time.time()),version_step=1,reason='owner_confirmation')
+                evidence=json.dumps(evidence),attempted_at=app['attempted_at'] or time.time(),confirmed_at=time.time()),version_step=1,reason='owner_confirmation',kind=kind)
             c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'owner_submission','web-owner',?,?)",(job_id,time.time(),json.dumps(evidence)))
             from .application_records import add_manual
             add_manual(c,job_id,kind)

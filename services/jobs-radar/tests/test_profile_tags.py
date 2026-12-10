@@ -346,3 +346,16 @@ def test_management_document_allowlists_match_across_service_website_and_extensi
     assert listed(EXTENSION / 'management-model.js', r'const keys = new Set\(\[(.*?)\]') == keys
     assert listed(EXTENSION / 'document-store.js', r'const durableKeys = \[(.*?)\]') == keys
     assert listed(EXTENSION / 'management-sync.js', r'(?:const|let) keys = \[\s*\.\.\.new Set\(\[(.*?)\.\.\.') == keys
+
+
+def test_selecting_a_kind_for_an_ambiguous_board_job_records_its_kind_and_rank(tmp_path):
+    store=Store(tmp_path / 'ambiguous.sqlite')
+    for kind in ('newgrad','internship'):
+        store.ingest('simplify:'+kind,[{**observation(), 'kind':kind}], 'test')
+    with store.connect() as c:
+        job,=c.execute('select id from jobs').fetchone()
+    Board(store).mark_submitted(job,0,key='mark-newgrad',kind='newgrad')
+    with store.connect() as c:
+        record=read(c)[0]
+        assert record['kind']=='newgrad'
+        assert record['ranking_snapshot']['kind']=='newgrad'

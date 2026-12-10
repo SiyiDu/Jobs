@@ -32,6 +32,7 @@ def job_key(url, *, preserve_workday_case=False):
         query = parse_qs(p.query)
         for rule in RULES:
             if not re.search(rule['host'],host): continue
+            if 'path' in rule and not re.search(rule['path'],p.path,re.I): continue
             parts = []
             if rule['name'] == 'greenhouse':
                 if '/embed' in p.path:
@@ -49,6 +50,7 @@ def job_key(url, *, preserve_workday_case=False):
             if (not parts or not all(parts)) and 'pattern' in rule:
                 m = re.search(rule['pattern'],p.path)
                 parts = list(m.groups()) if m else []
+            if 'partPattern' in rule and any(not re.fullmatch(rule['partPattern'], part) for part in parts): continue
             if parts and all(parts):
                 if rule['name'] == 'workday':
                     if SHARED_HOST.fullmatch(host):
@@ -221,3 +223,30 @@ def resolve(c, url, hint=None):
     group = set()
     for u in urls: group |= index.get(posting_key(u, c), set())
     return sorted(group or {target}), 'hint'
+
+
+def link_legacy_avature_keys(c):
+    """Retain exact URL identities already used by the board and submit guards."""
+    import hashlib
+    import time
+    from urllib.parse import urlunsplit
+    from .job_duplicates import consolidate
+    migration = 'mantech-avature-urls-v1'
+    if c.execute('SELECT 1 FROM schema_migrations WHERE name=?',(migration,)).fetchone():
+        return
+    prefix = '["careers.mantech.com","exact",%'
+    keys = c.execute('SELECT job_key FROM jobs WHERE job_key LIKE ? UNION SELECT job_key FROM applications WHERE job_key LIKE ?', (prefix,prefix)).fetchall()
+    changed = set()
+    for raw, in keys:
+        parts = json.loads(raw)
+        if len(parts) != 5: continue
+        host, _, path, query, fragment = parts
+        url = urlunsplit(('https', host, path, query, fragment))
+        key = job_key(url)
+        if not key or json.loads(key)[1] != 'avature': continue
+        digest = hashlib.sha256((raw + key).encode()).hexdigest()
+        c.execute('INSERT OR IGNORE INTO official_posting_aliases VALUES(?,?,?,?,?)',(raw,key,url,digest,time.time()))
+        changed.add(key)
+    if changed:
+        consolidate(c,False,keys=changed)
+    c.execute('INSERT INTO schema_migrations VALUES(?,?,?)',(migration,time.time(),json.dumps({'postings':len(changed)})))

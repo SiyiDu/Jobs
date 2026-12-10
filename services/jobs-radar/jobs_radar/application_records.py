@@ -54,7 +54,7 @@ def remember_ranking(c, job_id, kind=None):
                   (json.dumps(snapshot, ensure_ascii=False), job_id))
 
 
-def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason):
+def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason, kind=None):
     """Sole runtime lifecycle writer; the caller appends its event atomically.
 
     All callers already hold the store write transaction. An unknown or confirmed
@@ -74,7 +74,7 @@ def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason):
         [*(changes[name] for name in columns),version_step,record_step,job_id])
     after=dict(c.execute('SELECT * FROM applications WHERE job_id=?',(job_id,)).fetchone())
     if before['record'] is None and before['status']=='not_started' and before['version']==0 and after['status']!='not_started':
-        remember_ranking(c,job_id)
+        remember_ranking(c,job_id,kind)
     if any(before[name]!=after[name] for name in columns):
         c.execute("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created) VALUES(?,?,?,'state_change',?,?)",
             ('state:'+str(uuid.uuid4()),after['application_id'],job_id,json.dumps({'reason':reason,'before':{name:before[name] for name in columns},'after':{name:after[name] for name in columns}},ensure_ascii=False),time.time()))
@@ -360,7 +360,7 @@ def add_manual(c,jid,kind=None):
     # Its kind's default Profile, as it is now.
     from .profiles import effective_profile, snapshot
     chosen=effective_profile(c,kind or source.get('kind'))
-    return upsert(c,dict(id=manual_id(jid),jobTitle=source['title'],jobLink=source['apply_url'],companyName=source.get('company',''),companyLink='',
+    return upsert(c,dict(id=manual_id(jid),**({'kind':kind} if kind else {}),jobTitle=source['title'],jobLink=source['apply_url'],companyName=source.get('company',''),companyLink='',
         profileName=json.loads(chosen['profile']).get('profileName','') if chosen else '',
         **({'profileSnapshot':{**snapshot(chosen),'profileSource':'marked'}} if chosen else {}),
         date=datetime.fromtimestamp(app['updated'],timezone.utc).isoformat(),status='applied'))
