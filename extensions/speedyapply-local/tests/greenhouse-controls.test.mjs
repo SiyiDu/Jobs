@@ -1,4 +1,5 @@
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
+import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
@@ -1387,10 +1388,18 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
     labels: ["Yes", "No"],
     placeholderDescription: true,
   });
+  const prompt = "Have you completed the example workshop?";
+  const root = w.document.getElementById("root");
+  root.classList.add("field-wrapper");
+  root.insertAdjacentHTML(
+    "beforeend",
+    `<div class="body body__secondary"><div class="question-description" id="question_fixture-description"><p>${prompt}</p></div></div>`,
+  );
+  mountReviewPanel(w);
   const events = [],
     phases = [],
+    requests = [],
     profile = { profileName: "Intern" };
-  let requests = 0;
   w.JobsDiagnostics = { note: (...args) => events.push(args) };
   w.chrome = {
     runtime: {
@@ -1398,7 +1407,7 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
         assert.equal(message.type, "jobs:auto-answers");
-        requests++;
+        requests.push(message);
         return {
           data: {
             answers: message.fields.map((field) => ({
@@ -1413,7 +1422,6 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
       }),
     },
   };
-  const root = w.document.getElementById("root");
   try {
     await w.JobsAutomatic.advance({
       root,
@@ -1423,6 +1431,13 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
       setMessage: (phase) => phases.push(phase),
     });
     assert.equal(phases.at(-1), "ai-review");
+    assert.equal(requests[0].fields[0].question, "Synthetic experience?");
+    assert.equal(requests[0].fields[0].description, prompt);
+    const panel = w.document.getElementById("jobs-ai-review").shadowRoot;
+    assert.equal(
+      panel.querySelector(".question-description").textContent,
+      prompt,
+    );
     const state = w.JobsAIReview.remoteState(root),
       item = state.items[0];
     const result = await w.JobsAIReview.remoteAnswer(
@@ -1434,17 +1449,20 @@ test("answering a reviewed Greenhouse placeholder completes without a false ques
     );
     assert.equal(result.ok, true);
     assert.equal(f.reader.state().ready, true);
+    assert.equal(f.reader.scan()[0].description, prompt);
     await w.JobsAIReview.confirm();
     assert.equal(phases.at(-1), "page-complete");
     assert.equal(
       events.some(([type]) => type === "auto_blocked"),
       false,
     );
-    assert.equal(requests, 1);
+    assert.equal(requests.length, 1);
     assert.deepEqual(f.clicks, ["No"]);
     assert.equal(f.reader.response(f.reader.scan()[0]).response, "No");
   } finally {
     w.JobsAIReview.release(root);
+    root.querySelector(".body").remove();
+    root.classList.remove("field-wrapper");
     f.close();
   }
 });

@@ -542,7 +542,8 @@ export function createReviewView({
         button.type = "button";
         button.classList.add("item");
         button.innerHTML =
-          '<span class="question"></span><span class="answer"></span><span class="source"></span>' +
+          '<span class="question"></span><span class="question-description"></span>' +
+          '<span class="answer"></span><span class="source"></span>' +
           (showReasons ? '<span class="evidence"></span>' : "");
         const error = document.createElement("span");
         error.className = "error";
@@ -561,6 +562,9 @@ export function createReviewView({
         confirming && row.originalQuestion
           ? row.originalQuestion
           : row.question;
+      const description = item.querySelector(".question-description");
+      description.textContent = row.description || "";
+      description.hidden = !row.description;
       item.querySelector(".answer").textContent = row.answer;
       item.title = row.originalQuestion || row.question;
       const source = item.querySelector(".source");

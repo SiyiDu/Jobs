@@ -489,6 +489,11 @@ export function initializeAiReview() {
               .filter(Boolean)
               .join(" · "),
             originalQuestion: item.question,
+            ...(row?.reviewDescription &&
+            row.reviewDescription !== item.question &&
+            row.reviewDescription !== item.questionZh
+              ? { description: row.reviewDescription }
+              : {}),
             evidence: item.evidence,
             ...(item.source === "saved" && item.needsConfirmation
               ? { savedAnswerConfirmation: true }

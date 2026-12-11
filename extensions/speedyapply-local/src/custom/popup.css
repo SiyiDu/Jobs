@@ -457,6 +457,7 @@ body {
   }
 }
 .item .answer,
+.item .question-description,
 .item .evidence {
   grid-column: 1 / -1;
 }
@@ -886,6 +887,7 @@ select[multiple].answer-input {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+.question-description,
 .console-question-original,
 .console-reason,
 .console-hint,

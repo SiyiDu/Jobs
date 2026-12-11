@@ -399,6 +399,9 @@ function Question({
             {item.originalQuestion}
           </span>
         )}
+        {item.description && (
+          <span className="question-description">{item.description}</span>
+        )}
       </button>
       <div className="console-answer-line">
         <span className="console-answer">{item.answer}</span>

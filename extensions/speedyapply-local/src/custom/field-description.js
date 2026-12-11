@@ -125,6 +125,9 @@ export function fieldDescription(
     describedBy(box);
   }
   if (owner) parts.push(read(owner));
+  const related = platform.relatedDescription?.(node);
+  const relatedText = related && scope.contains(related) ? read(related) : "";
+  if (relatedText) parts.push(relatedText);
   // Introductory prose at a semantic section/form boundary qualifies all of
   // its fields. Stop at the first control: later help belongs to its question.
   const shared = [];
@@ -172,7 +175,14 @@ export function fieldDescription(
       sharedDescription: "",
       descriptionIncomplete: true,
     };
-  return { description, sharedDescription };
+  return {
+    description,
+    sharedDescription,
+    // Only show a linked prompt, not the entire fieldset or section context.
+    ...(platform.showRelatedDescription && relatedText
+      ? { reviewDescription: relatedText }
+      : {}),
+  };
 }
 
 function joinDescriptions(parts) {

@@ -567,6 +567,20 @@ export function initializePlatformConfig() {
     const greenhouse = {
       // Legacy (boards) and current (job-boards) field error text.
       errorSelector: ".field-error-msg,.helper-text--error",
+      // React Select points aria-describedby at its placeholder/error, while
+      // the actual question text is a sibling keyed by the control's id.
+      showRelatedDescription: true,
+      relatedDescription(node) {
+        if (!node.id) return;
+        const help = node
+          .getRootNode()
+          .getElementById?.(node.id + "-description");
+        if (
+          help?.matches(".question-description") &&
+          help.closest(".field-wrapper") === node.closest(".field-wrapper")
+        )
+          return help;
+      },
       skip: (node) => !!node.closest(emailVerificationSelector),
       choiceGroup(node) {
         if (

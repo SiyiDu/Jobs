@@ -192,6 +192,23 @@ async function until(check, message = "the console did not update") {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
 const notice = (c) => c.doc.querySelector(".console-notice")?.textContent || "";
 
+test("the console keeps the field description below a translated question", async (t) => {
+  const description = "Which session can you attend?";
+  const c = mount(t, [
+    page(1, [ask("0", { originalQuestion: "Session", description })]),
+  ]);
+  await until(() => c.active().includes("Synthetic question 0"));
+  const heading = c.card().querySelector(".console-question-head");
+  assert.equal(
+    heading.querySelector(".console-question-original").textContent,
+    "Session",
+  );
+  assert.equal(
+    heading.querySelector(".question-description").textContent,
+    description,
+  );
+});
+
 test("a refresh, another page's change and a reload keep the selected page, its question and the focus", async (t) => {
   const first = [textAsk("0"), textAsk("1")];
   const c = mount(t, [page(1, first), working(2)]);
