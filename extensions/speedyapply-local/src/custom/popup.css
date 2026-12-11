@@ -312,15 +312,14 @@ body {
   background: var(--surface);
   box-shadow: var(--surface-shadow);
 }
-.panel-pages > .panel-group-title,
-.panel-pages > .popup-hint {
-  padding-inline: 8px;
-}
 .panel-pages > .panel-group-title {
+  padding-inline: 8px;
   margin-block-end: 2px;
 }
-.panel-pages > .popup-hint {
-  padding-block: 4px;
+.panel-pages .panel-pages-toggle {
+  justify-content: space-between;
+  padding-inline: 8px;
+  font-variant-numeric: tabular-nums;
 }
 .panel-pages ul {
   display: flex;
