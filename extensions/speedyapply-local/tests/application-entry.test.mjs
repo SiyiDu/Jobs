@@ -213,6 +213,9 @@ for (const [site, url, html] of entries) {
     let clicked = 0,
       claims = 0,
       formRuns = 0;
+    const timeouts = [];
+    p.w.JobsDiagnostics.entryTimeout = (ats, since) =>
+      timeouts.push([ats, p.w.Date.now() - since]);
     p.w.JobsPageSession = { run: () => formRuns++ };
     p.w.chrome.runtime.sendMessage = async (message) => {
       assert.equal(message.type, "jobs:application-run");
@@ -268,6 +271,11 @@ for (const [site, url, html] of entries) {
     ]);
     assert(waited >= 10000, "the page had its whole wait to answer");
     await p.w.jobsRunAdapter(route, options);
+    assert.deepEqual(
+      timeouts,
+      [[site, 10000]],
+      "only the actual click timed out",
+    );
     assert.equal(
       clicked,
       site === "workday" ? 2 : 1,
@@ -510,12 +518,35 @@ test("a company-domain Eightfold career site is recognized by its page, for the 
   );
 });
 
+test("aborting after an Apply click never records a timeout", async (t) => {
+  const [site, url, html] = entries.find(([id]) => id === "lever");
+  const p = await adapterPage(t, { url, html });
+  p.w.eval(routing);
+  const route = p.w.jobsAdapterRoutes.find((row) => row.id === site);
+  const controller = new p.w.AbortController();
+  p.w.chrome.runtime.sendMessage = async () => ({ data: { ok: true } });
+  p.w.JobsDiagnostics.entryTimeout = () => assert.fail("interrupted wait");
+  p.w.jobsStepControl(route.entry.steps[0]).onclick = (event) => {
+    event.preventDefault();
+    p.w.setTimeout(() => controller.abort(), 1000);
+  };
+  await withFixtureClock(p.w, () =>
+    p.w.jobsRunAdapter(route, {
+      entering: true,
+      ctx: { signal: controller.signal },
+      setMessage() {},
+    }),
+  );
+  assert.ok(controller.signal.aborted);
+});
+
 test("an Apply that opens the application in a new tab says where it went, without the wait", async (t) => {
   const [site, url, html] = entries.find(([id]) => id === "lever");
   const p = await adapterPage(t, { url, html });
   p.w.eval(routing);
   const route = p.w.jobsAdapterRoutes.find((row) => row.id === site);
   const heard = [];
+  p.w.JobsDiagnostics.entryTimeout = () => assert.fail("the new tab answered");
   p.w.chrome.runtime.onMessage = {
     addListener: (listener) => heard.push(listener),
   };

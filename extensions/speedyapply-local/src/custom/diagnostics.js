@@ -276,6 +276,27 @@ export function initializeDiagnostics() {
         cancel: (id) => view.clearTimeout(id),
       });
     }
+    // A posting has no form session. Keep its timeout separate even if a
+    // same-document form opens while the worker is acknowledging this event.
+    function entryTimeout(ats, startedAt) {
+      const pageUrl = safeUrl();
+      if (!ats || !pageUrl) return;
+      makeJournal();
+      journal.append(
+        { at: Date.now(), type: "auto_entry_wait_expired" },
+        {
+          schemaVersion: 2,
+          sessionId: crypto.randomUUID(),
+          runId: crypto.randomUUID(),
+          startedAt,
+          build: JobsBuildInfo?.id || "unbuilt",
+          ats,
+          pageUrl,
+          valuePolicy: "values_omitted",
+          verdict: "observation_only",
+        },
+      );
+    }
     function evidence(node, value) {
       add("causal_evidence", node, "", {
         evidence: diagnosticEvidence({
@@ -1055,6 +1076,7 @@ export function initializeDiagnostics() {
     }
     JobsDiagnostics = Object.freeze({
       start,
+      entryTimeout: (ats, since) => quiet(() => entryTimeout(ats, since)),
       beginRun,
       finishRun: publish,
       phase: (value) => quiet(() => add("phase", null, value)),

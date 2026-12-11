@@ -73,7 +73,8 @@ function jobsRunAdapter({ id, script, entry = undefined }, options) {
   jobsBindLifecycle(options.ctx?.signal);
   if (options.entering) {
     const stage = options.entryStage || jobsEntryStage(entry);
-    if (stage) return jobsOpenApplication(stage, options);
+    if (stage)
+      return jobsOpenApplication(stage, { ...options, jobsAdapterId: id });
     return;
   }
   // The route owns its protocol identity; JavaScript names are only for debugging.

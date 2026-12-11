@@ -71,6 +71,35 @@ def test_runs_retained_for_thirty_days_and_exact_reuploads_are_deduplicated(hist
     assert len({r['id'] for r in rows}) == 4
 
 
+def test_entry_timeouts_count_observed_runs_only_and_survive_replay(history):
+    _, control, send = history
+    legacy = {**packet(), 'build': 'legacy', 'ats': 'old'}
+    form = {**packet(), 'runId': 'form'}
+    form['events'] += [
+        {'at': NOW, 'document': 'doc-1', 'type': 'auto_wait_expired'},
+        {'at': NOW, 'document': 'doc-1', 'type': 'auto_run_timing', 'timing': {'entryToFormMs': 15000}},
+    ]
+    send([legacy, form])
+    index = control.history()
+    assert all('entryTimeouts' not in stats for stats in index['platformStats'].values())
+    assert all('entryTimeout' not in row for row in index['applications'])
+
+    event = {'at': NOW + 10000, 'document': 'entry', 'type': 'auto_entry_wait_expired', 'sequence': 1}
+    timeout = {**packet(), 'runId': 'entry-1', 'lastSeen': event['at'], 'snapshots': [], 'events': [event]}
+    send([timeout])
+    send([timeout, {**timeout, 'runId': 'entry-2'}])
+    index = control.history()
+    stats = index['platformStats']['QV']
+    assert stats['runs'] == 3 and stats['entryTimeouts'] == 2
+    assert stats['failedFields'] == 1
+    assert 'entryTimeouts' not in index['platformStats']['old']
+    flagged = {row['runId']: row for row in index['applications'] if row.get('entryTimeout')}
+    assert set(flagged) == {'entry-1', 'entry-2'}
+    detail = control.history(flagged['entry-1']['id'])
+    assert detail['events'] == [event] and detail['snapshots'] == []
+    assert detail['executable'] is False
+
+
 def test_unresolved_corpus_failure_retains_related_events_until_resolved(history):
     from jobs_radar.question_corpus import QuestionCorpus, encoded
     from jobs_radar.event_log import cleanup
@@ -338,7 +367,7 @@ def test_client_server_evidence_categories_match():
 
 def test_history_index_migrates_existing_large_archives_without_temporary_payload_sort(tmp_path):
     import json
-    from jobs_radar.event_log import MAX_BYTES
+    from jobs_radar.event_log import HISTORY_INDEX, MAX_BYTES
 
     store = Store(tmp_path / 'large-history.sqlite')
     Diagnostics(store, lambda: NOW)
@@ -357,8 +386,7 @@ def test_history_index_migrates_existing_large_archives_without_temporary_payloa
     with store.connect() as c:
         c.execute('PRAGMA cache_size=-64')
         c.execute('PRAGMA temp_store=FILE')
-        plan = [r['detail'] for r in c.execute(
-            'EXPLAIN QUERY PLAN SELECT * FROM browser_diagnostic_history ORDER BY last_seen DESC,id DESC')]
+        plan = [r['detail'] for r in c.execute('EXPLAIN QUERY PLAN ' + HISTORY_INDEX)]
         assert not any('TEMP B-TREE' in step for step in plan), plan
     index = diagnostics.history()
     assert [row['id'] for row in index['applications']] == [row[0] for row in reversed(rows)]

@@ -3,6 +3,7 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsAvailability } from "../../../src/custom/job-availability.js";
+import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import {
   openedTabSince,
   untilAnswered,
@@ -107,7 +108,7 @@ async function waitForEntry(read, signal) {
 // The worker claims it before clicking, including simultaneous iframe callers.
 export async function jobsOpenApplication(
   entry,
-  { ctx, setMessage, restart, autofillSettings },
+  { ctx, setMessage, restart, autofillSettings, jobsAdapterId },
 ) {
   watchPageLeaving();
   const live = JobsPageActions.guard(
@@ -179,11 +180,14 @@ export async function jobsOpenApplication(
   // still opening.
   const elsewhere = () => openedTabSince(startedAt);
   if (claimed && active() && !elsewhere()) {
-    await untilAnswered(() => !active() || elsewhere(), {
-      since: Date.now(),
+    const since = Date.now();
+    const answered = await untilAnswered(() => !active() || elsewhere(), {
+      since,
       wait: ENTRY_RESPONSE_MS,
       signal: ctx?.signal,
     });
+    if (!answered && !ctx?.signal?.aborted && active() && !elsewhere())
+      JobsDiagnostics?.entryTimeout?.(jobsAdapterId, since);
   }
   // A same-URL expansion and an SPA navigation both become a fresh form
   // session. A new tab has its own shell and inherits the run in the worker.
