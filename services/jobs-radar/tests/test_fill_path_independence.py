@@ -8,6 +8,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import closing, contextmanager
 
@@ -16,7 +17,7 @@ import pytest
 
 from jobs_radar import http_routes, question_types, request_budget
 from jobs_radar import store as store_module
-from jobs_radar.answer_jobs import AnswerJobs
+from jobs_radar.answer_jobs import AnswerJobs, AnswerQueueFull
 from jobs_radar.answers import Answers
 from jobs_radar.async_work import WriteBehind, run_outside, run_read, run_sync
 from jobs_radar.client_protocol import CURRENT_HEADERS
@@ -182,6 +183,49 @@ def test_any_number_of_pages_start_and_finish_while_a_writer_holds_the_database(
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize('limit', ['tasks', 'writes'])
+def test_backlog_only_defers_new_requests_until_the_writer_catches_up(tmp_path, monkeypatch, limit):
+    store, engine = Store(tmp_path / 'backlog.sqlite'), Stub()
+    async def exercise():
+        jobs = AnswerJobs(store, engine)
+        if limit == 'tasks': jobs.limit = 1
+        else: monkeypatch.setattr('jobs_radar.answer_jobs.MAX_PENDING_WRITES', 1)
+        first, next_batch = batch(), batch()
+        with held_writer(store):
+            await jobs.start_async(first)
+            result = await finished(jobs, first['requestId'])
+            assert jobs.behind.pending == 1
+            with pytest.raises(AnswerQueueFull): await jobs.start_async(next_batch)
+            assert await jobs.start_async(first) == result
+            assert await jobs.status_async(first['requestId']) == result and engine.calls == 1
+        await asyncio.gather(*list(jobs.tasks.values()))
+        assert jobs.behind.pending == 0
+        await jobs.start_async(next_batch)
+        await asyncio.gather(*list(jobs.tasks.values()))
+        assert engine.calls == 2
+    asyncio.run(exercise())
+
+
+def test_polling_an_interrupted_legacy_job_does_not_fill_the_write_queue(tmp_path, monkeypatch):
+    monkeypatch.setattr('jobs_radar.answer_jobs.MAX_PENDING_WRITES', 2)
+    store, engine = Store(tmp_path / 'legacy.sqlite'), Stub()
+    async def exercise():
+        jobs, old, fresh = AnswerJobs(store, engine), batch(), batch()
+        with store.connect(True) as c:
+            c.execute("INSERT INTO answer_jobs VALUES(?,?,?,'pending',NULL)",
+                      (old['requestId'], jobs._identify(old)[2], time.time()-121))
+        with held_writer(store):
+            for _ in range(3):
+                assert (await jobs.status_async(old['requestId']))['state'] == 'failed'
+                assert (await jobs.start_async(old))['state'] == 'failed'
+            assert jobs.behind.pending == 0
+            await jobs.start_async(fresh)
+            assert (await finished(jobs, fresh['requestId']))['state'] == 'completed'
+        await asyncio.gather(*list(jobs.tasks.values()))
+        assert engine.calls == 1
+    asyncio.run(exercise())
+
+
 def test_a_database_kept_past_the_wait_delays_the_rows_once_and_never_a_result(tmp_path, monkeypatch, caplog):
     # A writer elsewhere keeps the database longer than a write waits for it.
     monkeypatch.setattr(request_budget, 'remaining', lambda default=30.0: .05)
@@ -282,6 +326,42 @@ def test_a_new_judgment_is_returned_at_once_and_remembered_behind_the_reply(tmp_
             assert len(calls) == 1
     asyncio.run(exercise())
     client.close()
+
+
+def test_full_judgment_cache_cannot_block_a_new_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr('jobs_radar.answer_jobs.MAX_PENDING_WRITES', 2)
+    monkeypatch.setattr('jobs_radar.answer_timing.MAX_PENDING_JUDGMENTS', 2)
+    async def generate(self, payload):
+        return {'text': 'Synthetic'}
+    monkeypatch.setattr(Answers, 'generate', generate)
+    store, app, manage, _ = service(tmp_path)
+    fields = [[question('a', f'Synthetic question {i}')] for i in range(4)]
+    recognize = question_types._recognize
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as http:
+            with held_writer(store):
+                for group in fields:
+                    reply = await http.post('/api/manage/question-types', json={'fields':group}, headers=manage)
+                    assert reply.status_code == 200 and 'a' in reply.json()['types']
+                payload = batch()
+                started = await http.post('/api/manage/answer/jobs', json=payload, headers=manage)
+                assert started.status_code == 202
+                for _ in range(600):
+                    result = await http.get('/api/manage/answer/jobs', params={'id':payload['requestId']}, headers=manage)
+                    if result.json()['state'] != 'pending': break
+                    await asyncio.sleep(.005)
+                assert result.json()['state'] == 'completed'
+            # Only the first two judgments were retained. The answer still commits.
+            for _ in range(600):
+                with store.connect(read_only=True) as c:
+                    saved = c.execute("SELECT state FROM answer_jobs WHERE id=?", (payload['requestId'],)).fetchone()
+                if saved and question_types.known(store, fields[1]): break
+                await asyncio.sleep(.005)
+            assert saved and saved['state'] == 'completed'
+            assert [bool(question_types.known(store, group)) for group in fields] == [True, True, False, False]
+    with provider({}) as client:
+        monkeypatch.setattr(question_types, 'recognize', lambda store, fields, _=None: recognize(store, fields, client, False))
+        asyncio.run(exercise())
 
 
 def test_a_page_with_nothing_new_is_only_read_and_one_with_something_to_record_takes_its_turn(tmp_path):

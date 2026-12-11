@@ -273,6 +273,23 @@ def test_applicable_saved_answers_retire_inflight_answers_without_keyword_guessi
     assert all(row['kind']=='unknown' and row['interruptionReason']=='saved_answer_changed' for row in result['answers'])
 
 
+def test_each_saved_revision_is_prepared_once_per_batch(tmp_path, monkeypatch):
+    from jobs_radar import saved_answers
+    a,p=setup(tmp_path); p.update(jobUrl=OTHER,jobCountry='US'); document(a,p,before())
+    fields=[field(str(i),question=f'Synthetic question {i}') for i in range(10)]
+    client=Saving([answer(f['fieldId']) for f in fields],a,p,lambda: before()+[elsewhere()])
+    calls, prepare = [], saved_answers.applicable_content
+    def counted(records):
+        with pytest.raises(RuntimeError): asyncio.get_running_loop()
+        calls.append(len(records))
+        return prepare(records)
+    monkeypatch.setattr(saved_answers,'applicable_content',counted)
+    assert run(a,p,client,fields)['answerUsage']['modelFields']==10
+    assert calls==[2,3]
+    assert run(a,p,None,fields)['answerUsage']['cacheHits']==10
+    assert calls==[2,3,3]
+
+
 # Parallel tabs save answers for other jobs while a batch is with the model.
 # Regression: every such batch was interrupted and missed its cache.
 @pytest.mark.parametrize('after',[

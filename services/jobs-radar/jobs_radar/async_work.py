@@ -80,11 +80,12 @@ class WriteBehind:
     retry_seconds = 1.0
 
     def __init__(self):
-        self.queue, self.task = [], None
+        self.queue, self.task, self.pending = [], None, 0
 
     def add(self, write):
         """write() makes one complete transaction of its own."""
         self.queue.append((write, time.monotonic()))
+        self.pending += 1
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self._drain())
 
@@ -96,6 +97,8 @@ class WriteBehind:
             except BaseException:
                 self.queue = batch + self.queue
                 raise
+            # A batch in the worker can still be waiting for the database.
+            self.pending -= len(batch) - len(waiting)
             if waiting:
                 self.queue = waiting + self.queue
                 await asyncio.sleep(self.retry_seconds)

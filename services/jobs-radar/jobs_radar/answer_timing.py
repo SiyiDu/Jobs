@@ -10,6 +10,7 @@ from .async_work import run_outside, run_read, run_write
 CURRENT = ContextVar('answer_timings', default=None)
 # The records a request collects while it works, written after its reply.
 DEFERRED = ContextVar('answer_bookkeeping', default=None)
+MAX_PENDING_JUDGMENTS = 64
 logger = logging.getLogger(__name__)
 
 
@@ -44,7 +45,7 @@ def after_reply(write):
 
 
 async def replying(behind, function, *args, **kwargs):
-    """Outside work for one reply: what it records is written behind the reply."""
+    """Keep the judgment itself even when its optional cache is full."""
     writes = []
     token = DEFERRED.set(writes)
     try:
@@ -52,6 +53,8 @@ async def replying(behind, function, *args, **kwargs):
     finally:
         DEFERRED.reset(token)
         for write in writes:
+            if behind.pending >= MAX_PENDING_JUDGMENTS:
+                break
             behind.add(write)
 
 

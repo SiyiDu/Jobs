@@ -42,7 +42,7 @@ def job_titles(store, keys):
         return {}
     found = {}
     with store.connect(read_only=True) as c:
-        tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
         selected = json.dumps(keys)
         if 'applications' in tables and 'job_key' in {r[1] for r in c.execute('PRAGMA table_info(applications)')}:
             for row in c.execute('''SELECT job_key,record FROM applications WHERE job_key IN (SELECT value FROM json_each(?))
