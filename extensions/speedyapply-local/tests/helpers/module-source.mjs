@@ -46,6 +46,7 @@ const fixtureImports = [
     null,
   ],
   ["review-recovery", null],
+  ["graduation-window", null],
   ["recovery-pause", "checkRecoveryPause"],
   ["private-session", "JobsPrivateSession"],
   ["brand", null],

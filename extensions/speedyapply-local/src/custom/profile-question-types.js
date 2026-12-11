@@ -1,8 +1,7 @@
-// Shared question types. The answer service names which supported question a
-// field asks (jobs_radar/question_types.py); this module turns that name into
-// the rule profile-answers answers with. Wording is never matched here: a
-// question type comes from that judgment or from an exact canonical label.
+// The answer service identifies the question type. This module turns that type
+// into a Profile rule and reads any arguments it names.
 import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
+import { graduationWindow } from "./graduation-window.js";
 const normalize = (value) =>
   String(value ?? "")
     .normalize("NFKC")
@@ -67,6 +66,18 @@ const readers = {
 // The rule for a named type, or null when the type is answered by the answer
 // service or its question does not state the value the rule needs.
 export function questionTypeRule(type, question) {
+  if (type === "graduation_detail") {
+    const windows = graduationWindow(questionText(question));
+    return windows
+      ? {
+          topic: "graduation",
+          field: "educationData.graduationDate",
+          theme: "education",
+          kind: "graduation-window",
+          windows,
+        }
+      : null;
+  }
   const entry = JobsQuestionTypeVocabulary.types[type];
   if (!entry?.rule) return null;
   const rule = { ...entry.rule },

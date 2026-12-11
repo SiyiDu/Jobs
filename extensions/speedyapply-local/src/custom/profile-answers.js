@@ -1,3 +1,4 @@
+import { graduationWindowAnswer } from "./graduation-window.js";
 import { stableStringify } from "./stable-value.js";
 import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
@@ -1590,6 +1591,7 @@ export function initializeProfileAnswers() {
             );
             return (
               rule.additional ||
+              rule.kind === "graduation-window" ||
               rule.topic === "sponsorship" ||
               rule.topic === "work_authorization" ||
               (rule.topic === "graduation" &&
@@ -2456,6 +2458,18 @@ export function initializeProfileAnswers() {
         const educations = rule.currentEducationOnly
           ? scopedEducations.filter((row) => row.currentlyAttending === true)
           : scopedEducations;
+        if (rule.kind === "graduation-window") {
+          if (
+            !["yesno", "radio", "custom-radio", "select-one", "combobox"].includes(
+              context.inputType,
+            )
+          )
+            return null;
+          const value = graduationWindowAnswer(rule.windows, educations, today());
+          return value === undefined
+            ? missing("missing_or_ambiguous_education")
+            : answered(value ? "Yes" : "No");
+        }
         if (rule.kind === "gpa-scale") {
           const ratio =
             educations.length === 1
