@@ -5,8 +5,8 @@ visa sponsorship removes its role once the quote is confirmed.
 Postings come from public ATS APIs, from known career pages and from the
 schema.org JobPosting markup of any other public HTTPS page. A posting that
 cannot be read is ranked from its title. A fact whose quote is not in the
-posting is unstated. Facts belong to the posting they were read from: a posting
-read again from a different URL is extracted again.
+posting is unstated. A reopened posting can reuse facts only when the URL and
+the newly fetched text both match.
 The quote shows where a fact came from; it does not prove the reading is right.
 """
 import hashlib
@@ -27,6 +27,7 @@ import httpx
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
 from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
 from .role_families import DESCRIPTIONS, FAMILIES
+from .job_priority import FOCUS
 from .workday_identity import endpoint as workday_endpoint
 
 LOCK = 'job-details'
@@ -98,6 +99,8 @@ early_career: true when the posting says the role is for new graduates, recent g
 
 {work}
 
+focus: refine software or ai_ml only when primary_work_quote itself supports the main duty. Choose ml_systems for model training or inference infrastructure, agent_backend for agent runtimes or orchestration, backend for backend or platform services, applied_ml for applied ML engineering, frontend for client interfaces, retrieval for search or retrieval, research for scientific research. For mixed or unspecified work use unknown.
+
 company_quote: the passage, at most three sentences, copied exactly from the posting that describes what the employer does: its business, products or customers. It is empty when the posting does not describe the employer.
 
 salary_min, salary_max, salary_period: the stated base pay range in US dollars. Write whole dollars, so $120k is 120000. salary_period is the period the posting states the pay for: year, month or hour. It is unstated with null amounts when the posting gives no US dollar base pay.'''.format(work=WORK)
@@ -115,6 +118,7 @@ FACT_SCHEMA = {
         'early_career_quote': _QUOTE,
         'primary_work': {'type': 'string', 'enum': sorted(FAMILIES)},
         'primary_work_quote': _QUOTE,
+        'focus': {'type': 'string', 'enum': [*FOCUS, 'unknown']},
         'salary_min': _NULLABLE_NUMBER,
         'salary_max': _NULLABLE_NUMBER,
         'salary_period': {'type': 'string', 'enum': ['year', 'month', 'hour', 'unstated']},
@@ -438,6 +442,10 @@ def checked_salary(item, posting):
     return {'salary_min': low, 'salary_max': high, 'salary_period': period, 'salary_quote': text.strip()}
 
 
+def posting_hash(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def checked_facts(item, text):
     """Keep only facts the posting supports. Everything else is unstated."""
     posting = _normal(text)
@@ -448,10 +456,12 @@ def checked_facts(item, text):
     work = item['primary_work'] if cited(posting, item['primary_work_quote']) else 'unknown'
     about = item['company_quote'].strip() if cited(posting, item['company_quote']) else ''
     return {
+        'posting_sha256': posting_hash(text),
         'sponsorship': sponsorship, 'sponsorship_quote': item['sponsorship_quote'].strip() if sponsorship != 'unstated' else '',
         'min_years': years, 'min_years_quote': item['min_years_quote'].strip() if years is not None else '',
         'early_career': bool(early), 'early_career_quote': item['early_career_quote'].strip() if early else '',
         'primary_work': work, 'primary_work_quote': item['primary_work_quote'].strip() if work != 'unknown' else '',
+        'focus': item.get('focus', 'unknown') if work in ('software', 'ai_ml') else 'unknown',
         **checked_salary(item, posting),
         'company_quote': about[:MAX_COMPANY_QUOTE],
     }
@@ -478,11 +488,15 @@ _OPEN = '''JOIN applications a ON a.job_id=b.job_id
     WHERE b.active=1 AND b.foreign_only=0 AND a.status='not_started' AND a.version=0
       AND coalesce(q.state,'')!='trash' '''
 
+# Every eighth slot advances the oldest eligible posting, even on busy days.
+BACKLOG_INTERVAL = 8
+
 
 def unread(store, limit):
     """Open postings never read, due for a retry, reopened after their text was
     released, unread so far and now carrying a different apply URL, or unread
     by an earlier version of the reader their URL has now."""
+    from collections import deque
     with store.connect() as c:
         rows = c.execute('''SELECT b.job_id,json_extract(b.payload,'$.apply_url') AS url,max(b.added_at) AS added,
                 d.status,coalesce(d.reader,'') AS reader,
@@ -492,15 +506,22 @@ def unread(store, limit):
             FROM board_jobs b LEFT JOIN job_details d ON d.job_id=b.job_id ''' + _OPEN + '''
             GROUP BY b.job_id ORDER BY added DESC,b.job_id''',
             (MAX_ATTEMPTS, time.time() - RETRY_AFTER)).fetchall()
-    return [r for r in rows if r['due'] or (r['status'] != 'ok' and r['reader'] != reader_of(r['url']))][:limit]
+    due = deque(r for r in rows if r['due'] or (r['status'] != 'ok' and r['reader'] != reader_of(r['url'])))
+    return [due.pop() if i % BACKLOG_INTERVAL == 0 else due.popleft() for i in range(1, min(limit, len(due)) + 1)]
 
 
 def without_facts(store, limit):
+    oldest = limit // BACKLOG_INTERVAL
     with store.connect() as c:
-        return c.execute('''SELECT b.job_id,min(b.title) AS title,d.text,max(b.added_at) AS added
+        return c.execute('''WITH pending AS (
+            SELECT b.job_id,min(b.title) AS title,max(b.added_at) AS added
             FROM board_jobs b JOIN job_details d ON d.job_id=b.job_id ''' + _OPEN + '''
               AND d.status='ok' AND d.text!='' AND d.facts_policy IS NOT ?
-            GROUP BY b.job_id ORDER BY added DESC,b.job_id LIMIT ?''', (POLICY, limit)).fetchall()
+            GROUP BY b.job_id), chosen AS (
+            SELECT * FROM (SELECT * FROM pending ORDER BY added DESC,job_id LIMIT ?)
+            UNION SELECT * FROM (SELECT * FROM pending ORDER BY added,job_id DESC LIMIT ?))
+            SELECT chosen.*,d.text FROM chosen JOIN job_details d USING(job_id)
+            ORDER BY added DESC,job_id''', (POLICY, limit - oldest, oldest)).fetchall()
 
 
 def renew(c, owner):
@@ -569,11 +590,13 @@ def fetch_unread(store, owner, client, limit, sleep=time.sleep):
                     c.execute('''INSERT INTO job_details(job_id,url,status,fetched_at,text,reader) VALUES(?,?,?,?,?,?)
                         ON CONFLICT(job_id) DO UPDATE SET url=excluded.url,status=excluded.status,
                         fetched_at=excluded.fetched_at,text=excluded.text,reader=excluded.reader,
-                        attempts=CASE WHEN job_details.url=excluded.url AND coalesce(job_details.reader,'')=excluded.reader
+                        attempts=CASE WHEN job_details.status!='ok' AND job_details.url=excluded.url
+                            AND coalesce(job_details.reader,'')=excluded.reader
                             THEN job_details.attempts+1 ELSE 1 END,
-                        facts_policy=CASE WHEN job_details.url=excluded.url AND job_details.status='ok'
-                            THEN job_details.facts_policy END''',
-                        (job_id, url, status, time.time(), text, reader))
+                        (facts,facts_policy,facts_at)=(SELECT job_details.facts,job_details.facts_policy,job_details.facts_at
+                            WHERE excluded.status='ok' AND job_details.url=excluded.url
+                              AND json_extract(job_details.facts,'$.posting_sha256')=?)''',
+                        (job_id, url, status, time.time(), text, reader, posting_hash(text)))
     return counts
 
 

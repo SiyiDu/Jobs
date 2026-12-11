@@ -26,6 +26,12 @@ export type Job = {
   fingerprint: string;
   screening: string;
   tier: 1 | 2 | 3;
+  classic_tier: 1 | 2 | 3;
+  fit_tier: 1 | 2 | 3;
+  fit_reason: string;
+  work_quote?: string;
+  analysis: string;
+  retry_after?: number | null;
   tier_reasons: { label: string; quote: string }[];
   company_direction: null | {
     direction: string | null;
@@ -71,6 +77,7 @@ export const removalLabel = (reason: string | null | undefined) =>
 export type UndoTarget = { id: string; version: number };
 export type Listing = {
   jobs: Job[];
+  ranking: "classic" | "fit";
   application_counts: Record<string, number>;
   total: number;
   source_health: { last_success: number; stale: boolean }[];

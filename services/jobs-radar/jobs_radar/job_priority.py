@@ -1,23 +1,5 @@
-"""Rank open roles in three tiers from the title's judged level, the company's
-judged direction and cited posting facts. Full-time and internship roles share
-the rules.
-
-Software work is the posting's stated primary work, else the role's judged
-family; ranking never reads title wording.
-
-- Tier 1: a clearly early-career software role at a company in, or leaning toward,
-  a target direction.
-- Tier 2: a clearly early-career software role at any other company.
-- Tier 3: every other role kept on the board, junior titles among them: no
-  junior, associate or level I title answered a past application.
-
-A caution moves a role to tier 3 and is shown with its quote. Ranking never
-deletes. A role the owner kept is ranked without any caution. A role already
-started keeps its place and still lists its cautions. Within a tier, roles at a
-company without an approved H-1B petition in recent years come last, and within
-each part roles at a company with CROWDED_COMPANY or more applications in the
-last RECENT_DAYS come last.
-"""
+"""Two views of the same board. Only quoted duties refine a role's family.
+A preference never removes a role or overrides an unstarted role's cautions."""
 import json
 from functools import lru_cache
 
@@ -37,6 +19,7 @@ CROWDED_COMPANY = 3
 SPONSORSHIP_CAUTIONS = {'no_sponsorship': 'JD 写明不担保', 'citizen_or_clearance': 'JD 要求公民身份或安全许可'}
 
 
+@lru_cache(maxsize=256)
 def parse(facts_text):
     return json.loads(facts_text) if facts_text else {}
 
@@ -62,22 +45,53 @@ def cautions(kind, title, level, family, facts):
     return found
 
 
+# Use the existing duties quote for both the broad family and its specialization.
+FOCUS = {'ml_systems': '训练或推理系统', 'agent_backend': '智能体后端', 'backend': '后端或平台工程',
+         'applied_ml': '应用机器学习', 'frontend': '前端为主', 'retrieval': '检索为主', 'research': '研究为主'}
+
+
 @lru_cache(maxsize=20000)
-def priority(kind, title, level, role_family, direction, direction_probabilities, kept, started, facts_text):
-    """Return (tier, reasons). `level` is the title's judged level as the board
-    query reads it (title_levels.COLUMN), or None; `role_family` is the role's work from
-    a deep review's duties or its judged titles, or unknown; `direction` and its
-    probabilities are the company's stored judgment, or None. The posting's
-    stated primary work comes first. `title` is only quoted as a reason."""
+def _rank(kind, title, level, role_family, direction, probabilities, kept, started, facts_text):
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
     found = () if kept else tuple(cautions(kind, title, level, family, facts))
-    if found and not started: return 3, found
-    if family != 'software': return 3, found
-    if early_title(kind, level) or facts.get('early_career'):
-        return (1 if company_directions.is_target(direction_probabilities) else 2), found
-    return 3, found
+    early = early_title(kind, level) or facts.get('early_career')
+    focus = facts.get('focus') if work in ('ai_ml', 'software') and facts.get('primary_work_quote') else None
+    classic = 3
+    if found and not started:
+        fit, reason = 3, found[0]['label']
+    elif not early:
+        fit, reason = 3, '尚无应届或实习依据'
+    elif family not in ('software', 'ai_ml'):
+        fit, reason = 3, '职责待确认' if family == 'unknown' else '非软件或机器学习方向'
+    else:
+        if family == 'software':
+            classic = 1 if company_directions.is_target(probabilities) else 2
+        if focus in ('ml_systems', 'agent_backend', 'backend'):
+            fit = 1
+        elif focus in ('frontend', 'retrieval', 'research'):
+            fit = 3
+        else:
+            fit = 2
+        reason = FOCUS.get(focus, '机器学习方向待细分' if family == 'ai_ml' else '通用软件开发')
+    return classic, found, fit, reason, family
+
+
+def priority(*args):
+    return _rank(*args)[:2]
+
+
+def fit_tier(*args):
+    return _rank(*args)[2]
+
+
+def comparison(row, started):
+    classic, reasons, fit, reason, family = _rank(
+        row['kind'], row['title'], row['title_level'], row['role_family'], row['company_direction'],
+        row['direction_probabilities'], row['manual_keep'], started, row['job_facts'])
+    return dict(classic_tier=classic, fit_tier=fit, fit_reason=reason, primary_work=family,
+                tier_reasons=list(reasons), analysis=row['analysis'])
 
 
 def order(tier, recent, no_h1b=False):

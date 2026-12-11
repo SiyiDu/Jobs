@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SiteApp } from "./SiteApp";
 import type { BoardProps } from "./JobWorkspace";
@@ -18,7 +18,7 @@ import { DateWindowFilter } from "./DateWindowFilter";
 import { readBoardPosition, saveBoardPosition } from "./view-preferences";
 import { addedRange } from "./date-window";
 import { readBoardFilters, saveBoardFilters } from "./board-filters";
-import { BoardSummary } from "./BoardSummary";
+import { BoardSummary, Ranking } from "./BoardSummary";
 import { ListState, PageSpinner } from "./ListState";
 import {
   weekRemovalParams,
@@ -48,7 +48,9 @@ export function JobsBoard({
 }: BoardProps) {
   const kindRef = useRef(kind);
   kindRef.current = kind;
-  const auth = true;
+  const sortKey = "jobs:ranking:" + kind;
+  const [ranking, setRanking] = useState(() => localStorage.getItem(sortKey) === "fit" ? "fit" : "classic");
+  const [place, setPlace] = useState(() => localStorage.getItem(sortKey + ":location") || "");
   const [data, setData] = useState<Listing | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -93,6 +95,7 @@ export function JobsBoard({
     const { added_date, ...rest } = filters;
     const params = new URLSearchParams({
       ...rest,
+      ...(!trash && { ranking, preferred_location: place }),
       ...addedRange(trash ? "" : added_date),
       page: String(filters.page),
       kind,
@@ -126,7 +129,7 @@ export function JobsBoard({
     } finally {
       if (current()) setBusy(false);
     }
-  }, [filters, kind, loader, trash, weekOnly, onTotal]);
+  }, [filters, kind, loader, trash, weekOnly, onTotal, ranking, place]);
   // The address can switch between all deletions and this week's automatic
   // ones (an edited URL or a bookmark) without remounting the deleted view.
   useEffect(() => {
@@ -148,8 +151,8 @@ export function JobsBoard({
     [loader],
   );
   useEffect(() => {
-    if (auth) void load();
-  }, [auth, load]);
+    void load();
+  }, [load]);
   useEffect(() => {
     if (!trash) saveBoardFilters(localStorage, filters);
     // The saved page belongs to the full list; this week's deletions open from their first page.
@@ -166,7 +169,6 @@ export function JobsBoard({
     return () => clearTimeout(timer);
   }, [query]);
   useEffect(() => {
-    if (!auth) return;
     const refresh = () => {
       if (!actionRef.current && document.visibilityState === "visible")
         void load();
@@ -177,7 +179,7 @@ export function JobsBoard({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [auth, load]);
+  }, [load]);
   useEffect(() => {
     if (notice) {
       const timer = setTimeout(
@@ -352,11 +354,19 @@ export function JobsBoard({
           <ListToolbar
             totals={stale ? <span className="text-warning">部分来源待更新</span> : null}
             filters={<>{kindFilter}{navigation}{!trash && (
-              // The owner's excluded companies, shared by both kinds.
+              <>
+              <Ranking kind={kind} ranking={ranking} place={place} onChange={(value, location) => {
+                localStorage.setItem(sortKey, value);
+                localStorage.setItem(sortKey + ":location", location);
+                setRanking(value);
+                setPlace(location);
+                setFilters(f => ({ ...f, page: 1 }));
+              }}/>
               <Button size="sm" variant="secondary" aria-label="排除公司" onPress={() => { setExcludedCompanies(filters.exclude_companies); setExclusionsOpen(true); }}>
                 排除公司
                 {filters.exclude_companies && <span className="view-count">{splitCompanies(filters.exclude_companies).length}</span>}
               </Button>
+              </>
             )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}

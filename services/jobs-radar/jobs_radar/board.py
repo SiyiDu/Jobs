@@ -64,10 +64,16 @@ class Board:
     def list(self, *args, **filters):
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, exclude_companies='', removal='', removed_since=None, count_only=False):
+    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, exclude_companies='', removal='', removed_since=None, count_only=False, ranking='classic', preferred_location=''):
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
         excluded_companies={normalize_company(v) for v in re.split('[,，;；\n]',exclude_companies) if v.strip()}
         if len(excluded_companies)>20: raise ValueError('Use at most 20 excluded companies')
+        if kind not in KINDS:
+            raise ValueError('Choose full-time or internship')
+        if view == 'week':
+            from .board_query import week
+            with self.store.connect(board_snapshot=True) as c:
+                return week(c, kind, time.time())
         if view not in {'jobs','trash'} or page < 1 or not 1 <= page_size <= 100:
             raise ValueError('Invalid page or view')
         if any(t is not None and (not math.isfinite(t) or t<0) for t in (added_since,added_before)):
@@ -80,13 +86,12 @@ class Board:
             raise ValueError('Invalid removal date timestamp')
         if view!='trash' and (removal or removed_since is not None):
             raise ValueError('Removal filters apply only to the deleted view')
-        if kind not in KINDS:
-            raise ValueError('Choose full-time or internship')
         from .board_query import listing
         result = listing(self.store,kind=kind,view=view,status=status,text=text,
             page=page,page_size=page_size,
             added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
-            removal=removal,removed_since=removed_since,count_only=count_only)
+            removal=removal,removed_since=removed_since,count_only=count_only,
+            ranking=ranking,preferred_location=preferred_location)
         if count_only: return result
         result.update(rules=RULES,source_health=self.store.source_health())
         return result
@@ -142,7 +147,7 @@ class Board:
                 from .application_records import can_remove_unsubmitted
                 # An owner may abandon an unsubmitted draft without erasing its
                 # history. Automatic screening still protects processed roles.
-                if not can_remove_unsubmitted(app) or (actor!='web-owner' and (app['status']!='not_started' or app['version']!=0)):
+                if actor!='web-owner' and (not can_remove_unsubmitted(app) or app['status']!='not_started' or app['version']!=0):
                     raise ValueError('Processed or claimed applications are protected')
                 if previous and previous['manual_keep'] and actor!='web-owner': raise ValueError('Manually kept role is protected')
                 def field(supported):
@@ -193,8 +198,7 @@ class Board:
                 c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening_restore',?,?,?)",
                     (job_id,actor,now,json.dumps({'kind':kind,'overridden_reason':previous['reason'],
                         'overridden_detail':previous['detail'],'deleted_at':previous['reviewed_at']})))
-                # A restore brings back the posting, as the extension's undo and
-                # 已投递 do: its other kind and the source aliases that resolve to
+                # A catalogue restore includes its other kind and source aliases for
                 # the same posting, which the extension reads as one job.
                 for other in restore_posting(c, job_id, kind):
                     c.execute("UPDATE job_screening SET state='keep',manual_keep=1,expires_at=NULL,version=version+1 WHERE job_id=? AND kind=?",
@@ -219,13 +223,11 @@ class Board:
             self.store.require_current_job(c,job_id)
             app=c.execute('SELECT * FROM applications WHERE job_id=?',(job_id,)).fetchone()
             if not app or app['version']!=version or app['status']=='submitted': raise ValueError('Application state changed; reload')
-            reviews=[dict(r) for r in c.execute("SELECT * FROM job_screening WHERE job_id=? AND state='trash'",(job_id,))]
-            c.execute('INSERT OR REPLACE INTO owner_submission_undo VALUES(?,?,?,?,?)',(job_id,version+1,time.time()+86400,json.dumps(dict(app)),json.dumps(reviews)))
+            c.execute('INSERT OR REPLACE INTO owner_submission_undo VALUES(?,?,?,?,?)',(job_id,version+1,time.time()+86400,json.dumps(dict(app)),'[]'))
             evidence=[{'type':'official_success' if reference.strip() else 'owner_confirmation','reference':reference.strip() or 'Owner clicked 已投递 to confirm their completed application','observed_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'reported_by':'owner'}]
             from .application_records import write_state
             write_state(c,job_id,dict(status='submitted',updated=time.time(),detail='Owner confirmed submission on the board',
                 evidence=json.dumps(evidence),attempted_at=app['attempted_at'] or time.time(),confirmed_at=time.time()),version_step=1,reason='owner_confirmation',kind=kind)
-            c.execute("UPDATE job_screening SET state='keep',manual_keep=1,expires_at=NULL,version=version+1 WHERE job_id=? AND state='trash'",(job_id,))
             c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'owner_submission','web-owner',?,?)",(job_id,time.time(),json.dumps(evidence)))
             from .application_records import add_manual
             add_manual(c,job_id,kind)
@@ -243,11 +245,6 @@ class Board:
             if not snapshot or snapshot['expires']<=time.time(): raise ValueError('撤销期限已过')
             if not app or app['status'] not in {'submitted','submitted_unconfirmed'} or app['version']!=version or snapshot['version']!=version:
                 raise ValueError('投递记录已更新，请刷新；不能撤销其他操作')
-            for review in json.loads(snapshot['reviews']):
-                current=c.execute('SELECT * FROM job_screening WHERE job_id=? AND kind=?',(job_id,review['kind'])).fetchone()
-                if not current or current['version']!=review['version']+1: raise ValueError('初筛记录已更新，请刷新')
-                c.execute('''UPDATE job_screening SET state=?,reason=?,detail=?,evidence=?,fingerprint=?,reviewed_at=?,expires_at=?,version=version+1,manual_keep=? WHERE job_id=? AND kind=?''',
-                    tuple(review[k] for k in ('state','reason','detail','evidence','fingerprint','reviewed_at','expires_at','manual_keep'))+(job_id,review['kind']))
             before=json.loads(snapshot['application'])
             restored=('status','detail','evidence','owner_run_id','record','progress','attempted_at','confirmed_at','submission_error','deleted')
             from .application_records import write_state

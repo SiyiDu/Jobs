@@ -91,6 +91,12 @@ def test_facts_keep_only_what_the_posting_quotes():
     assert facts['primary_work'] == 'software' and facts['salary_max'] == 95000
 
 
+def test_focus_requires_the_same_valid_duty_quote():
+    claim = item(primary_work='software', focus='backend', primary_work_quote='design backend services')
+    assert checked_facts(claim, POSTING)['focus'] == 'backend'
+    assert checked_facts(claim, 'An unrelated employer description')['focus'] == 'unknown'
+
+
 def test_a_posting_and_its_title_read_each_kind_of_work_the_same_way():
     # A quantitative developer is software in the title judgment; the posting
     # reader once had its own narrower wording and called such roles quant.
@@ -201,6 +207,23 @@ def api(job): return f'https://boards-api.greenhouse.io/v1/boards/acme/jobs/{job
 def details(store):
     with store.connect() as c:
         return {r['url']: r for r in c.execute('SELECT * FROM job_details')}
+
+
+def test_fit_and_classic_rank_the_same_page_pool_without_losing_the_duties(tmp_path):
+    store = seed(tmp_path, [GH + '1', GH + '2'])
+    quote = 'design backend services'
+    with client_for({api(i): {'content': POSTING} for i in (1,2)}, []) as web, model_for(
+            item(primary_work='software', primary_work_quote=quote, focus='backend')) as ai:
+        run(store, client=web, model_client=ai)
+    with store.connect(True) as c:
+        c.execute("""UPDATE job_details SET facts=json_set(facts,'$.focus','frontend') WHERE url=?""", (GH+'1',))
+    board = Board(store)
+    assert [r['tier'] for r in board.list()['jobs']] == [2, 2]
+    fit = board.list(ranking='fit')['jobs']
+    assert [(r['tier'], r['analysis']) for r in fit] == [(1, '已分析'), (3, '已分析')]
+    assert fit[0]['apply_url'] == GH+'2' and fit[1]['fit_reason'] == '前端为主'
+    assert [board.list(ranking='fit', page_size=1, page=i)['jobs'][0]['id'] for i in (1,2)] == [r['id'] for r in fit]
+    assert board.list(view='week')['tiers'] == {'classic': [0,2,0], 'fit': [1,0,1]}
 
 
 def test_each_posting_is_read_once_and_cited_facts_rank_the_role(tmp_path):
@@ -451,6 +474,32 @@ def test_posting_text_is_released_when_a_role_closes_and_read_again_when_it_reop
     assert fetches == [second['apply_url'].replace(GH, 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/') + '?content=true']
     assert reopened[second['apply_url']]['text'] == POSTING.strip() and reopened[first['apply_url']]['text'] == ''
     assert prompts == []  # Facts read under the current rules are kept.
+
+
+@pytest.mark.parametrize('failed', [False, True])
+def test_reopening_does_not_rank_a_changed_or_unavailable_posting_from_old_duties(tmp_path, failed):
+    store = seed(tmp_path, [GH + '1'])
+    board = Board(store)
+    job = {**observation(url=GH + '1'), 'source_id': '0', 'title': 'Software Engineer, New Grad'}
+    with client_for({api(1): {'content': POSTING}}) as web, model_for(item(
+            primary_work='software', primary_work_quote='design backend services', focus='backend')) as ai:
+        run(store, client=web, model_client=ai)
+        assert board.list(view='week')['tiers']['fit'] == [1, 0, 0]
+        store.ingest('simplify:newgrad', [dict(job, active=False)], 'closed')
+        run(store, client=web, model_client=ai)
+    store.ingest('simplify:newgrad', [job], 'reopened')
+    quote = 'build user interfaces'
+    with client_for({api(1): 503 if failed else {'content': 'You will ' + quote + '.'}}) as web, model_for(item(
+            primary_work='software', primary_work_quote=quote, focus='frontend')) as ai:
+        result = run(store, client=web, model_client=ai)
+    current = board.list(ranking='fit')['jobs'][0]
+    if failed:
+        assert current['analysis'] == '待重试' and current['retry_after'] and not current.get('work_quote')
+        assert details(store)[GH + '1']['attempts'] == 1
+        assert board.list(view='week')['tiers']['fit'] == [0, 1, 0]
+    else:
+        assert result['extracted'] == 1 and current['work_quote'] == quote
+        assert board.list(view='week')['tiers']['fit'] == [0, 0, 1]
 
 
 def test_a_failed_run_is_reported_under_its_own_name():
@@ -734,3 +783,20 @@ def test_posting_workers_overlap_across_hosts_and_serialize_each_hosts_cache(tmp
     assert job_details.fetch_unread(store, 'owner', None, len(urls), sleep=lambda _: None)['ok'] == len(urls)
     assert seen == set(urls) == set(details(store))
     assert len({id(cache) for cache in caches.values()}) == host_count
+
+
+def test_fetch_and_fact_batches_keep_newest_first_and_advance_the_backlog(tmp_path):
+    store = seed(tmp_path, [GH + str(i) for i in range(12)])
+    with store.connect(True) as c:
+        ids = [r[0] for r in c.execute('SELECT job_id FROM board_jobs ORDER BY job_id')]
+        c.executemany('UPDATE board_jobs SET added_at=? WHERE job_id=?', enumerate(ids))
+    def check(select):
+        newest = list(reversed(ids))
+        assert [r['job_id'] for r in select(store, 3)] == newest[:3]
+        assert [r['job_id'] for r in select(store, 8)] == newest[:7] + ids[:1]
+        assert sorted(r['job_id'] for r in select(store, 16)) == ids
+    check(job_details.unread)
+    with store.connect(True) as c:
+        c.execute("""INSERT INTO job_details(job_id,url,status,text,fetched_at)
+            SELECT job_id,json_extract(payload,'$.apply_url'),'ok',?,0 FROM board_jobs""", (POSTING,))
+    check(job_details.without_facts)

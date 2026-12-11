@@ -75,6 +75,16 @@ def test_collection_order_is_identical_with_without_range_and_across_pages(tmp_p
     assert [r['id'] for r in board.list()['jobs']]==[r['id'] for r in expected]
 
 
+def test_location_tie_breaker_preserves_membership_and_classes(tmp_path):
+    store = Store(tmp_path/'location.sqlite')
+    store.ingest('simplify:newgrad', [source(i, locations=[f'City {i}']) for i in range(3)], 'fixture')
+    board = Board(store)
+    original = board.list()['jobs']
+    preferred = board.list(preferred_location=original[-1]['locations'][0].lower())['jobs']
+    assert preferred[0]['id'] == original[-1]['id']
+    assert {(j['id'],j['tier']) for j in original} == {(j['id'],j['tier']) for j in preferred}
+
+
 def test_repeated_lists_and_counts_do_not_rebuild_sources_or_query_each_progress(tmp_path, monkeypatch):
     store=Store(tmp_path/'indexed.sqlite');board=Board(store)
     sources=[source(i) for i in range(170)]
@@ -82,14 +92,17 @@ def test_repeated_lists_and_counts_do_not_rebuild_sources_or_query_each_progress
     def unexpected(*args,**kwargs):
         pytest.fail('Browsing and unchanged ingestion must reuse stored job fields')
     monkeypatch.setattr('jobs_radar.board.fingerprint',unexpected)
-    store.ingest('simplify:newgrad',sources,'unchanged')
-    statements=[];connect=store.connect
+    statements=[];changes=[];connect=store.connect
     @contextmanager
     def traced(*args,**kwargs):
         with connect(*args,**kwargs) as c:
             c.set_trace_callback(statements.append)
             yield c
+            changes.append(c.total_changes)
     monkeypatch.setattr(store,'connect',traced)
+    store.ingest('simplify:newgrad',sources,'unchanged')
+    assert sum(changes) <= 2*len(sources)+1  # job and source last_seen, plus stream health
+    statements.clear()
     first=board.list(status='recent',page_size=7)
     first['jobs'][0]['locations'].append('Never retained')
     second=board.list(status='recent',page_size=7,page=2)
@@ -122,11 +135,22 @@ def test_source_changes_from_another_connection_and_rollback_are_immediate(tmp_p
 
 
 def test_future_source_and_expired_undo_are_rechecked_without_a_write(tmp_path,monkeypatch):
+    from jobs_radar.board_query import schedule
+    from jobs_radar.request_budget import DEADLINE
     now=time.time();monkeypatch.setattr(time,'time',lambda:now)
     store=Store(tmp_path/'clock.sqlite');board=Board(store)
     store.ingest('simplify:newgrad',[source(posted_at=now+20)],'future')
     assert board.list(status='recent')['total']==0
-    now+=21
+    with store.connect(True) as writer:
+        now+=21
+        token=DEADLINE.set(time.monotonic()+1)
+        try:
+            assert board.list(status='unsubmitted')['jobs']==[]
+            assert board.list(count_only=True)['total']==0
+            assert schedule(store,kind='newgrad',tiers=None,status='unsubmitted',limit=1,cursor=None)['total']==0
+            assert writer.execute('SELECT 1 FROM board_refresh WHERE due<=?',(now,)).fetchone()
+        finally:
+            DEADLINE.reset(token)
     row=board.list(status='recent')['jobs'][0]
     board.mark_submitted(row['id'],0,'Synthetic successful application','clock-receipt')
     assert board.list(status='submitted')['jobs'][0]['can_undo_submission']

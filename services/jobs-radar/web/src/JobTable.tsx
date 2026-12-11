@@ -62,7 +62,7 @@ function TierBadge({ job }: { job: Job }) {
       variant="soft"
       color={job.tier === 1 ? "accent" : "default"}
       className="job-badge"
-      title={[directionText(job), h1bText(job), ...job.tier_reasons.map((r) => r.label)]
+      title={[job.fit_reason, job.analysis, directionText(job), h1bText(job), ...job.tier_reasons.map((r) => r.label)]
         .filter(Boolean)
         .join("\n")}
     >
@@ -97,7 +97,7 @@ export function JobTable({
   undoSubmission,
   open,
 }: {
-  data: { jobs: Job[] };
+  data: { jobs: Job[]; ranking: "classic" | "fit" };
   trash: boolean;
   kind: JobKind;
   saving: boolean;
@@ -187,7 +187,8 @@ export function JobTable({
           {job.tier_reasons.map((r) => r.label).join("；")}
         </span>
       ) : (
-        salaryText(job.salary) || undefined
+        [salaryText(job.salary), job.tier === 3 || data.ranking === "fit" ? job.fit_reason : null,
+         job.analysis !== "已分析" ? job.analysis : null].filter(Boolean).join(" · ") || undefined
       ),
       onOpen: () => setDetail(job),
       actions: trash ? (
@@ -291,7 +292,12 @@ export function JobTable({
                     <>
                       <dt className="text-muted">档位</dt>
                       <dd>
-                        {tierNames[detail.tier]}
+                        {detail.fit_tier ? <>
+                          原排序{tierNames[detail.classic_tier]} · 职责优先{tierNames[detail.fit_tier]}
+                          <span className="block">{detail.fit_reason} · {detail.analysis}</span>
+                          {detail.work_quote && <q className="block text-muted">{detail.work_quote}</q>}
+                          {detail.retry_after && <span className="block text-muted">可重试时间 {new Date(detail.retry_after * 1000).toLocaleString("zh-CN")}</span>}
+                        </> : tierNames[detail.tier]}
                         <span className="block text-muted">{directionText(detail)}</span>
                         {h1bText(detail) && (
                           <span className="block text-muted">{h1bText(detail)}</span>

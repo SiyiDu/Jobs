@@ -89,6 +89,17 @@ def test_native_board_matches_web_membership_and_tiers_with_publication_order(tm
         assert page['jobs'][0]['apply_url'].startswith('https://example.org/fixture/')
         assert page['jobs'][0]['source_url'].startswith('https://example.org/list/')
         assert 'all_sources' not in page['jobs'][0] and 'application_detail' not in page['jobs'][0]
+        overview = client.get('/api/jobs?kind=newgrad&view=week').json()
+        # The initial 90-day backlog posting predates this discovery window.
+        recent = listing(added_since=overview['added_since'])
+        assert overview['destinations']['待投'] == recent['total'] == len(expected) - 1
+        assert overview['destinations']['已尝试待确认'] == 2
+        assert overview['destinations']['已删除'] == 1
+        assert sum(overview['destinations'].values()) == overview['unique'] <= overview['source_rows']
+        assert sum(overview['analysis'].values()) == sum(overview['tiers']['fit']) == recent['total']
+        assert listing(weekly=True, limit=1)['week']['tiers'] == overview['tiers']
+        assert listing(added_since=now+100)['total'] == 0
+        assert call(cursor=listing(limit=1)['next_cursor'], ranking='fit')['isError']
         started = listing(tiers=[2, 1, 1], status='started')['jobs']
         assert [(row['id'], row['status'], row['started']) for row in started] == [
             (ids['started'], 'needs_input', True), (ids['reopened'], 'not_started', True),

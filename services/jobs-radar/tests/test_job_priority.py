@@ -58,6 +58,17 @@ def test_three_tiers_from_level_direction_and_work(level, company, family, kind,
     assert rank(title, family, company, kind, level=level)[0] == expected
 
 
+@pytest.mark.parametrize('focus,tier', [('ml_systems',1), ('agent_backend',1), ('backend',1),
+        ('applied_ml',2), ('frontend',3), ('retrieval',3), ('research',3)])
+def test_fit_refines_early_roles_only_and_preserves_eligibility(focus, tier):
+    from jobs_radar.job_priority import fit_tier
+    def scored(level='new_grad', **posting):
+        return fit_tier('newgrad','Test',level,'ai_ml',*ENTERPRISE,0,0,
+                        facts(primary_work='ai_ml', primary_work_quote='quoted duties', focus=focus, **posting))
+    assert scored() == tier
+    assert scored('junior') == scored(min_years=4) == scored(sponsorship='no_sponsorship') == 3
+
+
 def test_the_target_directions_count_by_their_summed_probability():
     # Chosen outside the targets, but the targets together are most of it.
     spread = direction('enterprise_software', enterprise_software=0.4, fintech_payments=0.35, consumer_internet=0.25)

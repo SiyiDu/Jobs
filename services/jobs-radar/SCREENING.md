@@ -208,51 +208,30 @@ is removed and the rule's earlier removals are reopened for screening.
 removal would delete now: each role's job ID, kind, company, title, posting URL,
 reason, quote, confirmation and confidence, with `would_remove` and the counts.
 
-`job_priority.py` assigns three tiers with the same rules for full-time roles and
-internships. Clearly early-career means an internship, a title judged intern or
-new_grad, or a quoted early-career posting statement. Software work is the
-posting's primary work when stated, otherwise the role family above. A target
-company is one whose fintech_payments, consumer_internet, quant_trading and
-ai_products_infrastructure probabilities add up to at least
-`company_directions.TARGET_SHARE` (0.3), so a company leaning toward those
-directions counts: past replies cannot tell the few companies between that share
-and one half apart from the targets. The title-level threshold does not apply.
-The board shows the chosen category.
+`job_priority.py` reports two rankings for the same eligible pool. Both require
+an internship, an intern/new_grad title judgment or a quoted early-career fact.
+A junior title alone does not qualify. Cautions include an explicit sponsorship,
+citizenship or clearance restriction, more than two years of required full-time
+experience on the bachelor's path, seniority, data engineering and a full-time
+maximum below `SALARY_FLOOR`. Manual keeps ignore cautions. Started roles keep
+their uncautioned rank. Ranking never removes a role.
 
-- Tier 1: clearly early-career software work at a target company.
-- Tier 2: clearly early-career software work at any other company, including
-  unknown or unjudged ones.
-- Tier 3: every other role kept on the board, including a title judged junior
-  (no junior, associate or level I title answered a past application) and a role
-  with a caution:
-  a quoted no-sponsorship, citizenship or clearance requirement not confirmed
-  for deletion; 3 or more
-  full-time years on the bachelor's path; a full-time title judged senior; data
-  engineering; or a full-time maximum, stated per year or per month, below
-  `SALARY_FLOOR` a year. Each caution is shown with its quote.
+| Ranking | Tier 1 | Tier 2 | Tier 3 |
+| --- | --- | --- | --- |
+| classic (default) | Software at a target company | Other software | Remaining roles and cautions |
+| fit | ML infrastructure, agent backends, backend or platform engineering | Other software and applied or unspecified ML | Frontend, retrieval, research, remaining roles and cautions |
 
-Within a tier, roles at a company whose H-1B lookup found no approved petition in
-the `h1b_records.WINDOW` (3) most recent loaded fiscal years, or no filed
-employer at all, come after the others. The 14 past applications that reached an
-assessment or interview went to 13 companies, all with approved petitions; no
-application to a company without one replied (11/2026: 0 of about 300, once
-Headlands and Expedia, filed as Headlands Tech Organization and Expedia Inc,
-count as sponsors). The order never changes a tier, so a legal name the lookup
-misses costs a role only its place within the tier. A company not looked up yet
-or unknown keeps its place. Within each part, roles at a company with
-`CROWDED_COMPANY` (3) or more application records dated in the last
-`RECENT_DAYS` (30) come after the others; then newest first. An application
-counts for the company named on its record and for its board job's company, both
-by the normalized company key. Every pending row shows
-that count when it is above zero.
+Classic uses the company's summed target probability (`TARGET_SHARE`). Fit
+refines the posting's primary work only from its cited duty passage. Older
+postings retain their facts while awaiting the new extraction policy. Each batch
+reserves one slot per eight for older pending postings. The board orders within
+tiers by sponsorship history and recent applications, then optional location,
+discovery time and ID. Native schedules use publication time and ID. The
+`added_since` filter always uses discovery time.
 
-Ranking itself never deletes. The owner's one-click keep sets `manual_keep`, and the role
-then ranks without cautions. Roles already started or applied to are not moved:
-they keep the tier they have without cautions, and their detail still lists them.
-
-When an application first starts or its record is first created, the role's
-tier, reasons, company direction and H-1B record as ranked for the waiting list
-are stored once on the application (`applications.ranking_snapshot`) and never rewritten.
-Records from before this change and records for postings not on the board keep
-it empty. The website's application records and `list_application_states` return
-it as `ranking_snapshot`.
+`view=week` and the first native page with `weekly=true` summarize seven rolling
+days by kind, before personal filters. Each board ID has one destination.
+Analysis status and source combinations describe only waiting jobs. Application
+counts use ledger entries. The first ranking snapshot preserves both scores for
+the 14/30-day comparison. Only applications with paired scores and sufficient
+observation time enter each window. Automatic assessments do not count.
