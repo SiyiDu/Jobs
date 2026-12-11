@@ -7,31 +7,31 @@ export function initializeDocumentStore() {
   if (initialized) return;
   initialized = true;
   (() => {
+    /** @type {Promise<unknown>} */
     let queue = Promise.resolve();
     const ephemeral = (key) =>
       key.startsWith("jobsResponses:") || key === "jobsManagementBaseV1";
     const durableKeys = ["settings", "jobsKindProfiles"];
-    async function readResponses() {
-      const keys = (await chrome.storage.session.getKeys()).filter(ephemeral);
+    /** @returns {Promise<Record<string, unknown>>} */
+    async function readSession(select) {
+      const keys = (await chrome.storage.session.getKeys()).filter(select);
       return keys.length ? chrome.storage.session.get(keys) : {};
     }
+    /** @returns {Promise<Record<string, unknown>>} */
     async function read() {
       // Upgrading an installed extension does not erase its old local values.
       // Routine synchronization must never load retired Profile/answer backups.
-      const local = await chrome.storage.local.get(durableKeys);
-      const session =
-        /** @type {Record<string,{id?:string,profile?:unknown}>} */ (
-          await readResponses()
-        );
+      const [local, session] = await Promise.all([
+        chrome.storage.local.get(durableKeys),
+        readSession(ephemeral),
+      ]);
       return {
         ...Object.fromEntries(
           durableKeys
             .filter((key) => local[key] !== undefined)
             .map((key) => [key, local[key]]),
         ),
-        ...Object.fromEntries(
-          Object.entries(session).filter(([key]) => ephemeral(key)),
-        ),
+        ...session,
       };
     }
     function commit(change) {
@@ -61,12 +61,12 @@ export function initializeDocumentStore() {
     async function activeProfileIds() {
       const session =
         /** @type {Record<string,{id?:string,profile?:unknown}>} */ (
-          await chrome.storage.session.get(null)
+          await readSession((key) => /^profile_\d+$/.test(key))
         );
       return new Set(
-        Object.entries(session)
-          .filter(([key, value]) => /^profile_\d+$/.test(key) && value?.profile)
-          .map(([, value]) => value.id),
+        Object.values(session)
+          .filter((value) => value?.profile)
+          .map((value) => value.id),
       );
     }
     function confirmed(value, baseline) {
@@ -84,7 +84,7 @@ export function initializeDocumentStore() {
       const epoch = JobsPrivateSession.epoch;
       const task = queue.then(async () => {
         JobsPrivateSession.assertCurrent(epoch);
-        const current = await read();
+        const current = await readSession(ephemeral);
         const active = await activeProfileIds();
         const base = {
           .../** @type {Record<string,{value?:unknown,revision?:number}>} */ (
@@ -116,20 +116,16 @@ export function initializeDocumentStore() {
           { jobsManagementBaseV1: base },
           remove,
         );
+        return { active, base };
       });
       queue = task.catch(() => {});
       return task;
     }
     async function hasPendingResponses() {
-      const current = await read();
-      return Object.keys(current).some(
-        (key) =>
-          key.startsWith("jobsResponses:") &&
-          !confirmed(current[key], current.jobsManagementBaseV1?.[key]?.value),
-      );
+      return Object.keys(await pendingSnapshot()).length > 0;
     }
     async function pendingSnapshot() {
-      const current = await readResponses();
+      const current = await readSession(ephemeral);
       const baseline =
         /** @type {Record<string,{value?:unknown,revision?:number}>} */ (
           current.jobsManagementBaseV1 || {}

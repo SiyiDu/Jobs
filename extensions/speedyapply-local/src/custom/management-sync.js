@@ -12,10 +12,7 @@ export function initializeManagementSync() {
   (() => {
     const BASE = "jobsManagementBaseV1",
       STATUS = "jobsManagementStatus";
-    let running,
-      timer,
-      applying = false,
-      fetchingProfiles;
+    let running, timer, fetchingProfiles;
     const model = JobsManagementModel;
     const responses = JobsResponseContract;
     const responseKey = (key) => key.startsWith("jobsResponses:");
@@ -92,13 +89,12 @@ export function initializeManagementSync() {
       const epoch = JobsPrivateSession.epoch;
       await JobsSync.ready;
       await JobsResponseScope.ready;
-      const list = await profiles();
+      await profiles();
       // Resolving a question from Profile is not proof that an existing response
       // is redundant or safe to delete. Keep routine synchronization lossless;
       // any future cleanup needs its own reviewed, versioned migration.
-      let local = await JobsDocumentStore.read();
-      const rawLocal = local;
-      local = usable(local);
+      const rawLocal = await JobsDocumentStore.read();
+      const local = usable(rawLocal);
       const activeProfiles = await JobsDocumentStore.activeProfileIds();
       const keys = [
         ...new Set([
@@ -169,11 +165,13 @@ export function initializeManagementSync() {
       JobsPrivateSession.assertCurrent(epoch);
       const ack = usableDocuments(rawAck);
       let newer = false,
-        hydratedProfiles = [];
+        appliedProfiles = [];
       await JobsDocumentStore.commit(async (current) => {
         JobsPrivateSession.assertCurrent(epoch);
         const active = await JobsDocumentStore.activeProfileIds();
-        hydratedProfiles = [...active];
+        appliedProfiles = [...active].filter((id) =>
+          keys.includes("jobsResponses:" + id),
+        );
         const updates = { [BASE]: { ...rawAck } };
         for (const k of new Set([
           ...Object.keys(current).filter(model.allowed),
@@ -199,9 +197,14 @@ export function initializeManagementSync() {
           // upload onto this acknowledged snapshot before advancing the baseline.
           // Keeping just the newer local array would turn missing remote additions
           // into deletions on the next exchange.
+          // Closing the last tab prunes both the answers and their baseline.
+          // A reopened tab may already have learned new answers. Rebase only
+          // those additions. An explicit clear keeps its baseline.
+          const pruned = responseKey(k) && previous[k] && !current[BASE]?.[k];
+          const before = pruned ? undefined : rawLocal[k];
           const value = model.merge(
             k,
-            local[k],
+            pruned ? undefined : local[k],
             responseKey(k)
               ? responses.readList(current[k] ?? []).data
               : current[k],
@@ -211,7 +214,7 @@ export function initializeManagementSync() {
           const stored = responseKey(k)
             ? retainDamaged(
                 current[k],
-                remoteAfterDeletes(rawLocal[k], current[k], rawAck[k]?.value),
+                remoteAfterDeletes(before, current[k], rawAck[k]?.value),
                 value,
               )
             : value;
@@ -220,7 +223,7 @@ export function initializeManagementSync() {
             !model.same(value, ack[k]?.value) ||
             (responseKey(k) &&
               !model.same(rejected(stored), rejected(rawAck[k]?.value)) &&
-              rejected(rawLocal[k]).length > rejected(current[k]).length)
+              rejected(before).length > rejected(current[k]).length)
           )
             newer = true;
         }
@@ -241,7 +244,13 @@ export function initializeManagementSync() {
             ? "；" + invalidResponses + " 条格式有误的回答已保留在本地，未上传"
             : ""),
       });
-      await JobsDocumentStore.pruneResponses();
+      const retained = await JobsDocumentStore.pruneResponses();
+      // A last-tab close can also prune a Profile after commit, before the
+      // status write finishes. A replacement tab needs the missing snapshot.
+      const hydratedProfiles = appliedProfiles.filter((id) => {
+        const key = "jobsResponses:" + id;
+        return retained.active.has(id) && (!rawAck[key] || retained.base[key]);
+      });
       if (newer) schedule();
       return { ok: true, pending: newer, invalidResponses, hydratedProfiles };
     }
@@ -271,7 +280,6 @@ export function initializeManagementSync() {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (
         ["local", "session"].includes(area) &&
-        !applying &&
         Object.entries(changes).some(
           ([key, change]) =>
             model.allowed(key) &&
@@ -309,11 +317,13 @@ export function initializeManagementSync() {
       await assertNoPendingResponses();
     }
     async function forProfile(id) {
-      const result = await sync();
-      if (!result.ok || result.hydratedProfiles.includes(id)) return result;
-      // A binding can appear after an already-running sync selected its active
-      // scopes. That run cannot prove this new tab has its saved answers yet.
-      return sync();
+      // A tab may join after the first GET. Its retry must also cover the
+      // requested Profile, which may have been replaced during either run.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await sync();
+        if (!result.ok || result.hydratedProfiles.includes(id)) return result;
+      }
+      return { ok: false, error: "Profile 绑定已更改，请重新开始填写" };
     }
     JobsManagementSync = {
       sync,

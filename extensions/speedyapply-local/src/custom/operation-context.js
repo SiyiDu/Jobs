@@ -250,7 +250,8 @@ export function initializeOperationContext() {
         assertCurrent,
         verify,
         stamp,
-        reviewScope: () => signature([stamp, boundId, verified?.lastSync]),
+        reviewScope: () =>
+          signature([stamp, boundId, verified?.revision ?? verified?.lastSync]),
         cancel,
         release,
         write,
