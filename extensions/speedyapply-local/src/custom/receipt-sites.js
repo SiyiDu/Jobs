@@ -79,6 +79,30 @@ export function leverReceiptJobUrl(value, outcome = "thanks") {
   return match?.[2] === outcome ? url.origin + match[1] : "";
 }
 
+export function ashbyApplicationJobUrl(value) {
+  const url = parsed(value);
+  const match =
+    url?.origin === "https://jobs.ashbyhq.com" &&
+    url.pathname.match(/^(\/[^/]+\/[^/]+)\/application\/?$/);
+  return match ? url.origin + match[1] : "";
+}
+
+export function ashbyReceiptPosting(value) {
+  const apply = ashbyApplicationJobUrl(value);
+  if (apply) return apply;
+  try {
+    const url = new URL(value);
+    return url.origin === "https://jobs.ashbyhq.com" &&
+      /^\/[^/]+\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(
+        url.pathname,
+      )
+      ? url.origin + url.pathname.replace(/\/$/, "")
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 export function breezyReceiptJobUrl(value) {
   const url = parsed(value);
   if (!url || !/^[^.]+\.breezy\.hr$/.test(url.hostname)) return "";

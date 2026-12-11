@@ -2,7 +2,10 @@ import { JobsControlFields } from "./control-fields.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { workdayReceiptPath } from "./receipt-sites.js";
-import { detectDuplicateApplication } from "./receipt-evidence.js";
+import {
+  ashbySubmissionReceipt,
+  detectDuplicateApplication,
+} from "./receipt-evidence.js";
 import { awaitUpload } from "./upload-completion.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
 import { oracleHost } from "./oracle-site.js";
@@ -899,8 +902,6 @@ export function initializePlatformConfig() {
         submit: "#submitApplication",
       },
       ashby: {
-        confirmation:
-          "//h2[contains(translate(text(),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'), 'success')]",
         root: '[aria-labelledby="job-application-form"]',
         submit: "button.ashby-application-form-submit-button",
       },
@@ -1443,6 +1444,8 @@ export function initializePlatformConfig() {
       );
     }
     function confirmation(doc, platform) {
+      if (platform === "ashby")
+        return ashbySubmissionReceipt(doc)?.node || null;
       const config = structure[platform];
       return (
         find(doc, config?.confirmation)

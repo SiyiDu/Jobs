@@ -954,3 +954,35 @@ test("page changes without a receipt never walk computed styles", async (t) => {
   await until(() => h.confirmations() === 1);
   assert(styles > 0);
 });
+
+test("Ashby recognizes an explicit acceptance sentence in a visible custom success message", async (t) => {
+  const accepted = "Your application was successfully submitted.";
+  const message = `Congratulations on taking the first step! ${accepted} Our team will be in touch.`;
+  const success = "ashby-application-form-success-container";
+  const h = page(t, "<main></main>", ashbyUrl);
+  const result = h.w.document.querySelector("main");
+
+  for (const markup of [
+    `<h2>${message}</h2>`,
+    `<div class="${success}" hidden><h2>Success</h2><p>${message}</p></div>`,
+    `<div class="${success}"><h2>Success</h2><div hidden>${message}</div></div>`,
+    `<div class="${success}"><h2>Success</h2><div class="ashby-application-form-failure-container">${message}</div></div>`,
+    `<div class="${success}"><h2>Success</h2><p>If your application was successfully submitted, you'll receive an email.</p></div>`,
+    `<div class="${success}"><h2>Success</h2><p>Your application was not submitted.</p></div>`,
+  ]) {
+    result.innerHTML = markup;
+    await tick();
+    assert.equal(h.w.ashbySubmissionReceipt(h.w.document), null, markup);
+    assert.equal(
+      h.w.JobsPlatformConfig.confirmation(h.w.document, "ashby"),
+      null,
+    );
+  }
+  assert.equal(h.sent.length, 0);
+
+  for (const body of [`<p>${message}</p>`, `<div>${message}</div>`, message]) {
+    result.innerHTML = `<div class="${success}"><h2>Success</h2>${body}</div>`;
+    assert.equal(h.w.ashbySubmissionReceipt(h.w.document)?.quote, accepted);
+    assert(h.w.JobsPlatformConfig.confirmation(h.w.document, "ashby"));
+  }
+});

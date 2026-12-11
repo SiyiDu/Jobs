@@ -71,7 +71,7 @@ const markers = {
   workable: '<div data-ui="successful-submit">Application sent</div>',
 };
 test("every declared ATS receipt requires its visible confirmation, not a hidden success template", (t) => {
-  const w = page(t, "");
+  const w = page(t, "", "https://jobs.ashbyhq.com/example/123/application");
   for (const [name, html] of Object.entries(markers)) {
     w.document.body.innerHTML = "<div hidden>" + html + "</div>";
     assert.equal(

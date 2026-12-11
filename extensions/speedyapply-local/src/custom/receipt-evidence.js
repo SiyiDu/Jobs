@@ -4,6 +4,8 @@ import {
   jazzhrPosting,
   icimsReceiptJobUrl,
   leverReceiptJobUrl,
+  ashbyApplicationJobUrl,
+  ashbyReceiptPosting,
   workdayReceiptMatchesAttempt,
   oracleCandidateRoute,
   receiptMatchesAttempt,
@@ -160,6 +162,62 @@ export function oracleReceivedRow(doc, jobUrl, attemptedAt) {
 const acceptance =
   /^(?:(?:Congratulations|Thank you for (?:applying|your application))[!.]\s*)?(?:(?:Your (?:job )?application|Application) (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)(?: successfully)?|We(?: have|'ve|’ve) received your (?:job )?application|You(?: have|'ve|’ve) (?:successfully )?submitted your (?:job )?application)(?:[!.](?=\s|$)|$)/i;
 
+// Only the current posting's result can acknowledge an Ashby application.
+const ashbyFormMetadata = new WeakMap();
+
+export function rememberAshbyForm(doc) {
+  const posting = ashbyReceiptPosting(doc.URL);
+  const jobTitle = doc.querySelector("h1")?.textContent.trim() || "";
+  if (posting)
+    ashbyFormMetadata.set(doc, {
+      posting,
+      jobTitle,
+      companyName:
+        doc.querySelector("a img")?.getAttribute("alt")?.trim() ||
+        (doc.title.includes(" @ ") ? doc.title.split(" @ ").pop().trim() : ""),
+    });
+  return jobTitle;
+}
+
+export function ashbySubmissionReceipt(doc) {
+  if (doc.location?.hostname !== "jobs.ashbyhq.com") return null;
+  const posting = ashbyReceiptPosting(doc.URL);
+  if (!posting) return null;
+  const captured = ashbyFormMetadata.get(doc);
+  const metadata = captured?.posting === posting ? captured : null;
+  const container = ".ashby-application-form-success-container";
+  const excluded =
+    ".ashby-job-posting-description,.ashby-application-form-field-entry,.ashby-application-form-failure-container,.ashby-application-form-blocked-application-container";
+  for (const node of doc.querySelectorAll(
+    `h2,${container},${container} :is(h1,h3,p,div,[role='status'])`,
+  )) {
+    const success = node.closest(container);
+    if (!ashbyApplicationJobUrl(doc.URL) && !metadata && !success) continue;
+    const quote = text(
+      node,
+      (element) =>
+        receiptVisible(element) &&
+        !element.closest(excluded) &&
+        (node !== success || element.tagName !== "H2"),
+    );
+    const statement = quote.replace(/^Success[!.]\s*/i, "");
+    // Employers can wrap the acceptance sentence in their own message.
+    const accepted = success
+      ? statement.split(/(?<=[.!?])\s+/).find((part) => acceptance.test(part))
+      : statement.match(acceptance)?.[0];
+    if (!accepted || (!success && accepted !== statement)) continue;
+    return {
+      node,
+      url: doc.URL,
+      quote: accepted === statement ? quote : accepted,
+      fromApplicationForm: !!metadata,
+      jobTitle: metadata?.jobTitle || "",
+      companyName: metadata?.companyName || "",
+    };
+  }
+  return null;
+}
+
 export function icimsReceiptFrame(doc, jobUrl = icimsReceiptJobUrl(doc.URL)) {
   if (!jobUrl) return null;
   const frame = doc.querySelector("iframe#icims_content_iframe");
@@ -190,11 +248,7 @@ export function detectDuplicateApplication(doc) {
     }
     return null;
   }
-  if (
-    doc.location?.origin !== "https://jobs.ashbyhq.com" ||
-    !/^\/[^/]+\/[^/]+\/application\/?$/.test(doc.location.pathname)
-  )
-    return null;
+  if (!ashbyApplicationJobUrl(doc.URL)) return null;
   for (const node of doc.querySelectorAll(
     ".ashby-application-form-blocked-application-container [role='alert'] > div,.ashby-application-form-failure-container [role='alert'] > p",
   )) {
