@@ -445,6 +445,74 @@ function background({
   };
 }
 
+const hostedJob = "https://careers.fixture.test/jobs/123?gh_jid=123";
+const hostedReceipt = `<div class="gh-apply-form is-success" tabindex="-1">
+  <h2>Application submitted</h2><p>Thanks for applying to Example Engineer. We will be in touch.</p></div>`;
+
+test("hosted Greenhouse replaces the form in place and confirms only this tab's matching attempt once", async (t) => {
+  const h = receiptPage(
+    t,
+    '<h1>Example Engineer</h1><form class="gh-apply-form"><input id="gh-first_name" name="first_name"><input name="email"><button type="submit">Submit</button></form>',
+    async (message) => {
+      assert.equal(message.type, "jobs:submitted-notice-observed");
+      return { data: await worker.run({ url: hostedJob }) };
+    },
+    hostedJob,
+  );
+  const worker = background({
+    attempt: { jobUrl: hostedJob, at: Date.now(), id: "hosted-attempt" },
+    observed: { url: hostedJob, quote: "Application submitted" },
+    live: () => h.w.detectSubmittedNotice(),
+  });
+  const doc = h.w.document;
+  doc.body.insertAdjacentHTML("beforeend", hostedReceipt);
+  await tick();
+  assert.equal(h.sent.length, 0, "the application form is still present");
+  doc.querySelector("form").remove();
+  await until(() => h.messages.at(-1) === "confirmed");
+  assert.equal(h.sent[0].url, hostedJob);
+  assert.equal(h.sent[0].quote, "Application submitted");
+  assert.equal(worker.writes[0][0].jobLink, hostedJob);
+  assert.equal(worker.writes[0][1].proof, "ats_confirmation");
+  assert.equal(worker.session["jobsTabSubmit:4"].confirmed, true);
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(worker.writes.length, 1);
+  assert.equal(h.confirmations(), 1);
+});
+
+test("hosted Greenhouse ignores hidden, unrelated and ambiguous success messages", async (t) => {
+  const h = receiptPage(
+    t,
+    "<h1>Example Engineer</h1><main></main>",
+    () => {},
+    hostedJob,
+  );
+  const main = h.w.document.querySelector("main");
+  for (const html of [
+    `<section hidden>${hostedReceipt}</section>`,
+    `<div class="job-description">${hostedReceipt}</div>`,
+    hostedReceipt.replace("is-success", "is-error"),
+    hostedReceipt.replace("Application submitted", "Application not submitted"),
+    hostedReceipt.replace("Example Engineer", "Another Engineer"),
+    hostedReceipt.replace("<p>", "<p aria-hidden='true'>"),
+  ]) {
+    main.innerHTML = html;
+    assert.equal(h.w.detectSubmittedNotice(), null, html);
+  }
+  main.innerHTML = hostedReceipt;
+  h.w.history.replaceState({}, "", hostedJob + "&gh_jid=456");
+  assert.equal(h.w.detectSubmittedNotice(), null);
+  h.w.history.replaceState({}, "", hostedJob.replace("=123", "=456"));
+  const worker = background({
+    attempt: { jobUrl: hostedJob, at: Date.now() },
+    observed: h.w.detectSubmittedNotice(),
+    live: () => h.w.detectSubmittedNotice(),
+  });
+  assert.equal((await worker.run()).state, "unattributed");
+  assert.equal(worker.writes.length, 0);
+});
+
 test("Oracle's post-submit profile confirms the requisition in this tab after the toast is gone", async (t) => {
   const h = receiptPage(
     t,

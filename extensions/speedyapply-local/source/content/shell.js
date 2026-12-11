@@ -10,6 +10,7 @@ import {
 import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
+import { greenhouseHostedReceipt } from "../../src/custom/receipt-evidence.js";
 import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
 import { jobsEntryStage } from "./shared/application-steps.js";
 import { isSignInPage } from "../../src/custom/sign-in-credit.js";
@@ -621,7 +622,7 @@ export async function startPage(
   if (!route && !linkedIn) {
     // Confirmation-only pages still own a status surface. Neither settings nor
     // a Profile/filling adapter is needed to report their observed receipt.
-    if (receiptSite(location.href)) {
+    if (receiptSite(location.href) || greenhouseHostedReceipt(document)) {
       JobsAppliedStatus?.attach(statusPresenter(context, { canFill: false }));
       return true;
     }

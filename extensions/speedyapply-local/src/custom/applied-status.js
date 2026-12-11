@@ -8,6 +8,7 @@ import { detectApplicationReceipt } from "./application-receipts.js";
 import {
   detectDuplicateApplication,
   detectReceiptEvidence,
+  greenhouseHostedReceipt,
   icimsReceiptFrame,
   oracleReceivedRow,
   workdayReceivedRow,
@@ -49,7 +50,7 @@ export function detectSubmittedNotice(
   const found = JobsPlatformConfig.submittedNotice(doc);
   return found
     ? { url: doc.location.href, quote: found.quote }
-    : workdayReceivedRow(doc, jobUrl);
+    : greenhouseHostedReceipt(doc) || workdayReceivedRow(doc, jobUrl);
 }
 
 let initialized = false;

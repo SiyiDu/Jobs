@@ -709,6 +709,43 @@ for (const recovery of [false, true]) {
   }
 }
 
+test("reconnecting to a hosted Greenhouse receipt restores success without starting a form", async (t) => {
+  const url = "https://careers.fixture.test/jobs/123?gh_jid=123";
+  const h = await fixture(t, {
+    url,
+    recovery: true,
+    enabled: false,
+    html: `<h1>Example Engineer</h1><form role="search"><input name="search"></form>
+      <div class="gh-apply-form is-success" tabindex="-1">
+        <h2>Application submitted</h2><p>Thanks for applying to Example Engineer.</p>
+      </div>`,
+  });
+  const status = () =>
+    h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+  assert(
+    await h.api.JobsDOMWait.until(() => status()?.phase === "confirmed", {
+      timeout: 3000,
+    }),
+  );
+  assert.equal(status().text, "投递成功");
+  assert.equal(status().canFill, false);
+  assert.equal(status().documentUrl, url);
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:submitted-notice-observed").length,
+    1,
+  );
+  assert(
+    !h.sent.some((m) =>
+      [
+        "jobs:tab-profile",
+        "jobs:application-run",
+        "jobs:submission-prepare",
+        "saveApplication",
+      ].includes(m.type),
+    ),
+  );
+});
+
 test("packaged JazzHR confirmation reports the receipt without starting the filling route", async (t) => {
   for (const domain of ["applytojob.com", "theresumator.com"]) {
     const url = `https://fixture.${domain}/apply/confirm/AbC123xyZ9`;

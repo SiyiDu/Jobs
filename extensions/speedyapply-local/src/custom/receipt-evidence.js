@@ -13,6 +13,10 @@ import {
 } from "./receipt-sites.js";
 import { JobsJobMatch } from "./job-match.js";
 import { oracleJobRoute } from "./oracle-site.js";
+import {
+  greenhouseCareerPostingHint,
+  greenhouseHostedRoot,
+} from "./greenhouse-hosted-form.js";
 
 const excluded =
   "script,style,template,noscript,nav,footer,aside,blockquote,tr,li,article,[role='row'],[data-job-id],[data-jobs-ui],[data-jobs-owner],[itemprop='description'],.job-description,.jobDescription,[data-testid='job-description']";
@@ -53,6 +57,21 @@ function text(node, allowed = receiptVisible) {
     .join("")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// A hosted Greenhouse form can be replaced by a receipt without a redirect.
+// The posting title in the receipt must still belong to the visible job.
+export function greenhouseHostedReceipt(doc) {
+  if (!greenhouseCareerPostingHint(doc.URL)) return null;
+  const heading = doc.querySelector("div.gh-apply-form.is-success > h2");
+  if (!heading || doc.querySelector(greenhouseHostedRoot)) return null;
+  const quote = text(heading);
+  if (!/^Application submitted[.!]?$/i.test(quote)) return null;
+  const title = text(doc.querySelector("h1"), visible);
+  const message = text(heading.nextElementSibling);
+  return title && message.startsWith(`Thanks for applying to ${title}.`)
+    ? { url: doc.URL, quote }
+    : null;
 }
 
 // Candidate Home can contain several applications. A received badge belongs
