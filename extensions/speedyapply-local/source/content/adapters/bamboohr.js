@@ -57,6 +57,9 @@ async function bamboohrRunApplication({
     () => setMessage(null),
   );
 }
+function bamboohrMenu(name) {
+  return `//select[@name='${name}']/preceding-sibling::div//*[self::button and @data-menu-id or @role='button' and @aria-haspopup='true']`;
+}
 async function bamboohrFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
@@ -64,8 +67,7 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
     answers = JobsProfileAnswers;
   // The state is a menu for countries with regions, otherwise a text box;
   // it is replaced once the country is chosen.
-  const stateMenu = () =>
-    jobsFindXPath(`//select[@name='state.value']/preceding-sibling::div`);
+  const stateMenu = () => jobsFindXPath(bamboohrMenu("state.value"));
   const stateText = () =>
     !stateMenu() && document.querySelector(`input[name='state.value']`);
   await section(`contact`, () =>
@@ -88,7 +90,7 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
       },
       {
         name: "country",
-        find: `//select[@name='countryId.value']/preceding-sibling::div`,
+        find: bamboohrMenu("countryId.value"),
         answer: answers.countrySpec(address.country),
         after: () =>
           JobsFormPipeline.settled(
@@ -163,23 +165,21 @@ async function bamboohrRecordApplication() {
 }
 // One EEO rule for every ATS; this form's own options decide the wording.
 async function bamboohrFillDisclosures(employment) {
-  const menu = (name) =>
-    `//select[@name='${name}']/preceding-sibling::div//div[@role='button' and @aria-haspopup='true'] | //select[@name='${name}']/preceding-sibling::div//button[@aria-haspopup='true' and @data-menu-id]`;
   const eeo = JobsProfileAnswers.eeoSpec;
   await JobsFormPipeline.bind([
     {
       name: "gender",
-      find: menu(`genderId`),
+      find: bamboohrMenu(`genderId`),
       answer: eeo(`gender`, employment),
     },
     {
       name: "race",
-      find: menu(`ethnicityId`),
+      find: bamboohrMenu(`ethnicityId`),
       answer: eeo(`race`, employment),
     },
     {
       name: "disability",
-      find: menu(`disabilityId`),
+      find: bamboohrMenu(`disabilityId`),
       answer: eeo(`disability`, employment),
     },
   ]);

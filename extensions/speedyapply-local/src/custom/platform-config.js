@@ -1286,6 +1286,17 @@ export function initializePlatformConfig() {
       ],
       ["breezy", /\.breezy\.hr$/, breezy],
       [
+        "bamboohr",
+        /(^|\.)bamboohr\.com$/,
+        {
+          textDate: {
+            selector:
+              '.fabInternal-DatePickerInput input[placeholder="mm/dd/yyyy" i]',
+            format: "MM/DD/YYYY",
+          },
+        },
+      ],
+      [
         "workable",
         /^apply\.workable\.com$/,
         {

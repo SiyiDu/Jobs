@@ -17,6 +17,12 @@ export function initializeTextDateControls() {
   function value(node) {
     if (config(node)?.type === "month")
       return month(node.value, node) || node.value;
+    // A mask can keep its unfilled segments in the input's actual value.
+    if (
+      node.placeholder?.toLowerCase() === "mm/dd/yyyy" &&
+      /\b(?:mm|dd|yyyy)\b/i.test(node.value)
+    )
+      return "";
     return calendarDate(node.value)?.iso || node.value;
   }
   function month(raw, node) {
@@ -67,7 +73,7 @@ export function initializeTextDateControls() {
         !!node.value.trim() &&
         !(declared.type === "month"
           ? month(node.value, node)
-          : calendarDate(value(node))),
+          : calendarDate(node.value)),
     };
   }
   async function chooseFrom(node, pick, options = {}) {

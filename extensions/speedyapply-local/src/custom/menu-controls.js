@@ -40,7 +40,10 @@ export function initializeMenuControls() {
       }
       return true;
     }
-    const bambooSelector = '[data-menu-id][aria-haspopup="true"]';
+    const bambooSelector =
+      '[data-menu-id]:is([aria-haspopup="true"],[aria-haspopup="listbox"])';
+    const fabricListbox = (node) =>
+      node.matches('[data-menu-id][aria-haspopup="listbox"]');
     const select2Selector = '.select2-selection--single[role="combobox"]';
     function select2Backing(node) {
       if (!node?.matches?.(select2Selector)) return null;
@@ -119,6 +122,10 @@ export function initializeMenuControls() {
     function question(node) {
       const doc = node.ownerDocument;
       const native = backing(node);
+      if (kind(node) === "bamboo-menu" && native?.labels?.length)
+        return text(
+          [...native.labels].map((label) => label.textContent).join(" "),
+        );
       if (kind(node) === "select2-menu") {
         // Select2 labels its trigger with the current selection/placeholder.
         // The original select owns the question and native constraints.
@@ -211,7 +218,10 @@ export function initializeMenuControls() {
         return {
           value:
             native.value && !["-1", "-999"].includes(native.value)
-              ? text(selected?.textContent)
+              ? text(selected?.label) ||
+                text(
+                  node.querySelector(".fab-SelectToggle__content")?.textContent,
+                )
               : "",
           readable: true,
         };
@@ -415,6 +425,20 @@ export function initializeMenuControls() {
       );
       return current() && result !== cancelled ? result : null;
     }
+    // Fabric distinguishes pointer clicks (detail 1) from keyboard clicks
+    // (detail 0). The latter depend on which trigger currently owns focus.
+    function toggleFabricListbox(node) {
+      const view = node.ownerDocument.defaultView;
+      JobsPageActions.dispatch(
+        node,
+        new view.MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          detail: 1,
+          view,
+        }),
+      );
+    }
     // Each menu kind's opener: Bamboo opens on Enter once focused (its handler
     // attaches after focus, so an Enter that opens nothing is pressed once more),
     // Dayforce types the search term, others are clicked.
@@ -430,6 +454,9 @@ export function initializeMenuControls() {
       if (type === "select2-menu") {
         if (node.getAttribute("aria-expanded") !== "true")
           perform(() => press(node, "Enter"));
+      } else if (fabricListbox(node)) {
+        if (node.getAttribute("aria-expanded") !== "true")
+          perform(() => toggleFabricListbox(node));
       } else if (type === "bamboo-menu") {
         perform(() => node.focus());
         for (let attempt = 0; attempt < 2 && current(); attempt++) {
@@ -466,7 +493,7 @@ export function initializeMenuControls() {
         type === "select2-menu"
           ? ".select2-results__option[aria-selected]"
           : type === "bamboo-menu"
-            ? '[role="menuitem"]'
+            ? '[role="menuitem"],[role="option"]'
             : type === "dayforce-menu"
               ? 'div[role="option"]'
               : menu.querySelector('[role="option"],li')
@@ -500,6 +527,18 @@ export function initializeMenuControls() {
           current,
         )) || []
       );
+    }
+    async function closeOpenedMenu(node, type, before, current) {
+      if (!current() || before.has(menuFor(node, type, before))) return;
+      if (fabricListbox(node)) {
+        if (node.getAttribute("aria-expanded") !== "true") return;
+        toggleFabricListbox(node);
+        await until(
+          node,
+          () => node.getAttribute("aria-expanded") !== "true",
+          current,
+        );
+      } else press(node, "Escape");
     }
     // One transaction: open the menu (a search types its term), read its
     // options, let the caller's rule pick one label, click that option in the
@@ -570,8 +609,7 @@ export function initializeMenuControls() {
         return null;
       } finally {
         // A menu opened here and not answered is closed without choosing.
-        if (current() && !before.has(menuFor(node, type, before)))
-          press(node, "Escape");
+        await closeOpenedMenu(node, type, before, current);
         life.close();
       }
     }
@@ -612,8 +650,7 @@ export function initializeMenuControls() {
         });
         return answers;
       } finally {
-        if (current() && !before.has(menuFor(node, type, before)))
-          press(node, "Escape");
+        await closeOpenedMenu(node, type, before, current);
         life.close();
       }
     }

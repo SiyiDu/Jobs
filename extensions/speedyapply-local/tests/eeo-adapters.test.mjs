@@ -264,7 +264,7 @@ test("BambooHR disclosure opens its menu instead of writing its hidden select di
   h.w.eval(rules);
   h.doc.getElementById("target-native").name = "genderId";
   h.w.jobsFillControlAnswer = async () => null;
-  h.w.eval(await adapter("bamboohr", "bamboohrFillDisclosures"));
+  h.w.eval(await module("bamboohr"));
   try {
     await h.w.bamboohrFillDisclosures(employment);
     assert.equal(
