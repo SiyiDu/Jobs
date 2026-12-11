@@ -7,7 +7,10 @@ import {
 } from "./completion-issues.js";
 import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
-import { readEmailVerification } from "./email-verification.js";
+import {
+  emailVerificationSelector,
+  readEmailVerification,
+} from "./email-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { MAX_FIELD_OPTIONS } from "./option-catalog.js";
 import { calendarDate } from "./calendar-date.js";
@@ -464,6 +467,7 @@ export function initializeControlFields() {
             labelled(node) ||
             immediate?.textContent ||
             title?.textContent ||
+            platform.fallbackLabel?.(node) ||
             node.getAttribute("placeholder"),
         ).slice(0, 700);
       }
@@ -655,6 +659,7 @@ export function initializeControlFields() {
             details?.group?.some((member) =>
               member.matches?.('input[type="password"]'),
             ) ||
+            node.closest(emailVerificationSelector) ||
             platform.skip?.(node, ctx)
           )
             continue;
@@ -1399,7 +1404,7 @@ export function initializeControlFields() {
       const inline = "span,abbr,sup,strong,b,em,i,small";
       const excluded = (node) =>
         !!node.closest(
-          '[data-jobs-diagnostics],[id^="jobs-"],[class^="jobs-"]',
+          `[data-jobs-diagnostics],[id^="jobs-"],[class^="jobs-"],${emailVerificationSelector}`,
         );
       // Uploads belong to the adapter's resume step; after a file is attached
       // the widget may no longer contain its input.
@@ -1584,6 +1589,7 @@ export function initializeControlFields() {
         const scope = root(),
           rows = scan();
         const failure = pageFailure(),
+          dialog = JobsPlatformConfig.applicationDialog?.(scope),
           verification = humanVerification(scope),
           emailVerification = !!readEmailVerification(scope);
         const errors = readFormErrors(
@@ -1615,6 +1621,7 @@ export function initializeControlFields() {
           !!scope &&
           (rows.length > 0 || review) &&
           !failure &&
+          !dialog &&
           !busy &&
           !errors.length &&
           !invalid.length &&
@@ -1626,6 +1633,7 @@ export function initializeControlFields() {
           busy,
           pageBusy: loading.some(pageLoader),
           failure,
+          dialog,
           verification,
           blockers,
           readyExceptVerification,
@@ -1639,7 +1647,9 @@ export function initializeControlFields() {
               ? "email-verification"
               : verification.pending
                 ? "human-verification"
-                : completionPhase(invalid, errors, unsupported),
+                : dialog
+                  ? "application-dialog"
+                  : completionPhase(invalid, errors, unsupported),
         };
       }
       async function settle(
@@ -1745,13 +1755,15 @@ export function initializeControlFields() {
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current.rows);
           if (
+            current.dialog ||
             current.verification.pending ||
             current.phase === "email-verification"
           ) {
             // Field discovery is complete. Let the run show any answer or
             // draft review before waiting for verification at final submit.
             if (pending) return { state: current, pending: false };
-            if (current.phase === "email-verification") return null;
+            if (current.dialog || current.phase === "email-verification")
+              return null;
             if (!current.readyExceptVerification || !(await onVerification?.()))
               return null;
             previous = "";

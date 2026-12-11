@@ -15,12 +15,14 @@ export function initializeReviewPresenter() {
     claim: claimAgentOperator,
   });
   let last,
+    allowEvent,
     transport = Promise.resolve();
   JobsReviewPresenter = Object.freeze({
-    show(data, action) {
+    show(data, action, allow = undefined) {
       page.show(data, action);
       const id = data?.id || last?.id;
       last = data;
+      allowEvent = data ? allow : undefined;
       if (!id) return;
       transport = transport
         .catch(() => {})
@@ -73,6 +75,7 @@ export function initializeReviewPresenter() {
     }
     if (message.data || last?.id === message.id) {
       last = message.data;
+      allowEvent = undefined;
       page.show(last, (action, itemId, payload) =>
         chrome.runtime.sendMessage({
           type: "jobs:review-page-action",
@@ -87,7 +90,11 @@ export function initializeReviewPresenter() {
     reply({ ok: true });
   });
   const block = (event) => {
-    if (!last || (event.type === "click" && !continuation(event.target)))
+    if (
+      !last ||
+      (event.type === "click" && !continuation(event.target)) ||
+      allowEvent?.(event)
+    )
       return;
     event.preventDefault();
     event.stopImmediatePropagation();

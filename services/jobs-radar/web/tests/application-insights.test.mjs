@@ -19,3 +19,13 @@ test('sources use explicit records, count multisource discoveries once and retai
  assert.equal(data.sources.find(s=>s.source==='来源未记录').count,1);
  assert.equal(data.earliest,now-3*day);assert.equal(data.latest,now-day);
 });
+
+test('windows compare identical mature cohorts, respecting first advancement and corrections',()=>{
+ const scored=(age,wait,extra={})=>({...row(age,'applied',{ever_advanced:wait!==null,
+   first_advanced_at: wait===null?null:(now+(wait-age)*day)/1000,...extra}),ranking_snapshot:{tier:3,fit_tier:1}});
+ const {windows:[two,month]}=applicationInsights([scored(30,14),scored(35,15),scored(14,null),scored(5,1),
+   scored(31,1,{first_advanced_at:null}),scored(35,-1),row(45)],now);
+ assert.deepEqual(two.rates[0].fit_tier,{count:3,advanced:1});
+ assert.deepEqual(month.rates[2].tier,{count:2,advanced:2});
+ assert.deepEqual(month.rates[0].fit_tier,month.rates[2].tier);
+});

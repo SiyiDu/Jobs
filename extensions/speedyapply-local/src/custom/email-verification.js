@@ -1,13 +1,21 @@
-// Greenhouse's job board mounts this group after an application submit attempt.
-export const emailVerificationSelector = "fieldset#email-verification";
-const formSelector = "#application-form";
+import { oracleHost, oracleJobRoute } from "./oracle-site.js";
+
+const greenhouseGroup = "fieldset#email-verification";
+const oracleDigit = 'input[aria-label^="Enter verification code digit " i]';
+export const emailVerificationSelector = `${greenhouseGroup},${oracleDigit}`;
 const challenges = new WeakMap();
 
-export function validEmailVerificationCode(code, length) {
+export function validEmailVerificationCode(code, length, numeric = false) {
   return (
     typeof code === "string" &&
     code.length === length &&
-    /^[a-z0-9]+$/i.test(code)
+    (numeric ? /^\d+$/ : /^[a-z0-9]+$/i).test(code)
+  );
+}
+
+function isOracle(doc) {
+  return (
+    doc.location?.protocol === "https:" && oracleHost(doc.location.hostname)
   );
 }
 
@@ -33,23 +41,60 @@ function visible(node) {
   return true;
 }
 
-export function readEmailVerification(scope) {
-  if (!scope) return null;
-  const doc = scope.ownerDocument || scope;
-  if (!isGreenhouse(doc)) return null;
-  const group = scope.querySelector(
-    `${formSelector} ${emailVerificationSelector}`,
-  );
+function greenhouseVerification(scope) {
+  const group = scope.querySelector(`#application-form ${greenhouseGroup}`);
   if (!visible(group)) return null;
   const fields = [...group.querySelectorAll('input[id^="security-input-"]')];
-  const writable =
+  const complete =
     fields.length >= 2 &&
     fields.length <= 20 &&
     fields.every(
       (field, index) =>
         field.id === `security-input-${index}` &&
         field.getAttribute("type") === "text" &&
-        field.getAttribute("maxlength") === "1" &&
+        field.getAttribute("maxlength") === "1",
+    );
+  return { group, fields, complete, numeric: false };
+}
+
+function oracleVerification(scope, doc) {
+  if (oracleJobRoute(doc.location.href)?.step.toLowerCase() !== "email")
+    return null;
+  const fields = [...scope.querySelectorAll(oracleDigit)].filter(
+    (field) => field.closest("#main") && visible(field),
+  );
+  if (!fields.length) return null;
+  let group = fields[0].parentElement;
+  while (fields.some((field) => !group.contains(field)))
+    group = group.parentElement;
+  const complete =
+    fields.length === 6 &&
+    fields.every((field, index) => {
+      const label = field.getAttribute("aria-label");
+      const digit =
+        /^Enter verification code digit (\d+) of (?:six|6)\.?$/i.exec(label);
+      return (
+        Number(digit?.[1]) === index + 1 &&
+        /^(?:text|tel)$/i.test(field.getAttribute("type") || "text")
+      );
+    });
+  return { group, fields, complete, numeric: true };
+}
+
+export function readEmailVerification(scope) {
+  if (!scope) return null;
+  const doc = scope.ownerDocument || scope;
+  const layout = isGreenhouse(doc)
+    ? greenhouseVerification(scope)
+    : isOracle(doc)
+      ? oracleVerification(scope, doc)
+      : null;
+  if (!layout) return null;
+  const { group, fields, complete, numeric } = layout;
+  const writable =
+    complete &&
+    fields.every(
+      (field) =>
         !field.matches(':disabled,[readonly],[aria-disabled="true"]') &&
         visible(field),
     );
@@ -64,11 +109,11 @@ export function readEmailVerification(scope) {
     challenge = { id: doc.defaultView.crypto.randomUUID(), fields, url };
     challenges.set(group, challenge);
   }
-  return { ...challenge, group, length: writable ? fields.length : 0 };
+  return { ...challenge, group, length: writable ? fields.length : 0, numeric };
 }
 
 export function watchEmailVerification(doc, changed) {
-  if (!isGreenhouse(doc)) return () => {};
+  if (!isGreenhouse(doc) && !isOracle(doc)) return () => {};
   let previous = readEmailVerification(doc);
   const relevant = (node) => {
     if (node.nodeType !== 1) return false;
@@ -111,6 +156,7 @@ export function watchEmailVerification(doc, changed) {
       "inert",
       "style",
       "class",
+      "aria-label",
       "aria-hidden",
       "disabled",
       "readonly",
@@ -124,8 +170,10 @@ export async function fillEmailVerification(doc, id, code, write, allowed) {
   const challenge = readEmailVerification(doc);
   if (!allowed() || challenge?.id !== id || !challenge?.length)
     return { error: "验证码页面已变化，请检查当前岗位。" };
-  if (!validEmailVerificationCode(code, challenge.length))
-    return { error: `请输入 ${challenge.length} 位字母或数字。` };
+  if (!validEmailVerificationCode(code, challenge.length, challenge.numeric))
+    return {
+      error: `请输入 ${challenge.length} 位${challenge.numeric ? "数字" : "字母或数字"}。`,
+    };
   const current = () => {
     const live = readEmailVerification(doc);
     return allowed() && live?.id === id && live.length === challenge.length;

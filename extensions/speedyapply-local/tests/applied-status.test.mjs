@@ -101,15 +101,22 @@ function page(
     change: () => listeners.forEach((fn) => fn({ jobsSyncV1: {} }, "local")),
   };
 }
-test("Ashby duplicate is observed on mount and reconnect without recording a new receipt", async (t) => {
+test("Ashby duplicate stops the page on mount and shares the posting receipt observer", async (t) => {
   for (const late of [true, false]) {
     const h = page(t, late ? "<main></main>" : ashbyNotice, ashbyUrl);
     if (late) h.w.document.querySelector("main").innerHTML = ashbyNotice;
-    await until(() => h.messages.at(-1) === "already-applied");
-    assert.equal(h.w.detectAppliedStatus(), null);
+    await until(() => h.messages.at(-1) === "applied-synced");
+    assert.equal(h.w.detectAppliedStatus().url, ashbyUrl);
     assert.equal(h.w.detectSubmittedNotice(), null);
-    assert.deepEqual(h.sent, []);
-    assert.deepEqual(h.events.at(-1), ["outcome", "already-applied"]);
+    assert.deepEqual(
+      h.sent.map((m) => m.type),
+      ["jobs:applied-status-observed"],
+    );
+    assert(
+      h.events.some(
+        ([kind, phase]) => kind === "outcome" && phase === "already-applied",
+      ),
+    );
     h.w.dispatchEvent(new h.w.Event("focus"));
     await tick();
     assert.equal(h.confirmations(), 1);
@@ -141,7 +148,7 @@ test("Ashby duplicate requires an explicit visible result on the application rou
   }
 });
 
-test("Lever's already-received warning confirms a past application without saving a new receipt", async (t) => {
+test("Lever's visible already-received warning uses the same receipt observer", async (t) => {
   const posting = "https://jobs.eu.lever.co/fixture/123";
   const duplicate = posting + "/already-received?ms=1700000000000";
   const quote = "Your application was already submitted.";
@@ -163,13 +170,90 @@ test("Lever's already-received warning confirms a past application without savin
   }
   const h = page(t, html(""), duplicate);
   h.w.document.querySelector(".posting-page").innerHTML = warning;
-  await until(() => h.messages.at(-1) === "already-applied");
+  await until(() => h.messages.at(-1) === "applied-synced");
   assert.equal(
     h.w.JobsPlatformConfig.appliedStatus(h.w.document)?.quote,
     quote,
   );
-  assert.deepEqual(h.sent, []);
+  assert.deepEqual(
+    h.sent.map((m) => m.type),
+    ["jobs:applied-status-observed"],
+  );
   assert.equal(h.confirmations(), 1);
+});
+
+test("direct Workday, Ashby and Lever pages reconcile the same personal outcome for listed and external postings", async (t) => {
+  const lever = "https://jobs.lever.co/example/123";
+  for (const [pageUrl, html, posting] of [
+    [url, `<p>${quote}</p>`, url],
+    [ashbyUrl, ashbyNotice, ashbyUrl.replace(/\/application$/, "")],
+    [
+      lever + "/already-received?ms=123",
+      '<div class="posting-page"><div class="message message-warning"><strong>Your application was already submitted.</strong></div></div>',
+      lever,
+    ],
+  ]) {
+    for (const state of ["matched", "unmatched"]) {
+      for (const existing of [
+        null,
+        { confirmed: false },
+        { confirmed: true },
+      ]) {
+        const writes = [],
+          lookups = [];
+        let h,
+          application = existing;
+        const ctx = vm.createContext({
+          URL,
+          JobsJobMatch,
+          publicJobUrl,
+          chrome: {
+            tabs: { sendMessage: async () => h.w.detectAppliedStatus() },
+          },
+          JobsSync: {
+            resolveJob: async (link) => {
+              lookups.push(link);
+              return { state, application };
+            },
+            record: async (record, source) => {
+              writes.push([record.jobLink, source.proof]);
+              application = { confirmed: true };
+            },
+          },
+        });
+        vm.runInContext(worker, ctx);
+        h = page(t, html, pageUrl, async (message) => {
+          await tick();
+          return {
+            data: await ctx.recordAppliedStatus(message, {
+              documentId: "current",
+              frameId: 0,
+              url: pageUrl,
+              tab: { id: 4 },
+            }),
+          };
+        });
+        assert.equal(
+          h.confirmations(),
+          1,
+          "stop locally before the asynchronous lookup",
+        );
+        await until(
+          () =>
+            h.messages.at(-1) ===
+            (existing?.confirmed ? "applied-synced" : "applied-recorded"),
+        );
+        h.change();
+        await until(() => h.messages.at(-1) === "applied-synced");
+        assert(lookups.length && lookups.every((link) => link === posting));
+        assert.deepEqual(
+          writes,
+          existing?.confirmed ? [] : [[posting, "ats_confirmation"]],
+        );
+        assert.equal(h.confirmations(), 1);
+      }
+    }
+  }
 });
 
 test("Oracle's already-applied step confirms the existing tenant posting after the form disappears", async (t) => {
@@ -234,7 +318,7 @@ test("Oracle's already-applied step confirms the existing tenant posting after t
   );
   h.w.document.querySelector("form").outerHTML =
     `<div><h1>${oracleQuote}</h1><a href="/en/sites/jobsearch/jobs">view other jobs</a></div>`;
-  await until(() => h.messages.at(-1) === "confirmed");
+  await until(() => h.messages.at(-1) === "applied-recorded");
   assert.deepEqual(lookups, [oracleCloud]);
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0].jobLink, oracleCloud);
@@ -281,7 +365,7 @@ test("Oracle's already-applied title requires the visible application section on
   const otherTenant = oracleCloud.replace("eeho.fa.us2", "fixture.fa.us2");
   for (const posting of [oracleCloud, otherTenant]) {
     const h = page(t, main(header), posting + oracleStep);
-    await until(() => h.messages.at(-1) === "confirmed");
+    await until(() => h.messages.at(-1) === "applied-synced");
     const observation = h.sent.find(
       (message) => message.type === "jobs:applied-status-observed",
     );
@@ -544,7 +628,7 @@ test("Amazon confirmation is observed without a filling adapter and retries offl
   h.w.document.querySelector("main").innerHTML = amazonHtml;
   await until(() => attempts === 1);
   h.w.dispatchEvent(new h.w.Event("focus"));
-  await until(() => h.confirmations() === 1);
+  await until(() => h.sent.length === 2);
   assert.equal(h.sent[1].type, "jobs:applied-status-observed");
   assert.equal(h.sent[1].jobTitle, "Example Engineer");
   h.w.dispatchEvent(new h.w.Event("focus"));
@@ -828,7 +912,11 @@ test("iCIMS prioritizes the submission receipt and retains it across a sync fail
   });
   await until(() => h.messages.at(-1) === "receipt-unsaved");
   assert.equal(h.sent[0].quote, success);
-  assert.equal(h.confirmations(), 0);
+  assert.equal(
+    h.confirmations(),
+    1,
+    "the receipt stops the page while delivery is offline",
+  );
   h.w.dispatchEvent(new h.w.Event("focus"));
   await until(() => h.messages.at(-1) === "confirmed");
   assert.equal(h.sent[1].quote, success);
@@ -846,10 +934,19 @@ test("navigation during asynchronous response does not confirm a replacement pos
     url,
     () => new Promise((r) => (resolve = r)),
   );
+  assert.equal(
+    h.confirmations(),
+    1,
+    "stop on the original posting before waiting for the worker",
+  );
   h.w.history.replaceState({}, "", url.replace("01879030", "01879031"));
   resolve({ data: { ok: true, state: "confirmed" } });
   await tick();
-  assert.equal(h.confirmations(), 0);
+  assert.equal(
+    h.confirmations(),
+    1,
+    "the old reply never confirms the replacement posting",
+  );
 });
 function background({
   disabled = false,
@@ -907,8 +1004,11 @@ test("background verifies the live document and uses durable ATS receipt transpo
   const legacyDisabled = background({ disabled: true });
   await legacyDisabled.run();
   assert.equal(legacyDisabled.writes.length, 1, "recording is always enabled");
+  const external = background({ resolved: { state: "unmatched" } });
+  assert.equal((await external.run()).state, "pending");
+  assert.equal(external.writes[0][1].proof, "ats_confirmation");
   for (const options of [
-    { resolved: { state: "unmatched" } },
+    { resolved: { state: "unmatched", application: { confirmed: true } } },
     { resolved: { state: "matched", application: { confirmed: true } } },
   ]) {
     const h = background(options);
@@ -955,6 +1055,51 @@ test("page changes without a receipt never walk computed styles", async (t) => {
   assert(styles > 0);
 });
 
+test("Ashby stops on an explicit application receipt, then retries only its record on reconnect", async (t) => {
+  let online = false;
+  const h = page(
+    t,
+    '<h1>Example Engineer</h1><a><img alt="Example"></a><button>Submit</button><main></main>',
+    ashbyUrl,
+    async () => {
+      if (!online) throw Error("offline");
+      return { data: { ok: true, state: "confirmed" } };
+    },
+  );
+  let clicks = 0;
+  h.w.document.querySelector("button").onclick = () => clicks++;
+  h.w.rememberAshbyForm(h.w.document);
+  const result = h.w.document.querySelector("main");
+  for (const markup of [
+    "<h2>Application unsuccessful</h2>",
+    "<h2>Resume upload successful</h2>",
+    "<h2>Success!</h2>",
+    "<h2>Your application was not submitted.</h2>",
+    "<h2>Your application was submitted. Example only.</h2>",
+    "<article><h2>Application submitted!</h2></article>",
+    "<h2 hidden>Application submitted!</h2>",
+  ]) {
+    result.innerHTML = markup;
+    await tick();
+    assert.equal(h.w.detectAppliedStatus(), null, markup);
+  }
+  assert.equal(h.sent.length, 0);
+  result.innerHTML = "<h2>Success! Your application was received.</h2>";
+  await until(() => h.messages.includes("receipt-unsaved"));
+  assert.equal(h.sent[0].type, "jobs:applied-status-observed");
+  assert.equal(h.sent[0].jobTitle, "Example Engineer");
+  assert.equal(h.sent[0].companyName, "Example");
+  assert.equal(h.confirmations(), 1);
+  online = true;
+  h.w.dispatchEvent(new h.w.Event("online"));
+  await until(() => h.sent.length === 2 && h.messages.at(-1) === "confirmed");
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.equal(h.sent.length, 2);
+  assert.equal(clicks, 0);
+  assert.equal(h.confirmations(), 1);
+});
+
 test("Ashby recognizes an explicit acceptance sentence in a visible custom success message", async (t) => {
   const accepted = "Your application was successfully submitted.";
   const message = `Congratulations on taking the first step! ${accepted} Our team will be in touch.`;
@@ -985,4 +1130,47 @@ test("Ashby recognizes an explicit acceptance sentence in a visible custom succe
     assert.equal(h.w.ashbySubmissionReceipt(h.w.document)?.quote, accepted);
     assert(h.w.JobsPlatformConfig.confirmation(h.w.document, "ashby"));
   }
+});
+
+test("fresh Ashby receipt preserves the original posting and bound profile and skips an existing confirmation", async (t) => {
+  const h = page(t, "<h2>Application submitted!</h2>", ashbyUrl);
+  h.w.rememberAshbyForm(h.w.document);
+  const live = h.w.detectAppliedStatus();
+  const writes = [];
+  let confirmed = false;
+  const ctx = vm.createContext({
+    URL,
+    JobsJobMatch,
+    publicJobUrl,
+    chrome: { tabs: { sendMessage: async () => live } },
+    JobsTabProfiles: {
+      ensure: async () => ({
+        id: "profile-1",
+        profileName: "Fixture",
+        lastSync: 17,
+      }),
+    },
+    JobsSync: {
+      resolveJob: async () => ({
+        state: "unmatched",
+        application: { confirmed },
+      }),
+      record: async (record, source) => {
+        writes.push([record, source]);
+        confirmed = true;
+      },
+    },
+  });
+  vm.runInContext(worker, ctx);
+  const sender = {
+    documentId: "same",
+    frameId: 0,
+    url: ashbyUrl,
+    tab: { id: 4 },
+  };
+  await ctx.recordAppliedStatus(live, sender);
+  await ctx.recordAppliedStatus(live, sender);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0].jobLink, ashbyUrl.replace(/\/application$/, ""));
+  assert.equal(writes[0][1].profileId, "profile-1");
 });

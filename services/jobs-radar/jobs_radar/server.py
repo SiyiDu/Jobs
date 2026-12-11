@@ -307,11 +307,15 @@ def create_server(store, origin=None):
     @server.tool(annotations=read)
     def list_board_jobs(kind: Literal['newgrad', 'internship'],
                         tiers: list[Literal[1, 2, 3]] | None = None,
+                        ranking: Literal['classic', 'fit'] = 'classic', added_since: float | None = None,
+                        weekly: bool = False,
                         status: Literal['unsubmitted', 'started', 'not_started'] = 'unsubmitted',
                         limit: Annotated[int, Field(ge=1, le=100)] = 50,
                         cursor: Annotated[str, Field(max_length=256)] | None = None) -> dict[str, Any]:
         """Read the same active job pool and tiers as the private web board. Omit tiers for all three.
-        All dates are included. Jobs are sorted newest posting first, with unknown posting dates last.
+        Filter discovery time with added_since (Unix seconds). Sort by posting time, unknown dates last.
+        fit uses duties instead of company direction. weekly adds the whole kind's seven-day discovery
+        breakdown to the first page, independent of filters. Keep filters and ranking unchanged while paging.
         unsubmitted excludes confirmed submissions and uncertain submission attempts. started and not_started
         narrow that pool using the board's application history. Each row includes its exact status, started flag,
         canonical job ID and posting links. A listed role may still have a blocker or an active application.
@@ -320,7 +324,8 @@ def create_server(store, origin=None):
         require('jobs:read')
         from .board_query import schedule
         try:
-            return schedule(store, kind=kind, tiers=tiers, status=status, limit=limit, cursor=cursor)
+            return schedule(store, kind=kind, tiers=tiers, status=status, limit=limit, cursor=cursor,
+                            ranking=ranking, added_since=added_since, weekly=weekly)
         except ValueError as error:
             raise ToolError(str(error)) from None
 

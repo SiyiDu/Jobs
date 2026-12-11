@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 import { account, memoryFixture } from "./helpers/account-flow.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { readTestModule } from "./helpers/module-source.mjs";
 
 const login = "https://login.icims.com/u/login/password";
@@ -54,15 +55,18 @@ async function passwordPage(
   let task;
   const step = p.w.jobsAccountStep;
   p.w.jobsAccountStep = (options) => (task = step(options));
-  const run = async (autoNext = true) => {
-    await p.w.icimsRunApplication({
-      accountSettings: account,
-      autofillSettings: { autoClickNextPage: autoNext },
-      setMessage: (phase) => p.phases.push(phase),
-      getProfile: () => assert.fail("password step needs no Profile answers"),
+  // The fixture page never answers a press; the step's wait runs on the
+  // window's own clock.
+  const run = (autoNext = true) =>
+    withFixtureClock(p.w, async () => {
+      await p.w.icimsRunApplication({
+        accountSettings: account,
+        autofillSettings: { autoClickNextPage: autoNext },
+        setMessage: (phase) => p.phases.push(phase),
+        getProfile: () => assert.fail("password step needs no Profile answers"),
+      });
+      await task;
     });
-    await task;
-  };
   return { ...p, run, presses, backend };
 }
 

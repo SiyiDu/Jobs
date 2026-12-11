@@ -12,7 +12,7 @@ import {
 import { createPanelController } from "./panel-controller.js";
 import { createReviewView } from "./review-view.js";
 import {
-  completionIssueLabels,
+  completionIssueLabel,
   issueQuestion,
   outsideIssues,
   readCompletionIssues,
@@ -32,12 +32,12 @@ function nextStep(settings) {
 
 const runLabels = { start: "开始", pause: "暂停", resume: "继续" };
 
-function VerificationInput({ length, fill }) {
+function VerificationInput({ length, numeric, fill }) {
   const [code, setCode] = useState("");
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const trimmed = code.trim();
-  const valid = validEmailVerificationCode(trimmed, length);
+  const valid = validEmailVerificationCode(trimmed, length, numeric);
   async function apply(event) {
     event.preventDefault();
     if (busy || !valid) return;
@@ -68,7 +68,8 @@ function VerificationInput({ length, fill }) {
           variant="secondary"
           type="password"
           autoComplete="off"
-          placeholder={`${length} 位字母或数字`}
+          inputMode={numeric ? "numeric" : undefined}
+          placeholder={`${length} 位${numeric ? "数字" : "字母或数字"}`}
         />
       </TextField>
       <Button type="submit" size="sm" isDisabled={busy || !valid}>
@@ -176,6 +177,7 @@ export function PanelProgress({
           <VerificationInput
             key={`${state.tabId}:${verification.id}`}
             length={verification.length}
+            numeric={verification.numeric}
             fill={state.fillVerification}
           />
         )}
@@ -215,7 +217,7 @@ export function PanelProgress({
                     {issueQuestion(item)}
                   </Button>
                   <span className="popup-hint">
-                    {completionIssueLabels[item.reason]}
+                    {completionIssueLabel(item)}
                   </span>
                 </li>
               ))}

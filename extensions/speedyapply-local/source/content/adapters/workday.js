@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
@@ -8,6 +9,7 @@ import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsWorkdayControls } from "../../../src/custom/workday-controls.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { failureCause } from "../../../src/custom/automatic-field-policy.js";
 import { jobsAccountStep } from "../shared/application-steps.js";
 import {
   jobsReportJobTitle,
@@ -149,7 +151,7 @@ function workdayWatchAccountSteps(account, settings, report, context) {
       stepContext,
       () => read()?.node === next.node,
     ).catch((error) => {
-      if (!stepContext.isInvalid) report(workdayFailurePhase(error));
+      if (!stepContext.isInvalid) report(...workdayFailure(error));
     });
   };
   const observer = new MutationObserver(inspect);
@@ -811,18 +813,23 @@ async function workdayFillQuestionnaire(
 async function workdayReadUnresolvedResponses(pageXPath, answered) {
   return JobsFormPipeline.unresolved(jobsFindXPath(pageXPath), answered);
 }
-// A failed step names its cause: the site, the Profile, or the plugin itself.
-function workdayFailurePhase(error) {
-  if (JobsControlFields.create(document).pageFailure()) return "site-error";
-  return /Profile/.test(error?.message || "")
-    ? "profile-unavailable"
-    : "plugin-error";
+// A failed step names its cause: the site, the Profile, or the plugin itself,
+// with the reason the status shows.
+function workdayFailure(error) {
+  const phase = JobsControlFields.create(document).pageFailure()
+    ? "site-error"
+    : /Profile/.test(error?.message || "")
+      ? "profile-unavailable"
+      : "plugin-error";
+  return [phase, failureCause(phase, error)];
 }
 async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
   JobsDiagnostics?.note(
     "review_submit_policy",
     null,
-    settings.autoSubmit ? "auto_submit_enabled" : "auto_submit_disabled",
+    navigationAction(settings, "submit") === "submit"
+      ? "auto_submit_enabled"
+      : "auto_submit_disabled",
   );
   (await workdayTrackReviewSubmitClick(Boolean(settings.saveApplications)),
     await JobsAutomatic.advance({
@@ -831,7 +838,7 @@ async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
       ),
       profile: jobsProfile,
       review: true,
-      action: settings.autoSubmit ? "submit" : "fill",
+      action: navigationAction(settings, "submit"),
       stopBefore: "submit",
       selector: JobsPlatformConfig.structure.workday.next,
       setMessage,
@@ -949,10 +956,7 @@ async function workdayRunApplication({
         root: jobsFindXPath(stepXPath),
         profile,
         setMessage: setMessage,
-        action:
-          autofillSettings && autofillSettings.autoClickNextPage
-            ? "next"
-            : "fill",
+        action: navigationAction(autofillSettings, "next"),
         stopBefore: "next",
         selector: next,
         fill: (current) => fill(profile, current),
@@ -963,7 +967,7 @@ async function workdayRunApplication({
         null,
         error.message || String(error),
       );
-      setMessage(workdayFailurePhase(error));
+      setMessage(...workdayFailure(error));
     }
   }
   workdayWatchAccountSteps(
@@ -1052,7 +1056,7 @@ async function workdayRunApplication({
         null,
         error.message || String(error),
       );
-      setMessage(workdayFailurePhase(error));
+      setMessage(...workdayFailure(error));
     }
   });
 }

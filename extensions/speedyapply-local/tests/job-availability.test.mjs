@@ -207,8 +207,8 @@ test("visible stable terminal page reports once; hidden text, network and login 
     company: "Acme",
     expires_at: Date.now() / 1000 + 86400,
   });
-  assert(h.views.at(-1).message.includes("已从列表移除"));
-  assert.equal(h.views.at(-1).canRestore, true);
+  assert(h.views.at(-1).message === "岗位已失效");
+  assert.equal(h.views.at(-1).canRestore, false);
   h.w.document.querySelector("h2").className = "changed";
   await tick();
   await h.advance(2000);
@@ -223,8 +223,8 @@ test("a missed receipt push is recovered from saved status without another obser
   await h.advance(1600);
   status = { ...status, state: "removed", expires_at: 86400 };
   await h.advance(5000);
-  assert.match(h.views.at(-1).message, /已从列表移除/);
-  assert.equal(h.views.at(-1).canRestore, true);
+  assert.match(h.views.at(-1).message, /岗位已失效/);
+  assert.equal(h.views.at(-1).canRestore, false);
   assert.deepEqual(
     h.sent.map((m) => m.type),
     ["jobs:availability-observe", "jobs:availability-status"],
@@ -248,7 +248,7 @@ test("receipt readback retries a lost read and discards an old reply after navig
     t.after(() => h.dom.window.close());
     await h.advance(1600);
     await h.advance(5000);
-    assert.match(h.views.at(-1).message, /待同步移除/);
+    assert.match(h.views.at(-1).message, /岗位已失效/);
     const waiting = h.advance(5000);
     await tick();
     assert.equal(typeof resolve, "function");
@@ -267,27 +267,16 @@ test("receipt readback retries a lost read and discards an old reply after navig
   }
 });
 
-test("a missed undo notification is reconciled without another restore action", async (t) => {
-  let state = "removed";
-  const h = page(`<h2>${quote}</h2>`, url, undefined, (msg) => {
-    if (msg.type === "jobs:availability-restore") state = "restoring";
-    return { state, event_id: "test-event", expires_at: 86400 };
-  });
+test("automatic reports offer no catalogue restore action on the employer page", async (t) => {
+  const h = page(`<h2>${quote}</h2>`, url, undefined, () => ({
+    state: "removed",
+    event_id: "saved",
+  }));
   t.after(() => h.dom.window.close());
   await h.advance(1600);
-  await h.views.at(-1).onRestore();
-  assert.match(h.views.at(-1).message, /正在恢复/);
-  state = "restored";
-  await h.advance(5000);
-  assert.match(h.views.at(-1).message, /岗位已恢复/);
   assert.equal(h.views.at(-1).canRestore, false);
-  assert.equal(
-    h.sent.filter((m) => m.type === "jobs:availability-restore").length,
-    1,
-  );
-  const count = h.sent.length;
-  await h.advance(30000);
-  assert.equal(h.sent.length, count);
+  assert.equal(h.views.at(-1).onRestore, undefined);
+  assert.equal(h.views.at(-1).message, "岗位已失效");
 });
 
 test("transient error and non-ATS text never generate deletion", async () => {
@@ -357,8 +346,6 @@ function background(
     alarms: { create() {}, onAlarm: { addListener() {} } },
   };
   const context = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     chrome,
     JobsRemovalBackground: {
       remove: async (url) => announced.push({ type: "stopped", url }),
@@ -372,7 +359,16 @@ function background(
     console,
     fetch: async (path, options) => {
       const body = JSON.parse(options.body);
-      requests.push(body);
+      if (path.endsWith("/resolve") && !respond)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            state: "matched",
+            removal: { allowed: true, removed: false },
+          }),
+        };
+      if (body.proof) requests.push(body);
       return respond
         ? respond(body)
         : {
@@ -805,7 +801,7 @@ test("foreign senders, subframes, stale page URLs and arbitrary errors cannot en
   assert.equal(h.requests.length, 0);
 });
 
-test("status sends literal removal text to the side panel and keeps restore/dismiss in its source document", async () => {
+test("status permits dismissal and rejects catalogue management from the employer page", async () => {
   const shell = await readTestModule("source/content/shell.js");
   const w = new JSDOM("<body/>", { url, runScripts: "outside-only" }).window;
   let listener,
@@ -840,7 +836,7 @@ test("status sends literal removal text to the side panel and keeps restore/dism
   });
   await tick();
   assert.equal(sent[0].text, "岗位已失效 <script>private</script>");
-  assert.equal(sent[0].canRestore, true);
+  assert.equal(sent[0].canRestore, false);
   assert(!w.document.querySelector("[data-jobs-ui]"));
   const act = (action, source = { id: "fixture" }, id = sent[0].id) =>
     new Promise((resolve) =>
@@ -848,25 +844,22 @@ test("status sends literal removal text to the side panel and keeps restore/dism
     );
   assert((await act("restore", { id: "other" })).error);
   assert((await act("restore", { id: "fixture" }, "stale")).error);
-  await act("restore");
+  assert((await act("restore")).error);
   await act("dismiss");
-  assert.equal(restored, 1);
+  assert.equal(restored, 0);
   assert.equal(dismissed, 1);
   w.close();
 });
 
-test("pending owner removal gates the posting across worker restart and undo clears only its durable gate", async () => {
+test("catalogue deletion and undo survive worker restart without stopping a form", async () => {
   const h = background(undefined, () => {
     throw Error("offline");
   });
   await h.message(jobAction("delete"), popupSender);
-  assert.equal(await h.api.removalPending(url), true);
-  assert.equal(await h.api.removalPending(url.replace("R123", "R999")), false);
-  assert.equal(h.announced[0].type, "stopped");
+  assert(!h.announced.some((message) => message.type === "stopped"));
   const saved = h.storage();
   saved.jobsSyncV1.outbox[0].next = 0;
   const next = background(saved);
-  assert.equal(await next.api.removalPending(url), true);
   await next.api.flush();
   const removed = await next.message(jobAction("status"), popupSender);
   await next.message(
@@ -874,7 +867,10 @@ test("pending owner removal gates the posting across worker restart and undo cle
     popupSender,
   );
   await next.api.flush();
-  assert.equal(await next.api.removalPending(url), false);
+  assert.equal(
+    (await next.message(jobAction("status"), popupSender)).state,
+    "restored",
+  );
 });
 
 test("old protected deletion becomes actionable only when fresh service eligibility permits it", async () => {
@@ -892,9 +888,51 @@ test("old protected deletion becomes actionable only when fresh service eligibil
     (await h.message(jobAction("status"), popupSender)).state,
     "ready",
   );
+  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
+});
+
+test("the popup offers no catalogue deletion for a fresh unmatched external job", async () => {
+  const h = background(undefined, () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ state: "unmatched" }),
+  }));
   assert.equal(
-    await h.api.removalPending(url),
-    true,
-    "retry permission must not resume the page",
+    (await h.message(jobAction("status"), popupSender)).state,
+    "unmatched",
+  );
+  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
+});
+
+test("a link-only report is acknowledged once and can be superseded by a posting closure", async () => {
+  const h = background(undefined, (body) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      event_id: body.event_id,
+      state: body.code === "page_missing" ? "reported" : "removed",
+    }),
+  }));
+  const page = h.sender.url;
+  const initial = await h.message({ ...observe, url: page });
+  await h.api.flush();
+  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
+  const repeated = await h.message({ ...observe, url: page });
+  assert.equal(repeated.state, "reported");
+  const closure = await h.message({
+    ...observe,
+    url: page,
+    code: "applications_closed",
+    quote: "This position is no longer accepting applications.",
+  });
+  assert.notEqual(closure.event_id, initial.event_id);
+  await h.api.flush();
+  assert.equal(
+    (await h.message({ type: "jobs:availability-status", url: page })).state,
+    "removed",
+  );
+  assert.deepEqual(
+    h.requests.map((r) => r.code),
+    ["page_missing", "applications_closed"],
   );
 });

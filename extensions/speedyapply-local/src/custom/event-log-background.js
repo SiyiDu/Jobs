@@ -582,6 +582,7 @@ export function initializeEventLogBackground() {
         return {
           status: 0,
           metrics: data.historyEventMetrics === 1,
+          fillTiming: data.fillTiming === 1,
           evidence: data.historyEvidence === 1,
           answerUsage: data.historyAnswerUsage === 1,
           eventFields: data.eventLog === 1,
@@ -660,9 +661,17 @@ export function initializeEventLogBackground() {
         return;
       }
       const metrics = capabilities?.metrics;
-      const response = await post(
-        hasMetrics && !metrics ? legacy() : batch.items,
-      );
+      const packets = hasMetrics && !metrics ? legacy() : batch.items;
+      if (metrics && !capabilities.fillTiming) {
+        for (const item of packets)
+          for (const event of item.events) {
+            if (event.type !== "auto_run_timing" || !event.timing) continue;
+            const { recognitionMs, firstWriteMs, entryToFormMs, ...timing } =
+              event.timing;
+            event.timing = Object.keys(timing).length ? timing : undefined;
+          }
+      }
+      const response = await post(packets);
       // The service can roll back between the probe and packet. Retry only a
       // rejected rich shape, once; auth/pause/network failures keep it pending.
       async function rejectRun(index, response) {
@@ -690,7 +699,7 @@ export function initializeEventLogBackground() {
         let rejected = 0,
           lastFailure;
         for (let i = 0; i < batch.items.length; i++) {
-          const item = await post([batch.items[i]]);
+          const item = await post([packets[i]]);
           if (item.status === 400) {
             rejected++;
             await rejectRun(i, item);

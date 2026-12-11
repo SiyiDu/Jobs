@@ -1,12 +1,19 @@
 import { requestAnswerBatch } from "./request-answers.js";
-import { completionIssues, optionalBlank } from "./completion-issues.js";
+import {
+  applicationDialogIssues,
+  completionIssues,
+  optionalBlank,
+} from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
 import {
   humanVerification,
   watchHumanVerification,
 } from "./human-verification.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { effectiveAutofillSettings } from "./autofill-settings.js";
+import {
+  navigationAction,
+  effectiveAutofillSettings,
+} from "./autofill-settings.js";
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
 import { searchAnswerSpec } from "./search-answer.js";
 import {
@@ -52,6 +59,8 @@ import {
   validationPhases,
   stoppedPhases,
   retainRunFailure,
+  failureCause,
+  holdStatus,
   createAttemptReader,
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
@@ -113,7 +122,20 @@ export function initializeAutomaticFill() {
           characterData: true,
           attributes: true,
         });
+      // Adapters waiting on a form and a run waiting on review share the same switches.
+      const settings = options.autofillSettings;
+      const onSettings = (changes, area) => {
+        if (area !== "local" || !changes.settings || !settings) return;
+        const updated = effectiveAutofillSettings({
+          settings: changes.settings.newValue,
+        }).autofillSettings;
+        settings.autoSubmit = updated.autoSubmit;
+        settings.autoClickNextPage = updated.autoClickNextPage;
+      };
+      if (settings) chrome.storage?.onChanged?.addListener(onSettings);
       const owner = {
+        allowsNavigation: (action) =>
+          !settings || navigationAction(settings, action) === action,
         current: () => active && !checkFailure(),
         owns: (record) => lastRun === record,
         previous(root, key) {
@@ -139,6 +161,7 @@ export function initializeAutomaticFill() {
               record.controller.signal.reason !== "manual_navigation" &&
               [
                 "in-progress",
+                "recognizing",
                 "ai-thinking",
                 "ai-filling",
                 "checking",
@@ -178,6 +201,7 @@ export function initializeAutomaticFill() {
         ownedRun?.controller.abort("page_left");
         stopWatching();
         failureObserver.disconnect();
+        if (settings) chrome.storage?.onChanged?.removeListener(onSettings);
         document.removeEventListener("click", manualContinue, true);
         if (lastRun) JobsAIReview.release?.(lastRun.root);
       };
@@ -224,7 +248,8 @@ export function initializeAutomaticFill() {
           }
           if (
             transitionPhases.has(page.phase) &&
-            state.phase !== "human-verification"
+            state.phase !== "human-verification" &&
+            state.phase !== "application-dialog"
           ) {
             if (!validationPhases.has(state.phase)) {
               clearTimeout(errorTimer);
@@ -270,9 +295,14 @@ export function initializeAutomaticFill() {
                   : readyPhase(lastRun)
                 : "unsupported-fields"
               : state.phase;
-          const nextKey = stableStringify(
-            completionIssues(state.rows, JobsControlFields.blocksCompletion),
-          );
+          const nextKey = stableStringify([
+            ...applicationDialogIssues(state.dialog),
+            ...completionIssues(
+              state.rows,
+              JobsControlFields.blocksCompletion,
+              JobsFormPipeline.outcome,
+            ),
+          ]);
           if (next !== page.phase || nextKey !== completionKey) {
             completionKey = nextKey;
             page.phase = next;
@@ -288,6 +318,10 @@ export function initializeAutomaticFill() {
           }, 100);
         };
         const stopVerification = watchHumanVerification(root, scheduleRefresh);
+        const stopDialog = JobsPlatformConfig.watchApplicationDialog?.(
+          root,
+          scheduleRefresh,
+        );
         const observer = new MutationObserver(scheduleRefresh);
         observer.observe(root, {
           subtree: true,
@@ -302,6 +336,7 @@ export function initializeAutomaticFill() {
           clearTimeout(refreshTimer);
           observer.disconnect();
           stopVerification();
+          stopDialog?.();
           root.removeEventListener("input", scheduleRefresh, true);
           root.removeEventListener("change", scheduleRefresh, true);
           stopWatching = () => {};
@@ -352,10 +387,14 @@ export function initializeAutomaticFill() {
       owners.set(wrapped.setMessage, owner);
       return wrapped;
     }
+    const observedOutcome = () =>
+      JobsPageSession?.receiptPhase?.() ||
+      (JobsPlatformConfig.appliedStatus(document) ? "already-applied" : null);
     function advance(options) {
-      if (JobsPlatformConfig.appliedStatus(document)) {
+      const outcome = observedOutcome();
+      if (outcome) {
         note("auto_blocked", null, "already_applied");
-        options.setMessage?.("already-applied");
+        options.setMessage?.(outcome);
         return Promise.resolve(false);
       }
       const root = options.root || JobsPageSession?.root();
@@ -364,7 +403,7 @@ export function initializeAutomaticFill() {
         options = { ...options, resolveAnswers: JobsAnswerResolver?.resolve };
       if (owner && !owner.current()) return Promise.resolve(false);
       if (!root) {
-        options.setMessage?.("plugin-error");
+        options.setMessage?.("plugin-error", { reason: "no_form" });
         note("auto_blocked", null, "Missing or ambiguous application form");
         return Promise.resolve(false);
       }
@@ -451,13 +490,17 @@ export function initializeAutomaticFill() {
           (value) => reportRunStop(record, value),
         ),
       };
-      const setMessage = (message) => {
+      // metadata may carry why the step stopped (reason or detail).
+      const setMessage = (message, metadata = undefined) => {
         if (
           record.current() ||
           (message === "profile-unavailable" && canReportProfileFailure(record))
         ) {
           record.phase = message;
-          return (owner ? owner.publish : options.setMessage)?.(message);
+          return (owner ? owner.publish : options.setMessage)?.(
+            message,
+            metadata,
+          );
         }
       };
       owner?.begin(record);
@@ -480,13 +523,16 @@ export function initializeAutomaticFill() {
             root,
             flow,
             controller,
+            allowsNavigation: owner?.allowsNavigation,
             canProceed: record.current,
             setMessage,
-            navigation: () => record.navigation,
+            navigation: () =>
+              record.navigation || options.resolveNavigation?.(),
             onReviewCheck: (check) => {
               record.hasIncompleteReview = check;
             },
-            onNavigate: () => {
+            onNavigate: (action) => {
+              record.action = action;
               record.key = fieldKey(root);
               record.submitted = record.action === "submit";
             },
@@ -497,7 +543,8 @@ export function initializeAutomaticFill() {
           if (!record.current()) controller.abort("invalidated");
           else if (!needsReview()) flow.block();
           note("auto_blocked", null, error.message || String(error));
-          setMessage(failurePhase(root, error, needsReview()));
+          const failed = failurePhase(root, error, needsReview());
+          setMessage(failed, failureCause(failed, error));
           return false;
         })
         .finally(() => {
@@ -536,11 +583,13 @@ export function initializeAutomaticFill() {
       // With action "fill": the kind of click left to the person.
       stopBefore,
       canProceed = () => true,
-      setMessage = (_message) => {},
+      setMessage = (_message, _metadata = undefined) => {},
       review = false,
       resolveAnswers,
       autoConfirm = true,
-      onNavigate = () => {},
+      onNavigate = (_action) => {},
+      resolveNavigation,
+      allowsNavigation = (_action) => true,
       fill,
       repairOnResume,
       recover = false,
@@ -580,6 +629,7 @@ export function initializeAutomaticFill() {
       const started = Date.now(),
         scans = JobsControlFields.scans?.() || 0,
         structuralScans = JobsControlFields.structuralScans?.() || 0;
+      let recognitionMs = 0;
       // The adapter already fetched the Profile; reuse this step's bound snapshot.
       const binding = () => operation.verify({ fresh: false });
       const literal = (answer) =>
@@ -754,6 +804,12 @@ export function initializeAutomaticFill() {
           );
         });
       }
+      const applySwitch = () => {
+        if (action !== "fill" && !allowsNavigation(action)) {
+          stopBefore = action;
+          action = "fill";
+        }
+      };
       let waitedForVerification = false;
       const beforeReady = async () => {
         await binding();
@@ -764,12 +820,16 @@ export function initializeAutomaticFill() {
           const settings = effectiveAutofillSettings(
             await chrome.storage.local.get(["settings", "autofillEnabled"]),
           );
-          if (!settings.enabled || !settings.autofillSettings.autoSubmit) {
+          if (
+            !settings.enabled ||
+            navigationAction(settings.autofillSettings, "submit") !== "submit"
+          ) {
             action = "fill";
             stopBefore = "submit";
           }
           assertCurrent();
         }
+        applySwitch();
         // A held step can finish reading fields, but has no click to reserve.
         employmentHeldPreparation = pendingEmploymentReview().length > 0;
         if (
@@ -801,23 +861,31 @@ export function initializeAutomaticFill() {
         (next !== confirmed.action ||
           (confirmed.keyboard && next === "submit"));
       async function finish(prepared, canProceed = () => true) {
-        if (JobsPlatformConfig.appliedStatus(document)) {
+        const outcome = observedOutcome();
+        if (outcome) {
           flow.block();
-          setMessage("already-applied");
+          setMessage(outcome);
           return false;
         }
         flow.move("checking");
         const next = navigation?.();
-        if (next && action !== next.action) {
+        if (
+          next &&
+          (action !== next.action ||
+            (resolveNavigation &&
+              (target !== next.target || stopBefore !== next.stopBefore)))
+        ) {
+          if (resolveNavigation) stopBefore = next.stopBefore;
           action = next.action;
           selector = next.selector;
           target = next.target;
-          review = next.review;
+          review = next.review ?? review;
           prepared = null;
         }
         // A step adopted after the person confirmed another one (a submit
         // after a fill or next, any submit after a key press) is shown for
         // its own pointer confirmation, never clicked.
+        applySwitch();
         if (stepMoved(action)) {
           const step = confirmed;
           confirmed = null;
@@ -901,10 +969,16 @@ export function initializeAutomaticFill() {
             beforeReady,
             onVerification: waitForVerification,
           }));
-        if (!settled) throw Error("页面尚未就绪，请检查校验提示和继续按钮");
+        if (!settled)
+          throw Object.assign(Error("页面尚未就绪，请检查校验提示和继续按钮"), {
+            reason: "not_ready",
+          });
         // settle includes navigation authorization and revalidates its snapshot.
         // Keep the accepted barrier and click in one synchronous continuation.
-        if (!ready()) throw Error("仍有必填、校验错误或不支持的控件");
+        if (!ready())
+          throw Object.assign(Error("仍有必填、校验错误或不支持的控件"), {
+            reason: "not_ready",
+          });
         // A field its operator took over hands the page back to them as well.
         if (hold || book.handedOver()) {
           flow.block();
@@ -913,7 +987,7 @@ export function initializeAutomaticFill() {
             null,
             hold?.reason || "operator_took_field",
           );
-          setMessage(hold?.phase || "complete-manually");
+          setMessage(hold?.phase || "complete-manually", hold?.cause);
           return false;
         }
         const employmentConflicts = pendingEmploymentReview();
@@ -921,7 +995,7 @@ export function initializeAutomaticFill() {
           for (const row of employmentConflicts) {
             employmentReview.set(row.node, null);
             toCard(row, {
-              source: "unknown",
+              source: "employment_review",
               needsConfirmation: true,
               reason: "网页上的答案与资料中已结束的任职一致，请核对当前任职。",
             });
@@ -937,6 +1011,7 @@ export function initializeAutomaticFill() {
           return false;
         }
         captureCorpusPage();
+        applySwitch();
         if (action === "fill") {
           flow.move("complete");
           setMessage(readyPhase({ action, stopBefore }));
@@ -950,18 +1025,26 @@ export function initializeAutomaticFill() {
             !node.disabled &&
             node.getAttribute("aria-disabled") !== "true",
         );
+        const currentStep = resolveNavigation?.();
+        if (
+          currentStep &&
+          (currentStep.action !== action ||
+            currentStep.target !== settled.button)
+        )
+          throw Error("继续按钮已变化");
         if (buttons.length !== 1 || buttons[0] !== settled.button)
           throw Error("继续按钮已变化");
         assertCurrent();
         if (!canProceed()) throw Error("补答命令已过期或页面已变化");
-        if (JobsPlatformConfig.appliedStatus(document)) {
+        const navigationOutcome = observedOutcome();
+        if (navigationOutcome) {
           flow.block();
-          setMessage("already-applied");
+          setMessage(navigationOutcome);
           return false;
         }
         flow.navigate(action);
         note("auto_navigation_attempt", null, action);
-        onNavigate();
+        onNavigate(action);
         setMessage(action === "submit" ? "submitting" : "awaiting-transition");
         if (
           !(JobsSubmissionGuard
@@ -1020,6 +1103,11 @@ export function initializeAutomaticFill() {
           // Resolve newly revealed fields without retiring the existing review.
           await JobsFormPipeline.settled(root, { canProceed: current });
           const state = reader.state();
+          if (state.dialog) {
+            flow.move("review");
+            setMessage("ai-review");
+            return false;
+          }
           const discovered = state.rows.some(
             (row) =>
               row.public.required &&
@@ -1046,6 +1134,7 @@ export function initializeAutomaticFill() {
             note("auto_navigation_held", null, "review_incomplete_manual");
             setMessage(
               action === "fill" ? "complete-manually" : "review-unconfirmed",
+              action === "fill" ? { reason: "review_incomplete" } : undefined,
             );
             return false;
           }
@@ -1096,7 +1185,8 @@ export function initializeAutomaticFill() {
           } catch (error) {
             flow.block();
             note("auto_blocked", null, error.message);
-            setMessage(failurePhase(root, error));
+            const failed = failurePhase(root, error);
+            setMessage(failed, failureCause(failed, error));
             return false;
           } finally {
             stopSubmitWatch();
@@ -1154,16 +1244,14 @@ export function initializeAutomaticFill() {
           if (filled?.hold) {
             hold = {
               reason: String(filled.hold).slice(0, 80),
-              phase:
-                filled.phase ||
-                (filled.manualReview ? "complete-manually" : "plugin-error"),
+              ...holdStatus(filled),
             };
             note("auto_fill_held", null, hold.reason);
             // A live parser can still replace contact/history values. Wait for
             // attachment confirmation before either adapter or supplemental writes.
             if (filled.waitForAttachment) {
               flow.block();
-              setMessage(hold.phase);
+              setMessage(hold.phase, hold.cause);
               return false;
             }
           }
@@ -1199,9 +1287,12 @@ export function initializeAutomaticFill() {
           if (!resolveAnswers) return 0;
           const rows = reader.scan().filter((row) => open(row) && unruled(row));
           if (!rows.length) return 0;
-          for (const row of rows) book.entry(row).ruled = true;
-          const items = rows.map((row) => ({ row, shape: shape(row) })),
-            reports = [];
+          const items = rows.map((row) => {
+            book.entry(row).ruled = true;
+            return { row, shape: shape(row) };
+          });
+          const reports = [];
+          let written = 0;
           flow.move("resolving");
           const known = await resolveAnswers(
             rows.map((row) => ({
@@ -1213,24 +1304,73 @@ export function initializeAutomaticFill() {
                 .map((option) => option.label),
             })),
             profile,
-            { root, onDecision: (decision) => reports.push(decision) },
+            {
+              root,
+              onDecision: (decision) => reports.push(decision),
+              async onPending(request) {
+                const since = Date.now();
+                let waiting = true;
+                request.then(() => {
+                  recognitionMs += Date.now() - since;
+                  waiting = false;
+                });
+                if (reports.length)
+                  written = await writeRules(items, reports.splice(0));
+                if (waiting) {
+                  flow.move("resolving");
+                  setMessage("recognizing");
+                  await request;
+                  assertCurrent();
+                  setMessage("in-progress");
+                }
+              },
+            },
           );
+          written += await writeRules(
+            items,
+            reports.length ? reports : known || [],
+          );
+          if (written)
+            await JobsFormPipeline.settled(root, { canProceed: current });
+          return written;
+        }
+        async function writeRules(items, results) {
           await binding();
           let written = 0;
-          for (const result of reports.length ? reports : known || []) {
+          for (const result of results) {
             const item = items[result.index];
             if (!item) continue;
-            book.entry(item.row).hint = hint(result);
-            // Which question the rules judged this to be, for the review's
-            // key answers; kept when AI or the person answers it later.
-            Object.assign(book.entry(item.row), {
-              questionType: result.questionType || null,
-              theme: result.profileAnswer?.theme || null,
-              profileField: result.field || result.profileAnswer?.field || null,
-            });
             const row = reader.read(item.row);
-            if (!row || !open(row) || shape(row) !== item.shape) {
+            const record = book.entry(item.row);
+            // A local write may have repurposed the control. Resolve the
+            // new question next scan instead of carrying across its old hint.
+            const same = row && shape(row) === item.shape;
+            if (same)
+              Object.assign(record, {
+                hint: hint(result),
+                questionType: result.questionType || null,
+                theme: result.profileAnswer?.theme || null,
+                profileField:
+                  result.field || result.profileAnswer?.field || null,
+              });
+            else record.ruled = false;
+            if (!same || !open(row)) {
               note("auto_answer_obsolete", item.row.node, "control_changed");
+              continue;
+            }
+            const employment =
+              result.reason === "no_current_employment" ||
+              result.reason === "current_employment_unknown";
+            const reviewEmployment = () =>
+              leave(row, "answer_unknown", {
+                source: "employment_review",
+                reason:
+                  result.reason === "current_employment_unknown"
+                    ? "根据档案无法确定当前任职，请补充。"
+                    : "档案显示目前没有在职岗位，这个字段无法自动填写。",
+              });
+            if (employment && result.status === "unmatched") {
+              reviewEmployment();
               continue;
             }
             if (result.status === "omit") {
@@ -1243,7 +1383,7 @@ export function initializeAutomaticFill() {
                 omit(row, { ...result, needsConfirmation: false });
               else if (result.reason === "optional_skipped")
                 book.omit(row, result.reason, result.reason);
-              else book.entry(row).state = "omitted";
+              else record.state = "omitted";
               continue;
             }
             if (
@@ -1261,7 +1401,10 @@ export function initializeAutomaticFill() {
             )
               continue;
             const answer = ruleAnswer(row, result);
-            if (!answer) continue;
+            if (!answer) {
+              if (employment) reviewEmployment();
+              continue;
+            }
             flow.move("writing");
             await binding();
             assertCurrent();
@@ -1279,7 +1422,7 @@ export function initializeAutomaticFill() {
             if (outcome.ok) {
               written++;
               note("auto_known_answer_applied", row.node, result.reason);
-            } else
+            } else {
               note(
                 row.public.required
                   ? "auto_rule_abstained"
@@ -1287,9 +1430,10 @@ export function initializeAutomaticFill() {
                 row.node,
                 outcome.reason.slice(0, 120),
               );
+              if (employment && (await unchanged(row, item.shape)))
+                reviewEmployment();
+            }
           }
-          if (written)
-            await JobsFormPipeline.settled(root, { canProceed: current });
           return written;
         }
         async function prepareSupplement(candidates) {
@@ -1625,6 +1769,9 @@ export function initializeAutomaticFill() {
           null,
           JSON.stringify({
             ms: Date.now() - started,
+            entryToFormMs: JobsPageSession?.entryToFormMs?.(started, root),
+            firstWriteMs: book.firstWriteAt && book.firstWriteAt - started,
+            recognitionMs,
             scans: (JobsControlFields.scans?.() || 0) - scans,
             structuralScans:
               (JobsControlFields.structuralScans?.() || 0) - structuralScans,
@@ -1672,6 +1819,14 @@ export function initializeAutomaticFill() {
         JobsFormPipeline.release?.(root);
         if (latest?.root === root || root?.contains(latest?.root))
           latest = null;
+      },
+      cancelPage() {
+        // A receipt can replace the whole form while its review is still open.
+        for (const record of new Set([...pendingRuns, latest])) {
+          if (!record) continue;
+          record.controller.abort("cancelled");
+          JobsAIReview.release?.(record.root);
+        }
       },
       cancel(root) {
         for (const record of pendingRuns)

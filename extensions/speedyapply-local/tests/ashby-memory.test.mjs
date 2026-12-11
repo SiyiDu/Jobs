@@ -336,6 +336,35 @@ test("mere focus/click on autofilled text does not learn; clearing a pending ans
   a.dom.window.close();
 });
 
+test("a native checkbox label saves the change after forwarding activation", async (t) => {
+  const a = setup({});
+  t.after(() => a.dom.window.close());
+  a.doc.body.innerHTML =
+    '<input id="consent" type="checkbox" aria-required="true"><label for="consent">I acknowledge the applicant notice</label>';
+  const records = [];
+  a.memory.start(a.doc, true, (batch) => records.push(...batch));
+  const input = a.doc.querySelector("input");
+  const label = a.doc.querySelector("label");
+  a.handlers.pointerdown({
+    type: "pointerdown",
+    isTrusted: true,
+    target: label,
+  });
+  a.handlers.click({ type: "click", isTrusted: true, target: label });
+  // The label's click handlers and their microtasks can run before the
+  // browser forwards the click to the underlying checkbox.
+  await Promise.resolve();
+  assert.deepEqual(records, []);
+  input.checked = true;
+  a.handlers.click({ type: "click", isTrusted: true, target: input });
+  a.handlers.change({ type: "change", isTrusted: true, target: input });
+  await Promise.resolve();
+  assert.deepEqual(
+    records.map((record) => record.response),
+    ["Yes"],
+  );
+});
+
 test("native select, checkbox correction, and custom radio use readable answers in the original list", async () => {
   const data = {};
   const a = setup(data);

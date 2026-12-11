@@ -20,7 +20,7 @@ test("a late listing iframe cannot overwrite the parent posting's terminal statu
   const idle = {
     type: "jobs:panel-status",
     id: "listing",
-    text: "等待申请表单出现",
+    text: "等待申请表出现",
     phase: "idle",
   };
   await Promise.all([h.call(terminal, top), h.call(idle, child)]);
@@ -59,7 +59,7 @@ test("the shared panel status routes both terminal outcomes to the current top p
     ["previously-confirmed", undefined, "submitted"],
     ["already-applied", undefined, "submitted"],
     ["receipt-unsaved", undefined, ""],
-    ["job-unavailable", "pending", ""],
+    ["job-unavailable", "pending", "unavailable"],
     ["job-unavailable", "removed", "unavailable"],
     ["job-unavailable", "restoring", ""],
   ]) {

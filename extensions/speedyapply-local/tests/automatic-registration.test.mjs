@@ -8,6 +8,7 @@ import {
   until,
   memoryFixture,
 } from "./helpers/account-flow.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 
 test("manual registration still remembers the account when auto-next is off", async (t) => {
@@ -22,7 +23,12 @@ test("manual registration still remembers the account when auto-next is off", as
 test("explicit default-login action still works after a registration attempt", async (t) => {
   const p = await accountPage(t, { html: registration });
   p.select("click_filter").onclick = (event) => event.preventDefault();
-  await p.run("create-account");
+  // The page shows nothing after the press: the step waits its whole time.
+  await withFixtureClock(p.w, () => p.run("create-account"));
+  assert.deepEqual(p.phases.slice(-2), [
+    "registering",
+    "registration-attempted",
+  ]);
   assert.equal((await p.read()).flow.register, true);
   await p.backend.act("reset");
   p.controller.abort();
@@ -41,7 +47,7 @@ test("explicit default-login action still works after a registration attempt", a
     };
   };
   await resumed.start();
-  await until(() => resumed.phases.at(-1) === "sign-in-attempted");
+  await until(() => resumed.phases.at(-1) === "signing-in");
   assert.equal(logins, 1);
   assert.equal((await resumed.read()).flow.register, true);
 });
@@ -79,8 +85,17 @@ for (const outcome of ["verification", "already-exists"])
       backend: p.backend,
     });
     reloaded.doc.addEventListener("click", () => clicks++);
-    await reloaded.start();
-    await until(() => reloaded.phases.at(-1) === "registration-attempted");
+    // The reloaded form shows no answer of its own: still registering, and
+    // only after the rest of the wait reported as unanswered.
+    await withFixtureClock(reloaded.w, async () => {
+      await reloaded.start();
+      while (reloaded.phases.at(-1) !== "registration-attempted")
+        await new Promise((resolve) => reloaded.w.setTimeout(resolve, 100));
+    });
+    assert.deepEqual(reloaded.phases.slice(-2), [
+      "registering",
+      "registration-attempted",
+    ]);
     assert.equal(
       clicks,
       1,
@@ -102,7 +117,7 @@ for (const outcome of ["verification", "already-exists"])
       };
     };
     await next.start();
-    await until(() => next.phases.at(-1) === "sign-in-attempted");
+    await until(() => next.phases.at(-1) === "signing-in");
     assert.equal(clicks, 2);
     assert.equal((await next.read()).flow.register, false);
   });
@@ -141,11 +156,13 @@ for (const reason of [
     assert.equal((await p.read()).flow.register, false);
     assert.equal(
       p.phases.at(-1),
-      reason === "auto-next-off"
-        ? "ready-register"
-        : reason === "verification"
-          ? "human-verification"
-          : "create-account",
+      {
+        "auto-next-off": "ready-register",
+        verification: "human-verification",
+        // Their own password is theirs to submit; a registration the plugin
+        // could not complete says so.
+        "own-password": "create-account",
+      }[reason] || "registration-incomplete",
     );
   });
 

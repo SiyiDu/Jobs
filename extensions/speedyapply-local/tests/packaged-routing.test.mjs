@@ -423,7 +423,7 @@ for (const [fromJobs, autoStart, automatic] of [
         h.sent.some(
           (m) =>
             m.type === "jobs:panel-status" &&
-            m.phase === (automatic ? "entry-opened" : "ready-to-start"),
+            m.phase === (automatic ? "opening-application" : "ready-to-start"),
         ),
       ),
     );
@@ -587,6 +587,55 @@ test("packaged iCIMS iframe can open its entry without the top document holding 
   });
   assert(await h.api.JobsDOMWait.until(() => clicks === 1, { timeout: 3000 }));
   assert.notEqual(h.w, h.w.top);
+});
+
+test("packaged iCIMS career site entry clicks only the visible Apply for the same requisition", async (t) => {
+  const url = "https://careers.fixture.test/jobs/123?icims=1&lang=en-us";
+  const target = "https://careers-fixture.icims.com/jobs/123/login";
+  const links = `<a id="link-apply" data-copy="lookalike" href="${target.replace(".com", ".com.example.test")}">Apply</a>
+    <a id="link-apply" data-copy="wrong-job" href="${target.replace("123", "456")}">Apply</a>
+    <a id="link-apply" data-copy="hidden" href="${target}" hidden>Apply</a>
+    <a id="link-apply" data-copy="visible" href="${target}">Apply</a>`;
+  const clicked = [];
+  const h = await fixture(t, {
+    url,
+    html: links,
+    fromJobs: true,
+    setup(w) {
+      for (const link of w.document.querySelectorAll("a"))
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          clicked.push(link.dataset.copy);
+        });
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => h.sent.some((message) => message.phase === "opening-application"),
+      { timeout: 3000 },
+    ),
+  );
+  assert.deepEqual(clicked, ["visible"]);
+  assert.deepEqual(
+    h.sent
+      .filter((message) => message.action === "enter")
+      .map((message) => message.entryTarget),
+    [target],
+  );
+  assert(!h.sent.some((message) => message.type === "jobs:tab-profile"));
+
+  const unrelated = await fixture(t, {
+    url,
+    html: links.replaceAll(`href="${target}"`, 'href="/apply"'),
+    fromJobs: true,
+  });
+  assert.equal(
+    unrelated.api.jobsAdapterRoutes
+      .find((route) => route.id === "icims")
+      .pattern.test(url),
+    false,
+  );
+  assert(!unrelated.sent.some((message) => message.action === "enter"));
 });
 
 test("packaged iCIMS receipt observes the current posting's visible frame without entering Apply", async (t) => {
@@ -767,6 +816,10 @@ test("packaged Lever already-received page reports the prior application without
   assert.equal(messages().at(-1).text, "网站显示已申请过");
   assert.equal(messages().at(-1).canFill, false);
   assert.equal(messages().at(-1).submissionUrl, url);
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:applied-status-observed").length,
+    1,
+  );
   assert(
     !h.sent.some((m) =>
       [
@@ -774,14 +827,13 @@ test("packaged Lever already-received page reports the prior application without
         "jobs:tab-profile",
         "jobs:control-register",
         "saveApplication",
-        "jobs:applied-status-observed",
         "jobs:submitted-notice-observed",
       ].includes(m.type),
     ),
   );
 });
 
-test("packaged Ashby duplicate replaces waiting status without saving a new application", async (t) => {
+test("packaged Ashby duplicate replaces waiting status and sends the same receipt observation", async (t) => {
   const h = await fixture(t, {
     url: "https://jobs.ashbyhq.com/fixture/123/application",
     html: "<main></main>",
@@ -810,13 +862,13 @@ test("packaged Ashby duplicate replaces waiting status without saving a new appl
   assert.equal(statuses().at(-1).text, "网站显示已申请过");
   assert.equal(statuses().at(-1).canFill, false);
   assert(!statuses().some((m) => m.phase === "confirmed"));
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:applied-status-observed").length,
+    1,
+  );
   assert(
     !h.sent.some((m) =>
-      [
-        "saveApplication",
-        "jobs:applied-status-observed",
-        "jobs:submitted-notice-observed",
-      ].includes(m.type),
+      ["saveApplication", "jobs:submitted-notice-observed"].includes(m.type),
     ),
   );
 });
@@ -979,7 +1031,7 @@ test("a closed Microsoft Careers posting reports availability through its receip
   const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
   assert.equal(status?.phase, "job-unavailable");
   assert.equal(status.canFill, false);
-  assert.match(status.text, /待同步移除/);
+  assert.match(status.text, /岗位已失效/);
   assert(
     !h.sent.some((m) =>
       [
@@ -1027,7 +1079,7 @@ test("a JazzHR hiring hold replaces the waiting status with unavailable", async 
   const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
   assert.equal(status?.phase, "job-unavailable");
   assert.equal(status.canFill, false);
-  assert.ok(status.text.includes(quote));
+  assert.match(status.text, /岗位已失效/);
 });
 
 for (const fromJobs of [false, true]) {
@@ -1233,11 +1285,12 @@ test("packaged SuccessFactors entry uses the employer page's Apply handler exact
   const isStatus = (phase) =>
     h.sent.some((m) => m.type === "jobs:panel-status" && m.phase === phase);
   assert(
-    await h.api.JobsDOMWait.until(() => isStatus("entry-opened"), {
+    await h.api.JobsDOMWait.until(() => isStatus("opening-application"), {
       timeout: 3000,
     }),
   );
-  assert(isStatus("opening-application"));
+  // The page has not answered yet: the click is not reported as unanswered.
+  assert(!isStatus("entry-opened"));
   assert.deepEqual(clicks, ["first"]);
   assert.equal(
     h.sent.filter(
@@ -1663,7 +1716,7 @@ test("packaged Intuit career page enters Avature through one visible official Ap
   });
   assert(
     await h.api.JobsDOMWait.until(
-      () => h.sent.some((message) => message.phase === "entry-opened"),
+      () => h.sent.some((message) => message.phase === "opening-application"),
       { timeout: 3000 },
     ),
   );

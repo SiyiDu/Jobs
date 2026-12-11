@@ -18,7 +18,7 @@ from jobs_radar.server import create_server
 from jobs_radar.store import Store
 from test_store import observation
 
-PROTECTED = ('applications','application_events','owner_submission_undo','job_screening',
+PROTECTED = ('application_links','application_ledger','application_events','owner_submission_undo','job_screening',
              'job_role_family','observations','snapshots','search_index')
 
 

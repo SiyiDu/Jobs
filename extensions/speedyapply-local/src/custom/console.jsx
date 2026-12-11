@@ -42,7 +42,7 @@ import {
 } from "./console-model.js";
 import { statusColors } from "./status-catalog.js";
 import {
-  completionIssueLabels,
+  completionIssueLabel,
   issueQuestion,
   outsideIssues,
 } from "./completion-issues.js";
@@ -866,7 +866,7 @@ function PageCard({
                     {issueQuestion(issue)}
                   </Button>
                   <span className="console-hint">
-                    {completionIssueLabels[issue.reason]}
+                    {completionIssueLabel(issue)}
                   </span>
                 </li>
               ))}
@@ -956,8 +956,15 @@ function PageCard({
   );
 }
 
-function PageList({ rows, selected, onSelect }) {
-  const ordered = orderPages(rows);
+function PageList({ ordered, selected, onSelect }) {
+  const [expanded, setExpanded] = useState(false);
+  const working = ordered.filter((row) => pageGroup(row) === "working");
+  const fold =
+    working.length > 2 &&
+    ordered.some((row) =>
+      ["attention", "ready", "error"].includes(pageGroup(row)),
+    ) &&
+    !working.some((row) => row.tabId === selected);
   let lastGroup = "";
   return (
     <nav className="console-list" aria-label="投递页面">
@@ -969,22 +976,38 @@ function PageList({ rows, selected, onSelect }) {
           const count = pendingItems(row).length;
           return (
             <React.Fragment key={row.tabId}>
-              {heading && <p className="console-list-heading">{heading}</p>}
-              <button
-                type="button"
-                className="console-list-item"
-                aria-current={row.tabId === selected ? "true" : undefined}
-                onClick={() => onSelect(row.tabId)}
-              >
-                <span className="console-list-title">{pageTitle(row)}</span>
-                <span className="console-list-meta">
-                  {jobLabel(row).company || pageHost(row.url)}
-                  {hasReview(row) && count ? ` · ${count} 题` : ""}
-                </span>
-                {!hasReview(row) && row.status?.text && (
-                  <span className="console-list-status">{row.status.text}</span>
-                )}
-              </button>
+              {heading &&
+                (group === "working" && fold ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={expanded}
+                    onPress={() => setExpanded(!expanded)}
+                  >
+                    {heading} · {working.length} 页 {expanded ? "收起" : "展开"}
+                  </Button>
+                ) : (
+                  <p className="console-list-heading">{heading}</p>
+                ))}
+              {!(fold && group === "working" && !expanded) && (
+                <button
+                  type="button"
+                  className="console-list-item"
+                  aria-current={row.tabId === selected ? "true" : undefined}
+                  onClick={() => onSelect(row.tabId)}
+                >
+                  <span className="console-list-title">{pageTitle(row)}</span>
+                  <span className="console-list-meta">
+                    {jobLabel(row).company || pageHost(row.url)}
+                    {hasReview(row) && count ? ` · ${count} 题` : ""}
+                  </span>
+                  {!hasReview(row) && row.status?.text && (
+                    <span className="console-list-status">
+                      {row.status.text}
+                    </span>
+                  )}
+                </button>
+              )}
             </React.Fragment>
           );
         })}
@@ -1227,7 +1250,7 @@ export function ConsoleApp() {
         </EmptyState>
       ) : (
         <div className="console-layout">
-          <PageList rows={rows} selected={selected} onSelect={open} />
+          <PageList ordered={ordered} selected={selected} onSelect={open} />
           <section className="console-main" aria-label="当前页面">
             {row ? (
               <PageCard
@@ -1241,7 +1264,7 @@ export function ConsoleApp() {
                 setDrafts={setDrafts}
                 focusIntent={focusIntent}
                 onConfirmed={(tabId) => {
-                  const next = orderPages(rows).find(
+                  const next = ordered.find(
                     (entry) => entry.tabId !== tabId && hasReview(entry),
                   );
                   if (next) open(next.tabId);

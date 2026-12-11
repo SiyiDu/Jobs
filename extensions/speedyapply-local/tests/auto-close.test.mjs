@@ -118,7 +118,10 @@ function fixture(t, reason = "submitted") {
         if (pending) await pending;
         return { application: { confirmed: verified } };
       },
-      availabilityStatus: async () => ({ state: availability }),
+      availabilityStatus: async () =>
+        typeof availability === "string"
+          ? { state: availability }
+          : availability,
     },
   });
   vm.runInContext(sources[0], context);
@@ -185,7 +188,10 @@ function fixture(t, reason = "submitted") {
     jobUrl,
     frame = false,
   } = {}) {
-    const closeReason = autoCloseReason(phase, availability);
+    const closeReason = autoCloseReason(
+      phase,
+      availability?.state ?? availability,
+    );
     panelStatus = {
       url: tab.url,
       documentId: frame ? "frame-1" : sender.documentId,
@@ -455,11 +461,12 @@ test("navigation while preparing cannot show an old page's countdown", async (t)
   assert.deepEqual(h.removed, []);
 });
 
-test("only acknowledged terminal records close; undo cancels a pending close", async (t) => {
+test("queued reports and known terminal outcomes permit closing without a catalogue match", async (t) => {
   for (const status of [
     "pending",
     "ready",
     "unmatched",
+    "reported",
     "expired",
     "restoring",
     "restored",
@@ -472,13 +479,32 @@ test("only acknowledged terminal records close; undo cancels a pending close", a
     h.status(status);
     h.offer();
     await tick();
-    const accepted = ["removed", "already_removed", "protected"].includes(
-      status,
-    );
+    const accepted = [
+      "unmatched",
+      "removed",
+      "already_removed",
+      "protected",
+    ].includes(status);
     assert.equal(!!h.notice(), accepted, status);
     await h.advance(5000);
     assert.deepEqual(h.removed, accepted ? [7] : [], status);
   }
+  const missing = fixture(t, "unavailable");
+  missing.status({
+    state: "pending",
+    event_id: "entry-report",
+    code: "page_missing",
+  });
+  missing.offer();
+  await tick();
+  assert.equal(missing.notice(), undefined);
+  const queued = fixture(t, "unavailable");
+  queued.status({ state: "pending", event_id: "durable-event" });
+  queued.offer();
+  await tick();
+  assert.ok(queued.notice());
+  await queued.advance(5000);
+  assert.deepEqual(queued.removed, [7]);
   const h = fixture(t, "unavailable");
   h.offer();
   await tick();
@@ -561,9 +587,16 @@ test("previous submissions and a site's explicit already-applied outcome use the
     "applied-recorded",
   ]) {
     const h = fixture(t);
-    if (["already-applied", "applied-unmatched"].includes(phase))
-      h.verified(false);
+    h.verified(false);
     h.offer({ phase });
+    await tick();
+    assert.equal(
+      h.notice(),
+      undefined,
+      "unacknowledged receipts keep the tab open",
+    );
+    h.verified(true);
+    h.change();
     await tick();
     assert.match(h.notice().textContent, /5 秒后关闭/, phase);
     await h.advance(5000);

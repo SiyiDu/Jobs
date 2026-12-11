@@ -633,3 +633,22 @@ test("Avature reads a description-only radio prompt and holds for a visible step
   error.hidden = true;
   assert.equal(f.reader.state().ready, true);
 });
+
+test("Avature's final application step uses autoSubmit independently of autoNext", async (t) => {
+  const f = fixture(t, '<button type="submit">Submit application</button>');
+  f.w.history.replaceState({}, "", "/en_US/careers/JobApplication?jobId=67115");
+  const actions = [];
+  f.w.jobsWaitForCssNodes = async () => [f.root];
+  f.w.jobsReportJobTitle = () => {};
+  f.w.JobsAutomatic = {
+    advance: async (options) => actions.push(options.action),
+  };
+  for (const autoSubmit of [false, true]) {
+    await f.w.avatureRunApplication({
+      getProfile: async () => ({}),
+      setMessage() {},
+      autofillSettings: { autoClickNextPage: !autoSubmit, autoSubmit },
+    });
+  }
+  assert.deepEqual(actions, ["fill", "submit"]);
+});

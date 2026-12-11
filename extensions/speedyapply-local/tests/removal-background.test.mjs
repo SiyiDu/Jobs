@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
 import { readRuntime } from "./helpers/runtime-source.mjs";
-const source = await readTestModule("src/custom/removal-background.js");
+
 const integrationSource = (
   await Promise.all(
     ["sync"].map((name) =>
@@ -43,7 +43,6 @@ async function integration(
     TextEncoder,
     AbortSignal,
     crypto: webcrypto,
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     fetch: async (path, options) => {
       requests.push({ path, options });
       return respond(path, options);
@@ -69,7 +68,7 @@ async function integration(
   });
   vm.runInContext(integrationSource, context);
   await context.JobsSync.ready;
-  vm.runInContext(source, context);
+
   return {
     io,
     listeners,
@@ -78,21 +77,6 @@ async function integration(
     requests,
     announcements,
     clearSession: () => context.JobsPrivateSession.clear(),
-    send: (type, extra = {}) =>
-      new Promise((reply) => {
-        const message = {
-            type: "jobs:removal-check",
-            url,
-            final: type !== "check" && extra.action !== "next",
-            ...extra,
-          },
-          sender = { id: "ours", tab: { id: 1 }, frameId: 0, url };
-        assert(
-          listeners.some(
-            (listener) => listener(message, sender, reply) === true,
-          ),
-        );
-      }),
   };
 }
 
@@ -103,14 +87,6 @@ const aliasA =
   aliasKeys = ["R0046951", "R0046951-1"].map((id) =>
     JSON.stringify(["snapchat.wd1.myworkdayjobs.com", "workday", id]),
   );
-function pendingAlias(h) {
-  h.local.jobsSyncV1.availability = {
-    [aliasKeys[0]]: {
-      payload: { proof: "manual_remove", job_url: aliasA },
-      at: 1,
-    },
-  };
-}
 const submissionCode = await readTestModule(
   "src/custom/submission-background.js",
 );
@@ -121,12 +97,12 @@ const pageCode =
 const aliasResponse = {
   state: "matched",
   application: { submitted: false },
-  removal: { removed: false },
+  removal: { removed: true },
   identity_job_keys: aliasKeys,
 };
 for (const alias of [false, true])
   test(
-    `completed deletion cancels a prepared ${alias ? "verified alias" : "same URL"} before click`,
+    `catalogue removal preserves a prepared ${alias ? "verified alias" : "same URL"} before click`,
     { timeout: 5000 },
     async () => {
       const urlA = aliasA,
@@ -243,27 +219,14 @@ for (const alias of [false, true])
           { id: "ours", url: "chrome-extension://ours/popup.html" },
         );
         assert.equal(deletion.state, "pending");
-        assert.equal(
-          await worker.JobsSync.removalPending(urlB, aliasKeys),
-          true,
-        );
-        assert.equal(
-          clicks,
-          0,
-          "no click had occurred when deletion completed",
-        );
         const cancellationReached = announcements.some(
           (item) => item.id === 2 && item.type === "jobs:job-removed",
         );
         deliverReply.resolve();
         const outcome = await attempted;
-        assert.equal(cancellationReached, true);
-        assert.match(outcome.error, /暂停|变化|停止|移除/);
-        assert.equal(
-          clicks,
-          0,
-          "deletion completed before DOM click but page still submitted",
-        );
+        assert.equal(cancellationReached, false);
+        assert.equal(outcome.clicked, true);
+        assert.equal(clicks, 1);
       } finally {
         deliverReply.resolve();
         if (attempted) await attempted;
@@ -271,15 +234,3 @@ for (const alias of [false, true])
       }
     },
   );
-
-test("ordinary next uses local removal checks and remains usable during service outage", async () => {
-  const h = await integration(async () => {
-    throw Error("Service is unavailable");
-  });
-  const next = await h.send("intent", { action: "next" });
-  assert.equal(next.error, undefined);
-  assert.equal(h.requests.length, 0);
-  const submit = await h.send("intent", { action: "submit" });
-  assert.ok(submit.error || submit.data?.removed === true);
-  assert.equal(h.requests.length, 1);
-});

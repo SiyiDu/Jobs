@@ -2,11 +2,17 @@
 from starlette.testclient import TestClient
 import pytest
 from jobs_radar.application_progress import ApplicationProgress
+from jobs_radar.application_records import upsert
 from jobs_radar.board import Board
+from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
+from jobs_radar.job_duplicates import consolidate
 from jobs_radar.recruiting import Recruiting
 from jobs_radar.server import create_server
 from jobs_radar.store import Store
 from jobs_radar.web import WebAccess
+from test_application_model_v2 import record
+from test_extension_sync import DEVICE, receipt
+from test_job_duplicates import legacy_pair, URL
 from test_store import observation
 from test_recruiting import progress_args
 
@@ -15,6 +21,34 @@ def confirmed_fixture(store):
     with store.connect() as c:jid=c.execute('SELECT id FROM jobs').fetchone()[0]
     Board(store).mark_submitted(jid,0,key='explicit-overview-fixture-confirmation')
     return ApplicationProgress(store).list()['applications'][0]['id']
+
+
+def test_one_receipt_on_two_listings_counts_once_until_undo(tmp_path):
+    s=Store(tmp_path/'receipt.sqlite'); ids=legacy_pair(s)
+    sync=ExtensionSync(s); sync.pair(DEVICE,EXTENSION_ID)
+    message=dict(receipt(),job_url=URL)
+    result=sync.receive(DEVICE,message)
+    assert set(result['job_ids'])==set(ids) and sync.receive(DEVICE,message)==result
+    overview=Recruiting(s).overview()
+    assert overview['total']['submitted']==overview['display_counts']['newgrad']['submitted']==1
+    assert sum(overview['highest_stage_total'].values())==1
+    Board(s).undo_submitted(result['job_id'],1,'undo-shared-receipt')
+    overview=Recruiting(s).overview()
+    assert overview['total']['submitted']==sum(overview['highest_stage_total'].values())==0
+
+
+@pytest.mark.parametrize('independent',[True,False])
+def test_consolidation_keeps_distinct_applications_but_not_old_status_copies(tmp_path,independent):
+    s=Store(tmp_path/'aliases.sqlite'); ids=legacy_pair(s)
+    with s.connect(True) as c:
+        if independent:
+            for jid in ids: upsert(c,dict(record(URL),job_id=jid),submission_status='submitted')
+        else:
+            c.execute("UPDATE applications SET status='submitted'")
+        assert consolidate(c,dry_run=False)['mergeable']==1
+    overview=Recruiting(s).overview()
+    assert overview['total']['submitted']==(2 if independent else 1)
+    assert overview['highest_stage_total']['no_answer']==(2 if independent else 0)
 
 
 def test_historical_dedupe_and_unknown_is_not_no_reply(tmp_path):

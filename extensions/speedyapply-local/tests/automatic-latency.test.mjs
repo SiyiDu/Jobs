@@ -82,6 +82,13 @@ function fixture(
 
 test("known answers share one bound Profile check even with a slow extension background", async (t) => {
   const h = fixture(t, { latency: 200 });
+  h.w.JobsPageSession = {
+    entryToFormMs(started, root) {
+      assert.equal(root, h.root);
+      assert.ok(Number.isInteger(started) && started > 0);
+      return 321;
+    },
+  };
   assert.equal(await h.run(), true);
   assert.equal(h.clicks(), 1);
   assert(
@@ -92,6 +99,7 @@ test("known answers share one bound Profile check even with a slow extension bac
   const timing = JSON.parse(
     h.notes.find((row) => row.type === "auto_run_timing").detail,
   );
+  assert.equal(timing.entryToFormMs, 321);
   t.diagnostic(
     JSON.stringify({
       fixture: "six known text answers; 200ms per background check",

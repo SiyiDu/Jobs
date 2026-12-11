@@ -125,6 +125,8 @@ export function fieldDescription(
     describedBy(box);
   }
   if (owner) parts.push(read(owner));
+  const related = platform.relatedDescription?.(node);
+  if (related && scope.contains(related)) parts.push(read(related));
   // Introductory prose at a semantic section/form boundary qualifies all of
   // its fields. Stop at the first control: later help belongs to its question.
   const shared = [];

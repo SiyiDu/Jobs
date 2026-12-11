@@ -165,7 +165,7 @@ def test_observed_redirects_match_only_the_same_requisition(source,page):
 
 
 
-def test_untouched_alias_joins_during_owner_undo_without_breaking_undo(tmp_path):
+def test_conflicting_listing_reviews_survive_owner_submission_and_undo(tmp_path):
     store = Store(tmp_path/'jobs.db'); first, second = legacy_pair(store)
     board = Board(store)
     with store.connect(True) as c:
@@ -175,9 +175,9 @@ def test_untouched_alias_joins_during_owner_undo_without_breaking_undo(tmp_path)
     with store.connect(True) as c:
         c.execute("INSERT INTO job_screening VALUES(?,'newgrad','keep','title','test','[]','fp',?,NULL,1,0)", (second,time.time()))
         report = consolidate(c, dry_run=False)
-        assert report['mergeable'] == 1 and report['details'][0]['canonical_id'] == first
-        assert tuple(c.execute("SELECT state,manual_keep FROM job_screening WHERE job_id=?", (first,)).fetchone()) == ('keep', 1)
-    assert store.search(statuses=['not_started'])['jobs'] == []
+        assert report['held'] == 1
+        assert tuple(c.execute("SELECT state,manual_keep FROM job_screening WHERE job_id=?", (first,)).fetchone()) == ('trash', 0)
+    assert {row['id'] for row in store.search(statuses=['not_started'])['jobs']} == {second}
     restored = board.undo_submitted(first, submitted['version'], key='owner-undo')
     assert restored['status'] == 'not_started'
     with store.connect() as c:

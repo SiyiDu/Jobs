@@ -4,120 +4,109 @@
 // page is filled; the person's settings leave the next click to them),
 // attention (a normal step only the person can take), error (the site or the
 // plugin failed), submitted, and a quiet idle line.
-// The badge names the group; the text says in one short sentence what to do,
-// naming the button. A filled page and a stopped page never share wording.
+// The badge names the group. The text says what is the case now and what the
+// person does, naming the button; it repeats neither the badge, nor the
+// person's own settings, nor what the plugin will do next. Statuses the person
+// handles the same way share one sentence.
 const phases = {
-  idle: ["idle", "等待申请表单出现"],
+  idle: ["idle", "等待申请表出现"],
   "autofill-off": ["idle", "自动填写已关闭"],
-  "ready-to-start": ["idle", "已识别，点「开始」后自动投递"],
+  "ready-to-start": ["idle", "点「开始」"],
   // The person paused this application; nothing is written or clicked.
-  paused: ["attention", "已暂停，点「继续」接着投"],
-  "company-queued": ["idle", "等待同公司的前一份申请完成"],
-  "application-handoff": ["idle", "已在新标签页继续申请"],
+  paused: ["attention", "已暂停，点「继续」"],
+  "company-queued": ["idle", "等同公司的上一份投完"],
+  "application-handoff": ["idle", "已转到新标签页"],
   "signing-in": ["working", "正在登录"],
-  "device-enrollment": ["attention", "请在网页选择是否设置设备快捷登录"],
-  "choose-sign-in": ["attention", "请在网页选择登录方式并完成登录"],
-  "choose-google": ["attention", "这家上次用 Google，请在网页点 Google 登录"],
-  "choose-linkedin": [
-    "attention",
-    "这家上次用 LinkedIn，请在网页点 LinkedIn 登录",
-  ],
-  "unknown-account": ["attention", "有账号点 Sign In，没有点 Create Account"],
-  "manual-account": ["attention", "你已接手登录，请在网页继续"],
-  "waiting-application-entry": ["working", "等待网页加载申请入口"],
+  registering: ["working", "正在注册"],
+  "opening-email-login": ["working", "正在打开邮箱登录"],
+  "device-enrollment": ["attention", "在网页选是否设快捷登录"],
+  "choose-sign-in": ["attention", "在网页选登录方式"],
+  "choose-google": ["attention", "上次用 Google，在网页点 Google 登录"],
+  "choose-linkedin": ["attention", "上次用 LinkedIn，在网页点 LinkedIn 登录"],
+  "unknown-account": ["attention", "不确定有没有账号，在网页登录或注册"],
+  "manual-account": ["attention", "你已接手登录"],
+  "waiting-application-entry": ["working", "等待申请入口出现"],
   "opening-application": ["working", "正在打开申请表"],
-  "choose-application-method": [
-    "attention",
-    "请在网页选择申请方式。有免账号入口时，可点「Apply without an Account」",
-  ],
-  "job-unavailable": ["attention", "岗位已失效，已停止申请"],
-  "entry-opened": ["attention", "已点 Apply，请继续新打开的申请页面"],
-  "entry-unavailable": [
-    "attention",
-    "未找到可用的 Apply 入口，请在网页打开申请",
-  ],
-  "identifying-account": ["working", "正在进入账号下一步"],
-  "ready-identify": ["ready", "已填好邮箱，请点「Next」（未开自动下一页）"],
-  "ready-account": ["ready", "已填好账号，请在网页继续"],
-  "reset-account": ["attention", "已填好，请在网页确认密码重置"],
-  "own-credentials": ["attention", "这家用你自己的账号，请在网页登录"],
-  "sign-in-tried": ["ready", "已自动尝试登录一次，请看网页提示"],
-  "sign-in-attempted": ["attention", "已自动尝试登录一次，请看网页提示"],
+  "choose-application-method": ["attention", "在网页选申请方式"],
+  "job-unavailable": ["attention", "岗位已失效"],
+  // The click was made and no application page followed within the entry
+  // wait: the page did not react, or it opened one the plugin does not follow.
+  "entry-opened": ["attention", "点了 Apply 没等到申请页，在网页打开"],
+  "entry-unavailable": ["attention", "没找到 Apply 入口，在网页打开申请"],
+  "identifying-account": ["working", "正在提交邮箱"],
+  "ready-identify": ["ready", "点「Next」"],
+  "ready-account": ["ready", "在网页点继续"],
+  "reset-account": ["attention", "在网页确认重置密码"],
+  "own-credentials": ["attention", "这家用你自己的账号，在网页登录"],
+  // Pressed, and the page gave no answer within the account wait.
+  "sign-in-attempted": ["attention", "点了登录没反应，看网页"],
+  "opening-registration": ["working", "正在打开注册页"],
   "sign-in-rejected-with-registration": [
     "attention",
-    "网站拒绝了这次登录。有账号请核对凭据，没有账号请点「注册」",
+    "账号密码被拒，在网页登录或注册",
   ],
-  "registration-attempted": [
+  "registration-attempted": ["attention", "点了注册没反应，看网页"],
+  "ready-register": ["ready", "点「Create Account」"],
+  "ready-sign-in": ["ready", "点「Sign In」"],
+  "sign-in-yours": ["attention", "在网页登录"],
+  "sign-in-failed": ["attention", "账号密码被拒，在网页登录"],
+  // The registration is filled and the press is the person's: this site is
+  // not set to register automatically, or they changed the form.
+  "create-account": ["ready", "点「Create Account」"],
+  "registration-incomplete": [
     "attention",
-    "已自动尝试注册一次，请看网页提示或完成验证",
+    "注册信息没填全，补全后点「Create Account」",
   ],
-  "ready-register": [
-    "ready",
-    "已填好注册信息，请点「Create Account」（未开自动下一页）",
-  ],
-  "ready-sign-in": ["ready", "已填好账号，请点「Sign In」（未开自动下一页）"],
-  "sign-in-yours": ["attention", "请在网页登录，登录后会自动继续"],
-  "sign-in-failed": ["attention", "自动登录没成功，请在网页自己登录"],
-  "create-account": [
-    "attention",
-    "已填好注册信息，请检查后点「Create Account」",
-  ],
+  "review-registration-terms": ["attention", "确认条款后在网页继续"],
   "review-icims-profile-update": [
     "attention",
-    "请核对登录信息，再用网页底部按钮更新资料",
+    "核对登录信息，点网页底部按钮更新",
   ],
   "review-icims-profile-registration": [
     "attention",
-    "请检查注册信息，再用网页底部按钮继续",
+    "检查注册信息，点网页底部按钮继续",
   ],
-  "review-registration-terms": [
-    "attention",
-    "已填好注册信息，请阅读并确认条款，再在网页继续",
-  ],
-  preparing: ["working", "正在读取 Profile 和设置"],
+  preparing: ["working", "正在识别岗位、读取 Profile"],
   "in-progress": ["working", "正在填写"],
+  recognizing: ["working", "正在识别剩余题目"],
   "ai-thinking": ["working", "AI 正在生成回答"],
   "ai-filling": ["working", "正在填入 AI 回答"],
   checking: ["working", "正在检查本页"],
-  "waiting-form": ["working", "等待表单就绪后自动继续"],
-  "page-save-unconfirmed": ["attention", "请在网页检查尚未确认保存的内容"],
+  "waiting-form": ["working", "等待表单就绪"],
+  "page-save-unconfirmed": ["attention", "有内容没确认保存，在网页检查"],
   "awaiting-transition": ["working", "已点下一步，等待新页面"],
   "uploading-resume": ["working", "正在上传简历"],
-  "restoring-previous": ["working", "正在回上一页恢复已填内容"],
+  "restoring-previous": ["working", "正在回上一页恢复内容"],
   // An attempt is not a receipt: it stays "working" until the site answers.
   submitting: ["working", "已点提交，等待网站确认"],
-  "ready-submit": ["ready", "请检查后点「提交」（未开自动提交）"],
-  "ready-next": ["ready", "请检查后点「下一步」（未开自动翻页）"],
-  "page-complete": ["ready", "请检查后点下一步或提交"],
-  "autofill-complete": ["ready", "请检查后点下一步或提交"],
+  "ready-submit": ["ready", "点「提交」"],
+  "ready-next": ["ready", "点「下一步」"],
+  "page-complete": ["ready", "点下一步或提交"],
+  "autofill-complete": ["ready", "点下一步或提交"],
   "ai-review": ["attention", "有答案待你确认"],
-  "review-unconfirmed": ["attention", "答案复核未通过，请核对表单后手动继续"],
-  "complete-required": ["attention", "有必填未答或校验未通过，请在网页补全"],
-  "form-error": ["attention", "网页仍显示校验错误，请查看提示后在网页处理"],
+  "review-unconfirmed": ["attention", "有题没写进网页，手动填"],
+  "complete-required": ["attention", "还有题要你补"],
+  "form-error": ["attention", "网页有校验错误，看提示"],
+  "application-dialog": ["attention", "先处理网页上的弹窗"],
   // The person or agent took over a field; Next/Submit is theirs as well.
-  "complete-manually": ["attention", "你已接手本页，请继续填写"],
-  "unsupported-fields": ["attention", "有插件填不了的题，请手动填写"],
-  "human-verification": ["attention", "请在网页完成人机验证"],
-  "email-verification": ["attention", "等待邮箱验证码"],
-  "human-verification-submit": [
-    "attention",
-    "请在网页完成人机验证，验证通过后将自动提交",
-  ],
-  "profile-unavailable": ["attention", "Profile 不可用，请重新选择"],
-  "submission-unconfirmed": ["attention", "上次提交未确认，请先在网页核实"],
-  "restore-previous": ["attention", "请回上一页恢复已填内容"],
-  "plugin-error": ["error", "插件没能完成本页，请手动完成"],
-  "site-error": ["error", "网站报错，请看网页提示"],
-  "submission-error": ["error", "网站拒绝了提交，请看网页提示"],
-  "resume-save-unconfirmed": [
-    "attention",
-    "简历尚未确认保存，请检查网页上传状态",
-  ],
-  "resume-upload-failed": ["error", "简历上传失败，请在网页手动上传"],
-  "resume-upload-timeout": ["error", "简历上传超时，请确认是否已上传"],
+  "complete-manually": ["attention", "你已接手本页"],
+  "unsupported-fields": ["attention", "有题插件填不了，手动填"],
+  "human-verification": ["attention", "在网页完成人机验证"],
+  "email-verification": ["attention", "填入邮箱验证码"],
+  "human-verification-submit": ["attention", "在网页完成人机验证"],
+  "profile-unavailable": ["attention", "Profile 不可用，重新选一个"],
+  "submission-unconfirmed": ["attention", "上次提交没确认，先在网页核实"],
+  "restore-previous": ["attention", "回上一页恢复已填内容"],
+  "plugin-error": ["error", "插件没能完成本页，手动完成"],
+  "site-error": ["error", "网站报错，看网页提示"],
+  "submission-error": ["error", "网站拒绝了提交，看网页提示"],
+  // The file was sent and the page has not shown it as attached.
+  "resume-save-unconfirmed": ["attention", "网页还没显示简历，看是否已上传"],
+  "resume-upload-timeout": ["attention", "网页还没显示简历，看是否已上传"],
+  "resume-upload-failed": ["error", "简历上传失败，在网页手动上传"],
   confirmed: ["submitted", "投递成功"],
-  "previously-confirmed": ["submitted", "此前已投递成功，请勿重复提交"],
-  "receipt-unsaved": ["submitted", "网站确认提交成功，Jobs 记录尚未同步"],
+  "previously-confirmed": ["submitted", "之前已投递成功"],
+  "receipt-unsaved": ["submitted", "投递成功，记录稍后同步"],
   "already-applied": ["submitted", "网站显示已申请过"],
   "applied-record-closed": ["submitted", "网站显示已申请过"],
   "applied-unmatched": ["submitted", "网站显示已申请过"],
@@ -125,12 +114,68 @@ const phases = {
   "applied-recorded": ["submitted", "网站显示已申请过"],
   "applied-sync-failed": ["submitted", "网站显示已申请过，记录稍后同步"],
 };
+// Why a page stopped, where the reporter knows it: a closed list per phase.
+// The sentence replaces the phase's general one; an unlisted reason keeps it.
+const aiUnavailable = { ai_unavailable: "AI 服务没回应，点「准备本页回答」" };
+// A platform step that stopped itself names one of these.
+const stepStops = {
+  history_review: "有已填的经历条目，核对后继续",
+  history_pending: "经历条目还没保存，在网页检查",
+  section_stopped: "经历条目没填完，在网页补全",
+  resume_review: "核对网页上的简历附件",
+};
+const reasonTexts = {
+  "plugin-error": {
+    ...aiUnavailable,
+    ...stepStops,
+    no_form: "没找到申请表，刷新网页",
+    not_ready: "页面没准备好，看网页提示",
+    next_unanswered: "点了下一步没反应，在网页点下一步",
+  },
+  "complete-required": aiUnavailable,
+  "form-error": aiUnavailable,
+  "unsupported-fields": aiUnavailable,
+  "complete-manually": {
+    ...stepStops,
+    review_incomplete: "有题没写进网页，手动填",
+  },
+  "resume-save-unconfirmed": {
+    upload_failed: "简历上传失败，在网页手动上传",
+  },
+  "profile-unavailable": {
+    unreachable: "读不到 Profile，点「准备本页回答」",
+    deleted: "Profile 已删除，重新选一个",
+    unmatched: "没找到这个岗位的 Profile，选一个",
+    changed: "Profile 已更新，点「准备本页回答」",
+    disconnected: "资料连接断了，到 Jobs 网站恢复",
+  },
+  "ready-account": {
+    no_button: "没找到下一步按钮，在网页点继续",
+    invalid: "登录表单校验没过，看网页提示",
+    verification: "人机验证没准备好，在网页完成验证",
+  },
+  "registration-incomplete": {
+    invalid: "注册表单校验没过，看网页提示",
+    no_button: "没找到注册按钮，在网页继续",
+  },
+  "sign-in-yours": {
+    defaults_changed: "默认账号改过，在网页登录",
+    not_entered: "默认账号没填进去，在网页登录",
+    invalid: "登录表单校验没过，看网页提示",
+  },
+  "manual-account": {
+    cancelled: "自动点击被取消，在网页继续",
+  },
+  "registration-attempted": {
+    submitted: "已提交过注册，看网页提示",
+  },
+};
 const stopReasons = {
-  user_input: "检测到你在网页操作",
+  user_input: "你在网页操作了",
   profile_changed: "Profile 已更换",
-  form_hidden: "表单已隐藏",
-  detached: "表单已移除",
-  root_changed: "表单已更换",
+  form_hidden: "网页上的表单变了",
+  detached: "网页上的表单变了",
+  root_changed: "网页上的表单变了",
   url_changed: "页面已跳转",
   page_left: "已离开页面",
   owner_changed: "操作者已切换",
@@ -165,9 +210,19 @@ export function stoppedMessage(phase) {
   return "已停下：" + (stopReasons[phase.slice(8)] || "操作已取消");
 }
 
-export function statusText(phase) {
-  return stoppedMessage(phase) || phases[phase]?.[1] || "";
+// reason: a code from the phase's list above. detail: the reporter's own
+// sentence for a failure outside that list, shown as it is.
+export function statusText(phase, reason = "", detail = "") {
+  return (
+    stoppedMessage(phase) ||
+    reasonTexts[phase]?.[reason] ||
+    (phase === "plugin-error" && detail) ||
+    phases[phase]?.[1] ||
+    ""
+  );
 }
+export const knownReason = (phase, reason) =>
+  typeof reason === "string" && Object.hasOwn(reasonTexts[phase] || {}, reason);
 
 /** @returns {"error"|"attention"|"ready"|"working"|"submitted"|"idle"} */
 export function statusGroup(phase) {
@@ -178,36 +233,12 @@ export function statusGroup(phase) {
 }
 
 export const savedUnavailable = (state) =>
-  ["removed", "already_removed", "protected"].includes(state);
+  ["pending", "removed", "already_removed", "protected", "unmatched"].includes(
+    state,
+  );
 
-const availabilityLabels = {
-  pending: "岗位已失效，待同步移除…",
-  removed: "岗位已失效，已从列表移除",
-  already_removed: "该岗位已在网站「已删除」中",
-  protected: "岗位已失效，已保留现有记录",
-  unmatched: "岗位已失效，未匹配到列表记录",
-  expired: "失效记录已过期，未移除岗位",
-  restoring: "正在恢复岗位…",
-  restored: "岗位已恢复，不会再次自动移除",
-  restore_expired: "撤销期限已过，可到网站「已删除」恢复",
-  restore_conflict: "岗位状态已变化，请到网站「已删除」查看",
-};
-
-export function availabilityView(receipt, quote) {
-  return {
-    message: [
-      availabilityLabels[receipt.state] || "岗位状态同步失败，未确认移除",
-      receipt.error ||
-        [receipt.company, receipt.title, receipt.removal_reason]
-          .filter(Boolean)
-          .join(" · "),
-      quote,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    canRestore:
-      receipt.state === "removed" && receipt.expires_at * 1000 > Date.now(),
-  };
+export function availabilityView() {
+  return { message: phases["job-unavailable"][1], canRestore: false };
 }
 
 export function autoCloseReason(phase, availabilityState) {

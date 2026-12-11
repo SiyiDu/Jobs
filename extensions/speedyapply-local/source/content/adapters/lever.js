@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -50,7 +51,7 @@ async function leverRunApplication({
         root: form,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.lever.submit,
         fill: (current, captureResumePrefill) =>
@@ -100,11 +101,6 @@ async function leverFillContact(profile) {
       name: "phone",
       find: `[name='phone']`,
       answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "current-company",
-      find: `[name='org']`,
-      answer: profile.jobData.find((job) => job.currentlyWorkHere)?.company,
     },
     {
       name: "location",

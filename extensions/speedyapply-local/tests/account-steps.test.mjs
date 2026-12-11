@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
 import { memoryFixture } from "./helpers/account-flow.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { signInAttempt } from "../src/custom/application-run.js";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -279,29 +280,44 @@ for (const [site, url, html, automatic = false] of [
         data: await backend.api.act(backend.sender, message.action, message),
       };
     };
-    await p.w[site + "RunApplication"]({
-      ctx,
-      accountSettings: account,
-      autofillSettings: {
-        autoStart: true,
-        autoClickNextPage: true,
-        autoSubmit: true,
-      },
-      setMessage: (phase) => p.phases.push(phase),
-      getProfile: async () => profile,
+    // TikTok's fixture has no control its route declares for registration.
+    const expected =
+      site === "dayforce"
+        ? "review-registration-terms"
+        : automatic
+          ? "registration-attempted"
+          : site === "tiktok"
+            ? "registration-incomplete"
+            : "create-account";
+    const at = [];
+    await withFixtureClock(p.w, async () => {
+      await p.w[site + "RunApplication"]({
+        ctx,
+        accountSettings: account,
+        autofillSettings: {
+          autoStart: true,
+          autoClickNextPage: true,
+          autoSubmit: true,
+        },
+        setMessage: (phase) => {
+          p.phases.push(phase);
+          at.push(p.w.Date.now());
+        },
+        getProfile: async () => profile,
+      });
+      while (!p.phases.includes(expected))
+        await new Promise((resolve) => p.w.setTimeout(resolve, 100));
     });
-    assert(
-      await until(() =>
-        p.phases.includes(
-          site === "dayforce"
-            ? "review-registration-terms"
-            : automatic
-              ? "registration-attempted"
-              : "create-account",
-        ),
-      ),
-    );
     assert.equal(clicks, automatic ? 1 : 0);
+    if (automatic) {
+      // The page shows nothing after the press: the status stays "registering"
+      // for the whole wait, and only then reports that nothing came back.
+      assert.deepEqual(p.phases.slice(-2), [
+        "registering",
+        "registration-attempted",
+      ]);
+      assert(at.at(-1) - at.at(-2) >= 30000);
+    } else assert(!p.phases.includes("registering"));
     assert.equal(
       (await backend.read()).mode,
       automatic ? "default" : "unknown",
@@ -327,11 +343,12 @@ for (const [site, url, html, automatic = false] of [
   });
 }
 
-test("UKG hosted login presses once and leaves registration up to the person after rejection", async (t) => {
+test("UKG waits for the hosted login response, then opens and submits registration once", async (t) => {
   const url = "https://signin-us.ultipro.com/u/login";
   const p = await adapterPage(t, {
     site: "ultipro",
     url,
+    waitCap: Infinity,
     html: `<form><input id="username" name="username" type="text" autocomplete="email" required>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
       <p id="error-element-password" hidden>电子邮件或密码无效</p>
@@ -352,56 +369,77 @@ test("UKG hosted login presses once and leaves registration up to the person aft
     mode: "person",
     epoch: backend.current.actor.epoch,
   });
-  let capturedClick;
-  const add = p.doc.addEventListener.bind(p.doc);
-  p.doc.addEventListener = (type, listener, options) => {
-    if (type === "click" && options === true) capturedClick = listener;
-    add(type, listener, options);
-  };
   const clicks = [];
   for (const control of p.doc.querySelectorAll("button,a"))
     control.onclick = (event) => {
       event.preventDefault();
       clicks.push(control.textContent);
     };
+  const signup = p.doc.getElementById("register");
+  const reject = () => {
+    assert.deepEqual(clicks, ["登录"]);
+    assert.equal(p.phases.at(-1), "signing-in");
+    p.doc.getElementById("username").setAttribute("aria-invalid", "true");
+    const password = p.doc.getElementById("password");
+    password.setAttribute("aria-invalid", "true");
+    password.setAttribute("aria-describedby", "error-element-password");
+    p.doc.getElementById("error-element-password").hidden = false;
+  };
+  p.doc.querySelector('button[name="action"]').onclick = (event) => {
+    event.preventDefault();
+    clicks.push("登录");
+    event.target.disabled = true;
+    p.w.setTimeout(reject, 1000);
+  };
+  signup.onclick = (event) => {
+    event.preventDefault();
+    clicks.push("注册");
+    p.w.history.pushState({}, "", signup.getAttribute("href"));
+    p.doc.body.innerHTML = `<form><input id="email" name="email" type="text" autocomplete="email" required>
+      <input id="password" name="password" type="password" autocomplete="new-password" required>
+      <button name="action" type="submit">Continue</button></form>`;
+    p.doc.querySelector("form").onsubmit = (event) => {
+      event.preventDefault();
+      clicks.push("Continue");
+    };
+  };
   p.w.chrome.runtime.sendMessage = async (message) => {
     assert.equal(message.type, "jobs:sign-in-memory");
     assert(!JSON.stringify(message).includes(account.accountPassword));
     return { data: await backend.act(message.action, message) };
   };
-  const run = () =>
+  const run = (autoNext = true) =>
     p.w.ultiproRunApplication({
       ctx: { signal: lifecycle.signal },
       accountSettings: { ...account, canReadLocal: true },
-      autofillSettings: { autoClickNextPage: true },
+      autofillSettings: { autoClickNextPage: autoNext },
       setMessage: (phase) => p.phases.push(phase),
       getProfile: () => assert.fail("Hosted login does not load a Profile"),
     });
-  await run();
+  await run(false);
   assert.equal(p.value("#username"), account.accountEmail);
   assert.equal(p.value("#password"), account.accountPassword);
   assert.deepEqual(clicks, []);
   await backend.act("submitted", { mode: "default" });
-  await run();
-  assert.equal(p.phases.at(-1), "sign-in-attempted");
-  const username = p.doc.getElementById("username");
-  const password = p.doc.getElementById("password");
-  username.setAttribute("aria-invalid", "true");
-  password.setAttribute("aria-invalid", "true");
-  password.setAttribute("aria-describedby", "error-element-password");
-  p.doc.getElementById("error-element-password").hidden = false;
-  await run();
-  assert.equal(p.phases.at(-1), "sign-in-rejected-with-registration");
-  assert.deepEqual(clicks, ["登录"]);
-  capturedClick({
-    isTrusted: true,
-    detail: 1,
-    target: p.doc.getElementById("register"),
-  });
+  await withFixtureClock(p.w, () => run(false));
+  assert.equal(p.phases.at(-1), "ready-sign-in");
+  assert.deepEqual(clicks, []);
+  await withFixtureClock(p.w, run);
+  assert.deepEqual(clicks, ["登录", "注册"]);
+  assert(!p.phases.includes("sign-in-attempted"));
+  backend.sender.url = p.w.location.href;
+  backend.sender.documentId = "signup";
+  await withFixtureClock(p.w, run);
+  await withFixtureClock(p.w, run);
+  assert.deepEqual(clicks, ["登录", "注册", "Continue"]);
+  assert.deepEqual(p.phases.slice(-2), [
+    "registering",
+    "registration-attempted",
+  ]);
   const { flow, mode } = await backend.read();
   assert.equal(flow.login, true);
-  assert.equal(flow.overridden, true);
-  assert.equal(flow.register, false);
+  assert.equal(flow.overridden, false);
+  assert.equal(flow.register, true);
   assert.equal(mode, "default");
 });
 
@@ -448,12 +486,19 @@ test("UKG hosted signup fills only a bound document and never replays registrati
   await run(false);
   assert.equal(calls, 0);
   assert.equal(p.doc.querySelector("#email").value, "");
-  await run(true);
+  await withFixtureClock(p.w, () => run(true));
   assert.equal(p.doc.querySelector("#email").value, account.accountEmail);
   assert.equal(clicks, 1);
+  assert.deepEqual(p.phases.slice(-2), [
+    "registering",
+    "registration-attempted",
+  ]);
+  // The reloaded page shows its own answer: the status follows it at once.
   backend.sender.documentId = "reloaded";
+  p.doc.querySelector("#email").setAttribute("aria-invalid", "true");
   await run(true);
   assert.equal(clicks, 1);
+  assert.equal(p.phases.at(-1), "complete-required");
   assert.equal((await backend.read()).flow.register, true);
 });
 
@@ -614,11 +659,57 @@ test("re-rendering a login form cannot grant success or another automatic press"
     getProfile: () => assert.fail("sign-in must not fetch a Profile"),
   });
   assert(await until(() => clicks === 1));
-  assert(await until(() => p.phases.includes("sign-in-attempted")));
+  assert(await until(() => p.phases.includes("signing-in")));
   assert.equal(clicks, 1);
   assert.equal(actions.includes("succeeded"), false);
   assert.equal(attempted, true, "the unaccepted attempt stays recorded");
   // End the page session before the window closes.
   controller.abort();
   await delay(50);
+});
+
+test("a pressed login the page never answers stays signing in for the whole wait", async (t) => {
+  const [site, url, html] = cases.find(([id]) => id === "workday");
+  const p = await adapterPage(t, { site, url, html });
+  const controller = new p.w.AbortController();
+  p.w.addEventListener("pagehide", () => controller.abort());
+  p.w.jobsBindLifecycle(controller.signal);
+  const ctx = {
+    signal: controller.signal,
+    get isInvalid() {
+      return controller.signal.aborted;
+    },
+    onInvalidated: (fn) => controller.signal.addEventListener("abort", fn),
+  };
+  let clicks = 0;
+  accountButton(p.doc, "Sign In").onclick = (event) => {
+    event.preventDefault();
+    clicks++;
+  };
+  const backend = memoryFixture();
+  backend.current.email = account.accountEmail;
+  backend.sender.url = url;
+  await backend.act("submitted", { mode: "default" });
+  p.w.chrome.runtime.sendMessage = async (message) => ({
+    data: await backend.api.act(backend.sender, message.action, message),
+  });
+  const at = [];
+  await withFixtureClock(p.w, async () => {
+    await p.w.workdayRunApplication({
+      ctx,
+      accountSettings: account,
+      autofillSettings: { autoClickNextPage: true },
+      setMessage: (phase) => {
+        p.phases.push(phase);
+        at.push(p.w.Date.now());
+      },
+      getProfile: () => assert.fail("sign-in must not fetch a Profile"),
+    });
+    while (!p.phases.includes("sign-in-attempted"))
+      await new Promise((resolve) => p.w.setTimeout(resolve, 100));
+  });
+  assert.equal(clicks, 1);
+  assert.deepEqual(p.phases.slice(-2), ["signing-in", "sign-in-attempted"]);
+  assert(at.at(-1) - at.at(-2) >= 30000);
+  controller.abort();
 });

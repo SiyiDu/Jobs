@@ -6,6 +6,7 @@ import { readModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 import { canReadAccount } from "../source/account-access.js";
+import { icimsCareerPostingHint } from "../source/configuration.js";
 import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 initializeJobMatchRules();
@@ -750,13 +751,12 @@ test("LinkedIn records only an observed completion for the current job", async (
     h.close();
   }
 });
-test("custom-domain injection uses locally registered job candidates and includes required frames only there", async () => {
+test("custom-domain injection checks marked iCIMS and Greenhouse postings without a local job binding", async () => {
   const calls = [],
     checked = [];
   let updated;
   vm.runInNewContext(registration, {
     URL,
-    greenhouseCareerPostingHint,
     chrome: {
       tabs: { onUpdated: { addListener: (fn) => (updated = fn) } },
       scripting: { executeScript: async (options) => calls.push(options) },
@@ -767,6 +767,8 @@ test("custom-domain injection uses locally registered job candidates and include
         return tab.id === 7;
       },
     },
+    icimsCareerPostingHint,
+    greenhouseCareerPostingHint,
   });
   updated(
     3,
@@ -779,26 +781,39 @@ test("custom-domain injection uses locally registered job candidates and include
     { id: 7, url: "https://custom-careers.example/job/fixture" },
   );
   updated(8, { status: "complete" }, { id: 8, url: "chrome://settings" });
+  const icims = "https://careers.fixture.test/jobs/123?lang=en-us&icims=1";
+  updated(9, { status: "complete" }, { id: 9, url: icims });
   const greenhouse = "https://careers.fixture.test/roles/456?gh_jid=456";
-  const invalid = greenhouse + "&gh_jid=789";
-  updated(9, { status: "complete" }, { id: 9, url: greenhouse });
-  updated(10, { status: "complete" }, { id: 10, url: invalid });
+  updated(10, { status: "complete" }, { id: 10, url: greenhouse });
+  const other = [
+    icims.replace("/123?", "/search?"),
+    icims.replace("icims=1", "icims=0"),
+    icims.replace("icims=1", "ref=icims%3D1"),
+    greenhouse.replace("gh_jid=456", "gh_jid=non-numeric"),
+    greenhouse + "&gh_jid=789",
+  ];
+  for (const [index, url] of other.entries())
+    updated(11 + index, { status: "complete" }, { id: 11 + index, url });
   await tick();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   const target = (id) =>
     JSON.parse(JSON.stringify(calls.find((call) => call.target.tabId === id)));
+  assert.deepEqual(target(7), {
+    target: { tabId: 7, allFrames: true },
+    files: ["custom/runtime-bundle.js"],
+  });
   assert.deepEqual(target(9), {
     target: { tabId: 9, allFrames: false },
     files: ["custom/runtime-bundle.js"],
   });
-  assert.deepEqual(target(7), {
-    target: { tabId: 7, allFrames: true },
+  assert.deepEqual(target(10), {
+    target: { tabId: 10, allFrames: false },
     files: ["custom/runtime-bundle.js"],
   });
   assert.deepEqual(checked, [
     "https://example.test/news",
     "https://custom-careers.example/job/fixture",
-    invalid,
+    ...other,
   ]);
 });
 

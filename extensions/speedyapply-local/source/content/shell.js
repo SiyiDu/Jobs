@@ -1,3 +1,4 @@
+import { JobsSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsOperator } from "../../src/custom/operator-state.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
@@ -14,7 +15,11 @@ import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
 import { jobsEntryStage } from "./shared/application-steps.js";
 import { isSignInPage } from "../../src/custom/sign-in-credit.js";
 import { jobsGetProfile } from "./shared/profiles.js";
-import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
+import {
+  jobsJobTitle,
+  jobsReportJobTitle,
+  jobsSaveApplicationRecord,
+} from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import {
   ultiproAuthReferrer,
@@ -22,6 +27,7 @@ import {
 } from "../../src/custom/ultipro-account.js";
 import {
   isPhase,
+  knownReason,
   statusGroup,
   statusText,
 } from "../../src/custom/status-catalog.js";
@@ -46,7 +52,13 @@ let savedDetails = "",
 
 // After a submission the page's outcome stays visible. An adapter closing its
 // status surface (null) or a later idle report must not read as "not started".
-const terminalPhases = new Set(["submitting", "confirmed", "already-applied"]);
+const submissionConfirmationWaitMs = 30_000;
+const terminalPhases = new Set([
+  "submitting",
+  "submission-unconfirmed",
+  "confirmed",
+  "already-applied",
+]);
 export function lifecycle() {
   const controller = new AbortController();
   const context = {
@@ -87,6 +99,26 @@ export function statusPresenter(context, { canFill = true } = {}) {
     ownCredentials = false,
     writingVerification = false,
     transport = Promise.resolve();
+  let submissionWait;
+  const stopSubmissionWait = () => {
+    if (!submissionWait) return;
+    window.clearTimeout(submissionWait.timer);
+    submissionWait = undefined;
+  };
+  const watchSubmissionWait = (phase) => {
+    const url = location.href;
+    if (phase === "submitting" && submissionWait?.url === url) return;
+    stopSubmissionWait();
+    if (phase === "submitting")
+      submissionWait = {
+        url,
+        timer: window.setTimeout(() => {
+          submissionWait = undefined;
+          if (active && location.href === url)
+            void present("submission-unconfirmed");
+        }, submissionConfirmationWaitMs),
+      };
+  };
   const verification = () =>
     available || statusGroup(terminal) === "submitted"
       ? null
@@ -126,13 +158,19 @@ export function statusPresenter(context, { canFill = true } = {}) {
     if (challenge) {
       text = challenge.length
         ? statusText("email-verification")
-        : "请在网页填写邮箱验证码";
+        : "在网页填邮箱验证码";
       extra = {
         ...extra,
         phase: "email-verification",
         canFill: false,
         ...(challenge.length
-          ? { verification: { id: challenge.id, length: challenge.length } }
+          ? {
+              verification: {
+                id: challenge.id,
+                length: challenge.length,
+                ...(challenge.numeric ? { numeric: true } : {}),
+              },
+            }
           : {}),
       };
     }
@@ -258,26 +296,6 @@ export function statusPresenter(context, { canFill = true } = {}) {
       available = null;
       present("idle");
       reply({ ok: true });
-    } else if (message.action === "restore") {
-      const { url, postingUrl } = available;
-      const restore = async () => {
-        if (!available.canRestore)
-          await JobsAvailability?.refresh?.({ fresh: true });
-        if (
-          !active ||
-          url !== location.href ||
-          available?.url !== url ||
-          available.postingUrl !== postingUrl ||
-          !available.canRestore
-        )
-          throw Error("当前操作不可用");
-        await available.onRestore();
-      };
-      restore().then(
-        () => reply({ ok: true }),
-        (error) => reply({ error: error.message || "恢复尚未确认" }),
-      );
-      return true;
     } else reply({ error: "当前操作不可用" });
   };
   chrome.runtime.onMessage.addListener(listener);
@@ -336,11 +354,17 @@ export function statusPresenter(context, { canFill = true } = {}) {
   chrome.storage?.onChanged?.addListener(memoryChanged);
   context.onInvalidated(() => {
     active = false;
+    stopSubmissionWait();
     chrome.runtime.onMessage.removeListener(listener);
     window.removeEventListener("jobs:locationchange", relocated);
     chrome.storage?.onChanged?.removeListener(memoryChanged);
   });
   let current = "";
+  // Why a reported phase stopped: a code from the status catalog's list for
+  // that phase, or the reporter's own sentence. The last cause given for a
+  // phase stands, also when that phase is announced again without one, until
+  // the plugin starts working again.
+  const causes = new Map();
   const present = (
     value,
     {
@@ -348,21 +372,30 @@ export function statusPresenter(context, { canFill = true } = {}) {
       ownCredentials: own = undefined,
       jobUrl = undefined,
       reportedUrl = location.href,
+      reason = undefined,
+      detail = undefined,
     } = {},
   ) => {
+    if (reason !== undefined || detail !== undefined)
+      causes.set(value, {
+        reason: reason || "",
+        detail: String(detail || "").slice(0, 120),
+      });
+    else if (statusGroup(value) === "working") causes.clear();
     if (available && available.url !== location.href) {
       available = null;
       current = "";
       if (reannounce) value = "preparing";
     }
     if (available) {
+      stopSubmissionWait();
       current = "job-unavailable";
       return publish(available.message, {
         phase: current,
         canFill: false,
         canRetrySignIn: false,
         run: "",
-        canRestore: available.canRestore,
+        canRestore: false,
         dismissible: true,
         availabilityState: available.state,
         availabilityPosting: available.postingUrl
@@ -384,6 +417,18 @@ export function statusPresenter(context, { canFill = true } = {}) {
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
     }
+    const deliveryPhase = value;
+    if (value === "receipt-unsaved") value = "confirmed";
+    else if (
+      [
+        "applied-sync-failed",
+        "applied-synced",
+        "applied-recorded",
+        "applied-unmatched",
+        "applied-record-closed",
+      ].includes(value)
+    )
+      value = "already-applied";
     if (!reannounce && statusGroup(value) === "submitted")
       submissionUrl = reportedUrl;
     // A saved receipt belongs to the posting's history, not this document's
@@ -395,7 +440,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     // An attempt is not a receipt. Actual activity or validation on a returned
     // form replaces its pending display; the durable duplicate guard stays put.
     if (
-      terminal === "submitting" &&
+      ["submitting", "submission-unconfirmed"].includes(terminal) &&
       value &&
       !["idle", "preparing", "submitting"].includes(value)
     )
@@ -409,6 +454,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     }
     if (terminal) value = terminal;
     current = value || "";
+    watchSubmissionWait(current);
     const historyOnly =
       historicalConfirmed &&
       [
@@ -429,6 +475,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
       "review-unconfirmed",
       "complete-required",
       "form-error",
+      "application-dialog",
       "complete-manually",
       "unsupported-fields",
       "plugin-error",
@@ -437,17 +484,32 @@ export function statusPresenter(context, { canFill = true } = {}) {
     ].includes(value)
       ? JobsPageSession?.blockers?.() || []
       : [];
+    const cause = causes.get(value);
+    // A count of the listed questions, unless the reporter named another
+    // cause (the AI service did not answer).
+    const unwritten =
+      value === "review-unconfirmed" || cause?.reason === "review_incomplete";
     let text = !known
       ? value || statusText("idle")
-      : value === "complete-required" && blockers.length
-        ? `还有 ${blockers.length} 项要在网页补填`
-        : statusText(value);
+      : blockers.length && unwritten
+        ? `有 ${blockers.length} 题没写进网页，手动填`
+        : blockers.length &&
+            value === "complete-required" &&
+            !knownReason(value, cause?.reason)
+          ? `还有 ${blockers.length} 题要你补`
+          : statusText(
+              ["applied-sync-failed", "receipt-unsaved"].includes(deliveryPhase)
+                ? deliveryPhase
+                : value,
+              cause?.reason,
+              cause?.detail,
+            );
     if (
       historicalConfirmed &&
       !historyOnly &&
       !["confirmed", "already-applied"].includes(value)
     )
-      text = `此前已投递成功；当前页面：${text}`;
+      text = `之前已投递成功；当前页面：${text}`;
     return publish(text, {
       // The phase key lets every surface group pages; text stays display-only.
       phase: known ? value : value ? "message" : "idle",
@@ -470,6 +532,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
   };
   present.availability = (data) => {
     if (data.url && data.url !== location.href) return;
+    JobsSubmissionGuard?.stopUnavailable?.();
     available = { ...data, url: data.url || location.href };
     return present("job-unavailable");
   };
@@ -563,13 +626,16 @@ async function send(message) {
 // pressing Apply on a posting the person opened themselves also stays theirs.
 async function applicationState(config, entering) {
   const message = { type: "jobs:application-run" };
-  const read = await send({ ...message, action: "read" });
-  if (read?.state) return read.state;
-  if (config?.autofillSettings?.autoStart === false) return "ready";
-  if (entering && !read?.fromJobs) return "ready";
+  const read = await send({ ...message, action: "read", form: !entering });
+  if (read?.state) return read;
+  if (
+    config?.autofillSettings?.autoStart === false ||
+    (entering && !read?.fromJobs)
+  )
+    return { state: "ready" };
   const started = await send({ ...message, action: "start" });
   if (!started?.state) throw Error("申请队列暂时不可用");
-  return started.state;
+  return started;
 }
 const runActions = {
   start: ["ready"],
@@ -703,7 +769,8 @@ export async function startPage(
       void present("idle");
       return true;
     }
-    const run = await applicationState(config, entering);
+    const entryUrl = location.href;
+    const { state: run, entryAt } = await applicationState(config, entering);
     if (context.isInvalid) return true;
     context.run = run;
     if (context.announcedRun && context.announcedRun !== run) {
@@ -764,6 +831,7 @@ export async function startPage(
       entering,
       entryStage,
       formPage: formRoute(route) && !entering,
+      ...(entryAt ? { entryAt, entryUrl } : {}),
       restart,
     };
     // Once entered, the adapter may have written or navigated before throwing.
@@ -997,8 +1065,7 @@ function installLinkedInTracking(context) {
     if (!id) return;
     recorded = true;
     observer.disconnect();
-    await send({
-      type: "saveApplication",
+    await jobsSaveApplicationRecord({
       jobTitle: extractJob().title,
       jobLink: "https://www.linkedin.com/jobs/view/" + id + "/",
       jobsSyncProof: "ats_confirmation",

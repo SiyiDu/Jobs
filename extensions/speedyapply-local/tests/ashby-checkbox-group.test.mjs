@@ -135,7 +135,7 @@ test("a group rejects unknown, disabled or replaced options before changing any 
 });
 test("separate consent boxes and native multiple selects retain their existing semantics", () => {
   const h = setup(
-    group("Tools", ["A", "B"]) +
+    group("Tool experience", ["A"]) +
       '<label>I agree<input type="checkbox" required></label><label>Locations<select multiple><option value="a" selected>A</option></select></label>',
   );
   try {
@@ -143,6 +143,33 @@ test("separate consent boxes and native multiple selects retain their existing s
       Array.from(h.reader.scan(), (r) => r.public.type),
       ["select-multiple", "checkbox", "select-multiple"],
     );
+  } finally {
+    h.w.close();
+  }
+});
+test("an Ashby checkbox group with one unlabeled box answers its title as a boolean", async () => {
+  const question = "I certify my answers are accurate.";
+  const h = setup(
+    group(question, [""]).replace(
+      'class="ashby-application-form-question-title"',
+      'class="ashby-application-form-question-title _required_fixture_91"',
+    ),
+  );
+  try {
+    const [row, ...extra] = h.reader.scan();
+    assert.equal(extra.length, 0);
+    assert.equal(row.public.question, question);
+    assert.equal(row.public.type, "checkbox");
+    assert.equal(row.public.required, true);
+    assert.equal(h.w.JobsControlFields.needsAnswer(row.public), true);
+
+    await runAnswerStage(h.w, {
+      root: h.doc.querySelector("form"),
+      profile: { applicationData: { defaultAnswers: ["terms"] } },
+      replies: [{ question, response: "Yes" }],
+    });
+    assert.equal(h.doc.querySelector('input[type="checkbox"]').checked, true);
+    assert.equal(h.reader.state().ready, true);
   } finally {
     h.w.close();
   }

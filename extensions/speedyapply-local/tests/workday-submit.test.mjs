@@ -49,7 +49,7 @@ function setup({
       "\n" +
       block("workdayHandleReviewPage") +
       "\n" +
-      block("workdayFailurePhase") +
+      block("workdayFailure") +
       "\n" +
       block("workdayWatchAccountSteps") +
       "\n" +

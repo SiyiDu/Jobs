@@ -323,9 +323,12 @@ export function initializeAnswerMemory() {
             return;
           // A scripted label.click() can forward a trusted click to its input.
           // Trust click plus real pointer/keyboard intent, not isTrusted alone.
+          // Native checkboxes report their committed state in input/change.
+          // A label click can run before the browser activates its checkbox.
           const candidates = rowsFor(target).filter(
             (row) =>
               isChoice(row) &&
+              row.public.type !== "checkbox" &&
               (event.type === "keyup" || userChoices.has(row.node)),
           );
           if (candidates.length) {

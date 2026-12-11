@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import {
   greenhouseHostedRoot,
   greenhouseHostedSubmit,
@@ -32,7 +33,7 @@ export async function greenhouseHostedRunApplication({
     root: root(),
     profile,
     setMessage,
-    action: autofillSettings.autoSubmit ? "submit" : "fill",
+    action: navigationAction(autofillSettings, "submit"),
     stopBefore: "submit",
     selector: greenhouseHostedSubmit,
     fill: async (canProceed) => {

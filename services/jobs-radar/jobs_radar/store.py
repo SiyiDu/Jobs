@@ -178,20 +178,16 @@ class Store:
             return {'indexed':c.execute('SELECT count(*) FROM search_index').fetchone()[0]}
 
     @contextmanager
-    def connect(self, write=False, *, read_only=False):
+    def connect(self, write=False, *, read_only=False, board_snapshot=False):
         from .request_budget import DEADLINE, BudgetExceeded, remaining
-        if write and read_only:
+        if write and (read_only or board_snapshot):
             raise ValueError("A read-only connection cannot start a write")
         deadline = DEADLINE.get()
-        timeout = remaining()
         opened, began = time.monotonic(), None
-        c = sqlite3.connect(self.path, timeout=timeout)
+        c = sqlite3.connect(self.path, timeout=remaining())
         try:
             c.row_factory = sqlite3.Row
-            if read_only:
-                c.execute("PRAGMA query_only=ON")
             c.execute("PRAGMA foreign_keys=ON")
-            c.execute('PRAGMA busy_timeout=' + str(max(1, int(remaining() * 1000))))
             if deadline is not None:
                 c.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             if write:
@@ -200,13 +196,26 @@ class Store:
             if self._board_ready and not read_only:
                 from .board_index import pending, refresh
                 if pending(c):
-                    if not write:
-                        c.execute('BEGIN IMMEDIATE')
-                    refresh(c)
-                    if not write:
-                        c.commit()
+                    # If a collector holds the writer, browse the last committed
+                    # board and leave due jobs queued for the next refresh.
+                    if board_snapshot:
+                        c.execute('PRAGMA busy_timeout=0')
+                    try:
+                        if not write:
+                            c.execute('BEGIN IMMEDIATE')
+                    except sqlite3.OperationalError as error:
+                        if not board_snapshot or error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                            raise
+                    else:
+                        refresh(c)
+                        if not write:
+                            c.commit()
+            if read_only or board_snapshot:
+                c.execute("PRAGMA query_only=ON")
+            if board_snapshot:
+                c.execute("BEGIN")
             yield c
-            if self._board_ready and not read_only and c.total_changes:
+            if self._board_ready and not (read_only or board_snapshot) and c.total_changes:
                 refresh(c)
             if deadline is not None:
                 c.execute('PRAGMA busy_timeout=' + str(max(1, int(remaining() * 1000))))
@@ -235,8 +244,10 @@ class Store:
         accepted_sources = set()
         with self.connect(True) as c:
             from .cross_platform_identity import apply_redirects, apply_reviewed
-            from .job_match import posting_key, job_index
+            from .comeet_identity import remember_source_key, remember_source_variant
+            from .job_match import job_key, job_index
             from .job_duplicates import preferred_job
+            from .verified_postings import canonical_key
             apply_reviewed(c, observations)
             apply_redirects(c, redirects)
             from .ashby_identity import link_rows
@@ -244,29 +255,31 @@ class Store:
             matches = job_index(c)
             for observation in observations:
                 observation = dict(observation)
-                previous = c.execute("SELECT payload,job_id FROM observations WHERE stream=? AND source_id=?", (stream, observation["source_id"])).fetchone()
-                if previous and observation.get("time_precision") == "approximate_day":
-                    old = json.loads(previous[0])
-                    if old.get("posted_at") and observation.get("posted_at"):
-                        observation["posted_at"] = min(old["posted_at"], observation["posted_at"])
+                source_id = observation['source_id']
+                previous = c.execute("""SELECT o.payload,o.job_id,s.job_id AS indexed FROM observations o
+                    LEFT JOIN search_index s USING(stream,source_id) WHERE o.stream=? AND o.source_id=?""", (stream, source_id)).fetchone()
+                old = json.loads(previous['payload']) if previous else {}
+                if observation.get("time_precision") == "approximate_day" and old.get("posted_at") and observation.get("posted_at"):
+                    observation["posted_at"] = min(old["posted_at"], observation["posted_at"])
                 if scoped_only and observation.get("posted_at") is not None and observation["posted_at"] > now:
                     continue
                 accepted += 1
-                accepted_sources.add(observation['source_id'])
-                from .comeet_identity import remember_source_variant
-                if previous:
-                    remember_source_variant(c, json.loads(previous['payload']).get('apply_url'))
-                remember_source_variant(c, observation.get('apply_url'))
-                key = source_identity(observation)
-                jid = stable_id(key)
-                match_key = posting_key(observation.get("apply_url"), c)
-                candidates = matches.get(match_key, set())
+                accepted_sources.add(source_id)
+                url = observation.get('apply_url')
+                if old.get('apply_url') and old['apply_url'] != url:
+                    remember_source_variant(c, old['apply_url'])
+                raw = job_key(url)
+                remember_source_key(c, raw)
+                match_key = canonical_key(raw, c)
+                candidates = matches.get(match_key)
                 if candidates:
                     # Keep this source stable until reconciliation checks the
                     # whole identity group's history/reset/undo constraints.
                     jid = previous['job_id'] if previous and previous['job_id'] in candidates else preferred_job(c, candidates)
                     key = c.execute('SELECT identity FROM jobs WHERE id=?', (jid,)).fetchone()[0]
                 else:
+                    key = raw or source_identity(observation)
+                    jid = stable_id(key)
                     alias = c.execute('SELECT canonical_id FROM job_aliases WHERE alias_id=?', (jid,)).fetchone()
                     if alias:
                         jid = alias[0]
@@ -274,22 +287,27 @@ class Store:
                 if match_key:
                     matches.setdefault(match_key, set()).add(jid)
                 accepted_ids.add(jid)
-                c.execute("INSERT INTO jobs(id,identity,first_seen,last_seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen", (jid, key, now, now))
+                c.execute("""INSERT INTO jobs(id,identity,first_seen,last_seen,job_key) VALUES(?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,job_key=excluded.job_key""", (jid, key, now, now, match_key))
+                c.execute("""INSERT INTO application_links(job_id,job_key,updated) VALUES(?,?,?)
+                    ON CONFLICT(job_id) DO UPDATE SET job_key=excluded.job_key
+                    WHERE application_links.entry_id IS NULL AND application_links.job_key IS NOT excluded.job_key""", (jid, match_key, now))
                 payload = encoded(observation)
+                # A verified alias can change the job even when the feed is identical.
+                if previous and previous['job_id'] == jid == previous['indexed'] and previous['payload'] == payload:
+                    c.execute("UPDATE observations SET last_seen=?,present=1 WHERE stream=? AND source_id=?", (now, stream, source_id))
+                    continue
                 c.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,1) ON CONFLICT(stream,source_id) DO UPDATE SET job_id=excluded.job_id,payload=excluded.payload,last_seen=excluded.last_seen,present=1",
-                          (stream, observation["source_id"], jid, payload, now, now))
-                c.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)", (stream, observation["source_id"], hashlib.sha256(payload.encode()).hexdigest(), now, payload))
+                          (stream, source_id, jid, payload, now, now))
+                c.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)", (stream, source_id, hashlib.sha256(payload.encode()).hexdigest(), now, payload))
                 c.execute("""INSERT INTO search_index VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(stream,source_id)
                     DO UPDATE SET job_id=excluded.job_id,source=excluded.source,kind=excluded.kind,category=excluded.category,
                     title_company=excluded.title_company,locations=excluded.locations,h1b=excluded.h1b,
                     active=excluded.active,visible=excluded.visible,posted_at=excluded.posted_at""",
-                    (stream, observation["source_id"], jid, observation["source"], observation["kind"], observation.get("category", ""),
+                    (stream, source_id, jid, observation["source"], observation["kind"], observation.get("category", ""),
                      (observation["title"] + " " + observation["company"] + " " + observation.get("description", "")).casefold(),
                      " ".join(observation.get("locations", [])).casefold(), observation.get("h1b"),
                      observation.get("active", True), observation.get("visible", True), observation.get("posted_at")))
-                c.execute("INSERT OR IGNORE INTO applications(job_id,status,updated) VALUES(?,?,?)", (jid, "not_started", now))
-                c.execute("UPDATE jobs SET job_key=? WHERE id=?", (match_key, jid))
-                c.execute("UPDATE applications SET job_key=? WHERE job_id=?", (match_key, jid))
             c.execute('''UPDATE observations SET present=0 WHERE stream=? AND present=1
                 AND source_id NOT IN (SELECT value FROM json_each(?))''',(stream,json.dumps(sorted(accepted_sources))))
             if scoped_only:
@@ -348,7 +366,7 @@ class Store:
             raise ValueError("At most 100 job IDs")
         if not ids:
             return []
-        with self.connect() as c:
+        with self.connect(read_only=True) as c:
             c.execute('BEGIN')
             requested = json.dumps(ids)
             aliases = {r['alias_id']: r['canonical_id'] for r in c.execute(
@@ -430,7 +448,7 @@ class Store:
 
     def filter_options(self):
         scope, values = discovery_scope()
-        with self.connect() as c:
+        with self.connect(read_only=True) as c:
             return {"kinds": [{"value": "newgrad", "label": "全职"}, {"value": "internship", "label": "实习"}],
                     "categories": [dict(r) for r in c.execute(f"""SELECT s.source,s.kind,s.category,count(DISTINCT s.job_id) AS count
                         FROM search_index s JOIN observations o USING(stream,source_id)
@@ -468,7 +486,6 @@ class Store:
                 c.execute("DELETE FROM observations WHERE (stream,source_id) IN (SELECT stream,source_id FROM discarded)")
                 # Shared-source jobs and all application history survive.
                 orphaned = "SELECT job_id FROM discarded WHERE NOT EXISTS (SELECT 1 FROM observations o WHERE o.job_id=discarded.job_id)"
-                c.execute("DELETE FROM applications WHERE job_id IN (" + orphaned + ")")
                 c.execute("DELETE FROM jobs WHERE id IN (" + orphaned + ")")
             return result
 
@@ -486,7 +503,7 @@ class Store:
             raise ValueError('岗位已合并，请刷新列表后重试')
 
     def progress(self):
-        with self.connect() as c:
+        with self.connect(read_only=True) as c:
             return {"counts": {r[0]: r[1] for r in c.execute("SELECT status,count(*) FROM applications WHERE job_id NOT IN (SELECT alias_id FROM job_aliases) GROUP BY status")}}
 
     def backup(self, destination):

@@ -79,15 +79,20 @@ for (const code of ["submission_pending", "submission_confirmed"])
     }
   });
 
-test("initialization makes no request and deletion invalidates every previously captured write guard", () => {
+test("only local employer evidence stops this form; a catalogue removal leaves the guard usable", async () => {
   const h = fixture();
   try {
     assert.equal(h.messages.length, 0);
     const guard = h.api.guard(() => true);
-    assert.equal(guard(), true);
-    h.remove({ id: "other" });
-    assert.equal(guard(), true);
     h.remove();
+    assert.equal(guard(), true);
+    await h.api.beforeNavigate(
+      "next",
+      h.w.document.querySelector("form"),
+      h.button,
+    );
+    assert.deepEqual(h.messages, []);
+    h.api.stopUnavailable();
     assert.equal(guard(), false);
     assert.equal(h.api.clickNavigate("next", h.button), false);
     assert.throws(() => h.api.verify());
@@ -96,32 +101,28 @@ test("initialization makes no request and deletion invalidates every previously 
   }
 });
 
-for (const action of ["next", "submit"])
-  test(`${action} rejects a deletion racing its local/fresh navigation check`, async () => {
-    const gate = Promise.withResolvers();
-    const h = fixture((message) =>
-      message.type === "jobs:removal-check" ? gate.promise : undefined,
+test("a terminal observation during submission preparation cancels the click", async () => {
+  const gate = Promise.withResolvers();
+  const h = fixture(() => gate.promise);
+  try {
+    const task = h.api.beforeNavigate(
+      "submit",
+      h.w.document.querySelector("form"),
+      h.button,
     );
-    try {
-      const task = h.api.beforeNavigate(
-        action,
-        h.w.document.querySelector("form"),
-        h.button,
-      );
-      h.remove();
-      gate.resolve({ data: { removed: false } });
-      await assert.rejects(task);
-      assert.equal(
-        h.messages.some(
-          (message) => message.type === "jobs:submission-attempted",
-        ),
-        false,
-      );
-    } finally {
-      gate.resolve({ data: { removed: false } });
-      h.w.close();
-    }
-  });
+    h.api.stopUnavailable();
+    gate.resolve({ data: { id: "guard" } });
+    await assert.rejects(task);
+    assert.equal(h.api.clickNavigate("submit", h.button), false);
+    assert(
+      !h.messages.some(
+        (message) => message.type === "jobs:submission-attempted",
+      ),
+    );
+  } finally {
+    h.w.close();
+  }
+});
 
 test("only an actually dispatched submit click records attempted, then synchronous validation", async () => {
   const h = fixture();

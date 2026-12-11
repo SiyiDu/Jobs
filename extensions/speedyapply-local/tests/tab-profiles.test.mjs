@@ -51,8 +51,6 @@ test("the actual adapter Profile reader starts a fresh round, validates facts an
     sent = [],
     logged = [];
   const ctx = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     TextEncoder,
     chrome: {
       runtime: {
@@ -187,8 +185,6 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
     },
   };
   const c = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     chrome,
     URL,
     URLSearchParams,

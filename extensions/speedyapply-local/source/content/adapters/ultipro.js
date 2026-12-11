@@ -1,3 +1,5 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -96,13 +98,19 @@ async function ultiproRunApplication({
         root,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit && submit ? `submit` : `fill`,
+        action: navigationAction(
+          autofillSettings,
+          submit ? "submit" : undefined,
+        ),
         stopBefore: submit ? `submit` : undefined,
         target: submit || undefined,
         fill: (current) => ultiproFillApplication(profile, current),
       });
       // Submitting asks whether to continue without further attachments.
-      if (navigated && autofillSettings.autoSubmit)
+      if (
+        navigated &&
+        navigationAction(autofillSettings, "submit") === "submit"
+      )
         jobsWaitAndClick(`button[data-automation='attachments-modal-yes']`);
     },
   );
@@ -143,6 +151,20 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
     credentialFields: `${form} ${identity},${form} ${password}`,
     button: `${form} ${button}`,
     switchToCreateAccount: signup ? undefined : registrationLink,
+    loginRejected: signup
+      ? undefined
+      : () => {
+          const error = document.getElementById("error-element-password");
+          // UKG marks both fields when it rejects the credential pair.
+          return !!(
+            root.querySelector(`${identity}[aria-invalid="true"]`) &&
+            root.querySelector(
+              `${password}[aria-invalid="true"][aria-describedby~="error-element-password"]`,
+            ) &&
+            error?.textContent.trim() &&
+            visible(error)
+          );
+        },
     fill: (canProceed, onFields, writeOptions) =>
       jobsFillAccount(
         [
@@ -159,27 +181,7 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
       ),
     canProceed: () => activeForm() === root,
     settings,
-    report: (phase, details) => {
-      if (!signup && phase === "sign-in-attempted") {
-        const error = document.getElementById("error-element-password");
-        // UKG marks both fields when it rejects the email/password pair.
-        if (
-          root.querySelector(`${identity}[aria-invalid="true"]`) &&
-          root.querySelector(
-            `${password}[aria-invalid="true"][aria-describedby~="error-element-password"]`,
-          ) &&
-          error?.textContent.trim() &&
-          visible(error)
-        ) {
-          const registration = document.querySelector(registrationLink);
-          phase =
-            registration && visible(registration)
-              ? "sign-in-rejected-with-registration"
-              : "sign-in-failed";
-        }
-      }
-      return report(phase, details);
-    },
+    report,
     ctx,
   });
 }
@@ -345,9 +347,11 @@ async function ultiproFillApplication(profile, canProceed = () => true) {
           answer: answers.literalSpec("known-answer", entry.fieldOfStudy),
         },
         ...ultiproMonthBindings(item, `from`, entry.startDate),
-        ...(entry.endDate && !entry.currentlyAttending
-          ? ultiproMonthBindings(item, `to`, entry.endDate)
-          : []),
+        ...ultiproMonthBindings(
+          item,
+          `to`,
+          educationHistory(entry).attendanceEnd,
+        ),
       ],
       canProceed,
     ),

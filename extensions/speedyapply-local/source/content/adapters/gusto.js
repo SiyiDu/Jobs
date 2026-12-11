@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -39,7 +40,7 @@ async function gustoRunApplication({
         root: form,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.gusto.submit,
         fill: () => gustoFillApplication(profile),

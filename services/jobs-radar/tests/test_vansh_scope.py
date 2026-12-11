@@ -9,7 +9,7 @@ from jobs_radar import sources
 from jobs_radar.board import Board
 from jobs_radar.luna_screening import run
 from jobs_radar.screening_progress import ScreeningProgress
-from jobs_radar.sources import configured_streams, fetch_stream, recorded_categories, vansh_rows
+from jobs_radar.sources import configured_streams, fetch_stream, vansh_history, vansh_rows
 from jobs_radar.store import Store
 from test_sources import vansh_row
 from test_title_screening import luna
@@ -76,8 +76,8 @@ def test_an_unchanged_row_keeps_its_recorded_category_so_its_screening_stands(tm
     # What an earlier collection stored: each row with the track it recorded then.
     store.ingest(stream().id, vansh_rows(stream(), earlier, observed_at=now,
                                          recorded={(r['id'], r['title']): 'Software' for r in earlier}), 'earlier', scoped_only=True)
-    assert recorded_categories(store, stream().id) == {('v0', 'Software Engineer Intern'): 'Software',
-                                                       ('v1', 'Machine Learning Intern'): 'Software'}
+    categories, _ = vansh_history(store, stream().id)
+    assert categories == {('v0', 'Software Engineer Intern'): 'Software', ('v1', 'Machine Learning Intern'): 'Software'}
     board = Board(store)
     for job in board.list(kind='internship')['jobs']:
         board.review(job['id'], 'internship', 'keep', 'eligible', 'Screened', [], job['fingerprint'], 0, 'keep-' + job['id'])

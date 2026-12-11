@@ -229,3 +229,30 @@ def test_migrated_pending_receipt_still_respects_owner_undo(model):
     assert sync.receive(device,p)['state']=='ignored_after_undo'
     with store.connect() as c:
         assert c.execute('SELECT status FROM applications').fetchone()[0]=='not_started'
+
+
+def test_catalogue_attach_and_detach_keep_ledger_and_timeline(model):
+    store, sync, device = model
+    url = 'https://jobs.lever.co/other/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    event = {**receipt('ats_confirmation'), 'job_url':url}
+    with store.connect() as c:
+        assert c.execute('SELECT count(*) FROM application_ledger').fetchone()[0] == 0
+    original = sync.receive(device,event)
+    def snapshot():
+        with store.connect() as c:
+            ledger = dict(c.execute('SELECT * FROM application_ledger').fetchone())
+            events = [dict(r) for r in c.execute('SELECT * FROM application_events ORDER BY event_key')]
+            return ledger, events
+    before = snapshot()
+    store.ingest('speedyapply:newgrad:swe',[observation('speedyapply',url=url)],'attach')
+    job_id = sync.resolve({'url':url})['job_id']
+    assert not job_id.startswith('external:')
+    assert snapshot() == before
+    with store.connect(True) as c:
+        c.execute('DELETE FROM jobs WHERE id=?',(job_id,))
+    assert snapshot() == before
+    current = ApplicationRecords(store).list()['applications'][0]
+    assert current['id'] == original['application_id'] and current['job_id'].startswith('external:')
+    assert sync.receive(device,event) == original
+    Board(store).undo_submitted(current['job_id'],1,'undo-detached')
+    assert sync.receive(device,{**event, 'event_id':str(uuid.uuid4())})['state'] == 'ignored_after_undo'

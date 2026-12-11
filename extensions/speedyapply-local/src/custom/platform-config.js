@@ -14,11 +14,10 @@ import {
   greenhouseHostedSubmit,
   greenhouseHostedFeatures,
 } from "./greenhouse-hosted-form.js";
-import { emailVerificationSelector } from "./email-verification.js";
 export var JobsPlatformConfig;
+let initialized = false;
 export const icimsProfileLogin = '[id="PersonProfileFields.Login"]';
 
-let initialized = false;
 export function initializePlatformConfig() {
   if (initialized) return;
   initialized = true;
@@ -27,6 +26,14 @@ export function initializePlatformConfig() {
       String(value ?? "")
         .replace(/\s+/g, " ")
         .trim();
+    const formButtons =
+      'button,input[type="submit"],input[type="button"],[role="button"]';
+    const applicationSteps = {
+      controls: formButtons,
+      next: /^(?:next(?: step)?|continue|save and continue|review(?: application)?)$/i,
+      submit:
+        /^(?:submit(?: (?:my |your )?application)?|send (?:my |your )?application|apply(?: now)?)$/i,
+    };
     const workdayListbox =
       'button[aria-haspopup="listbox"],button[data-jobs-component="workday-listbox"]';
     const greenhouseGroup = '[id^="question_"][id$="[]"]';
@@ -328,6 +335,14 @@ export function initializePlatformConfig() {
       skip: (node) => node.matches(icimsProfileLogin),
       descriptionBox:
         ".customFieldContainer,td:not(:has(input[type=radio])),p:not(:has(input[type=radio]))",
+      relatedDescription(node) {
+        // The built-in privacy checkbox and its notice are separate blocks in
+        // the identification form. Employer-added checkboxes have their own prompts.
+        if (!node.matches('input[type="checkbox"]#accept_privacy')) return null;
+        return node
+          .closest("form#enterEmailForm")
+          ?.querySelector("#gdpr_legal_text");
+      },
       // IForm captions sit in the local prefix or a separate table row.
       // aria-label often contains only an internal key (e.g. FirstName).
       question(node, grouped, ctx) {
@@ -567,7 +582,6 @@ export function initializePlatformConfig() {
     const greenhouse = {
       // Legacy (boards) and current (job-boards) field error text.
       errorSelector: ".field-error-msg,.helper-text--error",
-      skip: (node) => !!node.closest(emailVerificationSelector),
       choiceGroup(node) {
         if (
           !node.matches(greenhouseGroup) ||
@@ -718,12 +732,17 @@ export function initializePlatformConfig() {
         label.replace(/^Education History\s*—\s*(Still Student\?)$/i, "$1"),
       selectors: ashbyFieldset + ",.ashby-application-form-input-yesno",
       discover: (scope) => (scope.matches?.(ashbyFieldset) ? [scope] : []),
-      choiceGroup: (node) =>
-        node.matches(ashbyFieldset)
-          ? { multiple: true }
-          : node.matches(".ashby-application-form-input-yesno")
-            ? { yesno: true }
-            : null,
+      choiceGroup(node, ctx) {
+        if (node.matches(ashbyFieldset)) {
+          const boxes = node.querySelectorAll('input[type="checkbox"]');
+          // A lone box without an option caption answers the fieldset title.
+          if (boxes.length === 1 && !ctx.labelled(boxes[0])) return null;
+          return { multiple: true };
+        }
+        return node.matches(".ashby-application-form-input-yesno")
+          ? { yesno: true }
+          : null;
+      },
       question(node, grouped, ctx) {
         const consent = node.closest(ashbyConsent);
         if (consent) {
@@ -822,6 +841,8 @@ export function initializePlatformConfig() {
       errorSelector: ".error-container .error",
     };
     const lever = {
+      fallbackLabel: (node) =>
+        node.matches("input[name='org']") ? "Current company" : undefined,
       upload: (node, run) =>
         awaitUpload(node, run, {
           working: ".resume-upload-working",
@@ -887,6 +908,11 @@ export function initializePlatformConfig() {
     // to these declarations; field-specific bindings remain in their adapter.
     const structure = {
       avature: {
+        steps: {
+          controls: formButtons,
+          submit: /^(?:submit|send) (?:my |your )?application$/i,
+          submitPage: /\/(?:application\w*|jobapplication)\/?$/i,
+        },
         root: "form.tpt_wizard",
         nextXPath:
           "//form[contains(concat(' ',normalize-space(@class),' '),' tpt_wizard ')]//button[(@name='next' and normalize-space(.)='Continue') or (@type='submit' and contains(concat(' ',normalize-space(@class),' '),' nextButton ') and normalize-space(.)='Next')]",
@@ -927,6 +953,8 @@ export function initializePlatformConfig() {
         confirmation: "//div[@test-id='success-dayforce-jobs']",
         // Candidate Info has sibling forms; its footer is also outside #jobPostingApplication.
         root: '[test-id="manual-application-dayforce-jobs"]',
+        applicationDialog:
+          '[role="dialog"][aria-modal="true"]:has([test-id="client-privacy-policy-modal-save-button"])',
         next: "button[test-id='application-next-step']:not([disabled])",
         submit: "button[test-id='application-submit']:not([disabled])",
         reviewXPath: "//button[@test-id='application-submit']",
@@ -945,6 +973,7 @@ export function initializePlatformConfig() {
         formSubmit: "[data-test-id='submitApplicationButton']:not([disabled])",
       },
       freshteam: {
+        steps: applicationSteps,
         confirmation: "#applicant-success:not(.hide)",
         rootXPath:
           "//div[@id='applicant-form' and contains(@style, 'display: block;')]",
@@ -990,7 +1019,12 @@ export function initializePlatformConfig() {
       indeed: {
         root: "form",
         main: "main",
-        nextXPath: "(//main//button[@type='button'])[last()]",
+        steps: {
+          ...applicationSteps,
+          submit: /^(?:submit|send) (?:my |your )?application$/i,
+          nextPage: /\/form\/(?:questions|demographic-questions)\//,
+          submitPage: /\/form\/review\/?$/,
+        },
       },
       jazzhr: {
         submit: "#resumator-submit-resume",
@@ -1015,6 +1049,11 @@ export function initializePlatformConfig() {
         submit: "#btn-submit",
       },
       oracle: {
+        steps: {
+          controls: ".apply-flow-pagination__buttons > button",
+          submit: /^(?:submit|submit application)$/i,
+          submitPage: /\/job\/\d+\/apply(?:\/|$)(?!email(?:\/|$))/i,
+        },
         root: "#main",
         ready: "#main .input-row",
         emailNext:
@@ -1043,6 +1082,7 @@ export function initializePlatformConfig() {
         submit: "button.btn-submit",
       },
       pinpoint: {
+        steps: applicationSteps,
         confirmation:
           "//p[contains(text(), 'Your application was received successfully.')]",
         rootXPath: "//form[@id='application-form']",
@@ -1250,7 +1290,17 @@ export function initializePlatformConfig() {
       ],
       ["greenhouse", /(^|\.)greenhouse\.io$/, greenhouse],
       ["ashby", /^jobs\.ashbyhq\.com$/, ashby],
-      ["rippling", /^ats\.rippling\.com$/, { label: ripplingFieldLabel }],
+      [
+        "rippling",
+        /^ats\.rippling\.com$/,
+        {
+          label: ripplingFieldLabel,
+          fallbackLabel: (node) =>
+            node.matches("input[data-input='current_company']")
+              ? "Current company"
+              : undefined,
+        },
+      ],
       [
         "dover",
         /^(?:jobs\.dover\.com|app\.dover\.(?:com|io))$/,
@@ -1416,6 +1466,7 @@ export function initializePlatformConfig() {
     }
     const fallbackRoots = 'form,[role="form"]';
     const rootKeys = {
+      indeed: ["root", "main"],
       greenhouse: ["hostedRoot", "root", "olderForm", "olderRoot"],
       eightfold: ["rootXPath", "formXPath"],
       paylocity: ["root", "container"],
@@ -1557,11 +1608,68 @@ export function initializePlatformConfig() {
         return owned;
       return matches.length === 1 ? matches[0] : null;
     }
+    function applicationDialogSelector(scope) {
+      const config = structure[detect(scope?.ownerDocument).id];
+      return config?.applicationDialog && scope?.closest?.(config.root)
+        ? config.applicationDialog
+        : null;
+    }
+    function applicationDialog(scope) {
+      const node = find(
+        scope?.ownerDocument,
+        applicationDialogSelector(scope),
+      ).find(visible);
+      if (!node) return null;
+      const heading = node.ownerDocument.getElementById(
+        node.getAttribute("aria-labelledby") || "",
+      );
+      return {
+        node,
+        title: text(node.contains(heading) ? heading.textContent : ""),
+      };
+    }
+    function watchApplicationDialog(scope, changed) {
+      if (!applicationDialogSelector(scope)) return () => {};
+      let previous = applicationDialog(scope);
+      const observer = new scope.ownerDocument.defaultView.MutationObserver(
+        () => {
+          const current = applicationDialog(scope);
+          if (
+            previous?.node === current?.node &&
+            previous?.title === current?.title
+          )
+            return;
+          previous = current;
+          changed();
+        },
+      );
+      observer.observe(scope.ownerDocument.documentElement, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [
+          "class",
+          "style",
+          "aria-hidden",
+          "aria-modal",
+          "hidden",
+          "inert",
+        ],
+      });
+      return () => observer.disconnect();
+    }
     // Re-read at use time: conditional steps replace buttons and change disabled
     // state. A page with two equally valid buttons is ambiguous, not first-match.
-    function navigation(doc, platform, action) {
+    function navigationCandidates(
+      doc,
+      platform,
+      action,
+      owned = null,
+      includeDisabled = false,
+    ) {
       const config = structure[platform];
-      if (!config || !["next", "submit"].includes(action)) return null;
+      if (!config || !["next", "submit"].includes(action)) return [];
       let selectors =
         action === "next"
           ? [config.next, config.nextXPath, config.questionsNext]
@@ -1582,23 +1690,65 @@ export function initializePlatformConfig() {
         nodes = find(doc, config.submitHost).flatMap((host) => [
           ...(host.shadowRoot?.querySelectorAll(config.submitInner) || []),
         ]);
-      const owner = root(doc, platform);
+      const owner = root(doc, platform, owned);
+      const steps = config.steps;
+      if (
+        owner &&
+        steps?.[action] &&
+        (!steps[action + "Page"] ||
+          steps[action + "Page"].test(doc.location.pathname))
+      ) {
+        const caption = (node) =>
+          text(
+            node.getAttribute("aria-label") ||
+              (node.tagName === "INPUT" ? node.value : node.textContent),
+          );
+        nodes.push(
+          ...[...owner.querySelectorAll(steps.controls)].filter(
+            (node) =>
+              !node.closest(
+                '[role="dialog"],dialog,[data-jobs-ui],[data-jobs-owner]',
+              ) &&
+              (!node.form ||
+                owner.contains(node.form) ||
+                node.form === owner ||
+                node.form.contains(owner)) &&
+              steps[action].test(caption(node)),
+          ),
+        );
+      }
       const candidates = [...new Set(nodes)].filter(
         (node) =>
           owner &&
           (owner.contains(node) || owner.contains(node.getRootNode()?.host)) &&
           visible(node) &&
-          !node.disabled &&
-          node.getAttribute("aria-disabled") !== "true",
+          (includeDisabled ||
+            (!node.disabled && node.getAttribute("aria-disabled") !== "true")),
       );
+      return candidates;
+    }
+    function navigation(doc, platform, action, owned = null) {
+      const candidates = navigationCandidates(doc, platform, action, owned);
       return candidates.length === 1 ? candidates[0] : null;
+    }
+
+    function formStep(doc, platform, owned) {
+      const next = navigationCandidates(doc, platform, "next", owned, true);
+      const submit = navigationCandidates(doc, platform, "submit", owned, true);
+      if (next.length + submit.length !== 1) return null;
+      return next.length
+        ? { step: "next", target: next[0] }
+        : { step: "submit", target: submit[0] };
     }
     JobsPlatformConfig = Object.freeze({
       detect,
       structure,
       root,
       roots,
+      applicationDialog,
+      watchApplicationDialog,
       navigation,
+      formStep,
       confirmation,
       appliedStatus,
       submittedNotice,

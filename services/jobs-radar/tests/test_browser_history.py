@@ -220,7 +220,7 @@ def test_history_keeps_unrecognized_questions_with_structure_only(history):
 
 def test_history_metrics_survive_storage_restart_and_empty_capability_probe(history):
     store, control, send = history
-    assert send([]) == {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1, 'historyHealth': 1}
+    assert send([]) == {'historyAccepted': True, 'historyEventMetrics': 1, 'fillTiming': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1, 'historyHealth': 1}
     assert control.history()['applications'] == []
     p = packet()
     p['events'] = [
@@ -228,7 +228,7 @@ def test_history_metrics_survive_storage_restart_and_empty_capability_probe(hist
         {'at': NOW + 1, 'document': 'doc-1', 'type': 'auto_write_timing', 'fieldId': 'field-1',
          'timing': {'ms': 1_234_567, 'heldMs': 20, 'scans': 2}},
         {'at': NOW + 2, 'document': 'doc-1', 'type': 'auto_run_timing',
-         'timing': {'ms': 1_234_600, 'scans': 8, 'structuralScans': 3,
+         'timing': {'ms': 1_234_600, 'recognitionMs': 900, 'firstWriteMs': 0, 'entryToFormMs': 700, 'scans': 8, 'structuralScans': 3,
                     'writes': {'writes': 1, 'ms': 1_234_567, 'heldMs': 20, 'scans': 2},
                     'profileChecks': {'count': 2, 'fresh': 1, 'ms': 32, 'reused': 1}}},
     ]
@@ -255,6 +255,8 @@ def test_history_metrics_survive_storage_restart_and_empty_capability_probe(hist
     {'type': 'auto_run_timing', 'timing': {'profileChecks': {'url': 'https://private.invalid'}}},
     {'type': 'auto_run_timing', 'timing': {'writes': {'count': 1}}},
     {'type': 'auto_run_timing', 'timing': {'writes': {}}},
+    {'type': 'auto_run_timing', 'timing': {'recognitionMs': 'private text'}},
+    {'type': 'auto_run_timing', 'timing': {'firstWriteMs': -1}},
 ])
 def test_history_rejects_wrong_or_unbounded_metric_shapes(history, event):
     _, control, send = history

@@ -40,6 +40,11 @@ test("diagnostics viewer renders records as text and refreshes without requestin
       ],
       unansweredContainers: [],
       events: [
+        {
+          at: Date.now(),
+          type: "auto_run_timing",
+          detail: JSON.stringify({ firstWriteMs: 0, recognitionMs: 50 }),
+        },
         { at: Date.now(), type: "memory_saved", fieldId: "f1" },
         {
           at: Date.now(),
@@ -123,6 +128,10 @@ test("diagnostics viewer renders records as text and refreshes without requestin
       /缓存命中 2 题 \/ 送模型 1 题 \/ 模型请求 2 次/,
     );
     assert.match(w.document.getElementById("events").textContent, /计数不可用/);
+    assert.match(
+      w.document.getElementById("events").textContent,
+      /入口到表单 未观测 · 首写 0 ms · 认题 50 ms/,
+    );
     row.historyUnavailable = true;
     await w.document.getElementById("inspect").onclick();
     assert.match(

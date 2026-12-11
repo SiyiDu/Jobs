@@ -322,6 +322,12 @@ for (const [label, former, action = "submit"] of [
           h.w.document.querySelector("#jobs-ai-review").shadowRoot.textContent,
           /待你确认/,
         );
+        assert.match(
+          h.w.document
+            .querySelector("#jobs-ai-review")
+            .shadowRoot.querySelector(".input-hint").textContent,
+          /已结束的任职/,
+        );
         await h.w.JobsAIReview.confirm();
         assert.equal(h.clicks(), action === "submit" ? 1 : 0);
         assert.equal(reservations, action === "submit" ? 1 : 0);
@@ -385,6 +391,119 @@ for (const employed of [false, true])
       h.close();
     }
   });
+
+for (const [site, url, fields] of [
+  [
+    "Ashby",
+    "https://jobs.ashbyhq.com/example/role/application",
+    "<label>Current Company<input required></label><label>Current job title<input required></label>",
+  ],
+  [
+    "Lever",
+    "https://jobs.lever.co/example/role/apply",
+    '<input name="org" required>',
+  ],
+  [
+    "Rippling",
+    "https://ats.rippling.com/example/jobs/role/apply",
+    '<input data-input="current_company" required>',
+  ],
+]) {
+  test(
+    site +
+      " resolves required current employment from the same completed history",
+    async () => {
+      const h = setup(
+        fields,
+        async () => assert.fail("Current employment should be decided locally"),
+        { url },
+      );
+      try {
+        h.profile.jobData = [
+          {
+            company: "Example Systems",
+            jobTitle: "Engineering Intern",
+            currentlyWorkHere: false,
+            endDate: "2026-08",
+          },
+          {
+            company: "Former Labs",
+            jobTitle: "Intern",
+            currentlyWorkHere: false,
+            endDate: "2025-09",
+          },
+        ];
+        assert.equal(
+          await h.run({
+            action: "fill",
+            resolveAnswers: installAnswerResolver(h.w),
+          }),
+          true,
+        );
+        for (const input of h.w.document.querySelectorAll("input"))
+          assert.equal(input.value, "N/A");
+        assert.equal(h.calls(), 0);
+        assert.equal(h.w.JobsAIReview.pending(), false);
+      } finally {
+        h.close();
+      }
+    },
+  );
+}
+
+for (const [description, jobData, control, expected, reviewReason] of [
+  [
+    "matching option",
+    [{ company: "Former Labs", currentlyWorkHere: false }],
+    '<select required><option value="">Choose</option><option>Former Labs</option><option>Not currently employed</option></select>',
+    "Not currently employed",
+  ],
+  [
+    "no matching option",
+    [{ company: "Former Labs", currentlyWorkHere: false }],
+    '<select required><option value="">Choose</option><option>Former Labs</option></select>',
+    "",
+    /没有在职岗位/,
+  ],
+  [
+    "unknown status",
+    [{ company: "Unspecified" }],
+    "<input required>",
+    "",
+    /无法确定当前任职/,
+  ],
+]) {
+  test("required current employer with " + description, async () => {
+    const h = setup("<label>Current Company" + control + "</label>", async () =>
+      assert.fail("No current employer should be guessed"),
+    );
+    try {
+      h.profile.jobData = jobData;
+      assert.equal(
+        await h.run({
+          action: "fill",
+          resolveAnswers: installAnswerResolver(h.w),
+        }),
+        !reviewReason,
+      );
+      assert.equal(
+        h.w.document.querySelector("form input, form select").value,
+        expected,
+      );
+      assert.equal(h.calls(), 0);
+      assert.equal(h.w.JobsAIReview.pending(), !!reviewReason);
+      if (reviewReason)
+        assert.match(
+          h.w.document
+            .querySelector("#jobs-ai-review")
+            .shadowRoot.querySelector(".input-hint").textContent,
+          reviewReason,
+        );
+    } finally {
+      h.close();
+    }
+  });
+}
 
 for (const [code, phase] of [
   ["submission_pending", "submission-unconfirmed"],
@@ -801,6 +920,46 @@ test("durable queue refusal cannot be bypassed by an otherwise ready automatic s
     assert.equal(await h.run(), false);
     assert.equal(h.clicks(), 0);
   } finally {
+    h.close();
+  }
+});
+
+test("a posting receipt cancels a detached form's in-flight answers and prevents a new review", async () => {
+  let entered, release;
+  const ready = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = setup(
+    "<label>Motivation<textarea required></textarea></label>",
+    async ({ fields }) => {
+      entered();
+      await gate;
+      return fields.map((field) => reply(field, "Late answer"));
+    },
+  );
+  try {
+    const task = h.run();
+    await ready;
+    const form = h.w.document.querySelector("form");
+    form.remove();
+    h.w.JobsPageSession = { receiptPhase: () => "already-applied" };
+    h.w.JobsAutomatic.cancelPage();
+    release();
+    assert.equal(await task, false);
+    assert.equal(form.querySelector("textarea").value, "");
+    const phases = [];
+    assert.equal(
+      await h.run({ setMessage: (phase) => phases.push(phase) }),
+      false,
+    );
+    assert.deepEqual(phases, ["already-applied"]);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    release();
     h.close();
   }
 });

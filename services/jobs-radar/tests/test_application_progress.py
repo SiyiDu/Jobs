@@ -122,13 +122,16 @@ def test_external_unconfirmed_application_counts_recruiting_not_submission(subje
 def test_chart_uses_observed_steps_without_inventing_intermediate_rounds(subject):
     s,m,p,aid=subject
     update(p,aid,'assessment',assessment_type='screened')
+    first = current(p,aid)['progress']['observed_at']
     update(p,aid,'interview',interview_round=3)
     update(p,aid,'rejected')
     path=current(p,aid)['progress']['chart_path']
     assert [v['stage'] for v in path]==['assessment','interview','rejected']
     assert path[1]['round']==3  # No invented first or second interview.
+    assert first and current(p,aid)['progress']['first_advanced_at'] == first
     update(p,aid,'assessment',assessment_type='unknown',action='correct')
     assert current(p,aid)['progress']['chart_path']==[{'stage':'no_answer'}]
+    assert current(p,aid)['progress']['first_advanced_at'] is None
     update(p,aid,'rejected')
     assert current(p,aid)['progress']['chart_path']==[{'stage':'no_answer'}]
 

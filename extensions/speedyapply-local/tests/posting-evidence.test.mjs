@@ -144,10 +144,8 @@ test("iCIMS recovers an original posting only from the frame that reached the mi
     await h.w.JobsAvailability.refresh();
     assert.equal(h.sent[1].type, "jobs:availability-status");
     assert.equal(h.sent[1].postingUrl, expected);
-    await h.views.at(-1).onRestore();
-    assert.equal(h.sent[2].type, "jobs:availability-restore");
-    assert.equal(h.sent[2].postingUrl, expected);
-    assert.equal(h.sent[2].eventId, "original-receipt");
+    assert.equal(h.views.at(-1).canRestore, false);
+    assert.equal(h.views.at(-1).onRestore, undefined);
   }
 });
 

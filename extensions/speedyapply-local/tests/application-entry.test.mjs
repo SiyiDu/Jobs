@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { readTestModule } from "./helpers/module-source.mjs";
 
 const routing = await readTestModule("source/content/routing.js");
@@ -57,7 +58,7 @@ test("iCIMS: a short Apply link uses the platform action query, excluding referr
       ctx: { isInvalid: false },
       setMessage: (phase) => p.phases.push(phase),
     };
-    await p.w.jobsRunAdapter(route, options);
+    await withFixtureClock(p.w, () => p.w.jobsRunAdapter(route, options));
     assert.equal(claims, 1);
     assert.deepEqual(clicked, ["entry"]);
     await p.w.jobsRunAdapter(route, options);
@@ -250,17 +251,28 @@ for (const [site, url, html] of entries) {
       },
       setMessage: (phase) => p.phases.push(phase),
     };
-    await p.w.jobsRunAdapter(route, options);
+    // The page shows nothing after the click. The entry keeps "opening" for
+    // the whole wait and only then asks the person to open the application.
+    let waited = 0;
+    await withFixtureClock(p.w, async () => {
+      const started = p.w.Date.now();
+      await p.w.jobsRunAdapter(route, options);
+      waited = p.w.Date.now() - started;
+    });
     assert.equal(clicked, site === "workday" ? 2 : 1);
     assert.equal(claims, 1);
     assert.equal(formRuns, 0);
+    assert.deepEqual(p.phases.slice(-2), [
+      "opening-application",
+      "entry-opened",
+    ]);
+    assert(waited >= 10000, "the page had its whole wait to answer");
     await p.w.jobsRunAdapter(route, options);
     assert.equal(
       clicked,
       site === "workday" ? 2 : 1,
       "returning cannot click twice",
     );
-    assert(p.phases.includes("opening-application"));
     controller.abort();
   });
 }
@@ -308,6 +320,10 @@ test("an initially hidden UKG posting waits for its first render before timing o
     '<button part="native" type="button"><slot></slot></button>';
   shadow.firstElementChild.onclick = () => clicks++;
   host.classList.add("hydrated");
+  for (let turn = 0; !clicks && turn < 1000; turn++)
+    await new Promise((resolve) => setImmediate(resolve));
+  // The click is made; leaving the page ends the wait for its answer.
+  lifecycle.abort();
   await open;
   assert.equal(claims, 1);
   assert.equal(clicks, 1);
@@ -492,4 +508,47 @@ test("a company-domain Eightfold career site is recognized by its page, for the 
     ),
     undefined,
   );
+});
+
+test("an Apply that opens the application in a new tab says where it went, without the wait", async (t) => {
+  const [site, url, html] = entries.find(([id]) => id === "lever");
+  const p = await adapterPage(t, { url, html });
+  p.w.eval(routing);
+  const route = p.w.jobsAdapterRoutes.find((row) => row.id === site);
+  const heard = [];
+  p.w.chrome.runtime.onMessage = {
+    addListener: (listener) => heard.push(listener),
+  };
+  p.w.chrome.runtime.sendMessage = async () => ({ data: { ok: true } });
+  let clicked = 0;
+  p.w
+    .jobsStepControl(route.entry.steps[0])
+    .addEventListener("click", (event) => {
+      event.preventDefault();
+      clicked++;
+      // The worker saw a tab this tab opened join its application. Another
+      // extension's message of the same name is not that.
+      for (const listener of heard) {
+        listener({ type: "jobs:application-tab-opened" }, { id: "other" });
+        listener(
+          { type: "jobs:application-tab-opened" },
+          { id: p.w.chrome.runtime.id },
+        );
+      }
+    });
+  let waited = 0;
+  await withFixtureClock(p.w, async () => {
+    const started = p.w.Date.now();
+    await p.w.jobsOpenApplication(route.entry, {
+      ctx: { isInvalid: false },
+      setMessage: (phase) => p.phases.push(phase),
+    });
+    waited = p.w.Date.now() - started;
+  });
+  assert.equal(clicked, 1);
+  assert.deepEqual(p.phases.slice(-2), [
+    "opening-application",
+    "application-handoff",
+  ]);
+  assert(waited < 10000, "the new tab is the page's answer");
 });

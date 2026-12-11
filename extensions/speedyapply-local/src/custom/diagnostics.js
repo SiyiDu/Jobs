@@ -227,27 +227,17 @@ export function initializeDiagnostics() {
         state(node).writeDecisionEvent = state(node).decisionEvent;
         state(node).writeDecision = state(node).decision;
       }
+      const measured = detail && historyEventMetrics(type, detail);
+      const summary = measured?.answerUsage
+        ? JSON.stringify({ ...measured.answerUsage, timing: measured.timing })
+        : ["auto_run_timing", "auto_write_timing"].includes(type)
+          ? JSON.stringify(measured?.timing || {})
+          : clean(detail);
       const event = {
         at: Date.now(),
         type,
         ...(node ? { fieldId: fieldId(node) } : {}),
-        ...(detail
-          ? {
-              detail:
-                type === "auto_answer_batch"
-                  ? JSON.stringify({
-                      ...historyEventMetrics(type, detail).answerUsage,
-                      ...(historyEventMetrics(type, detail).timing
-                        ? { timing: historyEventMetrics(type, detail).timing }
-                        : {}),
-                    })
-                  : ["auto_run_timing", "auto_write_timing"].includes(type)
-                    ? JSON.stringify(
-                        historyEventMetrics(type, detail).timing || {},
-                      )
-                    : clean(detail),
-            }
-          : {}),
+        ...(summary ? { detail: summary } : {}),
         ...extra,
       };
       events.push(journal?.append(event) || event);

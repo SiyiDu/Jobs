@@ -6,6 +6,7 @@ import type { Profile } from "./profile-types";
 import type { ProfileSnapshot, ProfileTag } from "./profile-choice";
 export type { Profile, ApplicationDetails } from "./profile-types";
 export type Application = {
+  ranking_snapshot?: { tier: number; fit_tier?: number } | null;
   kind?: 'newgrad' | 'internship' | 'unknown';
   job_id?: string;
   job?: {
@@ -64,6 +65,7 @@ export type ApplicationProgress = {
   highest_stage?: "no_answer" | "assessment" | "interview" | "offer";
   display_stage?: string;
   ever_advanced?: boolean;
+  first_advanced_at?: number | null;
   label?: string;
   stage_label?: string;
   next_stages?: Record<string, string>;

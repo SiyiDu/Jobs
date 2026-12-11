@@ -187,6 +187,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
               verification: {
                 id: message.verification.id,
                 length: message.verification.length,
+                ...(message.verification.numeric === true
+                  ? { numeric: true }
+                  : {}),
               },
             }
           : {}),
@@ -282,7 +285,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         status.url !== statusLocation ||
         status.id !== message.id ||
         status.verification.id !== message.verificationId ||
-        !validEmailVerificationCode(message.code, status.verification.length)
+        !validEmailVerificationCode(
+          message.code,
+          status.verification.length,
+          status.verification.numeric,
+        )
       )
         throw Error("请核对当前页面和验证码格式。");
       return chrome.tabs.sendMessage(

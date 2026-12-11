@@ -1,3 +1,4 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -20,10 +21,7 @@ import {
   jobsWatchAttribute,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
-import {
-  jobsIsProfileMonthInPast,
-  jobsFormatHistoryDate,
-} from "../shared/profile-format.js";
+import { jobsFormatHistoryDate } from "../shared/profile-format.js";
 async function dayforceFillLogin(
   accountSettings,
   canProceed = () => true,
@@ -105,6 +103,8 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
       profile.educationData,
       ["school", "fieldOfStudy"],
       (entry, index) => {
+        const { graduated } = educationHistory(entry);
+        const incomplete = graduated === undefined ? undefined : !graduated;
         const field = (name) =>
           `#jobPostingApplication_educationHistory_${index}_${name}`;
         return [
@@ -130,10 +130,7 @@ async function dayforceFillApplication(profile, canProceed = () => true) {
           {
             name: "not-completed",
             find: field(`notCompleted`),
-            checked:
-              entry.endDate && !jobsIsProfileMonthInPast(entry.endDate)
-                ? true
-                : undefined,
+            checked: incomplete,
           },
         ];
       },

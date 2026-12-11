@@ -1,30 +1,18 @@
 // Actual packaged HeroUI UI against synthetic extension messages. No real tabs,
 // Profiles, network requests, form navigation or submission are used.
-import fs from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { buildPackage } from "./build.mjs";
-import { discardCandidate } from "./package-state.mjs";
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.argv[2] || "playwright-core");
-const root = path.resolve(import.meta.dirname, "..");
-const output = path.resolve(root, "../../work/ui-answer-console");
-await fs.mkdir(output, { recursive: true });
-const candidate = process.argv[4] ? null : await buildPackage();
-const stage = process.argv[4] || candidate.stage;
-const browser = await chromium.launch({
-  executablePath: process.argv[3],
-  headless: true,
-});
-const errors = [];
-try {
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 1000 },
-  });
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.route(/^https?:/, (route) => route.abort());
+import { verifyBrowser } from "./verify-browser.mjs";
+
+await verifyBrowser(
+  "ui-answer-console",
+  { width: 1440, height: 1000 },
+  verifyConsole,
+  { stage: process.argv[4] },
+);
+
+async function verifyConsole({ page, stage, output, errors }) {
   await page.addInitScript(() => {
     const listeners = new Set(),
       removedListeners = new Set(),
@@ -650,7 +638,4 @@ try {
       ],
     }),
   );
-} finally {
-  await browser.close();
-  if (candidate) await discardCandidate(root, candidate.stage);
 }

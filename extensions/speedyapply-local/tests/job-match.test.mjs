@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 import { readModule } from "./helpers/module-source.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const service = path.resolve(root, "../../services/jobs-radar");
+const servicePython =
+  process.platform === "win32"
+    ? path.join(service, ".venv/Scripts/python.exe")
+    : path.join(service, ".venv/bin/python");
 const rules = JSON.parse(
   fs.readFileSync(
     path.join(service, "jobs_radar/job_match_rules.json"),
@@ -19,6 +23,7 @@ vm.runInContext(
   await readModule(path.join(root, "src/custom/job-match.js"), "utf8"),
   context,
 );
+
 test("a branded Pinpoint run retains the server posting key across entry, form and receipt", () => {
   const posting =
     "https://careers.wolve.com/en/postings/11111111-1111-4111-8111-111111111111";
@@ -124,12 +129,8 @@ urls.push(
 );
 
 function serverPostingKeys(urls) {
-  const python =
-    process.platform === "win32"
-      ? path.join(service, ".venv/Scripts/python.exe")
-      : path.join(service, ".venv/bin/python");
   const result = spawnSync(
-    python,
+    servicePython,
     [
       "-c",
       "import json,sys;from jobs_radar.job_match import job_key;print(json.dumps([job_key(u) for u in json.load(sys.stdin)]))",
@@ -276,7 +277,7 @@ test("answer company scope derives tenants from historical posting keys without 
 
 test("saved answer company scope agrees with the server for every ATS fixture", () => {
   const result = spawnSync(
-    "python3",
+    servicePython,
     [
       "-c",
       "import json,sys;from jobs_radar.answer_context import company_key;from jobs_radar.job_match import job_key;print(json.dumps([company_key(job_key(url)) for url in json.load(sys.stdin)]))",
@@ -285,6 +286,7 @@ test("saved answer company scope agrees with the server for every ATS fixture", 
       cwd: service,
       input: JSON.stringify(urls),
       encoding: "utf8",
+      windowsHide: true,
     },
   );
   assert.equal(result.status, 0, result.stderr);

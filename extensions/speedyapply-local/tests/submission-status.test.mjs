@@ -85,9 +85,9 @@ test("a new receipt document restores this tab's pending outcome without a posti
   assert.equal((await status(home)).applied, false);
 });
 
-function presenter(t) {
+function presenter(t, url = posting) {
   const w = new JSDOM("<body/>", {
-    url: posting,
+    url,
     runScripts: "outside-only",
   }).window;
   t.after(() => w.close());
@@ -121,6 +121,79 @@ function presenter(t) {
       ),
   };
 }
+
+function submissionTimer(t, w) {
+  const realSetTimeout = w.setTimeout.bind(w);
+  const realClearTimeout = w.clearTimeout.bind(w);
+  const timers = new Map();
+  let started = 0;
+  t.mock.method(w, "setTimeout", (callback, delay, ...args) => {
+    if (delay !== 30_000) return realSetTimeout(callback, delay, ...args);
+    const id = 50_000 + ++started;
+    timers.set(id, callback);
+    return id;
+  });
+  t.mock.method(w, "clearTimeout", (id) => {
+    if (!timers.delete(id)) realClearTimeout(id);
+  });
+  return {
+    get started() {
+      return started;
+    },
+    get pending() {
+      return timers.size;
+    },
+    expire() {
+      for (const [id, callback] of timers) {
+        timers.delete(id);
+        callback();
+      }
+    },
+  };
+}
+
+test("a Greenhouse form left open after submit reports uncertainty and can still show a late receipt", async (t) => {
+  const job = "https://job-boards.greenhouse.io/fixture/jobs/123";
+  const h = presenter(t, job);
+  const timer = submissionTimer(t, h.w);
+  h.w.JobsPageSession = {};
+  h.w.document.body.innerHTML = `<form id="application-form"><button type="submit">Submit application</button></form>`;
+  let submits = 0;
+  h.w.document.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submits++;
+  });
+  h.present.run("started", () => {});
+  await h.present("submitting");
+  await h.present(null);
+  h.refresh();
+  await tick();
+  assert.equal(h.statuses().at(-1).phase, "submitting");
+  assert.equal(timer.started, 1, "status refresh does not extend the wait");
+
+  timer.expire();
+  await h.present("idle");
+  assert.equal(h.statuses().at(-1).phase, "submission-unconfirmed");
+  assert.equal(h.statuses().at(-1).canFill, false);
+  assert.match(h.statuses().at(-1).text, /上次提交没确认/);
+  assert.equal(submits, 0);
+  assert.equal(h.w.location.href, job);
+  assert.equal(h.w.document.querySelector("button").disabled, false);
+
+  await h.present("confirmed", { jobUrl: job });
+  assert.equal(h.statuses().at(-1).phase, "confirmed");
+  assert.equal(timer.pending, 0);
+});
+
+test("a site validation error ends the submission status wait", async (t) => {
+  const h = presenter(t);
+  const timer = submissionTimer(t, h.w);
+  await h.present("submitting");
+  await h.present("submission-error");
+  assert.equal(timer.pending, 0);
+  timer.expire();
+  assert.equal(h.statuses().at(-1).phase, "submission-error");
+});
 
 test("a worker refresh cannot carry the previous posting's result to a new SPA posting", async (t) => {
   const h = presenter(t);
@@ -195,9 +268,9 @@ test("an unsubmitted page reports idle and labels every adapter phase", async (t
   assert.deepEqual(
     statuses().map((message) => [message.text, message.phase]),
     [
-      ["等待申请表单出现", "idle"],
-      ["请检查后点「提交」（未开自动提交）", "ready-submit"],
-      ["已停下：检测到你在网页操作", "stopped-user_input"],
+      ["等待申请表出现", "idle"],
+      ["点「提交」", "ready-submit"],
+      ["已停下：你在网页操作了", "stopped-user_input"],
       ["自定义提示", "message"],
     ],
   );
@@ -230,7 +303,7 @@ test("an unconfirmed click does not mask returned-step filling, review or valida
     assert.equal(statuses().at(-1).phase, phase);
   }
   await present("submission-unconfirmed");
-  assert.match(statuses().at(-1).text, /上次提交未确认/);
+  assert.match(statuses().at(-1).text, /上次提交没确认/);
   await present("in-progress");
   assert.equal(statuses().at(-1).phase, "in-progress");
 });
@@ -250,7 +323,7 @@ test("historical confirmation stays advisory beside current errors and never inv
   present.run("started", () => {});
   await present("previously-confirmed");
   assert.equal(statuses().at(-1).phase, "previously-confirmed");
-  assert.match(statuses().at(-1).text, /此前已投递成功/);
+  assert.match(statuses().at(-1).text, /之前已投递成功/);
   assert.equal(statuses().at(-1).canFill, false);
   for (const phase of [
     "in-progress",
@@ -260,7 +333,7 @@ test("historical confirmation stays advisory beside current errors and never inv
   ]) {
     await present(phase);
     assert.equal(statuses().at(-1).phase, phase);
-    assert.match(statuses().at(-1).text, /此前已投递成功；当前页面：/);
+    assert.match(statuses().at(-1).text, /之前已投递成功；当前页面：/);
   }
   assert.equal(statuses().at(-1).blockers[0].fieldId, "upload");
   // A delayed lookup must not hide an error that was already visible.
@@ -269,7 +342,8 @@ test("historical confirmation stays advisory beside current errors and never inv
   for (const phase of [null, "page-complete", "ready-next", "ready-submit"]) {
     await present(phase);
     assert.equal(statuses().at(-1).phase, "previously-confirmed");
-    assert.match(statuses().at(-1).text, /请勿重复提交/);
+    // The earlier success is all it says: no button to press again.
+    assert.equal(statuses().at(-1).text, "之前已投递成功");
   }
   w.history.replaceState({}, "", posting.replace("R123", "R456"));
   await present("in-progress");

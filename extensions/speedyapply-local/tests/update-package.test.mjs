@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, execFileSync } from "node:child_process";
 import { updateInstalled, snapshotSource } from "../scripts/update-package.mjs";
+import { verifyBrowser } from "../scripts/verify-browser.mjs";
 import {
   requiredChecks,
   receiptName,
@@ -25,6 +26,35 @@ function options(f, extra = {}) {
     ...extra,
   };
 }
+
+test("browser checks clean only their own package even when launch or close fails", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const chromium = {
+    launch() {
+      throw Error("failed launch");
+    },
+  };
+  const check = (stage) =>
+    verifyBrowser("fixture", {}, ({ page }) => assert(page), {
+      root: f.root,
+      build: f.build,
+      chromium,
+      stage,
+    });
+  await assert.rejects(check(), /failed launch/);
+  assert(!(await fs.readdir(f.root)).includes(".build-update"));
+  chromium.launch = () => ({
+    newPage: () => ({ on() {}, route() {} }),
+    close() {
+      throw Error("failed close");
+    },
+  });
+  await assert.rejects(check(), /failed close/);
+  assert(!(await fs.readdir(f.root)).includes(".build-update"));
+  await assert.rejects(check(f.staging), /failed close/);
+  assert.equal(await f.code(".build-next"), "new");
+});
 
 test("a completed process's stale lock is recovered, while unknown locks are retained", async () => {
   const f = await packageFixture();

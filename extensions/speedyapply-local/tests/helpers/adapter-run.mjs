@@ -110,6 +110,7 @@ export async function adapterPage(
     saved = [],
     ai,
     replies = [],
+    waitCap = 400,
   } = {},
 ) {
   if (site && !adapters.has(site))
@@ -120,8 +121,10 @@ export async function adapterPage(
       pretendToBeVisual: true,
     }),
     w = dom.window,
-    doc = w.document;
+    doc = w.document,
+    lifecycle = new w.AbortController();
   t?.after(() => {
+    lifecycle.abort();
     w.dispatchEvent(new w.Event("pagehide"));
     w.close();
   });
@@ -174,6 +177,7 @@ export async function adapterPage(
   };
   Object.assign(w, { format, parse });
   for (const code of [...custom, ...shared]) w.eval(code);
+  w.jobsBindLifecycle(lifecycle.signal);
   installAnswerResolver(w, saved);
   Object.defineProperty(w.HTMLElement.prototype, "innerText", {
     get() {
@@ -192,7 +196,8 @@ export async function adapterPage(
   w.JobsDOMWait.until = (check, options = {}) =>
     wait(check, {
       ...options,
-      timeout: options.timeout == null ? null : Math.min(options.timeout, 400),
+      timeout:
+        options.timeout == null ? null : Math.min(options.timeout, waitCap),
     });
   // One run whose fill is the given adapter function; resolves when the run ends.
   async function fill(

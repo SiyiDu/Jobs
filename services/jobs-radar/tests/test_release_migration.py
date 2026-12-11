@@ -84,3 +84,46 @@ def test_maintenance_blocks_auth_and_read_side_effects_before_any_route(tmp_path
             assert list(connection.iterdump()) == before
         flag.unlink()
         assert rpc(client, token['access_token'], 'tools/list').status_code == 200
+
+
+def test_populated_v2_rehearsal_and_upgrade_preserve_every_field(tmp_path):
+    from jobs_radar.application_schema import create
+    from jobs_radar.application_storage import VERSION
+    from jobs_radar.store import Store
+    from test_store import observation
+    from test_application_model_v2 import receipt
+    from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
+    import uuid
+    path = tmp_path / 'v2.sqlite'
+    store = Store(path)
+    store.ingest('simplify:newgrad',[observation()],'synthetic')
+    sync = ExtensionSync(store)
+    device = str(uuid.uuid4())
+    sync.pair(device, EXTENSION_ID)
+    event = receipt('ats_confirmation')
+    original = sync.receive(device, event)
+    with store.connect(True) as c:
+        expected = [dict(r) for r in c.execute('SELECT * FROM applications ORDER BY job_id')]
+        c.execute('DROP VIEW applications')
+        c.execute('DROP TRIGGER detach_application')
+        c.execute('DROP TABLE application_links')
+        c.execute('DROP TABLE application_ledger')
+        c.execute('DELETE FROM schema_migrations WHERE name=?',(VERSION,))
+        c.execute("""CREATE TABLE applications(job_id TEXT PRIMARY KEY,status TEXT,version INTEGER DEFAULT 0,
+                  updated REAL,detail TEXT DEFAULT '',evidence TEXT DEFAULT '[]',owner_run_id TEXT)""")
+        create(c)
+        for row in expected:
+            c.execute('INSERT INTO applications('+','.join(row)+') VALUES('+','.join('?' for _ in row)+')',list(row.values()))
+        c.execute("INSERT INTO applications(job_id,status) VALUES('untouched','not_started')")
+    assert implementation().migrate(path)['dryRun']
+    with sqlite3.connect(path) as c:
+        assert c.execute("SELECT type FROM sqlite_master WHERE name='applications'").fetchone()[0]=='table'
+    assert implementation().migrate(path,dry_run=False)['formatValidated']
+    reopened = Store(path)
+    with reopened.connect(True) as c:
+        assert dict(c.execute('SELECT * FROM applications WHERE job_id=?',(original['job_id'],)).fetchone()) == expected[0]
+        assert c.execute('SELECT count(*) FROM application_ledger').fetchone()[0] == 1
+        assert c.execute("SELECT entry_id FROM application_links WHERE job_id='untouched'").fetchone()[0] is None
+        c.execute("INSERT OR IGNORE INTO applications(job_id,status) VALUES(?,'not_started')",(original['job_id'],))
+        assert dict(c.execute('SELECT * FROM applications WHERE job_id=?',(original['job_id'],)).fetchone()) == expected[0]
+    assert ExtensionSync(reopened).receive(device,event) == original

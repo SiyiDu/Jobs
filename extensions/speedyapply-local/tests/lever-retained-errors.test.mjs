@@ -183,12 +183,10 @@ function pipeline(message, { onCheck, onSubmit } = {}) {
         messages.push(message);
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
-        if (message.type === "jobs:removal-check") {
+        if (message.type === "jobs:submission-prepare") {
           await onCheck?.(f);
-          return { data: { removed: false } };
-        }
-        if (message.type === "jobs:submission-prepare")
           return { data: { id: "fixture-submission" } };
+        }
         if (message.type !== "jobs:auto-answers") return { ok: true };
         return {
           data: {

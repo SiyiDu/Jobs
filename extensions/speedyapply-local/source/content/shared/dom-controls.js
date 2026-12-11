@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import {
   fillAccountConsent,
   reviewAccountConsents,
@@ -173,15 +174,28 @@ function autofilled(node) {
 }
 // A step's navigation for its run: its Next button when the step has one,
 // otherwise the final submit; each only when the person's settings allow it.
+export function jobsFormNavigation(platform, root, settings) {
+  const resolveNavigation = () => {
+    const { step, target } =
+      JobsPlatformConfig.formStep(document, platform, root) || {};
+    return {
+      action: navigationAction(settings, step),
+      stopBefore: step,
+      target,
+    };
+  };
+  return { ...resolveNavigation(), resolveNavigation };
+}
+
 function jobsStepNavigation(settings, next, submit) {
   return document.querySelector(next)
     ? {
-        action: settings?.autoClickNextPage ? `next` : `fill`,
+        action: navigationAction(settings, "next"),
         stopBefore: `next`,
         selector: next,
       }
     : {
-        action: settings?.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(settings, "submit"),
         stopBefore: `submit`,
         selector: submit,
       };

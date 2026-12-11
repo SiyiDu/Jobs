@@ -1,17 +1,24 @@
 import test from "node:test";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import assert from "node:assert/strict";
 import {
   accountPage,
   account,
+  chooser,
   login,
   registration,
   until,
 } from "./helpers/account-flow.mjs";
 
-test("unknown login stays filled; opening registration presses the default once; returning signs in once", async (t) => {
-  const p = await accountPage(t);
+test("Workday opens email from the chooser, then registers an unknown account once", async (t) => {
+  const p = await accountPage(t, { html: chooser });
   let presses = 0,
-    switches = 0;
+    switches = 0,
+    emailEntries = 0;
+  p.select("SignInWithEmailButton").onclick = () => {
+    emailEntries++;
+    p.show(login);
+  };
   p.doc.addEventListener("click", (e) => {
     if (e.target === p.select("click_filter")) presses++;
     if (e.target === p.select("createAccountLink")) {
@@ -21,17 +28,16 @@ test("unknown login stays filled; opening registration presses the default once;
     }
   });
   await p.start();
-  await until(() => p.phases.at(-1) === "unknown-account");
-  assert.equal(p.select("email").value, account.accountEmail);
-  assert.equal(presses, 0);
-  assert.equal(switches, 0);
-  p.humanClick("createAccountLink");
-  await until(() => p.phases.at(-1) === "registration-attempted");
+  // Pressed, and the page has not answered yet.
+  await until(() => p.phases.at(-1) === "registering");
+  assert.equal(emailEntries, 1);
+  assert.equal(switches, 1);
   assert.equal((await p.read()).flow.overridden, false);
   assert.equal(presses, 1);
   assert.equal((await p.read()).mode, "default");
+  assert.equal((await p.read()).provider, "");
   p.show(login);
-  await until(() => p.phases.at(-1) === "sign-in-attempted");
+  await until(() => p.phases.at(-1) === "signing-in");
   assert.equal(presses, 2);
   assert.equal((await p.read()).flow.login, true);
   p.show(login);
@@ -97,7 +103,7 @@ for (const method of ["autofill", "re-rendered", "refilled"])
     assert.equal((await p.read()).mode, "default");
   });
 test("script click, requestSubmit, native trusted submit, and unrelated default-submit buttons never teach", async (t) => {
-  const p = await accountPage(t);
+  const p = await accountPage(t, { autoNext: false });
   await p.start();
   await until(() => p.phases.at(-1) === "unknown-account");
   p.doc
@@ -112,7 +118,7 @@ test("script click, requestSubmit, native trusted submit, and unrelated default-
   assert.equal((await p.read()).mode, "default");
 });
 test("declared switch button without type is a switch, never account submission", async (t) => {
-  const p = await accountPage(t);
+  const p = await accountPage(t, { autoNext: false });
   await p.start();
   await until(() => p.phases.at(-1) === "unknown-account");
   assert.equal(p.select("createAccountLink").type, "submit");
@@ -129,13 +135,13 @@ test("explicit default-login action actually overwrites person values and permit
   await until(() => p.phases.at(-1) === "own-credentials");
   assert.equal(p.select("password").value, "own-password");
   await p.backend.act("reset");
-  await p.run("sign-in");
+  await withFixtureClock(p.w, () => p.run("sign-in"));
   assert.equal(p.select("email").value, account.accountEmail);
   assert.equal(p.select("password").value, account.accountPassword);
   assert.equal((await p.read()).mode, "default");
   assert.equal((await p.read()).flow.login, true);
   assert.equal(p.phases.at(-1), "sign-in-attempted");
-  await p.run("sign-in");
+  await withFixtureClock(p.w, () => p.run("sign-in"));
   assert.equal(
     p.messages.filter((m) => m.action === "claim" && m.automatic === "login")
       .length,
@@ -172,7 +178,7 @@ for (const cause of ["edit", "pause", "other-tab", "default-change"])
     );
   });
 test("paused and AI-owned trusted inputs cannot teach person memory", async (t) => {
-  const p = await accountPage(t);
+  const p = await accountPage(t, { autoNext: false });
   await p.start();
   await until(() => p.phases.at(-1) === "unknown-account");
   p.w.JobsOperator.update({ mode: "agent", epoch: "agent-1" });
@@ -188,7 +194,7 @@ test("automatic attempt then manual registration never causes a second automatic
   const p = await accountPage(t);
   await p.backend.act("submitted", { mode: "default" });
   await p.start();
-  await until(() => p.phases.at(-1) === "sign-in-attempted");
+  await until(() => p.phases.at(-1) === "signing-in");
   p.select("createAccountLink").onclick = (e) => {
     e.preventDefault();
     p.show(registration);

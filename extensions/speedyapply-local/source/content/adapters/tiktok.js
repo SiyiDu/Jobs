@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { jobsAccountStep } from "../shared/application-steps.js";
@@ -71,7 +72,7 @@ async function tiktokRunApplication({
         root: form,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.tiktok.submit,
         fill: (current) => tiktokFillApplication(profile, current, form),

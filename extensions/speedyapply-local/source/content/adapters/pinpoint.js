@@ -14,6 +14,7 @@ import {
   jobsUploadResume,
   jobsWaitForXPathNodesWithRetry,
   jobsWatchXPathPresence,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 // The Pinpoint form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
@@ -52,7 +53,7 @@ async function pinpointRunApplication({
         root: form,
         profile,
         setMessage,
-        action: `fill`,
+        ...jobsFormNavigation("pinpoint", form, autofillSettings),
         fill: (current) => pinpointFillApplication(profile, current),
       });
     },

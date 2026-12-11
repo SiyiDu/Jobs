@@ -140,6 +140,29 @@ const textbox = '<label>Project summary<input required name="summary"></label>';
 const submit =
   '<button type="button" class="ashby-application-form-submit-button">Submit application</button>';
 
+test("only the live application root reports the entry interval once", async (t) => {
+  const h = harness(ashby(textbox));
+  t.after(h.close);
+  const session = h.w.JobsPageSession,
+    form = h.doc.querySelector("form");
+  const activate = (entryAt) =>
+    session.run(() => {}, {
+      jobsAdapterId: "ashby",
+      entryAt,
+      entryUrl: h.w.location.href,
+      formPage: true,
+    });
+  await activate(1000);
+  assert.equal(session.entryToFormMs(1200, h.doc.body), undefined);
+  assert.equal(session.entryToFormMs(1200, form), 200);
+  assert.equal(session.entryToFormMs(1250, form), undefined);
+  await activate(1000);
+  assert.equal(session.entryToFormMs(11000, form), undefined);
+  await activate(1000);
+  h.w.history.pushState({}, "", "/another-posting");
+  assert.equal(session.entryToFormMs(1250, form), undefined);
+});
+
 test("page sessions require an explicit ID even when the function has an ATS name", () => {
   const h = harness(ashby(textbox));
   try {

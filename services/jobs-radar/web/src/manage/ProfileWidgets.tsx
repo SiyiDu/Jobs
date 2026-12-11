@@ -1,36 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Button,
-  Card,
-  Chip,
-  CloseButton,
-  Input,
-  Separator,
-  TextField,
-} from "@heroui/react";
-import { store, useManagement } from "./store";
-import { savedResponses } from "./saved-responses";
-import {
-  assertProfile,
-  blankEducation,
-  blankJob,
-  defaultProfile,
-  safeHref,
-  type Profile as ProfileData,
-  type ProfileRecord,
-  type Response,
-} from "./model";
-import options from "./profile-options.json";
-import {
-  act,
-  Choice,
-  Dialog,
-  download,
-  Field,
-  Menu,
-  Toggle,
-  Upload,
-} from "./components";
+import { Button, Chip, CloseButton, Input, TextField } from "@heroui/react";
+import { store } from "./store";
+import { Field } from "./components";
 
 export function SaveField({
   label,

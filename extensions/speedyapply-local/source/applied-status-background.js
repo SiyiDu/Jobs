@@ -1,7 +1,10 @@
+import { JobsTabProfiles } from "../src/custom/tab-profiles.js";
 import { JobsJobMatch } from "../src/custom/job-match.js";
+import { priorApplicationJobUrl } from "../src/custom/application-receipts.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 import { JobsSync } from "../src/custom/sync.js";
 import {
+  ashbyReceiptPosting,
   receiptJobUrl,
   receiptPosting,
   sameReceiptPosting,
@@ -61,27 +64,25 @@ export async function recordSubmittedNotice(message, sender) {
 
 export async function recordAppliedStatus(message, sender) {
   const receiptUrl = receiptJobUrl(message.url);
-  const key = JobsJobMatch.key(message.url);
+  const ashby = ashbyReceiptPosting(message.url);
+  const postingUrl = receiptUrl || ashby || priorApplicationJobUrl(message.url);
   if (
     !sender.documentId ||
     sender.frameId !== 0 ||
     !sender.tab?.id ||
-    (receiptUrl
-      ? sender.url !== message.url &&
-        !(
-          new URL(sender.url).origin === new URL(message.url).origin &&
-          (JobsJobMatch.same(sender.url, receiptUrl) ||
-            sameReceiptPosting(sender.url, message.url))
-        )
-      : !key ||
-        JSON.parse(key)[1] !== "workday" ||
-        !JobsJobMatch.same(sender.url, message.url))
+    !postingUrl ||
+    (sender.url !== message.url &&
+      !(
+        new URL(sender.url).origin === new URL(message.url).origin &&
+        (JobsJobMatch.same(sender.url, postingUrl) ||
+          sameReceiptPosting(sender.url, message.url))
+      ))
   )
     throw Error("Applied status requires the current posting document");
   const context = receiptPosting(message.url)
     ? await receiptContext(sender.tab.id, message.url)
     : null;
-  const url = publicJobUrl(context?.jobUrl || receiptUrl || message.url);
+  const url = publicJobUrl(context?.jobUrl || postingUrl);
   async function verify() {
     const live = await chrome.tabs.sendMessage(
       sender.tab.id,
@@ -95,20 +96,39 @@ export async function recordAppliedStatus(message, sender) {
   await verify();
   const resolved = await JobsSync.resolveJob(url);
   if (!resolved) throw Error("Application status unavailable");
-  if (resolved.state !== "matched" && !receiptUrl)
-    return { ok: true, state: "unmatched" };
-  const live = await verify();
+  if (!["matched", "unmatched"].includes(resolved.state))
+    throw Error("Application status unresolved");
+  const observed = await verify();
   if (resolved.application?.confirmed) return { ok: true, state: "confirmed" };
+  const freshAshby = ashby && !observed.previouslyApplied;
+  const bound =
+    freshAshby && observed.fromApplicationForm
+      ? await JobsTabProfiles.ensure(sender, false)
+      : null;
+  const live = freshAshby ? await verify() : observed;
   // Observation time is not a reconstructed submission date. Preserve existing
   // title/Profile metadata and use the same durable receipt queue as submissions.
   await JobsSync.record(
     {
       status: "applied",
       jobLink: url,
-      jobTitle: receiptUrl ? live.jobTitle : "",
-      ...(receiptUrl ? { companyName: live.companyName } : {}),
+      jobTitle: receiptUrl || freshAshby ? live.jobTitle : "",
+      ...(receiptUrl || freshAshby ? { companyName: live.companyName } : {}),
+      ...(bound ? { profileName: bound.profileName } : {}),
     },
-    { url: live.url, tabId: sender.tab.id, proof: "ats_confirmation" },
+    {
+      url: live.url,
+      tabId: sender.tab.id,
+      proof: "ats_confirmation",
+      ...(bound
+        ? {
+            profileId: bound.id,
+            profileVersion: bound.lastSync,
+            resumeName: bound.profile?.resumeData?.fileName,
+            resumeSha256: bound.resumeRef,
+          }
+        : {}),
+    },
   );
   return { ok: true, state: "pending" };
 }

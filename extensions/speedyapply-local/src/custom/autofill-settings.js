@@ -15,3 +15,9 @@ export function effectiveAutofillSettings(data) {
     },
   };
 }
+
+export function navigationAction(settings, step) {
+  if (step === "next" && settings?.autoClickNextPage === true) return "next";
+  if (step === "submit" && settings?.autoSubmit === true) return "submit";
+  return "fill";
+}

@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
@@ -567,7 +568,10 @@ async function successfactorsRunApplication({
       await JobsAutomatic.advance({
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit && submit ? `submit` : `fill`,
+        action: navigationAction(
+          autofillSettings,
+          submit ? "submit" : undefined,
+        ),
         stopBefore: submit ? `submit` : undefined,
         target: submit || undefined,
         fill: (current) => successfactorsFillApplication(profile, current),

@@ -246,6 +246,44 @@ test("SmartRecruiters keeps only the form linked by the claimed posting in its a
   assert.equal((await realApplicationRun(2, other, "read")).fromJobs, false);
 });
 
+test("a branded iCIMS Apply carries the run to the same requisition and adopts the ATS company queue", async () => {
+  const listing = "https://careers.fixture.test/jobs/123?icims=1&lang=en-us";
+  const login = "https://careers-fixture.icims.com/jobs/123/login";
+  const form = login.replace("/login", "/engineer/candidate");
+  const otherJob = login.replace("/123/", "/456/");
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.opened({ id: 2, openerTabId: 1 });
+  await applicationRun(2, listing, "start");
+  const before = await realApplicationRun(2, listing, "read");
+  assert.ok(before.id);
+  assert.equal(before.fromJobs, true);
+
+  for (const wrong of [
+    otherJob,
+    login.replace(".com", ".com.fixture.test"),
+    login.replace("https://", "http://"),
+    form,
+  ])
+    await assert.rejects(realApplicationRun(2, listing, "enter", wrong));
+  assert.equal((await realApplicationRun(2, listing, "enter", login)).ok, true);
+  assert.deepEqual(
+    await realApplicationRun(2, login + "?src=fixture", "read"),
+    before,
+  );
+  assert.deepEqual(await realApplicationRun(2, form, "read"), before);
+  assert.equal((await realApplicationRun(2, listing, "read")).entered, true);
+  assert.equal(
+    (await realApplicationRun(2, listing, "enter", login)).ok,
+    false,
+  );
+  assert.equal((await applicationRun(3, otherJob, "start")).state, "queued");
+  assert.equal(await finishApplication(2, otherJob), false);
+  assert.equal(await finishApplication(2, form), true);
+  assert.equal((await applicationRun(3, otherJob, "read")).state, "started");
+});
+
 test("Lever's receipt retains the Jobs application and another posting clears it", async () => {
   const store = sessionStorage();
   initializeApplicationRuns();
@@ -507,7 +545,12 @@ function page(html, url = login) {
         attempts.push(message.action);
         await ready;
         if (w.attempted && !(await backend.read()).flow.login)
-          await backend.claim("login");
+          await backend.act("claim", {
+            automatic: "login",
+            revision: (await backend.read()).revision,
+            flowRevision: (await backend.read()).flow.revision,
+            at: 1,
+          });
         return {
           data: await backend.api.act(backend.sender, message.action, message),
         };
@@ -581,7 +624,7 @@ test("Workday Sign In is pressed once when the person's settings allow it and th
       account.accountPassword,
     ]);
     assert.equal(presses, 1);
-    assert.deepEqual(reports, ["sign-in-attempted"]);
+    assert.deepEqual(reports, []);
     assert.deepEqual(attempts, ["read", "claim", "read"]);
   } finally {
     w.close();
@@ -654,7 +697,7 @@ test("a Sign In that does not leave the form is reported once and never pressed 
       { autoClickNextPage: true },
       (phase) => reports.push(phase),
     );
-    assert.deepEqual(reports, ["sign-in-attempted"]);
+    assert.deepEqual(reports, ["signing-in", "sign-in-attempted"]);
     assert.deepEqual(attempts, ["read", "claim", "read"]);
   } finally {
     w.close();

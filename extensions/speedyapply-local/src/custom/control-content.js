@@ -1,6 +1,10 @@
 import { stableStringify } from "./stable-value.js";
 import { publicPageUrl } from "./public-job-url.js";
-import { completionIssues } from "./completion-issues.js";
+import {
+  applicationDialogFieldId,
+  applicationDialogIssues,
+  completionIssues,
+} from "./completion-issues.js";
 import { locateField } from "./field-location.js";
 import { JobsControlConfig } from "./control-config.js";
 import { JobsAutomatic } from "./automatic-fill.js";
@@ -14,6 +18,7 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsPlatformConfig } from "./platform-config.js";
+import { failureCause } from "./automatic-field-policy.js";
 export var JobsPageSession;
 let initialized = false;
 export function initializeControlContent() {
@@ -23,6 +28,7 @@ export function initializeControlContent() {
     const documentId = crypto.randomUUID();
     const phaseBusy = new Set([
       "in-progress",
+      "recognizing",
       "ai-thinking",
       "ai-filling",
       "checking",
@@ -72,6 +78,8 @@ export function initializeControlContent() {
     let pipelineOptions;
     let statusPresenter;
     let receiptJob;
+    const receiptPhase = () =>
+      receiptJob?.url === location.href ? receiptJob.phase : null;
     let releaseSession;
     let generation = 0;
     // A platform's declared root wins; otherwise the root its adapter's run
@@ -100,7 +108,7 @@ export function initializeControlContent() {
         );
       if (
         submitted &&
-        phase !== "confirmed" &&
+        !receiptPhase() &&
         !JobsPlatformConfig.appliedStatus(document) &&
         (state.errors.length || rows.some((row) => row.public.invalid))
       ) {
@@ -128,16 +136,18 @@ export function initializeControlContent() {
           phase = state.errors.length ? state.phase : "complete-required";
         }
       }
-      const reportedPhase = fields.pageFailure()
-        ? "site-error"
-        : phase === "site-error"
-          ? phase
-          : root()
-            ? state.phase === "email-verification" &&
-              !["confirmed", "already-applied"].includes(phase)
-              ? state.phase
-              : phase
-            : "unsupported_form";
+      const reportedPhase =
+        receiptPhase() ||
+        (fields.pageFailure()
+          ? "site-error"
+          : phase === "site-error"
+            ? phase
+            : root()
+              ? state.phase === "email-verification" &&
+                !["confirmed", "already-applied"].includes(phase)
+                ? state.phase
+                : phase
+              : "unsupported_form");
       const review = JobsAIReview?.remoteState?.(root());
       const fingerprint = stableStringify([
         location.href,
@@ -617,8 +627,13 @@ export function initializeControlContent() {
       }, 10000);
       window.addEventListener("pagehide", onPageHide, { once: true });
       const setMessage = (message, metadata = undefined) => {
-        if (JobsPlatformConfig.appliedStatus(document)) {
-          phase = "already-applied";
+        const outcome =
+          receiptPhase() ||
+          (JobsPlatformConfig.appliedStatus(document)
+            ? "already-applied"
+            : null);
+        if (outcome) {
+          phase = outcome;
           options.setMessage(phase);
           return;
         }
@@ -669,7 +684,10 @@ export function initializeControlContent() {
           return profile;
         } catch (error) {
           if (/Profile|资料/.test(error.message || ""))
-            setMessage("profile-unavailable");
+            setMessage(
+              "profile-unavailable",
+              failureCause("profile-unavailable", error),
+            );
           throw error;
         }
       };
@@ -747,7 +765,10 @@ export function initializeControlContent() {
           target,
           "Application scope or bound Profile unavailable",
         );
-        pipelineOptions?.setMessage("plugin-error");
+        pipelineOptions?.setMessage(
+          "plugin-error",
+          scope ? undefined : { reason: "no_form" },
+        );
         return false;
       }
       return JobsAutomatic.advance({
@@ -785,6 +806,20 @@ export function initializeControlContent() {
     }
     JobsPageSession = {
       run,
+      entryToFormMs(started, form) {
+        if (
+          !pipelineOptions?.entryAt ||
+          !pipelineOptions.formPage ||
+          pipelineOptions.entryUrl !== location.href ||
+          !form?.isConnected ||
+          !root()?.contains(form)
+        )
+          return;
+        const elapsed = started - pipelineOptions.entryAt;
+        delete pipelineOptions.entryAt;
+        if (Number.isSafeInteger(elapsed) && elapsed >= 0 && elapsed < 10000)
+          return elapsed;
+      },
       draft: prepareAnswers,
       refill: prepareAnswers,
       get state() {
@@ -794,10 +829,23 @@ export function initializeControlContent() {
         return profileVersion;
       },
       root,
-      blockers: () =>
-        completionIssues(fields.scan(), JobsControlFields.blocksCompletion),
+      receiptPhase,
+      blockers: () => [
+        ...applicationDialogIssues(
+          JobsPlatformConfig.applicationDialog?.(root()),
+        ),
+        ...completionIssues(
+          fields.scan(),
+          JobsControlFields.blocksCompletion,
+          JobsFormPipeline.outcome,
+        ),
+      ],
       locate: (fieldId) =>
-        locateField(fields.scan().find((row) => row.public.id === fieldId)),
+        locateField(
+          fieldId === applicationDialogFieldId
+            ? { node: JobsPlatformConfig.applicationDialog?.(root())?.node }
+            : fields.scan().find((row) => row.public.id === fieldId),
+        ),
       advance,
       profile: () => profile,
       setAutofill: (callback) => {
@@ -805,7 +853,7 @@ export function initializeControlContent() {
       },
       attachStatus(presenter) {
         statusPresenter = presenter;
-        if (submitted)
+        if (submitted && (!receiptJob || receiptPhase()))
           presenter(
             ["confirmed", "already-applied"].includes(phase)
               ? phase
@@ -827,7 +875,8 @@ export function initializeControlContent() {
       confirmed: (outcome = "confirmed", jobUrl = undefined) => {
         submitted = true;
         phase = outcome;
-        receiptJob = { url: location.href, jobUrl };
+        receiptJob = { url: location.href, jobUrl, phase: outcome };
+        JobsAutomatic?.cancelPage?.();
         // The site's receipt is the page's outcome; show it in the side panel
         // and the answer console instead of a blank or "ready" state.
         (statusPresenter || pipelineOptions?.setMessage)?.(

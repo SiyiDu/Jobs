@@ -5,6 +5,7 @@ import {
   accountRunPrefix,
   emptyAccountRun,
   changeAccountRun,
+  canRegisterAccount,
 } from "./account-run.js";
 
 const prefix = "jobsSignInMemory:";
@@ -139,7 +140,8 @@ export function createSignInMemory({ local, session, context }) {
       action === "reset" ||
       action === "registration-submitted" ||
       (action === "claim" &&
-        ["login", "register"].includes(options.automatic)) ||
+        (["login", "signup", "register"].includes(options.automatic) ||
+          (options.automatic === "entry" && !saved.provider))) ||
       (action === "submitted" && options.mode === "default");
     if (
       usesDefault &&
@@ -175,13 +177,22 @@ export function createSignInMemory({ local, session, context }) {
     if (action === "claim") {
       const allowed =
         options.automatic === "entry"
-          ? saved.provider === "email"
+          ? saved.provider === "email" ||
+            (!saved.provider && !!key && !!current.email && mode !== "own")
           : options.automatic === "switch"
             ? mode !== "unknown"
-            : options.automatic === "register"
-              ? !!key && mode === "unknown"
-              : mode === "default" ||
-                (options.automatic === "login" && identifiedLogin);
+            : options.automatic === "signup"
+              ? !!key &&
+                !flow.register &&
+                (mode === "default"
+                  ? flow.login
+                  : mode === "unknown" &&
+                    !flow.login &&
+                    (!saved.provider || saved.provider === "email"))
+              : options.automatic === "register"
+                ? !!key && canRegisterAccount(mode, flow)
+                : mode === "default" ||
+                  (options.automatic === "login" && identifiedLogin);
       if (!allowed) return { ok: false };
     }
     const at = Number(options.at) || Date.now();

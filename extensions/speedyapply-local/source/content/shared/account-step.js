@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -9,9 +10,19 @@ import {
   observeAccount,
 } from "../../../src/custom/account-observation.js";
 import { signInPlatform } from "../../../src/custom/sign-in-scope.js";
+import { canRegisterAccount } from "../../../src/custom/account-run.js";
+import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
+import {
+  untilAnswered,
+  watchPageLeaving,
+} from "../../../src/custom/page-answer.js";
 import { jobsStepControl } from "./application-steps.js";
 
 const LOGIN_PRESS_AFTER_MS = 1200;
+// How long a pressed login or registration may show nothing before the person
+// is asked to look. Real Workday logins took up to 14 seconds to reach the
+// form; the status stays "working" for the whole wait.
+const ACCOUNT_RESPONSE_MS = 30000;
 
 function accountForm(target) {
   for (let control = target; control;) {
@@ -36,6 +47,7 @@ export async function runAccountStep({
   credentialFields = "",
   switchToSignIn = undefined,
   switchToCreateAccount = undefined,
+  loginRejected = /** @type {(() => boolean) | undefined} */ (undefined),
   providers = /** @type {Record<string, any>} */ ({}),
   ctx = undefined,
   canProceed = () => true,
@@ -46,12 +58,16 @@ export async function runAccountStep({
 }) {
   const url = location.href;
   const startKey = pageKey(url);
+  watchPageLeaving();
   // Login forms may drop a submit made sooner after they appear than a
   // person could press (Workday: 500 ms, silently). Never press before this.
   const shownAt = Date.now();
   const live = JobsPageActions.guard(
     () =>
-      !ctx?.isInvalid && canProceed() && pageKey(location.href) === startKey,
+      !ctx?.isInvalid &&
+      !ctx?.signal?.aborted &&
+      canProceed() &&
+      pageKey(location.href) === startKey,
   );
   if (!live()) return;
   const emailOnly = ["identify", "reset", "verification"].includes(kind);
@@ -131,23 +147,28 @@ export async function runAccountStep({
   if (enrolled) state = await memory("read", { kind });
   if (!live() || activity !== initialActivity || state?.active === false)
     return;
-  // Keep a registration error/verification page visible, including after a
-  // re-render or reload. Remembering the default must not bounce it to login.
-  if (registering && state?.flow?.register && !state.flow.force)
-    return report("registration-attempted");
-  if (
-    kind !== "choose-sign-in" &&
-    (state?.mode !== "own" || state.flow?.overridden || state.flow?.force) &&
-    (state?.defaultsCurrent === false ||
-      (state?.version !== undefined && state.version !== version))
-  )
-    return report("sign-in-yours");
-  const registrationBlocker = (target) => {
-    if (!registering) return null;
-    const current = JobsControlFields.create(
+  const currentStep = () => live() && activity === initialActivity;
+  const registrationState = (target) =>
+    JobsControlFields.create(
       document,
       () => accountForm(target) || document.body,
     ).state();
+  // What the page shows in answer to a registration: its own error, a field
+  // it rejected, a verification or a dialog. An empty required field or a busy
+  // form is not an answer.
+  const registrationAnswer = (target) => {
+    const current = registrationState(target);
+    return current.failure ||
+      current.verification.pending ||
+      current.errors.length ||
+      current.rows.some((row) => row.public.invalid) ||
+      ["email-verification", "application-dialog"].includes(current.phase)
+      ? current.phase
+      : null;
+  };
+  const registrationBlocker = (target) => {
+    if (!registering) return null;
+    const current = registrationState(target);
     return current.failure ||
       current.verification.pending ||
       current.errors.length ||
@@ -156,11 +177,49 @@ export async function runAccountStep({
       ? current.phase
       : null;
   };
+  // After the press the status follows the page: working until the form
+  // leaves or shows its answer, and "no response" only after the whole wait.
+  const observeRegistration = async (form, attemptedAt) => {
+    const current = () => currentStep() && (!form || form.isConnected);
+    const answer = () => registrationAnswer(jobsStepControl(button));
+    const waiting = attemptedAt + ACCOUNT_RESPONSE_MS > Date.now();
+    if (current() && !answer() && waiting) {
+      report("registering");
+      const answered = await untilAnswered(() => !current() || !!answer(), {
+        since: attemptedAt,
+        wait: ACCOUNT_RESPONSE_MS,
+        signal: ctx?.signal,
+      });
+      if (!answered && current())
+        JobsDiagnostics?.note?.("auto_wait_expired", null, kind);
+    }
+    if (!current()) return;
+    const shown = answer();
+    return shown
+      ? report(shown)
+      : report(
+          "registration-attempted",
+          waiting ? undefined : { reason: "submitted" },
+        );
+  };
+  // Keep a registration error/verification page visible, including after a
+  // re-render or reload. Remembering the default must not bounce it to login.
+  if (registering && state?.flow?.register && !state.flow.force)
+    return observeRegistration(null, state.flow.registerAt || 0);
+  if (
+    kind !== "choose-sign-in" &&
+    (state?.mode !== "own" || state.flow?.overridden || state.flow?.force) &&
+    (state?.defaultsCurrent === false ||
+      (state?.version !== undefined && state.version !== version))
+  )
+    return report("sign-in-yours", { reason: "defaults_changed" });
   const automatic = async (name, declaration) => {
     const submitting = name === "login" || name === "register";
     const target = jobsStepControl(declaration);
+    const href = target?.getAttribute("href");
     if (!target || !live() || activity !== initialActivity || !state)
       return false;
+    const mode = state.mode;
     const claimed = await memory("claim", {
       automatic: name,
       revision: state.revision,
@@ -176,19 +235,31 @@ export async function runAccountStep({
       !latest.active ||
       (submitting &&
         ((name === "register"
-          ? latest.mode !== "unknown"
+          ? !canRegisterAccount(latest.mode, latest.flow)
           : latest.mode !== "default" && !latest.identifiedLogin) ||
           latest.version !== version ||
           latest.defaultsCurrent === false ||
           !defaultCredentials() ||
           accountForm(target)?.querySelector(":invalid"))) ||
+      (name === "entry" &&
+        !latest.provider &&
+        (latest.mode === "own" ||
+          latest.version !== version ||
+          latest.defaultsCurrent === false)) ||
       (name === "switch" && latest.mode === "unknown") ||
+      (name === "signup" &&
+        (latest.mode !== mode ||
+          latest.version !== version ||
+          latest.defaultsCurrent === false ||
+          href !== target.getAttribute("href") ||
+          (mode === "default" ? !loginRejected?.() : !defaultCredentials()))) ||
       latest.revision !== claimed.revision ||
       latest.flow.revision !== claimed.flow.revision ||
       latest.flow.overridden
     )
       return false;
     if (submitting && registrationBlocker(target)) return false;
+    state = latest;
     // A person's Sign In works where a bare click() on the same control was
     // observed to leave the form untouched; press it as a person does.
     const pressed = submitting
@@ -196,17 +267,73 @@ export async function runAccountStep({
       : JobsPageActions.click(target);
     // Dispatch immediately after the actual click, even if it navigated. The
     // worker accepts only this still-current claim and default generation.
-    if (pressed && name === "register")
+    if (pressed && name === "register" && latest.mode === "unknown")
       await memory("registration-submitted", {
         revision: claimed.revision,
         flowRevision: claimed.flow.revision,
       });
     return pressed;
   };
+  const openAccountStep = async (
+    name,
+    control,
+    phase,
+    current = currentStep,
+  ) => {
+    if (!(await automatic(name, control)) || !current()) return;
+    report(phase);
+    await JobsDOMWait.until(() => !current(), {
+      signal: ctx?.signal,
+      timeout: ACCOUNT_RESPONSE_MS,
+    });
+  };
+  const openRegistration = (current) => {
+    if (navigationAction(settings, "next") === "next" && !state.flow?.signup)
+      return openAccountStep(
+        "signup",
+        switchToCreateAccount,
+        "opening-registration",
+        current,
+      );
+  };
+  const observeLogin = async (form, attemptedAt) => {
+    const current = () => currentStep() && (!form || form.isConnected);
+    const answered = () => !current() || !!loginRejected?.();
+    const remaining = attemptedAt + ACCOUNT_RESPONSE_MS - Date.now();
+    if (!answered() && remaining > 0) {
+      report("signing-in");
+      const heard = await untilAnswered(answered, {
+        since: attemptedAt,
+        wait: ACCOUNT_RESPONSE_MS,
+        signal: ctx?.signal,
+      });
+      if (!heard && current())
+        JobsDiagnostics?.note?.("auto_wait_expired", null, kind);
+    }
+    if (!current()) return;
+    if (!loginRejected?.()) {
+      report("sign-in-attempted");
+      if (!loginRejected || !ctx?.signal) return;
+      // A late credentials error can still arrive on this document.
+      await JobsDOMWait.until(answered, { signal: ctx.signal });
+      if (!current()) return;
+    }
+    if (!jobsStepControl(switchToCreateAccount))
+      return report("sign-in-failed");
+    await openRegistration(current);
+    if (current()) report("sign-in-rejected-with-registration");
+  };
   if (kind === "choose-sign-in") {
     const provider = state?.provider;
-    if (provider === "email" && (await automatic("entry", providers.email)))
-      return;
+    const canUseDefaultEmail =
+      !provider &&
+      navigationAction(settings, "next") === "next" &&
+      email &&
+      password &&
+      state?.mode !== "own";
+    if ((provider === "email" || canUseDefaultEmail) && !state?.flow?.entry)
+      await openAccountStep("entry", providers.email, "opening-email-login");
+    if (!currentStep()) return;
     return report(
       provider === "google"
         ? "choose-google"
@@ -217,8 +344,8 @@ export async function runAccountStep({
   }
   if (
     kind === "create-account" &&
-    state?.mode !== "unknown" &&
     state?.mode &&
+    !canRegisterAccount(state.mode, state.flow) &&
     (await automatic("switch", switchToSignIn))
   )
     return;
@@ -241,7 +368,7 @@ export async function runAccountStep({
   if (
     filled?.review?.(
       afterFill,
-      settings?.autoClickNextPage && button && !manualSubmit ? "next" : "fill",
+      navigationAction(settings, button && !manualSubmit ? "next" : undefined),
     )
   )
     return report("ai-review");
@@ -251,26 +378,37 @@ export async function runAccountStep({
     if (!live()) return;
     if (own) return report("own-credentials", { ownCredentials: true });
     if (kind === "identify" && button) {
+      // Values the person entered themselves are theirs to submit.
       if (!filled || filled.kept || !filled.entered || !defaultCredentials())
-        return report("sign-in-yours");
+        return report(
+          "sign-in-yours",
+          filled?.kept ? undefined : { reason: "not_entered" },
+        );
       const detailsBlocker = await prepareIdentification?.(
         () => live() && defaultCredentials(),
       );
       if (!live()) return;
       const detailsIssue = detailsBlocker?.();
       if (detailsIssue) return report(detailsIssue);
-      if (!settings?.autoClickNextPage) return report("ready-identify");
+      if (navigationAction(settings, "next") !== "next")
+        return report("ready-identify");
       const target = jobsStepControl(button);
-      if (!target) return report("ready-account");
+      if (!target) return report("ready-account", { reason: "no_button" });
       const current = () =>
         live() && jobsStepControl(button) === target && defaultCredentials();
+      const invalid = () => !!accountForm(target)?.querySelector(":invalid");
       const blocked = () =>
         detailsBlocker?.() ||
-        (!current() || accountForm(target)?.querySelector(":invalid")
-          ? "ready-account"
-          : null);
+        (!current() || invalid() ? "ready-account" : null);
+      const reportBlocked = (issue) =>
+        report(
+          issue,
+          issue === "ready-account" && current() && invalid()
+            ? { reason: "invalid" }
+            : undefined,
+        );
       const issue = blocked();
-      if (issue) return report(issue);
+      if (issue) return reportBlocked(issue);
       const verificationReady = () =>
         !invisibleHCaptchaInitializing(accountForm(target));
       if (!verificationReady()) {
@@ -281,8 +419,9 @@ export async function runAccountStep({
         );
         if (!live()) return;
         const issue = blocked();
-        if (issue || !verificationReady())
-          return report(issue || "ready-account");
+        if (issue) return reportBlocked(issue);
+        if (!verificationReady())
+          return report("ready-account", { reason: "verification" });
       }
       // Email identification precedes the password/registration decision. Use
       // its existing application-scoped claim without learning a login mode.
@@ -297,7 +436,7 @@ export async function runAccountStep({
       if (!live()) return;
       if (response?.error) throw Error(response.error);
       const changed = blocked();
-      if (changed) return report(changed);
+      if (changed) return reportBlocked(changed);
       if (
         !(response?.data ?? response)?.ok ||
         location.href !== documentUrl ||
@@ -313,40 +452,54 @@ export async function runAccountStep({
       return report(kind === "reset" ? "reset-account" : "ready-account");
     if (
       registering &&
-      (state?.mode !== "unknown" ||
+      (!state ||
+        !canRegisterAccount(state.mode, state.flow) ||
         state.flow?.overridden ||
         activity !== initialActivity)
     )
       return report("create-account");
+    if (!state) return report("unknown-account");
     if (
-      !state ||
-      (!registering && state.mode === "unknown" && !state.identifiedLogin)
-    )
-      return report("unknown-account");
+      kind === "sign-in" &&
+      state.mode === "unknown" &&
+      !state.identifiedLogin
+    ) {
+      if (!state.flow?.overridden && defaultCredentials())
+        await openRegistration(currentStep);
+      if (currentStep()) return report("unknown-account");
+      return;
+    }
     if (state.flow?.overridden || activity !== initialActivity)
       return report("manual-account");
     const attempt = registering ? "register" : "login";
-    const attempted = registering
-      ? "registration-attempted"
-      : "sign-in-attempted";
-    const manual = registering ? "create-account" : "sign-in-yours";
-    if (state.flow?.[attempt]) return report(attempted);
-    if (!filled || filled.kept || filled.entered < 2 || !defaultCredentials())
-      return report(manual);
+    const manual = registering ? "registration-incomplete" : "sign-in-yours";
+    if (state.flow?.[attempt])
+      return registering
+        ? observeRegistration(null, state.flow.registerAt || 0)
+        : observeLogin(null, state.flow.loginAt || 0);
+    if (filled?.kept)
+      return report(registering ? "create-account" : "sign-in-yours");
+    if (!filled || filled.entered < 2 || !defaultCredentials())
+      return report(manual, { reason: "not_entered" });
+    // No declared control, or one this platform leaves to the person.
     if (!button || manualSubmit)
       return report(registering ? "create-account" : "ready-account");
-    if (!settings?.autoClickNextPage && !state.flow?.force)
+    if (navigationAction(settings, "next") !== "next" && !state.flow?.force)
       return report(registering ? "ready-register" : "ready-sign-in");
     const target = jobsStepControl(button);
     if (!target || accountForm(target)?.querySelector(":invalid"))
-      return report(manual);
+      return report(manual, { reason: target ? "invalid" : "no_button" });
     const blocker = registrationBlocker(target);
     if (blocker) return report(blocker);
     const early = LOGIN_PRESS_AFTER_MS - (Date.now() - shownAt);
     if (early > 0) await new Promise((done) => setTimeout(done, early));
     if (!live()) return;
+    const form = accountForm(target);
     if (await automatic(attempt, button)) {
-      if (live()) report(attempted);
-    } else if (live()) report("manual-account");
+      if (!live()) return;
+      return registering
+        ? observeRegistration(form, Date.now())
+        : observeLogin(form, Date.now());
+    } else if (live()) report("manual-account", { reason: "cancelled" });
   }
 }

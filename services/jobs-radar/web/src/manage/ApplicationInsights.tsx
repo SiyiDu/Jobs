@@ -4,6 +4,13 @@ import { dateLabel } from "./application-format";
 import type { Application } from "./model";
 const percent = (part: number, all: number) =>
   all ? `${Math.round((part / all) * 100)}%` : "—";
+// Wilson score interval, including all-success and zero-success groups.
+function rate({advanced, count}: {advanced:number; count:number}) {
+  if (!count) return "—";
+  const z = 1.96, p = advanced / count, center = advanced + z*z/2;
+  const width = z * Math.sqrt(advanced * (1-p) + z*z/4);
+  return `${advanced}/${count} · ${percent(advanced,count)}（${percent(center-width,count+z*z)}–${percent(center+width,count+z*z)}）`;
+}
 export function ApplicationInsights({ rows }: { rows: Application[] }) {
   const data = useMemo(() => applicationInsights(rows), [rows]);
   return (
@@ -40,6 +47,17 @@ export function ApplicationInsights({ rows }: { rows: Application[] }) {
           </p>
         )}
       </div>
+      <details className="overflow-x-auto text-sm">
+        <summary className="cursor-pointer font-medium">按投递时档位比较 14 天和 30 天内的推进</summary>
+        <p className="my-2 text-muted">仅比较同时记录两种档位、已满观察期的申请。每格为推进数 / 样本数、推进率和 95% 区间。无可比样本显示 —。</p>
+        <table className="w-full text-left tabular-nums" aria-label="双档位记录的有效推进率">
+          <thead><tr><th>观察期</th><th>档位</th><th>原排序</th><th>职责优先</th></tr></thead>
+          <tbody>{data.windows.map(({ days, rates }) => rates.map((r,i) =>
+            <tr key={days+"-"+i} className="border-b border-separator">
+              <td className="py-2">{days} 天</td><td>{i+1}</td><td>{rate(r.tier)}</td><td>{rate(r.fit_tier)}</td>
+            </tr>))}</tbody>
+        </table>
+      </details>
       <div className="overflow-x-auto">
         <table
           className="w-full text-sm text-left"

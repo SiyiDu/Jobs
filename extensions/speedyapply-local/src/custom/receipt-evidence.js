@@ -270,7 +270,7 @@ export function detectReceiptEvidence(doc) {
       if (!/\balready\s+applied\b/i.test(node.textContent)) continue;
       const quote = text(node);
       if (/^You already applied for this job[.!]?$/i.test(quote))
-        return { url: doc.URL, quote };
+        return { url: doc.URL, quote, previouslyApplied: true };
     }
   }
   if (site === "janestreet") {
@@ -341,7 +341,7 @@ export function detectRoutedReceiptEvidence(doc, jobUrl) {
           quote,
           jobTitle: "",
           companyName: "",
-          icimsConfirmation: !!confirmation,
+          previouslyApplied: !confirmation,
         }
       : null;
   }

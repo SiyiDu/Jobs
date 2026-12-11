@@ -1,3 +1,5 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -13,7 +15,6 @@ import {
 } from "../shared/dom-controls.js";
 import {
   jobsFormatHistoryDate,
-  jobsFormatProfileDate,
   jobsFormatToday,
 } from "../shared/profile-format.js";
 
@@ -246,7 +247,10 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
       ["Degree", school, graduated, pursuing],
       { school },
       (entry, row) => {
-        const date = jobsFormatProfileDate(entry.graduationDate, "yyyy-MM-dd");
+        const { attending, graduated: completed } = educationHistory(
+          entry,
+          today,
+        );
         return [
           {
             ...binding(
@@ -257,26 +261,9 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
             ),
             after: () => JobsFormPipeline.settled(row, { canProceed }),
           },
-          binding(
-            row,
-            "graduated",
-            graduated,
-            choice(
-              graduated,
-              entry.currentlyAttending
-                ? false
-                : date
-                  ? date <= today
-                  : undefined,
-            ),
-          ),
+          binding(row, "graduated", graduated, choice(graduated, completed)),
           {
-            ...binding(
-              row,
-              "pursuing",
-              pursuing,
-              choice(pursuing, entry.currentlyAttending),
-            ),
+            ...binding(row, "pursuing", pursuing, choice(pursuing, attending)),
             after: () => JobsFormPipeline.settled(row, { canProceed }),
           },
           binding(
@@ -295,13 +282,9 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
     avatureFillRecords(
       root,
       // A Year Received record asks for awarded qualifications, not an expected date.
-      (profile.educationData || []).filter((entry) => {
-        const awarded = jobsFormatProfileDate(
-          entry.graduationDate,
-          "yyyy-MM-dd",
-        );
-        return !entry.currentlyAttending && awarded && awarded <= today;
-      }),
+      (profile.educationData || []).filter(
+        (entry) => educationHistory(entry, today).graduated === true,
+      ),
       ["Type of degree", "University", "Year Received"],
       { school: "University", fieldOfStudy: "Field of Study" },
       (entry, row) => [
@@ -331,15 +314,9 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
       ],
       canProceed,
       !!profile.educationData?.length &&
-        profile.educationData.every((entry) => {
-          const end = entry.graduationDate || entry.endDate;
-          return (
-            entry.currentlyAttending ||
-            (end?.length === 7
-              ? end > today.slice(0, 7)
-              : jobsFormatProfileDate(end, "yyyy-MM-dd") > today)
-          );
-        }),
+        profile.educationData.every(
+          (entry) => educationHistory(entry, today).graduated === false,
+        ),
     ),
   );
   return employment || enrollment || education;
@@ -348,7 +325,7 @@ async function avatureRunApplication({
   getProfile,
   setMessage,
   accountSettings = { accountPassword: "" },
-  autofillSettings = { autoClickNextPage: false },
+  autofillSettings = {},
 }) {
   const [root] = await jobsWaitForCssNodes(
     JobsPlatformConfig.structure.avature.root,
@@ -366,16 +343,22 @@ async function avatureRunApplication({
   ].filter(reader.visible);
   const registering = passwords.length > 0;
   const next = JobsPlatformConfig.navigation(document, "avature", "next");
+  const submit = JobsPlatformConfig.navigation(document, "avature", "submit");
+  const step =
+    registering || (next && submit)
+      ? undefined
+      : next
+        ? "next"
+        : submit
+          ? "submit"
+          : undefined;
   await JobsAutomatic.advance({
     root,
     profile,
     setMessage,
-    action:
-      !registering && next && autofillSettings.autoClickNextPage
-        ? "next"
-        : "fill",
-    stopBefore: !registering && next ? "next" : undefined,
-    target: next,
+    action: navigationAction(autofillSettings, step),
+    stopBefore: step,
+    target: next || submit,
     fill: async (canProceed) => {
       if (registering)
         await jobsFillAccount(

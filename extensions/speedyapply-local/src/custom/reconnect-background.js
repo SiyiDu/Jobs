@@ -1,3 +1,4 @@
+import { icimsCareerPostingHint } from "../../source/configuration.js";
 import { greenhouseCareerPostingHint } from "./greenhouse-hosted-form.js";
 
 // Reattach existing ATS documents after a connection reset or extension reload.
@@ -31,7 +32,10 @@ export async function reconnectPages() {
           if (origin && new URL(tab.url).origin === origin) {
             tabs.push(tab);
             known.add(tab.id);
-          } else if (greenhouseCareerPostingHint(tab.url)) {
+          } else if (
+            icimsCareerPostingHint(tab.url) ||
+            greenhouseCareerPostingHint(tab.url)
+          ) {
             tabs.push(tab);
           }
         } catch {

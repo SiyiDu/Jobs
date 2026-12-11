@@ -1,6 +1,19 @@
 import { receiptMatches } from "../src/custom/receipt-sites.js";
-// Static injection is limited to known ATS and job pages. Listed custom
-// domains are resolved and injected by the worker when a tab completes.
+// The worker also loads branded postings that advertise this iCIMS URL shape.
+// The content route verifies the actual Apply link before any click.
+export function icimsCareerPostingHint(url) {
+  if (!URL.canParse(url)) return false;
+  const page = new URL(url);
+  return (
+    page.protocol === "https:" &&
+    !page.username &&
+    !page.password &&
+    /^\/jobs\/\d+\/?$/.test(page.pathname) &&
+    page.searchParams.get("icims") === "1"
+  );
+}
+
+// Static injection is limited to known ATS and job pages.
 export const applicationMatches = [
   ...receiptMatches,
   "https://careers.mantech.com/*",

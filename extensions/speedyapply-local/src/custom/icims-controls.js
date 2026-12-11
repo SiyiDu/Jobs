@@ -456,18 +456,38 @@ export function initializeIcimsControls() {
     }
     async function setOpen(control, open, current) {
       if (!current()) return false;
+      const ariaMatches = () =>
+        (control.node.getAttribute("aria-expanded") === "true") === open;
+      const rendered = () =>
+        ariaMatches() && visible(control.container) === open;
+      // The text-backed phone picker changes its popup in an animation frame.
+      // Chrome suspends those frames while the tab is hidden. Wait to send the
+      // toggle and keep observing it if the tab hides before the frame runs.
+      const suspended = () =>
+        !control.select &&
+        control.node.ownerDocument.visibilityState === "hidden";
+      if (
+        suspended() &&
+        !rendered() &&
+        !(await wait(() => !suspended() || rendered(), control, current, null))
+      )
+        return false;
+      if (!current()) return false;
       // iCIMS delegates opening to document mousedown. HTMLElement.click()
       // alone leaves the AJAX results in a closed, invisible popup.
-      if ((control.node.getAttribute("aria-expanded") === "true") !== open)
-        mouseClick(control.node);
-      return !!(await wait(
-        () =>
-          (control.node.getAttribute("aria-expanded") === "true") === open &&
-          visible(control.container) === open,
-        control,
-        current,
-        1500,
-      ));
+      if (!ariaMatches()) mouseClick(control.node);
+      const visibilityChanged = Symbol();
+      for (;;) {
+        const paused = suspended();
+        const result = await wait(
+          () =>
+            rendered() || (paused !== suspended() ? visibilityChanged : null),
+          control,
+          current,
+          paused ? null : 1500,
+        );
+        if (result !== visibilityChanged) return result === true;
+      }
     }
     async function chooseUntraced(
       node,
@@ -644,7 +664,14 @@ export function initializeIcimsControls() {
       // a closed list exposes its current options without typing a new query.
       let selected = pickVisible();
       if (!selected && node.getAttribute("aria-expanded") !== "true") {
-        if (!(await setOpen(control, true, current))) return fail();
+        if (
+          !(await setOpen(
+            control,
+            true,
+            () => current() && value(node) === previous,
+          ))
+        )
+          return fail();
         selected = pickVisible();
       }
       if (!current()) return null;

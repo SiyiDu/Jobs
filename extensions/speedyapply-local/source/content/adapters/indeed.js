@@ -9,10 +9,11 @@ import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import {
   jobsFindXPath,
   jobsWaitForXPathNodes,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 // Indeed SmartApply question pages run as one page pipeline: the rules (the
 // EEO facts and the screening questions), AI for remaining required answers
-// and review. The person continues; the review page's job is recorded once
+// and review. The review page's job is recorded once
 // the post-apply page confirms it.
 async function indeedRunApplication({
   setMessage: setMessage,
@@ -34,6 +35,19 @@ async function indeedRunApplication({
     }
     if (url.pathname.includes(`/form/review`)) {
       attempt = indeedReadAttempt(site);
+      if (!attempt || !autofillSettings.autoSubmit) return;
+      const root = JobsPlatformConfig.root(document, "indeed");
+      if (!root) return;
+      const profile = await getProfile();
+      if (location.href !== url.href) return;
+      await JobsAutomatic.advance({
+        root,
+        profile,
+        setMessage,
+        review: true,
+        ...jobsFormNavigation("indeed", root, autofillSettings),
+        canProceed: () => location.href === url.href && !context.isInvalid,
+      });
       return;
     }
     if (
@@ -50,11 +64,13 @@ async function indeedRunApplication({
         item.closest(JobsPlatformConfig.structure.indeed.main) ||
         undefined;
     await JobsFormPipeline.settled(root || document.body);
+    if (!root || location.href !== url.href) return;
     await JobsAutomatic.advance({
       root,
       profile,
       setMessage,
-      action: `fill`,
+      ...jobsFormNavigation("indeed", root, autofillSettings),
+      canProceed: () => location.href === url.href && !context.isInvalid,
       fill: () =>
         url.pathname.includes(`/demographic-questions/`) &&
         JobsFormPipeline.bind([

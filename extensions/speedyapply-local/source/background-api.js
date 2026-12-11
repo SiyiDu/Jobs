@@ -90,6 +90,12 @@ export async function handle(message, sender) {
       page.url,
       message.action,
       message.entryTarget,
+      undefined,
+      (message.action === "enter" || message.form === true) &&
+        sender.frameId === 0 &&
+        !!sender.documentId &&
+        sender.url === page.url &&
+        (!sender.documentLifecycle || sender.documentLifecycle === "active"),
     );
     return result;
   }

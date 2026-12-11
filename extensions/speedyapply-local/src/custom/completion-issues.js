@@ -3,12 +3,77 @@ export const pendingReviewItem = (item) => item.reviewState !== "ready";
 
 export const completionIssueLabels = Object.freeze({
   "required-empty": "必填未答",
-  invalid: "网页校验未通过",
-  unconfirmed: "未能确认已填内容",
-  unreadable: "无法读取已填内容",
-  "unknown-requiredness": "无法确认是否必填",
-  "human-verification": "请在网页完成",
+  invalid: "网页校验没过",
+  unconfirmed: "没确认已填上",
+  unreadable: "读不到已填内容",
+  "unknown-requiredness": "不确定是否必填",
+  "human-verification": "在网页完成",
+  "application-dialog": "先处理弹窗",
 });
+
+// Why a required question is still unanswered: the reason its field's ledger
+// recorded (the closed vocabulary of field_outcome.json), grouped by what the
+// person does about it. The specific reason follows its group.
+const unansweredGroups = Object.freeze({
+  需要你答: {
+    missing_fact: "资料缺少所需事实",
+    answer_unknown: "AI 不知道答案",
+    unrecognized: "题目未识别",
+    unrecognized_question: "题目未被理解",
+  },
+  "AI 没回应，可重试": {
+    ai_unavailable: "AI 暂不可用",
+    ai_rate_limited: "AI 额度暂用完",
+    answer_missing: "AI 没有返回答案",
+    answer_invalid: "AI 答案不可用",
+    draft_unavailable: "草稿未生成",
+  },
+  "控件未适配，手动填": { unsupported_control: "控件类型待适配" },
+  "网页没收下，到网页检查": {
+    control_failure: "写入或回读失败",
+    not_committed: "控件没有接受",
+    value_lost: "写入后值丢失",
+    page_unconfirmed: "页面更新未确认",
+    write_error: "写入出错",
+    readiness_timeout: "表单就绪超时",
+  },
+  "中途有变动，可重试": {
+    saved_answer_changed: "保存的答案已变化",
+    field_changed: "写入前控件已变化",
+    context_changed: "上下文已变化",
+    taken: "已由操作者接手",
+  },
+});
+export const unansweredReasons = Object.freeze(
+  Object.fromEntries(
+    Object.entries(unansweredGroups).flatMap(([group, reasons]) =>
+      Object.entries(reasons).map(([code, text]) => [
+        code,
+        `${group}：${text}`,
+      ]),
+    ),
+  ),
+);
+
+// The label shown beside a listed question.
+export const completionIssueLabel = (issue) =>
+  (issue.reason === "required-empty" &&
+    Object.hasOwn(unansweredReasons, issue.why || "") &&
+    unansweredReasons[issue.why]) ||
+  completionIssueLabels[issue.reason];
+
+export const applicationDialogFieldId = "page:application-dialog";
+
+export const applicationDialogIssues = (dialog) =>
+  dialog
+    ? [
+        {
+          fieldId: applicationDialogFieldId,
+          question: dialog.title || "网站确认弹窗",
+          reason: "application-dialog",
+        },
+      ]
+    : [];
 
 export const verificationIssue = Object.freeze({
   fieldId: "page:human-verification",
@@ -54,14 +119,21 @@ export const issueQuestion = (issue) =>
     ? "未命名的字段（请在网页查看）"
     : issue.question;
 
-export function completionIssues(rows, blocksCompletion) {
+// outcome reads a field's ledger outcome; its reason says why a required
+// question stayed empty.
+export function completionIssues(rows, blocksCompletion, outcome = null) {
   return rows
     .filter((row) => blocksCompletion(row.public))
-    .map(({ public: field }) => ({
-      fieldId: field.id,
-      question: field.question,
-      reason: field.completion,
-    }));
+    .map(({ public: field, node }) => {
+      const why =
+        field.completion === "required-empty" && outcome?.(node)?.reason;
+      return {
+        fieldId: field.id,
+        question: field.question,
+        reason: field.completion,
+        ...(Object.hasOwn(unansweredReasons, why || "") ? { why } : {}),
+      };
+    });
 }
 
 export function readCompletionIssues(value) {
@@ -78,6 +150,10 @@ export function readCompletionIssues(value) {
       fieldId: item.fieldId.slice(0, 160),
       question: item.question.slice(0, 600),
       reason: item.reason,
+      ...(typeof item.why === "string" &&
+      Object.hasOwn(unansweredReasons, item.why)
+        ? { why: item.why }
+        : {}),
     }));
 }
 

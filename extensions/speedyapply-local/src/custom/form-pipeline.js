@@ -147,6 +147,7 @@ export function initializeFormPipeline() {
         root,
         // What this run's writes cost (timing diagnostics).
         stats: { writes: 0, ms: 0, heldMs: 0, scans: 0 },
+        firstWriteAt: undefined,
         // A lookup scans only when an earlier record may have lost its element.
         peek(node) {
           const existing = known(node);
@@ -186,6 +187,12 @@ export function initializeFormPipeline() {
         },
         decide(node, decider) {
           const record = book.get(node);
+          if (
+            decider === "rule" ||
+            decider === "saved" ||
+            decider?.startsWith("binding:")
+          )
+            book.firstWriteAt ??= Date.now();
           record.state = "decided";
           record.decider = decider;
           record.reason = null;

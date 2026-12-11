@@ -6,6 +6,7 @@ import {
   readSubmitAttempt,
   submitAttemptMatchesPage,
 } from "./tab-submissions.js";
+import { priorApplicationJobUrl } from "./application-receipts.js";
 import { receiptJobUrl, receiptPosting } from "./receipt-sites.js";
 import { receiptContext } from "./receipt-context.js";
 import { readPanelRecord } from "./panel-state.js";
@@ -67,16 +68,12 @@ async function current(message, sender, token) {
 async function saved(status, sender) {
   if (status.closeReason === "unavailable") {
     const receipt = await JobsSync.availabilityStatus(status.url, sender);
-    return savedUnavailable(receipt.state);
+    return (
+      savedUnavailable(receipt.state) &&
+      (receipt.state !== "pending" ||
+        (!!receipt.event_id && receipt.code !== "page_missing"))
+    );
   }
-  // A site can reject a duplicate for this posting even when Jobs cannot
-  // match the earlier application to a saved record.
-  if (
-    ["already-applied", "applied-unmatched", "applied-record-closed"].includes(
-      status.phase,
-    )
-  )
-    return true;
   const sourceUrl = status.documentUrl || status.url;
   const attempt = await readSubmitAttempt(sender.tab.id);
   const context = receiptPosting(sourceUrl)
@@ -86,7 +83,10 @@ async function saved(status, sender) {
     status.jobUrl ||
     (submitAttemptMatchesPage(attempt, sourceUrl)
       ? attempt.jobUrl
-      : context?.jobUrl || receiptJobUrl(sourceUrl) || sourceUrl);
+      : context?.jobUrl ||
+        receiptJobUrl(sourceUrl) ||
+        priorApplicationJobUrl(sourceUrl) ||
+        sourceUrl);
   const result = await JobsSync.resolveJob(url, undefined, { fresh: true });
   return result?.application?.confirmed === true;
 }

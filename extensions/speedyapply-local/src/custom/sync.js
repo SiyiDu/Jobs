@@ -10,7 +10,6 @@ import {
 import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
 import { JobsManagementSync } from "./management-sync.js";
-import { JobsRemovalBackground } from "./removal-background.js";
 import {
   rememberSubmitAttempt,
   readSubmitAttempt,
@@ -331,6 +330,7 @@ export function initializeSync() {
             if (matches.length === 1) row = matches[0];
           }
           return {
+            code: row?.payload.code,
             quote: row?.payload.quote,
             removal_detail: row?.payload.detail || row?.result?.removal_detail,
             ...(row?.undo && row.result?.state === "removed"
@@ -379,12 +379,21 @@ export function initializeSync() {
           (JobsAvailabilityRules?.code(msg.quote) !== msg.code || !msg.code)
         )
           throw Error("Invalid terminal message");
+        // A missing URL and an employer closing the entire posting carry
+        // different evidence, even when they share a normalized posting key.
+        if (
+          !manual &&
+          row?.payload.code === "page_missing" &&
+          msg.code !== "page_missing"
+        )
+          row = null;
         // Explicit owner deletion may follow an undo. In-flight removals keep their ID.
         if (
           manual &&
           row?.result &&
           [
             "restored",
+            "reported",
             "expired",
             "unmatched",
             "protected",
@@ -446,57 +455,8 @@ export function initializeSync() {
         );
       });
       if (msg.type === "jobs:availability-status") return result;
-      if (msg.type === "jobs:availability-delete")
-        await JobsRemovalBackground?.remove?.(url);
       void flush();
       return result;
-    }
-    /** @param {string} url @param {unknown} [identityJobKeys]
-     * identityJobKeys may only come from a fresh authenticated resolve response. */
-    async function removalPending(url, identityJobKeys) {
-      const current = JobsJobMatch.key(url);
-      // Standalone sign-in/root pages have no posting identity yet.
-      if (!current && identityJobKeys === undefined) return false;
-      const keys = identityJobKeys === undefined ? [current] : identityJobKeys;
-      if (
-        !current ||
-        !Array.isArray(keys) ||
-        !keys.length ||
-        keys.length > 64 ||
-        !keys.includes(current) ||
-        new Set(keys).size !== keys.length ||
-        !keys.every((key) => {
-          if (typeof key !== "string" || !key.length || key.length > 4096)
-            return false;
-          try {
-            const parts = JSON.parse(key);
-            return (
-              Array.isArray(parts) &&
-              parts.length >= 3 &&
-              parts.every((part) => typeof part === "string") &&
-              /^[a-z][a-z0-9_]*$/.test(parts[1]) &&
-              new URL("https://" + parts[0]).hostname === parts[0] &&
-              JSON.stringify(parts) === key
-            );
-          } catch {
-            return false;
-          }
-        })
-      )
-        throw Error("岗位身份校验失败，暂不继续");
-      await ready;
-      const state = await serial(read);
-      return JobsJobMatch.storedKeys(state.availability || {}, keys).some(
-        (key) => {
-          const row = state.availability?.[key];
-          return (
-            !!row &&
-            (["removed", "already_removed"].includes(row.result?.state) ||
-              (row.payload.proof === "manual_remove" &&
-                (!row.result || row.result.state === "protected")))
-          );
-        },
-      );
     }
     async function jobAction(msg, sender) {
       if (
@@ -525,11 +485,16 @@ export function initializeSync() {
         },
         { id: chrome.runtime.id, tab, frameId: 0, url: tab.url },
       );
-      // A rejection cached by an older service is not a permanent UI lock.
-      if (msg.action === "status" && result.state === "protected") {
-        const current = await resolveJob(url);
-        if (current?.removal?.allowed && !current.removal.removed)
-          return { ...result, state: "ready" };
+      if (
+        msg.action === "status" &&
+        ["ready", "protected", "unmatched", "reported"].includes(result.state)
+      ) {
+        const current = await resolveJob(url).catch(() => null);
+        if (current?.state === "unmatched")
+          return { ...result, state: "unmatched" };
+        if (current?.removal?.removed)
+          return { ...result, state: "already_removed" };
+        if (current?.removal?.allowed) return { ...result, state: "ready" };
       }
       return result;
     }
@@ -601,6 +566,7 @@ export function initializeSync() {
             entry.availabilityKey &&
             result?.event_id === entry.payload.event_id &&
             [
+              "reported",
               "removed",
               "already_removed",
               "protected",
@@ -612,7 +578,11 @@ export function initializeSync() {
             ].includes(result.state)
           ) {
             const row = state.availability?.[entry.availabilityKey];
-            if (row) {
+            if (
+              row &&
+              (row.payload.event_id === entry.payload.event_id ||
+                row.undo?.event_id === entry.payload.event_id)
+            ) {
               row.result = result;
               acknowledgedAvailability = row;
             }
@@ -1249,7 +1219,6 @@ export function initializeSync() {
       recognizeQuestions,
       resolveJob,
       reportJobTitle,
-      removalPending,
       ready,
     };
     chrome.runtime.onMessage.addListener((msg, sender, reply) => {

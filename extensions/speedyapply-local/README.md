@@ -49,7 +49,7 @@ Workday 技能按页面是否必填处理：选填跳过搜索和补答，保留
 | 答题台选页与焦点保持、提交只接受点击、关键答案、草稿、实时更新及桌面/窄屏 | `node scripts/verify-console-browser.mjs <playwright-core路径> <Chrome可执行文件>` |
 | 隐藏页审核命令、Workday 下拉和日期 | `node scripts/verify-console-writes-browser.mjs <playwright-core路径> <Chrome可执行文件>` |
 
-浏览器脚本使用合成资料和独立实例，不访问日常扩展或真实申请。合成速度和本地检查不能替代雇主页面验收。旧 `verify-popup-browser.mjs` 保留包内设置界面验证，原生侧边栏以 panel 脚本为入口。
+浏览器脚本使用合成资料和独立实例，结束时清理自己生成的候选包。合成速度和本地检查不能替代雇主页面验收。
 
 填表职责见[页面结构](source/content/README.md)，事件日志与题库回放见[复现流程](source/REPRODUCTION.md)，排查和修复约定见[项目说明](../../AGENTS.md#investigating-and-fixing-bugs)。
 

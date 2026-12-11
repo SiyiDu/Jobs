@@ -1,3 +1,5 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -17,10 +19,7 @@ import {
   jobsUploadResume,
   jobsStepNavigation,
 } from "../shared/dom-controls.js";
-import {
-  jobsFormatProfileMonth,
-  jobsIsProfileMonthInPast,
-} from "../shared/profile-format.js";
+import { jobsFormatProfileMonth } from "../shared/profile-format.js";
 // The SmartRecruiters widgets live in open shadow roots; each is one field
 // written through its registered component.
 async function smartrecruitersFillApplication(
@@ -116,17 +115,14 @@ async function smartrecruitersFillApplication(
           name: "to",
           find: `${form} [data-test='education-date-to'] spl-date-field`,
           answer: jobsFormatProfileMonth(
-            entry.graduationDate || entry.endDate,
+            educationHistory(entry).attendanceEnd,
             `yyyy-MM-dd`,
           ),
         },
         {
           name: "current",
           find: `${form} [data-test='education-current'] spl-checkbox`,
-          checked:
-            entry.endDate && !jobsIsProfileMonthInPast(entry.endDate)
-              ? true
-              : undefined,
+          checked: educationHistory(entry).attending,
         },
       ],
       canProceed,
@@ -259,7 +255,10 @@ async function smartrecruitersRunApplication({
       // model. Attaching after an in-document Next is not that failure: the
       // navigation entry still names the page the document actually loaded.
       if (!initial && !initialSeen && enteredScreening) {
-        if (!autofillSettings.autoClickNextPage || recoveryAttempted) {
+        if (
+          navigationAction(autofillSettings, "next") !== "next" ||
+          recoveryAttempted
+        ) {
           setMessage("restore-previous");
           return;
         }

@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import {
   icimsProfileLogin,
   JobsPlatformConfig,
@@ -379,6 +380,11 @@ function icimsIdentifyPageKey(href) {
   url.searchParams.delete("_jsqid");
   return url.href;
 }
+const icimsIdentifyConsents = [
+  "#accept_privacy",
+  "#accept_gdpr",
+  "#gdpr_consent_type",
+];
 async function icimsIdentifyDetails(getProfile, live) {
   const { identifyCountry, identifyPhone, identifyError } =
     JobsPlatformConfig.structure.icims;
@@ -410,6 +416,12 @@ async function icimsIdentifyDetails(getProfile, live) {
   const current = () => live() && find(identifyCountry) === country;
   const blocker = () => {
     if (find(identifyError)?.textContent.trim()) return "form-error";
+    for (const selector of icimsIdentifyConsents) {
+      const node = find(selector);
+      const field = node && reader.field(node)?.public;
+      if (field && JobsControlFields.blocksCompletion(field))
+        return "complete-required";
+    }
     if (!country && !find(identifyCountry)) return null;
     if (!current()) return "complete-required";
     const { label, number } = read();
@@ -496,7 +508,7 @@ async function icimsRunApplication({
     });
   };
   const next = () => ({
-    action: autofillSettings.autoClickNextPage ? `next` : `fill`,
+    action: navigationAction(autofillSettings, "next"),
     stopBefore: `next`,
     target:
       jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || undefined,
@@ -510,15 +522,12 @@ async function icimsRunApplication({
     const step = (await readStep()) || undefined;
     if (context?.isInvalid || (root && !root.isConnected)) return;
     const target = findTarget() || undefined;
-    const allowed =
-      step === "next"
-        ? autofillSettings.autoClickNextPage
-        : step === "submit" && autofillSettings.autoSubmit;
+    const action = navigationAction(autofillSettings, step);
     return run(null, {
       root,
       target,
       selector: target ? undefined : lateSelector,
-      action: allowed ? step : "fill",
+      action,
       stopBefore: step,
       verifyNavigation: async (action) => {
         if ((await readStep()) !== action)
@@ -623,9 +632,10 @@ async function icimsRunApplication({
         jobsFillAccount(
           [
             { find: `#email`, value: accountSettings.accountEmail },
-            { find: `#accept_privacy`, topic: "consent" },
-            { find: `#accept_gdpr`, topic: "consent" },
-            { find: `#gdpr_consent_type`, topic: "consent" },
+            ...icimsIdentifyConsents.map((find) => ({
+              find,
+              topic: "consent",
+            })),
           ],
           { canProceed, onFields, ...writeOptions },
         ),

@@ -270,6 +270,23 @@ export function initializeMenuControls() {
         ? entry.options
         : undefined;
     }
+    function antFormLabel(node, box) {
+      if (!box?.matches(".ant-select")) return null;
+      const field = node.closest(".ant-form-item");
+      if (!field) return null;
+      const compact = box.closest(".ant-space-compact");
+      const labels = [...field.querySelectorAll(".ant-form-item-label label")];
+      return (
+        labels.find(
+          (label) =>
+            label.closest(".ant-form-item") === field &&
+            (label.control === node ||
+              (label.control &&
+                compact?.contains(label.control) &&
+                compact.querySelectorAll(".ant-select").length === 1)),
+        ) || null
+      );
+    }
     function describe(node) {
       const type = kind(node);
       if (!type) return null;
@@ -277,6 +294,7 @@ export function initializeMenuControls() {
         box = host(node),
         menu = linkedMenu(node),
         label = question(node),
+        formLabel = antFormLabel(node, box),
         status = committed(node);
       const attempted = pending.get(node);
       if (
@@ -303,10 +321,13 @@ export function initializeMenuControls() {
         group.some(
           (item) =>
             item.required || item.getAttribute("aria-required") === "true",
-        ) || /\*\s*$/.test(label);
+        ) ||
+        formLabel?.classList.contains("ant-form-item-required") === true ||
+        /\*\s*$/.test(label);
       const requiredKnown =
         required ||
         !!native ||
+        !!formLabel ||
         group.some((item) => item.hasAttribute("aria-required")) ||
         /\boptional\b/i.test(label);
       const disabled =

@@ -13,9 +13,12 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { captureCorpusPage } from "./corpus-content.js";
 import { JobsOperator } from "./operator-state.js";
+import { JobsPlatformConfig } from "./platform-config.js";
 import {
+  applicationDialogFieldId,
+  applicationDialogIssues,
   completionIssues,
-  completionIssueLabels,
+  completionIssueLabel,
   optionalBlank,
   verificationIssue,
 } from "./completion-issues.js";
@@ -121,6 +124,10 @@ export function initializeAiReview() {
       const held = JobsAnswerMemory?.scopeOf?.(node);
       return held === undefined ? !!item.globalChosen : held === "global";
     };
+    const inApplicationDialog = (own, event) =>
+      JobsPlatformConfig.applicationDialog?.(own.root)?.node.contains(
+        event.target,
+      );
     // Withdrawing the choice from an answer already saved for all companies.
     const withdrawnGlobal =
       "已改为只用于本公司；之前保存的通用回答请到网站「答过的题」删除";
@@ -166,14 +173,17 @@ export function initializeAiReview() {
       if (key && key === own.presented) return;
       own.presented = key;
       if (window === window.top)
-        JobsReviewPresenter.show(data, (action, id, payload) =>
-          action === "confirm"
-            ? confirmStep(payload)
-            : action === "answer"
-              ? answer(id, payload)
-              : action === "options"
-                ? options(id, payload)
-                : own.locate(id),
+        JobsReviewPresenter.show(
+          data,
+          (action, id, payload) =>
+            action === "confirm"
+              ? confirmStep(payload)
+              : action === "answer"
+                ? answer(id, payload)
+                : action === "options"
+                  ? options(id, payload)
+                  : own.locate(id),
+          (event) => inApplicationDialog(own, event),
         );
       else
         own.transport = own.transport
@@ -493,6 +503,9 @@ export function initializeAiReview() {
             ...(item.source === "saved" && item.needsConfirmation
               ? { savedAnswerConfirmation: true }
               : {}),
+            ...(item.source === "employment_review" && unchanged
+              ? { showReason: true }
+              : {}),
             // Only a value that was already there and then changed is news;
             // filling a blank or answering in this card is not. A withdrawn
             // all-companies answer the website still holds is named first.
@@ -550,7 +563,10 @@ export function initializeAiReview() {
               item.error ||
               (incomplete &&
                 !row.public.invalid &&
-                completionIssueLabels[row.public.completion]) ||
+                completionIssueLabel({
+                  reason: row.public.completion,
+                  why: JobsFormPipeline.outcome?.(row.node)?.reason,
+                })) ||
               "",
           });
         }
@@ -567,7 +583,8 @@ export function initializeAiReview() {
           });
         own.recovery.save(rows, own.items);
         // Confirmation waits for manual writes; whole-page validation still owns navigation.
-        own.canConfirm = !own.confirming && !!own.onConfirm;
+        const dialog = JobsPlatformConfig.applicationDialog?.(root);
+        own.canConfirm = !dialog && !own.confirming && !!own.onConfirm;
         if (own.hidden || !render) return rows;
         // Fields outside this card that still hold the page (a filled but
         // invalid control, a required blank) are named, so the person can see
@@ -607,8 +624,13 @@ export function initializeAiReview() {
           action: actionOf(own),
           canConfirm: own.canConfirm,
           blockers: [
+            ...applicationDialogIssues(dialog),
             ...(verificationPending ? [verificationIssue] : []),
-            ...completionIssues(rows, JobsControlFields.blocksCompletion),
+            ...completionIssues(
+              rows,
+              JobsControlFields.blocksCompletion,
+              JobsFormPipeline.outcome,
+            ),
           ],
           items,
           keyAnswers: keyAnswers(own, rows, items),
@@ -681,6 +703,10 @@ export function initializeAiReview() {
           return { error: "这份补答已过期，请检查当前页面。" };
         if (id === verificationIssue.fieldId)
           return locateField({ node: pendingVerificationWidget(root) });
+        if (id === applicationDialogFieldId)
+          return locateField({
+            node: JobsPlatformConfig.applicationDialog?.(root)?.node,
+          });
         const rows = own.rows();
         const [node] = [...own.items].find(([, item]) => item.id === id) || [];
         const outside = own.presentation?.blockers?.some(
@@ -755,6 +781,10 @@ export function initializeAiReview() {
         },
         true,
       );
+      const stopDialog = JobsPlatformConfig.watchApplicationDialog?.(
+        root,
+        refresh,
+      );
       // A field's 以后所有公司都这样答 choice changed on another surface (beside
       // 生成回答, a confirmed answer): the card and console show it.
       const stopScope = JobsAnswerMemory?.onScopeChange?.((node) => {
@@ -794,6 +824,7 @@ export function initializeAiReview() {
       own.dispose = () => {
         own.recovery.clear();
         stopVerification();
+        stopDialog?.();
         observer.disconnect();
         stopScope?.();
         document.removeEventListener("input", refresh, true);
@@ -1044,7 +1075,13 @@ export function initializeAiReview() {
       step = undefined,
     } = {}) {
       const own = active;
-      if (!own || own.confirming || !own.onConfirm) return false;
+      if (
+        !own ||
+        own.confirming ||
+        !own.onConfirm ||
+        JobsPlatformConfig.applicationDialog?.(own.root)
+      )
+        return false;
       own.confirmationError = "";
       own.stepChanged = "";
       own.confirming = own.draining = true;
@@ -1053,7 +1090,13 @@ export function initializeAiReview() {
         // Answers already chosen in the card land before confirmation.
         await own.writes;
         own.draining = false;
-        if (active !== own || own.busy || !own.onConfirm) return false;
+        if (
+          active !== own ||
+          own.busy ||
+          !own.onConfirm ||
+          JobsPlatformConfig.applicationDialog?.(own.root)
+        )
+          return false;
         if (!canProceed()) throw Error("补答命令已过期或页面已变化");
         own.refresh(false, false);
         own.busy = true;
@@ -1126,7 +1169,8 @@ export function initializeAiReview() {
       if (
         !active ||
         (event.type === "click" &&
-          !JobsControlFields.continuation(event.target))
+          !JobsControlFields.continuation(event.target)) ||
+        inApplicationDialog(active, event)
       )
         return;
       event.preventDefault();
@@ -1209,7 +1253,7 @@ export function initializeAiReview() {
         const rows = own.refresh(false, false);
         return {
           id: own.id,
-          ready: !own.busy && !!own.onConfirm,
+          ready: !own.busy && own.canConfirm,
           action: actionOf(own) || "fill",
           items: [...own.items]
             .filter(([, item]) => !item.inactiveBlank)

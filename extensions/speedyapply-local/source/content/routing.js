@@ -9,6 +9,7 @@ import {
   avatureCareerApplyLink,
   avatureCareerPosting,
 } from "../../src/custom/receipt-sites.js";
+import { icimsCareerApplyLink } from "../../src/custom/icims-entry.js";
 import { ultiproPosting } from "../../src/custom/ultipro-account.js";
 import { avatureRunApplication } from "./adapters/avature.js";
 import { adpRunApplication } from "./adapters/adp.js";
@@ -50,6 +51,22 @@ import { tiktokRunApplication } from "./adapters/tiktok.js";
 import { ultiproRunApplication } from "./adapters/ultipro.js";
 import { workableRunApplication } from "./adapters/workable.js";
 import { workdayRunApplication } from "./adapters/workday.js";
+
+const icimsCareerApply = {
+  find: "a#link-apply[href]",
+  match: (anchor) => icimsCareerApplyLink(location.href, anchor.href),
+};
+const icimsCareerPage = {
+  test: (url) =>
+    Array.from(document.querySelectorAll(icimsCareerApply.find)).some(
+      (anchor) =>
+        icimsCareerApplyLink(
+          url,
+          /** @type {HTMLAnchorElement} */ (anchor).href,
+        ),
+    ),
+};
+
 function jobsRunAdapter({ id, script, entry = undefined }, options) {
   // Waits and watchers the adapter starts end with its page session, so a
   // paused or restarted application leaves nothing behind that writes later.
@@ -142,6 +159,11 @@ var jobsAdapterRoutes = [
       steps: [
         "//a[contains(concat(@href,'&'),'?mode=apply&') or contains(concat(@href,'&'),'&mode=apply&') or normalize-space(.)='Apply for this job online']",
       ],
+      alternate: {
+        page: icimsCareerPage,
+        steps: [icimsCareerApply],
+        followLink: true,
+      },
       continuation: {
         page: /^https:\/\/login\.icims\.com\/u\/mfa-webauthn-platform-enrollment\/?(?:[?#].*)?$/,
         action: "continue-entry",
@@ -151,7 +173,11 @@ var jobsAdapterRoutes = [
         ],
       },
     },
-    pattern: RegExp(`^https?://[^/?#]+\\.icims\\.(com|eu)/.*`),
+    pattern: {
+      test: (url) =>
+        /^https?:\/\/[^/?#]+\.icims\.(?:com|eu)\//.test(url) ||
+        icimsCareerPage.test(url),
+    },
   },
   {
     id: "workable",

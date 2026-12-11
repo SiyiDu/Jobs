@@ -108,11 +108,12 @@ def event_metrics(event):
     if kind == 'auto_write_timing':
         result['timing'] = numbers(event['timing'], ('ms', 'heldMs', 'scans'))
         return result
-    timing = shape(event['timing'], (), ('ms', 'scans', 'structuralScans', 'writes', 'profileChecks'))
+    fields = ('ms', 'scans', 'structuralScans', 'recognitionMs', 'firstWriteMs', 'entryToFormMs')
+    timing = shape(event['timing'], (), (*fields, 'writes', 'profileChecks'))
     if not timing:
         raise ValueError('Empty diagnostic timing')
     scalar = {key: value for key, value in timing.items() if key not in ('writes', 'profileChecks')}
-    result['timing'] = numbers(scalar, ('ms', 'scans', 'structuralScans')) if scalar else {}
+    result['timing'] = numbers(scalar, fields) if scalar else {}
     for key, fields in (('writes', ('writes', 'ms', 'heldMs', 'scans')),
                         ('profileChecks', ('count', 'fresh', 'ms', 'reused'))):
         if key in timing:
@@ -422,7 +423,7 @@ class Diagnostics:
                 note_device(c, device, now, **({'acceptedAt': now} if items else {}),
                             **({'health': health} if health else {}))
         self.maintain(now)
-        return {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1,
+        return {'historyAccepted': True, 'historyEventMetrics': 1, 'fillTiming': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1,
                 'eventLog': 1, 'historyHealth': 1}
 
     def maintain(self, now=None):
