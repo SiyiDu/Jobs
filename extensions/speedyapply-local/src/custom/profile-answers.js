@@ -2460,12 +2460,20 @@ export function initializeProfileAnswers() {
           : scopedEducations;
         if (rule.kind === "graduation-window") {
           if (
-            !["yesno", "radio", "custom-radio", "select-one", "combobox"].includes(
-              context.inputType,
-            )
+            ![
+              "yesno",
+              "radio",
+              "custom-radio",
+              "select-one",
+              "combobox",
+            ].includes(context.inputType)
           )
             return null;
-          const value = graduationWindowAnswer(rule.windows, educations, today());
+          const value = graduationWindowAnswer(
+            rule.windows,
+            educations,
+            today(),
+          );
           return value === undefined
             ? missing("missing_or_ambiguous_education")
             : answered(value ? "Yes" : "No");
