@@ -409,8 +409,11 @@ def test_work_stuck_in_one_lane_leaves_the_other_lanes_free(tmp_path):
 
 
 def test_the_log_names_the_writer_that_kept_the_database_and_the_one_that_waited(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(store_module, 'SLOW_WRITE_SECONDS', .05)
     store = Store(tmp_path / 'slow.sqlite')
+    # Schema creation can itself be slow on a busy machine. Only the two
+    # competing writes and the ordinary write below belong to this check.
+    caplog.clear()
+    monkeypatch.setattr(store_module, 'SLOW_WRITE_SECONDS', .05)
     holding = threading.Event()
 
     def long_ingest():
