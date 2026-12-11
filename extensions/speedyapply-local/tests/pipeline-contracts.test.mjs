@@ -313,6 +313,53 @@ test("Indeed routes a questionnaire to Next and a review to Submit through the a
   }
 });
 
+for (const acknowledged of [false, true])
+  test(`Freshteam waits for its resume before filling or submitting: ${acknowledged}`, async (t) => {
+    const p = await adapterPage(t, {
+      site: "freshteam",
+      url: "https://example.freshteam.com/jobs/1",
+      waitCap: 60,
+      html: `<div id="applicant-form" style="display: block;"><form>
+        <input type="file" id="uploadFile"><label id="uploadValue"></label>
+        <label>First name<input id="applicant_lead_attributes[first_name]"></label>
+        <button type="button">Submit application</button></form></div>`,
+    });
+    const current = {
+      ...profile,
+      resumeData: { fileName: "fixture.pdf", resumeBase64: "JVBERg==" },
+    };
+    const first = p.doc.querySelector("label input");
+    let clicks = 0,
+      uploads = 0;
+    p.doc.querySelector("button").onclick = () => clicks++;
+    const send = p.w.chrome.runtime.sendMessage;
+    p.w.chrome.runtime.sendMessage = async (message) =>
+      message.type === "jobs:tab-profile"
+        ? { data: { id: "fixture", profile: current } }
+        : send(message);
+    p.w.jobsUploadResume = () => {
+      uploads++;
+      if (acknowledged)
+        p.doc.querySelector("#uploadValue").textContent =
+          current.resumeData.fileName;
+      return p.doc.querySelector("#uploadFile");
+    };
+    await p.w.freshteamRunApplication({
+      getProfile: async () => current,
+      setMessage: (phase) => p.phases.push(phase),
+      autofillSettings: { autoSubmit: true },
+      ctx: {},
+    });
+    await until(
+      () => clicks || p.phases.includes("resume-save-unconfirmed"),
+      "resume step did not settle",
+    );
+    assert.equal(uploads, 1);
+    assert.equal(first.value, acknowledged ? profile.nameData.firstName : "");
+    assert.equal(clicks, acknowledged ? 1 : 0);
+    assert.equal(p.requests.length, 0);
+  });
+
 test("Freshteam binds work history and education to their own Profile facts", async (t) => {
   const p = await adapterPage(t, { site: "freshteam", html: "<form></form>" });
   const groups = {};

@@ -1,4 +1,5 @@
 import { educationHistory } from "../../../src/custom/education-history.js";
+import { awaitUpload } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -33,16 +34,6 @@ async function freshteamRunApplication({
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.freshteam.rootXPath).then(
     async ([form]) => {
       const profile = await getProfile();
-      if (profile.resumeData?.resumeBase64) {
-        jobsUploadResume(profile.resumeData, `input#uploadFile`);
-        await JobsDOMWait.until(
-          () =>
-            document
-              .querySelector(`label#uploadValue`)
-              ?.textContent.includes(profile.resumeData.fileName),
-          { timeout: 30000 },
-        );
-      }
       await jobsMountManualAnswerControls(context, [
         [
           `//div[contains(@class, 'form-group')]//textarea`,
@@ -60,7 +51,31 @@ async function freshteamRunApplication({
         profile,
         setMessage,
         ...jobsFormNavigation("freshteam", root, autofillSettings),
-        fill: (current) => freshteamFillApplication(profile, current),
+        fill: async (canProceed, captureResumePrefill) => {
+          const file = profile.resumeData;
+          if (file?.resumeBase64) {
+            const input = form.querySelector("input#uploadFile");
+            const success = () =>
+              form.querySelector("label#uploadValue")?.textContent.trim() ===
+              file.fileName;
+            const uploaded =
+              input &&
+              (await captureResumePrefill(() =>
+                awaitUpload(
+                  input,
+                  () => jobsUploadResume(file, () => input),
+                  { success },
+                  { canProceed },
+                ),
+              ));
+            if (!uploaded || uploaded.hold)
+              return {
+                hold: "resume_upload_unconfirmed",
+                waitForAttachment: true,
+              };
+          }
+          return freshteamFillApplication(profile, canProceed);
+        },
       });
     },
   );
