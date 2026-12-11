@@ -5,7 +5,7 @@ export function createPanelController(api, changed) {
     disposed = false,
     revision = 0;
   function empty(text = "正在读取投递状态…") {
-    changed({ text, review: null, status: null });
+    changed({ tabId: tab?.id, text, review: null, status: null });
   }
   async function refresh() {
     const seq = ++revision,
@@ -112,6 +112,8 @@ export function createPanelController(api, changed) {
       if (disposed || seq !== revision) return;
       [tab] = tabs;
       windowId = tab?.windowId ?? windowId;
+      // The other-page list can exclude this tab before its report arrives.
+      if (tab?.id) empty();
       await refresh();
     } catch {
       if (!disposed && seq === revision) empty("无法读取当前页面");

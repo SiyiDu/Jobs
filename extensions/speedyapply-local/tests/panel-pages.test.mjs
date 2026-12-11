@@ -13,9 +13,13 @@ const page = (tabId, phase) => ({
 test("the sidebar folds all background pages and promotes newly actionable tabs without a six-page limit", async (t) => {
   const current = page(12, "ready-submit");
   let tabs = Array.from({ length: 9 }, (_, i) => page(i, "ai-thinking"));
-  const h = popupPage(async ({ type }) =>
-    type === "jobs:console-read" ? { data: { tabs: [current, ...tabs] } } : {},
-  );
+  const report = Promise.withResolvers();
+  const h = popupPage(async ({ type }) => {
+    if (type === "jobs:panel-read") return report.promise;
+    if (type === "jobs:console-read")
+      return { data: { tabs: [current, ...tabs] } };
+    return {};
+  });
   t.after(h.close);
   const { document, chrome } = h.w;
   const refresh = () =>
@@ -28,6 +32,7 @@ test("the sidebar folds all background pages and promotes newly actionable tabs 
   await until(() => document.querySelector(".panel-pages"));
   assert.equal(rows().length, 0);
   assert.match(toggle().textContent, /处理中.*9/);
+  report.resolve({ status: current.status });
   toggle().click();
   await until(() => rows().length === 9);
   assert.equal(toggle().getAttribute("aria-expanded"), "true");

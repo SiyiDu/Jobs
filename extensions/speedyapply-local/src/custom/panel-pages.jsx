@@ -10,6 +10,7 @@ async function focus(row) {
 
 // Keep reviews, errors and manual steps together in the console's priority order.
 export function OtherPages({ rows, current }) {
+  if (current == null) return null;
   const others = orderPages(rows.filter((row) => row.tabId !== current));
   if (!others.length) return null;
   const groups = Object.groupBy(others, (row) => {
