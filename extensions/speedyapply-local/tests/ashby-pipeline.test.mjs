@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import { inspectAnswerers } from "./helpers/one-answerer.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import { withQuestionTypes } from "./helpers/question-types.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 
 const read = (path) =>
   readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
@@ -358,17 +359,22 @@ test("with Auto-Submit the Ashby run submits once, without the old fixed delay",
       appearances: 1,
     },
   ]);
-  const start = Date.now();
-  await f.run(true);
-  await f.until(() => f.submits() > 0, "the run submits");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await withFixtureClock(f.w, async () => {
+    const submitted = new Promise((resolve) =>
+      f.doc.addEventListener("submit", resolve, { once: true }),
+    );
+    const start = f.w.Date.now();
+    await f.run(true);
+    await submitted;
+    await new Promise((resolve) => f.w.setTimeout(resolve, 300));
+    assert(f.w.Date.now() - start < 4000);
+  });
   assert.equal(f.submits(), 1);
   f.answerers.check(f.doc.querySelector("form"));
   assert.equal(
     f.notes.filter((note) => note.type === "auto_step_started").length,
     1,
   );
-  assert(Date.now() - start < 4000);
 });
 
 test("Ashby optional keyword memory stays blank while the exact saved question fills", async (t) => {

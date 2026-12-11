@@ -147,6 +147,10 @@ for (const [step, html, expected] of [
       const node = w.jobsFindXPath(xpath);
       return node ? Promise.resolve([node]) : new Promise(() => {});
     };
+    const accountStep = w.jobsAccountStep;
+    let completion;
+    w.jobsAccountStep = (options) => (completion = accountStep(options));
+    const phases = [];
     await w.icimsRunApplication({
       ...config,
       accountSettings: {
@@ -154,21 +158,16 @@ for (const [step, html, expected] of [
         accountPassword: (await w.chrome.storage.local.get("autofillAccount"))
           .autofillAccount.accountPassword,
       },
-      setMessage: () => assert.fail("sign-in does not start an answer run"),
+      setMessage: (phase) => phases.push(phase),
       getProfile: () => assert.fail("sign-in uses the account configuration"),
       autofillSettings: { saveApplications: false },
       ctx: { isInvalid: false },
     });
-    assert(
-      await w.JobsDOMWait.until(
-        () =>
-          Object.entries(expected).every(
-            ([selector, value]) => doc.querySelector(selector).value === value,
-          ),
-        { timeout: 4000, interval: 50 },
-      ),
-      "the real adapter and text writer must fill the login fields",
-    );
+    assert.ok(completion, "the account step starts in this frame");
+    await completion;
+    assert.deepEqual(phases, [
+      step === "GDPR email entry" ? "ready-identify" : "ready-account",
+    ]);
     for (const [selector, value] of Object.entries(expected))
       assert.equal(doc.querySelector(selector).value, value);
     assert.equal(submits, 0, "account entry does not press Next or submit");
