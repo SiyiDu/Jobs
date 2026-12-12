@@ -42,6 +42,7 @@ export function initializeTabProfiles() {
     const tabQueues = new Map();
     const tabRevisions = new Map();
     const operations = new Map();
+    let operationNumber = 0;
     function assertTab(id) {
       const operation = operations.get(id);
       if (!operation) return;
@@ -58,6 +59,7 @@ export function initializeTabProfiles() {
     // manual override must commit in order, without delaying other tabs.
     const inTab = (id, fn) => {
       const operation = {
+        number: ++operationNumber,
         epoch: JobsPrivateSession.epoch,
         revision: tabRevisions.get(id) || 0,
         verifiedRecords: new WeakSet(),
@@ -201,51 +203,58 @@ export function initializeTabProfiles() {
       }
       return map[kind] ? latest(map[kind], operation) : null;
     }
-    // Pages opened outside the website (agent tools, bookmarks, after an
-    // extension reload) ask the server which listed job they belong to. One
-    // lookup per job identity; an offline server simply leaves them unresolved.
-    async function remoteJob(url, hint, sourceUrl = undefined) {
+    // Only a successful lookup can say a posting isn't listed. Remember that
+    // answer for nearby checks, but ask again on the next filling round.
+    function cacheResolution(key, reply, epoch) {
+      const matched =
+        reply?.state === "matched" &&
+        /^[a-f0-9]{24}$/.test(reply.job_id || "") &&
+        Array.isArray(reply.kinds);
+      // Never reuse submission history for identity or final navigation checks.
+      // null is confirmed unlisted. undefined means no trustworthy response.
+      const value = matched
+        ? { job_id: reply.job_id, kinds: reply.kinds }
+        : reply?.state === "unmatched"
+          ? null
+          : undefined;
+      resolved.set(key, {
+        at: Date.now(),
+        value,
+        epoch,
+        through: operationNumber,
+      });
+      if (resolved.size > 1000) resolved.delete(resolved.keys().next().value);
+      return value;
+    }
+    async function remoteJob(url, hint, operation, sourceUrl = undefined) {
       const epoch = JobsPrivateSession.epoch;
       const digest = await jobDigest(url);
       if (!digest || !JobsSync?.resolveJob) return null;
-      const key = digest + (sourceUrl || "");
+      const key =
+        digest + (hint || "") + (sourceUrl ? await urlKey(sourceUrl) : "");
       const cached = resolved.get(key);
-      if (cached?.epoch === epoch && Date.now() - cached.at < 600000)
-        return cached.value;
-      let value = null;
+      if (cached?.epoch === epoch) {
+        // Requests already queued behind this tab's network wait share its
+        // outcome too. A later retry never inherits a transport failure.
+        if (cached.through >= operation.number) return cached.value;
+        const age = Date.now() - cached.at;
+        if (cached.value && age < 600000) return cached.value;
+        if (cached.value === null && !operation.newRound && age < 30000)
+          return null;
+      }
+      let reply;
       try {
-        const reply = await JobsSync.resolveJob(url, hint, { sourceUrl });
-        if (
-          reply?.state === "matched" &&
-          /^[a-f0-9]{24}$/.test(reply.job_id || "")
-        )
-          value = reply;
-      } catch {}
-      // A failed/offline lookup must not hide a later match for ten minutes.
+        reply = await JobsSync.resolveJob(url, hint, { sourceUrl });
+      } catch (error) {
+        if (error.code === "recovery_application_pause") throw error;
+      }
       JobsPrivateSession.assertCurrent(epoch);
-      if (value) resolved.set(key, { at: Date.now(), value, epoch });
-      return value;
+      return cacheResolution(key, reply, epoch);
     }
     async function rememberResolution(url, value, epoch) {
-      if (
-        value?.state !== "matched" ||
-        !/^[a-f0-9]{24}$/.test(value.job_id || "") ||
-        !Array.isArray(value.kinds)
-      )
-        return;
       const key = await jobDigest(url);
       JobsPrivateSession.assertCurrent(epoch);
-      if (key) resolved.set(key, { at: Date.now(), value, epoch });
-    }
-    async function bindResolved(tab, url, hint) {
-      const job = await remoteJob(url, hint);
-      // A posting listed in both pools is a real ambiguity; keep the fallback.
-      if (job?.kinds?.length !== 1) return null;
-      const record = await kindRecord(job.kinds[0], operations.get(tab.id));
-      if (!record?.profile) return null;
-      const value = await bind(tab.id, record, job.job_id, "resolved", url);
-      await remember(tab, value, job.job_id);
-      return value;
+      if (key && value) cacheResolution(key, value, epoch);
     }
     async function remember(tab, value, websiteJobId) {
       if (!tab?.url || !/^https?:/.test(tab.url)) return;
@@ -285,10 +294,16 @@ export function initializeTabProfiles() {
       if (id === undefined) return null;
       return inTab(id, () => ensureTab(sender, bindDefault, hostedSource));
     }
-    async function ensureTab(sender, bindDefault, hostedSource) {
+    async function ensureTab(sender, bindDefault, hostedSource = "") {
       const id = sender.tab.id;
       const operation = operations.get(id);
-      let value = await selected(id);
+      const saved = await JobsPrivateSession.readTab(id);
+      let value = /** @type {TabProfile | undefined} */ (
+        saved["profile_" + id]
+      );
+      const binding = /** @type {TabBinding | undefined} */ (
+        saved["jobsTabBinding:" + id]
+      );
       const tab = await chrome.tabs.get(id);
       if (!tab) throw Error("申请标签页已关闭，请重新打开岗位");
       // Read the website's optional metadata at the destination. Navigation is
@@ -302,12 +317,38 @@ export function initializeTabProfiles() {
         destination;
       let website = await websiteLink(url);
       const embedded = hostedSource ? null : await embeddedPosting(sender);
-      const authoritative = embedded?.sourceUrl
-        ? await remoteJob(embedded.url, website?.jobId, embedded.sourceUrl)
-        : (await remoteJob(url, website?.jobId)) ||
-          (embedded?.profileUrl &&
-            sender.tab.url === destination &&
-            (await remoteJob(embedded.profileUrl, website?.jobId)));
+      // Supply a redirect hint on the first lookup instead of querying the
+      // same URL twice. The server always checks direct identity first.
+      const hint =
+        website?.jobId ||
+        (value &&
+        bindDefault &&
+        binding?.jobKey &&
+        value?.selectionSource !== "manual" &&
+        binding.jobKey !== (await jobDigest(url))
+          ? binding.websiteJobId
+          : undefined);
+      let authoritative = embedded?.sourceUrl
+        ? await remoteJob(
+            embedded.url,
+            website?.jobId,
+            operation,
+            embedded.sourceUrl,
+          )
+        : await remoteJob(url, hint, operation);
+      if (
+        !authoritative &&
+        !embedded?.sourceUrl &&
+        embedded?.profileUrl &&
+        sender.tab.url === destination
+      ) {
+        const form = await remoteJob(
+          embedded.profileUrl,
+          website?.jobId,
+          operation,
+        );
+        if (form !== null) authoritative = form;
+      }
       if (authoritative)
         website = {
           jobId: authoritative.job_id,
@@ -315,7 +356,6 @@ export function initializeTabProfiles() {
             authoritative.kinds.length === 1 ? authoritative.kinds[0] : null,
           ambiguous: authoritative.kinds.length !== 1,
         };
-      const binding = value ? await metadata(id) : null;
       if (hostedSource) {
         if (
           value &&
@@ -344,26 +384,16 @@ export function initializeTabProfiles() {
       }
       // A tab outlives a job. Preserve manual choices and login/step redirects
       // within the same job, but an explicitly different job starts a new binding.
-      if (value && (!website || binding?.websiteJobId === website.jobId)) {
-        // Another listed posting opened in this tab without the website (not a
-        // login or step page of the bound one) gets its own pool when filling.
-        if (
-          bindDefault &&
-          !website &&
-          value.selectionSource !== "manual" &&
-          binding?.jobKey
-        ) {
-          const key = await jobDigest(url);
-          if (key && key !== binding.jobKey) {
-            const job = await remoteJob(url, binding.websiteJobId);
-            if (job && job.job_id !== binding.websiteJobId)
-              return (
-                (await bindResolved(tab, url, binding.websiteJobId)) || value
-              );
-          }
-        }
-        return value;
+      if (
+        authoritative === undefined &&
+        !website &&
+        !(value && binding?.jobKey && binding.jobKey === (await jobDigest(url)))
+      ) {
+        if (!bindDefault) return null;
+        throw Error("岗位匹配暂不可用，未选择默认 Profile，请稍后重试");
       }
+      if (value && (!website || binding?.websiteJobId === website.jobId))
+        return value;
       if (website) {
         // An explicit choice made in this tab for this very job survives a
         // browser restart; the website's pool is the default for everything else.
@@ -421,8 +451,6 @@ export function initializeTabProfiles() {
           url,
         );
       } else if (bindDefault) {
-        value = await bindResolved(tab, url);
-        if (value) return value;
         // Unknown to the website and the server: the Profile the owner last chose
         // by hand, never whichever job tab happened to be viewed last.
         const manual = data[MANUAL_DEFAULT]?.id
@@ -602,6 +630,7 @@ export function initializeTabProfiles() {
       const id = sender.tab?.id;
       if (id === undefined) return null;
       return inTab(id, async () => {
+        operations.get(id).newRound = begin;
         const value = await ensureTab(sender, begin);
         if (!value) return null;
         // Only a record fetched and synchronized in this operation is fresh.
@@ -643,7 +672,9 @@ export function initializeTabProfiles() {
         const summary = list.find((row) => row.id === value.id);
         const record = remote ? await readLatest() : null;
         if (
-          (record && !same(record.profile, value.profile)) ||
+          (record &&
+            (record.last_sync !== value.lastSync ||
+              !same(record.profile, value.profile))) ||
           (!remote && summary?.last_sync > value.lastSync)
         )
           throw Error(

@@ -67,6 +67,7 @@ export function failurePhase(root, error = null, review = false) {
   if (error?.code === "submission_pending") return "submission-unconfirmed";
   if (error?.code === "submission_confirmed") return "previously-confirmed";
   if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
+  if (error?.answerRequestFailed === true) return "plugin-error";
   if (review) return "ai-review";
   const { phase } = JobsControlFields.create(document, () => root).state();
   return [
@@ -85,6 +86,7 @@ export function failurePhase(root, error = null, review = false) {
 // message boundary as their sentence; a test pins each sentence to its code.
 /** @type {Array<[string, RegExp]>} */
 const profileFailures = [
+  ["lookup", /岗位匹配暂不可用/],
   ["unreachable", /无法获取最新 Profile/],
   ["deleted", /Profile 已删除/],
   ["unmatched", /未找到岗位对应的 Profile|请选择本页 Profile|多个资料身份/],
@@ -105,7 +107,13 @@ export function failureCause(phase, error) {
     )?.[0];
     return reason ? { reason } : undefined;
   }
-  if (error?.answerRequestFailed === true) return { reason: "ai_unavailable" };
+  if (error?.answerRequestFailed === true) {
+    if (error.answerFailure === "transport")
+      return { detail: "回答请求连接中断，点「准备本页回答」重试" };
+    if (["context_changed", "answer_invalid"].includes(error.answerFailure))
+      return { detail: message };
+    return { reason: "ai_unavailable" };
+  }
   if (phase !== "plugin-error") return undefined;
   return error?.reason
     ? { reason: error.reason }
@@ -181,6 +189,8 @@ export function reviewFailure(code) {
     answer_missing: "AI 没有返回这道题的有效回答，请重试。",
     answer_invalid: "AI 返回的答案无法用于这道题，请重试。",
     ai_unavailable: "AI 服务暂时不可用，请稍后重试。",
+    context_changed:
+      "页面或 Profile 未通过核对，已停止使用这次回答，请重新准备。",
     ai_rate_limited: "AI 调用额度暂时用完，请稍后重试。",
     unrecognized_question: "尚未获得可用回答，请补充或重试。",
     draft_unavailable: "文字草稿未生成，请重试。",

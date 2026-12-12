@@ -23,6 +23,7 @@ const matchRules = JSON.parse(
   ),
 );
 const profileReader = await readTestModule("source/content/shared/profiles.js");
+const answerWorker = await readTestModule("src/custom/automatic-background.js");
 const contract = await readTestModule("src/custom/profile-contract.js");
 const minimalProfile = {
   nameData: {},
@@ -520,7 +521,7 @@ for (const url of [
   );
 }
 
-test("popup retries a failed job lookup and upgrades a default binding when the server recovers", async () => {
+test("a failed job lookup never chooses the wrong default and the popup can recover", async () => {
   const h = setup({
     jobsManualProfileDefault: { id: "intern", at: Date.now() },
   });
@@ -532,8 +533,9 @@ test("popup retries a failed job lookup and upgrades a default binding when the 
   h.sync.resolveJob = async () => {
     throw Error("offline");
   };
-  await h.scope.ensure({ tab });
-  assert.equal(h.session.profile_20.id, "intern");
+  await assert.rejects(h.scope.context({ tab }, { refresh: true }), /岗位匹配/);
+  assert.equal(h.session.profile_20, undefined);
+  assert.deepEqual(h.reads, []);
   h.sync.resolveJob = async () => ({
     state: "matched",
     job_id: "b".repeat(24),
@@ -543,6 +545,49 @@ test("popup retries a failed job lookup and upgrades a default binding when the 
   assert.equal(view.data.kind, "newgrad");
   assert.equal(view.data.source, "resolved");
   assert.deepEqual(h.reloaded, []);
+});
+
+test("queued frame requests share a failed lookup but a later retry can recover immediately", async () => {
+  const h = setup();
+  const tab = {
+    id: 47,
+    url: "https://job-boards.greenhouse.io/fixture/jobs/7111111",
+  };
+  h.tabs.set(tab.id, tab);
+  let calls = 0;
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.sync.resolveJob = async () => {
+    calls++;
+    started.resolve();
+    await release.promise;
+    throw Error("timeout");
+  };
+  const first = h.scope.ensure({ tab }, false);
+  await started.promise;
+  const queued = Array.from({ length: 12 }, () =>
+    h.scope.context({ tab }, { refresh: true }),
+  );
+  release.resolve();
+  assert.equal(await first, null);
+  const results = await Promise.allSettled(queued);
+  assert(
+    results.every(
+      (result) =>
+        result.status === "rejected" && /岗位匹配/.test(result.reason.message),
+    ),
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(h.reads, []);
+  h.sync.resolveJob = async () => ({
+    state: "matched",
+    job_id: "a".repeat(24),
+    kinds: ["intern"],
+  });
+  assert.equal(
+    (await h.scope.context({ tab }, { refresh: true })).id,
+    "intern",
+  );
 });
 
 test("native context-menu open and a destination racing metadata registration select the right cached Profile without navigation APIs", async () => {
@@ -1233,12 +1278,26 @@ test("ambiguous or unknown pages use the last manual choice, whatever tab was vi
   const tab = { id: 73, url: "https://careers.example.com/jobs/1234567" };
   h.tabs.set(73, tab);
   assert.equal((await h.scope.ensure({ tab })).id, "intern");
+  let checks = 0;
   h.sync.resolveJob = async () => {
-    throw Error("offline");
+    checks++;
+    return { state: "unmatched" };
   };
-  const offline = { id: 74, url: "https://careers.example.com/jobs/7654321" };
-  h.tabs.set(74, offline);
-  assert.equal((await h.scope.ensure({ tab: offline })).id, "intern");
+  const unlisted = { id: 74, url: "https://careers.example.com/jobs/7654321" };
+  h.tabs.set(74, unlisted);
+  assert.equal(
+    (await h.scope.context({ tab: unlisted }, { refresh: true })).id,
+    "intern",
+  );
+  await h.scope.verify({ tab: unlisted });
+  await h.scope.verify({ tab: unlisted });
+  assert.equal(checks, 1);
+  await h.scope.context({ tab: unlisted }, { refresh: true });
+  assert.equal(
+    checks,
+    2,
+    "an unmatched result does not mask a newly listed posting",
+  );
 });
 
 test("another listed posting opened in the same tab is rebound when filling starts", async () => {
@@ -1268,6 +1327,129 @@ test("another listed posting opened in the same tab is rebound when filling star
   assert.equal(value.id, "intern");
   assert.equal(h.session["jobsTabBinding:2"].websiteJobId, second);
 });
+
+for (const change of [
+  "metadata",
+  "profile",
+  "version",
+  "facts",
+  "attachment",
+  "connection",
+  "server-version",
+])
+  test(`late posting match during an answer checks the actual Profile inputs: ${change}`, async () => {
+    const h = setup();
+    const tab = {
+      id: 89,
+      url: "https://jobs.lever.co/fixture/11111111-0000-4444-9999-123456789abc/apply",
+    };
+    h.tabs.set(tab.id, tab);
+    const sender = {
+      tab,
+      frameId: 0,
+      id: "jobs",
+      url: tab.url,
+      documentId: "same-form",
+    };
+    const initial = await h.scope.context(sender, { refresh: true });
+    assert.equal(initial.id, "ng");
+    assert.equal(h.session.profile_89.selectionSource, "default");
+    let listener,
+      calls = 0;
+    h.chrome.runtime.onMessage.addListener = (fn) => (listener = fn);
+    h.chrome.tabs.sendMessage = async () => ({ active: true, url: tab.url });
+    const usage = {
+      fieldCount: 2,
+      cacheHits: 0,
+      modelFields: 2,
+      modelCalls: 1,
+    };
+    const fields = ["one", "two"].map((fieldId) => ({
+      fieldId,
+      type: "text",
+      required: true,
+      question: fieldId,
+    }));
+    h.sync.generateAnswer = async () => {
+      calls++;
+      if (change === "server-version") throw Error("本页 Profile 版本不可用");
+      if (change === "version") h.cloud.ng.last_sync = "2026-09-30T02:00:00Z";
+      if (change === "facts")
+        h.cloud.ng.profile.employmentData.sponsorship = false;
+      if (change === "attachment")
+        h.cloud.ng.profile.resumeData.resumeBase64 = "bmV3";
+      // Another status reader learned the listed posting as the service
+      // replied. verify() now rebinds this tab through the real resolver.
+      await h.scope.rememberResolution(
+        tab.url,
+        {
+          state: "matched",
+          job_id: "a".repeat(24),
+          kinds: [change === "profile" ? "intern" : "newgrad"],
+        },
+        h.privateSession.epoch,
+      );
+      if (change === "connection") await h.privateSession.clear();
+      return {
+        answerUsage: usage,
+        answerTimings: { modelMs: 42 },
+        answers: fields.map(({ fieldId }) => ({
+          fieldId,
+          kind: "answer",
+          value: "Synthetic",
+        })),
+      };
+    };
+    const context = vm.createContext({
+      chrome: h.chrome,
+      URL,
+      setTimeout,
+      clearTimeout,
+      JobsProfileAnswers: {
+        signature: JSON.stringify,
+        today: () => "2030-01-01",
+      },
+      JobsTabProfiles: h.scope,
+      JobsPrivateSession: h.privateSession,
+      JobsSync: h.sync,
+    });
+    vm.runInContext(answerWorker, context);
+    const reply = await new Promise((resolve) =>
+      listener(
+        {
+          type: "jobs:auto-answers",
+          fields,
+          profileStamp: JSON.stringify(initial.profile),
+        },
+        sender,
+        resolve,
+      ),
+    );
+    assert.equal(calls, 1);
+    if (change === "server-version" || change === "connection") {
+      assert.equal(reply.data, undefined);
+      assert.equal(reply.answerFailure, "context_changed");
+      assert.match(
+        reply.error,
+        change === "connection" ? /连接已改变/ : /版本不可用/,
+      );
+      return;
+    }
+    assert.equal(h.session.profile_89.selectionSource, "resolved");
+    assert.deepEqual(h.reloaded, []);
+    if (change === "metadata") {
+      assert.equal(reply.error, undefined);
+      assert.equal(reply.data.answers.length, 2);
+      assert.equal(reply.data.profileId, initial.id);
+      assert.equal(reply.data.profileVersion, initial.revision);
+    } else {
+      assert.equal(reply.data, undefined);
+      assert.match(reply.error, /Profile 已改变/);
+      assert.equal(reply.answerFailure, "context_changed");
+      assert.equal(reply.answerUsage.modelCalls, 1);
+      assert.equal(reply.answerTimings.modelMs, 42);
+    }
+  });
 
 test("a linked Avature requisition binds the originating Jobs posting's Profile", async () => {
   const h = setup();
@@ -1336,17 +1518,16 @@ test("48 simultaneous filling rounds wait on one live download per Profile", asy
     h.tabs.set(tab.id, tab);
     await h.scope.select(tab.id, h.cloud[profileId(tab)]);
   }
-  // Each already-bound tab has completed its async posting lookup when it
-  // checks its binding metadata. Hold both network responses past that point.
+  // Hold both Profile downloads until all 48 posting reads have completed.
+  // Reading local binding metadata can happen before the posting lookup.
   const arrived = new Set();
   const allBound = Promise.withResolvers();
-  const get = h.chrome.storage.session.get;
-  h.chrome.storage.session.get = async (key) => {
-    if (typeof key === "string" && key.startsWith("jobsTabBinding:")) {
-      arrived.add(key);
-      if (arrived.size === tabs.length) allBound.resolve();
-    }
-    return get(key);
+  const resolve = h.sync.resolveJob;
+  h.sync.resolveJob = async (url) => {
+    const result = await resolve(url);
+    arrived.add(url);
+    if (arrived.size === tabs.length) allBound.resolve();
+    return result;
   };
   const downloads = Promise.withResolvers();
   const read = h.sync.profileRequest;

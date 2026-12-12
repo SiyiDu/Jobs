@@ -1687,6 +1687,56 @@ test("fresh safety lookups do not share any earlier request, including another s
   }
 });
 
+test("a burst shares one bounded recovery from a transient posting timeout", async () => {
+  let attempts = 0;
+  const h = harness(connected(), async () => {
+    if (!attempts++) throw new DOMException("signal timed out", "TimeoutError");
+    return Response.json({
+      state: "matched",
+      job_id: "c".repeat(24),
+      kinds: ["intern"],
+    });
+  });
+  const results = await Promise.all(
+    Array.from({ length: 24 }, () => h.api.resolveJob(url)),
+  );
+  assert.equal(attempts, 2);
+  assert(results.every((row) => row.job_id === "c".repeat(24)));
+  assert.equal(h.requests[0].options.body, h.requests[1].options.body);
+  assert.notEqual(h.requests[0].options.signal, h.requests[1].options.signal);
+});
+
+test("a temporary gateway failure can recover, but an authorization refusal cannot retry", async () => {
+  for (const status of [503, 401, 403, 400]) {
+    const h = harness(connected(), async () =>
+      h.requests.length === 1
+        ? Response.json({}, { status })
+        : Response.json({ state: "unmatched" }),
+    );
+    if (status === 503) {
+      assert.equal((await h.api.resolveJob(url)).state, "unmatched");
+      assert.equal(h.requests.length, 2);
+    } else {
+      await assert.rejects(h.api.resolveJob(url), /无法核对/);
+      assert.equal(h.requests.length, 1);
+    }
+  }
+});
+
+test("a connection switch during backoff cancels the old read", async () => {
+  const h = harness(connected(), async () =>
+    Response.json({}, { status: 502 }),
+  );
+  const waiting = Promise.withResolvers();
+  h.context.setTimeout = (resume) => waiting.resolve(resume);
+  const result = h.api.resolveJob(url);
+  const resume = await waiting.promise;
+  await h.clearSession();
+  resume();
+  await assert.rejects(result, /连接已改变/);
+  assert.equal(h.requests.length, 1);
+});
+
 for (const submitted of [true, false])
   test(`real submission worker reads the current ${submitted ? "submitted" : "unsubmitted"} state while an older identity response is pending`, async () => {
     const gate = Promise.withResolvers(),
@@ -1995,6 +2045,32 @@ test("an unknown service response cannot authorize a final click", async () => {
   assert.match((await h.prepare()).error, /无法核对/);
   assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
 });
+
+for (const recovery of ["offline", "submitted", "clear"])
+  test(`the final posting check after timeout still respects the latest submission state: ${recovery}`, async () => {
+    let attempts = 0;
+    const h = await submissionAliases({}, () => {
+      if (++attempts === 1 || recovery === "offline")
+        throw new DOMException("signal timed out", "TimeoutError");
+      return {
+        state: "matched",
+        application: { submitted: recovery === "submitted", confirmed: true },
+        identity_job_keys: workdayKeys,
+      };
+    });
+    const result = await h.prepare();
+    assert.equal(attempts, 2);
+    if (recovery === "clear") {
+      assert.equal(result.error, undefined);
+      assert.equal(Object.keys(h.local().jobsSubmissionGuardsV1).length, 1);
+    } else {
+      assert.match(
+        result.error,
+        recovery === "offline" ? /岗位匹配超时/ : /已有提交记录/,
+      );
+      assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
+    }
+  });
 
 test("different job hints and changed connection epochs cannot share a lookup", async () => {
   const gate = Promise.withResolvers();

@@ -843,26 +843,39 @@ test("synchronous adapter completion can close the submission status", async () 
   }
 });
 
-test("a delayed parent-form callback after AI failure does not retry the same questions", async () => {
-  const h = setup();
-  try {
-    await h.wrapped.getProfile();
-    const task = h.run();
-    await until(() => h.requests.length === 1);
-    h.requests[0].resolve({ error: "Provider unavailable" });
-    await task;
-    assert.equal(h.phases.at(-1), "ai-review");
-    assert.equal(h.w.JobsAIReview.pending(), true);
-    assert(h.w.document.querySelector('[data-jobs-ai-review="needs-input"]'));
-    h.wrapped.setMessage("complete-manually");
-    await delay(30);
-    assert.equal(h.requests.length, 1);
-    assert.equal(h.phases.at(-1), "ai-review");
-    assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
+for (const [response, phase, reason] of [
+  [{ error: "Provider unavailable" }, "plugin-error", "ai_unavailable"],
+  [
+    {
+      error: "等待 Luna 时本页 Profile 已改变",
+      answerFailure: "context_changed",
+    },
+    "profile-unavailable",
+    "changed",
+  ],
+])
+  test(`a delayed parent-form callback preserves ${reason} without retrying or claiming there is an answer to confirm`, async () => {
+    const h = setup();
+    try {
+      await h.wrapped.getProfile();
+      const task = h.run();
+      await until(() => h.requests.length === 1);
+      h.requests[0].resolve(response);
+      await task;
+      assert.equal(h.phases.at(-1), phase);
+      assert.equal(h.metadata.at(-1)?.reason, reason);
+      assert.equal(h.w.JobsAIReview.pending(), true);
+      assert(h.w.document.querySelector('[data-jobs-ai-review="needs-input"]'));
+      h.wrapped.setMessage("complete-manually");
+      await delay(30);
+      assert.equal(h.requests.length, 1);
+      assert.equal(h.phases.at(-1), phase);
+      assert.equal(h.metadata.at(-1)?.reason, reason);
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
 
 test("human verification completion and expiration refresh status without continuing or submitting", async () => {
   const h = setup(

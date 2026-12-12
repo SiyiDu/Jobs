@@ -25,9 +25,9 @@ const unansweredGroups = Object.freeze({
     ai_unavailable: "AI 暂不可用",
     ai_rate_limited: "AI 额度暂用完",
     answer_missing: "AI 没有返回答案",
-    answer_invalid: "AI 答案不可用",
     draft_unavailable: "草稿未生成",
   },
+  请核对题目或选项后重试: { answer_invalid: "AI 答案不可用" },
   "控件未适配，手动填": { unsupported_control: "控件类型待适配" },
   "网页没收下，到网页检查": {
     control_failure: "写入或回读失败",

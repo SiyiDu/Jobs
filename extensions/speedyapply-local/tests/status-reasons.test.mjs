@@ -70,6 +70,7 @@ test("each Profile refusal the plugin raises is shown as its own situation", asy
   const thrown = {
     "src/custom/tab-profiles.js": {
       "无法获取最新 Profile，已暂停填写；请检查连接后重试": "unreachable",
+      "岗位匹配暂不可用，未选择默认 Profile，请稍后重试": "lookup",
       "本页 Profile 已删除或不可用，请重新选择资料": "deleted",
       "未找到岗位对应的 Profile，请选择资料后再填写": "unmatched",
       "恢复的申请页有多个资料身份，请在本页确认 Profile 后再填写": "unmatched",

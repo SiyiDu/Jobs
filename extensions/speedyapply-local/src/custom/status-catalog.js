@@ -143,6 +143,7 @@ const reasonTexts = {
     upload_failed: "简历上传失败，在网页手动上传",
   },
   "profile-unavailable": {
+    lookup: "未能核对岗位，点「准备本页回答」重试",
     unreachable: "读不到 Profile，点「准备本页回答」",
     deleted: "Profile 已删除，重新选一个",
     unmatched: "没找到这个岗位的 Profile，选一个",

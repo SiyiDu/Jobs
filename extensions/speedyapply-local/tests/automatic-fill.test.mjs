@@ -1034,6 +1034,60 @@ test("explicitly restarting autofill can recover a failed AI request without rel
   }
 });
 
+for (const [answerFailure, error, expected, phase] of [
+  [
+    "context_changed",
+    "等待 Luna 时本页 Profile 已改变",
+    "context_changed",
+    "profile-unavailable",
+  ],
+  [
+    "context_changed",
+    "申请文档已变化，请重新开始",
+    "context_changed",
+    "plugin-error",
+  ],
+  ["ai_unavailable", "Provider failed", "ai_unavailable", "plugin-error"],
+  ["transport", "signal timed out", "other", "plugin-error"],
+  ["answer_invalid", "回答与问题不匹配", "answer_invalid", "plugin-error"],
+])
+  test(`failed answers show their actual cause on both required questions: ${error}`, async () => {
+    const h = setup(
+      "<label>First pending<input required></label><label>Second pending<input required></label>",
+      async () => assert.fail("unexpected request"),
+    );
+    try {
+      const original = h.w.chrome.runtime.sendMessage;
+      h.w.chrome.runtime.sendMessage = async (message) =>
+        message.type === "jobs:auto-answers"
+          ? { error, answerFailure }
+          : original(message);
+      const states = [];
+      assert.equal(
+        await h.run({
+          action: "fill",
+          setMessage: (...state) => states.push(state),
+        }),
+        false,
+      );
+      const root = h.w.document.querySelector("form");
+      const book = h.w.JobsFormPipeline.ledgerFor(root);
+      for (const input of root.querySelectorAll("input")) {
+        assert.equal(book.peek(input).reason, expected);
+        assert.equal(input.value, "");
+      }
+      const [last, cause] = states.at(-1);
+      assert.equal(last, phase);
+      assert.equal(
+        cause?.reason === "ai_unavailable",
+        answerFailure === "ai_unavailable",
+      );
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
+
 test("a failed AI batch exposes every required gap even when another review card already exists", async () => {
   const h = setup(
     '<label>Existing gap<input id="existing" required></label><label>First pending<input id="first" required></label><label>Second pending<input id="second" required></label>',

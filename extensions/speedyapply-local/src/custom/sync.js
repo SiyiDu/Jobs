@@ -806,8 +806,38 @@ export function initializeSync() {
         throw Error(result?.error || fallback);
       return result;
     }
-    // Profile facts and saved answers must both arrive before a tab can fill.
-    // Retry only reads, within the same connection, on transient failures.
+    // Both Profile GETs and the posting lookup (a POST with a private URL in
+    // the body) are reads. Never retry an action or cross a connection change.
+    async function readJson(path, options, epoch, timeout, retries, decode) {
+      for (let attempt = 0; ; attempt++) {
+        JobsPrivateSession.assertCurrent(epoch);
+        const signal = AbortSignal.timeout(timeout);
+        let response;
+        try {
+          response = await fetch(ORIGIN + path, { ...options, signal });
+          JobsPrivateSession.assertCurrent(epoch);
+          const result = await decode(response);
+          JobsPrivateSession.assertCurrent(epoch);
+          return result;
+        } catch (error) {
+          const transient =
+            response?.ok || !response
+              ? signal.aborted ||
+                ["TimeoutError", "TypeError"].includes(error.name)
+              : [408, 500, 502, 503, 504].includes(response.status);
+          if (
+            attempt >= retries ||
+            !transient ||
+            error.code === "recovery_application_pause"
+          )
+            throw error;
+          JobsPrivateSession.assertCurrent(epoch);
+          await new Promise((resolve) =>
+            setTimeout(resolve, 500 * (attempt + 1) + Math.random() * 250),
+          );
+        }
+      }
+    }
     async function profileJson(path, method, body, token, fallback, epoch) {
       const options = {
         method,
@@ -819,34 +849,14 @@ export function initializeSync() {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
       };
-      for (let attempt = 0; ; attempt++) {
-        JobsPrivateSession.assertCurrent(epoch);
-        const signal = AbortSignal.timeout(20000);
-        let response;
-        try {
-          response = await fetch(ORIGIN + path, { ...options, signal });
-          const result = await profileResult(response, token, fallback, epoch);
-          JobsPrivateSession.assertCurrent(epoch);
-          return result;
-        } catch (error) {
-          const transient =
-            response?.ok || !response
-              ? signal.aborted ||
-                ["TimeoutError", "TypeError"].includes(error.name)
-              : [408, 500, 502, 503, 504].includes(response.status);
-          if (
-            method !== "GET" ||
-            attempt >= 2 ||
-            !transient ||
-            error.code === "recovery_application_pause"
-          )
-            throw error;
-          JobsPrivateSession.assertCurrent(epoch);
-          await new Promise((resolve) =>
-            setTimeout(resolve, 500 * (attempt + 1)),
-          );
-        }
-      }
+      return readJson(
+        path,
+        options,
+        epoch,
+        20000,
+        method === "GET" ? 2 : 0,
+        (response) => profileResult(response, token, fallback, epoch),
+      );
     }
     async function profileRequest(payload) {
       const epoch = JobsPrivateSession.epoch;
@@ -945,10 +955,12 @@ export function initializeSync() {
       return result;
     }
     async function generateAnswer(payload, retryStoredFailure = true) {
+      const epoch = JobsPrivateSession.epoch;
       await ready;
       const state = await serial(read);
+      JobsPrivateSession.assertCurrent(epoch);
       if (!state.profileToken || state.disabled)
-        throw Error("Luna 未连接 jobs 服务器");
+        throw Error("个人资料连接不可用，请打开 jobs 网站恢复连接");
       const {
         profile: unusedProfile,
         responseContext: unusedLegacyContext,
@@ -979,6 +991,7 @@ export function initializeSync() {
         b.toString(16).padStart(2, "0"),
       ).join("");
       const task = await serial(async () => {
+        JobsPrivateSession.assertCurrent(epoch);
         const tasks =
           /** @type {Record<string,import('./sync-types').AnswerTask>} */ (
             (await chrome.storage.session.get("jobsAnswerTasksV1"))
@@ -994,8 +1007,8 @@ export function initializeSync() {
       });
       const request = async (method) => {
         for (let attempt = 0; ; attempt++) {
-          const epoch = JobsPrivateSession.epoch;
           const active = await serial(read);
+          JobsPrivateSession.assertCurrent(epoch);
           if (active.disabled || active.profileToken !== state.profileToken)
             throw Error("个人资料连接已改变，请重新开始");
           let response;
@@ -1021,6 +1034,7 @@ export function initializeSync() {
           } catch (error) {
             if (attempt >= 2) throw error;
           }
+          JobsPrivateSession.assertCurrent(epoch);
           if (response?.status === 503)
             await checkRecoveryPause(response, epoch);
           // Older servers reject newer request fields before creating an
@@ -1074,6 +1088,7 @@ export function initializeSync() {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         result = await request("GET");
       }
+      JobsPrivateSession.assertCurrent(epoch);
       const interrupted = result.result?.answers?.some(
         (answer) => answer.interruptionReason === "ai_unavailable",
       );
@@ -1142,22 +1157,36 @@ export function initializeSync() {
       return task;
     }
     async function resolveJobRequest(body, token, epoch) {
-      const response = await fetch(ORIGIN + "/api/extension/resolve", {
+      const options = {
         method: "POST",
-        credentials: "omit",
+        credentials: /** @type {const} */ ("omit"),
         headers: {
           "X-Jobs-Protocol": "2",
           "Content-Type": "application/json",
           Authorization: "Bearer " + token,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
-      });
-      JobsPrivateSession.assertCurrent(epoch);
-      await checkRecoveryPause(response, epoch);
-      const result = response.ok ? await response.json() : null;
-      JobsPrivateSession.assertCurrent(epoch);
-      return result;
+      };
+      try {
+        return await readJson(
+          "/api/extension/resolve",
+          options,
+          epoch,
+          8000,
+          1,
+          async (response) => {
+            await checkRecoveryPause(response, epoch);
+            if (!response.ok) throw Error("无法核对岗位和投递记录，请稍后重试");
+            return response.json();
+          },
+        );
+      } catch (error) {
+        if (error.code === "recovery_application_pause") throw error;
+        JobsPrivateSession.assertCurrent(epoch);
+        if (error.name === "TimeoutError")
+          throw Error("岗位匹配超时，暂时无法核对投递记录，请稍后重试");
+        throw error;
+      }
     }
     /** @param {string} url @param {string} title @param {string=} hint
      * @param {(()=>Promise<string|undefined>)=} verify */

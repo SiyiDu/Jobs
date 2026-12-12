@@ -9,6 +9,7 @@ import {
   bindAnswerEvidence,
 } from "./answer-proof.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
+import { JobsPrivateSession } from "./private-session.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsSync } from "./sync.js";
@@ -19,12 +20,22 @@ export function initializeAutomaticBackground() {
   initialized = true;
   (() => {
     const requests = new Map();
+    // Re-resolving the same posting can change timestamp and selectionSource.
+    // Neither is an input to an answer. Facts, version and attachment are.
+    const answerProfile = (value) =>
+      stableStringify([
+        value?.id,
+        value?.lastSync,
+        value?.profile,
+        value?.resumeRef,
+      ]);
     async function context(sender, { postingDetails = false } = {}) {
+      const epoch = JobsPrivateSession.epoch;
       sender = await applicationSender(sender);
       if (!sender) throw Error("申请页面已变化，请重新开始");
       const bound = await JobsTabProfiles.verify(sender);
       if (!bound) throw Error("本页 Profile 不可用");
-      const snapshot = stableStringify(bound),
+      const snapshot = answerProfile(bound),
         frameId = sender.frameId || 0,
         tab = await chrome.tabs.get(sender.tab.id);
       if (frameId > 0 && !sender.documentId)
@@ -72,6 +83,7 @@ export function initializeAutomaticBackground() {
         if (live.url !== tab.url) throw Error("等待 AI 时申请页面已变化");
         if (sender.documentId && (await documentUrl()) !== url)
           throw Error("申请文档已变化，请重新开始");
+        JobsPrivateSession.assertCurrent(epoch);
       };
       const cached =
         /** @type {{appUrl:string,title:string,description:string}|undefined} */ (
@@ -87,6 +99,7 @@ export function initializeAutomaticBackground() {
           : null;
       const posting = postingDetails ? await oracleAnswerPosting(url) : null;
       if (posting) await current();
+      JobsPrivateSession.assertCurrent(epoch);
       return {
         bound,
         job: posting
@@ -96,8 +109,9 @@ export function initializeAutomaticBackground() {
         // and answer requests; current() still verifies the exact form URL.
         url: icimsFormJobUrl({ ...sender, url, tab }) || url,
         async verify() {
+          JobsPrivateSession.assertCurrent(epoch);
           const after = await JobsTabProfiles.verify(sender);
-          if (stableStringify(after) !== snapshot)
+          if (answerProfile(after) !== snapshot)
             throw Error("等待 Luna 时本页 Profile 已改变");
           await current();
         },
@@ -144,6 +158,8 @@ export function initializeAutomaticBackground() {
       )
         return;
       const accountConsent = message.type === "jobs:account-consents";
+      let failure = "context_changed",
+        completed;
       const run = async () => {
         if (sender.id !== chrome.runtime.id || !sender.tab?.id)
           throw Error("Application tab required");
@@ -203,6 +219,7 @@ export function initializeAutomaticBackground() {
                 }),
               )
             : message.fields;
+          failure = "ai_unavailable";
           const result = await JobsSync.generateAnswer({
             answerProtocol: accountConsent
               ? UNREVIEWED_ANSWER_PROTOCOL
@@ -229,7 +246,10 @@ export function initializeAutomaticBackground() {
             ).slice(0, 500),
             jobDescription: String(job?.description || "").slice(0, 18000),
           });
+          completed = result;
+          failure = "context_changed";
           await operation.verify();
+          failure = "answer_invalid";
           const answers = result?.answers?.map((answer) => {
             const field = fields.find(
               (field) => field.fieldId === answer.fieldId,
@@ -250,12 +270,21 @@ export function initializeAutomaticBackground() {
       };
       run().then(
         (data) => reply({ data }),
-        (error) =>
+        (error) => {
+          const message = String(error.message || error).slice(0, 600);
+          if (failure === "ai_unavailable") {
+            if (/Profile|个人资料连接|连接已改变/.test(message))
+              failure = "context_changed";
+            else if (["TimeoutError", "TypeError"].includes(error.name))
+              failure = "transport";
+          }
           reply({
-            error: String(error.message || error).slice(0, 600),
-            answerUsage: error.answerUsage,
-            answerTimings: error.answerTimings,
-          }),
+            error: message,
+            answerFailure: error.answerFailure || failure,
+            answerUsage: completed?.answerUsage || error.answerUsage,
+            answerTimings: completed?.answerTimings || error.answerTimings,
+          });
+        },
       );
       return true;
     });

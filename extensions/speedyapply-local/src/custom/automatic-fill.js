@@ -374,7 +374,9 @@ export function initializeAutomaticFill() {
           )
             return;
           if (needsReview()) {
-            publish("ai-review");
+            // A failed batch can leave manual input cards with no answer to
+            // confirm. A delayed adapter event must not erase the reason.
+            if (!lastRun?.requestFailed) publish("ai-review");
             return;
           }
           if (transitionPhases.has(page.phase) && stoppedPhases.has(message))
@@ -1482,10 +1484,18 @@ export function initializeAutomaticFill() {
             (usage) => note("auto_answer_batch", null, JSON.stringify(usage)),
           ).catch(async (error) => {
             await binding();
+            const reason = error.answerFailure;
             for (const previous of submitted) {
               if (!previous.field.required) continue;
               const row = await unchanged(previous.row, previous.shape);
-              if (row) leave(row, "ai_unavailable");
+              if (row) {
+                if (reason === "transport")
+                  leave(row, "other", {
+                    failure: true,
+                    reason: "回答请求连接中断，请重试。",
+                  });
+                else leave(row, reason);
+              }
             }
             throw Object.assign(error, { answerRequestFailed: true });
           });
