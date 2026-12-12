@@ -282,6 +282,10 @@ class ExtensionSync:
             with self.store.connect(True) as c:
                 link(c, url)
         with looking() as c:
+            # Read aliases, listing and submission history from one snapshot.
+            # An alias learned concurrently must not split a guard lookup.
+            if not c.in_transaction:
+                c.execute('BEGIN')
             ids, method = resolve(c, url, hint)
             dover = dover_identity.route(url)
             possible_attempt = bool(dover and dover_identity.attempted(c).get(dover[1], set()) - set(ids))

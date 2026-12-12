@@ -29,9 +29,12 @@ def legacy_key(key):
 def legacy_map(c):
     if c is None:
         return {}
-    return {r[0]: legacy_key(r[0]) for r in c.execute(
-        "SELECT job_key FROM jobs WHERE job_key LIKE '%comeet.%' UNION SELECT job_key FROM applications WHERE job_key LIKE '%comeet.%'"
-    ) if legacy_key(r[0]) != r[0]}
+    # Binary key ranges use the posting indexes, unlike a leading wildcard.
+    start = '["comeet.'
+    return {raw: target for table in ('jobs', 'applications')
+            for raw, in c.execute(f'SELECT job_key FROM {table} WHERE job_key BETWEEN ? AND ?',
+                                  (start, start + '\uffff'))
+            if (target := legacy_key(raw)) != raw}
 
 
 def source_parts(raw):
@@ -57,7 +60,9 @@ def source_bindings(c):
     if c is None or not c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         return []
     bindings = []
-    for row in c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases'):
+    start = '["comeet.com","comeet",'
+    for row in c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases WHERE canonical_key BETWEEN ? AND ?',
+                         (start, start + '\uffff')):
         parts = source_parts(row[0])
         try:
             official = json.loads(row[1])

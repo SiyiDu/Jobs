@@ -85,6 +85,25 @@ def job_index(c):
     return index
 
 
+def posting_ids(c, key):
+    """Look up one canonical group in the same transaction as its caller.
+
+    The full index belongs to bulk jobs such as ingestion. A tab only needs
+    the reviewed raw keys for *its* posting, including archived URL formats.
+    """
+    from .verified_postings import equivalent_keys
+    if not key:
+        return set()
+    # Never lose the direct match (and its submission guard) to incomplete
+    # alias metadata. identity_job_keys still validates the exported group.
+    keys = tuple({key, *equivalent_keys(key, c)})
+    marks = ','.join('?' for _ in keys)
+    return {row[0] for row in c.execute(f'''SELECT id,job_key FROM jobs
+        WHERE job_key IN ({marks}) AND NOT EXISTS (
+            SELECT 1 FROM job_aliases a WHERE a.alias_id=jobs.id)''', keys)
+        if canonical_key(row[1], c) == key}
+
+
 def identity_job_keys(c, ids, url):
     """Read-only raw keys for one resolved, reviewed posting identity.
 
@@ -203,8 +222,7 @@ def resolve(c, url, hint=None):
 
     Returns (job_ids, method): method is 'url', 'hint' or None.
     """
-    index = job_index(c)
-    ids = index.get(posting_key(url, c), set()) if posting_key(url, c) else set()
+    ids = posting_ids(c, posting_key(url, c))
     if ids: return sorted(ids), 'url'
     if not hint or not re.fullmatch(r'[a-f0-9]{24}', hint): return [], None
     alias = c.execute('SELECT canonical_id FROM job_aliases WHERE alias_id=?', (hint,)).fetchone() \
@@ -221,7 +239,8 @@ def resolve(c, url, hint=None):
     except ValueError:
         return [], None
     group = set()
-    for u in urls: group |= index.get(posting_key(u, c), set())
+    for key in {posting_key(u, c) for u in urls}:
+        group.update(posting_ids(c, key))
     return sorted(group or {target}), 'hint'
 
 

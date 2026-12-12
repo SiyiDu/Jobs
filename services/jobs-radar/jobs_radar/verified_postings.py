@@ -57,14 +57,18 @@ def _has_dynamic(c):
 
 
 def canonical_key(key, c=None):
-    from .comeet_identity import legacy_key, source_bindings, source_variant
+    from .comeet_identity import legacy_key, source_bindings, source_parts, source_variant
     if c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         row = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (key,)).fetchone()
         if row:
             return row[0]
     if target := oracle_key(key):
         return target
-    original = _CANONICAL.get(key, legacy_key(source_variant(key, source_bindings(c))))
+    # Only a single-uid source can use a verified Comeet embedding. Never
+    # enumerate the registry while checking unrelated fields or postings.
+    parts = source_parts(key)
+    original = source_variant(key, source_bindings(c)) if parts and len(parts[1]) == 1 else key
+    original = _CANONICAL.get(key, legacy_key(original))
     if key and _has_dynamic(c):
         row = c.execute('SELECT canonical_key FROM workday_postings WHERE raw_key IN (?,?) ORDER BY raw_key=? DESC LIMIT 1',
                         (key, original, key)).fetchone()

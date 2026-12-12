@@ -7,7 +7,7 @@ import secrets
 import time
 from pathlib import Path
 from functools import wraps
-from .async_work import WriteBehind, run_outside, run_read, run_sync, worker
+from .async_work import WriteBehind, run_lookup, run_outside, run_read, run_sync, worker
 
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from .board import Board
@@ -276,13 +276,13 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     # Which job a page belongs to is read. A posting the service has to look
     # up outside, or a page with something new to record, takes its own turn.
     @api.route('/api/extension/resolve', ['POST'], receipt_access, ResolveRequest, max_bytes=4000,
-               worker_for=lambda _: run_read)
+               worker_for=lambda _: run_lookup)
     async def extension_resolve(request, payload, device):
         from .smartrecruiters_identity import ensure, target
         if target(payload.url):
             await run_outside(ensure, store, payload.url)
         body = payload.model_dump(exclude_none=True)
-        found = await run_read(extension.resolve, body, reading=True)
+        found = await run_lookup(extension.resolve, body, reading=True)
         return found if found is not None else await run_sync(extension.resolve, body)
 
     @api.route('/api/extension/disconnect', ['POST'], owner_write, DeviceRequest, max_bytes=1000)

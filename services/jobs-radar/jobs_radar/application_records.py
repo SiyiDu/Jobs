@@ -9,7 +9,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 from datetime import datetime, timezone
-from .job_match import job_key, posting_key, job_index
+from .job_match import job_key, posting_key, job_index, posting_ids
 from .verified_postings import canonical_key, equivalent_keys
 from .profiles import ProfileConflict
 from .application_kind import resolve as application_kind, KINDS
@@ -263,7 +263,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
         if migration:
             ids={r['id'] for r in c.execute('SELECT id FROM jobs WHERE job_key=? AND id NOT IN (SELECT alias_id FROM job_aliases)',(key,))} if key else set()
         else:
-            ids=job_index(c).get(key,set()) if key else set()
+            ids=posting_ids(c,key)
         if len(ids)>1:
             from .job_duplicates import preferred_job
             jid=preferred_job(c,ids)
