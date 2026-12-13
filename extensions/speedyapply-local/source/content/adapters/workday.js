@@ -563,23 +563,34 @@ async function workdayFillLanguages(languages) {
   )
     return;
   for (const [index, entry] of languages.entries()) {
-    const section = `//div[@data-automation-id='language-${index + 1}' or @aria-labelledby='Languages-${index + 1}-panel']`;
+    if (!entry.language?.trim()) continue;
+    const number = index + 1;
+    const section = `//div[@aria-labelledby='Language-${number}-panel' or @aria-labelledby='Languages-${number}-panel' or @data-automation-id='language-${number}']`;
     if (!jobsFindXPath(section))
       await workdayAddRepeatedSection(
         `//button[(contains(@aria-label, 'Add') or contains(@aria-label, 'Add Another')) and contains(@aria-label, 'Language') and not(@disabled)] | //div[@aria-labelledby='Languages-section']//button[@data-automation-id='add-button']`,
         section,
       );
+    const language = () =>
+      jobsFindXPath(
+        `${section}//button[@data-automation-id='language' or @name='language']`,
+      );
     await JobsFormPipeline.bind([
       {
         name: `language-${index}`,
-        find: () =>
-          JobsWorkdayControls.listbox(
-            jobsFindXPath(
-              `${section}//button[@data-automation-id='language' or @name='language']`,
-            ),
-          ),
+        find: () => JobsWorkdayControls.listbox(language()),
         answer: JobsProfileAnswers.literalSpec("known-answer", entry.language),
       },
+    ]);
+    // An existing row can hold a different language than the Profile row.
+    const selected = language();
+    if (
+      !selected ||
+      String(JobsWorkdayControls.value(selected)).toLowerCase() !==
+        entry.language.trim().toLowerCase()
+    )
+      continue;
+    await JobsFormPipeline.bind([
       {
         name: `language-${index}-native`,
         find: `${section}//input[@data-automation-id="nativeLanguage" or @name="native"]`,
@@ -587,9 +598,9 @@ async function workdayFillLanguages(languages) {
       },
     ]);
     if (!entry.proficiency && entry.fluent !== true) continue;
-    // One proficiency list per skill (reading, speaking, writing...).
+    // One list per skill, in row order. Workday may use opaque skill IDs.
     const level = (skill) =>
-      `${section}//button[@data-automation-id="languageProficiency-${skill}"] | (${section}//button[contains(@id,'language') and not(@name='language')])[${skill + 1}]`;
+      `(${section}//button[not(@name='language' or @data-automation-id='language') and (starts-with(@data-automation-id,'languageProficiency-') or starts-with(@id,'language-'))])[${skill + 1}]`;
     for (let skill = 0; jobsFindXPath(level(skill)); skill++)
       await JobsFormPipeline.bind([
         {

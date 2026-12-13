@@ -198,6 +198,104 @@ test("Workday language proficiency controls that appear after the language is ch
   }
 });
 
+test("Workday adds each language once and groups its fluency and ratings by the selected language", async () => {
+  const { w, doc } = page(
+    '<div aria-labelledby="Languages-section"><button type="button" data-automation-id="add-button">Add</button></div>',
+  );
+  const add = doc.querySelector("button");
+  let clicks = 0;
+  add.onclick = () => {
+    const n = ++clicks;
+    const prefix = "language-" + (100 + n);
+    const panel = (n === 1 ? "Language" : "Languages") + "-" + n + "-panel";
+    add.insertAdjacentHTML(
+      "beforebegin",
+      `<div aria-labelledby="${panel}"><h5 id="${panel}">Language ${n}</h5>
+        <div data-automation-id="formField-language"><label for="${prefix}--language">Language*</label><button type="button" name="language" id="${prefix}--language" aria-haspopup="listbox">Select One</button></div>
+        <label>Fluent<input type="checkbox" name="native" id="${prefix}--native"></label></div>`,
+    );
+    const row = add.previousElementSibling;
+    listbox(doc, row.querySelector("button"), ["English", "French"]);
+    const skills =
+      n === 1
+        ? ["Listening", "Speaking", "Reading", "Writing", "Overall"]
+        : ["All Skills", "Comprehension", "Reading and Writing", "Speaking"];
+    skills.forEach((skill, i) => {
+      const id = prefix + "--key" + i;
+      row.insertAdjacentHTML(
+        "beforeend",
+        `<div data-automation-id="formField-key${i}"><label for="${id}">${skill}*</label><button type="button" name="key${i}" id="${id}" aria-haspopup="listbox">Select One</button></div>`,
+      );
+      listbox(
+        doc,
+        doc.getElementById(id),
+        n === 1
+          ? ["1 - Beginner", "4 - Advanced", "5 - Fluent"]
+          : ["1 - Beginner", "4 - Fluent", "5 - Business Fluent"],
+      );
+    });
+  };
+  w.jobsClick = (path) => w.jobsFindXPath(path).click();
+  w.eval(functionBlock(adapter, "workdayAddRepeatedSection"));
+  w.eval(functionBlock(adapter, "workdayFillLanguages"));
+  try {
+    await withFixtureClock(w, () =>
+      w.workdayFillLanguages([
+        {
+          language: "English",
+          fluent: true,
+          proficiency: "Full Professional Proficiency",
+        },
+        { language: "French", fluent: false, proficiency: "Beginner" },
+      ]),
+    );
+    assert.equal(clicks, 2);
+    const rows = w.JobsControlFields.create(doc).scan();
+    for (const [prefix, language, count, rating] of [
+      ["language-101", "Language 1 — English", 5, "5 - Fluent"],
+      ["language-102", "Language 2 — French", 4, "1 - Beginner"],
+    ]) {
+      const children = rows.filter(
+        ({ node }) => node.id.startsWith(prefix) && node.name !== "language",
+      );
+      assert.equal(children.length, count + 1);
+      for (const child of children) {
+        assert.equal(child.public.section, language);
+        assert.ok(child.description.includes(language));
+        if (child.node.name === "native")
+          assert.equal(child.node.checked, count === 5);
+        else assert.equal(child.node.textContent, rating);
+      }
+    }
+  } finally {
+    w.close();
+  }
+});
+
+test("Workday keeps a prefilled language and gives its unanswered rating the actual language context", async () => {
+  const { w, doc } =
+    page(`<div aria-labelledby="Languages-section"><div aria-labelledby="Language-1-panel">
+    <button type="button" name="language" id="language-37--language" aria-haspopup="listbox">French</button>
+    <label>Fluent<input type="checkbox" name="native"></label>
+    <div data-automation-id="formField-key"><label for="language-37--key">Speaking*</label><button type="button" id="language-37--key" aria-haspopup="listbox">Select One</button></div>
+    </div></div>`);
+  w.eval(functionBlock(adapter, "workdayFillLanguages"));
+  try {
+    const rating = doc.getElementById("language-37--key");
+    listbox(doc, rating, ["Beginner", "Fluent"]);
+    await w.workdayFillLanguages([{ language: "English", fluent: true }]);
+    assert.equal(doc.querySelector("input").checked, false);
+    assert.equal(rating.textContent, "Select One");
+    const reader = w.JobsControlFields.create(doc);
+    const context = () => w.answerContextForRow(reader.field(rating));
+    assert.equal(context().section, "Language 1 — French");
+    doc.querySelector("button").textContent = "Select One";
+    assert.equal(context().section, "Language 1");
+  } finally {
+    w.close();
+  }
+});
+
 test("a Workday list value the page drops right after its commit is not counted as kept", async () => {
   for (const drop of [false, true]) {
     const { w, doc } = page(

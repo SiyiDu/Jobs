@@ -178,6 +178,32 @@ export function initializePlatformConfig() {
     };
     const workday = {
       descriptionBox: '[data-automation-id^="formField-"]',
+      // Keep each rating tied to its own language in supplemental questions.
+      section(node) {
+        const row = node.closest(
+          'div[aria-labelledby^="Language-"][aria-labelledby$="-panel"],div[aria-labelledby^="Languages-"][aria-labelledby$="-panel"],div[data-automation-id^="language-"]',
+        );
+        if (!row) return;
+        const number =
+          row
+            .getAttribute("aria-labelledby")
+            ?.match(/^Languages?-(\d+)-panel$/)?.[1] ??
+          row
+            .getAttribute("data-automation-id")
+            ?.match(/^language-(\d+)$/)?.[1];
+        if (!number) return;
+        const language = row.querySelector(
+          'button[name="language"],button[data-automation-id="language"]',
+        );
+        const selected =
+          language &&
+          language !== node &&
+          JobsControlFields.component(language)?.api.value?.(language);
+        return [`Language ${number}`, selected]
+          .filter(Boolean)
+          .join(" — ")
+          .slice(0, 300);
+      },
       // Calypso questionnaires render integer questions as standalone text
       // inputs whose onChange strips non-digits; prose questions use textarea.
       // Match the field's own form-kit identity, never its question wording.
