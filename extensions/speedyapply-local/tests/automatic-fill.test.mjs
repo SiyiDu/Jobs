@@ -1143,7 +1143,7 @@ test("iCIMS native combobox fills a known answer while unsupported optional sala
     '<label>Visa*<select role="combobox" required><option value="yes" selected>Yes</option><option value="no">No</option></select></label><label>Previously employed here?*<select role="combobox" required><option value="">— Make a Selection —</option><option value="Y">Yes</option><option value="N">No</option></select></label><label>Salary expectations<input></label>',
     async (message) => {
       assert(
-        message.formContext.some(
+        message.formDocument.fields.some(
           (row) =>
             row.question === "Previously employed here?*" &&
             row.answer === "No",

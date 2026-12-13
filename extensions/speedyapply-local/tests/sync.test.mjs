@@ -1073,7 +1073,7 @@ test("a server without answer protocol 4 asks a stale saved answer anew, then dr
     formDocument: {
       version: 1,
       text: "Synthetic whole-form context",
-      fields: [],
+      fields: [{ fieldId: "name", question: "First name", answer: "Example" }],
     },
   };
   const bodies = [];
@@ -1101,6 +1101,11 @@ test("a server without answer protocol 4 asks a stale saved answer anew, then dr
     ],
   );
   assert.equal(new Set(bodies.map((body) => body.requestId)).size, 1);
+  assert.equal(bodies[0].formContext, undefined);
+  assert.equal(bodies[1].formContext, undefined);
+  assert.deepEqual(bodies[2].formContext, [
+    { question: "First name", answer: "Example" },
+  ]);
   assert.equal(payload.answerProtocol, 4, "the caller's request is intact");
 });
 

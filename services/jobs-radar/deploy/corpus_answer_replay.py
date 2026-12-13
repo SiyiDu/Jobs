@@ -248,7 +248,7 @@ async def run(args):
         sample=random.Random(20261010).sample(rest, min(30, len(rest))),
         limitations=[
             'Snapshots are replayed with the selected current Profile from blank controls; original personal values and historical requests are not restored.',
-            'Actual scanner, local resolver, writer ledger, pending-field preparation and formContext generation run; platform-specific adapter bindings and uploads are not replayed.',
+            'Actual scanner, local resolver, writer ledger, pending-field preparation and formDocument generation run; platform-specific adapter bindings and uploads are not replayed.',
             'Dynamic option/retention boundaries use captured recordings only. This does not verify live site acknowledgment, navigation or submission.',
             'Job context comes only from the captured posting identity in the same readonly database; missing or external postings remain incomplete.',
             'Damaged question/option inputs and snapshot semantic changes are excluded, not repaired or treated as AI failures.',

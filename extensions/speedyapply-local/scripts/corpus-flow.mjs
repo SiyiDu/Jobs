@@ -14,7 +14,7 @@ const labels = (field) =>
 // Snapshots deliberately contain no application scripts or original answers.
 // Replace ONLY the dynamic option transport/retention boundary, using recordings.
 // Discovery, question descriptions, local decisions, option matching, request
-// preparation, the writer ledger and formContext all run in JobsAutomatic.
+// preparation, the writer ledger and formDocument all run in JobsAutomatic.
 function recordedControls(w, bindings, gaps) {
   const selected = new WeakMap(),
     visibleOptions = new WeakMap();
@@ -230,13 +230,12 @@ export async function replayCorpusFlow({
         profileId: bound.id,
         profileVersion: bound.lastSync,
         fields: copy(message.fields),
-        formContext: copy(message.formContext),
         formDocument: copy(message.formDocument),
         jobUrl: page.jobIdentity || "",
         jobCountry:
           w.JobsProfileAnswers.scope([
             ...message.fields,
-            ...message.formContext,
+            ...message.formDocument.fields,
           ]) || "",
         jobTitle: job.title || "",
         jobDescription: job.description || "",

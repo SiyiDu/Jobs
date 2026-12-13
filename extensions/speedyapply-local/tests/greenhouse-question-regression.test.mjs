@@ -93,7 +93,7 @@ function fixture(
                 field,
                 profile,
                 w.fixtureSavedResponses || [],
-                message.formContext,
+                message.formDocument.fields,
               ),
             ),
           },

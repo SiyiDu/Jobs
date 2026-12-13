@@ -54,7 +54,7 @@ function fixture(html, profile, saved = []) {
                 w.JobsProfileAnswers,
                 message.fields,
                 profile,
-                message.formContext,
+                message.formDocument.fields,
               ),
             },
           };

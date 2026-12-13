@@ -91,7 +91,7 @@ function fixture() {
                       w.JobsProfileAnswers,
                       [f],
                       profile,
-                      message.formContext,
+                      message.formDocument.fields,
                     )[0],
             ),
           },

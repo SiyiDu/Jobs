@@ -1309,10 +1309,6 @@ export function initializeAutomaticFill() {
         async function applySupplement(submitted) {
           // Shared page text is model input; freshness is checked per field below.
           const form = captureFormDocument(root, reader, submitted, book);
-          const formContext = form.fields.map(({ question, answer }) => ({
-            question,
-            answer,
-          }));
           const initial = new Map(
             submitted.map((item) => [item.field.fieldId, item]),
           );
@@ -1325,7 +1321,6 @@ export function initializeAutomaticFill() {
               type: "jobs:auto-answers",
               profileStamp: stamp,
               fields: submitted.map((item) => item.field),
-              formContext,
               formDocument: form,
               jobTitle: (
                 document.querySelector(

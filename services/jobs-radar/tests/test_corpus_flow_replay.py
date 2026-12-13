@@ -93,7 +93,9 @@ def test_private_replay_runs_local_rules_then_the_actual_request_path(tmp_path, 
         async def generate(self, request):
             calls.append(request)
             assert [field['question'] for field in request['fields']] == ['Preferred arrangement']
-            assert {'question': 'First name', 'answer': 'Example'} in request['formContext']
+            assert 'formContext' not in request
+            assert any(f['question'] == 'First name' and f['answer'] == 'Example'
+                       for f in request['formDocument']['fields'])
             assert 'Preferred arrangement' in request['formDocument']['text']
             return {'answers': [result(field, request['profileId'], request['profileVersion'], 'answer', 'Synthetic option',
                                 questionZh='虚构问题', answerZh='虚构回答', reasonZh='测试资料') for field in request['fields']],

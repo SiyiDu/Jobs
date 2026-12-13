@@ -1072,7 +1072,12 @@ export function initializeSync() {
             if (rejected?.error === "Invalid request fields") {
               if (body.answerProtocol > UNREVIEWED_ANSWER_PROTOCOL)
                 body.answerProtocol = UNREVIEWED_ANSWER_PROTOCOL;
-              else delete body.formDocument;
+              else {
+                body.formContext ??= body.formDocument.fields.map(
+                  ({ question, answer }) => ({ question, answer }),
+                );
+                delete body.formDocument;
+              }
               continue;
             }
           }

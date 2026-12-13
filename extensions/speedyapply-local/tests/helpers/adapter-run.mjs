@@ -157,7 +157,7 @@ export async function adapterPage(
                       field,
                       active,
                       replies,
-                      [...message.fields, ...(message.formContext || [])],
+                      [...message.fields, ...message.formDocument.fields],
                     ),
               ),
             },

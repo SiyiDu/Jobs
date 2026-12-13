@@ -45,7 +45,7 @@ export function runAnswerStage(w, options) {
                   field,
                   options.profile,
                   options.replies || [],
-                  [...message.fields, ...(message.formContext || [])],
+                  [...message.fields, ...message.formDocument.fields],
                 ),
               ),
             },

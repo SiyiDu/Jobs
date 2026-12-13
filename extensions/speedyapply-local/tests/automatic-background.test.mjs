@@ -59,11 +59,14 @@ for (const timing of ["before", "during", "provider-failure"])
       clearTimeout,
       JobsProfileAnswers: {
         signature: JSON.stringify,
+        scope: (rows) => rows.find((row) => row.question === "Country")?.answer,
         today: () => "2030-05-19",
       },
       JobsTabProfiles: { verify: async () => bound },
       JobsSync: {
         generateAnswer: async (payload) => {
+          assert.equal(payload.jobCountry, "CA");
+          assert.equal(payload.formContext, undefined);
           assert.equal(
             payload.formDocument.text,
             "Shared application instructions",
@@ -96,7 +99,7 @@ for (const timing of ["before", "during", "provider-failure"])
             version: 1,
             title: "Application",
             text: "Shared application instructions",
-            fields: [],
+            fields: [{ question: "Country", answer: "CA" }],
             truncated: false,
           },
         },
@@ -192,6 +195,72 @@ for (const change of ["url", "document"])
     assert.match(result.error, /已变化/);
     assert.equal(result.data, undefined);
   });
+
+test("a replacement document can ask while the old answer is pending, without losing its own lock", async () => {
+  const url = "https://jobs.ashbyhq.com/company/role/application",
+    profile = { profileName: "Intern" },
+    first = Promise.withResolvers(),
+    next = Promise.withResolvers();
+  let listener,
+    active = "before",
+    calls = 0;
+  const ctx = vm.createContext({
+    chrome: {
+      runtime: {
+        id: "jobs",
+        onMessage: { addListener: (fn) => (listener = fn) },
+      },
+      tabs: {
+        get: async () => ({ id: 1, url }),
+        sendMessage: async (_, message, target) => ({
+          active: target.documentId === active,
+          url,
+        }),
+      },
+      storage: { session: { get: async () => ({}) } },
+    },
+    URL,
+    setTimeout,
+    clearTimeout,
+    JobsProfileAnswers: {
+      signature: JSON.stringify,
+      today: () => "2030-05-19",
+    },
+    JobsTabProfiles: { verify: async () => ({ id: "intern", profile }) },
+    JobsSync: {
+      generateAnswer: () => (++calls === 1 ? first.promise : next.promise),
+    },
+  });
+  vm.runInContext(matchCode + "\n" + source, ctx);
+  const ask = (documentId = active, frameId = 0) =>
+    new Promise((resolve) =>
+      listener(
+        {
+          type: "jobs:auto-answers",
+          profileStamp: JSON.stringify(profile),
+          fields: [{ fieldId: "q", question: "Why this role?", type: "text" }],
+        },
+        { id: "jobs", tab: { id: 1, url }, url, frameId, documentId },
+        resolve,
+      ),
+    );
+  const old = ask();
+  await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  assert.match((await ask()).error, /已有 Luna/);
+  assert.match((await ask("iframe", 1)).error, /已有 Luna/);
+  active = "after";
+  const current = ask();
+  await new Promise(setImmediate);
+  assert.equal(calls, 2);
+  first.resolve({ answers: [] });
+  assert.match((await old).error, /已变化/);
+  assert.match((await ask()).error, /已有 Luna/);
+  next.resolve({ answers: [] });
+  assert.equal((await current).error, undefined);
+  assert.equal((await ask()).error, undefined);
+  assert.equal(calls, 3);
+});
 
 test("reusing a tab for a new job cannot send the previous employer context to AI", async () => {
   const url = "https://jobs.ashbyhq.com/new-company/new-role/application",

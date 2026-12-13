@@ -117,7 +117,7 @@ for (const custom of [false, true]) {
     assert.equal(f.clicks(), 0);
     assert.equal(f.requests.length, 1);
     assert.equal(f.requests[0].formDocument.fields[0].answer, "");
-    assert.equal(f.requests[0].formContext[0].answer, "");
+    assert.equal(f.requests[0].formContext, undefined);
     assert.match(f.panel().textContent, /必填未答/);
     assert.doesNotMatch(f.panel().textContent, /已填 · 1/);
     assert.equal(f.w.JobsAIReview.canAutoConfirm(f.root), false);

@@ -45,7 +45,7 @@ function answer(request, value = "Fixture answer") {
     })),
   };
 }
-test("snapshot flow fills local fields first and sends actual remaining fields plus formContext", async () => {
+test("snapshot flow fills local fields first and sends remaining fields with one form document", async () => {
   const page = capture(
     "<form><label>First name<input required></label><label>Email<input required></label><label>Why this role?<textarea required></textarea></label></form>",
   );
@@ -67,7 +67,7 @@ test("snapshot flow fills local fields first and sends actual remaining fields p
     ["Why this role?"],
   );
   assert(
-    calls[0].formContext.some(
+    calls[0].formDocument.fields.some(
       (row) => row.question === "First name" && row.answer === "Example",
     ),
   );
@@ -196,7 +196,7 @@ test("snapshot native select does not invent a first-option answer as form conte
     generate: withGeneratedTypes(async (request) => {
       assert.equal(request.fields.length, 2);
       assert.equal(
-        request.formContext.find(
+        request.formDocument.fields.find(
           (row) => row.question === "Preferred arrangement",
         ).answer,
         "",

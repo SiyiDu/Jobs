@@ -121,7 +121,7 @@ function fixture(
               w.JobsProfileAnswers,
               message.fields || [],
               profile,
-              message.formContext,
+              message.formDocument.fields,
             ),
           },
         };

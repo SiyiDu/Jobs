@@ -19,7 +19,7 @@ export function initializeAutomaticBackground() {
   if (initialized) return;
   initialized = true;
   (() => {
-    const requests = new Map();
+    const requests = new Set();
     async function context(sender, { postingDetails = false } = {}) {
       sender = await applicationSender(sender);
       if (!sender) throw Error("申请页面已变化，请重新开始");
@@ -173,8 +173,19 @@ export function initializeAutomaticBackground() {
             ))
         )
           throw Error("Account consent fields required");
-        if (requests.has(sender.tab.id)) throw Error("本页已有 Luna 请求");
-        requests.set(sender.tab.id, true);
+        // A navigation can replace the document before its request finishes.
+        // Keep other frames in the tab mutually exclusive as before.
+        for (const pending of requests) {
+          if (pending.tab.id !== sender.tab.id) continue;
+          if (
+            !sender.documentId ||
+            !pending.documentId ||
+            (pending.frameId ?? 0) !== (sender.frameId ?? 0) ||
+            pending.documentId === sender.documentId
+          )
+            throw Error("本页已有 Luna 请求");
+        }
+        requests.add(sender);
         try {
           const operation = await context(sender, {
               postingDetails: !accountConsent,
@@ -210,6 +221,7 @@ export function initializeAutomaticBackground() {
                 }),
               )
             : message.fields;
+          const { formDocument, formContext } = accountConsent ? {} : message;
           const result = await JobsSync.generateAnswer({
             answerProtocol: accountConsent
               ? UNREVIEWED_ANSWER_PROTOCOL
@@ -220,11 +232,11 @@ export function initializeAutomaticBackground() {
             jobCountry:
               JobsProfileAnswers.scope?.([
                 ...(fields || []),
-                ...(accountConsent ? [] : message.formContext || []),
+                ...(formContext ?? formDocument?.fields ?? []),
               ]) || "",
             fields,
-            formContext: accountConsent ? undefined : message.formContext,
-            formDocument: accountConsent ? undefined : message.formDocument,
+            formContext,
+            formDocument,
             // Calendar facts come from the extension, not page text or the model.
             additionalContext: JSON.stringify({
               currentLocalDate: JobsProfileAnswers.today(),
@@ -252,7 +264,7 @@ export function initializeAutomaticBackground() {
             profileVersion: bound.lastSync,
           };
         } finally {
-          requests.delete(sender.tab.id);
+          requests.delete(sender);
         }
       };
       run().then(
