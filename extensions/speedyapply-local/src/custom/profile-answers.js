@@ -3,6 +3,7 @@ import { stableStringify } from "./stable-value.js";
 import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
 import {
+  factChoiceAnswer,
   hasAdditionalDescription,
   questionTypeRule,
 } from "./profile-question-types.js";
@@ -1385,6 +1386,8 @@ export function initializeProfileAnswers() {
           : classify(question, context, canonicalOnly, questionType);
       // Types answered by the canonical-label readers above, under the label
       // those readers know.
+      if (rule?.factChoice)
+        return factChoiceAnswer(questionType, question, profile, context);
       if (rule?.answer === "extra")
         return extraProfileAnswer(rule.label, profile, context);
       if (rule?.answer === "signature")

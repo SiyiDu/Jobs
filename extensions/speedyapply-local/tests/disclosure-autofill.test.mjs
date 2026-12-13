@@ -230,3 +230,69 @@ test("missing facts, protected categories and compound disclosures retain AI fal
     null,
   );
 });
+
+test("disclosure direction and employer evidence flow through the normal writer without model answers", async (t) => {
+  const cases = [
+    [
+      "Could prior access to confidential material compromise your judgment?",
+      ["Yes", "No"],
+      "conflicts",
+      "No",
+    ],
+    [
+      "Do you have ties to our suppliers or competitors?",
+      ["No", "Yes"],
+      "conflicts",
+      "No",
+    ],
+    [
+      "Can you confirm you have no outside interests?",
+      ["No", "Yes"],
+      "conflicts",
+      "Yes",
+    ],
+    [
+      "Which restrictions apply to you?",
+      ["Exclusivity", "None of these", "Other"],
+      "obligations",
+      "None of these",
+    ],
+    ["Have you been a government employee?", ["Yes", "No"], "government", "No"],
+    ["Have you ever worked at Example Systems?", ["Yes", "No"], null, "Yes"],
+  ];
+  const h = fixture(
+    t,
+    cases.map(([q, labels], i) => select("q" + i, q, labels)).join(""),
+  );
+  h.profile.applicationData = {
+    defaultAnswers: ["conflicts", "government", "obligations"],
+  };
+  h.profile.jobData = [
+    { company: "Example Systems", currentlyWorkHere: false },
+  ];
+  const fallback = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (msg) => {
+    if (msg.type !== "jobs:question-types") return fallback(msg);
+    const types = {};
+    for (const f of msg.fields) {
+      const [, , declaration, label] = cases.find(([q]) =>
+        f.question.includes(q),
+      );
+      types[f.fieldId] = declaration
+        ? { type: "special_disclosure", factChoice: { declaration, label } }
+        : {
+            type: "employer_history",
+            factChoice: { employer: "Example Systems", label },
+          };
+    }
+    return { data: { types } };
+  };
+  assert.equal(await h.run(), true, JSON.stringify(h.events));
+  assert.equal(h.aiCalls(), 0);
+  cases.forEach(([, labels, , target], i) =>
+    assert.equal(
+      h.w.document.getElementById("q" + i).value,
+      String(labels.indexOf(target)),
+    ),
+  );
+});

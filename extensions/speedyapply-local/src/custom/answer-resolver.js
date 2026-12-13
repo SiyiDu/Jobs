@@ -88,7 +88,7 @@ export function initializeAnswerResolver() {
   // for the fields an exact label did not place: one type, or the types an
   // unsure judgment is torn between. A field it names none for, or a failed
   // request, goes on to the answer service like any other.
-  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,string[]>>} */
+  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,Array<{type:string,factChoice?:any}>>>} */
   async function questionTypes(asked) {
     const types = new Map();
     for (let start = 0; start < asked.length; start += 100) {
@@ -114,13 +114,16 @@ export function initializeAnswerResolver() {
         if (reply?.error) throw Error(reply.error);
         for (const { index } of batch) {
           const named = reply?.data?.types?.[String(index)];
-          if (typeof named?.type === "string") types.set(index, [named.type]);
+          if (typeof named?.type === "string") types.set(index, [named]);
           else if (
             Array.isArray(named?.candidates) &&
             named.candidates.length > 1 &&
             named.candidates.every((type) => typeof type === "string")
           )
-            types.set(index, named.candidates);
+            types.set(
+              index,
+              named.candidates.map((type) => ({ type })),
+            );
         }
       } catch (error) {
         JobsDiagnostics?.note?.(
@@ -159,10 +162,13 @@ export function initializeAnswerResolver() {
       .map(({ index }) => ({ index, question: questions[index] }));
     const types = await questionTypes(asked);
     for (const [index, kinds] of types) {
-      const tried = kinds.map((type) => ({
+      const tried = kinds.map(({ type, factChoice }) => ({
         index,
         questionType: type,
-        ...decide(questions[index], profile, contextOf(questions[index], type)),
+        ...decide(questions[index], profile, {
+          ...contextOf(questions[index], type),
+          factChoice,
+        }),
       }));
       // Types the service is torn between count as one when each gives this
       // person the same answer from these options; otherwise the field goes

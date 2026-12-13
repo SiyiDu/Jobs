@@ -164,6 +164,7 @@ def _recognize(store, fields, client, known_only):
         named = choice not in (None, OTHER) and confidence >= THRESHOLD
         listed = (torn.get(text) or (None,))[0] if not named else None
         result[field_id] = {'type': choice if named else None, 'confidence': confidence,
+                            **({'possibleDisclosure': True} if not named and choice == 'special_disclosure' else {}),
                             **({'candidates': json.loads(listed)} if listed else {})}
     return result
 

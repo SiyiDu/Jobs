@@ -223,3 +223,61 @@ test("every catalog type reaches an answerer, and guard types answer nothing", (
     JobsProfileAnswers.today(),
   );
 });
+
+test("disclosure choices respect scope, exceptions and separate employer history", () => {
+  const decide = (type, factChoice, applicationData, extra = {}) =>
+    JobsAnswerResolver.decide(
+      {
+        question: "Have you worked at Example Systems?",
+        options: ["Yes", "No"],
+        required: true,
+      },
+      { applicationData, ...extra },
+      {
+        questionType: type,
+        factChoice,
+        options: ["Yes", "No"],
+        inputType: "radio",
+      },
+    ).answer;
+  const absent = { declaration: "conflicts", label: "No" };
+  const general = { defaultAnswers: ["unrecorded"] };
+  const disclosure = (app, mark = absent, extra = {}) =>
+    decide("special_disclosure", mark, app, extra);
+  assert.equal(disclosure(general), "No");
+  assert.equal(disclosure({ defaultAnswers: ["obligations"] }), null);
+  assert.equal(disclosure({ defaultAnswers: [] }), null);
+  assert.equal(
+    disclosure({
+      ...general,
+      notes: { circumstances: "An applicable exception" },
+    }),
+    null,
+  );
+  assert.equal(disclosure({ ...general, hasRelatedPeopleAtWork: true }), null);
+  assert.equal(
+    disclosure(
+      general,
+      { label: "No", declaration: "clearance" },
+      { employmentData: { usSecurityClearanceStatus: "Currently active" } },
+    ),
+    null,
+  );
+  assert.equal(
+    disclosure(general, { label: "No", declaration: "terms" }),
+    null,
+  );
+  assert.equal(disclosure(general, { ...absent, label: "Not listed" }), null);
+  const history = (company) =>
+    decide(
+      "employer_history",
+      { employer: "Example Systems", label: "Yes" },
+      general,
+      { jobData: [{ company }] },
+    );
+  assert.equal(history("Example Systems"), "Yes");
+  assert.equal(history("Example Systems International"), null);
+  assert.equal(history("Example"), null);
+  assert.equal(history(""), null);
+  assert.equal(decide("employer_history", absent, general), null);
+});

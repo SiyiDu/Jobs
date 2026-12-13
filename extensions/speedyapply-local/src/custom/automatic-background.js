@@ -8,6 +8,7 @@ import {
   UNREVIEWED_ANSWER_PROTOCOL,
   bindAnswerEvidence,
 } from "./answer-proof.js";
+import { JobsResponseScope } from "./response-scope.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
@@ -116,7 +117,7 @@ export function initializeAutomaticBackground() {
           message.fields.length > 100
         )
           throw Error("Question fields required");
-        return JobsSync.recognizeQuestions(
+        const result = await JobsSync.recognizeQuestions(
           message.fields.map(
             ({ fieldId, question, description, section, type, options }) => ({
               fieldId,
@@ -128,6 +129,12 @@ export function initializeAutomaticBackground() {
             }),
           ),
         );
+        await JobsResponseScope.deferRecordedChoices(
+          sender,
+          message.fields,
+          result.types,
+        );
+        return result;
       };
       run().then(
         (data) => reply({ data }),

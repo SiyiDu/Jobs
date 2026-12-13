@@ -1,5 +1,6 @@
 // The answer service identifies the question type. This module turns that type
 // into a Profile rule and reads any arguments it names.
+import { JobsProfileContract } from "./profile-contract.js";
 import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
 import { graduationWindow } from "./graduation-window.js";
 const normalize = (value) =>
@@ -87,4 +88,57 @@ export function questionTypeRule(type, question) {
     if (rule[name] === undefined) return null;
   }
   return rule;
+}
+
+// The service marks a meaning, never the applicant's answer. Bind the
+// marked label to the current options and resolve the fact on this page.
+export function factChoiceAnswer(type, question, profile, context) {
+  const fact = context.factChoice;
+  if (!fact?.label || !context.options?.includes(fact.label)) return null;
+  const app = profile?.applicationData || {};
+  let field;
+  if (type === "employer_history") {
+    // A listed job proves employment. Absence from a resume proves nothing.
+    const employer = normalize(fact.employer);
+    if (
+      !employer ||
+      !normalize(question).includes(employer) ||
+      !profile?.jobData?.some((job) => normalize(job.company) === employer)
+    )
+      return null;
+    field = "jobData.company";
+  } else if (type === "special_disclosure") {
+    const key = fact.declaration;
+    const enabled = app.defaultAnswers || [];
+    const covered =
+      JobsProfileContract.schema["x-defaultAnswerCovers"].unrecorded;
+    if (
+      !covered.includes(key) ||
+      !(enabled.includes(key) || enabled.includes("unrecorded"))
+    )
+      return null;
+    // Let the normal answer service compare written exceptions with this
+    // employer. An explicit structured fact also takes precedence.
+    if (
+      app.notes?.circumstances?.trim() ||
+      (key === "conflicts" && app.hasRelatedPeopleAtWork === true)
+    )
+      return null;
+    const clearance = profile?.employmentData?.usSecurityClearanceStatus;
+    if (key === "clearance" && clearance && clearance !== "Never held")
+      return null;
+    field = "applicationData.defaultAnswers";
+  } else return null;
+  return {
+    field,
+    topic: type,
+    theme: type === "special_disclosure" ? "disclosures" : "employment",
+    answer: fact.label,
+    reason: "profile",
+    profileOnly: true,
+    optionSpec: {
+      tiers: [[fact.label]],
+      equals: (label, alias) => label === alias,
+    },
+  };
 }

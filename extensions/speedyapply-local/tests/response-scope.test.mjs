@@ -342,3 +342,23 @@ test("an unchanged confirmation of a preselected saved answer renews only its ca
     ["company", "acme/1", "Ten years", "acme/1"],
   );
 });
+
+test("a recorded personal answer defers that choice only on the bound Profile", async () => {
+  const h = setup(
+    {},
+    { ["jobsResponses:" + A]: [{ origin: "person", question }] },
+  );
+  const fields = [
+    { question: question.toUpperCase(), fieldId: "a" },
+    { question: "Another question", fieldId: "b" },
+  ];
+  for (const id of [1, 2]) {
+    const types = {
+      a: { factChoice: { label: "No" } },
+      b: { factChoice: { label: "No" } },
+    };
+    await h.scope.deferRecordedChoices({ tab: { id } }, fields, types);
+    assert.equal(types.a.factChoice?.label, id === 1 ? undefined : "No");
+    assert.equal(types.b.factChoice.label, "No");
+  }
+});
