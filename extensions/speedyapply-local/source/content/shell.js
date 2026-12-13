@@ -92,15 +92,21 @@ export function statusPresenter(context, { canFill = true } = {}) {
     available || statusGroup(terminal) === "submitted"
       ? null
       : readEmailVerification(document);
+  const accountOnly = () =>
+    [
+      "choose-sign-in",
+      "choose-google",
+      "choose-linkedin",
+      "account-verification",
+      "sign-in-denied",
+    ].includes(current);
   const perform = async (action) => {
     if (
       !active ||
       !canFill ||
       !!available ||
       verification() ||
-      ["choose-sign-in", "choose-google", "choose-linkedin"].includes(
-        current,
-      ) ||
+      accountOnly() ||
       !["draft", "refill"].includes(action)
     )
       throw Error("当前操作不可用");
@@ -113,7 +119,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     !available &&
     !terminal &&
     !historicalConfirmed &&
-    !["choose-sign-in", "choose-google", "choose-linkedin"].includes(current) &&
+    !accountOnly() &&
     run === "started";
   const canRetrySignIn = () =>
     !available &&

@@ -25,6 +25,7 @@ function accountForm(target) {
 
 export async function runAccountStep({
   kind = "sign-in",
+  notice = "",
   fill,
   button = undefined,
   manualSubmit = false,
@@ -127,6 +128,9 @@ export async function runAccountStep({
       switched: (next) => human("switch", { kind: next }),
       chosen: (provider) => human("provider", { provider }),
     });
+  // Keep observing manual edits and presses on a form showing a response,
+  // but do not fill, switch, or use another attempt while it is blocked.
+  if (notice) return report(notice);
   const initialActivity = activity;
   if (enrolled) state = await memory("read", { kind });
   if (!live() || activity !== initialActivity || state?.active === false)

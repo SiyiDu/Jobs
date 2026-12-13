@@ -248,6 +248,23 @@ test("login choice is attention in the console and sidebar without an answer car
   assert.equal((await h.read()).status.canFill, true);
 });
 
+test("account notices ask for action without offering form answers or a code input", async (t) => {
+  const h = fixture(t);
+  h.present.run("started", async () => {});
+  for (const [phase, text] of [
+    ["account-verification", "去邮箱验证账号，再登录"],
+    ["sign-in-denied", "登录失败，检查邮箱、密码或账号是否被锁"],
+  ]) {
+    await h.present(phase);
+    const row = await h.read();
+    assert.equal(row.status.text, text);
+    assert.equal(pageGroup(row), "attention");
+    assert.equal(row.status.canFill, false);
+    assert.equal(row.status.canRetrySignIn, false);
+    assert(!row.status.verification);
+  }
+});
+
 test("login retry requires a own-credential login, and disappears after another tab clears it", async (t) => {
   const h = fixture(t);
   let login = true,

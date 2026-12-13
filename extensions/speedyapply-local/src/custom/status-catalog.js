@@ -41,6 +41,8 @@ const phases = {
   "ready-account": ["ready", "已填好账号，请在网页继续"],
   "reset-account": ["attention", "已填好，请在网页确认密码重置"],
   "own-credentials": ["attention", "这家用你自己的账号，请在网页登录"],
+  "account-verification": ["attention", "去邮箱验证账号，再登录"],
+  "sign-in-denied": ["attention", "登录失败，检查邮箱、密码或账号是否被锁"],
   "sign-in-tried": ["ready", "已自动尝试登录一次，请看网页提示"],
   "sign-in-attempted": ["attention", "已自动尝试登录一次，请看网页提示"],
   "sign-in-rejected-with-registration": [

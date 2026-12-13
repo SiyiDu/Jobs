@@ -60,8 +60,10 @@ async function workdayAccountStep(
   report,
   ctx,
   canProceed = () => true,
+  notice = "",
 ) {
   return jobsAccountStep({
+    notice,
     email: account?.accountEmail,
     password: account?.accountPassword,
     version: account?.accountVersion || 0,
@@ -104,6 +106,7 @@ function workdayWatchAccountSteps(account, settings, report, context) {
     { kind: "reset", selector: '[data-automation-id="resetPasswordButton"]' },
   ];
   let current = null,
+    currentNotice = "",
     controller = null,
     stopped = false;
   const stop = () => {
@@ -121,15 +124,59 @@ function workdayWatchAccountSteps(account, settings, report, context) {
         ),
       }))
       .find((step) => step.node);
+  // Workday can keep the same submit button and put the response outside
+  // its form. A resend link or "may need verification" alone is only help.
+  const notice = (step) => {
+    const body = document.body;
+    if (
+      !body ||
+      !/verify\s+your|verification\s+email|wrong\s+email|account\s+(?:might\s+be|is)\s+locked/i.test(
+        body.textContent,
+      )
+    )
+      return "";
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let text; (text = walker.nextNode());) {
+      const message = text.nodeValue.trim().replace(/\s+/g, " ");
+      const node = text.parentElement;
+      const verify =
+        /^(?:please )?verify your (?:account|email(?: address)?)(?:[.!]?$| before | to continue)|\bverification email (?:has been|was) sent\b|\blink in (?:the |your )?email to verify your account\b/i.test(
+          message,
+        );
+      const denied =
+        step?.kind === "sign-in" &&
+        /\b(?:wrong email(?: address)? or password|account (?:might be|is) locked)\b/i.test(
+          message,
+        );
+      if (
+        (!verify && !denied) ||
+        node.closest(
+          'script,style,textarea,button,[role="button"],[data-jobs-ui],[data-jobs-owner],[data-automation-id="jobPostingDescription"]',
+        ) ||
+        !reader.visible(node)
+      )
+        continue;
+      return verify ? "account-verification" : "sign-in-denied";
+    }
+    return "";
+  };
   const inspect = () => {
     if (stopped || context?.isInvalid) return;
     const next = read();
-    if (next?.node === current?.node && next?.kind === current?.kind) return;
+    const response = notice(next);
+    if (
+      next?.node === current?.node &&
+      next?.kind === current?.kind &&
+      response === currentNotice
+    )
+      return;
     controller?.abort();
-    const wasChoice = current?.kind === "choose-sign-in";
+    const clearStatus = current?.kind === "choose-sign-in" || currentNotice;
     current = next;
+    currentNotice = response;
     if (!next) {
-      if (wasChoice) report("idle");
+      if (response) report(response);
+      else if (clearStatus) report("idle");
       return;
     }
     controller = new AbortController();
@@ -148,6 +195,7 @@ function workdayWatchAccountSteps(account, settings, report, context) {
       (phase, meta) => !stepContext.isInvalid && report(phase, meta),
       stepContext,
       () => read()?.node === next.node,
+      response,
     ).catch((error) => {
       if (!stepContext.isInvalid) report(workdayFailurePhase(error));
     });
@@ -155,6 +203,7 @@ function workdayWatchAccountSteps(account, settings, report, context) {
   const observer = new MutationObserver(inspect);
   observer.observe(document.documentElement, {
     childList: true,
+    characterData: true,
     subtree: true,
     attributes: true,
     attributeFilter: ["hidden", "aria-hidden", "class", "style"],

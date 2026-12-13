@@ -65,6 +65,8 @@ for (const outcome of ["verification", "already-exists"])
     await until(() =>
       p.messages.some((m) => m.action === "registration-submitted"),
     );
+    if (outcome === "verification")
+      assert.equal(p.phases.at(-1), "account-verification");
     assert.equal(clicks, 1);
     assert.equal((await p.read()).mode, "default");
     assert.equal((await p.read()).flow.register, true);
