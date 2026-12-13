@@ -275,6 +275,8 @@ def _recognize(store, fields, client, known_only):
     for field_id, text in texts.items():
         target, confidence = outcome(text, types.get(text), details)
         result[field_id] = {'type': target, 'confidence': confidence}
+        if target is None and types.get(text) and types[text][0] == 'special_disclosure':
+            result[field_id]['possibleDisclosure'] = True
     return result
 
 
@@ -291,14 +293,117 @@ def asked_types(store):
     return kinds
 
 
+
+# Recognition describes the choices independently of the applicant. The same
+# field can be used by different Profiles, even with opposing declarations.
+_SCOPES = {
+    'conflicts': 'Actual or potential conflicts of interest, personal or business ties, outside work, competing interests, or information creating bias or unfair advantage.',
+    'obligations': 'Already bound by a restrictive agreement or obligation affecting employment.',
+    'government': 'Government employment or a relationship with government officials.',
+    'clearance': 'Holding or having held a security clearance.',
+    'criminal': 'Criminal convictions, sanctions or debarment.',
+    'termination': 'Involuntary termination or suspension from work.',
+    'referral': 'Referral by an employee.',
+    'other': 'Any other subject, consent or willingness to do something, future eligibility, a combination with an independent fact, or a request for details.',
+}
+_FACT_GUIDANCE = ('Classify the meaning of a form field and map its options under the hypothetical condition in each task. '
+                  'The condition is given as true. Pay attention to the final task, negations and the direction of the question.')
+_FACT_SUBJECT = 'For each linguistic task, choose the description that completes the task.'
+_FACT_POLICY = hashlib.sha256(json.dumps([MODEL, _FACT_GUIDANCE, _FACT_SUBJECT, _SCOPES],
+                                         sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _fact_questions(field, kind):
+    """One batch for the type's scope and the option expressing the requested fact."""
+    labels = field.get('options', [])
+    if (kind not in ('special_disclosure', 'employer_history') or
+            field['type'] not in {'radio','custom-radio','yesno','combobox','select-one','select-multiple'} or
+            not 2 <= len(labels) <= question_types.MAX_OPTIONS or len(set(labels)) != len(labels) or
+            not all(label.strip() for label in labels)):
+        return {}
+    text = question_types.field_text(field)
+    def ask(task, choices):
+        return (text + '\nJudge: ' + task, choices)
+    options = {str(i): f'The correct response under the stated assumption is “{label}”.' for i, label in enumerate(labels)}
+    options['other'] = 'There is no single matching option, or this requires another independent fact.'
+    if kind == 'special_disclosure':
+        # For a binary field the question's polarity is the entire option mapping.
+        binary = len(labels) == 2 and {label.strip().casefold() for label in labels} == {'yes','no'}
+        if binary:
+            options = {str(i): ('The question asks about the PRESENCE of something (having it, doing it, being subject to it, or any possible risk).'
+                                if label.strip().casefold() == 'no' else
+                                'The question asks for confirmation of ABSENCE (being free of it, not having it, or having no such risk).')
+                       for i, label in enumerate(labels)}
+            options['other'] = 'Neither direction or a mixture.'
+        return {
+            'declaration': ask('Which single subject fully covers this disclosure?', _SCOPES),
+            'option': ask('Is the question asking about presence or explicitly asking about absence?' if binary else 'Assume it is a fact that the person has NEVER had ANY of the circumstances, relationships, interests or obligations asked about. Which response communicates this fact?', options)}
+    # Identify a verbatim employer in the question without exposing any work history.
+    words = field['question'].split()
+    if not 1 <= len(words) <= 100: return {}
+    positions = {str(i): word.strip(' ?*✱,;!"“”') or word for i, word in enumerate(words)}
+    positions['other'] = 'Not a single named employer.'
+    return {
+        'first': ask('Extract the name of the organization the question asks about. Which word BEGINS its name?', positions),
+        'last': ask('Extract the name of the organization the question asks about. Which word ENDS its name, including any corporate suffix?', positions),
+        'option': ask('Assume the person has worked directly for this employer. Which response communicates this fact?', options)}
+
+
+def _fact_choices(store, fields, types, client, known_only=False):
+    if not types: return types
+    # A broad top choice can nominate a field even when split with 'other'.
+    # Only a confident, specific declaration AND option can settle it.
+    tasks = {}
+    for f in fields:
+        fid = f['fieldId']
+        row = types.get(fid, {})
+        kind = 'special_disclosure' if row.pop('possibleDisclosure', False) else row.get('type')
+        tasks[fid] = _fact_questions(f, kind)
+    choices = {text: options for group in tasks.values() for text, options in group.values()}
+    if not choices: return types
+    def ask(missing):
+        if known_only: raise _Unjudged()
+        items = [(text, choices[text]) for text in missing]
+        if client is not None: return ask_batched(client, _FACT_GUIDANCE, _FACT_SUBJECT, items)
+        with httpx.Client(timeout=30, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()}) as active:
+            return ask_batched(active, _FACT_GUIDANCE, _FACT_SUBJECT, items)
+    try:
+        answers = _judged(store, 'question_fact_choice', _FACT_POLICY, sorted(choices), ask)
+    except _Unjudged:
+        return None
+    except ScreeningError:
+        return types  # Keep unrelated fields' successful classifications.
+    for f in fields:
+        fid = f['fieldId']
+        group = tasks[fid]
+        if not group: continue
+        values = {key: named(answers.get(text)) for key, (text, _) in group.items()}
+        if any(not value or value not in group[key][1] for key, value in values.items()): continue
+        fact = {'label': f['options'][int(values['option'])]}
+        if 'declaration' in values:
+            fact['declaration'] = values['declaration']
+        else:
+            first, last = int(values['first']), int(values['last'])
+            if last < first: continue
+            fact['employer'] = ' '.join(f['question'].split()[first:last+1]).strip(' ?*✱,;!"“”')
+        confidence = min(answers[text][1] for text, _ in group.values())
+        if types[fid]['type']:
+            confidence = min(confidence, types[fid]['confidence'])
+        types[fid] = {'type': 'special_disclosure' if 'declaration' in values else 'employer_history',
+                      'confidence': confidence, 'factChoice': fact}
+    return types
+
+
 def recognize_active(store, fields, client=None):
     """The recognition of the mode the switch selects."""
-    return (recognize if enabled(store) else question_types.recognize)(store, fields, client)
+    types = (recognize if enabled(store) else question_types.recognize)(store, fields, client)
+    return _fact_choices(store, fields, types, client)
 
 
 def known_active(store, fields):
     """What the selected mode already remembers, or None when a field still has to be asked."""
-    return (known if enabled(store) else question_types.known)(store, fields)
+    types = (known if enabled(store) else question_types.known)(store, fields)
+    return _fact_choices(store, fields, types, None, known_only=True)
 
 
 def asked_types_active(store):
