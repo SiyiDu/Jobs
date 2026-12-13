@@ -49,12 +49,18 @@ def test_external_record_then_later_ingestion_and_duplicate_preserves_progress(t
 
 def test_ingest_builds_one_job_index_for_all_external_records(tmp_path, monkeypatch):
     import jobs_radar.application_records as records
+    import jobs_radar.job_match as matching
     s=Store(tmp_path/'r.db')
     others=[record(ALIAS.replace('hpe.wd5',f'other{n}.wd5')) for n in range(3)]
     ApplicationRecords(s).mutate([dict(action='create',value=v) for v in [*others,record(status='interview')]],'external-create')
     calls=[]
     original=records.job_index
-    monkeypatch.setattr(records,'job_index',lambda c:calls.append(1) or original(c))
+    def counted(c, **options):
+        calls.append(1)
+        return original(c, **options)
+    # Count both the ingest index and a possible rebuild in reconciliation.
+    monkeypatch.setattr(matching, 'job_index', counted)
+    monkeypatch.setattr(records, 'job_index', counted)
     s.ingest('speedyapply:newgrad:swe',[observation('speedyapply',url=URL)],'test')
     assert len(calls)==1
     with s.connect() as c:

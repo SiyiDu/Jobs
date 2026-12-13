@@ -35,7 +35,56 @@ def observed_urls(c):
     exhausts the collector's bounded /tmp even though the URL set is small.
     """
     result = {}
-    for url, seen in c.execute("SELECT json_extract(payload,'$.apply_url'),first_seen FROM observations"):
+    for url, seen in c.execute("""SELECT json_extract(payload,'$.apply_url'),first_seen FROM observations
+                                WHERE json_extract(payload,'$.apply_url') IS NOT NULL"""):
         if url:
             result[url] = min(seen, result.get(url, seen))
     return result
+
+
+def posting_urls(c):
+    """One inventory for discovery and application-first matching.
+
+    Only public ATS targets can be constructed from a receipt. An untrusted
+    link in a record must never turn into a new arbitrary network request.
+    """
+    import json
+    from urllib.parse import urlsplit
+    from . import greenhouse_identity as gh, dover_identity as dover, posting_candidates
+    from .job_match import job_key
+    result = observed_urls(c)
+    for raw, url, seen in c.execute("""SELECT job_key,json_extract(record,'$.jobLink'),updated
+            FROM applications WHERE record IS NOT NULL AND coalesce(deleted,0)=0"""):
+        # A record can be keyed by the ATS while its public link has already
+        # changed to a branded site, or vice versa.
+        linked = job_key(url)
+        for key in {raw, linked} - {None}:
+            try:
+                parts = json.loads(key)
+            except ValueError:
+                continue
+            if not isinstance(parts, list) or len(parts) < 3 or not all(isinstance(p, str) for p in parts):
+                continue
+            if scoped := gh.scoped(parts):
+                result.setdefault(scoped, seen)
+            elif len(parts) == 3 and parts[1] == 'icims' and parts[0].endswith('.icims.com') and parts[2].isdecimal():
+                result.setdefault(f'https://{parts[0]}/jobs/{parts[2]}/job', seen)
+            elif len(parts) == 3 and parts[1] in ('gh_jid', 'greenhouse_custom') and parts[2].isdecimal():
+                public = url if key == linked and gh.https_page(url) else f'https://{parts[0]}/?gh_jid={parts[2]}'
+                result.setdefault(public, seen)
+        if not linked:
+            continue
+        host = urlsplit(url).hostname
+        if (dover.route(url) or gh.unscoped(url) or posting_candidates.variant(json.loads(linked))
+                or host == 'jobs.apple.com' or host.endswith(('.myworkdayjobs.com', '.myworkdaysite.com'))):
+            result.setdefault(url, seen)
+    return result
+
+
+async def refresh_postings(store, client, **options):
+    from .workday_identity import refresh as workday
+    from .public_posting_identity import refresh as public
+    with store.connect(read_only=True) as c:
+        known = posting_urls(c)
+    return {'workday': await workday(store, client, known, **options),
+            'public': await public(store, client, known, **options)}

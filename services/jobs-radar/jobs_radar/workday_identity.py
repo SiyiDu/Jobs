@@ -207,7 +207,7 @@ def register(c, evidence):
                                     'posting_id', 'title', 'response_sha256', 'checked_at')))
 
 
-async def refresh(store, client, *, limit=200, urls=None, force=False):
+async def refresh(store, client, known=None, *, limit=200, urls=None, force=False):
     """Bounded incremental reconciliation of all known Workday posting URLs.
 
     Successful reads are cached for seven days; failures retry after six hours.
@@ -220,15 +220,30 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
         raise ValueError('Force requires explicit posting URLs')
     now = time.time()
     with store.connect() as c:
-        from .identity import observed_urls
-        known = observed_urls(c)
+        if known is None:
+            from .identity import posting_urls
+            known = posting_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM workday_posting_checks')}
-    requested = set(urls) if urls is not None else set(known)
-    targets = {t['cxs_url']: {**t, 'first_seen': seen} for url, seen in known.items() if url in requested and (t := endpoint(url))}
+        bound = dict(c.execute('SELECT raw_key,canonical_key FROM workday_postings'))
+    requested = set(urls) if urls is not None else None
+    targets, groups = {}, {}
+    for url, seen in known.items():
+        if requested is not None and url not in requested:
+            continue
+        if not (target := endpoint(url)):
+            continue
+        raw = target['raw_key']
+        # A similar suffix is only a scheduling hint. Each route still has
+        # to independently publish the same tenant and CXS jobReqId.
+        req = re.sub(r'(?<=\d)-[0-9]{1,3}$', '', json.loads(raw)[-1])
+        group = (target['tenant_host'], req)
+        groups.setdefault(group, set()).add(bound.get(raw, raw))
+        targets[target['cxs_url']] = {**target, 'first_seen': seen, 'group': group}
     due = [t for t in targets.values() if force or t['cxs_url'] not in checks or now - checks[t['cxs_url']]['checked_at'] >=
            (7 * 86400 if checks[t['cxs_url']]['result'] == 'verified' else 6 * 3600)]
     # New postings must not wait behind thousands of failed/expired old reads.
     due.sort(key=lambda t: (t['cxs_url'] in checks,
+                           not (len(groups[t['group']]) > 1 and t['raw_key'] not in bound),
                            checks[t['cxs_url']]['checked_at'] if t['cxs_url'] in checks else -t['first_seen'],
                            t['cxs_url']))
     selected = due[:limit]
@@ -257,8 +272,8 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
                 failed += 1
             c.execute('INSERT OR REPLACE INTO workday_posting_checks VALUES(?,?,?)',
                       (target['cxs_url'], now, error or 'verified'))
-        from .job_duplicates import consolidate
+        from .job_duplicates import reconcile_postings
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM workday_postings')}
-        merged = consolidate(c, False, keys=keys)
+        merged = reconcile_postings(c, keys)
     return dict(checked=len(selected), verified=verified, unavailable=failed, conflicts=conflicts,
                 remaining=max(0, len(due) - len(selected)), merged=merged['mergeable'], held=merged['held'])

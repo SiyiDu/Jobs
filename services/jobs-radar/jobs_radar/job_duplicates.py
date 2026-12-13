@@ -31,6 +31,20 @@ def preferred_job(c, ids):
         r['attempted_at'] is None, rank.get(r['status'], 9), r['first_seen'], r['id']))['id']
 
 
+def reconcile_postings(c, keys):
+    """Move sources, then attach eligible outside receipts to unique owners."""
+    from .application_records import reconcile
+    from .verified_postings import canonical_map
+    mapping = canonical_map(c) if keys else {}
+    index = job_index(c, keys=keys, mapping=mapping)
+    report = consolidate(c, False, index=index)
+    archived = {alias for row in report['details'] if not row['reason'] for alias in row['aliases']}
+    unique = {key: current for key, ids in index.items() if len(current := ids - archived) == 1}
+    if unique:
+        reconcile(c, index=unique, mapping=mapping)
+    return report
+
+
 def consolidate(c, dry_run=True, *, keys=None, index=None):
     # A caller that already built the job index in this transaction passes it;
     # only jobs rows define it, so record reattachment does not invalidate it.

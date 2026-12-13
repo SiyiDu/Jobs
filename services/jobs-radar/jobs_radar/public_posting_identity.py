@@ -16,8 +16,8 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
-from . import dover_identity, greenhouse_identity, pinpoint_identity, workable_identity
-from .job_match import job_key, job_index
+from . import dover_identity, greenhouse_identity, pinpoint_identity, posting_candidates, workable_identity
+from .job_match import job_key
 
 
 def initialize(c):
@@ -25,19 +25,19 @@ def initialize(c):
         url TEXT PRIMARY KEY,checked_at REAL NOT NULL,result TEXT NOT NULL)''')
 
 
-def target(url):
+def target(url, *, paired_icims=False):
     try:
         p = urlsplit(url)
         host = (p.hostname or '').lower()
         if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
                 or len(url) > 4096 or any(ord(ch) <= 32 for ch in url)):
             return None
-        if host in {dover_identity.HOST, dover_identity.LEGACY}:
+        if host in {dover_identity.HOST, dover_identity.LEGACY, dover_identity.APP}:
             if not (posting := dover_identity.route(url)):
                 return None
             raw, number = posting
             return dict(raw_key=raw, kind='dover', number=number, url=dover_identity.ENDPOINT + number)
-        if number := greenhouse_identity.unscoped(url):
+        if host in {greenhouse_identity.HOST, greenhouse_identity.LEGACY} and (number := greenhouse_identity.unscoped(url)):
             legacy = greenhouse_identity.legacy_url(number)
             return dict(raw_key=job_key(legacy), kind='greenhouse', number=number, url=legacy)
         if host == workable_identity.HOST:
@@ -48,6 +48,8 @@ def target(url):
         if posting := pinpoint_identity.route(p):
             url = f'https://{host}{p.path.rstrip("/")}'
             return dict(raw_key=job_key(url), kind='pinpoint', number=posting['number'], url=url)
+        if host != 'jobs.apple.com' and not p.path.startswith('/jobs/'):
+            return None
         raw = job_key(url)
         if not raw:
             return None
@@ -62,7 +64,7 @@ def target(url):
         if re.fullmatch(r'[a-z0-9][a-z0-9-]*\.icims\.com', host):
             return dict(raw_key=raw, kind='icims', number=number,
                         url=f'https://{host}/jobs/{number}/job?in_iframe=1')
-        if (parse_qs(p.query).get('icims') == ['1'] and
+        if ((paired_icims or parse_qs(p.query).get('icims') == ['1']) and
                 re.fullmatch(r'(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}', host)):
             return dict(raw_key=raw, kind='icims_custom', number=number,
                         url=f'https://{host}/jobs/{number}?icims=1')
@@ -147,7 +149,22 @@ def apple_identity(page, request):
 
 
 def icims_identity(page, request):
-    job = assignment(page, r'\bvar\s+icimsSD\s*=\s*').get('job', {})
+    pattern = r'\bvar\s+icimsSD\s*=\s*'
+    if any(re.search(pattern, script) for script in page.scripts):
+        job = assignment(page, pattern).get('job', {})
+        if (str(job.get('jid')) != request['number'] or not job.get('title')
+                or request['raw_key'] not in {job_key(x.get('url')) for x in job.get('jobUrls', [])}):
+            raise ValueError('posting_identity_mismatch')
+    else:
+        # Some portals omit the sharing widget. Require one structured
+        # posting and the canonical link to agree on the very same route.
+        jobs = [job for job in map(json.loads, page.structured)
+                if isinstance(job, dict) and job.get('@type') == 'JobPosting']
+        canonical = page.head_links.get('canonical', [])
+        if (len(jobs) != 1 or len(canonical) != 1 or not jobs[0].get('title')
+                or jobs[0].get('url') != canonical[0] or not greenhouse_identity.https_page(canonical[0])
+                or job_key(canonical[0]) != request['raw_key']):
+            raise ValueError('posting_identity_missing')
     tenants = set()
     for style in page.styles:
         parsed = urlsplit(style)
@@ -157,8 +174,7 @@ def icims_identity(page, request):
         query = parse_qs(parsed.query)
         if match and query.get('module') == ['AppInert'] and query.get('action') == ['renderDynamicPortalCss']:
             tenants.add(match[1])
-    if (len(tenants) != 1 or str(job.get('jid')) != request['number'] or not job.get('title')
-            or request['raw_key'] not in {job_key(x.get('url')) for x in job.get('jobUrls', [])}):
+    if len(tenants) != 1:
         raise ValueError('posting_identity_mismatch')
     return json.dumps(['icims.com', 'icims', '@official', tenants.pop(), request['number']], separators=(',', ':'))
 
@@ -169,16 +185,20 @@ async def public_host(host):
         raise ValueError('posting_host_not_public')
 
 
-async def fetch(client, request):
+async def fetch(client, request, *, icims_fetch=None):
     kind = request['kind']
-    if kind == 'icims_custom':
+    if kind in {'icims_custom', 'posting_redirect'}:
         await public_host(urlsplit(request['url']).hostname)
     url = request['url']
+    final = request
     accept = 'application/json' if kind == 'dover' else 'text/html'
     for hop in range(4):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
                                  headers={'Accept': accept}) as response:
             if response.status_code in {301, 302, 303, 307, 308}:
+                if kind == 'posting_redirect':
+                    result = posting_candidates.redirected(request, response.status_code, response.headers.get('location'))
+                    return dict(result, checked_at=time.time())
                 if hop == 0 and kind == 'pinpoint':
                     location = response.headers.get('location')
                     canonical, keys = pinpoint_identity.redirect(request, response.status_code, location)
@@ -194,16 +214,26 @@ async def fetch(client, request):
                                                                 request['number'])
                     continue
                 destination = urljoin(url, response.headers.get('location', ''))
+                if hop == 0 and kind == 'icims_custom':
+                    page = urlsplit(destination)
+                    if (page.scheme == 'https' and page.netloc == urlsplit(url).netloc and not page.fragment
+                            and re.fullmatch(r'/[a-zA-Z0-9_-]+/jobs/' + request['number'] + '/?', page.path)):
+                        url = f'https://{page.netloc}{page.path}?icims=1'
+                        continue
+                    raise ValueError('posting_redirect_identity')
                 next_target = target(destination)
-                # Apple adds a title slug to its short public details URL.
-                # Navigation may not change the host, posting or public route.
-                if (hop == 3 or kind != 'apple' or not next_target
-                        or next_target['raw_key'] != request['raw_key']
+                # Apple may permanently expand a position into the full job
+                # number. Validate both against the final page's own data.
+                if (hop == 3 or kind != 'apple' or not next_target or next_target['kind'] != 'apple'
+                        or not (next_target['raw_key'] == final['raw_key'] or
+                                response.status_code in (301, 308) and '-' not in final['number']
+                                and next_target['number'].split('-')[0] == final['number'])
                         or not re.match(r'^/[a-z]{2}-[a-z]{2}/details/', urlsplit(destination).path)):
                     raise ValueError('posting_redirect_identity')
+                final = next_target
                 url = destination
                 continue
-            if response.status_code != 200:
+            if response.status_code != 200 or kind == 'posting_redirect':
                 raise ValueError('posting_response_status')
             if kind == 'greenhouse' and hop == 0:
                 raise ValueError('posting_redirect_identity')
@@ -217,9 +247,12 @@ async def fetch(client, request):
         canonical, keys = dover_identity.evidence(body, request['number'])
     elif kind == 'workable':
         canonical, keys = workable_identity.evidence(body, request['number'], url)
-    elif kind == 'greenhouse':
+    elif kind in {'greenhouse', 'greenhouse_scoped'}:
         document = assignment(Page(body.decode('utf-8')), r'\bwindow\.__remixContext\s*=\s*')
-        canonical, keys = greenhouse_identity.evidence(document, url, request['number'])
+        canonical, keys = greenhouse_identity.evidence(document, url, request['number'], legacy=kind == 'greenhouse',
+                                                      observed=request.get('observed', ()))
+        if kind == 'greenhouse_scoped' and keys.isdisjoint(request['peers']):
+            raise ValueError('posting_identity_mismatch')
     elif kind == 'pinpoint':
         canonical, keys = pinpoint_identity.evidence(Page(body.decode('utf-8')), request)
     else:
@@ -229,7 +262,7 @@ async def fetch(client, request):
                     response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
     page = Page(body.decode('utf-8'))
     if request['kind'] == 'apple':
-        canonical = apple_identity(page, request)
+        canonical = apple_identity(page, final)
     elif request['kind'] == 'icims':
         canonical = icims_identity(page, request)
     else:
@@ -240,10 +273,11 @@ async def fetch(client, request):
         if (str(job.get('slug')) != request['number'] or job.get('ats_code') != 'icims'
                 or not linked or linked['kind'] != 'icims' or linked['number'] != request['number']):
             raise ValueError('posting_identity_mismatch')
-        evidence = await fetch(client, linked)
+        evidence = await icims_fetch(linked) if icims_fetch else await fetch(client, linked)
         canonical = evidence['canonical_key']
+        final = linked
         body.extend(evidence['response_sha256'].encode())
-    return dict(raw_key=request['raw_key'], canonical_key=canonical, endpoint=url,
+    return dict(raw_key=request['raw_key'], linked_key=final['raw_key'], canonical_key=canonical, endpoint=url,
                 response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
 
 
@@ -252,64 +286,108 @@ def register(c, evidence):
     old = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (raw,)).fetchone()
     if old and old[0] != canonical:
         raise ValueError('posting_identity_changed')
-    # Existing groups resolve in one hop. Do not turn another group's
-    # canonical Greenhouse route into a second redirect.
-    if greenhouse_identity.official(canonical) and c.execute(
+    # Keep every alias one hop from its root, including provider redirects.
+    if raw != canonical and c.execute(
             'SELECT 1 FROM official_posting_aliases WHERE canonical_key=? AND raw_key<>?', (raw, raw)).fetchone():
         raise ValueError('posting_identity_already_canonical')
+    if c.execute('SELECT 1 FROM official_posting_aliases WHERE raw_key=? AND canonical_key<>?',
+                 (canonical, canonical)).fetchone():
+        raise ValueError('posting_identity_changed')
     c.execute('''INSERT INTO official_posting_aliases VALUES(?,?,?,?,?)
         ON CONFLICT(raw_key) DO UPDATE SET checked_at=excluded.checked_at,
         endpoint=excluded.endpoint,response_sha256=excluded.response_sha256''',
         tuple(evidence[k] for k in ('raw_key', 'canonical_key', 'endpoint', 'response_sha256', 'checked_at')))
 
 
-async def refresh(store, client, *, limit=200, urls=None, force=False):
+def register_group(c, evidence, keys):
+    c.execute('SAVEPOINT posting_identity')
+    try:
+        for key in sorted(keys):
+            register(c, {**evidence, 'raw_key': key})
+    except ValueError:
+        c.execute('ROLLBACK TO posting_identity')
+        raise
+    finally:
+        c.execute('RELEASE posting_identity')
+
+
+async def refresh(store, client, known=None, *, limit=200, urls=None, force=False):
     if not 1 <= limit <= 1000:
         raise ValueError('Public identity limit must be 1..1000')
     if force and not urls:
         raise ValueError('Force requires explicit posting URLs')
     now = time.time()
     with store.connect() as c:
-        from .identity import observed_urls
-        known = observed_urls(c)
-        # A receipt may arrive before the job is ever in a feed. Dover and
-        # legacy Greenhouse embeds can each verify their first-party route.
-        for url, seen in c.execute('''SELECT json_extract(record,'$.jobLink'),updated
-                FROM applications WHERE record IS NOT NULL AND
-                (job_key LIKE '["jobs.dover.com",%' OR job_key LIKE '["app.dover.io","exact","/apply/job/%'
-                 OR job_key LIKE '["job-boards.greenhouse.io","greenhouse_embed",%')'''):
-            if dover_identity.route(url) or greenhouse_identity.unscoped(url):
-                known.setdefault(url, seen)
+        if known is None:
+            from .identity import posting_urls
+            known = posting_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
-        bound = {r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases')}
+        bound = dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases'))
     selected_urls = set(urls) if urls is not None else None
+    candidates, paired, variants = posting_candidates.candidates(known, bound, selected_urls)
     targets = {}
+    def add(request, seen, priority=False):
+        group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=seen, priority=False))
+        group['raw_keys'].add(request['raw_key'])
+        group['first_seen'] = min(group['first_seen'], seen)
+        group['priority'] |= priority
+    for request in candidates:
+        add(request, now, True)
     for url, seen in known.items():
         if selected_urls is not None and url not in selected_urls:
             continue
-        request = target(url)
+        request = target(url, paired_icims=url in paired)
         if request:
-            group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=seen))
-            group['raw_keys'].add(request['raw_key'])
-            group['first_seen'] = min(group['first_seen'], seen)
+            add(request, seen, url in paired)
     due = [value for url, value in targets.items() if force or url not in checks or
-           (checks[url]['result'] == 'verified' and value['request']['kind'] != 'dover'
-            and not value['raw_keys'] <= bound) or
+           (checks[url]['result'] == 'verified' and value['request']['kind'] not in ('dover', 'posting_redirect')
+            and not value['raw_keys'] <= bound.keys()) or
            now - checks[url]['checked_at'] >= (7 * 86400 if checks[url]['result'] == 'verified' else 6 * 3600)]
-    due.sort(key=lambda g: (g['request']['url'] in checks,
+    due.sort(key=lambda g: (g['request']['url'] in checks, not g['priority'],
                            checks[g['request']['url']]['checked_at'] if g['request']['url'] in checks else -g['first_seen'],
                            g['request']['url']))
     semaphore = asyncio.Semaphore(4)
+    icims = {}
+    async def fetch_icims(request):
+        async with asyncio.timeout(15):
+            return await fetch(client, request)
+
+    async def icims_fetch(request):
+        if request['url'] not in icims:
+            icims[request['url']] = asyncio.create_task(fetch_icims(request))
+        # A branded page timing out cannot cancel another page's shared read.
+        return await asyncio.shield(icims[request['url']])
+
     async def read(group):
         async with semaphore:
             try:
                 async with asyncio.timeout(25):
-                    return group, await fetch(client, group['request'])
+                    req = group['request']
+                    evidence = await icims_fetch(req) if req['kind'] == 'icims' else await fetch(client, req, icims_fetch=icims_fetch)
+                    return group, evidence
             except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError, OSError, RecursionError):
                 return group, None
-    results = await asyncio.gather(*(read(g) for g in due[:limit]))
+    try:
+        results = await asyncio.gather(*(read(g) for g in due[:limit]))
+    finally:
+        for task in icims.values():
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*icims.values(), return_exceptions=True)
     verified = conflicts = 0
     with store.connect(True) as c:
+        changed = set()
+        local_conflicts = 0
+        # Preserve an existing root even if the previously observed variant
+        # that first established it has since disappeared from the feed.
+        roots = set(bound.values())
+        for entries in variants:
+            try:
+                evidence = posting_candidates.variant_evidence(entries, bound, roots, now)
+                register_group(c, evidence, evidence['raw_keys'])
+                changed.add(evidence['canonical_key'])
+            except ValueError:
+                local_conflicts += 1
         for group, evidence in results:
             error = None
             endpoint = group['request']['url']
@@ -317,39 +395,30 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
             if previous and previous['checked_at'] > now:
                 continue
             if evidence:
-                c.execute('SAVEPOINT posting_identity')
                 try:
-                    for key in sorted(evidence.get('raw_keys', group['raw_keys'])):
-                        register(c, {**evidence, 'raw_key': key})
+                    keys = evidence.get('raw_keys', group['raw_keys'])
+                    if linked := evidence.get('linked_key'):
+                        keys = keys | {linked}
+                    register_group(c, evidence, keys)
+                    changed.add(evidence['canonical_key'])
                     verified += 1
                 except ValueError:
-                    c.execute('ROLLBACK TO posting_identity')
                     error = 'identity_conflict'
                     conflicts += 1
-                finally:
-                    c.execute('RELEASE posting_identity')
             elif group['request']['kind'] == 'dover' and previous and previous['result'] == 'identity_conflict':
                 # An outage is not new evidence that settles a disputed employer.
                 error = 'identity_conflict'
             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
                       (endpoint, now, error or ('verified' if evidence else 'unavailable')))
-        from .job_duplicates import consolidate
-        can_reattach = (dover_identity.official, greenhouse_identity.official)
+        from .job_duplicates import reconcile_postings
         roots = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')}
-        reattach = {key for key in roots if any(matches(key) for matches in can_reattach)}
-        keys = reattach | {key for key in roots
-                if workable_identity.official(key) or pinpoint_identity.official(key)
+        keys = changed | {key for key in roots
+                if dover_identity.official(key) or greenhouse_identity.official(key)
+                or workable_identity.official(key) or pinpoint_identity.official(key)
                 or json.loads(key)[:3] in (
                     ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
-        merged = consolidate(c, False, keys=keys)
-        # Consolidation moves discovery sources but never external applications.
-        # Attach an existing record only after one listed identity remains.
-        if reattach:
-            from .application_records import reconcile
-            index = job_index(c)
-            ids = {jid for key in reattach for jid in index.get(key, ())}
-            if ids:
-                reconcile(c, ids, index=index)
+        merged = reconcile_postings(c, keys)
     return dict(checked=len(results), verified=verified, unavailable=len(results)-verified-conflicts,
                 conflicts=conflicts, remaining=max(0, len(due)-limit),
+                variants=len(variants)-local_conflicts, variant_conflicts=local_conflicts,
                 merged=merged['mergeable'], held=merged['held'])

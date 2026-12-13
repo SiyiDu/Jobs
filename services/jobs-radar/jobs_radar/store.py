@@ -63,6 +63,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS observations(stream TEXT,source_id TEXT,job_id TEXT,payload TEXT,
                 first_seen REAL,last_seen REAL,present INTEGER DEFAULT 1,PRIMARY KEY(stream,source_id));
             CREATE INDEX IF NOT EXISTS observations_job ON observations(job_id);
+            CREATE INDEX IF NOT EXISTS observations_posting_url
+                ON observations(json_extract(payload,'$.apply_url'),first_seen)
+                WHERE json_extract(payload,'$.apply_url') IS NOT NULL;
             CREATE TABLE IF NOT EXISTS search_index(stream TEXT,source_id TEXT,job_id TEXT,source TEXT,kind TEXT,
                 category TEXT,title_company TEXT,locations TEXT,h1b TEXT,active INTEGER,visible INTEGER,posted_at REAL,
                 PRIMARY KEY(stream,source_id));
@@ -158,6 +161,8 @@ class Store:
                 ON board_jobs(kind,active,json_extract(payload,'$.posted_at') DESC,job_id)""")
             c.execute("""CREATE INDEX IF NOT EXISTS board_jobs_membership
                 ON board_jobs(kind,active,job_id,foreign_only)""")
+            c.execute("""CREATE INDEX IF NOT EXISTS board_jobs_company
+                ON board_jobs(kind,company_key,job_id,active)""")
         self._board_ready = True
 
     @staticmethod
@@ -247,12 +252,21 @@ class Store:
             from .comeet_identity import remember_source_key, remember_source_variant
             from .job_match import job_key, job_index
             from .job_duplicates import preferred_job
-            from .verified_postings import canonical_key
+            from .verified_postings import canonical_map, canonical_key
             apply_reviewed(c, observations)
             apply_redirects(c, redirects)
             from .ashby_identity import link_rows
-            link_rows(c, observations)
-            matches = job_index(c)
+            raw_keys = {url: job_key(url) for url in {row.get('apply_url') for row in observations}}
+            link_rows(c, raw_keys.values())
+            for raw in set(raw_keys.values()):
+                if raw and '","exact",' in raw and 'uid=' in raw:
+                    remember_source_key(c, raw)
+            mapping = canonical_map(c)
+            for raw in set(raw_keys.values()) - mapping.keys():
+                if raw and (target := canonical_key(raw, c, mapping=mapping)) != raw:
+                    mapping[raw] = target
+            keys = {mapping.get(k, k) for k in raw_keys.values()}
+            matches = job_index(c, mapping=mapping, keys=keys)
             for observation in observations:
                 observation = dict(observation)
                 source_id = observation['source_id']
@@ -268,14 +282,16 @@ class Store:
                 url = observation.get('apply_url')
                 if old.get('apply_url') and old['apply_url'] != url:
                     remember_source_variant(c, old['apply_url'])
-                raw = job_key(url)
-                remember_source_key(c, raw)
-                match_key = canonical_key(raw, c)
+                raw = raw_keys[url]
+                match_key = mapping.get(raw, raw)
                 candidates = matches.get(match_key)
                 if candidates:
                     # Keep this source stable until reconciliation checks the
                     # whole identity group's history/reset/undo constraints.
-                    jid = previous['job_id'] if previous and previous['job_id'] in candidates else preferred_job(c, candidates)
+                    if len(candidates) == 1:
+                        jid = next(iter(candidates))
+                    else:
+                        jid = previous['job_id'] if previous and previous['job_id'] in candidates else preferred_job(c, candidates)
                     key = c.execute('SELECT identity FROM jobs WHERE id=?', (jid,)).fetchone()[0]
                 else:
                     key = raw or source_identity(observation)
@@ -314,7 +330,7 @@ class Store:
                 from .screening import screen_titles
                 screen_titles(c, accepted_ids, now)
             from .application_records import reconcile
-            reconcile(c,accepted_ids)
+            reconcile(c, accepted_ids, index=matches, mapping=mapping)
             c.execute("INSERT INTO source_health VALUES(?,?,?,?,?,?) ON CONFLICT(stream) DO UPDATE SET last_attempt=excluded.last_attempt,last_success=excluded.last_success,count=excluded.count,error=NULL,run_id=excluded.run_id", (stream, now, now, accepted, None, run_id))
         return accepted
 

@@ -270,12 +270,15 @@ class ExtensionSync:
                 observe(c, url, payload['embedded_source_url'])
         from .comeet_identity import source_parts, remember_source_variant
         from .job_match import job_key
-        if source_parts(job_key(url)):
+        raw = job_key(url)
+        if source_parts(raw):
             with learning() as c:
                 remember_source_variant(c, url)
-        from .ashby_identity import link, plan
-        with looking() as c:
-            linking = (plan(c, job_key(url)) or (None, ()))[1]
+        from .ashby_identity import link, plan, posting_id
+        linking = ()
+        if posting_id(raw):
+            with looking() as c:
+                linking = (plan(c, raw) or (None, ()))[1]
         if linking:
             if reading:
                 return None

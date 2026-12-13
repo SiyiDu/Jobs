@@ -318,7 +318,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
     return record(c.execute('SELECT * FROM applications WHERE application_id=?',(aid,)).fetchone())
 
 
-def reconcile(c,job_ids=None,*,index=None):
+def reconcile(c,job_ids=None,*,index=None,mapping=None):
     """Attach records and reuse their outcome across verified source identities."""
     changed=0
     # Reattaching changes the link only, so one index of jobs serves every
@@ -326,8 +326,9 @@ def reconcile(c,job_ids=None,*,index=None):
     if index is None: index=job_index(c)
     selected = set(job_ids) if job_ids is not None else None
     from .greenhouse_identity import official as official_greenhouse
-    for external in c.execute("SELECT * FROM applications WHERE job_id LIKE 'external:%' OR job_id LIKE 'historical:%'").fetchall():
-        key=canonical_key(external['job_key'], c)
+    for external in c.execute("""SELECT job_id,job_key FROM applications
+            WHERE job_id GLOB 'external:*' OR job_id GLOB 'historical:*'""").fetchall():
+        key = canonical_key(external['job_key'], c, mapping=mapping)
         ids=set(index.get(key,()))
         if len(ids)!=1 or (selected is not None and ids.isdisjoint(selected)): continue
         if not official_greenhouse(key) and len({r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1:

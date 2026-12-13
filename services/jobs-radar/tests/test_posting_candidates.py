@@ -1,0 +1,292 @@
+"""Source/receipt pairs: indexing can schedule a check, never prove a match."""
+import asyncio
+from collections import Counter
+import json
+import uuid
+
+import httpx
+import pytest
+
+from jobs_radar import identity, public_posting_identity as public
+from jobs_radar.application_records import ApplicationRecords
+from jobs_radar.board import Board
+from jobs_radar.job_match import job_key, posting_key
+from jobs_radar.store import Store
+from test_application_model_v2 import receipt
+from test_greenhouse_identity import ATS, CUSTOM, FOREIGN, LEGACY, NUMBER, SCOPED, WRONG_TENANT, response, sync_device
+from test_public_posting_identity import APPLE, ICIMS, add, apple, custom, icims, run
+import test_dover_identity as dover
+import test_workday_identity as wd
+
+
+@pytest.mark.parametrize('region', ['', 'eu.', 'anz.'])
+@pytest.mark.parametrize('order', ['site', 'ats'])
+def test_no_legacy_embed_required_reingest_preserves_one_receipt(tmp_path, region, order):
+    site = CUSTOM
+    ats, embed = [u.replace('.greenhouse.io', '.' + region + 'greenhouse.io') for u in (ATS, SCOPED)]
+    store = Store(tmp_path / 'jobs.db')
+    sync, device = sync_device(store)
+    urls = [site, ats] if order == 'site' else [ats, site]
+    add(store, urls)
+    old = sync.resolve({'url': site})['job_id']
+    prior = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': embed})
+    assert old != prior['job_id']
+    assert Board(store).list(status='not_started')['total'] == 1
+    before = ApplicationRecords(store).list()['applications']
+    assert run(store, response(location=embed))['merged'] == 1
+    for _ in range(2):
+        add(store, urls)
+        assert run(store, lambda r: pytest.fail('cached pair fetched again'))['checked'] == 0
+        assert Board(store).list(status='unsubmitted')['total'] == 0
+        for url in [site, ats, embed]:
+            result = sync.resolve({'url': url, 'website_job_id': old})
+            assert result['job_id'] == prior['job_id']
+            assert result['application']['confirmed'] and not result['queue']['allowed']
+            assert job_key(LEGACY) not in result['identity_job_keys']
+        assert [row['id'] for row in store.get_jobs([old])] == [prior['job_id']]
+    assert [(a['id'], a['submission']) for a in before] == [
+        (a['id'], a['submission']) for a in ApplicationRecords(store).list()['applications']]
+
+
+@pytest.mark.parametrize('proof', ['submit_attempt', 'ats_confirmation'])
+@pytest.mark.parametrize('external', [ATS, CUSTOM])
+def test_receipt_first_without_legacy_is_not_promoted_or_duplicated(tmp_path, external, proof):
+    store = Store(tmp_path / 'jobs.db')
+    sync, device = sync_device(store)
+    result = sync.receive(device, {**receipt(proof), 'job_url': external})
+    incoming = CUSTOM if external == ATS else ATS
+    add(store, [incoming])
+    assert run(store, response())['verified'] == 1
+    assert Board(store).list(status='unsubmitted')['total'] == 0
+    for route in [ATS, SCOPED, CUSTOM]:
+        job = sync.resolve({'url': route})
+        assert job['application']['id'] == result['application_id']
+        assert job['application']['confirmed'] == (proof == 'ats_confirmation')
+        assert not job['queue']['allowed']
+    assert len(ApplicationRecords(store).list()['applications']) == 1
+
+
+def test_shared_number_is_only_a_candidate_and_every_tenant_has_its_own_scope(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [CUSTOM, FOREIGN, ATS, WRONG_TENANT, ATS.replace('.io/', '.io.example.org/')])
+    def reply(request):
+        if str(request.url) == SCOPED:
+            return response()(request)
+        assert request.url.params['for'] == 'example-labs'
+        return httpx.Response(503)
+    report = run(store, reply)
+    assert (report['checked'], report['verified'], report['merged']) == (2, 1, 1)
+    assert run(store, reply)['checked'] == 0
+    with store.connect() as c:
+        assert posting_key(CUSTOM, c) == posting_key(ATS, c)
+        for wrong in [FOREIGN, WRONG_TENANT, LEGACY]:
+            assert posting_key(wrong, c) == job_key(wrong)
+
+
+@pytest.mark.parametrize('bad', [
+    dict(board='unrelated'), dict(role_id='1234567002'), dict(public_url=FOREIGN),
+    dict(public_url=CUSTOM + '&gh_jid=1234567002'), dict(board_url='https://different.test/jobs')])
+def test_unverified_scoped_pair_stays_independent(tmp_path, bad):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [CUSTOM, ATS])
+    report = run(store, response(**bad))
+    assert report['unavailable'] == 1 and report['merged'] == 0
+    assert Board(store).list(status='not_started')['total'] == 2
+
+
+def test_repeated_parameter_requires_an_exact_provider_echo(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    repeated = CUSTOM + '&gh_jid=' + NUMBER
+    add(store, [CUSTOM, ATS])
+    assert run(store, response(public_url=repeated))['unavailable'] == 1
+    add(store, [repeated, ATS])
+    assert run(store, response(public_url=repeated), urls=[repeated], force=True)['merged'] == 1
+
+
+@pytest.mark.parametrize('suffix', ['', '?lang=en-us', '?icims=1&lang=en-us'])
+def test_branded_portal_pairs_once_across_redirects_and_structured_data(tmp_path, monkeypatch, suffix):
+    store = Store(tmp_path / 'jobs.db')
+    url = 'https://careers.example.com/jobs/12345' + suffix
+    add(store, [ICIMS, url])
+    sync, device = sync_device(store)
+    sync.receive(device, {**receipt('ats_confirmation'), 'job_url': ICIMS})
+    async def trusted(host):
+        assert host == 'careers.example.com'
+    monkeypatch.setattr(public, 'public_host', trusted)
+    visits = Counter()
+    def handler(r):
+        visits[str(r.url)] += 1
+        if r.url.host == 'careers.example.com':
+            if r.url.path == '/jobs/12345':
+                return httpx.Response(302, headers={'Location': '/external/jobs/12345?icims=1'})
+            assert r.url.path == '/external/jobs/12345'
+            return httpx.Response(200, text=custom())
+        assert r.url.host == 'careers-example.icims.com' and r.url.path == '/jobs/12345/job'
+        page = icims().split('<script>')[0] + f'<head><link rel="canonical" href="{ICIMS}"></head>'
+        data = json.dumps({'@type': 'JobPosting', 'title': 'Software Engineer', 'url': ICIMS})
+        return httpx.Response(200, text=page + f'<script type="application/ld+json">{data}</script>')
+    assert run(store, handler)['merged'] == 1
+    assert sum(visits.values()) == len(visits) == 3
+    assert not sync.resolve({'url': url})['queue']['allowed']
+    assert Board(store).list(status='unsubmitted')['total'] == 0
+    assert run(store, handler)['checked'] == 0
+
+
+@pytest.mark.parametrize('destination', ['https://bad.test/portal/jobs/12345', '/portal/jobs/12346', '/login', '//127.0.0.1/jobs/12345'])
+def test_portal_redirect_never_leaves_the_exact_public_posting(tmp_path, monkeypatch, destination):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, ['https://careers.example.com/jobs/12345?icims=1'])
+    async def public_dns(host): pass
+    monkeypatch.setattr(public, 'public_host', public_dns)
+    def handler(r):
+        assert str(r.url) == 'https://careers.example.com/jobs/12345?icims=1'
+        return httpx.Response(302, headers={'Location': destination})
+    assert run(store, handler)['unavailable'] == 1
+
+
+def test_position_expansion_must_be_authoritative_and_verified(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [APPLE, APPLE+'-1234'])
+    def handler(r):
+        if str(r.url) == APPLE:
+            return httpx.Response(301, headers={'Location': APPLE+'-1234/engineer'})
+        return httpx.Response(200, text=apple('900123456-1234'))
+    assert run(store, handler)['merged'] == 1
+
+
+def test_dover_branded_app_uses_only_the_official_domain(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    def app(url):
+        return url.replace('jobs.dover.com/', 'app.dover.com/apply/')
+    dover.add(store, dover.BRANDED, app(dover.BRANDED), app(dover.FOREIGN))
+    assert dover.verify(store)['merged'] == 1
+    with store.connect() as c:
+        assert posting_key(dover.BRANDED, c) == posting_key(app(dover.BRANDED), c)
+        assert posting_key(app(dover.FOREIGN), c) == job_key(app(dover.FOREIGN))
+
+
+@pytest.mark.parametrize('status,location,success', [
+    (307, 'https://work.example.org/careers/job/123456', True),
+    (301, 'https://work.example.org/careers/job/123457', False),
+    (302, 'https://other.example.org/careers/job/123456', False),
+    (301, 'https://work.example.org/careers/job/123456?redirect=x', False),
+    (200, '', False)])
+def test_redirect_requires_observed_destination_and_same_job_id(tmp_path, monkeypatch, status, location, success):
+    store = Store(tmp_path / 'jobs.db')
+    issuer = 'https://example.eightfold.ai/careers/job/123456'
+    peer = 'https://work.example.org/careers/job/123456'
+    add(store, [issuer, peer, peer.replace('work.', 'sibling.')])
+    async def trusted(host): assert host == 'example.eightfold.ai'
+    monkeypatch.setattr(public, 'public_host', trusted)
+    def check(r):
+        assert str(r.url) == issuer
+        return httpx.Response(status, headers={'Location': location})
+    assert run(store, check)['merged'] == int(success)
+    assert run(store, check)['checked'] == 0
+    with store.connect() as c:
+        assert (posting_key(issuer, c) == posting_key(peer, c)) == success
+        assert posting_key(issuer, c) != posting_key(peer.replace('work.', 'sibling.'), c)
+
+
+UKG = 'https://recruiting2.ultipro.com/AB123/JobBoard/11111111-2222-3333-4444-555555555555/OpportunityDetail?opportunityId=00000000-1111-2222-3333-444444444444'
+JAZZ = 'https://example.applytojob.com/apply/aBC1dEfGhi'
+SMART = 'https://jobs.smartrecruiters.com/Example/123456789012'
+
+
+@pytest.mark.parametrize('base,alias,distinct', [
+    (UKG, UKG.lower(), [UKG.replace('AB123', 'AB124'), UKG.replace('3333-', '3334-'), UKG[:-1]+'3', UKG+'&opportunityId=1']),
+    (JAZZ, JAZZ+'/Role-Title', [JAZZ.lower(), JAZZ.replace('example.', 'another.')]),
+    (SMART, SMART.lower(), [SMART+'2', SMART.replace('Example', 'Example2')])])
+def test_tenant_scoped_ids_collapse_only_the_same_posting(tmp_path, base, alias, distinct):
+    store = Store(tmp_path / 'jobs.db')
+    urls = [base, alias, *distinct]
+    add(store, urls)
+    sync, device = sync_device(store)
+    prior = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': alias})
+    def fail(request): pytest.fail('stable ID requires no round trip')
+    assert run(store, fail)['merged'] == 1
+    add(store, urls)
+    assert run(store, fail)['merged'] == 0
+    assert Board(store).list(status='unsubmitted')['total'] == len(distinct)
+    assert sync.resolve({'url': base})['application']['id'] == prior['application_id']
+
+
+def test_requisition_suffix_only_prioritizes_the_cxs_check(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    old, other = wd.url(req='ABC12345'), wd.url(req='ABC12345-1')
+    add(store, [wd.url(req='AAA11111'), other, old])
+    called = []
+    def handler(r):
+        req = r.url.path.rsplit('_',1)[-1]
+        called.append(req)
+        return httpx.Response(200, json=wd.response(req))
+    report = wd.run(store, handler, limit=2)
+    assert set(called) == {'ABC12345', 'ABC12345-1'}
+    assert report['merged'] == 0
+
+
+def test_scoped_variant_checks_preexisting_receipts_without_storing_tracking(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    sync, device = sync_device(store)
+    result = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': JAZZ + '/Engineer'})
+    add(store, [JAZZ + '?utm_campaign=fixture'])
+    assert run(store, lambda r: pytest.fail('static variant fetched'))['variants'] == 1
+    assert not Board(store).list(status='unsubmitted')['jobs']
+    assert sync.resolve({'url': JAZZ})['application']['id'] == result['application_id']
+    with store.connect() as c:
+        assert all('utm_campaign' not in row[0] for row in c.execute('SELECT endpoint FROM official_posting_aliases'))
+
+
+@pytest.mark.parametrize('other', [ICIMS.replace('12345', '54321'), ICIMS.replace('careers-', 'other-')])
+def test_structured_posting_cannot_override_a_conflicting_portal(tmp_path, other):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [ICIMS])
+    data = json.dumps({'@type': 'JobPosting', 'title': 'Software Engineer', 'url': other})
+    page = (icims().split('<script>')[0] + f'<head><link rel="canonical" href="{other}"></head>'
+            + f'<script type="application/ld+json">{data}</script>')
+    assert run(store, lambda r: httpx.Response(200, text=page))['unavailable'] == 1
+    with store.connect() as c:
+        assert posting_key(ICIMS, c) == job_key(ICIMS)
+
+
+def test_prior_alias_conflict_cannot_bridge_tenant_groups(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [JAZZ, JAZZ+'/Engineer'])
+    with store.connect(True) as c:
+        for raw, target in ((JAZZ, ATS), (JAZZ+'/Engineer', WRONG_TENANT)):
+            public.register(c, dict(raw_key=job_key(raw), canonical_key=job_key(target),
+                                    endpoint=target, response_sha256='fixture', checked_at=1))
+    report = run(store, lambda r: pytest.fail('static variant fetched'))
+    assert report['variant_conflicts'] == 1 and report['merged'] == 0
+    with store.connect() as c:
+        assert posting_key(JAZZ, c) != posting_key(JAZZ+'/Engineer', c)
+
+
+def test_batch_projects_urls_once_and_never_queries_each_key(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'jobs.db')
+    urls = [f'https://jobs.ashbyhq.com/acme/{uuid.UUID(int=i)}' for i in range(1, 101)]
+    urls += [ATS.replace(NUMBER, str(i)) for i in range(1, 101)]
+    calls = []
+    original = identity.observed_urls
+    def count(c):
+        calls.append(True)
+        return original(c)
+    monkeypatch.setattr(identity, 'observed_urls', count)
+    statements = []
+    import sqlite3
+    connect = sqlite3.connect
+    def traced(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+    monkeypatch.setattr(sqlite3, 'connect', traced)
+    add(store, urls)
+    assert sum(sql.startswith('SELECT id,job_key FROM jobs WHERE job_key IS NOT NULL') for sql in statements) <= 1
+    assert sum('FROM official_posting_aliases WHERE raw_key=' in sql for sql in statements) < 5
+    assert sum('FROM jobs WHERE job_key BETWEEN' in sql for sql in statements) < 5
+    async def check():
+        def fail(request): pytest.fail('no ambiguous links')
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as client:
+            await identity.refresh_postings(store, client)
+    asyncio.run(check())
+    assert len(calls) == 1

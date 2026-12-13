@@ -302,11 +302,9 @@ async def collect(store, selected=None):
                 with store.connect(True) as c:
                     c.execute("UPDATE locks SET expires=? WHERE name='collector' AND owner=?", (time.time() + 3600, run_id))
                 print(json.dumps(results[-1]), flush=True)
-            from .workday_identity import refresh
-            identity_result = await refresh(store, client)
-            print(json.dumps({'workday_identity': identity_result}), flush=True)
-            from .public_posting_identity import refresh as refresh_public
-            print(json.dumps({'public_posting_identity': await refresh_public(store, client)}), flush=True)
+            from .identity import refresh_postings
+            for provider, report in (await refresh_postings(store, client)).items():
+                print(json.dumps({provider + '_identity': report}), flush=True)
         store.prune_snapshots()
     finally:
         with store.connect(True) as c:

@@ -92,10 +92,9 @@ def main():
                                          headers={'User-Agent': 'Jobs/0.1'}) as client:
                 if args.command == 'refresh-workday-identities':
                     return await refresh(store, client, limit=args.limit)
-                from .public_posting_identity import refresh as refresh_public
+                from .identity import refresh_postings
                 options = dict(limit=args.limit, urls=args.url, force=args.force)
-                return {'workday': await refresh(store, client, **options),
-                        'public': await refresh_public(store, client, **options)}
+                return await refresh_postings(store, client, **options)
         print(json.dumps(asyncio.run(refresh_identities())))
     elif args.command == "collect":
         from .sources import collect
