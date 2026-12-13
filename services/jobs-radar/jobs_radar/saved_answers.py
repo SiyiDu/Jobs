@@ -51,16 +51,11 @@ class SavedAnswers:
             self.rows = snapshot
 
     def candidates(self, fields=None, kinds=None):
-        """Saved answers the answer service reads for these fields: those given
-        at this company, and those to the same question or to a question of the
-        same recognized type elsewhere. `kinds` maps a normalized question to
-        the types it was recognized as. Without fields, every saved answer.
-        Exact reuse does not depend on this."""
-        if fields is None:
-            return [{**row, 'answer': row['response']} for row in context_records(self.rows, self.key, self.context, self.since)]
+        """Only applicable history may reach either model. Company, question
+        and type narrow that set for a batch; none can widen the saved scope."""
         kinds = kinds or {}
         company = self.context.get('companyKey')
-        questions = {normalized(field['question']) for field in fields}
+        questions = {normalized(field['question']) for field in fields or ()}
         wanted = set().union(*(kinds.get(question, set()) for question in questions))
         def related(row):
             if not isinstance(row, dict): return False
@@ -70,8 +65,9 @@ class SavedAnswers:
             question = row.get('question') or row.get('key')
             if not isinstance(question, str): return False
             return normalized(question) in questions or bool(kinds.get(normalized(question), set()) & wanted)
-        rows = [row for row in self.rows if related(row)]
-        return [{**row, 'answer': row['response']} for row in context_records(rows, self.key, self.context, self.since)]
+        rows = self.rows if fields is None else filter(related, self.rows)
+        records = context_records(rows, self.key, self.context, self.since)
+        return [{**row, 'answer': row['response']} for row in records if row['applicable']]
 
     def exact(self, field, *, with_capture=False):
         """The most specific, then newest, applicable person answer to this exact question.

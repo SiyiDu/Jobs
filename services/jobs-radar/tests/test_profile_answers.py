@@ -35,7 +35,8 @@ def test_company_answer_never_becomes_global_and_unanswered_questions_are_not_wr
     with pytest.raises(ValueError): api.record(p['profileId'], 0, [answer], 'message:1')
     saved = api.record(p['profileId'], 0, [answer], 'message:1', 'https://jobs.ashbyhq.com/one/role', 'US')
     elsewhere = SavedAnswers(a.store, p['profileId'], p['profileVersion'], request_context({'jobUrl':'https://jobs.ashbyhq.com/two/role','jobCountry':'US'}))
-    assert len(saved['value']) == 1 and [row['applicable'] for row in elsewhere.candidates()] == [False]
+    assert elsewhere.candidates() == []
+    assert len(saved['value']) == 1 and api.read(p['profileId']) == saved
 
 
 def test_structured_correction_updates_the_source_read_by_local_rules_and_preserves_attachment(tmp_path):
