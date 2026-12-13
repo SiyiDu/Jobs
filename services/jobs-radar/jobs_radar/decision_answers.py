@@ -22,8 +22,6 @@ INSTRUCTIONS = (
     'You answer job-application questions for one applicant, as the applicant would answer them. '
     "Use the applicant's Profile facts first. Answering settings, standard declarations and filling preferences are the "
     "applicant's own decisions for their question classes: apply them directly. "
-    "A past answer with applicable=false describes another context. Even for identical wording, decide this job's answer "
-    "from its own Profile facts and enabled declarations. An opposite choice outside scope creates no uncertainty about a stated preference. "
     "Within the applicable scope, use the applicant's person-origin answers and prefer newer information; other origins are context. "
     'Read every option fully, preserving negations, time windows and compound qualifications. '
     'Apply enabled declarations when acknowledging routine notices or procedures on the current form, even when phrased as already read or understood. '

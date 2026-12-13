@@ -109,15 +109,33 @@ def test_company_refusal_of_a_notice_is_scoped_even_when_the_question_is_identic
     assert row['source'] == 'decision' and row['value'] is True
     request, = [body for kind, body in provider.calls if kind == 'decisions']
     context = json.loads(request['input'][1]['content'])
-    old, = context['pastAnswers']
-    assert old['answer'] == 'No' and old['applicable'] is False
+    assert context['pastAnswers'] == []
     assert default_categories(profile(defaultAnswers=['terms']))['terms'] in context['profile']
-    assert 'applicable=false' in request['input'][0]['content']
 
     same_company = Provider()
     row, = run(a, p, same_company, [notice], jobUrl=OTHER)['answers']
     assert row['source'] == 'saved' and row['value'] is False
     assert same_company.calls == []
+
+
+def test_decisions_exclude_other_employers_instructions_but_keep_form_and_profile(tmp_path):
+    a, p = setup(tmp_path)
+    p = save(a, p, applicationData={'sponsorshipNow': False, 'sponsorshipFuture': False})
+    asked = field('visa', question='Will you require employer sponsorship?')
+    old = record(question=asked['question'], description='Example Corp requires a specific response.')
+    document(a, p, [old])
+    form = [{'question': 'Is this a student placement?', 'answer': 'Yes'}]
+    doc = {'version': 1, 'title': 'Application', 'text': 'Read the current instructions.',
+           'fields': [], 'truncated': False}
+    client = Provider({'visa': {'choice': 'c0', 'confidence': 0.99}})
+    run(a, p, client, [asked], jobUrl=THIRD, jobCountry='US', jobTitle='Intern',
+        formContext=form, formDocument=doc)
+    request, = [body for kind, body in client.calls if kind == 'decisions']
+    data = json.loads(request['input'][1]['content'])
+    assert data['pastAnswers'] == [] and old['description'] not in json.dumps(request)
+    assert data['formContext'] == form and data['formDocument'] == doc
+    assert data['job']['jobTitle'] == 'Intern'
+    assert 'sponsorship Future: No' in data['profile']
 
 
 YES_NO = {'questionZh': '你是否有在美国合法工作的许可？', 'optionsZh': ['否', '是']}
