@@ -452,9 +452,18 @@ export function receiptJobUrl(value) {
   return "";
 }
 
+// This terminal redirect has no posting ID and cannot confirm a prior click.
+export function isUnavailableReceiptPage(value) {
+  return (
+    receiptSite(value) === "meta" &&
+    /^\/jobs\/position-not-available\/?$/.test(new URL(value).pathname)
+  );
+}
+
 // Some confirmation routes need the original same-tab submission to retain
 // the complete posting URL; a success token alone is not that attribution.
 export function receiptRequiresAttempt(value) {
+  if (isUnavailableReceiptPage(value)) return false;
   return (
     !!jazzhrPosting(value)?.confirmation ||
     (!!receiptSite(value) && !receiptPosting(value))
@@ -462,6 +471,7 @@ export function receiptRequiresAttempt(value) {
 }
 
 export function receiptMatchesAttempt(value, jobUrl) {
+  if (isUnavailableReceiptPage(value)) return false;
   if (isOracleProfileReceipt(value)) {
     const page = oracleCandidateRoute(value),
       job = oracleCandidateRoute(jobUrl);

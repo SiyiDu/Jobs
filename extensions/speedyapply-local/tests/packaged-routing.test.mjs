@@ -976,6 +976,48 @@ test("packaged Amazon receipt-only startup reports confirmation to the side pane
     assert(runtime.matches.includes(`https://${host}/*`));
 });
 
+test("a Meta missing-position redirect shows the terminal status without a posting ID or a submission", async (t) => {
+  const url = "https://www.metacareers.com/jobs/position-not-available/";
+  const quote = "Sorry, this job is no longer available";
+  const h = await fixture(t, {
+    url,
+    html: `<main><div><p>${quote}</p><p>It looks like the job description you were looking for has been removed.</p></div>
+      <a href="/jobsearch">View jobs</a><input type="search">
+      <h2>Your application has been submitted successfully.</h2></main>`,
+    setup(w) {
+      w.HTMLElement.prototype.getClientRects = () => [
+        { width: 300, height: 40 },
+      ];
+    },
+  });
+  for (
+    let i = 0;
+    i < 350 && !h.sent.some((m) => m.phase === "job-unavailable");
+    i++
+  )
+    await new Promise((r) => setTimeout(r, 10));
+  const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+  assert.equal(status?.phase, "job-unavailable");
+  assert.match(status.text, /^岗位已失效/);
+  assert.equal(status.canFill, false);
+  assert.deepEqual(
+    h.sent
+      .filter((m) => m.type === "jobs:availability-observe")
+      .map((m) => ({ ...m })),
+    [{ type: "jobs:availability-observe", url, code: "job_missing", quote }],
+  );
+  assert(
+    !h.sent.some((m) =>
+      [
+        "jobs:applied-status-observed",
+        "jobs:submitted-notice-observed",
+        "saveApplication",
+        "getAutofillConfig",
+      ].includes(m.type),
+    ),
+  );
+});
+
 test("a closed Microsoft Careers posting reports availability through its receipt-only entry point", async (t) => {
   const url = "https://apply.careers.microsoft.com/careers/job/123";
   const quote = "No longer accepting applications.";

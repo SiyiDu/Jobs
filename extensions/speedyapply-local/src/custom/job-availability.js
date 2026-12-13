@@ -2,6 +2,7 @@ import { stableStringify } from "./stable-value.js";
 import { JobsMatchRules } from "./job-match-rules.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
+import { isUnavailableReceiptPage } from "./receipt-sites.js";
 import { createPostingEvidence } from "./posting-evidence.js";
 import { publicPageUrl } from "./public-job-url.js";
 import { availabilityView } from "./status-catalog.js";
@@ -126,15 +127,14 @@ export function initializeJobAvailability() {
       if (redirected) return redirected;
       // Reuse the active adapter's route for company-hosted ATS pages too.
       // A generic identifier (gh_jid on any site) alone is not posting proof.
-      if (
-        (!matchesPage() &&
-          !JobsMatchRules?.some(
-            (rule) =>
-              !rule.fallthrough &&
-              new RegExp(rule.host).test(location.hostname),
-          )) ||
-        !JobsJobMatch.key(location.href)
-      )
+      const missingPage = isUnavailableReceiptPage(location.href);
+      const supported =
+        matchesPage() ||
+        JobsMatchRules?.some(
+          (rule) =>
+            !rule.fallthrough && new RegExp(rule.host).test(location.hostname),
+        );
+      if (!missingPage && !(supported && JobsJobMatch.key(location.href)))
         return null;
       for (const node of [
         ...document.querySelectorAll("h1,h2,h3,h4,h5,h6,p,div,span,strong,b"),
@@ -148,7 +148,7 @@ export function initializeJobAvailability() {
         const quote = JobsAvailabilityRules.normalize(node.textContent);
         if (quote.length > 250) continue;
         const code = JobsAvailabilityRules.code(quote);
-        if (!code) continue;
+        if (!code || (missingPage && code !== "job_missing")) continue;
         if (!node.getClientRects().length) continue;
         let visible = true;
         for (let current = node; current; current = current.parentElement) {

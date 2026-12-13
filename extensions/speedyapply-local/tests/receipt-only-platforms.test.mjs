@@ -405,6 +405,28 @@ test("unattributed, old, other-tenant, other-tab and different-job notices never
     assert.equal(h.records.length, 0, variant);
   }
 });
+test("a Meta submit gesture cannot confirm a missing posting even before context cleanup", async () => {
+  const h = background();
+  const posting = "https://www.metacareers.com/jobs/12345678";
+  const url = "https://www.metacareers.com/jobs/position-not-available/";
+  await observe(h, posting);
+  await observe(
+    h,
+    "https://www.metacareers.com/profile/create_application/12345678/",
+    "jobs:receipt-submit-observed",
+  );
+  assert.equal(h.local["jobsTabSubmit:7"].jobUrl, posting);
+  h.setLive({ url, quote: acceptance });
+  const result = await h.ctx.recordSubmittedNotice(
+    { url, quote: acceptance },
+    sender(url),
+  );
+  assert.equal(result.state, "unattributed");
+  await observe(h, url);
+  assert.equal(h.local["jobsTabSubmit:7"], undefined);
+  assert.equal(h.records.length, 0);
+});
+
 test("navigating to another posting or a listing clears the previous pending association", async () => {
   const h = background(),
     posting = "https://fixture.avature.net/careers/JobDetail/123";

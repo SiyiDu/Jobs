@@ -142,6 +142,27 @@ test("missing postings report the visible heading or requested-job statement onc
   }
 });
 
+test("a jobless redirect requires a visible terminal statement on the official route", async () => {
+  const url = "https://metacareers.com/jobs/position-not-available/";
+  const text = "Sorry, this job is no longer available";
+  for (const [href, html] of [
+    [url, "<p>Search Meta Careers</p>"],
+    [url, `<p hidden>${text}</p>`],
+    [url, `<p>${text} if you miss the deadline.</p>`],
+    ["https://metacareers.com/jobsearch/", `<p>${text}</p>`],
+    ["https://example.org/jobs/position-not-available/", `<p>${text}</p>`],
+  ]) {
+    const h = page(html, href);
+    try {
+      await h.advance(1600);
+      assert.equal(h.sent.length, 0, href);
+      assert.equal(h.views.length, 0);
+    } finally {
+      h.dom.window.close();
+    }
+  }
+});
+
 test("company-hosted terminal pages use a live adapter marker, not a generic job ID", async () => {
   const href = "https://careers.example.org/careers/us/en/job/123?gh_jid=123";
   const text =

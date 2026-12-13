@@ -617,7 +617,13 @@ export async function startPage(
     (receiptJobUrl(location.href) &&
       !structuredForm &&
       (!route?.inlineReceipt || detectApplicationReceipt(document)));
-  if (receiptOnly || candidateReceipt) {
+  if (
+    receiptOnly ||
+    candidateReceipt ||
+    (!route &&
+      !linkedIn &&
+      (receiptSite(location.href) || greenhouseHostedReceipt(document)))
+  ) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
     if (candidateReceipt) restoreSubmissionStatus(context, present);
@@ -626,12 +632,6 @@ export async function startPage(
     return true;
   }
   if (!route && !linkedIn) {
-    // Confirmation-only pages still own a status surface. Neither settings nor
-    // a Profile/filling adapter is needed to report their observed receipt.
-    if (receiptSite(location.href) || greenhouseHostedReceipt(document)) {
-      JobsAppliedStatus?.attach(statusPresenter(context, { canFill: false }));
-      return true;
-    }
     // Recognized posting identities can report public metadata before an
     // application adapter exists. Generic URL fallbacks are not posting proof.
     const key = JobsJobMatch.key(location.href);
