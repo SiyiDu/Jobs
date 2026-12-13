@@ -2271,6 +2271,11 @@ export function initializeProfileAnswers() {
             rule.jobField,
             context.now || today(),
           );
+          if (rule.kind === "employment-boolean") {
+            if (employment.state === "unknown")
+              return missing("current_employment_unknown");
+            return answered(employment.state === "current" ? "Yes" : "No");
+          }
           if (employment.state === "current") return answered(employment.value);
           if (optionalBlank(context))
             return answered("", [], {
@@ -2689,15 +2694,14 @@ export function initializeProfileAnswers() {
 
     function currentEmployment(rows, field, asOf) {
       const current = rows.filter((row) => row.currentlyWorkHere === true);
-      if (current.length === 1 && present(current[0][field]))
+      const identified = (row) => present(row.company) || present(row.jobTitle);
+      // Any current role settles employment, even if there is no unique employer.
+      if (!field && current.some(identified)) return { state: "current" };
+      if (field && current.length === 1 && present(current[0][field]))
         return { state: "current", value: current[0][field] };
       const allEnded =
         rows.length > 0 &&
-        rows.every(
-          (row) =>
-            (present(row.company) || present(row.jobTitle)) &&
-            employmentEnded(row, asOf),
-        );
+        rows.every((row) => identified(row) && employmentEnded(row, asOf));
       return { state: allEnded ? "none" : "unknown" };
     }
     function employmentEnded(row, asOf) {

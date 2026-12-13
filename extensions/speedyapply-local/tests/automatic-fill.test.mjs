@@ -1,5 +1,6 @@
 import { confirmedAnswer, confirmedDraft } from "./helpers/verified-answer.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
@@ -450,6 +451,81 @@ for (const [site, url, fields] of [
     },
   );
 }
+
+for (const [scenario, jobData, expected] of [
+  [
+    "both jobs ended",
+    [
+      { company: "First", currentlyWorkHere: false },
+      { company: "Second", endDate: "2020-08" },
+    ],
+    "No",
+  ],
+  [
+    "several current jobs",
+    [
+      { company: "First", currentlyWorkHere: true },
+      { jobTitle: "Tutor", currentlyWorkHere: true },
+    ],
+    "Yes",
+  ],
+  ["incomplete history", [{ company: "Unspecified" }], ""],
+  ["no history", [], ""],
+]) {
+  test(
+    "general employment status uses only local work history: " + scenario,
+    async () => {
+      const h = setup(
+        [
+          "<option>Yes</option><option>No</option>",
+          "<option>No</option><option>Yes</option>",
+        ]
+          .map(
+            (options) =>
+              `<label>Are you currently employed?*<select required><option value="">Choose</option>${options}</select></label>`,
+          )
+          .join(""),
+        async () => assert.fail("Only the question type should be requested"),
+      );
+      try {
+        h.w.chrome.runtime.sendMessage = withQuestionTypes(
+          h.w.chrome.runtime.sendMessage,
+        );
+        h.profile.jobData = jobData;
+        await h.run({
+          action: "fill",
+          resolveAnswers: installAnswerResolver(h.w),
+        });
+        assert.equal(h.calls(), 0);
+        for (const select of h.w.document.querySelectorAll("select"))
+          assert.equal(select.value, expected);
+        assert.equal(h.w.JobsAIReview.pending(), !expected);
+      } finally {
+        h.close();
+      }
+    },
+  );
+}
+
+test("a specific employer cannot inherit general employment status", async () => {
+  const h = setup(
+    '<label>Are you currently employed by Example Labs?<select required><option value="">Choose</option><option>Yes</option><option>No</option></select></label>',
+    async ({ fields }) => fields.map((field) => reply(field, "No")),
+  );
+  try {
+    h.w.chrome.runtime.sendMessage = withQuestionTypes(
+      h.w.chrome.runtime.sendMessage,
+    );
+    h.profile.jobData = [
+      { company: "Another Company", currentlyWorkHere: true },
+    ];
+    await h.run({ action: "fill", resolveAnswers: installAnswerResolver(h.w) });
+    assert.equal(h.calls(), 1);
+    assert.equal(h.w.document.querySelector("select").value, "No");
+  } finally {
+    h.close();
+  }
+});
 
 for (const [description, jobData, control, expected, reviewReason] of [
   [
