@@ -17,10 +17,14 @@ from .luna_screening import MODEL
 
 VERSION = 'translate-1'
 MAX_OPTIONS = 60
-INSTRUCTIONS = ('Translate each job-application question and each of its options into Chinese for the applicant to read. '
-                'Keep every negation, time window, condition and qualification; do not answer or shorten the question. '
-                'questionZh carries the question with any condition from its description that changes the answer. '
-                'optionsZh gives one translation per option, in the same order.')
+QUESTION_ZH = (
+    'For questionZh, paraphrase the actual question in one short, natural Chinese sentence. '
+    'Omit introductions, repetition, background and lengthy definitions. '
+    'Keep negations, time limits, scope and qualifications. Briefly include any definition, condition or consent '
+    'from the question or description that changes the answer or what a choice means.'
+)
+INSTRUCTIONS = (QUESTION_ZH + ' Do not answer the question. '
+                'For optionsZh, translate each option faithfully into Chinese in the original order, preserving all distinctions.')
 POLICY = digest([MODEL, VERSION, INSTRUCTIONS])[:16]
 CHINESE = re.compile('[㐀-鿿]')
 

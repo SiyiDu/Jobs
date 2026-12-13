@@ -146,6 +146,33 @@ def test_choices_left_for_the_person_read_in_chinese_from_question_text_only(tmp
     assert result['answerUsage']['modelCalls'] == 1
 
 
+def test_short_chinese_questions_keep_full_source_for_answering_and_review(tmp_path):
+    a, p = setup(tmp_path)
+    choice = field('status', type='combobox',
+                   question='We invite applicants to complete this voluntary survey. Do you belong to the protected group?',
+                   description='For this survey only, membership must have been active within the past 12 months.')
+    text = field('details', type='textarea', options=[],
+                 question='To help us plan interviews, please list times you are NOT available next week.')
+    status_zh = '过去 12 个月内你是否属于该受保护群体？'
+    details_zh = '下周哪些时段你不能面试？'
+    client = Provider({'status': {'choice': 'unknown', 'confidence': 0.98}},
+                      [answer('details', kind='unknown', value=None, questionZh=details_zh)],
+                      translations={'status': {'questionZh': status_zh, 'optionsZh': ['否', '是']}})
+    rows = {r['fieldId']: r for r in run(a, p, client, [choice, text])['answers']}
+    requests = dict(client.calls)
+    for path in ('translate', 'model'):
+        prompt = requests[path]['instructions']
+        assert 'one short, natural Chinese sentence' in prompt and 'do not answer or shorten' not in prompt
+        assert 'negations' in prompt and 'consent' in prompt
+    assert requests['decisions']['questions'][0]['instructions'] == choice['question'] + '\n' + choice['description']
+    assert json.loads(requests['translate']['input'])[0]['description'] == choice['description']
+    assert json.loads(requests['model']['input'])['fields'][0]['question'] == text['question']
+    for original, zh in [(choice, status_zh), (text, details_zh)]:
+        row = rows[original['fieldId']]
+        assert row['kind'] == 'unknown' and row['questionZh'] == zh
+        assert row['binding']['field']['question'] == original['question']
+
+
 def test_translations_are_remembered_and_only_a_choice_left_for_the_person_asks_for_one(tmp_path):
     a, p = setup(tmp_path)
     run(a, p, Provider({'a': {'choice': 'c0', 'confidence': 0.4}}, translations={'a': YES_NO}), [field('a')])
