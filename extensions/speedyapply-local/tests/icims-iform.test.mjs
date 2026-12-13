@@ -433,6 +433,60 @@ test("worker requires the exact IForm document, current tab and unambiguous port
     assert.equal(await icimsIformStep(sender, scripting(frames)), null);
 });
 
+test("a redirected packet takes progress only from the portal containing the live IForm", async (t) => {
+  const packet = "isPacket=1&portalid=12&step=7&in_iframe=1";
+  const initial = `https://fixture.icims.com/forms?action=showForm&form=example&${packet}`;
+  const loaded = `https://fixture.icims.com/forms?selected=Example&${packet}`;
+  const { window: top } = new JSDOM(
+    `<iframe src="${portalUrl}?step=7&in_iframe=1"></iframe>`,
+    { url: portalUrl, runScripts: "outside-only" },
+  );
+  t.after(() => top.close());
+  const portal = top.frames[0];
+  portal.document.write(`<li>Step 4 of 4. Job Specific Forms(Current Step)</li>
+    <div>Job Specific Forms (2/3)</div>
+    <iframe src="about:blank"></iframe>
+    <iframe id="icims_formFrame" src="${loaded}"></iframe>`);
+  const frame = portal.document.querySelector("#icims_formFrame");
+  // After a redirect the element still exposes the original request URL.
+  let request = initial;
+  Object.defineProperty(frame, "src", { get: () => request });
+  const sender = {
+    frameId: 3,
+    documentId: "live",
+    url: loaded,
+    tab: { id: 9, url: portalUrl },
+  };
+  const read = () =>
+    icimsIformStep(sender, {
+      async executeScript({ func, args }) {
+        return [top, portal, portal.frames[0], portal.frames[1]].map(
+          (w, frameId) => ({
+            frameId,
+            documentId: frameId === 3 ? "live" : "other",
+            result: w.eval(`(${func.toString()})`)(...args),
+          }),
+        );
+      },
+    });
+  assert.equal(await read(), "next");
+  portal.document.querySelector("div").textContent = "Job Specific Forms (3/3)";
+  assert.equal(await read(), "submit");
+  for (request of [
+    initial.replace("step=7", "step=8"),
+    initial.replace("portalid=12", "portalid=13"),
+    initial.replace("fixture.", "other."),
+    initial.replace("isPacket=1", "isPacket=0"),
+  ])
+    assert.equal(await read(), null);
+  request = initial;
+  frame.removeAttribute("id");
+  const sibling = portal.document.querySelector("iframe");
+  sibling.id = "icims_formFrame";
+  sibling.src = initial;
+  assert.equal(await read(), null);
+});
+
 test("IForm rechecks progress before pressing an initially intermediate button", async (t) => {
   const f = fixture(
     t,

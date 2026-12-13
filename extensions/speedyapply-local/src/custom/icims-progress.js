@@ -5,7 +5,22 @@ export function inspectIcimsProgress(iform) {
   const { formUrl, topUrl, jobId, tenant } = iform || {};
   const source = location.href === formUrl;
   const top = window === window.top && location.href === topUrl;
-  const result = (step = null) => ({ source, top, step });
+  // A cross-origin parent and child can both identify the same window by
+  // its indices in the frame tree, without reading each other's documents.
+  const framePath = (child) => {
+    const path = [];
+    while (child && child !== window.top) {
+      const parent = child.parent;
+      let index = 0;
+      while (index < parent.length && parent[index] !== child) index++;
+      if (index === parent.length || parent === child) return null;
+      path.unshift(index);
+      child = parent;
+    }
+    return child && path.length ? path.join("/") : null;
+  };
+  let path = source ? framePath(window) : null;
+  const result = (step = null) => ({ source, top, step, path });
   if (location.protocol !== "https:") return result();
   const candidate = /^\/jobs\/\d+\/(?:[^/]+\/)?candidate\/?$/.test(
     location.pathname,
@@ -21,12 +36,29 @@ export function inspectIcimsProgress(iform) {
       return result();
     const frames = document.querySelectorAll("iframe#icims_formFrame");
     const frame = frames[0];
-    if (
-      frames.length !== 1 ||
-      !(frame instanceof HTMLIFrameElement) ||
-      frame.src !== formUrl
-    )
+    if (frames.length !== 1 || !(frame instanceof HTMLIFrameElement))
       return result();
+    if (frame.src !== formUrl) {
+      // Packet navigation replaces the form selector and temporary parameters
+      // but leaves the iframe's src pointing at the initial request.
+      if (!URL.canParse(frame.src)) return result();
+      const initial = new URL(frame.src);
+      const live = new URL(formUrl);
+      if (
+        initial.origin !== live.origin ||
+        initial.pathname !== live.pathname ||
+        initial.searchParams.get("isPacket") !== "1"
+      )
+        return result();
+      for (const key of ["isPacket", "portalid", "step"]) {
+        const a = initial.searchParams.getAll(key);
+        const b = live.searchParams.getAll(key);
+        if (a.length !== 1 || b.length !== 1 || !a[0] || a[0] !== b[0])
+          return result();
+      }
+      path = framePath(frame.contentWindow);
+      if (!path) return result();
+    }
   } else if (
     !candidate &&
     !/^\/jobs\/\d+\/(?:[^/]+\/)?questions\/?$/.test(location.pathname)
@@ -115,10 +147,10 @@ export async function icimsIformStep(sender, scripting = chrome.scripting) {
       !frames.some((frame) => frame.frameId === 0 && frame.result?.top)
     )
       return null;
-    const steps = frames.flatMap((frame) =>
-      frame.result?.step ? [frame.result.step] : [],
-    );
-    return steps.length === 1 ? steps[0] : null;
+    const portals = frames.filter((frame) => frame.result?.step);
+    if (portals.length !== 1) return null;
+    const { step, path } = portals[0].result;
+    return path && path !== formFrames[0].result.path ? null : step;
   } catch {
     // No browser frame evidence: keep filling, but do not press Submit.
     return null;
