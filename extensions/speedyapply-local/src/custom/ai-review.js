@@ -158,6 +158,79 @@ export function initializeAiReview() {
       }
       return list;
     }
+    // Wording is optional. It never enters the answer write queue or the
+    // step's completion checks. Both review surfaces share these requests.
+    async function translateBatch(own, requestId, batch) {
+      const { data } = await chrome.runtime.sendMessage({
+        type: "jobs:review-translations",
+        requestId,
+        fieldIds: batch.map(({ fieldId }) => fieldId),
+      });
+      if (
+        !data?.translations ||
+        active !== own ||
+        own.confirming ||
+        !own.root.isConnected ||
+        location.href !== own.url
+      )
+        return;
+      const rows = own.rows();
+      let changed = false;
+      for (const { node, item, fieldId, version } of batch) {
+        const text = data.translations[fieldId];
+        if (
+          !validOptionsZh(text?.optionsZh) ||
+          typeof text.questionZh !== "string" ||
+          own.items.get(node) !== item ||
+          item.version !== version ||
+          item.userAnswered ||
+          item.answerOrigin
+        )
+          continue;
+        const row = rows.find((row) => row.node === node);
+        if (
+          !row ||
+          own.fieldShape(row) !== item.fieldShape ||
+          own.signature(row) !== item.signature
+        )
+          continue;
+        item.questionZh = text.questionZh;
+        item.optionsZh = text.optionsZh;
+        if (!item.failure && !item.responseChanged) {
+          if (typeof text.answerZh === "string") item.answerZh = text.answerZh;
+          if (typeof text.reasonZh === "string") item.reason = text.reasonZh;
+        }
+        changed = true;
+      }
+      if (changed) own.refresh();
+    }
+    function translateVisible(own, includeReady = false) {
+      if (active !== own || own.hidden || !own.presentation || own.confirming)
+        return;
+      const visible = new Set(
+        own.presentation.items
+          .filter((row) => includeReady || row.reviewState === "pending")
+          .map((row) => row.id),
+      );
+      const groups = new Map();
+      for (const [node, item] of own.items) {
+        if (
+          !item.translation ||
+          !visible.has(item.id) ||
+          item.userAnswered ||
+          item.answerOrigin
+        )
+          continue;
+        const { requestId, fieldId } = item.translation;
+        item.translation = undefined;
+        if (!groups.has(requestId)) groups.set(requestId, []);
+        groups
+          .get(requestId)
+          .push({ node, item, fieldId, version: item.version });
+      }
+      for (const [requestId, batch] of groups)
+        void translateBatch(own, requestId, batch).catch(() => {});
+    }
     const present = (own, data) => {
       own.presentation = data;
       // Page mutations re-run refresh; an unchanged card needs no new storage
@@ -173,7 +246,9 @@ export function initializeAiReview() {
               ? answer(id, payload)
               : action === "options"
                 ? options(id, payload)
-                : own.locate(id),
+                : action === "translate"
+                  ? translateVisible(own, true)
+                  : own.locate(id),
         );
       else
         own.transport = own.transport
@@ -290,6 +365,8 @@ export function initializeAiReview() {
                 source: "unknown",
                 questionZh: "",
                 answerZh: "",
+                optionsZh: undefined,
+                translation: undefined,
                 evidence: [],
                 intended: undefined,
                 reconfirm: undefined,
@@ -481,6 +558,7 @@ export function initializeAiReview() {
           items.push({
             id: item.id,
             fieldId: row?.public.id,
+            ...(item.translation ? { canTranslate: true } : {}),
             empty: !response,
             question: [
               item.questionZh || item.question,
@@ -630,6 +708,7 @@ export function initializeAiReview() {
           questionZh = "",
           answerZh = "",
           optionsZh = undefined,
+          translation = undefined,
           evidence = [],
           reason = "",
           failure = false,
@@ -654,6 +733,7 @@ export function initializeAiReview() {
           questionZh,
           answerZh,
           ...(validOptionsZh(optionsZh) ? { optionsZh } : {}),
+          translation,
           intended,
           intendedConfirmation,
           evidence,
@@ -1181,6 +1261,11 @@ export function initializeAiReview() {
         reply({ ok: true });
         return;
       }
+      if (message.action === "translate") {
+        translateVisible(active, true);
+        reply({ ok: true });
+        return;
+      }
       if (message.action === "locate") {
         reply(active.locate(message.itemId));
         return;
@@ -1305,6 +1390,7 @@ export function initializeAiReview() {
             item.originalResponse = active.reader.response(row)?.response;
         }
         active.refresh();
+        translateVisible(active);
       },
       confirm,
     });

@@ -91,6 +91,7 @@ export function createReviewView({
     scopeChoice(item, row.editor?.kind === "options" ? null : row.editor);
     const editor = row.editor,
       key = stableStringify([editor?.kind, editor?.inputType, editor?.options]);
+    const previous = item.reviewRow?.editor;
     item.reviewRow = row;
     if (row.editor?.kind === "options") {
       if (item.editorKey !== "options") {
@@ -272,6 +273,34 @@ export function createReviewView({
         ? submit(value, current.version, true, true)
         : { ok: true };
     };
+    // Only a display label changed. Keep the actual choices mounted so a
+    // late translation never moves focus or discards a selection.
+    if (
+      item.editorKey !== key &&
+      editor?.options &&
+      editor.schemaVersion != null &&
+      previous?.kind === editor.kind &&
+      previous.schemaVersion === editor.schemaVersion &&
+      previous.options?.length === editor.options.length &&
+      editor.options.every(
+        (option, i) => option.value === previous.options[i].value,
+      )
+    ) {
+      const nodes = box.querySelectorAll(
+        ".choice:not(.use-page-value),option:not([disabled])",
+      );
+      if (nodes.length === editor.options.length) {
+        nodes.forEach((node, i) => {
+          const { label } = editor.options[i];
+          if (editor.kind === "buttons") {
+            node.textContent = { Yes: "是", No: "否" }[label] || label;
+            node.title = label;
+          } else node.textContent = label;
+        });
+        box.querySelector("select")?.setAttribute("aria-label", row.question);
+        item.editorKey = key;
+      }
+    }
     if (item.editorKey !== key) {
       item.editorKey = key;
       releaseReviewControls(box);
@@ -486,6 +515,15 @@ export function createReviewView({
     }
     view.act = act;
     const { shadow, items } = view;
+    const ready = shadow.querySelector('[data-group="ready"]');
+    ready.querySelector("summary").onclick = (event) => {
+      if (
+        event.isTrusted &&
+        !ready.open &&
+        data.items.some((row) => row.canTranslate && !pendingReviewItem(row))
+      )
+        void Promise.resolve(act("translate")).catch(() => {});
+    };
     shadow.querySelector("h2").textContent = data.title;
     const status = shadow.querySelector("#status");
     status.textContent = view.confirming

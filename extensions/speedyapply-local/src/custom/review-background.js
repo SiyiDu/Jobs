@@ -90,7 +90,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (
       (!pageAction && !isPanel(sender)) ||
       !Number.isInteger(message.tabId) ||
-      !["confirm", "locate", "answer", "options"].includes(message.action) ||
+      !["confirm", "locate", "answer", "options", "translate"].includes(
+        message.action,
+      ) ||
       typeof message.documentId !== "string"
     )
       throw Error("Side panel required");

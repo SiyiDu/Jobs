@@ -235,6 +235,7 @@ export function createPageReview({
         return { error: "操作模式已改变，请重新接手。" };
       if (last?.id !== shownId || act !== action)
         return { error: "这份补答已变化，请重新检查。" };
+      if (args[0] === "translate") return action?.(...args);
       await claim("page-tool");
       if (disposed || last?.id !== shownId || act !== action || !enabled())
         return { error: "这份补答已变化，请重新检查。" };

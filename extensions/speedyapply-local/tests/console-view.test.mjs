@@ -192,6 +192,22 @@ async function until(check, message = "the console did not update") {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
 const notice = (c) => c.doc.querySelector(".console-notice")?.textContent || "";
 
+test("only expanding the settled section asks its review to translate", async (t) => {
+  const c = mount(t, [page(1, [ask("0"), done("1", { canTranslate: true })])]);
+  const summary = () => c.doc.querySelector(".console-settled summary");
+  await until(summary);
+  assert.equal(c.sent().length, 0);
+  summary().click();
+  await until(() => c.sent("translate").length === 1);
+  assert.equal(c.sent("translate")[0].tabId, 1);
+  summary().click();
+  assert.equal(c.sent().length, 1);
+  c.update([page(1, [ask("0"), done("1", { question: "之前的回答" })])]);
+  await until(() => c.text().includes("之前的回答"));
+  summary().click();
+  assert.equal(c.sent().length, 1);
+});
+
 test("the console keeps the field description below a translated question", async (t) => {
   const description = "Which session can you attend?";
   const c = mount(t, [

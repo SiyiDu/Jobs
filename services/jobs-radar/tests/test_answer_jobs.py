@@ -25,6 +25,49 @@ class Provider:
         return {'text': 'Confirmed fixture answer'}
 
 
+def test_first_reply_does_not_wait_for_sqlite_writes(tmp_path):
+    async def run():
+        store = Store(tmp_path / 'fast.sqlite')
+        provider = Provider()
+        jobs = AnswerJobs(store, provider)
+        payload = {'requestId': str(uuid.uuid4()), 'prompt': 'Fixture'}
+        provider.release.set()
+        with store.connect(True) as writer:
+            writer.execute('UPDATE answer_jobs SET created=created')
+            first = await asyncio.wait_for(jobs.start_async(payload, wait=4), 1)
+            assert first['state'] == 'completed'
+            assert first == await jobs.status_async(payload['requestId'])
+            assert jobs.tasks and provider.calls == 1
+        await asyncio.gather(*jobs.tasks.values())
+        assert await AnswerJobs(store, provider).start_async(payload, wait=4) == first
+        assert provider.calls == 1
+    asyncio.run(run())
+
+
+def test_timeout_and_disconnect_only_stop_the_waiter(tmp_path):
+    async def run():
+        provider = Provider()
+        jobs = AnswerJobs(Store(tmp_path / 'slow.sqlite'), provider)
+        payload = {'requestId': str(uuid.uuid4()), 'prompt': 'Fixture'}
+        first = await jobs.start_async(payload, wait=0.02)
+        assert first['state'] == 'pending'
+        waiting = asyncio.create_task(jobs.start_async(payload, wait=4))
+        retry = asyncio.create_task(jobs.start_async(payload, wait=4))
+        await asyncio.sleep(0)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert not retry.done() and await jobs.status_async(payload['requestId']) == first
+        with pytest.raises(ValueError, match='其他题目'):
+            await jobs.start_async({**payload, 'prompt':'Different'}, wait=4)
+        provider.release.set()
+        result = await asyncio.wait_for(retry, 1)
+        assert result['state'] == 'completed' and provider.calls == 1
+        assert result == await jobs.status_async(payload['requestId'])
+        await asyncio.gather(*jobs.tasks.values())
+    asyncio.run(run())
+
+
 def test_slow_provider_is_cancelled_before_task_expiry_and_never_replayed(tmp_path, monkeypatch):
     monkeypatch.setattr('jobs_radar.answer_jobs.ANSWER_TIMEOUT_SECONDS', 0.01)
     async def run():

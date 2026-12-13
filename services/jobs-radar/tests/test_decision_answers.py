@@ -154,12 +154,11 @@ def test_choices_left_for_the_person_read_in_chinese_from_question_text_only(tmp
     assert rows['a']['questionZh'] == YES_NO['questionZh']
     assert rows['a']['optionsZh'] == [{'label': 'No', 'zh': '否'}, {'label': 'Yes', 'zh': '是'}]
     assert rows['b']['reasonZh'] == '资料里没有这道题需要的信息，请你选择' and rows['b']['optionsZh'][1]['zh'] == '是'
-    # The confident choice in the same batch is translated along and shows its Chinese answer.
-    assert rows['d']['kind'] == 'answer' and rows['d']['answerZh'] == '是' and rows['d']['questionZh'] == '你是否年满 18 岁？'
+    assert rows['d']['kind'] == 'answer' and not rows['d']['answerZh'] and not rows['d']['questionZh']
     translated = [body for kind, body in client.calls if kind == 'translate']
     assert len(translated) == 1 and 'answerDiagnostics' not in result
     sent = json.loads(translated[0]['input'])
-    assert sent == [{'fieldId': f['fieldId'], 'question': f['question'], 'description': '', 'options': ['No', 'Yes']} for f in fields]
+    assert sent == [{'fieldId': f['fieldId'], 'question': f['question'], 'description': '', 'options': ['No', 'Yes']} for f in fields[:2]]
     assert 'Synthetic' not in translated[0]['input'] and 'Synthetic' not in translated[0]['instructions']
     assert result['answerUsage']['modelCalls'] == 1
 

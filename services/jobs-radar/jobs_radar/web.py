@@ -1,4 +1,5 @@
 """Same-origin private browser access; no application data on public routes."""
+import asyncio
 import hashlib
 import json
 import ipaddress
@@ -7,7 +8,7 @@ import secrets
 import time
 from pathlib import Path
 from functools import wraps
-from .async_work import run_outside, run_read, run_sync, worker
+from .async_work import WriteBehind, run_outside, run_read, run_sync, worker
 
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from .board import Board
@@ -198,6 +199,22 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
             types = await replying(answer_jobs.behind, question_tree.recognize_active, store, fields)
         return {'types': types}
 
+    # Optional display text cannot occupy an answer slot or hold up a write.
+    from . import question_translation
+    from .web_inputs import ReviewTranslationRequest
+    translation_slots = asyncio.Semaphore(4)
+    translation_writes = WriteBehind()
+
+    @api.route('/api/manage/answer/translations', ['POST'], management_access, ReviewTranslationRequest,
+               max_bytes=16000, worker_for=lambda _: run_read)
+    async def review_translations(request, payload, principal):
+        job = await answer_jobs.status_async(payload.requestId)
+        try:
+            async with asyncio.timeout(16), translation_slots:
+                return {'translations': await question_translation.for_review(store, job, payload, translation_writes)}
+        except TimeoutError:
+            return {'translations': {}}
+
     # Large native selects carry their complete offered choices, alongside the
     # bounded form context. The generic 120 KB limit rejects valid answer batches
     # before a task exists (and therefore before any model work can start).
@@ -208,7 +225,10 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     async def management_answer_jobs(request, payload, principal):
         if request.method == 'GET':
             return await answer_jobs.status_async(request.query_params.get('id', ''))
-        return json_response(await answer_jobs.start_async(payload.model_dump(exclude_none=True)), 202)
+        wait = 4 if request.headers.get('prefer') == 'wait=4' else 0
+        on_demand = payload.answerProtocol == 4 and request.headers.get('x-jobs-translations') == 'on-demand'
+        result = await answer_jobs.start_async(payload.model_dump(exclude_none=True), wait=wait, translate_on_review=on_demand)
+        return json_response(result, 200 if wait and result['state'] != 'pending' else 202)
 
     def state_worker(request):
         if request.method == 'GET' and request.query_params.get('applications') == '0':

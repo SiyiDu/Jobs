@@ -974,6 +974,22 @@ export function initializeSync() {
       JobsPrivateSession.assertCurrent(epoch);
       return result;
     }
+    async function translateQuestions(selection) {
+      const epoch = JobsPrivateSession.epoch;
+      await ready;
+      const state = await serial(read);
+      JobsPrivateSession.assertCurrent(epoch);
+      if (!state.profileToken || state.disabled)
+        throw Error("个人资料连接不可用");
+      return profileJson(
+        "/api/manage/answer/translations",
+        "POST",
+        selection,
+        state.profileToken,
+        "翻译暂时不可用",
+        epoch,
+      );
+    }
     async function generateAnswer(payload, retryStoredFailure = true) {
       await ready;
       const state = await serial(read);
@@ -1041,6 +1057,16 @@ export function initializeSync() {
                   "X-Jobs-Protocol": "2",
                   "Content-Type": "application/json",
                   Authorization: "Bearer " + state.profileToken,
+                  // Old servers ignore these preferences. Resumes need the
+                  // immediate status to distinguish a previously failed job.
+                  ...(method === "POST" && !task.reused
+                    ? { Prefer: "wait=4" }
+                    : {}),
+                  ...(method === "POST" &&
+                  body.fields &&
+                  body.answerProtocol > UNREVIEWED_ANSWER_PROTOCOL
+                    ? { "X-Jobs-Translations": "on-demand" }
+                    : {}),
                 },
                 ...(method === "POST"
                   ? { body: JSON.stringify({ ...body, requestId: task.id }) }
@@ -1252,6 +1278,7 @@ export function initializeSync() {
       managementRequest,
       generateAnswer,
       recognizeQuestions,
+      translateQuestions,
       resolveJob,
       reportJobTitle,
       removalPending,

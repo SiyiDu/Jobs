@@ -1348,6 +1348,10 @@ export function initializeAutomaticFill() {
               answer.interruptionReason ||
               (answer.kind === "draft" ? "draft" : "ai_answer");
             const previous = initial.get(answer.fieldId);
+            const translation =
+              answer.requestBinding && answer.translationJob
+                ? { requestId: answer.translationJob, fieldId: answer.fieldId }
+                : undefined;
             // Site updates can finish the original fill while AI is pending; keep
             // that result. Trusted user edits still stop via assertCurrent.
             const row = await unchanged(previous.row, previous.shape);
@@ -1373,6 +1377,7 @@ export function initializeAutomaticFill() {
                 source: undefined,
                 questionZh: answer.questionZh,
                 optionsZh: answer.optionsZh,
+                translation,
                 reason: answer.reasonZh,
               });
               continue;
@@ -1454,7 +1459,7 @@ export function initializeAutomaticFill() {
               handleAnswerWriteFailure(
                 after,
                 previous.field,
-                { ...answer, needsConfirmation },
+                { ...answer, needsConfirmation, translation },
                 outcome.reason,
                 { book, note, leave },
               );
@@ -1485,6 +1490,7 @@ export function initializeAutomaticFill() {
               questionZh: answer.questionZh,
               answerZh: answer.answerZh,
               optionsZh: answer.optionsZh,
+              translation,
               needsConfirmation,
               ...(answer.source === "saved" &&
               answer.needsConfirmation === true &&

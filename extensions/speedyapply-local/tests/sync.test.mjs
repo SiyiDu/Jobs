@@ -954,6 +954,51 @@ test("transient POST and polling failures recover with one durable answer reques
   assert.equal(gets, 2);
 });
 
+test("fast answer returns with the first POST and translation uses only the review selection", async () => {
+  const initial = connected();
+  initial.jobsSyncV1.profileToken = "b".repeat(64);
+  const profile = {
+    profileId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    profileVersion: "2026-09-20T00:00:00Z",
+  };
+  const requests = [];
+  const h = harness(initial, async (path, options) => {
+    requests.push({ path: new URL(path).pathname, options });
+    return {
+      ok: true,
+      status: 200,
+      json: async () =>
+        requests.length === 1
+          ? { state: "completed", result: { answers: [{ fieldId: "q0" }] } }
+          : { translations: { q0: { questionZh: "到岗日期" } } },
+    };
+  });
+  const result = await h.api.generateAnswer({
+    ...profile,
+    answerProtocol: 4,
+    fields: [{ fieldId: "q0", question: "When can you start?" }],
+  });
+  assert.equal(result.answers[0].fieldId, "q0");
+  assert.equal(requests.length, 1);
+  const { headers, body } = requests[0].options;
+  assert.equal(headers.Prefer, "wait=4");
+  assert.equal(headers["X-Jobs-Translations"], "on-demand");
+  const selection = {
+    ...profile,
+    requestId: JSON.parse(body).requestId,
+    fieldIds: ["q0"],
+  };
+  const reply = await h.api.translateQuestions(selection);
+  assert.equal(reply.translations.q0.questionZh, "到岗日期");
+  assert.equal(requests[1].path, "/api/manage/answer/translations");
+  assert.equal(requests[1].options.method, "POST");
+  assert.equal(
+    requests[1].options.headers.Authorization,
+    headers.Authorization,
+  );
+  assert.deepEqual(JSON.parse(requests[1].options.body), selection);
+});
+
 test("AI task resumes after worker interruption without issuing a new model request ID", async () => {
   const initial = connected();
   initial.jobsSyncV1.profileToken = "b".repeat(64);
@@ -989,6 +1034,11 @@ test("AI task resumes after worker interruption without issuing a new model requ
     initial,
     async (path, options) => {
       if (options.method === "POST") {
+        assert.equal(
+          options.headers.Prefer,
+          undefined,
+          "resume keeps the immediate status check",
+        );
         ids.push(JSON.parse(options.body).requestId);
         return response({ state: "pending" });
       }

@@ -105,12 +105,34 @@ export function initializeAutomaticBackground() {
       };
     }
     JobsAnswerContext = Object.freeze({ create: context });
-    // Question types read only the employer's question, so they need a page of
-    // this extension but no bound Profile.
-    function questionTypes(message, sender, reply) {
+    function questionDisplay(message, sender, reply) {
       const run = async () => {
         if (sender.id !== chrome.runtime.id || !sender.tab?.id)
           throw Error("Application tab required");
+        if (message.type === "jobs:review-translations") {
+          const { requestId, fieldIds } = message;
+          if (
+            typeof requestId !== "string" ||
+            !Array.isArray(fieldIds) ||
+            !fieldIds.length ||
+            fieldIds.length > 30 ||
+            fieldIds.some(
+              (id) => typeof id !== "string" || !id || id.length > 80,
+            )
+          )
+            throw Error("Review selection required");
+          const operation = await context(sender);
+          const result = await JobsSync.translateQuestions({
+            requestId,
+            fieldIds,
+            profileId: operation.bound.id,
+            profileVersion: operation.bound.lastSync,
+          });
+          await operation.verify();
+          return result;
+        }
+        // Question types read only the employer's question, so they need a
+        // page of this extension but no bound Profile.
         if (
           !Array.isArray(message.fields) ||
           !message.fields.length ||
@@ -144,8 +166,12 @@ export function initializeAutomaticBackground() {
       return true;
     }
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
-      if (message?.type === "jobs:question-types")
-        return questionTypes(message, sender, reply);
+      if (
+        ["jobs:question-types", "jobs:review-translations"].includes(
+          message?.type,
+        )
+      )
+        return questionDisplay(message, sender, reply);
       if (
         !["jobs:auto-answers", "jobs:account-consents"].includes(message?.type)
       )

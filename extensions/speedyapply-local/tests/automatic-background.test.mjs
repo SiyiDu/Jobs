@@ -16,6 +16,67 @@ const matchCode = (
   )
 ).join("\n");
 
+test("review translations use the document's Profile and discard results after a Profile change", async () => {
+  const url = "https://jobs.ashbyhq.com/test/role/application";
+  let listener,
+    version = "v1";
+  const calls = [];
+  const ctx = vm.createContext({
+    chrome: {
+      runtime: {
+        id: "jobs",
+        onMessage: { addListener: (fn) => (listener = fn) },
+      },
+      tabs: {
+        get: async () => ({ id: 1, url }),
+        sendMessage: async () => ({ active: true, url }),
+      },
+      storage: { session: { get: async () => ({}) } },
+    },
+    URL,
+    setTimeout,
+    clearTimeout,
+    JobsTabProfiles: {
+      verify: async () => ({ id: "intern", lastSync: version, profile: {} }),
+    },
+    JobsSync: {
+      translateQuestions: async (selection) => {
+        calls.push(JSON.parse(JSON.stringify(selection)));
+        if (calls.length === 2) version = "v2";
+        return { translations: { q: { questionZh: "到岗时间" } } };
+      },
+    },
+  });
+  vm.runInContext(matchCode + "\n" + source, ctx);
+  const translate = (fieldIds) =>
+    new Promise((resolve) =>
+      listener(
+        {
+          type: "jobs:review-translations",
+          requestId: "task",
+          fieldIds,
+          question: "excluded",
+          profileId: "other",
+        },
+        { id: "jobs", tab: { id: 1, url }, url, frameId: 0, documentId: "doc" },
+        resolve,
+      ),
+    );
+  assert.ok((await translate([])).error);
+  assert.equal(
+    (await translate(["q"])).data.translations.q.questionZh,
+    "到岗时间",
+  );
+  assert.deepEqual(calls[0], {
+    requestId: "task",
+    fieldIds: ["q"],
+    profileId: "intern",
+    profileVersion: "v1",
+  });
+  assert.match((await translate(["q"])).error, /Profile/);
+  assert.equal(calls.length, 2);
+});
+
 for (const timing of ["before", "during", "provider-failure"])
   test(`a live ATS document can finish AI when observation registration is missing ${timing} the request`, async () => {
     const url = "https://job-boards.greenhouse.io/example/jobs/123",

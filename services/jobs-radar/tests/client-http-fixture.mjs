@@ -61,6 +61,12 @@ const reply=await new Promise(resolve=>listeners.at(-1)(
   formContext:[{question:'First name',answer:'Fixture'}],jobTitle:'Fixture Engineer'},
  {id:context.chrome.runtime.id,tab:{id:1,url:input.job_url},url:input.job_url,frameId:0,documentId:'fixture-document'},resolve));
 if(reply.error)throw Error(reply.error);
+const answerId=requests.find(row=>row.scenario==='answer-fields').body.requestId;
+scenario='review-translations';
+const translated=await new Promise(resolve=>listeners.at(-1)(
+ {type:'jobs:review-translations',requestId:answerId,fieldIds:['q0']},
+ {id:context.chrome.runtime.id,tab:{id:1,url:input.job_url},url:input.job_url,frameId:0,documentId:'fixture-document'},resolve));
+if(translated.error)throw Error(translated.error);
 
 const bundle=(await build({entryPoints:[fileURLToPath(new URL('../web/src/manage/store.ts',import.meta.url))],bundle:true,write:false,format:'iife',globalName:'WebsiteStore',platform:'browser',define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
 const web=vm.createContext({fetch,URLSearchParams,AbortSignal,crypto:webcrypto,structuredClone,setTimeout,clearTimeout,setInterval,clearInterval,console});

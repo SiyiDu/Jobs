@@ -107,6 +107,7 @@ test("page and panel share one editor; reads never claim control and writes cann
         source: "AI",
         reason: "Synthetic AI rationale retained for review",
         reviewState: "ready",
+        canTranslate: true,
       },
     ],
   };
@@ -142,6 +143,17 @@ test("page and panel share one editor; reads never claim control and writes cann
     assert.equal(
       review.querySelector("link").getAttribute("href"),
       "chrome-extension://fixture/custom/popup.css",
+    );
+    const before = claims.length;
+    const summary = review.querySelector('[data-group="ready"] summary');
+    summary.onclick({ isTrusted: false });
+    assert.deepEqual(actions, []);
+    summary.onclick({ isTrusted: true });
+    assert.equal(actions.pop(), "translate");
+    assert.equal(
+      claims.length,
+      before,
+      "reading translations never claims control",
     );
     review.querySelector("#confirm").onclick({ isTrusted: true });
     await new Promise((resolve) => setTimeout(resolve, 0));

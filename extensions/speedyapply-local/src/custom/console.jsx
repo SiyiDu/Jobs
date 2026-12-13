@@ -882,7 +882,17 @@ function PageCard({
             // An answered question the person stays on remains in view.
             open={settled.some((item) => item.id === active) || undefined}
           >
-            <summary>已填 · {settled.length} 项</summary>
+            <summary
+              onClick={(event) => {
+                if (
+                  !event.currentTarget.parentElement.open &&
+                  settled.some((item) => item.canTranslate)
+                )
+                  void controller.act(row, "translate").catch(() => {});
+              }}
+            >
+              已填 · {settled.length} 项
+            </summary>
             <ol className="console-questions">{settled.map(renderQuestion)}</ol>
           </details>
         )}

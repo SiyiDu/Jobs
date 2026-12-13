@@ -45,6 +45,8 @@ export function handleAnswerWriteFailure(
   leave(row, "AI answer not kept: " + reason, {
     questionZh: answer.questionZh,
     answerZh: answer.answerZh,
+    optionsZh: answer.optionsZh,
+    translation: answer.translation,
     intended: chosen,
     intendedConfirmation: answer.needsConfirmation !== false,
     failure: true,

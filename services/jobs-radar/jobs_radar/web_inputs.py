@@ -95,6 +95,13 @@ class AnswerJobRequest(RequestModel):
     reviewSuggestions: bool = False  # Accepted for old clients; never enables proposals.
 
 
+class ReviewTranslationRequest(RequestModel):
+    requestId: str
+    profileId: str
+    profileVersion: str
+    fieldIds: list[str]
+
+
 class QuestionTypeRequest(RequestModel):
     # Employer questions only; question_types.fields_input checks each field.
     fields: list[dict[str, Any]]

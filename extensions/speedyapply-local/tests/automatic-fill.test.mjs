@@ -1204,6 +1204,123 @@ test("a choice missed by memory reaches Luna, while disabling auto-next only dis
   }
 });
 
+test("review translates only visible choices, once; an answer does not wait for translated labels", async () => {
+  const fields = [],
+    translations = [];
+  const h = setup(
+    ["Schedule", "Transport"]
+      .map(
+        (q) =>
+          `<label>${q}*<select required><option value="">Choose</option><option value="1">First</option><option value="2">Second</option></select></label>`,
+      )
+      .join(""),
+    async (message) =>
+      message.fields.map((f, i) => {
+        fields.push(f.fieldId);
+        return confirmedAnswer(f, {
+          fieldId: f.fieldId,
+          kind: i ? "answer" : "unknown",
+          value: i ? "1" : "",
+          source: i ? "decision" : "unknown",
+          needsConfirmation: !i,
+          translationJob: "review-task",
+        });
+      }),
+  );
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = (message) =>
+    message.type === "jobs:review-translations"
+      ? new Promise((resolve) =>
+          translations.push({
+            message: JSON.parse(JSON.stringify(message)),
+            resolve,
+          }),
+        )
+      : send(message);
+  try {
+    await h.run();
+    const shadow = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
+    const [pending, ready] = h.w.document.querySelectorAll("select");
+    assert.equal(ready.value, "1");
+    assert.equal(pending.value, "");
+    assert.equal(translations.length, 1);
+    assert.deepEqual(translations[0].message, {
+      type: "jobs:review-translations",
+      requestId: "review-task",
+      fieldIds: [fields[0]],
+    });
+    const text = {
+      questionZh: "到岗时间",
+      optionsZh: [
+        { label: "First", zh: "第一项" },
+        { label: "Second", zh: "第二项" },
+      ],
+    };
+    const button = shadow.querySelector('[data-group="pending"] .choice');
+    translations[0].resolve({
+      data: {
+        translations: {
+          [fields[0]]: { ...text, value: "2", needsConfirmation: false },
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.match(shadow.textContent, /到岗时间/);
+    assert.match(shadow.textContent, /第一项（First）/);
+    assert.equal(
+      shadow.querySelector('[data-group="pending"] .choice'),
+      button,
+      "keep the focused choice mounted",
+    );
+    assert.equal(pending.value, "", "display text cannot select an option");
+    const summary = shadow.querySelector('[data-group="ready"] summary');
+    summary.onclick({ isTrusted: true });
+    summary.onclick({ isTrusted: true });
+    assert.equal(translations.length, 2);
+    assert.deepEqual(translations[1].message.fieldIds, [fields[1]]);
+    ready.value = "2";
+    ready.dispatchEvent(new h.w.Event("change", { bubbles: true }));
+    translations[1].resolve({
+      data: {
+        translations: {
+          [fields[1]]: { ...text, answerZh: "原先选择", reasonZh: "过期提示" },
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(ready.value, "2");
+    assert.doesNotMatch(shadow.textContent, /原先选择|过期提示/);
+    assert.equal(h.calls(), 1);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("automatic completion never requests a translation for a hidden review", async () => {
+  const h = setup(
+    '<label>Transport*<select required><option value="">Choose</option><option value="1">First</option><option value="2">Second</option></select></label>',
+    async ({ fields }) => [
+      confirmedAnswer(fields[0], {
+        fieldId: fields[0].fieldId,
+        kind: "answer",
+        value: "1",
+        source: "decision",
+        needsConfirmation: false,
+        translationJob: "review-task",
+      }),
+    ],
+  );
+  try {
+    await h.run({ autoConfirm: true });
+    assert.equal(h.calls(), 1);
+    assert.equal(h.clicks(), 1);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+  } finally {
+    h.close();
+  }
+});
+
 test("review card shows human choice labels, locates fields, learns corrected answers only after confirmation and continues once", async () => {
   const h = setup(
     '<label>Previously employed here?*<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label><label>Motivation*<textarea required></textarea></label>',

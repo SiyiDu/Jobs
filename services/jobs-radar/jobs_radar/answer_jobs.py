@@ -61,7 +61,8 @@ class AnswerJobs:
         cutoff = time.time() - REMEMBERED_SECONDS
         for finished in [key for key, job in self.jobs.items() if job['state'] != 'pending' and job['finished'] < cutoff]:
             del self.jobs[finished]
-        job = self.jobs[request_id] = {'digest':digest,'created':created,'state':'pending','result':None}
+        job = self.jobs[request_id] = {'digest':digest,'created':created,'state':'pending','result':None,
+                                       'ready':asyncio.Event()}
         task = asyncio.create_task(self._run(request_id, payload))
         self.tasks[request_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(request_id, None))
@@ -143,8 +144,11 @@ class AnswerJobs:
             return self._shown(request_id, 'failed', INTERRUPTED)
         return self._row_status(request_id, row)
 
-    async def start_async(self, payload):
+    async def start_async(self, payload, *, wait=0, translate_on_review=False):
         request_id, payload, digest = self._identify(payload)
+        # Delivery preferences do not change the identity of a retried answer.
+        if translate_on_review:
+            payload['translationJob'] = request_id
         job = self._live(request_id, digest)
         if job is None:
             # A task an earlier process took is never run again.
@@ -156,6 +160,14 @@ class AnswerJobs:
                     return self._earlier(request_id, row, digest)
                 job = self._begin(request_id, payload, digest, time.time())
                 self.behind.add(partial(self._write_row, request_id))
+        # A disconnected client or expired wait leaves the provider running.
+        # The task itself can outlive the answer while SQLite is busy.
+        if wait and job['state'] == 'pending':
+            try:
+                async with asyncio.timeout(wait):
+                    await job['ready'].wait()
+            except TimeoutError:
+                pass
         return self._shown(request_id, job['state'], job['result'])
 
     async def status_async(self, request_id):
@@ -209,6 +221,7 @@ class AnswerJobs:
         # records the answer collected, follow when the database is free.
         self.jobs[request_id].update(state=state, result=json.loads(json.dumps(result, ensure_ascii=False)),
                                      finished=time.time())
+        self.jobs[request_id]['ready'].set()
         self.behind.add(partial(self._write_row, request_id))
         for write in writes:
             self.behind.add(write)

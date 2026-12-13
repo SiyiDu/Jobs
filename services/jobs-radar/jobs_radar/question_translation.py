@@ -8,12 +8,17 @@ question on another page or for another Profile is not translated again.
 """
 import json
 import re
+import sqlite3
 import time
+from functools import partial
 
+import httpx
+
+from . import decision_answers
 from .answer_cache import digest
 from .answer_timing import bookkeeping, database
-from .answer_transport import request_json
-from .luna_screening import MODEL
+from .answer_transport import record_failure, request_json
+from .luna_screening import MODEL, api_key
 
 VERSION = 'translate-1'
 MAX_OPTIONS = 60
@@ -79,25 +84,64 @@ def _valid(row, field):
     return {'questionZh': question.strip(), 'optionsZh': [text.strip() for text in options]}
 
 
-async def translate(client, store, fields):
-    """Translations for the given fields, asking the model once for those not
-    remembered. Provider failures raise AnswerProviderError and remember nothing."""
+async def translate(client, store, fields, *, requested, behind=None):
+    """Reuse all available wording. Only request missing text for visible choices."""
     fields = [field for field in fields if translatable(field)]
     known = await database(remembered, store, fields)
-    missing = [field for field in fields if field['fieldId'] not in known]
+    missing = [field for field in fields if field['fieldId'] in requested and field['fieldId'] not in known]
     if not missing: return known
-    body = await request_json(client, {
+    request = {
         'model': MODEL, 'store': False, 'instructions': INSTRUCTIONS, 'reasoning': {'effort': 'low'},
         'input': json.dumps([{'fieldId': field['fieldId'], 'question': field['question'],
                               'description': field.get('description', ''),
                               'options': [o['label'] for o in field['options']]} for field in missing], ensure_ascii=False),
         'max_output_tokens': max(2000, min(16000, sum(400 + 40 * len(f['options']) for f in missing))),
-        'text': {'format': {'type': 'json_schema', 'name': 'question_translations', 'strict': True, 'schema': _schema(missing)}}})
+        'text': {'format': {'type': 'json_schema', 'name': 'question_translations', 'strict': True, 'schema': _schema(missing)}}}
+    if client is None:
+        async with httpx.AsyncClient(headers={'Authorization':'Bearer '+api_key()}, timeout=15) as active:
+            body = await request_json(active, request)
+    else:
+        body = await request_json(client, request)
     rows = body.get('translations') if isinstance(body.get('translations'), dict) else {}
     # A partial or malformed reply keeps what is usable; the rest stays in English.
     fresh = {field['fieldId']: (field, _valid(rows.get(field['fieldId']), field)) for field in missing}
-    await bookkeeping(_store, store, [(field, text) for field, text in fresh.values() if text])
+    valid = [(field, text) for field, text in fresh.values() if text]
+    if valid and behind is None:
+        await bookkeeping(_store, store, valid)
+    elif valid and len(behind.queue) < 64:
+        behind.add(partial(_store, store, valid))
     return known | {fid: text for fid, (_, text) in fresh.items() if text}
+
+
+def display(row, text, hint=None):
+    """Only display strings can cross back into an existing review."""
+    field = row['binding']['field']
+    wording = {'questionZh': row.get('questionZh') or text['questionZh'], 'optionsZh': option_labels(field, text)}
+    if hint:
+        index, confidence = hint
+        wording['reasonZh'] = decision_answers.lean_reason(field['options'][index]['label'], confidence, text['optionsZh'][index])
+    if row['kind'] == 'answer' and row.get('source') == 'decision':
+        wording['answerZh'] = next((zh for opt, zh in zip(field['options'], text['optionsZh']) if opt['value'] == row['value']), '')
+    return wording
+
+
+async def for_review(store, job, selection, behind):
+    # Reuse the exact answered field, including the original option order.
+    # The caller supplies identifiers only, never prompt text or new answers.
+    ids = set(selection.fieldIds)
+    if not 1 <= len(ids) <= 30 or len(ids) != len(selection.fieldIds) or job['state'] != 'completed':
+        raise ValueError('Invalid review selection')
+    rows = {row['fieldId']: row for row in job['result'].get('answers', [])
+            if row['fieldId'] in ids and row.get('translationJob') == selection.requestId
+            and row['binding']['profileId'] == selection.profileId and row['binding']['profileVersion'] == selection.profileVersion}
+    if rows.keys() != ids:
+        raise ValueError('Review fields changed')
+    try:
+        texts = await translate(None, store, [row['binding']['field'] for row in rows.values()], requested=ids, behind=behind)
+    except (ValueError, sqlite3.Error, httpx.HTTPError) as error:
+        record_failure(error, selection.requestId, 'translation')
+        return {}
+    return {fid: display(rows[fid], text, rows[fid].get('translationHint')) for fid, text in texts.items()}
 
 
 def _store(store, translated):

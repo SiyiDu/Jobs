@@ -105,31 +105,37 @@ class SimpleAnswers:
                     answers[field['fieldId']] = {**cached,'binding':{'profileId':pid,'profileVersion':version,'field':field}}
                     usage['cacheHits'] += 1
                 else: pending.append(field)
-        async def chinese(active, decided, decision_rows):
-            """A choice left for the person reads in Chinese. Only such a batch
-            asks for a translation; other Decisions choices use remembered ones.
-            A failed translation leaves the answers as they are."""
-            asked = [f for f in pending if question_translation.translatable(f)
-                     and answers[f['fieldId']]['kind'] == 'unknown' and not answers[f['fieldId']].get('interruptionReason')]
-            ids = {f['fieldId'] for f in asked}
-            shown = asked + [f for f in decided if f['fieldId'] not in ids]
+        async def chinese(active, decision_rows):
+            # A new client requests missing wording only for the review it shows.
+            # Older clients still receive unresolved required choices in Chinese.
+            job_id = payload.get('translationJob')
+            shown, requested = [], set()
+            for field in fields:
+                row = answers[field['fieldId']]
+                if row.get('interruptionReason') or row.get('optionsZh') or not question_translation.translatable(field):
+                    continue
+                if row['kind'] == 'unknown' and field['required']:
+                    if active and not job_id:
+                        requested.add(field['fieldId'])
+                elif row.get('source') != 'decision':
+                    continue
+                shown.append(field)
+            if not shown: return
             try:
-                texts = (await question_translation.translate(active,self.store,shown) if asked and active
-                         else await database(question_translation.remembered,self.store,shown))
+                texts = await question_translation.translate(active, self.store, shown, requested=requested)
             except (ValueError,sqlite3.Error) as error:
                 record_failure(error,rid,'translation'); return
             for field in shown:
                 text, row = texts.get(field['fieldId']), answers[field['fieldId']]
-                if not text: continue
-                row['questionZh'] = row.get('questionZh') or text['questionZh']
-                row['optionsZh'] = question_translation.option_labels(field,text)
                 lean = decision_answers.leaning(decision_rows.get(field['fieldId']),field)
-                if row['kind'] == 'unknown' and lean and not row.get('interruptionReason'):
-                    zh = dict(zip((o['value'] for o in field['options']),text['optionsZh']))[lean[0]['value']]
-                    row['reasonZh'] = decision_answers.lean_reason(lean[0]['label'],lean[1],zh)
-                if row['kind'] == 'answer' and row.get('source') == 'decision' and not row.get('answerZh'):
-                    row['answerZh'] = dict(zip((o['value'] for o in field['options']),text['optionsZh'])).get(row['value'],'')
+                hint = [field['options'].index(lean[0]), lean[1]] if lean else None
+                if text:
+                    row.update(question_translation.display(row, text, hint))
+                elif job_id:
+                    row['translationJob'] = job_id
+                    if hint: row['translationHint'] = hint
         async def run(active):
+            decision_rows = {}
             await prepare(active)
             add('preparationMs',time.monotonic()-started)
             if pending:
@@ -158,7 +164,6 @@ class SimpleAnswers:
                         dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                         raw = generated.get(field['fieldId'])
                         answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)
-                decision_rows = {}
                 async def decide():
                     if not decided: return
                     rows = None
@@ -188,8 +193,10 @@ class SimpleAnswers:
                         if DECLARATION_TYPES.get(recognized.get(f['fieldId'], {}).get('type')) in enabled:
                             answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
                                 answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
-                await chinese(active,decided,decision_rows)
                 await bookkeeping(cache.store_entries,[cache.entry(f,job,answers[f['fieldId']],memory.fingerprint(f)) for f in pending])
+            # Review references belong to this request, never to the answer cache.
+            # Keep the final saved-answer check after any legacy translation wait.
+            await chinese(active, decision_rows)
             outdated = set(await database(memory.outdated,fields))
             for field in fields:
                 if field['fieldId'] in outdated:
