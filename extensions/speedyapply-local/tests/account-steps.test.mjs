@@ -488,76 +488,144 @@ test("a password reset never presses Continue, and pausing during account fill s
   assert.equal(p.doc.querySelector("#password").value, "");
 });
 
-for (const { label, loggedIn, registering } of [
+for (const {
+  label,
+  signedIn = false,
+  registering = false,
+  autoNext = true,
+  changed = false,
+  last = false,
+  phase = "awaiting-transition",
+  button = false,
+} of [
   { label: "Submit Profile", registering: true },
-  { label: "Update Profile", loggedIn: true },
-  { label: "Update Profile" },
-  { label: "Next", loggedIn: true },
+  { label: "Update Profile", signedIn: true },
+  { label: "Update Profile", button: true },
+  { label: "Submit Profile", signedIn: true },
+  {
+    label: "Submit Profile",
+    registering: true,
+    autoNext: false,
+    phase: "ready-next",
+  },
+  {
+    label: "Update Profile",
+    signedIn: true,
+    autoNext: false,
+    phase: "ready-next",
+  },
+  {
+    label: "Update Profile",
+    signedIn: true,
+    changed: true,
+    phase: "review-icims-profile-update",
+  },
+  {
+    label: "Update Profile",
+    signedIn: true,
+    changed: "during-fill",
+    phase: "blocked",
+  },
+  {
+    label: "Submit Profile",
+    registering: true,
+    changed: true,
+    phase: "review-icims-profile-registration",
+  },
+  {
+    label: "Update Profile",
+    signedIn: true,
+    last: true,
+    phase: "review-icims-profile-update",
+  },
+  { label: "Next", signedIn: true, phase: "review-icims-profile-update" },
+  {
+    label: "Submit Application",
+    signedIn: true,
+    phase: "review-icims-profile-update",
+  },
 ]) {
-  test(`iCIMS candidate ${registering ? "registration" : "update"} keeps ${label} manual${loggedIn ? " when signed in" : ""}`, async (t) => {
+  test(`iCIMS candidate ${label} (${last ? "last step" : signedIn ? "signed in" : "no logout link"}) → ${phase}`, async (t) => {
+    const login = registering ? "" : "existing@example.test";
+    const saved = registering ? "" : "site-placeholder";
     const p = await adapterPage(t, {
       site: "icims",
-      url: "https://example.icims.com/jobs/123/engineer/candidate",
+      url: "https://example.icims.com/jobs/123/engineer/candidate?mode=apply&in_iframe=1",
       html: `
-        ${loggedIn ? '<a href="/jobs/logout?logout=1">Log Out</a>' : ""}
+        ${signedIn ? '<a href="/jobs/logout?logout=1">Log Out</a>' : ""}
+        <ol><li>Step 1 of ${last ? 1 : 4}. Candidate Profile(Current Step)</li></ol>
         <div class="iCIMS_CandidatePage"><form>
           <h2>Create a login</h2>
-          <label>Login <input id="PersonProfileFields.Login" required></label>
-          <label>Password <input id="PersonProfileFields.Password" type="password"></label>
-          <label>Password (Re-enter) <input id="PersonProfileFields.Password_Confirm" type="password"></label>
+          <label>Login <input id="PersonProfileFields.Login" value="${login}" required></label>
+          <label>Password <input id="PersonProfileFields.Password" type="password" value="${saved}" required></label>
+          <label>Password (Re-enter) <input id="PersonProfileFields.Password_Confirm" type="password" value="${saved}" required></label>
           <label>First Name <input id="PersonProfileFields.FirstName" required></label>
-          <input class="Primary" type="submit" value="${label}">
+          <input class="Primary" type="submit" value="Finish Later">
+          ${button ? `<button type="submit">${label}</button>` : `<input class="Primary" type="submit" value="${label}">`}
         </form></div>`,
     });
     const form = p.doc.querySelector("form");
-    let presses = 0;
+    const field = (name) => p.doc.getElementById("PersonProfileFields." + name);
+    if (changed) {
+      const change = () => {
+        field("Password_Confirm").value = "already-present-in-form";
+      };
+      if (changed === "during-fill")
+        field("FirstName").addEventListener("input", change, { once: true });
+      else change();
+    }
+    const presses = [];
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      presses++;
+      presses.push([
+        event.submitter.value || event.submitter.textContent,
+        field("FirstName").value,
+      ]);
     });
     p.w.JobsPageSession = { root: () => form };
     const controller = new p.w.AbortController();
     p.w.addEventListener("pagehide", () => controller.abort());
     p.w.jobsBindLifecycle(controller.signal);
-    const field = (name) => p.doc.getElementById("PersonProfileFields." + name);
-    if (loggedIn) field("Login").value = "existing@example.test";
-    if (loggedIn && label === "Update Profile")
-      field("Password_Confirm").value = "already-present-in-form";
     await p.w.icimsRunApplication(
       p.w.JobsAutomatic.observe({
         accountSettings: account,
-        autofillSettings: { autoClickNextPage: true, autoSubmit: true },
+        autofillSettings: {
+          autoClickNextPage: autoNext,
+          autoSubmit: !autoNext,
+        },
         ctx: { isInvalid: false },
         setMessage: (phase) => p.phases.push(phase),
         getProfile: async () => profile,
       }),
     );
-    const phase = registering
-      ? "review-icims-profile-registration"
-      : "review-icims-profile-update";
-    assert(await until(() => p.phases.includes(phase)), p.phases.join(", "));
+    assert(
+      await until(() =>
+        p.notes.some(({ type }) => type === "auto_step_finished"),
+      ),
+      p.phases.join(", "),
+    );
+    if (changed === "during-fill")
+      assert(!p.phases.includes("awaiting-transition"));
+    else assert(p.phases.includes(phase), p.phases.join(", "));
     assert.equal(field("FirstName").value, profile.nameData.firstName);
     assert.equal(
       field("Login").value,
-      registering
-        ? account.accountEmail
-        : loggedIn
-          ? "existing@example.test"
-          : "",
+      registering ? account.accountEmail : login,
     );
     assert.equal(
       field("Password").value,
-      registering ? account.accountPassword : "",
+      registering ? account.accountPassword : saved,
     );
     assert.equal(
       field("Password_Confirm").value,
-      registering
-        ? account.accountPassword
-        : loggedIn && label === "Update Profile"
-          ? "already-present-in-form"
-          : "",
+      changed ? "already-present-in-form" : field("Password").value,
     );
-    assert.equal(presses, 0);
+    assert.deepEqual(
+      presses,
+      phase === "awaiting-transition"
+        ? [[label, profile.nameData.firstName]]
+        : [],
+    );
     assert.equal(p.requests.length, 0);
   });
 }

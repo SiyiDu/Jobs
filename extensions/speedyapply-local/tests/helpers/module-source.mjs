@@ -36,6 +36,7 @@ const fixtureImports = [
   ["rippling-fields oracle-site pinpoint-site option-catalog", null],
   ["greenhouse-hosted-form", null],
   ["upload-completion", null],
+  ["icims-progress", null],
   ["retained-form-errors", "trackRetainedErrors"],
   [
     "application-sender application-steps completion-issues ultipro-account panel-availability",

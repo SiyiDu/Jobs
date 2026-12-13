@@ -495,11 +495,12 @@ async function icimsRunApplication({
       fill: fill && ((canProceed) => fill(profile, canProceed)),
     });
   };
-  const next = () => ({
+  const next = (
+    target = jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath),
+  ) => ({
     action: autofillSettings.autoClickNextPage ? `next` : `fill`,
     stopBefore: `next`,
-    target:
-      jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath) || undefined,
+    target: target || undefined,
   });
   const runNumberedStep = async (
     root,
@@ -644,18 +645,14 @@ async function icimsRunApplication({
       const confirmation = form.querySelector(
         '[id="PersonProfileFields.Password_Confirm"]',
       );
-      if (!password && !confirmation)
-        return run(icimsFillCandidateProfile, next());
-
-      const existingProfile =
-        jobsStepControl('a[href*="/jobs/logout"],a[href^="logout?"]') ||
+      const profileButton = (name) =>
         jobsStepControl(
-          {
-            find: 'input[type="submit"],button,[role="button"]',
-            name: "Update Profile",
-          },
+          { find: 'input[type="submit"],button,[role="button"]', name },
           form,
         );
+      const existingProfile =
+        jobsStepControl('a[href*="/jobs/logout"],a[href^="logout?"]') ||
+        profileButton("Update Profile");
       const registering = !existingProfile && login && password && confirmation;
       // iCIMS also renders "Create a login" when updating an existing
       // profile. Its password fields can change the candidate's credentials.
@@ -672,9 +669,48 @@ async function icimsRunApplication({
           { canProceed: () => form.isConnected && !context?.isInvalid },
         );
       if (!form.isConnected || context?.isInvalid) return;
+      // Profile saves belong to the form run, after uploads and review.
+      // Recheck the credential fields the answer scanner deliberately skips.
+      const credentials = [login, password, confirmation].filter(Boolean);
+      const resolveNavigation = () => {
+        const target =
+          profileButton("Update Profile") ||
+          profileButton("Submit Profile") ||
+          (!password &&
+            !confirmation &&
+            (profileButton("Next") || profileButton("Continue")));
+        const ready = registering
+          ? accountFieldHolds(login, accountSettings.accountEmail) &&
+            accountFieldHolds(password, accountSettings.accountPassword) &&
+            accountFieldHolds(confirmation, accountSettings.accountPassword)
+          : ((!password && !confirmation) || existingProfile) &&
+            credentials.every((node) => node.value === node.defaultValue);
+        if (
+          target &&
+          (!target.form || target.form === form) &&
+          inspectIcimsProgress().step === "next" &&
+          ready &&
+          credentials.every((node) => node.isConnected && node.validity.valid)
+        )
+          return next(target);
+        return {
+          action: "fill",
+          stopBefore: registering ? "register-profile" : "update-profile",
+        };
+      };
+      const navigation = resolveNavigation();
       return run(icimsFillCandidateProfile, {
-        action: "fill",
-        stopBefore: registering ? "register-profile" : "update-profile",
+        root: form,
+        ...navigation,
+        resolveNavigation,
+        verifyNavigation: () => {
+          const current = resolveNavigation();
+          if (
+            !current.target ||
+            (navigation.target && navigation.target !== current.target)
+          )
+            throw Error("档案或登录信息已变化，请检查当前步骤");
+        },
       });
     },
   );

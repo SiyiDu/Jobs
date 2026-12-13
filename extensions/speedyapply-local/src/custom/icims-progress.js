@@ -1,5 +1,5 @@
-// Questions read their own portal progress. IForms supply their binding so
-// this same inspector can run in each frame of the sender's tab.
+// Profiles and questions read their own portal progress. IForms supply their
+// binding so this inspector can run in each frame of the sender's tab.
 /** @param {{formUrl: string, topUrl: string, jobId: string, tenant: string}} [iform] */
 export function inspectIcimsProgress(iform) {
   const { formUrl, topUrl, jobId, tenant } = iform || {};
@@ -7,6 +7,9 @@ export function inspectIcimsProgress(iform) {
   const top = window === window.top && location.href === topUrl;
   const result = (step = null) => ({ source, top, step });
   if (location.protocol !== "https:") return result();
+  const candidate = /^\/jobs\/\d+\/(?:[^/]+\/)?candidate\/?$/.test(
+    location.pathname,
+  );
   if (iform) {
     const portal = location.pathname.match(
       /^\/jobs\/(\d+)\/(?:[^/]+\/)?form\/?$/,
@@ -25,6 +28,7 @@ export function inspectIcimsProgress(iform) {
     )
       return result();
   } else if (
+    !candidate &&
     !/^\/jobs\/\d+\/(?:[^/]+\/)?questions\/?$/.test(location.pathname)
   ) {
     return result();
@@ -54,6 +58,13 @@ export function inspectIcimsProgress(iform) {
     /\bStep\s+(\d+)\s+of\s+(\d+)\s*\.?\s*(.*?)\s*\(Current Step\)$/i,
   );
   if (portalStep === null) return result();
+  if (candidate) {
+    // A named profile save can continue even on portals without a tracker.
+    // Never treat an explicitly final step as an intermediate save.
+    return result(
+      !portalStep || portalStep.current < portalStep.total ? "next" : null,
+    );
+  }
   if (!iform) {
     if (!/^(?:job specific|candidate) questions$/.test(portalStep?.name || ""))
       return result();
