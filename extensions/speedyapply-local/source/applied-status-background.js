@@ -41,7 +41,13 @@ export async function recordSubmittedNotice(message, sender) {
   );
   if (message.candidateRow === true && !live?.candidateRow)
     return { ok: true, state: "unattributed" };
-  if (!live || live.url !== message.url || live.quote !== message.quote)
+  // The first dashboard row wakes the observer. Only the recheck knows the
+  // attempted posting, whose accepted status may differ from that first row.
+  if (
+    !live ||
+    live.url !== message.url ||
+    (message.candidateRow !== true && live.quote !== message.quote)
+  )
     throw Error("Receipt changed before recording");
   if (!sameSubmitAttempt(await readSubmitAttempt(sender.tab.id), attempt))
     return { ok: true, state: "unattributed" };

@@ -6,6 +6,7 @@ import {
   leverReceiptJobUrl,
   ashbyApplicationJobUrl,
   ashbyReceiptPosting,
+  workdayApplicationLanding,
   workdayReceiptMatchesAttempt,
   oracleCandidateRoute,
   receiptMatchesAttempt,
@@ -74,17 +75,48 @@ export function greenhouseHostedReceipt(doc) {
     : null;
 }
 
-// Candidate Home can contain several applications. A received badge belongs
-// only to the posting linked in that same visible row on this career site.
-export function workdayReceivedRow(doc, jobUrl) {
-  if (
-    !/\/userHome\/?$/i.test(doc.location.pathname) ||
-    !/(^|\.)myworkday(?:jobs|site)\.com$/.test(doc.location.hostname)
-  )
+function workdayLandingNotice(doc) {
+  const heading = "h1,h2,h3,h4,[role='heading']";
+  const congratulations = /^Congratulations[.!]?$/i;
+  const allowed = (node) =>
+    receiptVisible(node) &&
+    !node.closest('[data-automation-id="jobPostingDescription"],form');
+  for (const node of doc.querySelectorAll(
+    `${heading},p,[role='status'],[data-automation-id]`,
+  )) {
+    const label = node.textContent.trim();
+    if (!acceptance.test(label) && !congratulations.test(label)) continue;
+    const message = text(node, allowed);
+    const quote = message.match(acceptance)?.[0];
+    if (quote) return { url: doc.URL, quote };
+    if (
+      node.matches(heading) &&
+      congratulations.test(doc.title.trim()) &&
+      congratulations.test(message)
+    )
+      return { url: doc.URL, quote: message };
+  }
+  return null;
+}
+
+// Candidate Home can contain several applications. The status and submission
+// date must belong to the posting linked in the same visible row.
+export function workdayReceipt(doc, jobUrl, attemptedAt) {
+  if (!/(^|\.)myworkday(?:jobs|site)\.com$/.test(doc.location.hostname))
     return null;
+  if (doc.location.search && workdayApplicationLanding(new URL(doc.URL)))
+    return workdayLandingNotice(doc);
+  if (!/\/userHome\/?$/i.test(doc.location.pathname)) return null;
   const key = jobUrl && JobsJobMatch.key(jobUrl);
   let matchingRows = 0;
-  let received = false;
+  let receipt = null;
+  const now = Date.now();
+  const dates = new Set();
+  for (const time of [now, attemptedAt ?? now - RECEIPT_WINDOW_MS]) {
+    const date = new Date(time);
+    dates.add(date.toLocaleDateString("en-US", { dateStyle: "long" }));
+    dates.add(date.toLocaleDateString("en-US"));
+  }
   for (const row of doc.querySelectorAll(
     '[data-automation-id="taskListRow"]',
   )) {
@@ -100,20 +132,27 @@ export function workdayReceivedRow(doc, jobUrl) {
     );
     if (urls.size !== 1 || (jobUrl && !urls.has(key))) continue;
     if (key && ++matchingRows > 1) return null;
-    for (const cell of row.querySelectorAll(
-      'td,[role="cell"],[role="gridcell"]',
-    )) {
-      if (
-        !cell.querySelector("a[href]") &&
-        text(cell, visible) === "Application Received"
-      )
-        received = true;
-    }
-    if (!key && received) break;
+    const cells = [
+      ...row.querySelectorAll('td,[role="cell"],[role="gridcell"]'),
+    ]
+      .filter((cell) => !cell.querySelector("a[href]"))
+      .map((cell) => text(cell, visible));
+    const statuses = cells.filter((value) =>
+      ["Application Received", "Under Consideration"].includes(value),
+    );
+    if (statuses.length !== 1) continue;
+    const quote = statuses[0];
+    const submitted = cells[cells.indexOf(quote) + 1];
+    // Some sites only show the explicit receipt badge, without a date column.
+    if (
+      (quote === "Under Consideration" || submitted !== undefined) &&
+      !dates.has(submitted)
+    )
+      continue;
+    receipt = { url: doc.URL, quote, candidateRow: true };
+    if (!key) break;
   }
-  return received
-    ? { url: doc.URL, quote: "Application Received", candidateRow: true }
-    : null;
+  return receipt;
 }
 
 const oracleAcceptedStatus =

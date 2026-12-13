@@ -24,9 +24,11 @@ const [api, receiptWorker, config, observer, shell] = await Promise.all(
 );
 const posting =
   "https://fixture.wd1.myworkdayjobs.com/en-US/external/job/City/Engineer_R123";
-const routes = ["userHome", "jobTasks/completed/application"];
+const landing = "?Job_Application_ID=fixture-application";
+const routes = ["userHome", "jobTasks/completed/application", landing];
 const receiptUrl = (route) =>
-  "https://fixture.wd1.myworkdayjobs.com/en-US/external/" + route;
+  "https://fixture.wd1.myworkdayjobs.com/en-US/external" +
+  (route.startsWith("?") ? route : "/" + route);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function until(check) {
   for (let i = 0; i < 100; i++) {
@@ -202,6 +204,73 @@ test("Candidate Home's received status belongs to the exact attempted posting ro
     html: `<table>${row(other, "Application Received")}${row(posting, "Application Received")}</table>`,
   });
   await until(() => h.writes.length === 1);
+  assert.equal(h.writes[0][0].jobLink, posting);
+});
+
+test("Workday confirms the signed-out result before login only with visible evidence", async (t) => {
+  const h = fixture(t, landing);
+  h.attempt();
+  const title = "<title>Congratulations</title>";
+  for (const html of [
+    title,
+    title + "<h2 hidden>Congratulations!</h2>",
+    title + "<p>Your application was not submitted.</p>",
+    '<main data-automation-id="jobPostingDescription"><h2>Application Submitted</h2></main>',
+  ]) {
+    await h.open({ html });
+    await tick();
+    assert.equal(h.writes.length, 0);
+  }
+  await h.open({ html: title + "<main><h1>Congratulations!</h1></main>" });
+  await until(async () => (await h.read()).status?.phase === "confirmed");
+  assert.equal(h.writes.length, 1);
+  assert.equal(h.writes[0][0].jobLink, posting);
+  assert.equal(h.writes[0][1].proof, "ats_confirmation");
+});
+
+test("only the original Workday career site root can host the application result", () => {
+  const attempt = { jobUrl: posting, at: Date.now() };
+  const root = receiptUrl(landing).split("?")[0];
+  assert(submitAttemptMatchesPage(attempt, root + "/" + landing));
+  for (const url of [
+    root,
+    root + "?Job_Application_ID=",
+    root + landing + "&Job_Application_ID=other",
+    root + "/login" + landing,
+    root.replace("/external", "/internal") + landing,
+    root.replace("fixture.", "other.") + landing,
+  ])
+    assert.equal(submitAttemptMatchesPage(attempt, url), false, url);
+});
+
+test("Workday matches the submitted date and status on the exact requisition after sign-in", async (t) => {
+  const h = fixture(t, "userHome");
+  h.attempt();
+  const today = new Date().toLocaleDateString("en-US", { dateStyle: "long" });
+  const link = posting.replace("/City/", "/");
+  const row = (url, status, date = today) =>
+    `<tr data-automation-id="taskListRow"><th><a href="${url}">Engineer</a></th><td>R123</td><td><span>${status}</span></td><td>${date}</td><td></td></tr>`;
+  const other = row(link.replace("R123", "R456"), "Application Received");
+  const current = row(link, "Under Consideration");
+  for (const invalid of [
+    row(link, "Under Consideration", "January 1, 2020"),
+    row(link, "Application Received", "January 1, 2020"),
+    row(link, "Under Consideration", ""),
+    row(link, "Application In Progress"),
+    row(link, "Not Submitted"),
+    row(link, "Under Consideration", `<span hidden>${today}</span>`),
+    current.replace("<tr ", "<tr hidden "),
+    current + current,
+  ]) {
+    await h.open({ html: `<table>${other}${invalid}</table>` });
+    await tick();
+    await tick();
+    assert.equal(h.writes.length, 0, invalid);
+    assert.equal((await h.state()).confirmed, false);
+  }
+  await h.open({ html: `<table>${other}${current}</table>` });
+  await until(async () => (await h.read()).status?.phase === "confirmed");
+  assert.equal(h.writes.length, 1);
   assert.equal(h.writes[0][0].jobLink, posting);
 });
 

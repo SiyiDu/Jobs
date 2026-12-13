@@ -11,7 +11,7 @@ import {
   greenhouseHostedReceipt,
   icimsReceiptFrame,
   oracleReceivedRow,
-  workdayReceivedRow,
+  workdayReceipt,
 } from "./receipt-evidence.js";
 import {
   isOracleProfileReceipt,
@@ -50,7 +50,7 @@ export function detectSubmittedNotice(
   const found = JobsPlatformConfig.submittedNotice(doc);
   return found
     ? { url: doc.location.href, quote: found.quote }
-    : greenhouseHostedReceipt(doc) || workdayReceivedRow(doc, jobUrl);
+    : greenhouseHostedReceipt(doc) || workdayReceipt(doc, jobUrl, attemptedAt);
 }
 
 let initialized = false;

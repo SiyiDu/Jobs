@@ -126,12 +126,26 @@ export function icimsReceiptJobUrl(value) {
 // tab's submit attempt; the URL alone never proves successful submission.
 export const workdayReceiptPath =
   /\/(?:userHome|jobTasks\/completed\/application)\/?$/i;
+// Signed-out applicants can land on the career site root before sign-in.
+// This ID belongs to an application, never to the posting being matched.
+export function workdayApplicationLanding(url) {
+  if (
+    url.protocol !== "https:" ||
+    !/(^|\.)myworkday(?:jobs|site)\.com$/.test(url.hostname) ||
+    !/^\/(?:[a-z]{2}-[a-z]{2}\/)?(?:recruiting\/[^/]+\/)?[^/]+\/?$/i.test(
+      url.pathname,
+    )
+  )
+    return false;
+  const ids = url.searchParams.getAll("Job_Application_ID");
+  return ids.length === 1 && !!ids[0].trim();
+}
 export function isWorkdayReceipt(value) {
   const url = parsed(value);
   return (
     !!url &&
     /(^|\.)myworkday(?:jobs|site)\.com$/.test(url.hostname) &&
-    workdayReceiptPath.test(url.pathname)
+    (workdayReceiptPath.test(url.pathname) || workdayApplicationLanding(url))
   );
 }
 export function workdayReceiptMatchesAttempt(value, jobUrl) {
@@ -146,7 +160,7 @@ export function workdayReceiptMatchesAttempt(value, jobUrl) {
   const scope = (path) =>
     path.replace(/^\/[a-z]{2}-[a-z]{2}(?=\/)/i, "").toLowerCase();
   return (
-    scope(page.pathname.replace(workdayReceiptPath, "")) ===
+    scope(page.pathname.replace(workdayReceiptPath, "").replace(/\/$/, "")) ===
     scope(job.pathname.slice(0, jobStart))
   );
 }
