@@ -71,6 +71,29 @@ def test_runs_retained_for_thirty_days_and_exact_reuploads_are_deduplicated(hist
     assert len({r['id'] for r in rows}) == 4
 
 
+def test_platform_stats_use_last_decider_per_document_and_keep_legacy_decisions(history):
+    _, control, send = history
+    item = packet()
+    field = item['snapshots'].pop()['fields'][0]
+
+    def observed(doc, field_id, source, decider=None, invalid=False):
+        row = dict(field, id=field_id, decision={'source': source}, invalid=invalid,
+                   status='validation_error' if invalid else 'value_observed')
+        if decider:
+            row['trace'] = {'source': decider, 'result': 'decided'}
+        item['events'].append(dict(at=NOW + len(item['events']), type='field_observed',
+                                   document=doc, fieldId=field_id, field=row))
+
+    observed('first', '1', 'none', 'ai', invalid=True)
+    observed('second', '1', 'none', 'ai')
+    observed('second', '1', 'none', 'user')
+    observed('second', '2', 'model')
+    observed('second', '3', 'manual')
+    send([item])
+    assert control.history()['platformStats']['QV'] == {
+        'runs': 1, 'aiFields': 2, 'manualFields': 2, 'failedFields': 1}
+
+
 def test_unresolved_corpus_failure_retains_related_events_until_resolved(history):
     from jobs_radar.question_corpus import QuestionCorpus, encoded
     from jobs_radar.event_log import cleanup

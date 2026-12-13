@@ -483,11 +483,14 @@ def read(c, application_id=None):
         data = json.loads(row['data'])
         platform = stats.setdefault(data['ats'], {'runs': 0, 'aiFields': 0, 'manualFields': 0, 'failedFields': 0})
         platform['runs'] += 1
-        fields = {event['fieldId']: event['field'] for event in event_only(data)['events'] if 'field' in event}
+        fields = {(event.get('document'), event['fieldId']): event['field'] for event in event_only(data)['events'] if 'field' in event}
         for field in fields.values():
-            source = field.get('decision', {}).get('source', '')
+            # A later AI or user write can supersede the local rule decision.
+            trace = field.get('trace', {})
+            source = trace.get('source') if trace.get('result') == 'decided' else None
+            source = source or field.get('decision', {}).get('source', '')
             platform['aiFields'] += source in {'ai', 'model', 'ai-reviewed'}
-            platform['manualFields'] += source in {'manual', 'remote', 'review'}
+            platform['manualFields'] += source in {'user', 'manual', 'remote', 'review'}
             platform['failedFields'] += bool(field['invalid'] or field['status'] in {'failed', 'validation_error', 'abstained'})
     # Each browser's own archive/capture/upload state and last rejected packet,
     # so a missing run can be explained without the extension's private viewer.
