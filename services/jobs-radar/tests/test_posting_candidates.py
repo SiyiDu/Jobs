@@ -290,3 +290,62 @@ def test_batch_projects_urls_once_and_never_queries_each_key(tmp_path, monkeypat
             await identity.refresh_postings(store, client)
     asyncio.run(check())
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('limit', [1, 200])
+def test_verified_employer_detail_without_query_or_website_hint(tmp_path, monkeypatch, limit):
+    store = Store(tmp_path / 'jobs.db')
+    short = f'https://example.test/jobs/?gh_jid={NUMBER}'
+    detail = f'https://example.test/jobs/{NUMBER}/role-title/'
+    sync, device = sync_device(store)
+    add(store, [short + '&utm_source=source', ATS])
+    prior = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': SCOPED})
+
+    async def trusted(host):
+        assert host == 'example.test'
+
+    monkeypatch.setattr(public, 'public_host', trusted)
+    calls = []
+    def handler(request):
+        calls.append(str(request.url))
+        if str(request.url) == SCOPED:
+            return response(public_url=short)(request)
+        assert str(request.url) == short
+        return httpx.Response(302, headers={'Location': f'/jobs/{NUMBER}/role-title/?utm_medium=campaign'})
+
+    assert run(store, handler, limit=limit)['checked'] == min(limit, 2)
+    assert run(store, handler, limit=limit)['checked'] == (1 if limit == 1 else 0)
+    assert run(store, handler)['checked'] == 0
+    assert calls == [SCOPED, short]
+    resolved = sync.resolve({'url': detail}, reading=True)
+    assert resolved['job_id'] == prior['job_id'] and resolved['application']['confirmed']
+    assert not resolved['queue']['allowed']
+    add(store, [short, detail, ATS])
+    assert not Board(store).list(status='unsubmitted')['jobs']
+    assert len(store.search()['jobs']) == 1
+    assert sync.resolve({'url': detail + '?utm_campaign=foo'})['job_id'] == prior['job_id']
+    assert sync.resolve({'url': detail.replace('role-title', 'other')})['state'] == 'unmatched'
+
+
+@pytest.mark.parametrize('location', [
+    '/jobs/', '/jobs/1234567002/role/', f'/jobs/{NUMBER}/role/?posting=other',
+    f'https://different.test/jobs/{NUMBER}/role/', f'http://example.test/jobs/{NUMBER}/role/',
+    f'/jobs/{NUMBER}/role/other/', f'/listing/{NUMBER}/role/'])
+def test_detail_redirect_requires_same_https_directory_and_exact_job(tmp_path, monkeypatch, location):
+    store = Store(tmp_path / 'jobs.db')
+    short = f'https://example.test/jobs/?gh_jid={NUMBER}'
+    add(store, [short])
+    assert run(store, lambda r: pytest.fail('unverified board requested'))['checked'] == 0
+    add(store, [short, ATS])
+    async def trusted(host):
+        assert host == 'example.test'
+    monkeypatch.setattr(public, 'public_host', trusted)
+    def handler(request):
+        if str(request.url) == SCOPED:
+            return response(public_url=short)(request)
+        assert str(request.url) == short
+        return httpx.Response(302, headers={'Location': location})
+    result = run(store, handler)
+    assert result['verified'] == 1 and result['unavailable'] == 1
+    with store.connect(read_only=True) as c:
+        assert c.execute('SELECT count(*) FROM official_posting_aliases').fetchone()[0] == 2

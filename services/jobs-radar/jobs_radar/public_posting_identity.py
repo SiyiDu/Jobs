@@ -187,7 +187,7 @@ async def public_host(host):
 
 async def fetch(client, request, *, icims_fetch=None):
     kind = request['kind']
-    if kind in {'icims_custom', 'posting_redirect'}:
+    if kind in {'icims_custom', 'posting_redirect', 'greenhouse_detail'}:
         await public_host(urlsplit(request['url']).hostname)
     url = request['url']
     final = request
@@ -196,8 +196,9 @@ async def fetch(client, request, *, icims_fetch=None):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
                                  headers={'Accept': accept}) as response:
             if response.status_code in {301, 302, 303, 307, 308}:
-                if kind == 'posting_redirect':
-                    result = posting_candidates.redirected(request, response.status_code, response.headers.get('location'))
+                if kind in {'posting_redirect', 'greenhouse_detail'}:
+                    redirect = greenhouse_identity.detail_redirect if kind == 'greenhouse_detail' else posting_candidates.redirected
+                    result = redirect(request, response.status_code, response.headers.get('location'))
                     return dict(result, checked_at=time.time())
                 if hop == 0 and kind == 'pinpoint':
                     location = response.headers.get('location')
@@ -233,7 +234,7 @@ async def fetch(client, request, *, icims_fetch=None):
                 final = next_target
                 url = destination
                 continue
-            if response.status_code != 200 or kind == 'posting_redirect':
+            if response.status_code != 200 or kind in {'posting_redirect', 'greenhouse_detail'}:
                 raise ValueError('posting_response_status')
             if kind == 'greenhouse' and hop == 0:
                 raise ValueError('posting_redirect_identity')
@@ -325,7 +326,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
         bound = dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases'))
     selected_urls = set(urls) if urls is not None else None
     candidates, paired, variants = posting_candidates.candidates(known, bound, selected_urls)
-    targets = {}
+    targets, details = {}, {}
     def add(request, seen, priority=False):
         group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=seen, priority=False))
         group['raw_keys'].add(request['raw_key'])
@@ -336,6 +337,12 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
     for url, seen in known.items():
         if selected_urls is not None and url not in selected_urls:
             continue
+        if 'gh_jid=' in url and (detail := greenhouse_identity.detail_source(url)):
+            raw = detail['raw_key']
+            if greenhouse_identity.official(bound.get(raw)):
+                add(dict(detail, canonical_key=bound[raw]), seen, True)
+            else:
+                details.setdefault(raw, {})[detail['url']] = detail
         request = target(url, paired_icims=url in paired)
         if request:
             add(request, seen, url in paired)
@@ -369,6 +376,18 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 return group, None
     try:
         results = await asyncio.gather(*(read(g) for g in due[:limit]))
+        # Spend only spare capacity on detail redirects for newly verified
+        # boards. Otherwise the ordinary cache schedules them next time.
+        if details and len(due) < limit:
+            start = len(due)
+            for group, proof in results:
+                if not proof or not greenhouse_identity.official(proof['canonical_key']):
+                    continue
+                for key in proof.get('raw_keys', ()):
+                    for detail in details.pop(key, {}).values():
+                        request = dict(detail, canonical_key=proof['canonical_key'])
+                        due.append(dict(request=request, raw_keys={key}))
+            results.extend(await asyncio.gather(*(read(g) for g in due[start:limit])))
     finally:
         for task in icims.values():
             if not task.done():
@@ -396,6 +415,11 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 continue
             if evidence:
                 try:
+                    if group['request']['kind'] == 'greenhouse_detail':
+                        # A rejected or concurrent board binding cannot vouch for its redirect.
+                        if not c.execute('SELECT 1 FROM official_posting_aliases WHERE raw_key=? AND canonical_key=?',
+                                         (group['request']['raw_key'], evidence['canonical_key'])).fetchone():
+                            raise ValueError('posting_identity_changed')
                     keys = evidence.get('raw_keys', group['raw_keys'])
                     if linked := evidence.get('linked_key'):
                         keys = keys | {linked}

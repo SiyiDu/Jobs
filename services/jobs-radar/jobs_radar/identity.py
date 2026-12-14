@@ -82,9 +82,13 @@ def posting_urls(c):
 
 
 async def refresh_postings(store, client, **options):
+    import asyncio
     from .workday_identity import refresh as workday
     from .public_posting_identity import refresh as public
     with store.connect(read_only=True) as c:
         known = posting_urls(c)
-    return {'workday': await workday(store, client, known, **options),
-            'public': await public(store, client, known, **options)}
+    # A throttled CXS tenant must not stall unrelated provider checks.
+    cxs, postings = await asyncio.gather(
+        workday(store, client, known, **options),
+        public(store, client, known, **options))
+    return {'workday': cxs, 'public': postings}

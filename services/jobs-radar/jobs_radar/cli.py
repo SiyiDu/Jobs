@@ -91,7 +91,7 @@ def main():
             async with httpx.AsyncClient(follow_redirects=False, trust_env=False,
                                          headers={'User-Agent': 'Jobs/0.1'}) as client:
                 if args.command == 'refresh-workday-identities':
-                    return await refresh(store, client, limit=args.limit)
+                    return await refresh(store, client, limit=args.limit, budget=None)
                 from .identity import refresh_postings
                 options = dict(limit=args.limit, urls=args.url, force=args.force)
                 return await refresh_postings(store, client, **options)

@@ -1,8 +1,9 @@
 """Resolve public and embedded postings through Greenhouse's own tenant data."""
 
+import hashlib
 import json
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .job_match import TRACKING, job_key
 
@@ -114,3 +115,41 @@ def evidence(document, url, number, *, legacy=True, observed=()):
         if raw and json.loads(raw)[1] in {'gh_jid', 'greenhouse_custom'}:
             keys.add(raw)
     return canonical, keys
+
+
+def detail_source(url):
+    """A public board entry that can redirect to a descriptive detail path.
+
+    Only request the original board directory and posting number, and only
+    after the provider has independently confirmed this employer and job.
+    """
+    page = https_page(url)
+    if (not page or not re.fullmatch(HOSTNAME, page.hostname or '')
+            or not re.fullmatch(r'/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:careers/)?(?:jobs|positions|openings)/?', page.path, re.I)):
+        return None
+    query = parse_qs(page.query, keep_blank_values=True)
+    values = query.pop('gh_jid', [])
+    if (len(values) != 1 or not re.fullmatch(NUMBER, values[0])
+            or any(not TRACKING.fullmatch(k) for k in query)):
+        return None
+    short = page._replace(query='gh_jid=' + values[0]).geturl()
+    raw = job_key(short)
+    if raw and json.loads(raw)[1] == 'gh_jid':
+        return dict(kind='greenhouse_detail', url=short, raw_key=raw, number=values[0])
+
+
+def detail_redirect(request, status, location):
+    source = urlsplit(request['url'])
+    dest = https_page(urljoin(request['url'], location or ''))
+    path = source.path.rstrip('/') + '/' + request['number']
+    if (status not in {301, 302, 307, 308} or not dest or dest.netloc != source.netloc
+            or not re.fullmatch(re.escape(path) + r'(?:/[a-zA-Z0-9_-]+)?/?', dest.path)
+            or any(not TRACKING.fullmatch(k) for k in parse_qs(dest.query, keep_blank_values=True))):
+        raise ValueError('posting_redirect_identity')
+    clean = dest._replace(query='').geturl()
+    detail = job_key(clean)
+    if not detail or json.loads(detail)[1] != 'exact':
+        raise ValueError('posting_redirect_identity')
+    proof = json.dumps([status, request['url'], clean]).encode()
+    return dict(raw_keys={detail}, canonical_key=request['canonical_key'], endpoint=request['url'],
+                response_sha256=hashlib.sha256(proof).hexdigest())

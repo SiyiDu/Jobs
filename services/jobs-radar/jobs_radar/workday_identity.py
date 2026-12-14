@@ -207,7 +207,8 @@ def register(c, evidence):
                                     'posting_id', 'title', 'response_sha256', 'checked_at')))
 
 
-async def refresh(store, client, known=None, *, limit=200, urls=None, force=False):
+async def refresh(store, client, known=None, *, limit=200, urls=None, force=False,
+                  budget=120, sleep=asyncio.sleep):
     """Bounded incremental reconciliation of all known Workday posting URLs.
 
     Successful reads are cached for seven days; failures retry after six hours.
@@ -246,18 +247,35 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                            not (len(groups[t['group']]) > 1 and t['raw_key'] not in bound),
                            checks[t['cxs_url']]['checked_at'] if t['cxs_url'] in checks else -t['first_seen'],
                            t['cxs_url']))
-    selected = due[:limit]
-    semaphore = asyncio.Semaphore(4)
+    # CXS throttles across tenants. Share the job reader's pacing policy,
+    # and leave rate-limited or unvisited URLs eligible for the next run.
+    # Reads and waits hold no database transaction.
+    from .job_details import MAX_LIMITED, WORKDAY_PACE, wait_seconds
+    # A scheduled collection has other work after identity checks. An
+    # explicit administrative backfill can wait for its whole selected set.
+    deadline = time.monotonic() + budget if budget is not None and urls is None else None
+    results, delay, limited = [], 0, 0
+    for target in due[:limit]:
+        if deadline is not None and time.monotonic() + delay >= deadline:
+            break
+        if delay:
+            await sleep(delay)
+        delay = WORKDAY_PACE
+        try:
+            async with asyncio.timeout(15):
+                evidence = await fetch(client, target)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 429:
+                limited += 1
+                if limited >= MAX_LIMITED:
+                    break
+                delay = max(delay, wait_seconds(error.response.headers.get('Retry-After')))
+                continue
+            evidence = None
+        except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError):
+            evidence = None
+        results.append((target, evidence, None if evidence else 'unavailable'))
 
-    async def read(target):
-        async with semaphore:
-            try:
-                async with asyncio.timeout(15):
-                    return target, await fetch(client, target), None
-            except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError):
-                return target, None, 'unavailable'
-
-    results = await asyncio.gather(*(read(t) for t in selected))
     verified = failed = conflicts = 0
     with store.connect(True) as c:
         for target, evidence, error in results:
@@ -275,5 +293,5 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
         from .job_duplicates import reconcile_postings
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM workday_postings')}
         merged = reconcile_postings(c, keys)
-    return dict(checked=len(selected), verified=verified, unavailable=failed, conflicts=conflicts,
-                remaining=max(0, len(due) - len(selected)), merged=merged['mergeable'], held=merged['held'])
+    return dict(checked=len(results) + limited, verified=verified, unavailable=failed, conflicts=conflicts,
+                limited=limited, remaining=len(due) - len(results), merged=merged['mergeable'], held=merged['held'])

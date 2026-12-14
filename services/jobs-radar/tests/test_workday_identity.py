@@ -35,6 +35,9 @@ def response(req='Q426SWEI2', **extra):
 
 
 def run(store, handler=None, **kwargs):
+    async def skip_wait(seconds):
+        pass
+    kwargs.setdefault('sleep', skip_wait)
     async def execute():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler or (lambda r: httpx.Response(200, json=response())))) as client:
             return await refresh(store, client, **kwargs)
@@ -480,3 +483,40 @@ def test_workday_keys_ignore_display_variants_and_distinguish_every_tenant_and_r
             for case, tail in product((req.upper(),req.lower(),req.capitalize()), ('','/apply','/apply/applyManually')):
                 page = builder(tenant=tenant,req=case).replace('/California/Engineer_', '/Other/Updated-Title_')
                 assert job_key(page + tail + '?utm_source=fixture') == expected
+
+
+def test_coordinated_cxs_pace_stops_without_spending_rate_limited_checks(tmp_path):
+    from jobs_radar.job_details import MAX_LIMITED, WORKDAY_PACE
+    store = Store(tmp_path / 'jobs.sqlite')
+    urls = [url(tenant='org' + str(i)) for i in range(MAX_LIMITED + 4)]
+    add(store, urls)
+    calls, pauses = [], []
+
+    async def pause(seconds):
+        pauses.append(seconds)
+        # The collector is not holding a write transaction during backoff.
+        with store.connect(True) as c:
+            assert c.in_transaction
+
+    def handler(request):
+        calls.append(request.url.host)
+        if len(calls) == 1:
+            return httpx.Response(200, json=response())
+        return httpx.Response(429, headers={'Retry-After': '39'})
+
+    summary = run(store, handler, sleep=pause)
+    assert len(set(calls)) == summary['checked'] == MAX_LIMITED + 1
+    assert pauses == [WORKDAY_PACE] + [39] * (MAX_LIMITED - 1)
+    assert summary['limited'] == MAX_LIMITED and summary['unavailable'] == 0
+    assert summary['remaining'] == len(urls) - 1
+    assert run(store)['checked'] == len(urls) - 1
+
+
+def test_cxs_time_budget_keeps_remainder_eligible(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    add(store, [url(), url(req='Q426SWEI2-2'), url(req='Q426SWEI2-3')])
+    first = run(store, budget=1)
+    assert first['checked'] == 1 and first['remaining'] == 2
+    second = run(store, lambda r: httpx.Response(429, headers={'Retry-After': '1800'}), budget=120)
+    assert second['limited'] == 1 and second['remaining'] == 2
+    assert run(store)['checked'] == 2
