@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import time
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .job_match import TRACKING, job_key
@@ -153,3 +154,47 @@ def detail_redirect(request, status, location):
     proof = json.dumps([status, request['url'], clean]).encode()
     return dict(raw_keys={detail}, canonical_key=request['canonical_key'], endpoint=request['url'],
                 response_sha256=hashlib.sha256(proof).hexdigest())
+
+
+def board_request(request):
+    """The employer denied the redirect lookup. Check only the known ATS."""
+    key = request['canonical_key']
+    if not official(key):
+        raise ValueError('posting_identity_missing')
+    host, kind, _, tenant, number = json.loads(key)
+    endpoint = scoped([host, kind, tenant, number])
+    if not endpoint or number != request['number']:
+        raise ValueError('posting_identity_mismatch')
+    return dict(kind='greenhouse_scoped', url=endpoint, number=number,
+                peers={request['raw_key']}, guard_for=request)
+
+
+def detail_guard(document, request, canonical):
+    """Use a provider-published board, posting ID and full title only to
+    protect an existing submission. The actual redirect is still unknown."""
+    loaders = document['state']['loaderData']
+    posting = loaders['routes/embed.job_app']['jobPost']
+    homepage = https_page(loaders['root']['boardConfiguration']['job_board_public_url'])
+    public = detail_source(posting.get('public_url'))
+    if (request['canonical_key'] != canonical or not public or public['url'] != request['url']
+            or not homepage or homepage.query
+            or homepage.geturl().rstrip('/') != request['url'].split('?')[0].rstrip('/')):
+        raise ValueError('posting_identity_mismatch')
+    title = posting['title']
+    slug = re.sub('[^a-z0-9]+', '-', title.lower().replace("'", "")).strip('-')
+    if not title.isascii() or '-' not in slug or len(slug) > 250:
+        raise ValueError('posting_identity_missing')
+    return f"{homepage.geturl().rstrip('/')}/{request['number']}/{slug}"
+
+
+def guarded_posting(c, url):
+    """Lookup for the duplicate warning only. No authority to bind a receipt."""
+    page = https_page(url)
+    if (not page or not re.search(r'/[0-9]+/[a-z0-9-]+/?$', page.path)
+            or any(not TRACKING.fullmatch(k) for k in parse_qs(page.query, keep_blank_values=True))):
+        return None
+    row = c.execute("""SELECT g.canonical_key FROM greenhouse_detail_guards g
+        JOIN official_posting_aliases a ON a.raw_key=g.short_key AND a.canonical_key=g.canonical_key
+        WHERE g.detail_url=? AND g.checked_at>?""",
+        (page._replace(query='').geturl().rstrip('/'), time.time() - 7 * 86400)).fetchone()
+    return row[0] if row else None

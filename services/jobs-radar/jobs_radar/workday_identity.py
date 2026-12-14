@@ -250,17 +250,17 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
     # CXS throttles across tenants. Share the job reader's pacing policy,
     # and leave rate-limited or unvisited URLs eligible for the next run.
     # Reads and waits hold no database transaction.
-    from .job_details import MAX_LIMITED, WORKDAY_PACE, wait_seconds
+    from .job_details import LIMITED_WAIT, MAX_LIMITED, WORKDAY_PACE, wait_seconds
     # A scheduled collection has other work after identity checks. An
     # explicit administrative backfill can wait for its whole selected set.
     deadline = time.monotonic() + budget if budget is not None and urls is None else None
-    results, delay, limited = [], 0, 0
+    results, delay, pace, limited = [], 0, WORKDAY_PACE, 0
     for target in due[:limit]:
         if deadline is not None and time.monotonic() + delay >= deadline:
             break
         if delay:
             await sleep(delay)
-        delay = WORKDAY_PACE
+        delay = pace
         try:
             async with asyncio.timeout(15):
                 evidence = await fetch(client, target)
@@ -269,7 +269,10 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 limited += 1
                 if limited >= MAX_LIMITED:
                     break
-                delay = max(delay, wait_seconds(error.response.headers.get('Retry-After')))
+                # One successful request after a pause does not mean the
+                # shared quota has recovered for another burst.
+                delay = max(pace, wait_seconds(error.response.headers.get('Retry-After')))
+                pace = max(pace, min(LIMITED_WAIT, delay))
                 continue
             evidence = None
         except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError):

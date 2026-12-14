@@ -14,6 +14,11 @@ BOARD = re.compile(rf'/([a-z0-9]+)/jobboard/({GUID})/opportunitydetail', re.I)
 JOB = re.compile(r'/(?:jobs?|position|search|JobDetail)/(?:[^/]+/)?([0-9]{4,20})(?:/detail)?/?$', re.I)
 
 
+def jobvite(parts):
+    if len(parts) == 3 and parts[:2] == ['jobs.jobvite.com', 'path']:
+        return re.fullmatch(r'/([a-zA-Z0-9_-]{1,100})/job/([a-zA-Z0-9_-]{6,64})', parts[2])
+
+
 def variant(parts):
     """A scoped, stable posting ID. Retain every tenant and board boundary."""
     host, kind = parts[:2]
@@ -37,7 +42,7 @@ def candidates(known, bound, selected=None):
     company name, job title, location or approximate similarity is used.
     """
     hubs, scoped, custom, icims = defaultdict(set), defaultdict(dict), {}, set()
-    branded = defaultdict(set)
+    branded, job_sites = defaultdict(set), defaultdict(dict)
     legacy, routes, issuers, variants = set(), defaultdict(set), {}, defaultdict(dict)
     for url in known:
         if not isinstance(url, str) or not url.startswith('https://') or len(url) > 4096:
@@ -55,6 +60,9 @@ def candidates(known, bound, selected=None):
             legacy.add(parts[-1])
         elif kind == 'icims':
             icims.add(parts[-1])
+        elif host == 'jobs.jobvite.com' and (site := jobvite(parts)):
+            job_sites[site[2]][raw] = dict(kind='jobvite', raw_key=raw, number=site[2],
+                                          site=site[1], url='https://jobs.jobvite.com' + site[0])
         elif token := variant(parts):
             # Do not retain attribution, referral or other query parameters.
             page = urlsplit(url)
@@ -81,7 +89,8 @@ def candidates(known, bound, selected=None):
     def relevant(keys):
         return (allowed is None or not allowed.isdisjoint(keys)) and len({bound.get(k, k) for k in keys}) > 1
 
-    requests = []
+    requests = [request for group in job_sites.values() if relevant(group.keys())
+                for request in group.values()]
     for number in scoped.keys() & hubs.keys():
         claimed = {bound.get(key, key) for key in hubs[number]}
         selected_hub = allowed is None or not allowed.isdisjoint(hubs[number])

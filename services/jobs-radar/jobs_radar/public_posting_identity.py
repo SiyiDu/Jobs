@@ -23,6 +23,10 @@ from .job_match import job_key
 def initialize(c):
     c.execute('''CREATE TABLE IF NOT EXISTS public_posting_checks(
         url TEXT PRIMARY KEY,checked_at REAL NOT NULL,result TEXT NOT NULL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS greenhouse_detail_guards(
+        short_url TEXT PRIMARY KEY,short_key TEXT NOT NULL,canonical_key TEXT NOT NULL,
+        detail_url TEXT NOT NULL,response_sha256 TEXT NOT NULL,checked_at REAL NOT NULL)''')
+    c.execute('CREATE INDEX IF NOT EXISTS greenhouse_guard_url ON greenhouse_detail_guards(detail_url)')
 
 
 def target(url, *, paired_icims=False):
@@ -120,6 +124,28 @@ def assignment(page, pattern):
     if len(values) != 1 or not isinstance(values[0], dict):
         raise ValueError('posting_identity_missing')
     return values[0]
+
+
+def jobvite_identity(page, request):
+    """Different career sites can expose one requisition. Verify both scopes."""
+    def one(values):
+        if len(values) != 1:
+            raise ValueError('posting_identity_ambiguous')
+        return values[0]
+
+    def getter(name):
+        pattern = rf"\s*function\s+get{name}Id\(\)\s*\{{\s*return '([A-Za-z0-9_-]{{1,100}})';\s*\}}\s*"
+        return one([m[1] for script in page.scripts if (m := re.fullmatch(pattern, script))])
+
+    block = one([s for s in page.scripts if ".constant('preloadedData', {" in s])
+
+    def field(name):
+        return one(re.findall(rf"^\s*{name}:\s*'([A-Za-z0-9_-]{{1,100}})',\s*$", block, re.M))
+
+    if field('jobId') != request['number'] or field('careersiteName') != request['site']:
+        raise ValueError('posting_identity_mismatch')
+    return json.dumps(['jobs.jobvite.com', 'jobvite', '@official', getter('Company'), getter('Subsidiary'),
+                       field('jobReqId'), request['number']], separators=(',', ':'))
 
 
 def apple_identity(page, request):
@@ -234,6 +260,10 @@ async def fetch(client, request, *, icims_fetch=None):
                 final = next_target
                 url = destination
                 continue
+            if kind == 'greenhouse_detail' and response.status_code == 403:
+                # No redirect evidence. Only a separate provider check may
+                # supply a read-only warning for an existing application.
+                break
             if response.status_code != 200 or kind in {'posting_redirect', 'greenhouse_detail'}:
                 raise ValueError('posting_response_status')
             if kind == 'greenhouse' and hop == 0:
@@ -244,6 +274,8 @@ async def fetch(client, request, *, icims_fetch=None):
                 if len(body) > 4 * 1024 * 1024:
                     raise ValueError('posting_response_size')
             break
+    if kind == 'greenhouse_detail':
+        return await fetch(client, greenhouse_identity.board_request(request))
     if kind == 'dover':
         canonical, keys = dover_identity.evidence(body, request['number'])
     elif kind == 'workable':
@@ -254,6 +286,9 @@ async def fetch(client, request, *, icims_fetch=None):
                                                       observed=request.get('observed', ()))
         if kind == 'greenhouse_scoped' and keys.isdisjoint(request['peers']):
             raise ValueError('posting_identity_mismatch')
+        if source := request.get('guard_for'):
+            guard = greenhouse_identity.detail_guard(document, source, canonical)
+            return dict(guard=guard, canonical_key=canonical, response_sha256=hashlib.sha256(body).hexdigest())
     elif kind == 'pinpoint':
         canonical, keys = pinpoint_identity.evidence(Page(body.decode('utf-8')), request)
     else:
@@ -264,6 +299,8 @@ async def fetch(client, request, *, icims_fetch=None):
     page = Page(body.decode('utf-8'))
     if request['kind'] == 'apple':
         canonical = apple_identity(page, final)
+    elif request['kind'] == 'jobvite':
+        canonical = jobvite_identity(page, request)
     elif request['kind'] == 'icims':
         canonical = icims_identity(page, request)
     else:
@@ -393,7 +430,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
             if not task.done():
                 task.cancel()
         await asyncio.gather(*icims.values(), return_exceptions=True)
-    verified = conflicts = 0
+    verified = conflicts = guarded = 0
     with store.connect(True) as c:
         changed = set()
         local_conflicts = 0
@@ -413,6 +450,8 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
             previous = c.execute('SELECT checked_at,result FROM public_posting_checks WHERE url=?', (endpoint,)).fetchone()
             if previous and previous['checked_at'] > now:
                 continue
+            if group['request']['kind'] == 'greenhouse_detail':
+                c.execute('DELETE FROM greenhouse_detail_guards WHERE short_url=?', (endpoint,))
             if evidence:
                 try:
                     if group['request']['kind'] == 'greenhouse_detail':
@@ -420,6 +459,15 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                         if not c.execute('SELECT 1 FROM official_posting_aliases WHERE raw_key=? AND canonical_key=?',
                                          (group['request']['raw_key'], evidence['canonical_key'])).fetchone():
                             raise ValueError('posting_identity_changed')
+                        if guard := evidence.get('guard'):
+                            guarded += 1
+                            c.execute('INSERT INTO greenhouse_detail_guards VALUES(?,?,?,?,?,?)',
+                                      (endpoint, group['request']['raw_key'], evidence['canonical_key'],
+                                       guard, evidence['response_sha256'], now))
+                            # Still unavailable for merging. Retry on the failure schedule.
+                            c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
+                                      (endpoint, now, 'guarded'))
+                            continue
                     keys = evidence.get('raw_keys', group['raw_keys'])
                     if linked := evidence.get('linked_key'):
                         keys = keys | {linked}
@@ -440,9 +488,11 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 if dover_identity.official(key) or greenhouse_identity.official(key)
                 or workable_identity.official(key) or pinpoint_identity.official(key)
                 or json.loads(key)[:3] in (
-                    ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'])}
+                    ['jobs.apple.com', 'apple', '@official'], ['icims.com', 'icims', '@official'],
+                    ['jobs.jobvite.com', 'jobvite', '@official'])}
         merged = reconcile_postings(c, keys)
     return dict(checked=len(results), verified=verified, unavailable=len(results)-verified-conflicts,
                 conflicts=conflicts, remaining=max(0, len(due)-limit),
                 variants=len(variants)-local_conflicts, variant_conflicts=local_conflicts,
+                **({'guarded': guarded} if guarded else {}),
                 merged=merged['mergeable'], held=merged['held'])

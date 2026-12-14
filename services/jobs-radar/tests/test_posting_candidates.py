@@ -429,3 +429,132 @@ def test_workday_wait_does_not_delay_other_provider_merges(tmp_path, monkeypatch
     reports = asyncio.run(execute())
     assert reports['workday']['verified'] == reports['public']['merged'] == 1
     assert len(store.search()['jobs']) == 2
+
+
+SITE_A = 'https://jobs.jobvite.com/org/job/abCd1234'
+SITE_B = 'https://jobs.jobvite.com/careers/job/abCd1234'
+
+
+def site_page(site, *, job='abCd1234', req='3479', company='tenant01', division='west03', extra=''):
+    return httpx.Response(200, text=f"""
+        <script>function getCompanyId() {{ return '{company}'; }}</script>
+        <script>function getSubsidiaryId() {{ return '{division}'; }}</script>
+        <script>angular.module('preloadedData', []).constant('preloadedData', {{
+            jobId: '{job}',
+            jobReqId: '{req}',
+            careersiteName: '{site}',
+            {extra}
+        }});</script>""")
+
+
+@pytest.mark.parametrize('limit', [1, 200])
+def test_jobvite_verified_requisition_across_career_sites(tmp_path, limit):
+    store = Store(tmp_path / 'jobs.sqlite')
+    sync, device = sync_device(store)
+    add(store, [SITE_A, SITE_B + '/apply?source=board', SITE_B.replace('1234', '5678')])
+    submitted = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': SITE_A})
+    seen = []
+    def handler(request):
+        seen.append(str(request.url))
+        return site_page(request.url.path.split('/')[1])
+
+    runs = [run(store, handler, limit=limit) for _ in range(3)]
+    assert sorted(seen) == [SITE_B, SITE_A]
+    assert sum(r['merged'] for r in runs) == 1
+    match = sync.resolve({'url': SITE_B}, reading=True)
+    assert match['application']['confirmed'] and match['job_id'] == submitted['job_id']
+    assert not match['queue']['allowed'] and Board(store).list(status='unsubmitted')['total'] == 1
+    assert {job_key(SITE_A), job_key(SITE_B)} <= set(match['identity_job_keys'])
+
+
+@pytest.mark.parametrize('changes', [
+    dict(company='tenant02'), dict(division='east09'), dict(req='991'), dict(job='abcd1234'),
+    dict(site='other'), dict(extra="jobId: 'abCd1234',"), dict(req=''), dict(company=''),
+])
+def test_jobvite_portal_and_posting_disagreement_never_merges(tmp_path, changes):
+    store = Store(tmp_path / 'jobs.sqlite')
+    add(store, [SITE_A, SITE_B])
+    def handler(request):
+        if str(request.url) == SITE_A:
+            return site_page('org')
+        return site_page(**{'site': 'careers', **changes})
+
+    assert not run(store, handler)['merged']
+    assert Board(store).list(status='not_started')['total'] == 2
+
+
+def test_jobvite_checks_also_find_application_first_links(tmp_path):
+    store = Store(tmp_path / 'jobs.sqlite')
+    sync, device = sync_device(store)
+    add(store, [SITE_A])
+    run(store, lambda r: pytest.fail('one portal is not a collision'))
+    result = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': SITE_B})
+    assert Board(store).list(status='not_started')['total'] == 1
+    assert run(store, lambda req: site_page(req.url.path.split('/')[1]))['verified'] == 2
+    assert sync.resolve({'url': SITE_A})['application']['id'] == result['application_id']
+    assert not Board(store).list(status='not_started')['total']
+
+
+@pytest.mark.parametrize('title, slug', [('Software Engineer', 'software-engineer'),
+                                       ("Master's Internship (USA)", 'masters-internship-usa')])
+def test_denied_board_can_warn_on_exact_provider_detail_without_binding(tmp_path, monkeypatch, title, slug):
+    store = Store(tmp_path / 'jobs.sqlite')
+    sync, device = sync_device(store)
+    short = f'https://example.test/jobs/?gh_jid={NUMBER}'
+    detail = f'https://example.test/jobs/{NUMBER}/{slug}/'
+    add(store, [short, ATS])
+    old = sync.resolve({'url': short})['job_id']
+    async def trusted(host):
+        assert host == 'example.test'
+    monkeypatch.setattr(public, 'public_host', trusted)
+
+    def handler(request):
+        if str(request.url) == SCOPED:
+            html = response(public_url=short, board_url='https://example.test/jobs/')(request).text
+            return httpx.Response(200, text=html.replace('Software Engineer', title))
+        assert str(request.url) == short
+        return httpx.Response(403)
+
+    outcome = run(store, handler)
+    assert outcome['verified'] == outcome['unavailable'] == outcome['guarded'] == 1
+    assert sync.resolve({'url': detail}, reading=True)['state'] == 'unmatched'
+    prior = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': ATS})
+    for hint in (None, old, prior['job_id']):
+        found = sync.resolve({'url': detail + '?utm_source=test', 'website_job_id': hint}, reading=True)
+        assert found['job_id'] == prior['job_id'] and found['matched_by'] == 'hint'
+        assert found['application']['confirmed'] and not found['queue']['allowed']
+        assert not found['removal']['allowed'] and 'identity_job_keys' not in found
+    assert sync.resolve({'url': detail, 'website_job_id': '1' * 24}, reading=True)['state'] == 'unmatched'
+    for invalid in (detail.replace(NUMBER, '1111111111'), detail.replace(slug, 'developer'),
+                    detail + '?ref_job=1', detail.replace('jobs/', 'careers/'), detail.replace('https:', 'http:'),
+                    detail.replace('example.test', 'www.example.test'), detail + '#unrelated'):
+        assert sync.resolve({'url': invalid}, reading=True)['state'] == 'unmatched'
+    with store.connect(read_only=True) as c:
+        from jobs_radar.job_match import resolve
+        assert posting_key(detail, c) == job_key(detail)
+        assert resolve(c, detail, old) == ([], None)
+    with store.connect(True) as c:
+        c.execute('UPDATE greenhouse_detail_guards SET checked_at=0')
+    assert sync.resolve({'url': detail}, reading=True)['state'] == 'unmatched'
+    run(store, handler, urls=[short], force=True)
+    assert sync.resolve({'url': detail}, reading=True)['application']['confirmed']
+    run(store, lambda req: httpx.Response(302, headers={'Location': '/jobs/'}), urls=[short], force=True)
+    assert sync.resolve({'url': detail}, reading=True)['state'] == 'unmatched'
+
+
+@pytest.mark.parametrize('board, status', [('https://example.test/careers/', 403), ('https://example.test/jobs/', 404)])
+def test_denial_guard_requires_the_providers_exact_board_and_role(tmp_path, monkeypatch, board, status):
+    store = Store(tmp_path / 'jobs.sqlite')
+    sync, device = sync_device(store)
+    short = f'https://example.test/jobs/?gh_jid={NUMBER}'
+    add(store, [short, ATS])
+    sync.receive(device, {**receipt('ats_confirmation'), 'job_url': ATS})
+    async def trusted(host):
+        assert host == 'example.test'
+    monkeypatch.setattr(public, 'public_host', trusted)
+    def handler(request):
+        if str(request.url) == SCOPED:
+            return response(public_url=short, board_url=board)(request)
+        return httpx.Response(status)
+    assert run(store, handler)['unavailable'] == 1
+    assert sync.resolve({'url': f'https://example.test/jobs/{NUMBER}/software-engineer/'})['state'] == 'unmatched'

@@ -292,11 +292,26 @@ class ExtensionSync:
             ids, method = resolve(c, url, hint)
             dover = dover_identity.route(url)
             possible_attempt = bool(dover and dover_identity.attempted(c).get(dover[1], set()) - set(ids))
+            guard = None
             if not ids:
+                from .greenhouse_identity import guarded_posting
+                from .job_match import posting_ids
                 external = matching_applications(c, posting_key(url, c))
-                return {'state': 'unmatched', 'application': application_state(external) or (
-                    dover_identity.submission_hold() if possible_attempt else None)}
-            identity_keys = identity_job_keys(c, ids, url)
+                # Never write through this fallback or export it as an alias.
+                # The site refused the redirect, but the ATS still identifies
+                # the board directory, requisition and complete role title.
+                if not external and (guard := guarded_posting(c, url)):
+                    prior = application_state(matching_applications(c, guard))
+                    owners = posting_ids(c, guard)
+                    if prior and prior['submitted'] and len(owners) == 1:
+                        owner, = owners
+                        if not hint or hint == owner or c.execute(
+                                'SELECT 1 FROM job_aliases WHERE alias_id=? AND canonical_id=?', (hint, owner)).fetchone():
+                            ids, method = [owner], 'hint'
+                if not ids:
+                    return {'state': 'unmatched', 'application': application_state(external) or (
+                        dover_identity.submission_hold() if possible_attempt else None)}
+            identity_keys = None if guard else identity_job_keys(c, ids, url)
             marks = ','.join('?' for _ in ids)
             rows = [json.loads(r[0]) for r in c.execute(f'SELECT payload FROM observations WHERE job_id IN ({marks})', ids)]
             # Read-only queue eligibility uses the board's discovery boundary
@@ -310,9 +325,9 @@ class ExtensionSync:
                 [*scope_values, *ids]).fetchone()
             applications = list({r['job_id']:r for r in [
                 *c.execute(f'SELECT * FROM applications WHERE job_id IN ({marks})', ids).fetchall(),
-                *matching_applications(c, posting_key(url, c))]}.values())
+                *matching_applications(c, guard or posting_key(url, c))]}.values())
             removed = c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='trash' LIMIT 1", ids).fetchone() is not None
-            removal = {'allowed': bool(ids), 'removed': removed}
+            removal = {'allowed': bool(ids) and not guard, 'removed': removed}
             pending_screening = c.execute(f"SELECT 1 FROM job_screening WHERE job_id IN ({marks}) AND state='pending' LIMIT 1", ids).fetchone()
             missing_application = set(ids) - {r['job_id'] for r in applications}
             pending_identity = possible_attempt or dover and (

@@ -67,6 +67,8 @@ def posting_urls(c):
                 continue
             if scoped := gh.scoped(parts):
                 result.setdefault(scoped, seen)
+            elif site := posting_candidates.jobvite(parts):
+                result.setdefault('https://jobs.jobvite.com' + site[0], seen)
             elif len(parts) == 3 and parts[1] == 'icims' and parts[0].endswith('.icims.com') and parts[2].isdecimal():
                 result.setdefault(f'https://{parts[0]}/jobs/{parts[2]}/job', seen)
             elif len(parts) == 3 and parts[1] in ('gh_jid', 'greenhouse_custom') and parts[2].isdecimal():

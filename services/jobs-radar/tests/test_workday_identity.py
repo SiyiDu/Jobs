@@ -520,3 +520,18 @@ def test_cxs_time_budget_keeps_remainder_eligible(tmp_path):
     second = run(store, lambda r: httpx.Response(429, headers={'Retry-After': '1800'}), budget=120)
     assert second['limited'] == 1 and second['remaining'] == 2
     assert run(store)['checked'] == 2
+
+
+def test_limited_batch_retains_the_slower_cadence_after_a_success(tmp_path):
+    from jobs_radar.job_details import LIMITED_WAIT
+    store = Store(tmp_path / 'jobs.sqlite')
+    urls = [url(tenant=f'org{i}') for i in range(3)]
+    add(store, urls)
+    pauses = []
+    async def pause(seconds):
+        pauses.append(seconds)
+    replies = iter([httpx.Response(429), httpx.Response(200, json=response()),
+                    httpx.Response(200, json=response())])
+    summary = run(store, lambda request: next(replies), sleep=pause, urls=urls)
+    assert pauses == [LIMITED_WAIT, LIMITED_WAIT]
+    assert summary['verified'] == 2 and summary['limited'] == summary['remaining'] == 1
