@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
-from . import greenhouse_identity as gh
+from . import greenhouse_identity as gh, phenom_identity
 from .job_match import job_key, TRACKING
 
 
@@ -35,7 +35,7 @@ def variant(parts):
         return host, parts[2].lower(), parts[3]
 
 
-def candidates(known, bound, selected=None):
+def candidates(known, bound, selected=None, *, workday=None):
     """Bucket public routes once, without comparing every URL with every other.
 
     The first-party endpoint or exact provider-scoped ID is the proof. No
@@ -44,6 +44,7 @@ def candidates(known, bound, selected=None):
     hubs, scoped, custom, icims = defaultdict(set), defaultdict(dict), {}, set()
     branded, job_sites = defaultdict(set), defaultdict(dict)
     legacy, routes, issuers, variants = set(), defaultdict(set), {}, defaultdict(dict)
+    requests = []
     for url in known:
         if not isinstance(url, str) or not url.startswith('https://') or len(url) > 4096:
             continue
@@ -51,6 +52,10 @@ def candidates(known, bound, selected=None):
             continue
         parts = json.loads(raw)
         host, kind = parts[:2]
+        if (kind == 'exact' and workday and '/job/' in parts[2]
+                and (raw not in bound if selected is None else url in selected)
+                and (board := phenom_identity.candidate(url, raw, workday))):
+            requests.append(board)
         if kind in ('gh_jid', 'greenhouse_custom'):
             hubs[parts[-1]].add(raw)
             branded[parts[-1]].add(url)
@@ -89,8 +94,8 @@ def candidates(known, bound, selected=None):
     def relevant(keys):
         return (allowed is None or not allowed.isdisjoint(keys)) and len({bound.get(k, k) for k in keys}) > 1
 
-    requests = [request for group in job_sites.values() if relevant(group.keys())
-                for request in group.values()]
+    requests.extend(request for group in job_sites.values() if relevant(group.keys())
+                    for request in group.values())
     for number in scoped.keys() & hubs.keys():
         claimed = {bound.get(key, key) for key in hubs[number]}
         selected_hub = allowed is None or not allowed.isdisjoint(hubs[number])

@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 
 import httpx
 
-from . import dover_identity, greenhouse_identity, pinpoint_identity, posting_candidates, workable_identity
+from . import dover_identity, greenhouse_identity, phenom_identity, pinpoint_identity, posting_candidates, workable_identity
 from .job_match import job_key
 
 
@@ -213,7 +213,7 @@ async def public_host(host):
 
 async def fetch(client, request, *, icims_fetch=None):
     kind = request['kind']
-    if kind in {'icims_custom', 'posting_redirect', 'greenhouse_detail'}:
+    if kind in {'icims_custom', 'posting_redirect', 'greenhouse_detail', 'phenom'}:
         await public_host(urlsplit(request['url']).hostname)
     url = request['url']
     final = request
@@ -226,6 +226,9 @@ async def fetch(client, request, *, icims_fetch=None):
                     redirect = greenhouse_identity.detail_redirect if kind == 'greenhouse_detail' else posting_candidates.redirected
                     result = redirect(request, response.status_code, response.headers.get('location'))
                     return dict(result, checked_at=time.time())
+                if hop == 0 and kind == 'phenom':
+                    url = phenom_identity.localize(url, response.status_code, response.headers.get('location'))
+                    continue
                 if hop == 0 and kind == 'pinpoint':
                     location = response.headers.get('location')
                     canonical, keys = pinpoint_identity.redirect(request, response.status_code, location)
@@ -289,6 +292,12 @@ async def fetch(client, request, *, icims_fetch=None):
         if source := request.get('guard_for'):
             guard = greenhouse_identity.detail_guard(document, source, canonical)
             return dict(guard=guard, canonical_key=canonical, response_sha256=hashlib.sha256(body).hexdigest())
+    elif kind == 'phenom':
+        page = Page(body.decode('utf-8'))
+        data = assignment(page, r'\bphApp\.ddo\s*=\s*')
+        canonical, workday, keys = phenom_identity.evidence(page, data, request, url)
+        return dict(raw_keys=keys, canonical_key=canonical, workday_key=workday, endpoint=url,
+                    response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
     elif kind == 'pinpoint':
         canonical, keys = pinpoint_identity.evidence(Page(body.decode('utf-8')), request)
     else:
@@ -361,8 +370,9 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
             known = posting_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
         bound = dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases'))
+        workday = phenom_identity.requisitions(c)
     selected_urls = set(urls) if urls is not None else None
-    candidates, paired, variants = posting_candidates.candidates(known, bound, selected_urls)
+    candidates, paired, variants = posting_candidates.candidates(known, bound, selected_urls, workday=workday)
     targets, details = {}, {}
     def add(request, seen, priority=False):
         group = targets.setdefault(request['url'], dict(request=request, raw_keys=set(), first_seen=seen, priority=False))
@@ -468,6 +478,10 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
                                       (endpoint, now, 'guarded'))
                             continue
+                    if group['request']['kind'] == 'phenom' and not c.execute(
+                            'SELECT 1 FROM workday_postings WHERE raw_key=? AND canonical_key=?',
+                            (evidence['workday_key'], evidence['canonical_key'])).fetchone():
+                        raise ValueError('phenom_unverified_workday_link')
                     keys = evidence.get('raw_keys', group['raw_keys'])
                     if linked := evidence.get('linked_key'):
                         keys = keys | {linked}

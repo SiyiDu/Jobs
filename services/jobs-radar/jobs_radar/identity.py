@@ -90,7 +90,15 @@ async def refresh_postings(store, client, **options):
     with store.connect(read_only=True) as c:
         known = posting_urls(c)
     # A throttled CXS tenant must not stall unrelated provider checks.
+    ready = {}
     cxs, postings = await asyncio.gather(
-        workday(store, client, known, **options),
+        workday(store, client, known, ready_boards=ready, **options),
         public(store, client, known, **options))
+    # An employer board may have become verifiable during this very run.
+    # Revisit only the affected pages within the original public read cap.
+    spare = options.get('limit', 200) - postings['checked']
+    if ready and spare > 0 and options.get('urls') is None:
+        extra = await public(store, client, ready, limit=spare)
+        for field, count in extra.items():
+            postings[field] = postings.get(field, 0) + count
     return {'workday': cxs, 'public': postings}

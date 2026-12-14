@@ -558,3 +558,162 @@ def test_denial_guard_requires_the_providers_exact_board_and_role(tmp_path, monk
         return httpx.Response(status)
     assert run(store, handler)['unavailable'] == 1
     assert sync.resolve({'url': f'https://example.test/jobs/{NUMBER}/software-engineer/'})['state'] == 'unmatched'
+
+
+PUBLIC_BOARD = 'https://careers.employer.com/us/en/job/Q426SWEI2'
+OFFICIAL_APPLY = wd.url(req='Q426SWEI2-2') + '/apply'
+SEQUENCE = 'EXEMPLARUSQ426SWEI2EXTERNALENUS'
+
+
+def hosted_page(detail=PUBLIC_BOARD + '/Software-Engineer', identifier='Q426SWEI2', **fields):
+    job = dict(ats='WORKDAY', siteType='external', jobId='Q426SWEI2', reqId='Q426SWEI2',
+               jobRequisitionId='Q426SWEI2', applyUrl=OFFICIAL_APPLY, refNum='EXEMPLARUS', jobSeqNo=SEQUENCE)
+    job.update(fields)
+    ld = {'@type': 'JobPosting', 'identifier': {'@type': 'PropertyValue', 'value': identifier}}
+    data = {'jobDetail': {'data': {'job': job}}}
+    return (f'<head><link rel="canonical" href="{detail}"></head>'
+            f'<script type="application/ld+json">{json.dumps(ld)}</script>'
+            f'<script>phApp.ddo = {json.dumps(data)};</script>')
+
+
+@pytest.fixture
+def public_employer(monkeypatch):
+    async def public_dns(host):
+        assert host == 'careers.employer.com'
+    monkeypatch.setattr(public, 'public_host', public_dns)
+
+
+@pytest.mark.parametrize('style', ['direct', 'locale', 'sequence'])
+def test_verified_ats_and_board_share_the_original_application(tmp_path, public_employer, style):
+    store = Store(tmp_path / 'jobs.db')
+    sync, device = sync_device(store)
+    direct = PUBLIC_BOARD.replace('Q426SWEI2', SEQUENCE) if style == 'sequence' else PUBLIC_BOARD
+    board = direct.replace('/us/', '/global/') if style == 'locale' else direct
+    detail = direct + '/Software-Engineer'
+    add(store, [board + '?utm_source=listing', OFFICIAL_APPLY])
+    old = sync.resolve({'url': board})['job_id']
+    prior = sync.receive(device, {**receipt('ats_confirmation'), 'job_url': OFFICIAL_APPLY})
+    assert run(store, lambda r: pytest.fail('unverified CXS peer'))['checked'] == 0
+    assert wd.run(store)['verified'] == 1
+    calls = []
+
+    def reply(request):
+        calls.append(str(request.url))
+        if style == 'locale' and len(calls) == 1:
+            return httpx.Response(303, headers={'Location': '/us/en'})
+        return httpx.Response(200, text=hosted_page(detail=detail))
+
+    assert run(store, reply)['merged'] == 1
+    assert calls == ([board, direct] if style == 'locale' else [direct])
+    for _ in range(2):
+        add(store, [board, OFFICIAL_APPLY, detail])
+        assert run(store, lambda r: pytest.fail('unexpected fetch'))['checked'] == 0
+        assert Board(store).list(status='unsubmitted')['total'] == 0
+        for u in (board, direct, detail, OFFICIAL_APPLY):
+            resolved = sync.resolve({'url': u, 'website_job_id': old})
+            assert resolved['job_id'] == prior['job_id']
+            assert resolved['application']['confirmed'] and not resolved['queue']['allowed']
+        assert len(ApplicationRecords(store).list()['applications']) == 1
+
+
+@pytest.mark.parametrize('fields', [
+    dict(ats='OTHER'), dict(siteType='internal'), dict(jobId='Q426SWEI3'),
+    dict(reqId='Q426SWEI3'), dict(jobRequisitionId='Q426SWEI3'), dict(identifier='X'),
+    dict(detail=PUBLIC_BOARD.replace('.com/', '.com.example/')),
+    dict(detail=PUBLIC_BOARD + '?role=other'), dict(detail=PUBLIC_BOARD + '0'),
+    dict(applyUrl=wd.url(tenant='other', req='Q426SWEI2-2') + '/apply'),
+    dict(applyUrl=OFFICIAL_APPLY + '/redirect'), dict(applyUrl=OFFICIAL_APPLY + '?redirect=/'),
+    dict(applyUrl=OFFICIAL_APPLY.replace('https://', 'http://'))])
+def test_conflicting_board_and_ats_proofs_keep_both_postings(tmp_path, public_employer, fields):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [PUBLIC_BOARD, OFFICIAL_APPLY])
+    wd.run(store)
+    report = run(store, lambda r: httpx.Response(200, text=hosted_page(**fields)))
+    assert report['checked'] == report['unavailable'] == 1
+    assert Board(store).list(status='not_started')['total'] == 2
+
+
+@pytest.mark.parametrize('location', ['https://other.test/us/en', '/us/fr', '/us/en?redirect=/',
+                                       '/us/en/job/Q426SWEI2', '/us/en/..', '/us/en#token'])
+def test_region_redirect_cannot_change_origin_or_request_other_routes(tmp_path, public_employer, location):
+    store = Store(tmp_path / 'jobs.db')
+    board = PUBLIC_BOARD.replace('/us/', '/global/')
+    add(store, [board, OFFICIAL_APPLY])
+    wd.run(store)
+    def reply(r):
+        assert str(r.url) == board
+        return httpx.Response(303, headers={'Location': location})
+    assert run(store, reply)['unavailable'] == 1
+    with store.connect() as c:
+        assert posting_key(board, c) == job_key(board)
+
+
+def test_only_the_cxs_verified_application_route_can_vouch_for_a_board(tmp_path, public_employer):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [PUBLIC_BOARD, wd.url()])
+    wd.run(store)
+    assert run(store, lambda r: httpx.Response(200, text=hosted_page()))['conflicts'] == 1
+    with store.connect() as c:
+        assert posting_key(PUBLIC_BOARD, c) == job_key(PUBLIC_BOARD)
+        assert posting_key(OFFICIAL_APPLY, c) == job_key(OFFICIAL_APPLY)
+    assert Board(store).list(status='not_started')['total'] == 2
+
+
+def test_board_requests_are_bounded_by_route_tenant_and_prior_ats_evidence(tmp_path, public_employer):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [OFFICIAL_APPLY, PUBLIC_BOARD + '0', PUBLIC_BOARD + '?unknown=1',
+                PUBLIC_BOARD.replace('.com/', '.com.example/'), PUBLIC_BOARD.replace('employer', 'other'),
+                PUBLIC_BOARD + '#other', PUBLIC_BOARD.replace('https://', 'https://www.')])
+    wd.run(store)
+    assert run(store, lambda r: pytest.fail('unrelated board requested'))['checked'] == 0
+
+
+@pytest.mark.parametrize('limit', [1, 2])
+def test_old_unverified_board_peer_has_priority_and_uses_remaining_budget(tmp_path, public_employer, limit, monkeypatch):
+    monkeypatch.setattr('jobs_radar.job_details.WORKDAY_PACE', 0.0)
+    store = Store(tmp_path / 'jobs.db')
+    other = wd.url(tenant='aa')
+    add(store, [PUBLIC_BOARD, OFFICIAL_APPLY])
+    wd.run(store, lambda r: httpx.Response(503))
+    with store.connect(True) as c:
+        c.execute('UPDATE workday_posting_checks SET checked_at=0')
+    add(store, [PUBLIC_BOARD, OFFICIAL_APPLY, other, APPLE])
+    calls = []
+    async def run_collection():
+        # Hold CXS until the regular public provider has used a slot.
+        initial = asyncio.Event()
+        async def handle(r):
+            url = str(r.url)
+            calls.append(url)
+            if url == PUBLIC_BOARD:
+                return httpx.Response(200, text=hosted_page())
+            if 'jobs.apple.com' in url:
+                initial.set()
+                return httpx.Response(200, text=apple())
+            async with asyncio.timeout(2):
+                await initial.wait()
+            return httpx.Response(200, json=wd.response())
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            return await identity.refresh_postings(store, client, limit=limit)
+    result = asyncio.run(run_collection())
+    assert result['public']['checked'] == result['workday']['checked'] == limit
+    assert next(u for u in calls if '/wday/cxs/' in u) == wd.endpoint(OFFICIAL_APPLY)['cxs_url']
+    assert calls.count(PUBLIC_BOARD) == result['public']['merged'] == limit - 1
+    if limit == 1:
+        assert run(store, lambda r: httpx.Response(200, text=hosted_page()))['merged'] == 1
+    with store.connect() as c:
+        assert posting_key(PUBLIC_BOARD, c) == posting_key(OFFICIAL_APPLY, c)
+        assert posting_key(PUBLIC_BOARD, c) != posting_key(other, c)
+
+
+def test_priority_discovers_a_pair_before_unrelated_new_posts_without_assuming_a_merge(tmp_path):
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [wd.url(tenant='aaa'), wd.url(), OFFICIAL_APPLY])
+    calls = []
+    def handle(request):
+        calls.append(request.url.host)
+        return httpx.Response(200, json=wd.response(req='ID' + str(len(calls))))
+    report = wd.run(store, handle, limit=2)
+    assert calls == ['employer.wd1.myworkdayjobs.com'] * 2
+    assert report['verified'] == 2 and report['merged'] == 0
+    assert Board(store).list(status='not_started')['total'] == 3
