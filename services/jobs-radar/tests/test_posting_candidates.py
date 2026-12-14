@@ -349,3 +349,83 @@ def test_detail_redirect_requires_same_https_directory_and_exact_job(tmp_path, m
     assert result['verified'] == 1 and result['unavailable'] == 1
     with store.connect(read_only=True) as c:
         assert c.execute('SELECT count(*) FROM official_posting_aliases').fetchone()[0] == 2
+
+
+def test_screening_reads_only_the_batch_and_all_its_sources_once(tmp_path):
+    from jobs_radar.screening import screen_titles
+    from test_store import observation
+    store = Store(tmp_path / 'jobs.sqlite')
+    records = [{**observation(url=f'https://example.test/position/{i}'), 'source_id': str(i),
+                'source_url': 'https://example.test/postings', 'degrees': ['PhD']} for i in range(80)]
+    store.ingest('simplify:newgrad', records, 'first', scoped_only=True)
+    # Another source changes the evidence. Only incoming job IDs may reopen.
+    store.ingest('speedyapply:SWE:newgrad',
+                 [{**r, 'source': 'speedyapply', 'degrees': ['BS', 'PhD']} for r in records], 'mixed')
+    with store.connect(True) as c:
+        ids = [r[0] for r in c.execute("SELECT job_id FROM job_screening WHERE state='trash' ORDER BY job_id")]
+        assert len(ids) == len(records)
+        c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','owner',1,?)",
+                  (ids[0], json.dumps([ids[0], 'newgrad'])))
+        # Same job, other pool. The latest event for this pool must win.
+        c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','owner',1,?)",
+                  (ids[1], json.dumps([ids[1], 'internship'])))
+        statements = []
+        c.set_trace_callback(statements.append)
+        screen_titles(c, ids[:32] + ids[:2])
+        c.set_trace_callback(None)
+        reads = [s for s in statements if s.strip().upper().startswith('SELECT')]
+        assert len(reads) == 1
+        plan = [r[3] for r in c.execute('EXPLAIN QUERY PLAN ' + reads[0])]
+        assert any('observations_job' in item for item in plan)
+        assert any('audit_screening_job' in item for item in plan)
+        assert not any('SCAN audit' in item for item in plan)
+        assert {r[0] for r in c.execute("SELECT job_id FROM job_screening WHERE state='pending'")} == set(ids[1:32])
+        assert not any(r[0] > 2 for r in c.execute('SELECT version FROM job_screening'))
+        screen_titles(c, set())
+        assert c.execute("SELECT count(*) FROM job_screening WHERE state='pending'").fetchone()[0] == 31
+        screen_titles(c)
+        assert [r[0] for r in c.execute("SELECT job_id FROM job_screening WHERE state='trash'")] == [ids[0]]
+
+
+def test_screening_changed_reason_retains_both_audit_versions(tmp_path):
+    from test_store import observation
+    store = Store(tmp_path / 'jobs.sqlite')
+    first = {**observation(), 'source_url': 'https://example.test/postings', 'degrees': ['PhD']}
+    store.ingest('simplify:newgrad', [first], 'initial', scoped_only=True)
+    second = {**first, 'degrees': ['BS'], 'locations': ['London, UK']}
+    store.ingest('simplify:newgrad', [second], 'changed', scoped_only=True)
+    store.ingest('simplify:newgrad', [second], 'repeated', scoped_only=True)
+    with store.connect(read_only=True) as c:
+        assert tuple(c.execute('SELECT state,reason,version FROM job_screening').fetchone()) == ('trash', 'non_us_only', 3)
+        entries = [json.loads(r[0]) for r in c.execute("SELECT payload FROM audit WHERE event='screening' ORDER BY id")]
+        assert [(r[2], r[3], r[7]) for r in entries] == [
+            ('trash', 'phd', 0), ('pending', '', 1), ('trash', 'non_us_only', 2)]
+
+
+def test_workday_wait_does_not_delay_other_provider_merges(tmp_path, monkeypatch):
+    from jobs_radar import workday_identity
+    store = Store(tmp_path / 'jobs.db')
+    add(store, [CUSTOM, ATS, wd.url()])
+    fetch = workday_identity.fetch
+    ready = asyncio.Event()
+
+    async def limited(client, target):
+        await ready.wait()
+        return await fetch(client, target)
+
+    def provider(request):
+        if str(request.url) == SCOPED:
+            ready.set()
+            return response()(request)
+        assert str(request.url) == wd.endpoint(wd.url())['cxs_url']
+        return httpx.Response(200, json=wd.response())
+
+    async def execute():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+            async with asyncio.timeout(3):
+                return await identity.refresh_postings(store, client)
+
+    monkeypatch.setattr(workday_identity, 'fetch', limited)
+    reports = asyncio.run(execute())
+    assert reports['workday']['verified'] == reports['public']['merged'] == 1
+    assert len(store.search()['jobs']) == 2
