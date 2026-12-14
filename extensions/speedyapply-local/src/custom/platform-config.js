@@ -862,6 +862,8 @@ export function initializePlatformConfig() {
       errorSelector: ".error-container .error",
     };
     const lever = {
+      fallbackLabel: (node) =>
+        node.matches("input[name='org']") ? "Current company" : undefined,
       upload: (node, run) =>
         awaitUpload(node, run, {
           working: ".resume-upload-working",

@@ -464,6 +464,7 @@ export function initializeControlFields() {
             labelled(node) ||
             immediate?.textContent ||
             title?.textContent ||
+            platform.fallbackLabel?.(node) ||
             node.getAttribute("placeholder"),
         ).slice(0, 700);
       }
