@@ -421,12 +421,10 @@ def test_failed_parallel_feed_keeps_its_old_snapshot_and_other_feeds_advance(mon
         if stream == streams[failure_index]:
             raise ValueError('synthetic unavailable feed')
         return rows(stream, 'new')
-    async def offline(*args):
-        return []
+    async def offline(*args, **kwargs):
+        pytest.fail('synthetic feeds have no public posting endpoints')
     monkeypatch.setattr(sources, 'fetch_stream', fetch)
-    monkeypatch.setattr('jobs_radar.cross_platform_identity.check_redirects', offline)
-    monkeypatch.setattr('jobs_radar.workday_identity.refresh', offline)
-    monkeypatch.setattr('jobs_radar.public_posting_identity.refresh', offline)
+    monkeypatch.setattr(httpx.AsyncClient, 'send', offline)
     commits = []
     ingest = store.ingest
     def save(stream, *args, **kwargs):
