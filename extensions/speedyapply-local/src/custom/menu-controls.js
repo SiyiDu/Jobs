@@ -507,13 +507,6 @@ export function initializeMenuControls() {
           text(option.textContent),
       );
     }
-    // An exact answer picks its one equal label.
-    const exactly = (answer) => (labels) => {
-      const same = labels.filter(
-        (label) => normalize(label) === normalize(answer),
-      );
-      return same.length === 1 ? same[0] : null;
-    };
     async function candidates(node, type, before, current) {
       return (
         (await until(

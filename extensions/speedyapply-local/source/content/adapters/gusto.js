@@ -11,7 +11,6 @@ import {
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForCssNodes,
-  jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 // The Gusto form runs as one page pipeline: declared Profile facts, then the
 // rules, AI for remaining required answers, review and navigation.

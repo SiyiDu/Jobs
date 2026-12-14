@@ -12,7 +12,6 @@ import {
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForCssNodes,
-  jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 // The Comeet form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI

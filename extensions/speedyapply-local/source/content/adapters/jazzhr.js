@@ -11,7 +11,7 @@ import {
   jobsUploadResume,
   jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
-import { jobsTrackApplicationOnUnload } from "../shared/response-capture.js";
+import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // The JazzHR form runs as one page pipeline: declared Profile facts, then
 // the rules (age, completed education, veteran status and the other
 // questions), AI for remaining required answers and review.
@@ -170,17 +170,13 @@ async function jazzhrTrackApplication(record = true) {
         /(https:\/\/[^/]*\.(applytojob|theresumator)\.com\/apply)/,
       )?.[1] ||
       ``;
-  jobsTrackApplicationOnUnload(
-    JobsPlatformConfig.structure.jazzhr.submit,
+  jobsTrackSubmitAttempt(JobsPlatformConfig.structure.jazzhr.submit, {
     jobTitle,
     jobLink,
     companyLink,
     companyName,
-    undefined,
-    undefined,
-    undefined,
     record,
-  );
+  });
 }
 
 export {

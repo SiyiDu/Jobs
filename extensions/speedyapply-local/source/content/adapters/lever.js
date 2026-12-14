@@ -13,7 +13,6 @@ import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsWaitForConfirmation,
-  jobsFindAllXPath,
   jobsUploadResume,
   jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";

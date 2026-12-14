@@ -16,7 +16,7 @@ import {
   jobsWatchXPathPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
-import { jobsTrackApplicationOnUnload } from "../shared/response-capture.js";
+import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 import { jobsSaveApplicationRecord } from "../shared/runtime-messages.js";
 import { greenhouseHostedRunApplication } from "../shared/greenhouse-hosted-form.js";
 
@@ -235,15 +235,6 @@ async function greenhouseFillEmploymentHistory(
     );
   }
 }
-async function greenhouseFillCustomQuestions(
-  profile,
-  saveResponses,
-  canProceed = () => true,
-) {
-  const root = document.querySelector(
-    JobsPlatformConfig.structure.greenhouse.root,
-  );
-}
 // The shared question entrance tells ordinary from protected veteran status
 // by this question's own wording and options.
 
@@ -335,17 +326,14 @@ async function greenhouseTrackApplication(onRecorded, record = true) {
     companyLink ||= url.match(/(https?:\/\/[^/]+\/[^/]+)/)?.[1] || ``;
     if (!jobLink) return;
   }
-  jobsTrackApplicationOnUnload(
-    JobsPlatformConfig.structure.greenhouse.submit,
+  jobsTrackSubmitAttempt(JobsPlatformConfig.structure.greenhouse.submit, {
     jobTitle,
     jobLink,
     companyLink,
     companyName,
-    false,
-    5000,
     onRecorded,
     record,
-  );
+  });
 }
 async function greenhouseReadUnresolvedResponses(answered) {
   return JobsFormPipeline.unresolved(
@@ -395,11 +383,7 @@ async function greenhouseUploadResume(resume, canProceed = () => true) {
     ? null
     : { hold: `resume_upload_unconfirmed` };
 }
-async function greenhouseFillApplication(
-  profile,
-  saveResponses,
-  canProceed = () => true,
-) {
+async function greenhouseFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   await section(`contact`, () => greenhouseFillContact(profile, canProceed));
@@ -408,9 +392,6 @@ async function greenhouseFillApplication(
   );
   await section(`employment`, () =>
     greenhouseFillEmploymentHistory(profile.jobData, canProceed),
-  );
-  await section(`questions`, () =>
-    greenhouseFillCustomQuestions(profile, saveResponses, canProceed),
   );
   await section(`demographics`, () =>
     greenhouseFillDemographicQuestions(profile.employmentData, canProceed),
@@ -562,15 +543,6 @@ async function greenhouseLegacyFillEmploymentHistory(
     );
   }
 }
-async function greenhouseLegacyFillCustomQuestions(
-  profile,
-  saveResponses,
-  canProceed = () => true,
-) {
-  const root =
-    document.querySelector(JobsPlatformConfig.structure.greenhouse.olderForm) ||
-    document.querySelector(JobsPlatformConfig.structure.greenhouse.olderRoot);
-}
 async function greenhouseLegacyFillDemographicQuestions(
   employment,
   canProceed = () => true,
@@ -659,16 +631,9 @@ async function greenhouseLegacyTrackApplication(record = true) {
     companyLink = url.match(/(https?:\/\/[^/]+\/[^/]+)/)?.[1] || ``;
     if (!jobLink) return;
   }
-  jobsTrackApplicationOnUnload(
+  jobsTrackSubmitAttempt(
     JobsPlatformConfig.structure.greenhouse.olderSubmitAny,
-    jobTitle,
-    jobLink,
-    companyLink,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    record,
+    { jobTitle, jobLink, companyLink, record },
   );
 }
 async function greenhouseLegacyReadUnresolvedResponses(answered) {
@@ -681,7 +646,6 @@ async function greenhouseLegacyReadUnresolvedResponses(answered) {
 }
 async function greenhouseLegacyFillApplication(
   profile,
-  saveResponses,
   canProceed = () => true,
 ) {
   const section = (name, run) =>
@@ -703,9 +667,6 @@ async function greenhouseLegacyFillApplication(
   );
   await section(`employment`, () =>
     greenhouseLegacyFillEmploymentHistory(profile.jobData, canProceed),
-  );
-  await section(`questions`, () =>
-    greenhouseLegacyFillCustomQuestions(profile, saveResponses, canProceed),
   );
   await section(`demographics`, () =>
     greenhouseLegacyFillDemographicQuestions(profile.employmentData),
@@ -855,12 +816,7 @@ async function greenhouseRunApplication({
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.greenhouse.olderSubmit,
-        fill: (current) =>
-          greenhouseLegacyFillApplication(
-            profile,
-            autofillSettings.saveResponses,
-            current,
-          ),
+        fill: (current) => greenhouseLegacyFillApplication(profile, current),
       });
     },
   ),
@@ -897,12 +853,7 @@ async function greenhouseRunApplication({
           action: autofillSettings.autoSubmit ? `submit` : `fill`,
           stopBefore: `submit`,
           selector: JobsPlatformConfig.structure.greenhouse.submit,
-          fill: (current) =>
-            greenhouseFillApplication(
-              profile,
-              autofillSettings.saveResponses,
-              current,
-            ),
+          fill: (current) => greenhouseFillApplication(profile, current),
         });
       },
     ));
@@ -915,7 +866,6 @@ export {
   greenhouseFillContact,
   greenhouseFillEducationHistory,
   greenhouseFillEmploymentHistory,
-  greenhouseFillCustomQuestions,
   greenhouseFillDemographicQuestions,
   greenhouseFillStandardDisclosures,
   greenhouseTrackApplication,
@@ -928,7 +878,6 @@ export {
   greenhouseLegacyDateInput,
   greenhouseLegacyFillEducationHistory,
   greenhouseLegacyFillEmploymentHistory,
-  greenhouseLegacyFillCustomQuestions,
   greenhouseLegacyFillDemographicQuestions,
   greenhouseLegacyFillStandardDisclosures,
   greenhouseLegacyTrackApplication,

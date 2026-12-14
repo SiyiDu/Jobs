@@ -6,10 +6,7 @@ import {
   jobsSaveApplicationRecord,
 } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
-import {
-  jobsFindXPath,
-  jobsWaitForXPathNodes,
-} from "../shared/dom-controls.js";
+import { jobsWaitForXPathNodes } from "../shared/dom-controls.js";
 // Indeed SmartApply question pages run as one page pipeline: the rules (the
 // EEO facts and the screening questions), AI for remaining required answers
 // and review. The person continues; the review page's job is recorded once

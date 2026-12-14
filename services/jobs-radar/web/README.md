@@ -1,12 +1,14 @@
 # Jobs website
 
-This directory owns the website build and browser behavior tests.
+Run these commands in `services/jobs-radar/web`. Prepare the [private UI package](../../../README.md#恢复开发环境) before installing dependencies.
 
-- `npm ci`: install the committed lockfile, including the existing private HeroUI Pro package.
-- `npm test`: run website behavior tests with synthetic accounts and data.
-- `npm run build`: generate the shared answer contract, typecheck, then build into `../jobs_radar/static`.
-- `npm run test:build`: verify that website and management entry pages reference the same built assets and no old runtime files remain.
+| Command | Purpose |
+| --- | --- |
+| `npm ci` | Install the locked dependencies. |
+| `npm test` | Run website behavior tests with synthetic data. |
+| `npm run build` | Generate the shared answer contract, typecheck and rebuild `../jobs_radar/static/`. |
+| `npm run test:build` | Check the built website and management entry points for inconsistent or obsolete assets. |
 
-The template is `index.html`; `jobs_radar/static` is generated and cleared on every build. Brand settings come from `../config/brand.json`. Do not edit generated assets or copy an old server's static directory into a release.
+Edit [index.html](index.html), [brand settings](../config/brand.json) and the [source](src/). Each build replaces generated assets.
 
-The service Dockerfile builds this website and packages it with the service from one commit. Use `../deploy/release.sh` from the repository root for staging, release and rollback.
+The service image includes a website built from the same commit. For an independent website update use the [website release procedure](../deploy/RELEASE.md#independent-website-releases). Run release commands from the repository root through `services/jobs-radar/deploy/release.sh` or its documented wrapper.

@@ -125,7 +125,7 @@ test("Workday declarations wait for country and preferred-name redraws; saveResp
       resolveAnswers: w.JobsAnswerResolver.resolve,
       fill: async (current) => {
         await w.workdayFillInformationPage(p, current);
-        await w.workdayFillQuestionnaire(p, "//form", true, {}, current);
+        await w.workdayFillQuestionnaire("//form", {});
       },
     }),
     true,

@@ -264,7 +264,7 @@ for (const autoSubmit of [false, true]) {
     ];
     w.jobsFindXPath = () => null;
     w.jobsMountManualAnswerControls = async () => {};
-    w.jobsTrackApplicationOnUnload = () => {};
+    w.jobsTrackSubmitAttempt = () => {};
     let step;
     w.JobsAutomatic = {
       advance: (options) => {

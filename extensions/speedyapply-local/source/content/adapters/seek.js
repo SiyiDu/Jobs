@@ -14,7 +14,6 @@ import {
   jobsClick,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 // Each Seek step runs as one page pipeline: declared Profile facts, history

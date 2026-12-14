@@ -1409,7 +1409,7 @@ export function initializeProfileAnswers() {
     const primaryAnswers = {
       signature: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { question, context } = state;
           return (
             /^(?:electronic )?signature[?:.]?$/.test(normalize(question)) &&
             ["checkbox", "custom-checkbox"].includes(
@@ -1418,7 +1418,7 @@ export function initializeProfileAnswers() {
           );
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { profile, context } = state;
 
           const name = [
             profile?.nameData?.firstName,
@@ -1446,11 +1446,11 @@ export function initializeProfileAnswers() {
       },
       educationType: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.topic === "education_type";
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile, context } = state;
 
           const entries = profile?.educationData || [],
             entry = Number.isInteger(context.educationIndex)
@@ -1472,11 +1472,11 @@ export function initializeProfileAnswers() {
       },
       source: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.topic === "recruiting_source";
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile, context } = state;
 
           const optionSpec = recruitingSourceSpec(profile, context);
           return optionSpec
@@ -1493,7 +1493,7 @@ export function initializeProfileAnswers() {
       },
       catalog: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return [
             "addressData.country",
             "addressData.state",
@@ -1501,7 +1501,7 @@ export function initializeProfileAnswers() {
           ].includes(rule.field);
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile } = state;
 
           const [group, key] = rule.field.split("."),
             value = profile?.[group]?.[key];
@@ -1531,7 +1531,7 @@ export function initializeProfileAnswers() {
       },
       eeo: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, question } = state;
           return (() => {
             const eeoTopic =
               rule.field === "employmentData.gender"
@@ -1587,7 +1587,7 @@ export function initializeProfileAnswers() {
       },
       extended: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile, context } = state;
           return (() => {
             const hasExactGraduation = (profile?.educationData || []).some(
               (row) => present(row.graduationDate),
@@ -1631,7 +1631,7 @@ export function initializeProfileAnswers() {
       },
       boolean: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.kind === "boolean";
         },
         answer(state) {
@@ -1655,11 +1655,11 @@ export function initializeProfileAnswers() {
       },
       personal: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.personal;
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile } = state;
 
           const [group, key] = rule.field.split(".");
           const value =
@@ -1714,11 +1714,11 @@ export function initializeProfileAnswers() {
       },
       exact: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.kind === "exact-date";
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return {
             ...rule,
             answer: null,
@@ -1729,11 +1729,11 @@ export function initializeProfileAnswers() {
       },
       graduated: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.kind === "graduated";
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile, context } = state;
           const educations = profile?.educationData || [];
 
           const end = educations.length === 1 ? educations[0].endDate : null;
@@ -1750,7 +1750,7 @@ export function initializeProfileAnswers() {
       },
       education: {
         when(state) {
-          let { rule, question, profile, context } = state;
+          let { rule } = state;
           return rule.educationField;
         },
         answer(state) {
@@ -1824,7 +1824,7 @@ export function initializeProfileAnswers() {
           return true;
         },
         answer(state) {
-          let { rule, question, profile, context } = state;
+          let { rule, profile } = state;
           const educations = profile?.educationData || [];
           const dates = [
             ...new Set(
@@ -1865,15 +1865,7 @@ export function initializeProfileAnswers() {
     };
     const extendedAnswers = {
       weekly(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, missing, answered, application } = state;
 
         const value = application.weeklyHours;
         if (
@@ -1893,15 +1885,7 @@ export function initializeProfileAnswers() {
         ]);
       },
       workFact(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, context, missing, answered, application } = state;
 
         const value = application[rule.field.split(".")[1]];
         if (typeof value !== "boolean") return missing();
@@ -2008,15 +1992,7 @@ export function initializeProfileAnswers() {
           : missing("missing_or_different_country");
       },
       salary(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, question, context, missing, answered, application } = state;
 
         const preference = application.salaryPreference;
         if (!preference) return missing();
@@ -2131,15 +2107,7 @@ export function initializeProfileAnswers() {
         });
       },
       age(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, question, profile, missing, answered } = state;
 
         const age = profile?.employmentData?.age;
         if (typeof age !== "number" || !Number.isInteger(age) || age < 0)
@@ -2155,15 +2123,7 @@ export function initializeProfileAnswers() {
         return answered(String(age));
       },
       skills(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, profile, missing, answered } = state;
 
         let value = profile?.skillsData;
         if (rule.languagesOnly && Array.isArray(value))
@@ -2183,15 +2143,7 @@ export function initializeProfileAnswers() {
           : missing();
       },
       language(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, profile, missing, answered } = state;
 
         const rows = (profile?.languageData || []).filter(
           (row) => normalize(row.language) === "english",
@@ -2207,15 +2159,7 @@ export function initializeProfileAnswers() {
           : missing();
       },
       job(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, question, profile, context, missing, answered } = state;
 
         let rows = profile?.jobData || [];
         if (rule.kind === "internship")
@@ -2264,15 +2208,7 @@ export function initializeProfileAnswers() {
           : missing("missing_or_ambiguous_employment");
       },
       personal(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, question, profile, context, missing, answered } = state;
 
         const [group, key] = rule.field.split(".");
         let value =
@@ -2442,15 +2378,7 @@ export function initializeProfileAnswers() {
         };
       },
       education(state) {
-        let {
-          rule,
-          question,
-          profile,
-          context,
-          missing,
-          answered,
-          application,
-        } = state;
+        let { rule, question, profile, context, missing, answered } = state;
         const allEducations = profile?.educationData || [];
         const scopedEducations = Number.isInteger(context.educationIndex)
           ? allEducations.slice(
@@ -2831,8 +2759,6 @@ export function initializeProfileAnswers() {
         .split("|")
         .map((item) => item.split(":")),
     );
-    const fieldValue = (profile, path) =>
-      path.split(".").reduce((value, key) => value?.[key], profile);
     const present = (value) => typeof value === "string" && !!value.trim();
     const dateParts = (value) => {
       if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value || ""))

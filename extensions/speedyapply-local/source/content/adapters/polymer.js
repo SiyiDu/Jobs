@@ -10,7 +10,6 @@ import {
   jobsWaitForConfirmation,
   jobsUploadResume,
   jobsWaitForCssNodes,
-  jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import { jobsFormatFullName } from "../shared/profile-format.js";
 // The Polymer form runs as one page pipeline: declared Profile facts, then

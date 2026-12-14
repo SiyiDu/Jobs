@@ -308,7 +308,7 @@ export function initializeSuccessfactorsControls() {
       );
       return { ...result, options };
     }
-    function saveOptions(input, op, nodes) {
+    function saveOptions(op, nodes) {
       const labels = nodes.map(optionLabel).filter(Boolean);
       const options =
         labels.length === nodes.length &&
@@ -336,7 +336,7 @@ export function initializeSuccessfactorsControls() {
         op.entry.options = undefined;
         return [];
       }
-      return saveOptions(input, op, collected.options);
+      return saveOptions(op, collected.options);
     }
     async function commit(input, option, op, timeout) {
       if (!op.current() || !option.isConnected) return null;
@@ -390,7 +390,7 @@ export function initializeSuccessfactorsControls() {
       if (!op.current() || (value(input) && !replace)) return null;
       const collected = await collect(input, op, timeout);
       if (!collected.complete || !op.current()) return null;
-      saveOptions(input, op, collected.options);
+      saveOptions(op, collected.options);
       const labels = collected.options.map(optionLabel),
         label = labels.length ? pickLabel(labels) : null;
       const matches = label

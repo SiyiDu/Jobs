@@ -527,7 +527,7 @@ test("actual original questionnaire uses shared listbox operations for div popup
       profile: {},
       action: "fill",
       resolveAnswers: resolve,
-      fill: () => w.workdayFillQuestionnaire({}, "//*[@id='step']", false, {}),
+      fill: () => w.workdayFillQuestionnaire("//*[@id='step']", {}),
     });
     assert.equal(asked.length, 1);
     assert.equal(asked[0].question, "Current question");
@@ -578,7 +578,7 @@ test("actual questionnaire leaves a dropdown without options unanswered, with di
       profile: {},
       action: "fill",
       resolveAnswers: resolve,
-      fill: () => w.workdayFillQuestionnaire({}, "//*[@id='step']", false, {}),
+      fill: () => w.workdayFillQuestionnaire("//*[@id='step']", {}),
     });
     assert.equal(w.document.querySelector("button").textContent, "Select One");
     assert(

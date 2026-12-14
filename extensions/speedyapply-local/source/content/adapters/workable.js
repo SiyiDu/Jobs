@@ -13,7 +13,6 @@ import {
   jobsWaitForConfirmation,
   jobsClick,
   jobsUploadResume,
-  jobsWaitForCssNodes,
   jobsWatchXPathPresence,
 } from "../shared/dom-controls.js";
 // Each Workable form runs as one page pipeline: declared Profile facts and

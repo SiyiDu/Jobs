@@ -4,28 +4,25 @@ import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
 } from "./runtime-messages.js";
-import { jobsFindXPath } from "./dom-controls.js";
-function jobsTrackApplicationOnUnload(
+
+function jobsTrackSubmitAttempt(
   selector,
-  jobTitle,
-  jobLink,
-  companyLink,
-  companyName = ``,
-  useXPath = false,
-  timeout = 5000,
-  onRecorded,
-  record = true,
+  {
+    jobTitle,
+    jobLink,
+    companyLink,
+    companyName = "",
+    onRecorded = undefined,
+    record = true,
+  },
 ) {
   if (JobsJobMatch?.same(jobLink, location.href))
     void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  const button = useXPath
-    ? jobsFindXPath(selector)
-    : document.querySelector(selector);
+  const button = document.querySelector(selector);
   if (!button) return;
   let recording = false;
-  // Product policy: Applied records submission attempts. Send while the page
-  // is still alive; unload handlers can be skipped when a tab closes quickly.
+  // Capture before the tab can close. A site receipt confirms submission separately.
   button.addEventListener(
     "click",
     () => {
@@ -58,4 +55,4 @@ function jobsTrackApplicationOnUnload(
   );
 }
 
-export { jobsTrackApplicationOnUnload };
+export { jobsTrackSubmitAttempt };

@@ -7,7 +7,7 @@ import {
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { jobsUploadResume } from "./dom-controls.js";
-import { jobsTrackApplicationOnUnload } from "./response-capture.js";
+import { jobsTrackSubmitAttempt } from "./response-capture.js";
 
 export async function greenhouseHostedRunApplication({
   getProfile,
@@ -17,17 +17,13 @@ export async function greenhouseHostedRunApplication({
   const root = () => document.querySelector(greenhouseHostedRoot);
   await JobsFormPipeline.settled(root());
   const profile = await getProfile();
-  jobsTrackApplicationOnUnload(
-    greenhouseHostedSubmit,
-    document.querySelector("h1")?.textContent?.trim() || document.title,
-    location.href,
-    location.origin,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    Boolean(autofillSettings.saveApplications),
-  );
+  jobsTrackSubmitAttempt(greenhouseHostedSubmit, {
+    jobTitle:
+      document.querySelector("h1")?.textContent?.trim() || document.title,
+    jobLink: location.href,
+    companyLink: location.origin,
+    record: Boolean(autofillSettings.saveApplications),
+  });
   return JobsAutomatic.advance({
     root: root(),
     profile,

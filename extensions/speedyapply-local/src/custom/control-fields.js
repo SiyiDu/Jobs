@@ -1152,8 +1152,7 @@ export function initializeControlFields() {
         if (row.public.conditional && row.public.conditional.active !== true)
           throw Error("Field condition is not active");
         const { node, group } = row,
-          kind = row.public.type,
-          view = doc.defaultView;
+          kind = row.public.type;
         if (
           !JobsPageActions.live(canProceed) ||
           !row.writable ||

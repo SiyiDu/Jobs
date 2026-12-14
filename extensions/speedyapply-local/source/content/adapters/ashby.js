@@ -4,7 +4,6 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsAshbyControls } from "../../../src/custom/ashby-controls.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -15,7 +14,6 @@ import {
   jobsWaitForConfirmation,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 async function ashbyRunApplication({
   setMessage: setMessage,
@@ -34,7 +32,7 @@ async function ashbyRunApplication({
       action: "fill",
       retry: true,
       setMessage,
-      fill: (current) => ashbyFillApplication(profile, null, current),
+      fill: (current) => ashbyFillApplication(profile, current),
     });
   });
   // Each Ashby form runs as one page pipeline: declared Profile facts and
@@ -67,7 +65,7 @@ async function ashbyRunApplication({
         action: autofillSettings.autoSubmit ? `submit` : `fill`,
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.ashby.submit,
-        fill: (current) => ashbyFillApplication(profile, jobsLife, current),
+        fill: (current) => ashbyFillApplication(profile, current),
       });
     },
     () => setMessage(null),
@@ -75,11 +73,7 @@ async function ashbyRunApplication({
     () => setMessage(`complete-required`),
   );
 }
-async function ashbyFillApplication(
-  profile,
-  lifecycle,
-  canProceed = () => true,
-) {
+async function ashbyFillApplication(profile, canProceed = () => true) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const label = (keyword) =>

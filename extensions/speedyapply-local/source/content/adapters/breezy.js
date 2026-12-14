@@ -12,7 +12,7 @@ import {
   jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
 import { jobsFormatFullName } from "../shared/profile-format.js";
-import { jobsTrackApplicationOnUnload } from "../shared/response-capture.js";
+import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // Each Breezy section runs as one page pipeline: the first declares Profile
 // facts, history and disclosures; every section then gets the rules (veteran
 // status and the questionnaire), AI for remaining required answers, review
@@ -334,17 +334,12 @@ async function breezyTrackApplication(record = true) {
       url.match(/^(https:\/\/[^\s]+\.breezy\.hr\/p\/[a-z0-9]+-[^/]+)/)?.[1] ||
       ``,
     companyLink = url.match(/^(https:\/\/[^\s]+\.breezy\.hr)/)?.[1] || ``;
-  jobsTrackApplicationOnUnload(
-    JobsPlatformConfig.structure.breezy.submit,
+  jobsTrackSubmitAttempt(JobsPlatformConfig.structure.breezy.submit, {
     jobTitle,
     jobLink,
     companyLink,
-    ``,
-    false,
-    undefined,
-    undefined,
     record,
-  );
+  });
 }
 
 export {

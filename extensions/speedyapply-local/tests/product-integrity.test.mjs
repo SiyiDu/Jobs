@@ -49,22 +49,24 @@ test("an attempt is recorded before fast close, without waiting for unload or co
   w.jobsSaveApplicationRecord = async (record) => records.push(record);
   w.eval(capture);
   try {
-    w.jobsTrackApplicationOnUnload(
-      "#submit",
-      "Engineer",
-      w.location.href,
-      "https://example.com",
-    );
+    let notified = 0;
+    w.jobsTrackSubmitAttempt("#submit", {
+      jobTitle: "Engineer",
+      jobLink: w.location.href,
+      companyLink: "https://example.com",
+      companyName: "Example",
+      onRecorded: () => notified++,
+    });
     w.document.querySelector("button").click();
     assert.equal(records.length, 1);
     w.document.querySelector("button").click();
     w.dispatchEvent(new w.Event("beforeunload"));
+    await Promise.resolve();
     assert.equal(records.length, 1);
+    assert.equal(records[0].companyName, "Example");
+    assert.equal(records[0].jobsSyncProof, "submit_attempt");
+    assert.equal(notified, 1);
   } finally {
     w.close();
   }
 });
-
-// The removed keyword/company answer matcher was covered here previously.
-// Routing and strict options now live in answer-decision/answer-unification;
-// storage scope and origin are checked by response-scope and ashby-memory.

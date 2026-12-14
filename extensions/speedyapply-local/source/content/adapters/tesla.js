@@ -16,7 +16,6 @@ import {
   jobsStepNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
-  jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatFullName,

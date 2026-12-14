@@ -66,7 +66,7 @@ export function initializeRichTextControls() {
       answer = pick([]);
     if (!parts?.body || typeof answer !== "string" || !text(answer))
       return null;
-    const { body, native } = parts,
+    const { body } = parts,
       doc = body.ownerDocument,
       view = doc.defaultView;
     const previous = value(body);

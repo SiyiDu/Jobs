@@ -26,7 +26,7 @@ export function initializeManagementModel() {
       }
       return result;
     }
-    function indexed(list, key) {
+    function indexed(list) {
       const seen = new Map();
       return new Map(
         (list || []).map((row) => {
@@ -44,9 +44,9 @@ export function initializeManagementModel() {
       if (remote === undefined) return local;
       if (local === undefined) return remote;
       if (key.startsWith("jobsResponses:")) {
-        const a = indexed(base, key),
-          b = indexed(local, key),
-          c = indexed(remote, key),
+        const a = indexed(base),
+          b = indexed(local),
+          c = indexed(remote),
           out = [];
         for (const id of new Set([...c.keys(), ...b.keys()])) {
           const before = a.get(id),

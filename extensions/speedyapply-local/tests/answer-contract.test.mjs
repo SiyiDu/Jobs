@@ -74,15 +74,6 @@ async function loadCollector(h, platform, legacy = false) {
     new URL("../source/content/adapters/" + platform + ".js", import.meta.url),
     "utf8",
   );
-  const names =
-    platform === "workday"
-      ? ["workdayFillQuestionnaire", "workdayReadUnresolvedResponses"]
-      : legacy
-        ? [
-            "greenhouseLegacyFillCustomQuestions",
-            "greenhouseLegacyQuestionLabelXPath",
-          ]
-        : ["greenhouseFillCustomQuestions", "greenhouseQuestionLabelXPath"];
   h.w.eval(source);
   h.w.jobsFindXPath = (xpath, node = h.w.document) =>
     h.w.document.evaluate(xpath, node, null, 9, null).singleNodeValue;
@@ -99,17 +90,18 @@ async function loadCollector(h, platform, legacy = false) {
       root: h.root,
       profile,
       action: "fill",
-      fill: () =>
+      fill: (current) =>
         platform === "workday"
-          ? h.w.workdayFillQuestionnaire(profile, "//form", false, {})
-          : h.w[names[0]](profile, false),
+          ? h.w.workdayFillQuestionnaire("//form", {})
+          : legacy
+            ? h.w.greenhouseLegacyFillApplication(profile, current)
+            : h.w.greenhouseFillApplication(profile, current),
     });
 }
 
 for (const platform of ["workday", "greenhouse", "greenhouse-legacy"])
   test(
-    platform +
-      " real first-pass collector and supplemental run agree on date precision",
+    platform + " first pass and supplemental run agree on date precision",
     async () => {
       const legacy = platform.endsWith("legacy"),
         type = legacy ? "text" : "date";

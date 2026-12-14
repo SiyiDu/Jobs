@@ -585,9 +585,6 @@ export function initializeWorkdayControls() {
       {
         canProceed = /** @type {() => boolean} */ (() => true),
         replace = false,
-        append = false,
-        query,
-        kind,
       } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, kind?: string}} */ ({}),
     ) {
       canProceed = JobsPageActions.guard(canProceed);

@@ -21,9 +21,7 @@ import {
   jobsFindAllXPath,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
-  jobsWaitForXPathRemoval,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatFullName,
@@ -855,13 +853,7 @@ async function workdayFillContact(contact) {
   ]);
   return results[0] || null;
 }
-async function workdayFillQuestionnaire(
-  profile,
-  pageXPath,
-  saveResponses,
-  context,
-  canProceed = () => true,
-) {
+async function workdayFillQuestionnaire(pageXPath, context) {
   const scope = jobsFindXPath(pageXPath);
   if (!scope) return;
   await jobsMountManualAnswerControls(context, [
@@ -1033,14 +1025,8 @@ async function workdayRunApplication({
     context,
   );
   const structure = JobsPlatformConfig.structure.workday;
-  const questionnaire = (stepXPath) => (profile, canProceed) =>
-    workdayFillQuestionnaire(
-      profile,
-      stepXPath,
-      autofillSettings.saveResponses,
-      context,
-      canProceed,
-    );
+  const questionnaire = (stepXPath) => () =>
+    workdayFillQuestionnaire(stepXPath, context);
   const steps = [
     [
       structure.resumeRootXPath,

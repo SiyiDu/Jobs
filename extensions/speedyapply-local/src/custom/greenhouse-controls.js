@@ -296,7 +296,6 @@ export function initializeGreenhouseControls() {
       {
         canProceed = /** @type {() => boolean} */ (() => true),
         replace = false,
-        append = false,
         pickFrom,
         term = "",
       } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, pickFrom?: (labels: string[]) => string | null, term?: string}} */ ({}),

@@ -1123,11 +1123,7 @@ export function initializeAiReview() {
         if (active === own) own.refresh();
       }
     }
-    async function confirm({
-      canProceed = () => true,
-      source = "user",
-      step = undefined,
-    } = {}) {
+    async function confirm({ canProceed = () => true, step = undefined } = {}) {
       const own = active;
       if (!own || own.confirming || !own.onConfirm) return false;
       own.confirmationError = "";
@@ -1320,7 +1316,6 @@ export function initializeAiReview() {
         if (!onPage(root) || active.id !== reviewId) return false;
         return confirm({
           canProceed,
-          source: "remote",
           step: { action: actionOf(active) || "fill", keyboard: false },
         });
       },

@@ -53,7 +53,7 @@ function fixture(t) {
   w.jobsWaitForXPathNodes = () => {
     throw Error("Resume must not wait on English text");
   };
-  w.jobsTrackApplicationOnUnload = async () => calls.push("track-application");
+  w.jobsTrackSubmitAttempt = async () => calls.push("track-application");
 
   w.JobsAutomatic = {
     advance: async () => {

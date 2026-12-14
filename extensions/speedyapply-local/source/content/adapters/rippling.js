@@ -13,7 +13,7 @@ import {
   jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
-import { jobsTrackApplicationOnUnload } from "../shared/response-capture.js";
+import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // Both Rippling forms run as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
 // for remaining required answers, review and navigation.
@@ -267,19 +267,16 @@ async function ripplingLegacyTrackApplication(record = true) {
     logo = /** @type {HTMLAnchorElement} */ (
       document.querySelector(`.company-logo a`)
     );
-  jobsTrackApplicationOnUnload(
-    JobsPlatformConfig.structure.rippling.submit,
-    document.querySelector(`.job-title-container h2`)?.textContent || ``,
+  jobsTrackSubmitAttempt(JobsPlatformConfig.structure.rippling.submit, {
+    jobTitle:
+      document.querySelector(`.job-title-container h2`)?.textContent || ``,
     jobLink,
-    logo?.href ||
+    companyLink:
+      logo?.href ||
       jobLink.match(/(https:\/\/[^/]*\.rippling-ats\.com)/)?.[1] ||
       ``,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
     record,
-  );
+  });
 }
 
 export {

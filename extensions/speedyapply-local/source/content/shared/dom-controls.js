@@ -6,7 +6,6 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import {
   accountFieldHolds,

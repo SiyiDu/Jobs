@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse
 
 from .async_work import worker
 from .auth import OWNER, SCOPES, OwnerOAuth
-from .operation_policy import REFERENCE as OPERATION_POLICY, instructions as operation_instructions
+from .operation_policy import instructions as operation_instructions
 
 
 class Evidence(BaseModel):
@@ -44,12 +44,6 @@ def create_server(store, origin=None):
                           revocation_options=RevocationOptions(enabled=True)))
     read = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
     write = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
-
-    def operation_tool(annotations):
-        def register(function):
-            description = (function.__doc__ or '').strip() + '\n\n' + OPERATION_POLICY
-            return server.tool(annotations=annotations, description=description)(function)
-        return register
 
     from .board import Board
     from .web import attach_web
@@ -119,7 +113,7 @@ def create_server(store, origin=None):
     if control_observable():
         control = BrowserControl(store, allow_commands=browser_control_enabled)
 
-        @operation_tool(annotations=read)
+        @server.tool(annotations=read)
         async def get_browser_pages(device_id: str | None = None, session_id: str | None = None,
                               target: dict[str, Any] | None = None, wait_seconds: int = 20) -> dict[str, Any]:
             """Without arguments, list content-free document inventory only.
@@ -135,7 +129,7 @@ def create_server(store, origin=None):
     from .event_log import Diagnostics
     diagnostics = Diagnostics(store)
 
-    @operation_tool(annotations=read)
+    @server.tool(annotations=read)
     def get_browser_history(application_id: str | None = None) -> dict[str, Any]:
         """Read per-question event logs independently of remote observation. Omit application_id for a 30-day index, whose uploadHealth reports each browser's local archive, capture failure, upload state and last rejected packet (fixed reason and position); pass an applications[].id for decisions, writes and outcomes. Page snapshots live only in the private corpus. Archive ID takes priority; a unique runId is also accepted, but ambiguous runIds require the index id. Values are synthetic. Unresolved corpus failures and pinned cases retain their events. Records never execute commands or prove a submission."""
         require('jobs:read')
@@ -147,7 +141,7 @@ def create_server(store, origin=None):
     from .question_corpus import QuestionCorpus
     corpus = QuestionCorpus(store)
 
-    @operation_tool(annotations=read)
+    @server.tool(annotations=read)
     def get_page_outcomes(run_id: str | None = None, limit: int = 20) -> dict[str, Any]:
         """Read recent per-page fill outcomes from the extension's field ledger, also after the page closed.
         Each entry is one page of a run, updated until that page ended, and lists only fields the plugin did not
@@ -170,7 +164,7 @@ def create_server(store, origin=None):
     from .profiles import Profiles
     profiles = Profiles(store)
 
-    @operation_tool(annotations=read)
+    @server.tool(annotations=read)
     def get_profiles(profile_id: str | None = None) -> dict[str, Any]:
         """Read the same server Profile facts used by the extension, including applicationData with its sectioned notes and unsorted aiNotes.
         Omit profile_id for metadata; pass the current application's Profile id for facts, last_sync, saved_answers and answer_policy.
@@ -178,7 +172,7 @@ def create_server(store, origin=None):
         require('jobs:read')
         return profiles.agent_read(profile_id)
 
-    @operation_tool(annotations=write)
+    @server.tool(annotations=write)
     def record_profile_answers(profile_id: str, expected_revision: int, answers: list[dict[str, Any]],
             source_reference: str, job_url: str = '', country: str = '') -> dict[str, Any]:
         """Save only explicit owner answers, once, in the bound Profile's saved-answer store.
@@ -191,7 +185,7 @@ def create_server(store, origin=None):
         from .profile_answers import ProfileAnswers
         return ProfileAnswers(store).record(profile_id, expected_revision, answers, source_reference, job_url, country)
 
-    @operation_tool(annotations=write)
+    @server.tool(annotations=write)
     def update_profile_facts(profile_id: str, expected_last_sync: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
         """Apply explicit owner corrections to structured facts in this bound Profile.
         Read get_profiles(profile_id) first. changes=[{path:'applicationData.willingToRelocate',value:true}].
@@ -205,7 +199,7 @@ def create_server(store, origin=None):
 
     from .application_records import ApplicationRecords
 
-    @operation_tool(annotations=write)
+    @server.tool(annotations=write)
     def change_application_record(change: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
         """Correct a missing or conflicting application record from explicit owner instructions or verified evidence.
         change has action=create|update|delete|confirm, application_id, expected_version and value as appropriate.
@@ -222,7 +216,7 @@ def create_server(store, origin=None):
 
     if browser_control_enabled:
 
-        @operation_tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True))
+        @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True))
         def command_browser_page(device_id: str, session_id: str, target: dict[str, Any],
                 action: Literal['inspect', 'autofill', 'fill_answers', 'answer_review', 'confirm_review', 'next', 'submit'], idempotency_key: str,
                 answers: list[dict[str, Any]] | None = None, ttl_seconds: int = 60) -> dict[str, Any]:
@@ -238,7 +232,7 @@ def create_server(store, origin=None):
             require('applications:write')
             return control.command(device_id, session_id, target, action, idempotency_key, answers, ttl_seconds)
 
-        @operation_tool(annotations=read)
+        @server.tool(annotations=read)
         async def get_browser_command(command_id: str, wait_seconds: int = 20) -> dict[str, Any]:
             """Read command delivery/result. Dispatch occurs at most once; uncertain delivery is never retried.
             completed means execution ended, not ATS acceptance. Evidence is extension-reported.
@@ -247,7 +241,7 @@ def create_server(store, origin=None):
             require('jobs:read')
             return await control.wait_command(command_id, wait_seconds)
 
-        @operation_tool(annotations=write)
+        @server.tool(annotations=write)
         def reconcile_browser_command(command_id: str, target: dict[str, Any]) -> dict[str, Any]:
             """Reconcile an unknown Next or confirm-review-that-only-advanced command against a fresh different form.
             Pass the original command ID and current exact target from get_browser_pages. Same job, Profile and tab

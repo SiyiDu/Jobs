@@ -2,7 +2,6 @@ import { explicitReply } from "./helpers/fixture-provider.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import { withQuestionTypes } from "./helpers/question-types.mjs";
@@ -133,7 +132,7 @@ function fixture(
       action: "fill",
       retry: true,
       resolveAnswers: w.JobsAnswerResolver.resolve,
-      fill: () => w.greenhouseFillCustomQuestions(profile, false),
+      fill: (current) => w.greenhouseFillApplication(profile, current),
     });
   return {
     fill,

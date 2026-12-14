@@ -18,7 +18,7 @@ import {
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
-import { jobsTrackApplicationOnUnload } from "../shared/response-capture.js";
+import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // A native list whose options load after it appears: wait (bounded) until it
 // offers a real option, so the binding matches against the loaded list.
 async function phenomOptionsLoaded(selectXPath) {
@@ -544,17 +544,12 @@ async function phenomTrackApplication(record = true) {
       document.querySelector(`#job-description-url`)
     ),
     jobLink = description?.href || ``;
-  jobsTrackApplicationOnUnload(
-    JobsPlatformConfig.structure.phenom.submit,
-    description?.textContent?.trim() || ``,
+  jobsTrackSubmitAttempt(JobsPlatformConfig.structure.phenom.submit, {
+    jobTitle: description?.textContent?.trim() || ``,
     jobLink,
-    jobLink ? new URL(jobLink).origin : ``,
-    ``,
-    false,
-    30000,
-    undefined,
+    companyLink: jobLink ? new URL(jobLink).origin : ``,
     record,
-  );
+  });
 }
 
 export {

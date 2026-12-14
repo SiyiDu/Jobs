@@ -118,17 +118,12 @@ test("stale captured title and stale receipt closure cannot rename the new SPA j
     "/fixture/bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb/application",
   );
   assert.equal(await w.jobsReportJobTitle("Old title", oldUrl), false);
-  w.jobsTrackApplicationOnUnload(
-    "#submit",
-    "Old title",
-    oldUrl,
-    "",
-    "",
-    false,
-    5000,
-    undefined,
-    false,
-  );
+  w.jobsTrackSubmitAttempt("#submit", {
+    jobTitle: "Old title",
+    jobLink: oldUrl,
+    companyLink: "",
+    record: false,
+  });
   await w.jobsSaveApplicationRecord({
     jobTitle: "Old title",
     jobLink: oldUrl,

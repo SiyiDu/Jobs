@@ -24,8 +24,7 @@ export function initializeControlBackground() {
     const PAGE_BYTES = 512 * 1024,
       PAGES_BYTES = 6 * 1024 * 1024,
       OPTIONS_LIMIT = 5000;
-    const RESULTS_BYTES = 7 * 1024 * 1024,
-      BODY_BYTES = 8 * 1024 * 1024;
+    const RESULTS_BYTES = 7 * 1024 * 1024;
     /** @type {Promise<unknown>} */
     let queue = Promise.resolve(),
       running,

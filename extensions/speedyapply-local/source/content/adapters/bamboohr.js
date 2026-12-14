@@ -6,13 +6,11 @@ import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
 } from "../shared/runtime-messages.js";
-import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsWaitForConfirmation,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForXPathNodes,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatStreetAddress } from "../shared/profile-format.js";

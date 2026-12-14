@@ -2,7 +2,6 @@ import { answerContextForRow } from "./field-description.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
-import { JobsResponseContract } from "./response-contract.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsPageSession } from "./control-content.js";
 import { JobsProfileAnswers } from "./profile-answers.js";

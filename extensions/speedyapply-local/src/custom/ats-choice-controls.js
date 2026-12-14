@@ -658,7 +658,7 @@ export function initializeAtsChoiceControls() {
         return option;
       };
       if (kind === "paylocity-dropdown") {
-        const [answer, selector, useXPath] = args;
+        const [, selector, useXPath] = args;
         const trigger = remember(
           JobsPageActions.when(() => h.click(selector, useXPath)),
         );
@@ -689,7 +689,7 @@ export function initializeAtsChoiceControls() {
         return chooseOption(pick(nodes), h.dispatch);
       }
       if (kind === "eightfold-question") {
-        const [answer, labelXPath] = args;
+        const [, labelXPath] = args;
         const trigger = remember(
           JobsPageActions.when(() =>
             h.click(
@@ -715,7 +715,7 @@ export function initializeAtsChoiceControls() {
         return chooseOption(pick(nodes));
       }
       if (kind === "eightfold-combobox") {
-        const [answer, containerXPath] = args,
+        const [, containerXPath] = args,
           query = `${containerXPath}//input[@role='combobox']`,
           input = remember(h.find(query));
         if (!input) return null;
@@ -731,7 +731,6 @@ export function initializeAtsChoiceControls() {
         return chooseOption(pick(nodes));
       }
       if (kind === "eightfold-choice") {
-        const [answer] = args;
         const nodes = choiceItems(node)
           .map((item) => item.input.nextElementSibling)
           .filter((item) => item?.matches("label"));
@@ -779,7 +778,7 @@ export function initializeAtsChoiceControls() {
         return;
       }
       if (kind === "tiktok-dropdown") {
-        const [triggerXPath, answer] = args,
+        const [triggerXPath] = args,
           popup = `//div[contains(@class, 'atsx-select-dropdown') and not(contains(@class, 'atsx-select-dropdown-hidden'))]//ul`;
         if (remember(JobsPageActions.when(() => h.click(triggerXPath, true)))) {
           const lists = await h.waitXPath(popup);
@@ -794,7 +793,7 @@ export function initializeAtsChoiceControls() {
         return;
       }
       if (kind === "tiktok-disclosure") {
-        const [triggerXPath, answer] = args,
+        const [triggerXPath] = args,
           popup = `${triggerXPath}/following-sibling::div//div[contains(@class, 'ud__select__dropdown') and not(contains(@class, 'ud__select__dropdown-hidden'))]//div[contains(@class, 'rc-virtual-list-holder-inner')]`;
         if (remember(JobsPageActions.when(() => h.click(triggerXPath, true)))) {
           const lists = await h.waitXPath(popup);
