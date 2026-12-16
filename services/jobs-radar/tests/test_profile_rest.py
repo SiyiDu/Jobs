@@ -33,6 +33,9 @@ def test_rest_conflicts_versions_deletion_and_readonly_projection(tmp_path):
         client.headers["authorization"] = "fixture"
         value = fixture()
         value["resumeData"] = {"fileName": "fixture.pdf", "resumeBase64": "synthetic-binary", "fileSize": 1}
+        before = profiles.answer_digest(value)
+        value["transcriptData"] = {"fileName": "grades.pdf", "transcriptBase64": "JVBERi0xLjQK"}
+        assert profiles.answer_digest(value) == before
         created = client.post(path, json={"profile": value}).json()
         first = path + "/" + created["id"]
         record = client.get(first).json()
@@ -40,6 +43,7 @@ def test_rest_conflicts_versions_deletion_and_readonly_projection(tmp_path):
         assert record["schema_version"] == 4
         assert client.get(first).headers["cache-control"] == "no-store"
         assert "resumeBase64" not in profiles.agent_read(created["id"])["profile"]["resumeData"]
+        assert profiles.agent_read(created["id"])["profile"]["transcriptData"] == {"fileName": "grades.pdf"}
         assert "profile" not in profiles.agent_read()["profiles"][0]
         assert client.put(first, json={"profile": {**value, "profileName": "Changed"}}).status_code == 409
         assert client.put(first, json={"profile": value, "schema_version": 99}).status_code == 426

@@ -52,7 +52,7 @@ def changed_fields(before, after, schema=SCHEMA, prefix=""):
                     old.get(k), new.get(k), child, f"{prefix}.{k}".lstrip(".")
                 )
                 for k, child in properties.items()
-                if k not in {"profileName", "resumeData"}
+                if k not in {"profileName", "resumeData", "transcriptData"}
             )
         )
         if any(

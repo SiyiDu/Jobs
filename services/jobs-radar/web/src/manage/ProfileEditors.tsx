@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Choice, Field, Toggle } from "./components";
-import type { Profile as ProfileData } from "./model";
 import options from "./profile-options.json";
 const names = (values: string[]) =>
   Object.fromEntries(values.map((v) => [v, v]));
@@ -115,15 +114,16 @@ export function HistoryFields({
     </div>
   );
 }
-export async function readResume(f: File) {
+export async function readPdf(f: File, label: string) {
   if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf"))
-    throw Error("请选择 PDF 简历");
-  if (f.size > 1024 * 1024) throw Error("简历不能大于 1 MB");
-  return new Promise<ProfileData["resumeData"]>((resolve, reject) => {
+    throw Error("请选择 PDF " + label);
+  if (f.size > 1024 * 1024) throw Error(label + "不能大于 1 MB");
+  if (!f.size) throw Error("请选择非空 PDF 文件");
+  return new Promise<{ data: string; fileName: string; fileSize: number; dateUploaded: string }>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () =>
       resolve({
-        resumeBase64: String(reader.result).split(",")[1],
+        data: String(reader.result).split(",")[1],
         fileName: f.name,
         fileSize: f.size / 1024,
         dateUploaded: new Date().toISOString(),

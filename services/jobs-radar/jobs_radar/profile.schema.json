@@ -222,6 +222,16 @@
       },
       "additionalProperties": true
     },
+    "transcriptData": {
+      "type": "object",
+      "properties": {
+        "transcriptBase64": { "type": "string", "maxLength": 1398104 },
+        "fileName": { "type": "string" },
+        "dateUploaded": { "type": "string" },
+        "fileSize": { "type": "number", "minimum": 0, "description": "File size in KiB." }
+      },
+      "additionalProperties": false
+    },
     "websiteData": {
       "type": "object",
       "properties": {
@@ -729,6 +739,10 @@
     "resumeData": {
       "mode": "exclude",
       "reason": "Do not transmit binary resume content or attachment metadata as answer context."
+    },
+    "transcriptData": {
+      "mode": "exclude",
+      "reason": "Academic transcripts are private attachments, never answer context."
     },
     "websiteData": {
       "mode": "include"

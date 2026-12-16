@@ -496,3 +496,27 @@ test('applied history keeps the kind filter for its records and names the Profil
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
+
+test('a transcript belongs to one Profile and saving or removing it preserves the resume', async () => {
+ const resume={fileName:'resume.pdf',resumeBase64:'JVBERi0xLjQK'};
+ const h=await fixture('/profile/'+ng,true,false,undefined,undefined,{profileResumes:{[ng]:resume}});
+ try {
+  const input=()=>h.w.document.querySelector('#links [aria-label="成绩单"] input[type=file]');
+  await until(input);
+  const data='%PDF-1.4 synthetic grades';
+  Object.defineProperty(input(),'files',{value:[new h.w.File([data],'grades.pdf',{type:'application/pdf'})]});
+  input().dispatchEvent(new h.w.Event('change',{bubbles:true}));
+  await until(()=>h.w.document.body.textContent.includes('待保存 · grades.pdf'));
+  assert(!h.records[ng].profile.transcriptData);
+  await click(h,'保存更改');
+  await until(()=>findButton(h,'下载成绩单 PDF'));
+  assert.equal(h.records[ng].profile.transcriptData.transcriptBase64,Buffer.from(data).toString('base64'));
+  assert.equal(h.records[ng].profile.resumeData.resumeBase64,resume.resumeBase64);
+  assert(!h.records[intern].profile.transcriptData);
+  await click(h,'移除成绩单');
+  await click(h,'保存更改');
+  await until(()=>!h.records[ng].profile.transcriptData.fileName);
+  assert.equal(h.records[ng].profile.resumeData.fileName,'resume.pdf');
+  assert.deepEqual(h.errors,[]);
+ } finally { h.dom.window.close(); }
+});

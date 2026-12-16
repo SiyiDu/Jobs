@@ -85,7 +85,7 @@ class ProfileAnswers:
             if not isinstance(path, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*', path):
                 raise ValueError('Invalid Profile fact path')
             parts = path.split('.')
-            if parts[0] not in SCHEMA['properties'] or parts[0] in {'profileName', 'resumeData'}:
+            if parts[0] not in SCHEMA['properties'] or parts[0] in {'profileName', 'resumeData', 'transcriptData'}:
                 raise ValueError('Only Profile facts can be changed through this tool')
             value.setdefault(parts[0], [] if SCHEMA['properties'][parts[0]]['type'] == 'array' else {})
             parent = value
