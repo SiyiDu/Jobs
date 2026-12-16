@@ -25,10 +25,16 @@ export const flowSwitches: SettingSwitch[] = [
     defaultOn: false,
   },
   {
+    key: "autoApproveLongDrafts",
+    label: "AI 长文本免审",
+    description:
+      "AI 在多行文本框写好的开放题草稿无需确认。选择题、单行填空、附件和不确定的回答仍按原规则处理。",
+    defaultOn: false,
+  },
+  {
     key: "autoSubmit",
     label: "自动提交",
-    description:
-      "表单全部完成后自动提交；未完成的题目和开放题草稿仍要你先处理。",
+    description: "所有必填项和待确认项处理完后自动提交。",
     defaultOn: false,
   },
   {

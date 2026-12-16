@@ -190,7 +190,7 @@ test('highest-stage chart counts external and rejected applications once within 
   assert.deepEqual(h.errors,[]);
  } finally {h.dom.window.close();}
 });
-test('settings keep only the page flow switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===4);const [start,next]=h.w.document.querySelectorAll('[role="switch"]');assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
+test('settings keep only the page flow switches and preserve old private configuration',async()=>{const settings={autofillSettings:{autoSubmit:false},premiumSettings:{responseContext:'Unmigrated synthetic context'}};const h=await fixture('/settings',true,false,undefined,settings);try{await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===5);const [start,next]=h.w.document.querySelectorAll('[role="switch"]');assert.equal(start.checked,true);start.click();await until(()=>h.docs.settings.value.autofillSettings.autoStart===false);next.click();await until(()=>h.docs.settings.value.autofillSettings.autoClickNextPage===true);assert.equal(h.docs.settings.value.autofillSettings.autoStart,false);assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);assert.equal(h.docs.settings.value.autofillSettings.saveApplications,true);assert.equal(h.docs.settings.value.autofillSettings.saveResponses,true);assert.equal(h.docs.settings.value.premiumSettings.responseContext,settings.premiumSettings.responseContext);assert.doesNotMatch(h.w.document.body.textContent,/Daily|Configuration|AI 回答|Workday 自动填写技能/);assert.deepEqual(h.errors,[]);}finally{h.dom.window.close();}});
 const cardTitles=h=>[...h.w.document.querySelectorAll('[id^="settings-"]')].map(card=>card.id+':'+card.querySelector('.card__title')?.textContent);
 const switchNamed=(h,label)=>[...h.w.document.querySelectorAll('[role="switch"]')].find(node=>node.closest('label')?.textContent.startsWith(label));
 // The site menu holds 设置 and 退出登录; the navigation is 岗位、已投递、资料.
@@ -201,10 +201,10 @@ test('settings group every switch and entry by purpose, with automatic closing b
   try{
     assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-connection:连接与诊断']);
     const flow=h.w.document.getElementById('settings-flow');
-    assert.deepEqual([...flow.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false,false,false,true]);
-    assert.match(flow.textContent,/自动开始.*自动下一页.*自动提交.*自动关闭已结束页面/s);
+    assert.deepEqual([...flow.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false,false,false,false,true]);
+    assert.match(flow.textContent,/自动开始.*自动下一页.*AI 长文本免审.*自动提交.*自动关闭已结束页面/s);
     assert.match(flow.textContent,/保留此页/);
-    assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,4,'every switch on the page belongs to the flow group');
+    assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,5,'every switch on the page belongs to the flow group');
     const saved=[];h.w.addEventListener('message',event=>{if(event.data?.type==='jobs:website-saved')saved.push(event.origin||h.w.location.origin);});
     await tick();assert.deepEqual(saved,[],'reading the page reports nothing');
     switchNamed(h,'自动关闭已结束页面').click();
@@ -218,6 +218,20 @@ test('settings group every switch and entry by purpose, with automatic closing b
     assert.deepEqual((await siteMenu(h)).map(node=>node.textContent),['设置','退出登录'],'退出登录 moved into the site menu');
     assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),[],'the plain settings address does not jump to a group');
     await tick();assert.equal(saved.length,1,'one saved change tells the extension once');
+    assert.deepEqual(h.errors,[]);
+  }finally{h.dom.window.close();}
+});
+test('long-form draft review is opt-in and independent of automatic navigation',async()=>{
+  const h=await fixture('/settings/flow',true,false,undefined,{autofillSettings:{autoClickNextPage:true,autoSubmit:false}});
+  try{
+    const toggle=()=>switchNamed(h,'AI 长文本免审');
+    assert.equal(toggle().checked,false);
+    for(const enabled of [true,false]){
+      toggle().click();
+      await until(()=>h.docs.settings.value.autofillSettings.autoApproveLongDrafts===enabled && toggle().checked===enabled);
+      assert.equal(h.docs.settings.value.autofillSettings.autoClickNextPage,true);
+      assert.equal(h.docs.settings.value.autofillSettings.autoSubmit,false);
+    }
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });
@@ -248,7 +262,7 @@ test('a registered platform switch appears in its own group and writes the same 
   assert.match(platformBundle,/fixturePlatformFlow/);
   const h=await fixture('/settings/platforms',true,false,undefined,{autofillSettings:{autoClickNextPage:true}},{bundle:platformBundle});
   try{
-    await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===5);
+    await until(()=>h.w.document.querySelectorAll('[role="switch"]').length===6);
     assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-platforms:平台','settings-connection:连接与诊断']);
     assert.deepEqual(h.scrolled.filter(id=>id.startsWith('settings-')),['settings-platforms']);
     const control=h.w.document.getElementById('settings-platforms').querySelector('[role="switch"]');
