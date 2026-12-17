@@ -6,7 +6,7 @@ import type { Profile } from "./profile-types";
 import type { ProfileSnapshot, ProfileTag } from "./profile-choice";
 export type { Profile, ApplicationDetails } from "./profile-types";
 export type Application = {
-  ranking_snapshot?: { tier: number; fit_tier?: number } | null;
+  ranking_snapshot?: { tier: number } | null;
   kind?: 'newgrad' | 'internship' | 'unknown';
   job_id?: string;
   job?: {

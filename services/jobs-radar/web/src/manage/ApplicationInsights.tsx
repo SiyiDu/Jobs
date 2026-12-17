@@ -49,12 +49,12 @@ export function ApplicationInsights({ rows }: { rows: Application[] }) {
       </div>
       <details className="overflow-x-auto text-sm">
         <summary className="cursor-pointer font-medium">按投递时档位比较 14 天和 30 天内的推进</summary>
-        <p className="my-2 text-muted">仅比较同时记录两种档位、已满观察期的申请。每格为推进数 / 样本数、推进率和 95% 区间。无可比样本显示 —。</p>
-        <table className="w-full text-left tabular-nums" aria-label="双档位记录的有效推进率">
-          <thead><tr><th>观察期</th><th>档位</th><th>原排序</th><th>职责优先</th></tr></thead>
+        <p className="my-2 text-muted">仅统计有档位记录且已满观察期的申请。历史档位按当时的规则保留。每格为推进数 / 样本数、推进率和 95% 区间。无可比样本显示 —。</p>
+        <table className="w-full text-left tabular-nums" aria-label="按投递时档位统计的推进率">
+          <thead><tr><th>观察期</th><th>档位</th><th>推进率</th></tr></thead>
           <tbody>{data.windows.map(({ days, rates }) => rates.map((r,i) =>
             <tr key={days+"-"+i} className="border-b border-separator">
-              <td className="py-2">{days} 天</td><td>{i+1}</td><td>{rate(r.tier)}</td><td>{rate(r.fit_tier)}</td>
+              <td className="py-2">{days} 天</td><td>{i+1}</td><td>{rate(r)}</td>
             </tr>))}</tbody>
         </table>
       </details>

@@ -49,7 +49,7 @@ const recentText = (job: Job) =>
 const h1bText = ({ company_h1b: h1b }: Job) => {
   if (!h1b) return null;
   const years = `FY${h1b.years[0]}–${h1b.years[1]}`;
-  if (!h1b.approvals) return `H-1B：${years} 未找到获批记录，排在本档最后`;
+  if (!h1b.approvals) return `H-1B：${years} 未找到获批记录，同类岗位中靠后`;
   return h1b.new_hires
     ? `H-1B：${years} 新聘获批 ${h1b.new_hires} 份（${h1b.employer}）`
     : `H-1B：${years} 无新聘，续签等获批 ${h1b.approvals} 份（${h1b.employer}）`;
@@ -62,7 +62,8 @@ function TierBadge({ job }: { job: Job }) {
       variant="soft"
       color={job.tier === 1 ? "accent" : "default"}
       className="job-badge"
-      title={[job.fit_reason, job.analysis, directionText(job), h1bText(job), ...job.tier_reasons.map((r) => r.label)]
+      title={[job.rank_reason, job.analysis, directionText(job), h1bText(job),
+        ...job.tier_reasons.map((r) => r.label).filter(label => label !== job.rank_reason)]
         .filter(Boolean)
         .join("\n")}
     >
@@ -97,7 +98,7 @@ export function JobTable({
   undoSubmission,
   open,
 }: {
-  data: { jobs: Job[]; ranking: "classic" | "fit" };
+  data: { jobs: Job[] };
   trash: boolean;
   kind: JobKind;
   saving: boolean;
@@ -187,7 +188,7 @@ export function JobTable({
           {job.tier_reasons.map((r) => r.label).join("；")}
         </span>
       ) : (
-        [salaryText(job.salary), job.tier === 3 || data.ranking === "fit" ? job.fit_reason : null,
+        [salaryText(job.salary), job.general_hire ? "General Hire" : job.tier === 3 ? job.rank_reason : null,
          job.analysis !== "已分析" ? job.analysis : null].filter(Boolean).join(" · ") || undefined
       ),
       onOpen: () => setDetail(job),
@@ -292,12 +293,10 @@ export function JobTable({
                     <>
                       <dt className="text-muted">档位</dt>
                       <dd>
-                        {detail.fit_tier ? <>
-                          原排序{tierNames[detail.classic_tier]} · 职责优先{tierNames[detail.fit_tier]}
-                          <span className="block">{detail.fit_reason} · {detail.analysis}</span>
-                          {detail.work_quote && <q className="block text-muted">{detail.work_quote}</q>}
-                          {detail.retry_after && <span className="block text-muted">可重试时间 {new Date(detail.retry_after * 1000).toLocaleString("zh-CN")}</span>}
-                        </> : tierNames[detail.tier]}
+                        {tierNames[detail.tier]}{detail.general_hire && " · General Hire"}
+                        <span className="block">{detail.rank_reason} · {detail.analysis}</span>
+                        {detail.work_quote && <q className="block text-muted">{detail.work_quote}</q>}
+                        {detail.retry_after && <span className="block text-muted">可重试时间 {new Date(detail.retry_after * 1000).toLocaleString("zh-CN")}</span>}
                         <span className="block text-muted">{directionText(detail)}</span>
                         {h1bText(detail) && (
                           <span className="block text-muted">{h1bText(detail)}</span>

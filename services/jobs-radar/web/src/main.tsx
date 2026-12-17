@@ -18,7 +18,7 @@ import { DateWindowFilter } from "./DateWindowFilter";
 import { readBoardPosition, saveBoardPosition } from "./view-preferences";
 import { addedRange } from "./date-window";
 import { readBoardFilters, saveBoardFilters } from "./board-filters";
-import { BoardSummary, Ranking } from "./BoardSummary";
+import { BoardSummary, WeeklySummary } from "./BoardSummary";
 import { ListState, PageSpinner } from "./ListState";
 import {
   weekRemovalParams,
@@ -48,9 +48,8 @@ export function JobsBoard({
 }: BoardProps) {
   const kindRef = useRef(kind);
   kindRef.current = kind;
-  const sortKey = "jobs:ranking:" + kind;
-  const [ranking, setRanking] = useState(() => localStorage.getItem(sortKey) === "fit" ? "fit" : "classic");
-  const [place, setPlace] = useState(() => localStorage.getItem(sortKey + ":location") || "");
+  const locationKey = "jobs:ranking:" + kind + ":location";
+  const [place, setPlace] = useState(() => localStorage.getItem(locationKey) || "");
   const [data, setData] = useState<Listing | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -95,7 +94,7 @@ export function JobsBoard({
     const { added_date, ...rest } = filters;
     const params = new URLSearchParams({
       ...rest,
-      ...(!trash && { ranking, preferred_location: place }),
+      ...(!trash && { preferred_location: place }),
       ...addedRange(trash ? "" : added_date),
       page: String(filters.page),
       kind,
@@ -129,7 +128,7 @@ export function JobsBoard({
     } finally {
       if (current()) setBusy(false);
     }
-  }, [filters, kind, loader, trash, weekOnly, onTotal, ranking, place]);
+  }, [filters, kind, loader, trash, weekOnly, onTotal, place]);
   // The address can switch between all deletions and this week's automatic
   // ones (an edited URL or a bookmark) without remounting the deleted view.
   useEffect(() => {
@@ -355,10 +354,8 @@ export function JobsBoard({
             totals={stale ? <span className="text-warning">部分来源待更新</span> : null}
             filters={<>{kindFilter}{navigation}{!trash && (
               <>
-              <Ranking kind={kind} ranking={ranking} place={place} onChange={(value, location) => {
-                localStorage.setItem(sortKey, value);
-                localStorage.setItem(sortKey + ":location", location);
-                setRanking(value);
+              <WeeklySummary kind={kind} place={place} onChange={(location) => {
+                localStorage.setItem(locationKey, location);
                 setPlace(location);
                 setFilters(f => ({ ...f, page: 1 }));
               }}/>

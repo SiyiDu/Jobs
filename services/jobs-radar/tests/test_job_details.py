@@ -209,7 +209,7 @@ def details(store):
         return {r['url']: r for r in c.execute('SELECT * FROM job_details')}
 
 
-def test_fit_and_classic_rank_the_same_page_pool_without_losing_the_duties(tmp_path):
+def test_software_specialties_share_one_tier_across_pages_and_weekly_counts(tmp_path):
     store = seed(tmp_path, [GH + '1', GH + '2'])
     quote = 'design backend services'
     with client_for({api(i): {'content': POSTING} for i in (1,2)}, []) as web, model_for(
@@ -219,11 +219,10 @@ def test_fit_and_classic_rank_the_same_page_pool_without_losing_the_duties(tmp_p
         c.execute("""UPDATE job_details SET facts=json_set(facts,'$.focus','frontend') WHERE url=?""", (GH+'1',))
     board = Board(store)
     assert [r['tier'] for r in board.list()['jobs']] == [2, 2]
-    fit = board.list(ranking='fit')['jobs']
-    assert [(r['tier'], r['analysis']) for r in fit] == [(1, '已分析'), (3, '已分析')]
-    assert fit[0]['apply_url'] == GH+'2' and fit[1]['fit_reason'] == '前端为主'
-    assert [board.list(ranking='fit', page_size=1, page=i)['jobs'][0]['id'] for i in (1,2)] == [r['id'] for r in fit]
-    assert board.list(view='week')['tiers'] == {'classic': [0,2,0], 'fit': [1,0,1]}
+    jobs = board.list()['jobs']
+    assert all(r['analysis'] == '已分析' and r['work_quote'] == quote for r in jobs)
+    assert [board.list(page_size=1, page=i)['jobs'][0]['id'] for i in (1,2)] == [r['id'] for r in jobs]
+    assert board.list(view='week')['tiers'] == [0,2,0]
 
 
 def test_each_posting_is_read_once_and_cited_facts_rank_the_role(tmp_path):
@@ -484,22 +483,22 @@ def test_reopening_does_not_rank_a_changed_or_unavailable_posting_from_old_dutie
     with client_for({api(1): {'content': POSTING}}) as web, model_for(item(
             primary_work='software', primary_work_quote='design backend services', focus='backend')) as ai:
         run(store, client=web, model_client=ai)
-        assert board.list(view='week')['tiers']['fit'] == [1, 0, 0]
+        assert board.list(view='week')['tiers'] == [0, 1, 0]
         store.ingest('simplify:newgrad', [dict(job, active=False)], 'closed')
         run(store, client=web, model_client=ai)
     store.ingest('simplify:newgrad', [job], 'reopened')
-    quote = 'build user interfaces'
+    quote = 'conduct scientific research'
     with client_for({api(1): 503 if failed else {'content': 'You will ' + quote + '.'}}) as web, model_for(item(
-            primary_work='software', primary_work_quote=quote, focus='frontend')) as ai:
+            primary_work='ai_ml', primary_work_quote=quote, focus='research')) as ai:
         result = run(store, client=web, model_client=ai)
-    current = board.list(ranking='fit')['jobs'][0]
+    current = board.list()['jobs'][0]
     if failed:
         assert current['analysis'] == '待重试' and current['retry_after'] and not current.get('work_quote')
         assert details(store)[GH + '1']['attempts'] == 1
-        assert board.list(view='week')['tiers']['fit'] == [0, 1, 0]
+        assert board.list(view='week')['tiers'] == [0, 1, 0]
     else:
         assert result['extracted'] == 1 and current['work_quote'] == quote
-        assert board.list(view='week')['tiers']['fit'] == [0, 0, 1]
+        assert board.list(view='week')['tiers'] == [0, 0, 1]
 
 
 def test_a_failed_run_is_reported_under_its_own_name():

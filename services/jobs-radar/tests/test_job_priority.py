@@ -3,7 +3,7 @@ import json
 import pytest
 
 from jobs_radar.company_directions import TARGET_SHARE
-from jobs_radar.job_priority import CROWDED_COMPANY, order, priority, salary
+from jobs_radar.job_priority import CROWDED_COMPANY, general_title, order, priority, salary
 
 
 def facts(**values):
@@ -27,7 +27,7 @@ UNJUDGED = (None, None)
 
 
 def rank(title='Software Engineer', family='software', company=FINTECH, kind='newgrad', kept=0, posting=None, started=0, level='new_grad'):
-    return priority(kind, title, level, family, *company, kept, started, posting)
+    return priority(kind, title, level, family, company[1], kept, started, posting)[:2]
 
 
 @pytest.mark.parametrize('level,company,family,kind,title,expected', [
@@ -46,7 +46,7 @@ def rank(title='Software Engineer', family='software', company=FINTECH, kind='ne
     (None, FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
     ('unspecified', FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
     ('mid', FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
-    ('new_grad', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer', 3),
+    ('new_grad', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer', 2),
     ('junior', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer I', 3),
     (None, FINTECH, 'hardware', 'internship', 'Firmware Intern', 3),
     ('new_grad', QUANT, 'software', 'newgrad', 'Quantitative Developer', 1),
@@ -58,15 +58,35 @@ def test_three_tiers_from_level_direction_and_work(level, company, family, kind,
     assert rank(title, family, company, kind, level=level)[0] == expected
 
 
-@pytest.mark.parametrize('focus,tier', [('ml_systems',1), ('agent_backend',1), ('backend',1),
-        ('applied_ml',2), ('frontend',3), ('retrieval',3), ('research',3)])
-def test_fit_refines_early_roles_only_and_preserves_eligibility(focus, tier):
-    from jobs_radar.job_priority import fit_tier
-    def scored(level='new_grad', **posting):
-        return fit_tier('newgrad','Test',level,'ai_ml',*ENTERPRISE,0,0,
-                        facts(primary_work='ai_ml', primary_work_quote='quoted duties', focus=focus, **posting))
-    assert scored() == tier
-    assert scored('junior') == scored(min_years=4) == scored(sponsorship='no_sponsorship') == 3
+@pytest.mark.parametrize('focus', ['frontend', 'retrieval', 'backend', 'agent_backend', 'unknown', None])
+def test_software_specialties_stay_together(focus):
+    posting = facts(primary_work='software', primary_work_quote='build software', focus=focus)
+    assert rank(title='Compiler Engineer', posting=posting)[0] == 1
+    assert rank(company=ENTERPRISE, posting=posting)[0] == 2
+    assert rank(family='ai_ml', posting=posting)[0] == 2
+
+
+@pytest.mark.parametrize('family,focus', [('software','ml_systems'), ('ai_ml','applied_ml'), ('ai_ml','unknown')])
+def test_ml_engineering_in_both_boards_keeps_research_and_eligibility_separate(family, focus):
+    def scored(level='new_grad', kind='newgrad', specialization=focus, **values):
+        return rank(level=level, kind=kind, posting=facts(primary_work=family, primary_work_quote='quoted work',
+                                                         focus=specialization, **values))[0]
+    assert scored() == scored(None, 'internship') == 2
+    assert scored(specialization='research') == scored('junior') == scored(min_years=4) == 3
+    assert scored(sponsorship='no_sponsorship') == 3
+
+
+def test_general_titles_earn_a_tie_break_only():
+    for title in ('Software Engineer, New Grad', '2027 General Hire', 'SWE Intern', 'Software Development Engineer',
+                  'Software Engineering Intern – Summer 2027', 'SDE I'):
+        assert general_title(title)
+    for title in ('Software Engineer - Graphics', 'Software Engineer, Infra', 'Machine Learning Engineer', 'Intern'):
+        assert not general_title(title)
+    for company, level, tier in ((FINTECH, 'new_grad', 1), (ENTERPRISE, 'new_grad', 2), (FINTECH, None, 3)):
+        score = priority('newgrad', 'Software Engineer', level, 'software', company[1], 0, 0, None)
+        assert score.tier == tier and score.general
+    assert order(1, 3, True) < order(2, 0, general=True)
+    assert order(2, 3, True, general=True) < order(2, 0)
 
 
 def test_the_target_directions_count_by_their_summed_probability():
@@ -86,7 +106,8 @@ def test_the_target_directions_count_by_their_summed_probability():
 def test_the_judged_family_and_never_the_title_wording_decides_software_work():
     for title in ('Software Engineer', 'Quantitative Developer', 'Machine Learning Engineer', 'Sales Associate'):
         assert rank(title, family='software')[0] == 1
-        for family in ('ai_ml', 'quant', 'qa_ops_support', 'hardware', 'unknown'):
+        assert rank(title, family='ai_ml')[0] == 2
+        for family in ('quant', 'qa_ops_support', 'hardware', 'unknown'):
             assert rank(title, family=family)[0] == 3
         tier, reasons = rank(title, family='data_engineering')
         assert tier == 3 and reasons == ({'label': '数据工程岗位', 'quote': title},)
@@ -108,7 +129,7 @@ def test_posting_evidence_makes_a_role_clearly_early_and_can_change_the_work():
     assert rank(level=None, posting=facts(**early))[0] == 1
     assert rank(level=None, company=ENTERPRISE, posting=facts(**early))[0] == 2
     assert rank(level='junior', posting=facts(**early))[0] == 1
-    assert rank(level=None, posting=facts(**early, primary_work='ai_ml', primary_work_quote='train models'))[0] == 3
+    assert rank(level=None, posting=facts(**early, primary_work='ai_ml', primary_work_quote='train models'))[0] == 2
     assert rank(level='new_grad', family='unknown', posting=facts(primary_work='software', primary_work_quote='build APIs'))[0] == 1
 
 
@@ -197,12 +218,12 @@ def test_ranking_properties_across_judgments_and_owner_history():
             assert kept or any(r['quote'] == 'Synthetic restriction' for r in reasons)
 
 
-def test_sort_key_is_order_equivalent_to_tier_then_h1b_then_crowding():
+def test_sort_key_is_order_equivalent_to_tier_then_general_then_h1b_then_crowding():
     from itertools import product
-    cases = list(product((1,2,3), (0, CROWDED_COMPANY-1,CROWDED_COMPANY,CROWDED_COMPANY+1), (False,True)))
+    cases = list(product((1,2,3), (0, CROWDED_COMPANY-1,CROWDED_COMPANY,CROWDED_COMPANY+1), (False,True), (False,True)))
     def specification(case):
-        tier,recent,no_h1b = case
-        return tier,no_h1b,recent >= CROWDED_COMPANY
+        tier,recent,no_h1b,general = case
+        return tier,not general,no_h1b,recent >= CROWDED_COMPANY
     for left,right in product(cases, repeat=2):
         assert (order(*left) < order(*right)) == (specification(left) < specification(right))
         assert (order(*left) == order(*right)) == (specification(left) == specification(right))

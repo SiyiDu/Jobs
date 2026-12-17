@@ -51,7 +51,7 @@ type Week = {
   unique: number;
   source_rows: number;
   destinations: Record<string, number>;
-  tiers: { classic: number[]; fit: number[] };
+  tiers: number[];
   analysis: Record<string, number>;
   third_reasons: Record<string, number>;
   sources: Record<string, number>;
@@ -62,11 +62,10 @@ const breakdown = (rows: Record<string, number>) => Object.entries(rows)
   .sort((a,b) => b[1] - a[1]).map(([k,n]) => k + " " + n).join(" · ") || "无";
 const when = (time: number) => new Date(time * 1000).toLocaleString("zh-CN");
 
-export function Ranking({ kind, ranking, place, onChange }: {
+export function WeeklySummary({ kind, place, onChange }: {
   kind: Kind;
-  ranking: string;
   place: string;
-  onChange: (value: string, location: string) => void;
+  onChange: (location: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [location, setLocation] = useState(place);
@@ -83,8 +82,8 @@ export function Ranking({ kind, ranking, place, onChange }: {
     return () => request.abort();
   }, [open, kind]);
   return <>
-    <Button size="sm" variant="secondary" aria-label="近七天与排序" onPress={() => { setLocation(place); setOpen(true); }}>
-      近 7 天 · {ranking === "fit" ? "职责优先" : "原排序"}
+    <Button size="sm" variant="secondary" aria-label="近七天概览" onPress={() => { setLocation(place); setOpen(true); }}>
+      近 7 天概览
     </Button>
     <Modal.Backdrop isOpen={open} onOpenChange={setOpen}>
       <Modal.Container scroll="inside">
@@ -95,32 +94,32 @@ export function Ranking({ kind, ranking, place, onChange }: {
             {data ? <>
               <p>来源记录 {data.source_rows} 条，去重后 {data.unique} 岗。以下统计含被筛选隐藏的岗位。</p>
               <p>{breakdown(data.destinations)}</p>
-              <table className="w-full text-left tabular-nums" aria-label="待投岗位分档对照">
-                <thead><tr>{["待投", "第一档", "第二档", "第三档"].map(h => <th key={h}>{h}</th>)}</tr></thead>
-                <tbody>{(["classic","fit"] as const).map(mode => <tr key={mode}>
-                  <th scope="row">{mode === "fit" ? "职责优先" : "原排序"}</th>
-                  {data.tiers[mode].map((n,i) => <td key={i}>{n}</td>)}
-                </tr>)}</tbody>
-              </table>
+              <p className="font-medium tabular-nums">
+                待投分档　第一档 {data.tiers[0]} · 第二档 {data.tiers[1]} · 第三档 {data.tiers[2]}
+              </p>
               <p>待投正文分析 · {breakdown(data.analysis)}</p>
               {data.oldest_pending && <p>最早等待处理的岗位收录于 {when(data.oldest_pending)}</p>}
-              <p>按职责排在第三档的原因 · {breakdown(data.third_reasons)}</p>
+              <p>第三档原因 · {breakdown(data.third_reasons)}</p>
               <details><summary className="cursor-pointer">来源组合与最近成功时间</summary>
                 <p>{breakdown(data.sources)}</p>
                 {data.health.map(s => <p key={s.stream}>{s.stream} · {s.last_success ? when(s.last_success) : "暂无记录"}{s.stale && " · 待更新"}</p>)}
               </details>
-            </> : <p role="status">{failed ? "近七天统计暂时不可用，仍可调整排序。" : "正在统计…"}</p>}
-            <p className="text-muted">原排序优先目标行业的软件岗。职责优先把训练、推理系统、智能体后端和平台开发放在前面。两种排序都保留资格提醒。</p>
+            </> : <p role="status">{failed ? "近七天统计暂时不可用，仍可调整地点偏好。" : "正在统计…"}</p>}
+            <div className="space-y-1 text-muted">
+              <p>应届和实习岗位按以下顺序排列，同档优先通用软件岗（General Hire）。</p>
+              <p>第一档 · 金融科技与支付、消费互联网、量化交易、AI 产品与基础设施公司的软件岗。</p>
+              <p>第二档 · 其他软件岗，以及机器学习工程和 ML Infra 岗位。</p>
+              <p>第三档 · 研究为主、应届依据不足、有资格或薪资提醒等其余岗位。</p>
+            </div>
             <TextField value={location} onChange={setLocation}>
               <Label>同等条件下优先的地点</Label>
               <Input maxLength={100} placeholder="可留空，按地点文字匹配" variant="secondary"/>
             </TextField>
           </Modal.Body>
           <Modal.Footer>
-            {["classic","fit"].map(mode => <Button key={mode} variant={ranking === mode ? "primary" : "secondary"}
-              onPress={() => { onChange(mode, location.trim()); setOpen(false); }}>
-              {mode === "fit" ? "按职责排序" : "用原排序"}
-            </Button>)}
+            <Button variant="primary" onPress={() => { onChange(location.trim()); setOpen(false); }}>
+              保存地点偏好
+            </Button>
           </Modal.Footer>
         </Modal.Dialog>
       </Modal.Container>

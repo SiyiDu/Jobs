@@ -13,7 +13,7 @@ from test_auth_mcp import ORIGIN, connect, rpc
 from test_store import observation
 
 
-def test_native_board_matches_web_membership_and_tiers_with_publication_order(tmp_path):
+def test_native_board_matches_web_membership_tiers_and_order(tmp_path):
     store = Store(tmp_path / 'schedule.sqlite')
     now = time.time()
 
@@ -82,10 +82,8 @@ def test_native_board_matches_web_membership_and_tiers_with_publication_order(tm
         assert {row['id']: row['tier'] for row in page['jobs']} == web_tiers
         assert set(web_tiers) == expected and page['total'] == len(expected)
         assert [web_tiers[ids[key]] for key in ('target','peer','unknown-one')] == [1, 2, 3]
-        assert [row['id'] for row in page['jobs']] == [
-            *sorted([ids['target'], ids['peer']]), ids['started'], ids['reopened'], ids['older'],
-            *sorted([ids['unknown-one'], ids['unknown-two']]),
-        ]
+        assert [row['id'] for row in page['jobs']] == [row['id'] for row in web['jobs']]
+        assert [row['tier'] for row in page['jobs']] == [1, 1, 2, 2, 2, 3, 3]
         assert page['jobs'][0]['apply_url'].startswith('https://example.org/fixture/')
         assert page['jobs'][0]['source_url'].startswith('https://example.org/list/')
         assert 'all_sources' not in page['jobs'][0] and 'application_detail' not in page['jobs'][0]
@@ -96,10 +94,11 @@ def test_native_board_matches_web_membership_and_tiers_with_publication_order(tm
         assert overview['destinations']['已尝试待确认'] == 2
         assert overview['destinations']['已删除'] == 1
         assert sum(overview['destinations'].values()) == overview['unique'] <= overview['source_rows']
-        assert sum(overview['analysis'].values()) == sum(overview['tiers']['fit']) == recent['total']
+        assert sum(overview['analysis'].values()) == sum(overview['tiers']) == recent['total']
         assert listing(weekly=True, limit=1)['week']['tiers'] == overview['tiers']
         assert listing(added_since=now+100)['total'] == 0
-        assert call(cursor=listing(limit=1)['next_cursor'], ranking='fit')['isError']
+        assert 'ranking' not in tool['inputSchema']['properties']
+        assert call(cursor=listing(limit=1)['next_cursor'], added_since=now)['isError']
         started = listing(tiers=[2, 1, 1], status='started')['jobs']
         assert [(row['id'], row['status'], row['started']) for row in started] == [
             (ids['started'], 'needs_input', True), (ids['reopened'], 'not_started', True),
@@ -124,10 +123,11 @@ def test_native_board_matches_web_membership_and_tiers_with_publication_order(tm
         assert visited == [row['id'] for row in page['jobs']]
 
 
-def test_unfiltered_schedule_equals_union_of_all_tiers_in_publication_order(tmp_path, monkeypatch):
+def test_unfiltered_schedule_equals_union_of_all_tiers_in_board_order(tmp_path):
     from jobs_radar import board_query
     store = Store(tmp_path/'tiers.sqlite')
-    rows = [{**observation(url=f'https://example.org/{i}'), 'source_id': str(i), 'posted_at': None if i % 3 == 0 else 100 + i % 2}
+    titles = ['Software Engineer', 'Machine Learning Engineer', 'Other', 'Software Engineer, Graphics']
+    rows = [{**observation(url=f'https://example.org/{i}', company='Fixture Payments'), 'title': titles[i % 4], 'source_id': str(i), 'posted_at': None if i % 3 == 0 else 100 + i % 2}
             for i in range(11)]
     store.ingest('simplify:newgrad', rows, 'seed')
     def all_pages(tiers, limit):
@@ -141,14 +141,16 @@ def test_unfiltered_schedule_equals_union_of_all_tiers_in_publication_order(tmp_
                 assert len(jobs) == result['total']
                 return jobs
             assert len(jobs) < result['total']
-    # Use all three ranking outcomes so the SQL predicate is independently exercised.
-    monkeypatch.setattr(board_query, 'priority', lambda kind, title, *args: (1 + int(title) % 3, ()))
+    set_direction(store, 'Fixture Payments', 'fintech_payments', 0)
+    judge_families(store, {titles[1]: 'ai_ml', titles[2]: 'unknown'})
     with store.connect(True) as c:
-        for i, row in enumerate(c.execute('SELECT rowid FROM board_jobs ORDER BY job_id').fetchall()):
-            c.execute('UPDATE board_jobs SET title=? WHERE rowid=?', (str(i),row[0]))
+        c.executemany("INSERT INTO decisions VALUES('title_level',?,?,'new_grad',0.99,0)",
+                      [(title_levels.POLICY, t) for t in titles])
     parts = [job for tier in (1,2,3) for job in all_pages([tier], 2)]
     assert {job['tier'] for job in parts} == {1,2,3}
-    ordered = sorted(parts, key=lambda job: (job['posted_at'] is None, -(job['posted_at'] or 0), job['id']))
+    ordered = sorted(parts, key=lambda job: (job['tier'], job['title'] != titles[0], -job['added_at'], job['id']))
+    assert parts == ordered
+    assert [job['id'] for job in ordered] == [job['id'] for job in Board(store).list()['jobs']]
     for tiers in (None, [1,2,3], [3,1,3,2]):
         for limit in (1,3,11):
             assert all_pages(tiers,limit) == ordered

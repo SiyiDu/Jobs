@@ -82,15 +82,12 @@ data_engineering, qa_ops_support, hardware, unknown), each described by the work
 it covers. Software engineers and developers at trading or quantitative firms are
 software; quantitative researchers and traders are quant. The answers are stored
 in `decisions` (judgment `role_family`); the board index keeps each role's
-distinct source titles in `board_source_titles`. The board query makes a role
-software when any of its source titles is judged most likely software, at any
-confidence: a wrong software reading only lifts a role the owner still reviews,
-while a missed one sinks to tier 3. Otherwise the role has the family its
-confident source titles name: those judged with at least
-`title_families.THRESHOLD` (0.7) confidence into a family other than unknown.
-Titles not yet judged, refused or judged unknown abstain. Confident titles that
-name different families, or no confident title, leave the role unknown. A deep review's duties (`job_role_family`) come first,
-then this judgment; ranking puts the posting's stated primary work before both.
+distinct source titles in `board_source_titles`. A software judgment counts at
+any confidence. Otherwise a single family reaching `title_families.THRESHOLD`
+(0.7) wins. Conflicting confident titles stay unknown. When no family clears
+the threshold, a leading ML judgment still counts. Unjudged titles, refusals
+and unknown answers abstain. A deep review's duties override the title family.
+Quoted posting facts refine the work while preserving ML engineering evidence.
 No code reads title wording to decide the work. Changing the judgment's wording
 asks every title again. `deploy/verify_role_families.py --live` compares it with
 `deploy/fixtures/role-families.json`.
@@ -208,7 +205,7 @@ is removed and the rule's earlier removals are reopened for screening.
 removal would delete now: each role's job ID, kind, company, title, posting URL,
 reason, quote, confirmation and confidence, with `would_remove` and the counts.
 
-`job_priority.py` reports two rankings for the same eligible pool. Both require
+`job_priority.py` orders one waiting list. The first two tiers require
 an internship, an intern/new_grad title judgment or a quoted early-career fact.
 A junior title alone does not qualify. Cautions include an explicit sponsorship,
 citizenship or clearance restriction, more than two years of required full-time
@@ -216,22 +213,24 @@ experience on the bachelor's path, seniority, data engineering and a full-time
 maximum below `SALARY_FLOOR`. Manual keeps ignore cautions. Started roles keep
 their uncautioned rank. Ranking never removes a role.
 
-| Ranking | Tier 1 | Tier 2 | Tier 3 |
-| --- | --- | --- | --- |
-| classic (default) | Software at a target company | Other software | Remaining roles and cautions |
-| fit | ML infrastructure, agent backends, backend or platform engineering | Other software and applied or unspecified ML | Frontend, retrieval, research, remaining roles and cautions |
+1. Software roles in the four target sectors (fintech and payments, consumer
+   internet, quantitative trading, AI products and infrastructure). Their
+   combined company probability must reach `TARGET_SHARE`.
+2. Other software roles and ML engineering, including applied ML and ML systems.
+   ML evidence can come from the role family or the posting.
+3. Remaining roles, including cited research, missing early-career evidence
+   and unstarted roles with cautions.
 
-Classic uses the company's summed target probability (`TARGET_SHARE`). Fit
-refines the posting's primary work only from its cited duty passage. Older
-postings retain their facts while awaiting the new extraction policy. Each batch
-reserves one slot per eight for older pending postings. The board orders within
-tiers by sponsorship history and recent applications, then optional location,
-discovery time and ID. Native schedules use publication time and ID. The
-`added_since` filter always uses discovery time.
+Software specialties share the same industry rules. Generic software titles
+and General Hire come first within each tier. Unfamiliar titles get no bonus
+and keep their tier. Then come sponsorship history, recent applications,
+optional web location preference, discovery time (newest first) and job ID.
+The native schedule uses the same default order and pages by that key.
+The `added_since` filter uses discovery time.
 
 `view=week` and the first native page with `weekly=true` summarize seven rolling
 days by kind, before personal filters. Each board ID has one destination.
-Analysis status and source combinations describe only waiting jobs. Application
-counts use ledger entries. The first ranking snapshot preserves both scores for
-the 14/30-day comparison. Only applications with paired scores and sufficient
-observation time enter each window. Automatic assessments do not count.
+Analysis status and source combinations describe only waiting jobs. The first
+application snapshot keeps its original tier and policy. The 14/30-day rates
+use recorded tiers for applications with a full observation window and timed
+advancement if any. Automatic assessments do not count.

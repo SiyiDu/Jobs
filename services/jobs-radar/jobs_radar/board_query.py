@@ -6,7 +6,7 @@ import math
 import time
 
 from .application_progress import job_progress_value
-from .job_priority import comparison, fit_tier, order, parse, priority, recent_by_company, salary
+from .job_priority import TIER_WIDTH, order, parse, priority, ranking, recent_by_company, salary
 from .job_details import MAX_ATTEMPTS, POLICY, RETRY_AFTER
 from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
@@ -53,7 +53,7 @@ BASE = f"""WITH board AS (
 
 # A role already started keeps its place in the list whatever its cautions say.
 STARTED = "(status!='not_started' OR application_version>0)"
-PRIORITY_ARGS = (f'kind,title,title_level,role_family,company_direction,direction_probabilities,'
+PRIORITY_ARGS = (f'kind,title,title_level,role_family,direction_probabilities,'
                  f'manual_keep,{STARTED},job_facts')
 RANK = f'board_rank({PRIORITY_ARGS},company_key)'
 VISIBLE = ("coalesce(review_state,'')!='trash'",
@@ -68,7 +68,7 @@ def scope(kind, include_history=False, trash=False):
             + (" OR review_state='trash'" if trash else '') + ')', [kind])
 
 
-def hydrate(rows, c, *, public=False, recent=None, h1b=None, ranking='classic'):
+def hydrate(rows, c, *, public=False, recent=None, h1b=None):
     mailbox = authorized_mailbox(c,required=False)
     result = []
     for row in rows:
@@ -83,8 +83,8 @@ def hydrate(rows, c, *, public=False, recent=None, h1b=None, ranking='classic'):
             p=item['progress'];p['email_url']=email_url(p['message_id'],mailbox) if p['message_id'] else None
         if public:
             started=row['status']!='not_started' or row['application_version']>0
-            item.update(comparison(row, started))
-            item.update(tier=item[ranking+'_tier'], retry_after=row['retry_after'], salary=salary(row['job_facts']),
+            item.update(ranking(row, started))
+            item.update(retry_after=row['retry_after'], salary=salary(row['job_facts']),
                         work_quote=parse(row['job_facts']).get('primary_work_quote'),
                         company_direction=company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
                         company_recent_applications=(recent or {}).get(row['company_key'],0),
@@ -102,9 +102,9 @@ def ranking_snapshot(c, job_id, kind=None):
     row = c.execute(BASE+'SELECT * FROM board WHERE job_id=? ORDER BY kind=? DESC,active DESC,kind LIMIT 1',
                     [time.time(),job_id,kind]).fetchone()
     if row is None: return None
-    scores = comparison(row, False)
-    return {'tier':scores.pop('classic_tier'),'reasons':scores.pop('tier_reasons'), **scores,
-            'policy':'work-v1','kind':row['kind'],'recorded_at':time.time(),
+    scores = ranking(row, False)
+    return {'reasons':scores.pop('tier_reasons'), **scores,
+            'policy':'priority-v2','kind':row['kind'],'recorded_at':time.time(),
             'company_direction':company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
             'company_h1b':h1b_records.views(c,[row['company_key']]).get(row['company_key'])}
 
@@ -164,18 +164,18 @@ def week(c, kind, now):
         ) USING(job_id) WHERE kind=? AND added_at BETWEEN ? AND ? ORDER BY added_at DESC,job_id''',
         [now, json.dumps(held_jobs(c)), kind, *params, kind, since, now])
     destinations, analysis, reasons, sources = Counter(), Counter(), Counter(), Counter()
-    tiers = {'classic': [0,0,0], 'fit': [0,0,0]}
+    tiers = [0,0,0]
     total = 0
     oldest = None
     for row in rows:
         total += row['source_rows']
         destinations[row['destination']] += 1
         if row['destination'] != '待投': continue
-        scores = comparison(row, row['started'])
-        for key in tiers: tiers[key][scores[key+'_tier']-1] += 1
+        scores = ranking(row, row['started'])
+        tiers[scores['tier']-1] += 1
         analysis[row['analysis']] += 1
         sources[' + '.join(sorted(json.loads(row['payload'])['sources']))] += 1
-        if scores['fit_tier'] == 3: reasons[scores['fit_reason']] += 1
+        if scores['tier'] == 3: reasons[scores['rank_reason']] += 1
         if row['analysis'] in ('待读取','待重试','待提取','待更新') and not row['started']:
             oldest = row['added_at']
     health = [{k: s[k] for k in ('stream','stale','last_success')} for s in Store._source_health(c)
@@ -185,22 +185,28 @@ def week(c, kind, now):
                 sources=sources, oldest_pending=oldest, health=health)
 
 
-def tier_for(ranking):
-    if ranking == 'fit': return fit_tier
-    if ranking == 'classic': return lambda *args: priority(*args)[0]
-    raise ValueError('Unknown ranking')
+def register_rank(c, now):
+    recent = recent_by_company(c, now)
+    h1b = h1b_records.views(c)
+    no_h1b = h1b_records.last(h1b)
+
+    def rank(*args):
+        company = args[-1]
+        score = priority(*args[:-1])
+        return order(score.tier, recent.get(company, 0), company in no_h1b, score.general)
+
+    c.create_function('board_rank', 9, rank, deterministic=True)
+    return recent, h1b
 
 
-def schedule(store, *, kind, tiers, status, limit, cursor, ranking='classic', added_since=None, weekly=False):
-    """Compact projection of the active unsubmitted board, in publication order."""
+def schedule(store, *, kind, tiers, status, limit, cursor, added_since=None, weekly=False):
+    """Compact projection of the active unsubmitted board, in default board order."""
     if not 1 <= limit <= 100:
         raise ValueError('limit must be 1..100')
     tiers = [1, 2, 3] if tiers is None else sorted(set(tiers))
     if not tiers or any(tier not in {1, 2, 3} for tier in tiers):
         raise ValueError('Choose at least one tier from 1, 2, 3')
-    tier = tier_for(ranking)
-    query = [kind, tiers, status]
-    if ranking != 'classic' or added_since is not None: query.extend([ranking, added_since])
+    query = [kind, tiers, status, added_since]
     base, values = scope(kind)
     candidates = [base, *VISIBLE, UNSUBMITTED]
     if added_since is not None:
@@ -217,45 +223,41 @@ def schedule(store, *, kind, tiers, status, limit, cursor, ranking='classic', ad
 
     source = BASE + f''', ranked AS (
         SELECT job_id,status,{STARTED} AS started, payload,kind,title,title_level,role_family,
-               company_direction,direction_probabilities,manual_keep,job_facts,analysis,retry_after,
-               json_extract(payload,'$.posted_at') AS posted_at,
-               board_tier({PRIORITY_ARGS}) AS tier
+               direction_probabilities,manual_keep,job_facts,analysis,retry_after,added_at,{RANK} AS sort_key
         FROM board WHERE {' AND '.join(candidates)}
     ) '''
     # Every priority is in 1..3. Counting an unfiltered board needs no title or posting judgment.
     tier_filter = tiers if len(tiers) < 3 else []
-    selected_tiers = 'tier IN (' + ','.join('?' for _ in tier_filter) + ')' if tier_filter else '1'
+    selected_tiers = f'(sort_key / {TIER_WIDTH}) IN (' + ','.join('?' for _ in tier_filter) + ')' if tier_filter else '1'
     after, seek = '', []
     if cursor is not None:
-        posted, job_id = schedule_anchor(cursor, query)
-        if posted is None:
-            after, seek = ' AND posted_at IS NULL AND job_id>?', [job_id]
-        else:
-            after = ' AND (posted_at IS NULL OR posted_at<? OR (posted_at=? AND job_id>?))'
-            seek = [posted, posted, job_id]
+        key, added, job_id = schedule_anchor(cursor, query)
+        after = ' AND (sort_key,-added_at,job_id) > (?,?,?)'
+        seek = [key, -added, job_id]
     with store.connect(board_snapshot=True) as c:
-        params = [time.time(), *values, json.dumps(held_jobs(c)), *tier_filter]
-        c.create_function('board_tier', 9, tier, deterministic=True)
+        now = time.time()
+        params = [now, *values, json.dumps(held_jobs(c)), *tier_filter]
+        register_rank(c, now)
         if tier_filter:
             total = c.execute(source + 'SELECT count(*) FROM ranked WHERE ' + selected_tiers, params).fetchone()[0]
         else:
             total = c.execute(MEMBERS + 'SELECT count(*) FROM board WHERE ' + ' AND '.join(candidates), params[1:]).fetchone()[0]
         rows = c.execute(source + 'SELECT * FROM ranked WHERE ' + selected_tiers + after
-                         + ' ORDER BY posted_at DESC,job_id LIMIT ?', [*params, *seek, limit + 1]).fetchall()
-        summary = week(c, kind, time.time()) if weekly and not cursor else None
+                         + ' ORDER BY sort_key,added_at DESC,job_id LIMIT ?', [*params, *seek, limit + 1]).fetchall()
+        summary = week(c, kind, now) if weekly and not cursor else None
     jobs = []
     for row in rows[:limit]:
         payload = json.loads(row['payload'])
         jobs.append({**{key: payload[key] for key in ('id','kind','title','company','locations','apply_url','source_url','posted_at','added_at')},
-                     **comparison(row, row['started']), 'retry_after': row['retry_after'],
-                     'tier': row['tier'], 'status': row['status'], 'started': bool(row['started'])})
+                     **ranking(row, row['started']), 'retry_after': row['retry_after'],
+                     'status': row['status'], 'started': bool(row['started'])})
     next_cursor = None
     if len(rows) > limit:
-        last = jobs[-1]
-        anchor = json.dumps([query, last['posted_at'], last['id']], separators=(',', ':')).encode()
+        last = rows[limit-1]
+        anchor = json.dumps([query, last['sort_key'], last['added_at'], last['job_id']], separators=(',', ':')).encode()
         next_cursor = base64.urlsafe_b64encode(anchor).decode('ascii')
-    return {'jobs': jobs, 'total': total, 'next_cursor': next_cursor, 'ranking': ranking,
-            'order': 'posted_at desc, job_id', 'added_since': added_since, 'tiers': tiers, 'status': status,
+    return {'jobs': jobs, 'total': total, 'next_cursor': next_cursor,
+            'order': 'tier, general_hire desc, company, added_at desc, job_id', 'added_since': added_since, 'tiers': tiers, 'status': status,
             **({'week': summary} if summary else {})}
 
 
@@ -263,20 +265,20 @@ def schedule_anchor(cursor, query):
     try:
         if len(cursor) > 256:
             raise ValueError
-        saved_query, posted, job_id = json.loads(base64.b64decode(cursor, altchars=b'-_', validate=True))
+        saved_query, key, added, job_id = json.loads(base64.b64decode(cursor, altchars=b'-_', validate=True))
         if (saved_query != query or not isinstance(job_id, str) or not 1 <= len(job_id) <= 64
-                or posted is not None and (type(posted) not in {int, float} or not math.isfinite(posted))):
+                or type(key) is not int or key // TIER_WIDTH not in query[1]
+                or type(added) not in {int, float} or not math.isfinite(added) or added < 0):
             raise ValueError
     except (ValueError, TypeError, OverflowError, RecursionError):
         raise ValueError('Use next_cursor from the same board query') from None
-    return posted, job_id
+    return key, added, job_id
 
 
 def listing(store, *, kind, view, status, text,
             page, page_size, added_since, added_before,
             excluded_companies,
-            removal='', removed_since=None, count_only=False, ranking='classic', preferred_location=''):
-    tier = tier_for(ranking)
+            removal='', removed_since=None, count_only=False, preferred_location=''):
     if len(preferred_location) > 100: raise ValueError('Preferred location too long')
     now = time.time()
     base, values = scope(kind,view=='jobs' and status not in {'not_started','recent','unsubmitted'},view=='trash')
@@ -311,14 +313,7 @@ def listing(store, *, kind, view, status, text,
             application_counts[row['status']]=row['n']
         result = {'total':sum(row['n'] for row in totals),'application_counts':application_counts}
         if count_only: return result
-        recent = recent_by_company(c, now)
-        h1b = h1b_records.views(c)
-        no_h1b = h1b_records.last(h1b)
-        def rank(*args):
-            company = args[-1]
-            return order(tier(*args[:-1]),
-                         recent.get(company, 0), company in no_h1b)
-        c.create_function('board_rank',10,rank,deterministic=True)
+        recent, h1b = register_rank(c, now)
         tie = ''
         if ranked and preferred_location.strip():
             tie = '(instr(location_search,?)>0) DESC,'
@@ -327,7 +322,7 @@ def listing(store, *, kind, view, status, text,
                     else (RANK+','+tie if ranked else '')+'added_at DESC,job_id')
         selected = c.execute(BASE+'SELECT * FROM board WHERE '+candidates+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',
                              [*params,page_size,(page-1)*page_size]).fetchall()
-        result.update(jobs=hydrate(selected,c,public=True,recent=recent,h1b=h1b,ranking=ranking),
-                      page=page,page_size=page_size,ranking=ranking,order=('tier, company, '+('location, ' if tie else '')
+        result.update(jobs=hydrate(selected,c,public=True,recent=recent,h1b=h1b),
+                      page=page,page_size=page_size,order=('tier, general_hire desc, company, '+('location, ' if tie else '')
                       if ranked else '')+('reviewed_at desc' if view=='trash' else 'added_at desc')+', job_id')
     return result

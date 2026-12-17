@@ -1,7 +1,7 @@
-"""Two views of the same board. Only quoted duties refine a role's family.
-A preference never removes a role or overrides an unstarted role's cautions."""
+"""One waiting list. Priority affects order only, never membership."""
 import json
 from functools import lru_cache
+from typing import NamedTuple
 
 from . import company_directions
 from .intern_companies import normalize_company
@@ -14,6 +14,7 @@ MAX_YEARS = 2
 ANNUAL = {'year': 1, 'month': 12}
 RECENT_DAYS = 30
 CROWDED_COMPANY = 3
+TIER_WIDTH = 8  # Three binary tie-breaks.
 
 # Posting sponsorship facts that are cautions, with their labels.
 SPONSORSHIP_CAUTIONS = {'no_sponsorship': 'JD 写明不担保', 'citizen_or_clearance': 'JD 要求公民身份或安全许可'}
@@ -45,59 +46,62 @@ def cautions(kind, title, level, family, facts):
     return found
 
 
-# Use the existing duties quote for both the broad family and its specialization.
-FOCUS = {'ml_systems': '训练或推理系统', 'agent_backend': '智能体后端', 'backend': '后端或平台工程',
-         'applied_ml': '应用机器学习', 'frontend': '前端为主', 'retrieval': '检索为主', 'research': '研究为主'}
+# A general title earns a tie-break only. Unrecognized wording never changes a tier.
+GENERAL_WORDS = set("""software developer development engineer engineering swe sde programmer general generalist hire
+    new grad newgrad graduate graduates university campus college early career entry level junior associate i intern internship
+    summer fall winter spring co op program us usa united states""".split())
+
+
+def general_title(title):
+    words = ''.join(ch if ch.isalpha() else ' ' for ch in title.casefold()).split()
+    if ' general hire ' in ' ' + ' '.join(words) + ' ':
+        return True
+    roles = {'software', 'swe', 'sde', 'developer', 'programmer', 'generalist'}
+    return GENERAL_WORDS.issuperset(words) and not roles.isdisjoint(words)
+
+
+class Priority(NamedTuple):
+    tier: int
+    reasons: tuple
+    reason: str
+    family: str
+    general: bool
 
 
 @lru_cache(maxsize=20000)
-def _rank(kind, title, level, role_family, direction, probabilities, kept, started, facts_text):
+def priority(kind, title, level, role_family, probabilities, kept, started, facts_text):
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
     found = () if kept else tuple(cautions(kind, title, level, family, facts))
-    early = early_title(kind, level) or facts.get('early_career')
-    focus = facts.get('focus') if work in ('ai_ml', 'software') and facts.get('primary_work_quote') else None
-    classic = 3
+    focus = facts.get('focus') if facts.get('primary_work_quote') else None
+    ml = 'ai_ml' in (role_family, family) or focus in ('ml_systems', 'applied_ml')
+    general = family == 'software' and not ml and focus != 'research' and general_title(title)
     if found and not started:
-        fit, reason = 3, found[0]['label']
-    elif not early:
-        fit, reason = 3, '尚无应届或实习依据'
-    elif family not in ('software', 'ai_ml'):
-        fit, reason = 3, '职责待确认' if family == 'unknown' else '非软件或机器学习方向'
-    else:
-        if family == 'software':
-            classic = 1 if company_directions.is_target(probabilities) else 2
-        if focus in ('ml_systems', 'agent_backend', 'backend'):
-            fit = 1
-        elif focus in ('frontend', 'retrieval', 'research'):
-            fit = 3
-        else:
-            fit = 2
-        reason = FOCUS.get(focus, '机器学习方向待细分' if family == 'ai_ml' else '通用软件开发')
-    return classic, found, fit, reason, family
+        return Priority(3, found, found[0]['label'], family, general)
+    if not (early_title(kind, level) or facts.get('early_career')):
+        return Priority(3, found, '尚无应届或实习依据', family, general)
+    if family not in ('software', 'ai_ml'):
+        reason = '岗位方向待确认' if family == 'unknown' else '非软件或机器学习方向'
+        return Priority(3, found, reason, family, False)
+    if focus == 'research':
+        return Priority(3, found, '研究为主', family, False)
+    if ml:
+        return Priority(2, found, '机器学习工程', family, False)
+    target = company_directions.is_target(probabilities)
+    return Priority(1 if target else 2, found, '重点行业软件岗' if target else '软件开发', family, general)
 
 
-def priority(*args):
-    return _rank(*args)[:2]
+def ranking(row, started):
+    rank = priority(row['kind'], row['title'], row['title_level'], row['role_family'],
+                    row['direction_probabilities'], row['manual_keep'], started, row['job_facts'])
+    return dict(tier=rank.tier, tier_reasons=list(rank.reasons), rank_reason=rank.reason,
+                primary_work=rank.family, general_hire=rank.general, analysis=row['analysis'])
 
 
-def fit_tier(*args):
-    return _rank(*args)[2]
-
-
-def comparison(row, started):
-    classic, reasons, fit, reason, family = _rank(
-        row['kind'], row['title'], row['title_level'], row['role_family'], row['company_direction'],
-        row['direction_probabilities'], row['manual_keep'], started, row['job_facts'])
-    return dict(classic_tier=classic, fit_tier=fit, fit_reason=reason, primary_work=family,
-                tier_reasons=list(reasons), analysis=row['analysis'])
-
-
-def order(tier, recent, no_h1b=False):
-    """Sort key: tier, then roles at a company without an approved H-1B petition
-    (h1b_records) last, and within each, roles at a crowded company last."""
-    return tier * 4 + (2 if no_h1b else 0) + (1 if recent >= CROWDED_COMPANY else 0)
+def order(tier, recent, no_h1b=False, general=False):
+    """Lexicographic order for SQLite: tier, general hire, H-1B history, crowding."""
+    return tier * TIER_WIDTH + 4 * (not general) + 2 * no_h1b + (recent >= CROWDED_COMPANY)
 
 
 def recent_by_company(c, now):

@@ -28,7 +28,7 @@ def fingerprint(sources):
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 # Older pages keep working until refreshed; ranking replaced these filters.
-RETIRED_FILTERS = {'region', 'compact', 'intern_companies', 'exclude_data_engineering',
+RETIRED_FILTERS = {'ranking', 'region', 'compact', 'intern_companies', 'exclude_data_engineering',
                    'company_filter', 'company_newgrad', 'company_internship'}
 
 
@@ -64,7 +64,7 @@ class Board:
     def list(self, *args, **filters):
         return self._listing(*args, **current(filters))
 
-    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, exclude_companies='', removal='', removed_since=None, count_only=False, ranking='classic', preferred_location=''):
+    def _listing(self, kind='newgrad', view='jobs', text='', status='not_started', page=1, page_size=50, added_since=None, added_before=None, exclude_companies='', removal='', removed_since=None, count_only=False, preferred_location=''):
         if len(exclude_companies)>1000: raise ValueError('Excluded company names are too long')
         excluded_companies={normalize_company(v) for v in re.split('[,，;；\n]',exclude_companies) if v.strip()}
         if len(excluded_companies)>20: raise ValueError('Use at most 20 excluded companies')
@@ -91,7 +91,7 @@ class Board:
             page=page,page_size=page_size,
             added_since=added_since,added_before=added_before,excluded_companies=excluded_companies,
             removal=removal,removed_since=removed_since,count_only=count_only,
-            ranking=ranking,preferred_location=preferred_location)
+            preferred_location=preferred_location)
         if count_only: return result
         result.update(rules=RULES,source_health=self.store.source_health())
         return result

@@ -14,7 +14,7 @@ company without a filed employer is looked up again when another year is
 loaded, and a changed judgment asks the model's companies again.
 
 A company whose filed employer has no approved petition in the WINDOW most
-recent loaded years, or that has no filed employer, comes last within its tier.
+recent loaded years, or that has no filed employer, comes last among otherwise equal roles.
 A company not looked up yet or not answered keeps its place, as does every
 company while no year is loaded.
 """
@@ -123,7 +123,7 @@ def window(c):
 
 def views(c, keys=None):
     """{company key: what the board shows} for looked-up companies; a company
-    with `approvals` 0 comes last within its tier."""
+    with `approvals` 0 comes last among otherwise equal roles."""
     years = window(c)
     if not years or keys is not None and not keys: return {}
     only = f' AND h.company_key IN ({",".join("?" * len(keys))})' if keys is not None else ''
@@ -137,7 +137,7 @@ def views(c, keys=None):
 
 
 def last(views_by_company):
-    """Company keys whose roles come last within their tier."""
+    """Company keys whose roles come last among otherwise equal roles."""
     return {company for company, view in views_by_company.items() if not view['approvals']}
 
 

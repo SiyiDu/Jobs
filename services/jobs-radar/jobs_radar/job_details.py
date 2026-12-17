@@ -27,7 +27,6 @@ import httpx
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
 from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
 from .role_families import DESCRIPTIONS, FAMILIES
-from .job_priority import FOCUS
 from .workday_identity import endpoint as workday_endpoint
 
 LOCK = 'job-details'
@@ -118,7 +117,8 @@ FACT_SCHEMA = {
         'early_career_quote': _QUOTE,
         'primary_work': {'type': 'string', 'enum': sorted(FAMILIES)},
         'primary_work_quote': _QUOTE,
-        'focus': {'type': 'string', 'enum': [*FOCUS, 'unknown']},
+        'focus': {'type': 'string', 'enum': ['ml_systems', 'agent_backend', 'backend', 'applied_ml',
+                                             'frontend', 'retrieval', 'research', 'unknown']},
         'salary_min': _NULLABLE_NUMBER,
         'salary_max': _NULLABLE_NUMBER,
         'salary_period': {'type': 'string', 'enum': ['year', 'month', 'hour', 'unstated']},
