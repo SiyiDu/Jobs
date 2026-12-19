@@ -16,6 +16,7 @@ from deploy_module import module
     (['services/jobs-radar/jobs_radar/answer-policy.json'], ['extension', 'service', 'web']),
     (['services/jobs-radar/web/src/a.ts', 'extensions/speedyapply-local/src/a.js'], ['extension', 'web']),
     (['services/jobs-radar/config/brand.json'], ['extension', 'service', 'web']),
+    (['services/jobs-radar/config/operation-policy.md'], ['service']),
     (['unknown'], ['extension', 'service', 'web']),
 ])
 def test_changed_components(paths, expected):

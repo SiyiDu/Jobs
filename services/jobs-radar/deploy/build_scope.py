@@ -10,6 +10,10 @@ ALL = ['extension', 'service', 'web']
 def components(paths):
     selected = set()
     for path in paths:
+        if path == 'services/jobs-radar/config/operation-policy.md':
+            # Loaded by operation_policy.py at startup, not developer documentation.
+            selected.add('service')
+            continue
         if path.endswith('.md') or path.startswith('.github/') or path == '.gitignore':
             continue
         if path.startswith('extensions/speedyapply-local/'):
