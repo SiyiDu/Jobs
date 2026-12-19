@@ -255,9 +255,10 @@ def hosted_build():
         return False
     if not (sys.platform == 'linux' and os.environ.get('GITHUB_ACTIONS') == 'true'
             and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-            and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and os.environ.get('GITHUB_REPOSITORY') == 'SiyiDu/Jobs-build-inputs'
+            and os.environ.get('GITHUB_EVENT_NAME') in ('workflow_dispatch', 'schedule')
             and os.environ.get('GITHUB_REF') == 'refs/heads/main'):
-        raise ValueError('Hosted builds require manual dispatch on the trusted default branch')
+        raise ValueError('Hosted builds require manual dispatch or schedule on the private build repository main branch')
     return True
 
 

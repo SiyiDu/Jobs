@@ -10,8 +10,15 @@ ARCHIVE=/home/ubuntu/siyi/jobs-radar-archive
 MODE=${1:-release}
 if [ "$#" -gt 0 ]; then shift; fi
 ENTRY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-remote() { [ -n "$HOST" ] || { echo 'Set JOBS_RADAR_HOST for the authorized deployment destination.' >&2; return 2; }; python3 "$ENTRY_DIR/host_command.py" --timeout 3600 -- ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$KEY" "$HOST" "$@"; }
-case "$MODE" in --build-web|--release-web|--rollback-web|--web-status)
+step_time() { echo "Release $1 ${SECONDS}s" >&2; SECONDS=0; }
+remote() {
+  if [ "${JOBS_RELEASE_LOCAL:-}" = 1 ]; then
+    # Gateway supplies no shell input. Only the fixed commands below run locally.
+    if [ "$#" = 1 ]; then bash -c "$1"; else "$@"; fi
+    return
+  fi
+  [ -n "$HOST" ] || { echo 'Set JOBS_RADAR_HOST for the authorized deployment destination.' >&2; return 2; }; python3 "$ENTRY_DIR/host_command.py" --timeout 3600 -- ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$KEY" "$HOST" "$@"; }
+case "$MODE" in --build-web|--verify-web|--release-web|--rollback-web|--web-status)
   exec node "$ENTRY_DIR/web_release.mjs" "$MODE" "$@";;
 esac
 case "$MODE" in release|--build|--rollback|--prune) ;; *) echo 'Unknown release mode' >&2; exit 2;; esac
@@ -63,6 +70,7 @@ SHA=$(git rev-parse --short=12 HEAD)
 FULL_SHA=$(git rev-parse HEAD)
 [ "$(git rev-parse --verify "$SHA^{commit}")" = "$FULL_SHA" ] || { echo 'Commit abbreviation is ambiguous.' >&2; exit 1; }
 STAGE=$STAGE_ROOT/$SHA
+step_time verify-source
 # Check before even transferring an image archive; uploading first can fill the
 # disk before import/switch preflights get a chance to refuse the release.
 TRANSFER_BYTES=0
@@ -84,9 +92,11 @@ set -euo pipefail
 [ "$(sha256sum < "$1" | awk '{print $1}')" = "$2" ] || { echo 'Transferred source archive changed' >&2; exit 1; }
 tar -xf "$1" -C "$3"
 SOURCE
+  step_time transfer
   IMPORTED=$(remote python3 "$STAGE/deploy/import_image.py" --folder "$IMPORT" --commit "$FULL_SHA")
   [ "$IMPORTED" = "$IMAGE_ID" ] || { echo 'Imported image identity differs' >&2; exit 1; }
 fi
+step_time import
 # After any verified artifact import, check activation identity before copying
 # release source again, pausing the service or creating a candidate container.
 remote bash -s -- "$SHA" "$IMAGE_ID" "$FULL_SHA" <<'VERIFY'
@@ -106,6 +116,7 @@ git archive --format=tar "$FULL_SHA" services/jobs-radar |
   remote "mkdir -p $STAGE && tar -x -C $STAGE --strip-components=2"
 
 remote "printf '%s\\n' $SHA > $STAGE/RELEASE"
+step_time stage
 OUTPUT=$(remote bash "$STAGE/deploy/switch_release.sh" "$SHA" "$LIVE" "$STAGE" "$ARCHIVE" "$IMAGE_ID" $CAREFUL)
 echo "$OUTPUT"
 grep -q "^Released $SHA " <<<"$OUTPUT" || { echo 'Release did not complete; check the server.' >&2; exit 1; }

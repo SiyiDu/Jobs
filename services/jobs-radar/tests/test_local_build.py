@@ -545,9 +545,16 @@ def test_hosted_engine_requires_explicit_trusted_dispatch(monkeypatch):
     monkeypatch.setenv('GITHUB_ACTIONS', 'true')
     monkeypatch.setenv('RUNNER_ENVIRONMENT', 'github-hosted')
     monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'SiyiDu/Jobs-build-inputs')
     monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
     with pytest.raises(ValueError, match='manual dispatch'):
         local.desktop_target()
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'schedule')
+    assert local.desktop_target() == ('default', 'unix:///var/run/docker.sock')
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'SiyiDu/Jobs')
+    with pytest.raises(ValueError, match='private build'):
+        local.desktop_target()
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'SiyiDu/Jobs-build-inputs')
     monkeypatch.setenv('GITHUB_EVENT_NAME', 'workflow_dispatch')
     assert local.desktop_target() == ('default', 'unix:///var/run/docker.sock')
     monkeypatch.setenv('DOCKER_HOST', 'tcp://fixture.invalid')

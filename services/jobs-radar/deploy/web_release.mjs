@@ -173,6 +173,7 @@ function npm(cwd, ...args) {
 }
 
 export function build(info = source()) {
+  const buildStart = Date.now();
   const base = path.join(info.root, '.qa', 'web-releases');
   fs.mkdirSync(base, {recursive: true});
   const lock = path.join(base, 'build.lock');
@@ -200,6 +201,7 @@ export function build(info = source()) {
     if (fs.realpathSync(context) !== path.resolve(context) || !context.startsWith(base + path.sep))
       fail('Unexpected build cleanup path.');
     fs.rmSync(context, {recursive: true});
+    console.error('Website validation and build (ms)', Date.now() - buildStart);
     return folder;
   } finally {
     fs.closeSync(fd);
@@ -208,6 +210,8 @@ export function build(info = source()) {
 }
 
 function remote(action, extra = [], input) {
+  if (process.env.JOBS_RELEASE_LOCAL === '1')
+    return JSON.parse(run('python3', [live + '/deploy/web_release.py', action, ...extra], {input, timeout: 180000}));
   const host = process.env.JOBS_RADAR_HOST || '';
   const key = process.env.JOBS_RADAR_KEY || path.join(os.homedir(), '.ssh', 'Siyi.pem');
   if (!host) fail('Set JOBS_RADAR_HOST for the authorized deployment destination.');
@@ -239,8 +243,8 @@ export function main(args) {
     console.log(JSON.stringify(remote(mode === '--web-status' ? 'status' : 'rollback'), null, 2));
     return;
   }
-  if (!['--build-web', '--release-web'].includes(mode)) fail('Unknown website release mode.');
-  if (rest.length && (mode !== '--release-web' || rest.length !== 2 || rest[0] !== '--artifact'))
+  if (!['--build-web', '--release-web', '--verify-web'].includes(mode)) fail('Unknown website release mode.');
+  if ((mode === '--verify-web' || rest.length) && (mode === '--build-web' || rest.length !== 2 || rest[0] !== '--artifact'))
     fail('Use --release-web [--artifact <directory>] or --build-web.');
   const info = source();
   if (mode === '--release-web') {
@@ -254,9 +258,16 @@ export function main(args) {
   const bundle = path.join(folder, 'bundle');
   const manifest = verifyBundle(bundle, info);
   if (manifest.format === 2) verifySourceArchive(folder, info, manifest.tests.sourceSha256);
+  if (mode === '--verify-web') {
+    if (manifest.format !== 2) fail('A committed website test receipt is required.');
+    console.log(manifest.id);
+    return;
+  }
   const archive = path.join(folder, 'website.tar');
   const data = archiveWebsite(bundle, archive);
+  const transferStart = Date.now();
   const result = remote('activate', ['--sha256', hash(data)], data);
+  console.error('Website transfer and activation (ms)', Date.now() - transferStart);
   if (result.active !== manifest.id) fail('Server did not activate the selected website.');
   console.log(JSON.stringify(result, null, 2));
 }

@@ -8,6 +8,7 @@
 # the website stopped, right before the change reaches live data.
 set -Eeuo pipefail
 umask 077
+step_time() { echo "Release $1 ${SECONDS}s" >&2; SECONDS=0; }
 REQUEST=$1
 LIVE=$2
 STAGE=$3
@@ -204,6 +205,7 @@ restore_code() {
   rsync -a --delete --exclude=/data --exclude='/.*' "$folder/" "$LIVE/"
 }
 recover() {
+  echo "Release recovery started after ${SECONDS}s in stage" >&2
   trap - ERR
   helper_cli cleanup --name "$PROBE" || return 1
   if [ "$ACTIVATED" = 1 ]; then
@@ -289,6 +291,7 @@ verify() {
 #    of the new version on a copy of the snapshot. A failure here changes nothing.
 helper -c 'from pathlib import Path
 if Path("/data/.release-maintenance").exists(): raise SystemExit("An interrupted release needs review")'
+step_time preflight
 echo "Checking $TARGET on a snapshot while the website stays up"
 mkdir -p "$ARCHIVE"
 snapshot_tool copy /data/jobs.sqlite "$SNAPSHOT" --check >/dev/null
@@ -306,6 +309,7 @@ TRIAL_OPEN=0
 # 2. A version that changes stored data when it starts gets paused writers and
 #    a fresh snapshot taken with the website stopped, right before the change.
 PAUSE=0
+step_time trial
 if [ "$BEFORE" != "$AFTER" ]; then
   PAUSE=1
   echo "$TARGET changes stored data when it starts; pausing background writers"
@@ -326,6 +330,7 @@ if [ "$PAUSE" = 1 ]; then
   if check_writers; then echo 'A writer is still running; aborted before pausing the website.' >&2; exit 1; fi
 fi
 
+step_time writer-wait
 # 3. The switch: the only time the website is unavailable.
 if [ -f .rollback-target ]; then cp .rollback-target "$ARCHIVE/rollback-target-$RUN"; fi
 helper -c 'from pathlib import Path; p=Path("/data/.release-maintenance"); assert not p.exists(), "An interrupted release needs review"; p.write_text("release in progress")'
@@ -357,7 +362,9 @@ docker tag "$EXPECTED_IMAGE_ID" "$IMAGE_PREFIX:0.1.0"
 # the instant this command is issued, restoring a snapshot could discard writes.
 ACTIVATED=1
 docker compose up -d --no-build mcp </dev/null
+step_time switch
 verify "$TARGET"
+step_time health
 printf '%s\n%s\n%s\n%s\n' "$CURRENT" "$CODE_BACKUP" "$CURRENT_IMAGE_ID" "$(sha256sum < "$CODE_BACKUP" | awk '{print $1}')" > .rollback-target.pending
 docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:previous"
 mv .rollback-target.pending .rollback-target

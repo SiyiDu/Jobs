@@ -47,4 +47,4 @@ jobs:
         working-directory: services/jobs-radar
         run: |
           .venv/bin/python -m ruff check .
-          .venv/bin/python -m pytest -q tests/test_application_model_v2.py tests/test_store.py tests/test_board_queries.py tests/test_auth_mcp.py tests/test_profile_answers.py tests/test_profile_rest.py tests/test_local_build.py tests/test_release_checks.py
+          .venv/bin/python -m pytest -q tests/test_cloud_release.py tests/test_application_model_v2.py tests/test_store.py tests/test_board_queries.py tests/test_auth_mcp.py tests/test_profile_answers.py tests/test_profile_rest.py tests/test_local_build.py tests/test_release_checks.py

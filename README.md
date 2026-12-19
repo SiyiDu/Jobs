@@ -18,7 +18,7 @@ Jobs 汇集岗位、管理 Profile 和投递记录。浏览器插件负责识别
 
 ## 云端构建
 
-推送后自动运行公开检查。需要完整候选版本时，在私有构建仓库选择主分支，输入当前 Jobs 主分支完整提交号。按[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)核对产物并按需发布。两台电脑可从同一私有 Release 下载 `extension.zip` 并核对 `SHA256SUMS`，再解压至各自的固定安装目录。保留旧目录用于回退，结束当前填写后再重载。版本包不含登录态、个人配置或投递记录。
+推送后自动运行公开检查。私有构建仓库每小时检查一次主分支的改动，按需构建插件、服务和网站。可手动启动完整构建。正式发布只由本人在私有库手动选择 `activate`，默认 `verify` 仅校验。按[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)核对产物并按需发布。两台电脑可从同一私有 Release 下载 `extension.zip` 并核对 `SHA256SUMS`，再解压至各自的固定安装目录。保留旧目录用于回退，结束当前填写后再重载。版本包不含登录态、个人配置或投递记录。
 
 ## 恢复开发环境
 

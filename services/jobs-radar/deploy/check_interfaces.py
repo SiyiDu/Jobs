@@ -59,7 +59,7 @@ def inventory(root):
 
 
 def main():
-    root = Path.cwd()
+    root = Path(__file__).resolve().parents[3]
     if len(sys.argv) == 3 and sys.argv[1] == "--snapshot":
         print(json.dumps(inventory(Path(sys.argv[2]))))
         return
@@ -81,18 +81,28 @@ def main():
         raise SystemExit("Expected a complete base commit")
     with tempfile.TemporaryDirectory() as temp:
         archive = Path(temp) / "base.tar"
-        subprocess.run(["git", "archive", "--output", archive, base, str(SERVICE), str(EXT)], check=True)
+        subprocess.run(["git", "archive", "--output", archive, base, str(SERVICE), str(EXT)], cwd=root, check=True)
         import tarfile
         with tarfile.open(archive) as files:
             files.extractall(temp, filter="data")
         old = snapshot(temp)
+    # Only removals reviewed against the previous release may cross this boundary.
+    retired = {"extension receives jobs:responses-read", "extension receives jobs:responses-edit",
+               "web receives jobs:launch-error",
+               *(f"{mode} HTTP GET /api/manage/applications" for mode in ("off", "observe", "full"))}
+    incompatible = []
     for key in sorted(old.keys() | now.keys()):
         if key not in now:
             print("Removed", key)
+            if key not in retired:
+                incompatible.append(key)
         elif key not in old:
             print("Added", key)
         elif old[key] != now[key]:
             print("Changed contract", key)
+            incompatible.append(key)
+    if incompatible:
+        raise SystemExit("Review removed or changed contracts before merging: " + ", ".join(incompatible))
 
 
 if __name__ == "__main__":

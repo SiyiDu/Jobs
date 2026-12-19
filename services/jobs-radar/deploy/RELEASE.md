@@ -71,21 +71,31 @@ metadata.
 ## GitHub Actions
 
 Public pushes and pull requests run the credential-free checks in
-[checks.yml](../../../.github/workflows/checks.yml). For a release, dispatch
-the private build workflow on its default branch with the full public main
-commit. The private runner restores the licensed archive from a private
-Release, checks both lockfiles and runs the extension suite separately from
-the image checks. A missing optional corpus remains unverified.
+[checks.yml](../../../.github/workflows/checks.yml). The private build checks public main hourly. [Changed paths](build_scope.py)
+select the extension, service or website. Shared inputs trigger all three.
+Manual **Trusted Jobs build** creates a full candidate for the current main
+commit. A completed candidate is immutable. Use the latest release containing
+the desired asset. A service image includes its website. A separate `web.tar`
+allows a compatible website-only upgrade without Docker. The licensed package
+stays in a private Release and must match both lockfiles. Optional local corpus
+coverage remains separate.
 
-Only the private workflow sets `JOBS_BUILD_ENGINE=github-hosted` for
-`release.sh --build`. It requires an x86-64 Linux engine on the local Unix
-socket, two CPUs and at least 6 GiB. The isolated builder retains its 4 GiB
-and two CPU limits. Keep GitHub credentials out of build steps and production
-SSH credentials off runners. For activation, download the candidate from
-the verified private run into an empty local directory. On the matching
-commit use `release.sh release --artifact <directory>`. The release program
-checks the source, test inputs, image and test receipt before transfer.
-If hosted checks are unavailable, run the same entrypoint locally.
+**Manual Jobs release** runs only on a personal dispatch on private main.
+Select the full current main SHA and component. Default `verify` validates
+without switching. Select `activate` explicitly to release. A backend change
+requires a service release first. The production environment is restricted
+to main. Its dedicated SSH key is bound to [the gateway](deploy_gateway.py)
+with forwarding and interactive shell disabled. Keep a reviewed gateway copy
+outside the service tree. Update it separately when its protocol changes.
+The gateway checks current main and the supplied archive, then uses
+`release.sh` on the host. No builds, pushes or timers start activation.
+Keep the previous image and rollback metadata until checks pass.
+
+Only the trusted private build sets `JOBS_BUILD_ENGINE=github-hosted` on an
+x86-64 Linux runner with a local Docker socket, two CPUs and at least 6 GiB.
+For local recovery, download the matching private candidate to a new folder,
+verify SHA256SUMS and use `release.sh release --artifact <directory>` from
+the same commit. Do not transfer a personal SSH key to Actions.
 
 ## Local build
 
