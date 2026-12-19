@@ -1,4 +1,7 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import {
+  navigationAction,
+  navigationStep,
+} from "../../../src/custom/autofill-settings.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
@@ -1005,8 +1008,7 @@ async function workdayRunApplication({
         root: jobsFindXPath(stepXPath),
         profile,
         setMessage: setMessage,
-        action: navigationAction(autofillSettings, "next"),
-        stopBefore: "next",
+        ...navigationStep(autofillSettings, "next"),
         selector: next,
         fill: (current) => fill(profile, current),
       });

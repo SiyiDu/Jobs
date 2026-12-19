@@ -1,4 +1,4 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsJobMatch } from "../../../src/custom/job-match.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -807,8 +807,7 @@ async function greenhouseRunApplication({
         root: form(),
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.greenhouse.olderSubmit,
         fill: (current) => greenhouseLegacyFillApplication(profile, current),
       });
@@ -844,8 +843,7 @@ async function greenhouseRunApplication({
           root: form(),
           profile,
           setMessage,
-          action: navigationAction(autofillSettings, "submit"),
-          stopBefore: `submit`,
+          ...navigationStep(autofillSettings, "submit"),
           selector: JobsPlatformConfig.structure.greenhouse.submit,
           fill: (current) => greenhouseFillApplication(profile, current),
         });

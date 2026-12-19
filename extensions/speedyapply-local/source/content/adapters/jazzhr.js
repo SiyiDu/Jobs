@@ -1,4 +1,4 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
@@ -36,8 +36,7 @@ async function jazzhrRunApplication({
         root: form,
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: "submit",
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.jazzhr.submit,
         fill: (current) => jazzhrFillApplication(profile, current),
       });

@@ -1,4 +1,4 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -39,8 +39,7 @@ async function workableRunApplication({
         root: form,
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.workable.submit,
         fill: (current) => workableFillApplication(profile, current),
       });

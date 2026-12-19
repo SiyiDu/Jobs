@@ -1,4 +1,4 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -317,8 +317,7 @@ async function eightfoldRunApplication({
       await JobsAutomatic.advance({
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.eightfold.submit,
         fill: () => eightfoldFillApplication(profile),
       });
@@ -362,8 +361,7 @@ async function eightfoldRunApplication({
         root: form,
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.eightfold.formSubmit,
         fill: () => eightfoldFillAlternateApplication(profile),
       });

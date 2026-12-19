@@ -1,4 +1,4 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -53,8 +53,7 @@ async function ashbyRunApplication({
         profile,
         canProceed: () => jobsLife.current(),
         setMessage: setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.ashby.submit,
         fill: (current) => ashbyFillApplication(profile, current),
       });

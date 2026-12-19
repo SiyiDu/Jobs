@@ -1,4 +1,7 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import {
+  navigationAction,
+  navigationStep,
+} from "../../../src/custom/autofill-settings.js";
 import {
   icimsProfileLogin,
   JobsPlatformConfig,
@@ -510,8 +513,7 @@ async function icimsRunApplication({
   const next = (
     target = jobsFindXPath(JobsPlatformConfig.structure.icims.nextXPath),
   ) => ({
-    action: navigationAction(autofillSettings, "next"),
-    stopBefore: `next`,
+    ...navigationStep(autofillSettings, "next"),
     target: target || undefined,
   });
   const runNumberedStep = async (
@@ -706,6 +708,7 @@ async function icimsRunApplication({
         return {
           action: "fill",
           stopBefore: registering ? "register-profile" : "update-profile",
+          target: undefined,
         };
       };
       const navigation = resolveNavigation();

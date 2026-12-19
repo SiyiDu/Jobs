@@ -1,4 +1,4 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -40,8 +40,7 @@ async function ripplingRunApplication({
         root: form,
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.rippling.submit,
         fill: (current) => ripplingLegacyFillApplication(profile, current),
       });
@@ -105,8 +104,7 @@ async function ripplingRunApplication({
         root: form,
         profile,
         setMessage,
-        action: navigationAction(autofillSettings, "submit"),
-        stopBefore: `submit`,
+        ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.rippling.formSubmit,
         fill: (current) => ripplingFillApplication(profile, current),
       });

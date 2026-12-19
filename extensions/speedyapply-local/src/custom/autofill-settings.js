@@ -22,3 +22,8 @@ export function navigationAction(settings, step) {
   if (step === "submit" && settings?.autoSubmit === true) return "submit";
   return "fill";
 }
+
+// When automation is off the review still needs the intended stopping point.
+export function navigationStep(settings, step) {
+  return { action: navigationAction(settings, step), stopBefore: step };
+}

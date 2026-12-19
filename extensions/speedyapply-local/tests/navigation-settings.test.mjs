@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { navigationAction } from "../src/custom/autofill-settings.js";
+import {
+  navigationAction,
+  navigationStep,
+} from "../src/custom/autofill-settings.js";
 
 test("automatic next and final submission are independent for every combination", () => {
   for (const autoSubmit of [false, true]) {
@@ -14,6 +17,14 @@ test("automatic next and final submission are independent for every combination"
         navigationAction(settings, "submit"),
         autoSubmit ? "submit" : "fill",
       );
+      assert.deepEqual(navigationStep(settings, "next"), {
+        action: autoClickNextPage ? "next" : "fill",
+        stopBefore: "next",
+      });
+      assert.deepEqual(navigationStep(settings, "submit"), {
+        action: autoSubmit ? "submit" : "fill",
+        stopBefore: "submit",
+      });
       assert.equal(navigationAction(settings, "unknown"), "fill");
     }
   }

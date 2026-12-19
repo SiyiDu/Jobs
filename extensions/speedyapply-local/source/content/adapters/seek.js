@@ -1,5 +1,5 @@
 import { educationHistory } from "../../../src/custom/education-history.js";
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
@@ -38,14 +38,12 @@ async function seekRunApplication({
         setMessage,
         ...(last
           ? {
-              action: navigationAction(autofillSettings, "submit"),
-              stopBefore: `submit`,
+              ...navigationStep(autofillSettings, "submit"),
               selector: JobsPlatformConfig.structure.seek.submit,
               review: true,
             }
           : {
-              action: navigationAction(autofillSettings, "next"),
-              stopBefore: `next`,
+              ...navigationStep(autofillSettings, "next"),
               selector: JobsPlatformConfig.structure.seek.next,
             }),
         fill: fill && ((canProceed) => fill(profile, canProceed)),
