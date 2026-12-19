@@ -106,3 +106,21 @@ def test_scheduled_job_reads_after_fetch_and_never_reasks_unchanged_inputs(tmp_p
         assert run(store, client=web, model_client=ai)['role_scopes'] == 0
     with store.connect() as c:
         assert json.loads(c.execute("SELECT input FROM decisions WHERE judgment='development_scope'").fetchone()[0])[1]
+
+
+def test_cited_research_suppresses_a_conflicting_general_label_everywhere(tmp_path):
+    store = seed(tmp_path, [GH+'1'])
+    text = 'Investigate fundamental research questions using software.'
+    posting(store, GH+'1', text)
+    with store.connect(True) as c:
+        c.execute("""UPDATE job_details SET facts=json_set(facts,'$.primary_work','ai_ml',
+                     '$.focus','research','$.primary_work_quote',?)""", (text,))
+    with provider([], {text: ('general','team')}) as ai:
+        assert read(store, ai) == 1
+    board = Board(store)
+    schedule = board_query.schedule(store, kind='newgrad', tiers=[3], status='not_started', limit=10, cursor=None)
+    for row in (board.list()['jobs'][0], schedule['jobs'][0]):
+        assert row['tier'] == 3 and row['rank_reason'] == '研究为主'
+        assert row['development_scope'] == 'other' and not row['general_hire']
+        assert row['hiring_scope'] == 'team'
+    assert board.list(view='week')['tiers'] == [0, 0, 1]

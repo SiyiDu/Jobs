@@ -48,7 +48,11 @@ class Priority(NamedTuple):
     reasons: tuple
     reason: str
     family: str
-    general: bool
+    development: str
+
+    @property
+    def general(self):
+        return self.development == 'general'
 
 
 @lru_cache(maxsize=20000)
@@ -56,30 +60,34 @@ def priority(kind, title, level, role_family, direction, kept, started, facts_te
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
-    # Retain the detailed work family for display when the scope groups several families.
     research = facts.get('primary_work_quote') and facts.get('focus') == 'research'
-    if development in ('general', 'specialized') and not research:
+    if research:
+        development = 'other'
+    elif development in ('general', 'specialized'):
         family = 'software'
     track = development if development in ('adjacent', 'other') else family
-    general = development == 'general' and not research
     found = () if kept else tuple(cautions(kind, title, level, facts))
+
+    def result(tier, reason):
+        return Priority(tier, found, reason, family, development or 'unknown')
+
     if found and not started:
-        return Priority(3, found, found[0]['label'], family, general)
+        return result(3, found[0]['label'])
     if research:
-        return Priority(3, found, '研究为主', family, False)
+        return result(3, '研究为主')
     if track in ('ai_ml', 'data_engineering', 'adjacent'):
-        return Priority(2, found, '机器学习或数据工程', family, False)
+        return result(2, '机器学习或数据工程')
     if not track or track == 'unknown':
-        return Priority(2, found, '岗位方向待确认', family, False)
+        return result(2, '岗位方向待确认')
     if track != 'software':
-        return Priority(3, found, '其他工作方向', family, False)
+        return result(3, '其他工作方向')
     if not campus(kind, level, facts):
-        return Priority(2, found, '尚无应届或实习依据', family, general)
-    if general:
-        return Priority(1, found, '校招通用开发', family, True)
+        return result(2, '尚无应届或实习依据')
+    if development == 'general':
+        return result(1, '校招通用开发')
     if direction in company_directions.TARGETS:
-        return Priority(1, found, '重点行业校招开发', family, False)
-    return Priority(2, found, '其他软件开发', family, False)
+        return result(1, '重点行业校招开发')
+    return result(2, '其他软件开发')
 
 
 def ranking(row, started):
@@ -87,7 +95,7 @@ def ranking(row, started):
                     row['company_direction'], row['manual_keep'], started, row['job_facts'], row['development_scope'])
     return dict(tier=rank.tier, tier_reasons=list(rank.reasons), rank_reason=rank.reason,
                 primary_work=rank.family, general_hire=rank.general, analysis=row['analysis'],
-                development_scope=row['development_scope'] or 'unknown', hiring_scope=row['hiring_scope'] or 'unknown')
+                development_scope=rank.development, hiring_scope=row['hiring_scope'] or 'unknown')
 
 
 def order(tier, recent, no_h1b=False, general=False):
