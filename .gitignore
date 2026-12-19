@@ -43,3 +43,4 @@ services/jobs-radar/.web/
 /services/jobs-radar/web/vendor/
 /extensions/speedyapply-local/vendor/
 /extensions/speedyapply-local/releases/
+/scripts/jobs_radar_tokens.py
