@@ -1,6 +1,6 @@
 #!/bin/bash
 # Release committed source using an explicitly identified prebuilt image.
-# Builds use only the fixed local Docker Desktop engine; production never builds.
+# Production consumes verified artifacts from a local or GitHub-hosted build.
 set -euo pipefail
 HOST=${JOBS_RADAR_HOST:-}
 KEY=${JOBS_RADAR_KEY:-$HOME/.ssh/Siyi.pem}

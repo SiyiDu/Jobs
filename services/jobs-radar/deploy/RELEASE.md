@@ -3,51 +3,7 @@
 `release.sh` remains the only build/production release entrypoint.
 Production never builds an image. Local builds never contact SSH.
 
-## Private question corpus
-
-The authenticated `/api/extension/corpus` endpoint accepts bounded inert form
-trees, probes existing fingerprints, and exports compressed stored pages as JSON.
-Search terms are private owner data. No corpus export, database or report
-belongs in Git or ordinary diagnostics.
-
-The collector only records pages; answering behavior is measured by replaying
-them. Reading server data and running real applications follow the task's
-separate authorization boundaries.
-
-After an authorized export, run from the service directory:
-
-```sh
-python -m deploy.question_corpus export --database <existing-database> --output .qa/corpus/pages.json
-python -m deploy.question_corpus baseline --input .qa/corpus/pages.json --output .qa/corpus/service-before.json
-```
-
-The baseline uses only fictional identities. It makes no provider request by
-default; `--live` explicitly enables the existing provider on the server.
-`--limit` bounds distinct questions (default 30). A live run also saves
-`service-before.corpus.json` with the model's answers for subsequent offline
-replay. Unknown job countries stay unknown. Provider failures are reported
-separately from unanswered questions. Draft wording/entities still need
-independent review. A review-card correction records only a question reference
-and count.
-
-`deploy/corpus_answer_replay.py` replays stored pages through the extension's
-scanner, local rules and writer and then the answer service, and scores the
-result against the person's own later answers; `deploy/render_answer_replay.py`
-renders that report for review. Both need an authorized readonly database copy
-and private output, and real model calls need the matching spending
-authorization.
-
-Copy an authorized export to the extension's `.qa/corpus/pages.json`, then run
-`npm run corpus:test`. `node scripts/corpus.mjs test .qa/corpus/pages.json
-.qa/corpus/after.json .qa/corpus/before.json` also compares answers/readings.
-`npm run corpus:seed` generates explicitly synthetic bootstrap pages; those are
-implementation checks, not a real-page baseline. `npm test` and `npm run update`
-include the available local corpus. Reports distinguish missing controls,
-unrecognized questions, truncated captures, unrecorded searches, invariant
-failures and independent mapping accuracy (unavailable without labels).
-
-After a week of authorized collection, inspect compressed table size and search
-novelty before changing retention. The collector does not prune existing data.
+See [private corpus replay](../../../extensions/speedyapply-local/source/REPRODUCTION.md#private-question-corpus) for separate authorized checks.
 
 ## Independent website releases
 
@@ -75,13 +31,10 @@ The wrapper dispatches through `release.sh`. Portable entrypoints are
 `--rollback-web`. SSH requires an explicit `JOBS_RADAR_HOST` from local deployment configuration.
 `JOBS_RADAR_KEY` defaults to `~/.ssh/Siyi.pem`. Credentials never enter artifacts.
 
-On the restored Mac, the migration key is
-`/Users/siyi/Projects/_private/Keys/Siyi.pem`. Set
-`JOBS_RADAR_KEY=/Users/siyi/Projects/_private/Keys/Siyi.pem` when invoking an
-authorized SSH/release task. The migration does not add this identity to the
-SSH agent or move it into `~/.ssh`; an empty agent is not evidence of a missing
-private-key file. Set `JOBS_RADAR_HOST` to the authorized SSH destination recorded
-in the private workspace instructions; public deployment code has no host default.
+When the key is outside the default directory, set `JOBS_RADAR_KEY` to its
+path from the local workspace instructions. Keep the deployment host and
+identity outside the checkout.
+
 Builds archive the exact committed service tree, install locked dependencies,
 run website tests, build, and check the packaged entrypoints. The service tree
 must be clean; use an isolated checkout for unrelated work in progress.
@@ -114,6 +67,25 @@ already-open page cannot receive another version's JS/CSS. Bundles are retained;
 these commands do not prune old versions or delete data. The public
 `/.well-known/jobs-web-release` endpoint exposes only compatibility/version
 metadata.
+
+## GitHub Actions
+
+Public pushes and pull requests run the credential-free checks in
+[checks.yml](../../../.github/workflows/checks.yml). For a release, dispatch
+the private build workflow on its default branch with the full public main
+commit. The private runner restores the licensed archive from a private
+Release, checks both lockfiles and runs the extension suite separately from
+the image checks. A missing optional corpus remains unverified.
+
+Only the private workflow sets `JOBS_BUILD_ENGINE=github-hosted` for
+`release.sh --build`. It requires an x86-64 Linux engine on the local Unix
+socket, two CPUs and at least 6 GiB. The isolated builder retains its 4 GiB
+and two CPU limits. Keep GitHub credentials out of build steps and production
+SSH credentials off runners. For activation, download the candidate from
+the verified private run into an empty local directory. On the matching
+commit use `release.sh release --artifact <directory>`. The release program
+checks the source, test inputs, image and test receipt before transfer.
+If hosted checks are unavailable, run the same entrypoint locally.
 
 ## Local build
 

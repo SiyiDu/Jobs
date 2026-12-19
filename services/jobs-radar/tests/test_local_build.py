@@ -534,3 +534,22 @@ def test_unsafe_or_retagging_archive_is_rejected_before_docker_load(tmp_path, ba
     assert calls == []
 
 
+
+
+def test_hosted_engine_requires_explicit_trusted_dispatch(monkeypatch):
+    local = module('local_build')
+    monkeypatch.setattr(local.sys, 'platform', 'linux')
+    for key in local.REDIRECT:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv('JOBS_BUILD_ENGINE', 'github-hosted')
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    monkeypatch.setenv('RUNNER_ENVIRONMENT', 'github-hosted')
+    monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
+    with pytest.raises(ValueError, match='manual dispatch'):
+        local.desktop_target()
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'workflow_dispatch')
+    assert local.desktop_target() == ('default', 'unix:///var/run/docker.sock')
+    monkeypatch.setenv('DOCKER_HOST', 'tcp://fixture.invalid')
+    with pytest.raises(ValueError, match='redirection'):
+        local.desktop_target()

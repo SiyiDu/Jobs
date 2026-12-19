@@ -1,4 +1,4 @@
-"""Build committed source on local Docker Desktop from macOS or WSL."""
+"""Build committed source with a bounded local or hosted BuildKit container."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -250,9 +250,22 @@ def build_lock(path):
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+def hosted_build():
+    if os.environ.get('JOBS_BUILD_ENGINE') != 'github-hosted':
+        return False
+    if not (sys.platform == 'linux' and os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+            and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and os.environ.get('GITHUB_REF') == 'refs/heads/main'):
+        raise ValueError('Hosted builds require manual dispatch on the trusted default branch')
+    return True
+
+
 def desktop_target():
     if any(os.environ.get(name) for name in REDIRECT):
         raise ValueError('Docker builder redirection variables are not accepted')
+    if hosted_build():
+        return 'default', 'unix:///var/run/docker.sock'
     if os.name == 'nt':
         raise ValueError('Run release.sh --build inside WSL; native Windows process-tree cleanup is not verified')
     if sys.platform == 'darwin':
@@ -289,7 +302,12 @@ class DesktopBuild:
         if actual != endpoint:
             raise ValueError('Docker context is not the fixed local Desktop endpoint')
         info = json.loads(invoke([*original, 'info', '--format', '{{json .}}']))
-        if info.get('Name') != 'docker-desktop' or info.get('OSType') != 'linux' or info.get('MemTotal', 0) < 8 * 1024**3:
+        hosted = hosted_build()
+        if hosted:
+            if (info.get('OSType') != 'linux' or info.get('Architecture') not in ('x86_64', 'amd64')
+                    or info.get('MemTotal', 0) < 6 * 1024**3 or info.get('NCPU', 0) < 2):
+                raise ValueError('Hosted Docker engine identity or capacity differs')
+        elif info.get('Name') != 'docker-desktop' or info.get('OSType') != 'linux' or info.get('MemTotal', 0) < 8 * 1024**3:
             raise ValueError('Local Docker Desktop engine identity or capacity differs')
         # A private empty CLI config prevents registry credentials, proxies and
         # host buildx settings from being sent into the build session.
@@ -433,7 +451,7 @@ def build():
             image_id = desktop.build(source, commit, short, source_hash, tests)
         write_json(folder / 'manifest.json', dict(version=1, commit=commit, release=short,
             imageId=image_id, sourceSha256=source_hash, imageSha256=digest(folder / 'image.tar'),
-            builder='local-docker-desktop', cpuLimit=2, memoryBytes=MEMORY,
+            builder='github-hosted' if hosted_build() else 'local-docker-desktop', cpuLimit=2, memoryBytes=MEMORY,
             localDependencies=local_dependencies, tests=tests))
         return folder
 

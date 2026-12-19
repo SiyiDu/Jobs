@@ -1,0 +1,45 @@
+name: Jobs checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  public-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked service tools
+        working-directory: services/jobs-radar
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements-lock.txt 'ruff==0.17.1' 'pytest-xdist==3.8.0' 'execnet==2.1.2'
+      - name: Validate public input boundaries and client contracts
+        run: |
+          node services/jobs-radar/deploy/check_clients.mjs
+          node extensions/speedyapply-local/scripts/generate-contracts.mjs
+          node services/jobs-radar/scripts/build-profile-contract.mjs --target=web
+          node services/jobs-radar/web/scripts/build-response-contract.mjs
+          git diff --exit-code --stat
+          bash -n services/jobs-radar/deploy/release.sh
+          bash -n services/jobs-radar/deploy/switch_release.sh
+      - name: Service and API checks without licensed or personal data
+        working-directory: services/jobs-radar
+        run: |
+          .venv/bin/python -m ruff check .
+          .venv/bin/python -m pytest -q tests/test_store.py tests/test_board_queries.py tests/test_auth_mcp.py tests/test_profile_answers.py tests/test_profile_rest.py tests/test_local_build.py tests/test_release_checks.py

@@ -8,6 +8,7 @@ work/
 /tmp/
 /output/
 /.claude/worktrees/
+/.claude/launch.json
 resumes/*.pdf
 
 # Website build output; the template lives in web/index.html.

@@ -24,4 +24,4 @@ Use the eligibility and confidence checks in the implementation. A suggested opt
 
 With protocol 4, [Profile changes](jobs_radar/answer_changes.py) relevant to a saved answer can return its original value with `needsConfirmation`. Protocol 3 requests a new answer when the old one is stale. The extension checks the binding and live field before writing. A changed draft loses its approval. Only person-origin decisions can teach future answers.
 
-[Translation](jobs_radar/question_translation.py) provides display text. Timing depends on the client and service versions. The [corpus replay procedure](deploy/RELEASE.md#private-question-corpus) measures saved cases. Verify live ATS behavior separately.
+[Translation](jobs_radar/question_translation.py) provides display text. Timing depends on the client and service versions. The [corpus replay procedure](../../extensions/speedyapply-local/source/REPRODUCTION.md#private-question-corpus) measures saved cases. Verify live ATS behavior separately.

@@ -4,7 +4,7 @@ Jobs collects postings, manages Profiles and records applications. The authentic
 
 ## Data and interfaces
 
-[Collector configuration](config/collector.json) selects repositories and the current cohort. The two job kinds are `newgrad` and `internship`. [Simplify](jobs_radar/simplify_scope.py) and [vanshb03](jobs_radar/vansh_scope.py) use structured feeds. The latter has no source categories. SpeedyApply dates are approximate. Invalid snapshots retain earlier observations. Search has no default date or location restriction. Location is a substring filter. See [screening and ranking](SCREENING.md) and [board queries](docs/board-queries.md).
+[Collector configuration](config/collector.json) selects repositories and the current cohort. The two job kinds are `newgrad` and `internship`. [Simplify](jobs_radar/simplify_scope.py) and [vanshb03](jobs_radar/vansh_scope.py) use structured feeds. The latter has no source categories. SpeedyApply dates are approximate. Invalid snapshots retain earlier observations. Search has no default date or location restriction. Location is a substring filter. See [screening and ranking](SCREENING.md) and [board queries](#board-queries).
 
 ### Posting identity
 
@@ -24,11 +24,57 @@ Under the existing release and admin lock, run `jobs-radar refresh-posting-ident
 
 ### Application and Profile records
 
-[Ledger storage](jobs_radar/application_storage.py) separates personal records from posting links. The applications view presents their joined state. See [posting, application and page identity](docs/application-boundaries.md). Retain separate evidence for attempts and official confirmations. Both leave the unsubmitted queue. Use versioned operations for corrections. See [application matching](jobs_radar/application_records.py) and [board queries](docs/board-queries.md).
+[Ledger storage](jobs_radar/application_storage.py) separates personal records from posting links. The applications view presents their joined state. See [posting, application and page identity](#application-boundaries). Retain separate evidence for attempts and official confirmations. Both leave the unsubmitted queue. Use versioned operations for corrections. See [application matching](jobs_radar/application_records.py) and [board queries](#board-queries).
 
 [Profile schema](jobs_radar/profile.schema.json) drives validation and generated types. `get_profiles` excludes credentials and attachment bytes. [Answer decisions](ANSWER-DECISIONS.md) describe the shared [answer policy](jobs_radar/answer-policy.json). The service supplies the [application policy](config/operation-policy.md) at MCP initialization.
 
 [The answer queue](jobs_radar/answer_jobs.py) limits concurrent batches with `JOBS_ANSWER_CONCURRENCY`. See that module for the default, queue bounds, timeouts and replay behavior. Provider limits apply independently. A batch limit does not cap the number of tabs.
+
+## Application boundaries
+
+同一个岗位可以有多个链接，也可能有多条个人申请记录。排查重复岗位时，按下面四个问题分别取证。
+
+| 问题 | 依据 | 代码入口 |
+| --- | --- | --- |
+| 两条链接是否为同一岗位 | 规范化身份、站点或租户范围、已验证的别名。相似标题或相同数字只用于找候选。 | [匹配规则](jobs_radar/job_match_rules.json)、[岗位归并](jobs_radar/job_duplicates.py) |
+| 这个人是否投过 | 用已验证的岗位身份查个人申请、时间线和提交证据。多份独立记录有冲突时保留原记录，交由核对。 | [申请匹配](jobs_radar/application_records.py)、[测试](tests/test_application_records.py) |
+| 岗位是否仍可申请 | 需要能归属到这份岗位的明确失效证据。访问受限、网络失败、空页面和已申请提示都不足以认定岗位下架。 | [可用性](jobs_radar/job_availability.py)、[测试](tests/test_job_availability.py) |
+| 当前标签页能否继续或关闭 | 看本次申请的来源、页面、当前步骤、回执和本人设置。 | [申请生命周期](../../extensions/speedyapply-local/src/custom/application-run.js)、[运行约定](../../extensions/speedyapply-local/source/ARCHITECTURE.md#submission-and-availability) |
+
+### 已投岗位又出现在待投列表
+
+1. 比较列表、详情和投递链接。采集批次用 `posting_candidates.py` 的索引找候选，再按平台验证。比如企业官网上的 `gh_jid` 需要对应的 Greenhouse 招聘板，不能跨公司仅凭数字合并。
+2. 查代表岗位和来源别名，核对是否存在独立的申请 ID。归并移动来源观察并记录变更，保留个人时间线。新版存储通过 `application_links` 关联独立的 `application_ledger`，`applications` 是兼容视图。
+3. 分别核对待投列表、已有尝试和正式确认。一次可能已执行的提交需要先核实结果，不能因为换了 URL 就再次提交。正式确认单独计数。招聘进展和邮件不能补造提交证据。
+4. 检查恢复与删除的影响范围。移出个人列表、招聘方关闭岗位、本人撤销记录和关闭标签页是四种操作。排查时保留正在填写的页面。
+
+## Board queries
+
+The jobs view shows posting and submission status. Recruiting replies, interviews and assessments belong to the applications view. A click on a link alone cannot establish a submission. See [application records](jobs_radar/application_records.py) for evidence and versioned corrections.
+
+### Query path
+
+[The board index](jobs_radar/board_index.py) stores rebuildable browsing fields, fingerprints and sort dates. Source and title writes queue affected job IDs through SQLite triggers. The store refreshes affected rows in the writer's transaction and checks queued external writes and future publication dates on subsequent connections. A changed rule signature can rebuild the index. Original observations and application history stay separate.
+
+[The query module](jobs_radar/board_query.py) filters and counts in SQL. Rows and totals share a read transaction. The list decodes the requested page and joins current screening, company and application state. [Worker pools](jobs_radar/async_work.py) separate reads from work waiting for the database writer and external services.
+
+| Question | Where to look |
+| --- | --- |
+| Why is a job missing from the pending queue? | Check kind, active sources, screening, location, user filters, attempts, confirmations and unresolved posting identity. |
+| Why do the website and a tool return different orders? | Check the [ranking policy](SCREENING.md#ranking) and compare the same kind, tier, filters and time field. A source search, board list and publication-ordered schedule have different purposes. |
+| Why does a count differ from personal history? | A board row represents a posting. An application may exist outside the catalogue. Check alias resolution and the application ledger before counting. |
+
+### Deleted view
+
+The deleted view includes retained `job_screening` rows in `trash` even when the source has closed. It orders by deletion time. The website can restore a deleted posting without a deadline. Restoration sets `manual_keep` and retains the overridden reason in the audit trail. The extension's undo window is separate.
+
+### Browser loading
+
+The toolbar uses counts returned with the list. Header totals use `/api/application-counts` with browser-local date boundaries. The client can omit histories and pending recruiting mail with `/api/manage/state?applications=0`. Late responses must respect the active view and newer edits.
+
+### Verification
+
+[Query tests](tests/test_board_queries.py) cover unchanged ingestion, repeated reads, cross-connection writes, rollback, future sources and expiry. For interface behavior use the [website checks](web/README.md).
 
 ## Authentication
 
