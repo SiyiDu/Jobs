@@ -6,10 +6,8 @@ from .web_inputs import ApplicationRequest, ProgressRequest, ProgressReviewReque
 def register_application_routes(api, store, application_progress, management_access):
     records = ApplicationRecords(store)
 
-    @api.route('/api/manage/applications', ['GET', 'POST'], management_access, ApplicationRequest)
+    @api.route('/api/manage/applications', ['POST'], management_access, ApplicationRequest)
     def management_applications(request, payload, principal):
-        if request.method == 'GET':
-            return records.list()
         return records.mutate([change.model_dump(exclude_none=True) for change in payload.changes], payload.idempotency_key)
 
     @api.route('/api/manage/progress', ['GET', 'POST'], management_access, ProgressRequest, max_bytes=8000)

@@ -96,7 +96,7 @@ test("one contract preserves Chinese answers and job scope through export and im
   );
 });
 
-test("document editor isolates damaged history, persists valid edits and rejects new bad rows", async () => {
+test("session document commit isolates damaged history, persists valid edits and rejects new bad rows", async () => {
   const key = "jobsResponses:aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
     good = examples[0].input,
     bad = examples[2].input;
@@ -122,19 +122,22 @@ test("document editor isolates damaged history, persists valid edits and rejects
     },
   });
   vm.runInContext(model + "\n" + store, c);
-  const write = (message) =>
-    new Promise((resolve) =>
-      listeners[0](
-        {
-          type: "jobs:responses-edit",
-          key,
-          base: structuredClone(data[key]),
-          ...message,
-        },
-        { id: "fixture" },
-        resolve,
-      ),
-    );
+  assert.equal(listeners.length, 0);
+  const write = async ({ value, replaceRejected = false }) => {
+    try {
+      await c.JobsDocumentStore.commit((current) => {
+        const contract = c.JobsResponseContract;
+        const raw = current[key],
+          next = contract.parseList(value);
+        return {
+          [key]: replaceRejected ? next : contract.preserveRejected(raw, next),
+        };
+      });
+      return { ok: true };
+    } catch (error) {
+      return { error: error.message };
+    }
+  };
   assert.equal(
     (await write({ value: [{ ...good, response: "Updated" }] })).ok,
     true,

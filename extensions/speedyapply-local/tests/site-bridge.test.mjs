@@ -1,9 +1,9 @@
-import { readTestModule } from "./helpers/module-source.mjs";
+import { nativePackage, packagedScript } from "./helpers/native-package.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const code = await readTestModule("src/custom/site-bridge.js");
+const install = await packagedScript("custom/site-bridge.js");
+const { buildId } = await nativePackage();
 const origin = "https://jobs.siyidu.com";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -24,6 +24,7 @@ test("disconnect wins over an earlier connection response and bridge initializat
   w.chrome = {
     runtime: {
       id: "fixture",
+      getManifest: () => ({ version_name: buildId }),
       sendMessage: async (message) => {
         messages.push(message.type);
         if (message.type === "jobs:sync-connect") {
@@ -59,8 +60,8 @@ test("disconnect wins over an earlier connection response and bridge initializat
     };
   };
   try {
-    w.eval(code);
-    w.eval(code);
+    install(dom);
+    install(dom);
     await tick();
     assert.equal(requests.filter((u) => u.endsWith("/connect")).length, 1);
     w.dispatchEvent(
@@ -80,6 +81,11 @@ test("disconnect wins over an earlier connection response and bridge initializat
         messages.indexOf("jobs:sync-disconnect"),
     );
     assert.equal(requests.filter((u) => u.endsWith("/disconnect")).length, 1);
+    assert(
+      posts.some(
+        (m) => m.type === "jobs:extension-status" && m.buildId === buildId,
+      ),
+    );
     assert(!JSON.stringify(posts).includes("PRIVATE_"));
   } finally {
     release();
@@ -128,7 +134,7 @@ test("extension reload leaves normal and middle-click links usable, including sy
       },
     };
     try {
-      w.eval(code);
+      install(dom);
       await tick();
       const published = opens;
       let prevented = false;
@@ -215,7 +221,7 @@ for (const failure of ["pending-answer", "server-offline", "none"])
       return { ok: failure !== "server-offline" };
     };
     try {
-      w.eval(code);
+      install(dom);
       await tick();
       w.dispatchEvent(
         new w.MessageEvent("message", {
@@ -262,7 +268,7 @@ test("a document saved on the website asks the worker for a sync that starts aft
   const requested = () =>
     messages.filter((message) => message.type === "jobs:management-sync");
   try {
-    w.eval(code);
+    install(dom);
     await tick();
     const post = (source, from = origin) =>
       w.dispatchEvent(
@@ -304,7 +310,7 @@ test("the website opens the answer console only through its own window message",
     },
   };
   try {
-    w.eval(code);
+    install(dom);
     await tick();
     const post = (source, from = origin) =>
       w.dispatchEvent(
@@ -330,10 +336,11 @@ test("the website opens the answer console only through its own window message",
 });
 
 test("only a real batch click grants a single bounded request", async () => {
-  const { window: w } = new JSDOM('<button data-jobs-batch="1"></button>', {
+  const dom = new JSDOM('<button data-jobs-batch="1"></button>', {
     url: origin,
     runScripts: "outside-only",
   });
+  const { window: w } = dom;
   const button = w.document.querySelector("button"),
     calls = [],
     posts = [];
@@ -358,7 +365,7 @@ test("only a real batch click grants a single bounded request", async () => {
   };
   w.postMessage = (m) => posts.push(m);
   try {
-    w.eval(code);
+    install(dom);
     const send = (links = [{}]) =>
       w.dispatchEvent(
         new w.MessageEvent("message", {

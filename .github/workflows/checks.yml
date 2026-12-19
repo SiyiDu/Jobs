@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -38,8 +39,12 @@ jobs:
           git diff --exit-code --stat
           bash -n services/jobs-radar/deploy/release.sh
           bash -n services/jobs-radar/deploy/switch_release.sh
+      - name: Compare MCP, HTTP and extension interfaces
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: services/jobs-radar/.venv/bin/python services/jobs-radar/deploy/check_interfaces.py "$BASE"
       - name: Service and API checks without licensed or personal data
         working-directory: services/jobs-radar
         run: |
           .venv/bin/python -m ruff check .
-          .venv/bin/python -m pytest -q tests/test_store.py tests/test_board_queries.py tests/test_auth_mcp.py tests/test_profile_answers.py tests/test_profile_rest.py tests/test_local_build.py tests/test_release_checks.py
+          .venv/bin/python -m pytest -q tests/test_application_model_v2.py tests/test_store.py tests/test_board_queries.py tests/test_auth_mcp.py tests/test_profile_answers.py tests/test_profile_rest.py tests/test_local_build.py tests/test_release_checks.py

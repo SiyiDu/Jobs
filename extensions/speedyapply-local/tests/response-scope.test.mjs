@@ -56,11 +56,9 @@ function setup(local = {}, session = {}) {
   for (const source of scripts) vm.runInContext(source, c);
   vm.runInContext(writer, c);
   const readSaved = async () => {
-    const reply = await c.chrome.runtime.sendMessage({
-      type: "jobs:responses-read",
-    });
-    if (reply.error) throw Error(reply.error);
-    return reply.data;
+    const api = c.JobsResponseScope;
+    const raw = await api.read(await api.storageKey(api.scopeFor(sender)));
+    return c.JobsResponseContract.readList(raw).data;
   };
   return {
     readSaved,
@@ -83,6 +81,12 @@ function setup(local = {}, session = {}) {
         ],
         { id: "extension", tab: { id: tab } },
       ),
+    respondsTo: (message) =>
+      listeners.some(
+        (fn) =>
+          fn(message, sender, () => assert.fail("retired response API")) ===
+          true,
+      ),
     sendAs: (value) => (sender = value),
     storedAnswer: async () =>
       (await readSaved()).find((row) => row.question === question)?.response ??
@@ -95,7 +99,6 @@ test("retired global answers are never migrated or used as a new source of perso
       responseList: [{ question, response: "Old private answer" }],
     },
     h = setup(local);
-  await h.scope.ready;
   assert.deepEqual(h.session, {});
   assert.equal(await h.storedAnswer(), null);
   assert.deepEqual(Object.keys(local), ["lastSyncProfile", "responseList"]);
@@ -125,13 +128,14 @@ test("switching one tab changes only that tab saved-answer scope", async () => {
   await assert.rejects(h.scope.scopeFor({ tab: { id: 99 } }), /Profile/);
   await assert.rejects(h.scope.storageKey(), /Profile/);
 });
-test("concurrent saves in separate Profiles do not overwrite each other and foreign callers cannot read", async () => {
+test("concurrent saves in separate Profiles do not overwrite each other and no runtime listener returns the answer list", async () => {
   const h = setup();
   await Promise.all([h.save("Alpha", 1), h.save("Beta", 2)]);
   assert.equal(h.session["jobsResponses:" + A][0].response, "Alpha");
   assert.equal(h.session["jobsResponses:" + B][0].response, "Beta");
   h.sendAs({ id: "other-extension", tab: { id: 1 } });
-  await assert.rejects(h.readSaved(), /Invalid response caller/);
+  assert.equal(h.respondsTo({ type: "jobs:responses-read" }), false);
+  assert.equal(h.respondsTo({ type: "jobs:responses-edit" }), false);
 });
 
 test("operator changes while a save waits for its Profile cannot promote stale input", async () => {

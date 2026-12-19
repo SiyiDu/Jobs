@@ -1,0 +1,99 @@
+"""Compare the registered contracts in two checkouts. Use only disposable stores."""
+import asyncio
+import inspect
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+SERVICE = Path("services/jobs-radar")
+EXT = Path("extensions/speedyapply-local/src/custom")
+
+
+def inventory(root):
+    sys.path.insert(0, str(root / SERVICE))
+    from jobs_radar import browser_control
+    from jobs_radar.http_routes import RouteAPI
+    from jobs_radar.server import create_server
+    from jobs_radar.store import Store
+
+    result = {}
+    route = RouteAPI.route
+    def collect(*args, **kwargs):
+        params = inspect.signature(route).bind(*args, **kwargs).arguments
+        model = params.get("model")
+        if model is not None and hasattr(model, "model_json_schema"):
+            for method in params["methods"]:
+                if method != "GET":
+                    result[f'{mode} request {method} {params["path"]}'] = model.model_json_schema()
+        return route(*args, **kwargs)
+
+    with tempfile.TemporaryDirectory() as temp, patch.object(RouteAPI, "route", collect):
+        store = Store(Path(temp) / "contracts.sqlite")
+        for mode in ("off", "observe", "full"):
+            with patch.object(browser_control, "observable", lambda: mode != "off"), \
+                    patch.object(browser_control, "enabled", lambda: mode == "full"):
+                server = create_server(store, "http://127.0.0.1:8796")
+                for tool in asyncio.run(server.list_tools()):
+                    result[f"{mode} MCP {tool.name}"] = tool.model_dump(mode="json", by_alias=True)
+                for handler in server.streamable_http_app().routes:
+                    if handler.path.startswith("/api/"):
+                        for method in handler.methods - {"HEAD"}:
+                            result[f"{mode} HTTP {method} {handler.path}"] = True
+    bridge = (root / EXT / "site-bridge.js").read_text()
+    site = "\n".join(p.read_text() for p in (root / SERVICE / "web/src").rglob("*.ts*") if p.is_file())
+    def messages(source, pattern):
+        return set(re.findall(pattern + r"""\s*['"](jobs:[a-z-]+)['"]""", source))
+    for side, code in [("web", site), ("bridge", bridge)]:
+        for value in messages(code, r"(?:postMessage\(\s*\{\s*type:|request\(|send\()"):
+            result[f"{side} sends {value}"] = True
+        for value in messages(code, r"data\??\.type\s*[!=]==?"):
+            result[f"{side} receives {value}"] = True
+    for p in (root / EXT).glob("*.js*"):
+        for value in messages(p.read_text(), r"(?:message|msg|m)\??\.type\s*?[!=]==?"):
+            result[f"extension receives {value}"] = True
+    return result
+
+
+def main():
+    root = Path.cwd()
+    if len(sys.argv) == 3 and sys.argv[1] == "--snapshot":
+        print(json.dumps(inventory(Path(sys.argv[2]))))
+        return
+    def snapshot(folder):
+        return json.loads(subprocess.check_output([sys.executable, "-B", __file__, "--snapshot", folder]))
+    now = snapshot(root)
+    if "full MCP list_board_jobs" not in now:
+        raise SystemExit("Board listing is absent from the registered MCP surface")
+    for direction, peer in (("web", "bridge"), ("bridge", "web")):
+        sent = {k.split()[-1] for k in now if k.startswith(direction+" sends ")}
+        heard = {k.split()[-1] for k in now if k.startswith(peer+" receives ")}
+        if not sent or sent != heard:
+            raise SystemExit(f"{direction} → {peer}: unmatched messages {sorted(sent ^ heard)}")
+    print("Website and extension bridge match. Full MCP count:", sum(k.startswith("full MCP ") for k in now))
+    if len(sys.argv) < 2 or sys.argv[1] in ("", "0" * 40):
+        return
+    base = sys.argv[1]
+    if not re.fullmatch("[0-9a-f]{40}", base):
+        raise SystemExit("Expected a complete base commit")
+    with tempfile.TemporaryDirectory() as temp:
+        archive = Path(temp) / "base.tar"
+        subprocess.run(["git", "archive", "--output", archive, base, str(SERVICE), str(EXT)], check=True)
+        import tarfile
+        with tarfile.open(archive) as files:
+            files.extractall(temp, filter="data")
+        old = snapshot(temp)
+    for key in sorted(old.keys() | now.keys()):
+        if key not in now:
+            print("Removed", key)
+        elif key not in old:
+            print("Added", key)
+        elif old[key] != now[key]:
+            print("Changed contract", key)
+
+
+if __name__ == "__main__":
+    main()

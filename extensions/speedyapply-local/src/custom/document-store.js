@@ -152,40 +152,5 @@ export function initializeDocumentStore() {
       activeProfileIds,
       pendingSnapshot,
     });
-    chrome.runtime?.onMessage?.addListener((m, sender, reply) => {
-      if (m?.type !== "jobs:responses-edit") return;
-      const key = m.key;
-      if (
-        sender.id !== chrome.runtime.id ||
-        sender.tab ||
-        !/^jobsResponses:[a-f0-9-]{36}$/i.test(key) ||
-        !Array.isArray(m.base) ||
-        !Array.isArray(m.value)
-      ) {
-        reply({ error: "Invalid document editor" });
-        return;
-      }
-      commit((current) => {
-        const contract = JobsResponseContract;
-        const raw = current[key] ?? [];
-        const incoming = contract.parseList(m.value);
-        const next = JobsManagementModel.merge(
-          key,
-          contract.readList(m.base).data,
-          incoming,
-          contract.readList(raw).data,
-        );
-        return {
-          [key]:
-            m.replaceRejected === true
-              ? next
-              : contract.preserveRejected(raw, next),
-        };
-      }).then(
-        () => reply({ ok: true }),
-        (error) => reply({ error: error.message }),
-      );
-      return true;
-    });
   })();
 }

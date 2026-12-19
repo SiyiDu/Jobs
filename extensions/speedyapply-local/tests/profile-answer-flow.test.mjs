@@ -36,7 +36,6 @@ function fixture(t, html, profile, saved = []) {
       sendMessage: withQuestionTypes(async (message) => {
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture-profile", profile } };
-        if (message.type === "jobs:responses-read") return { data: saved };
         if (message.type === "jobs:auto-answers") {
           aiCalls++;
           return {

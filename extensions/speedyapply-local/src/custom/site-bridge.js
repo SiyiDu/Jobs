@@ -76,6 +76,9 @@ import { JobsBrand } from "./brand.js";
       {
         type: "jobs:extension-status",
         installed: true,
+        buildId: live()
+          ? chrome.runtime.getManifest?.()?.version_name
+          : undefined,
         connected: !!status.connected,
         disabled: !!status.disabled,
         queued: status.queued || 0,

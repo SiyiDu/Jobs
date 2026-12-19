@@ -25,6 +25,7 @@ export function Settings({ route }: { route?: string }) {
         .getElementById("settings-" + group)
         ?.scrollIntoView({ block: "start" });
   }, [group]);
+  const request = (type: string) => window.postMessage({ type }, location.origin);
   const refresh = () =>
     window.postMessage({ type: "jobs:website-ready" }, location.origin);
   useEffect(() => {
@@ -112,6 +113,12 @@ export function Settings({ route }: { route?: string }) {
                 <span className="text-muted">请确认已安装并启用。</span>
               )}
             </dd>
+            {/^[0-9a-f]{16}$/.test(connection?.buildId) && (
+              <>
+                <dt>当前加载版本</dt>
+                <dd><code>{connection.buildId}</code></dd>
+              </>
+            )}
             {connection?.queued > 0 && (
               <>
                 <dt>待同步投递</dt>
@@ -128,7 +135,20 @@ export function Settings({ route }: { route?: string }) {
             控件识别和填写记录在插件侧栏「更多 → 填写诊断」里查看。
           </p>
         </Card.Content>
-        <Card.Footer>
+        <Card.Footer className="flex-wrap gap-2">
+          {connection?.installed && (
+            <>
+              <Button variant="secondary" onPress={() => request("jobs:open-console")}>打开答题台</Button>
+              {connection.connected ? (
+                <Button variant="tertiary" isDisabled={connection.queued > 0} onPress={() => {
+                  if (window.confirm("断开此浏览器的插件同步？重新连接前将停止同步资料和投递记录。"))
+                    request("jobs:extension-disconnect");
+                }}>断开同步</Button>
+              ) : (
+                <Button variant="secondary" onPress={() => request("jobs:extension-connect")}>重新连接</Button>
+              )}
+            </>
+          )}
           <Button variant="secondary" onPress={refresh}>
             重新检测
           </Button>

@@ -211,4 +211,6 @@ def test_browser_mode_preserves_tool_and_http_contracts(tmp_path, monkeypatch):
         assert len(tools) == len(expected)
         routes = [r for r in server.streamable_http_app().routes if r.path.startswith('/api/')]
         operations = [(r.path, m) for r in routes for m in r.methods if m != 'HEAD']
-        assert len(set(operations)) == len(operations) == (58 if mode == 'off' else 59)
+        assert ('/api/manage/applications', 'GET') not in operations
+        assert ('/api/manage/applications', 'POST') in operations
+        assert len(set(operations)) == len(operations) == (57 if mode == 'off' else 58)

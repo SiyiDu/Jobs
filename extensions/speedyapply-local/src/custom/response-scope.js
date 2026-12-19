@@ -1,5 +1,4 @@
 import { JobsTabProfiles } from "./tab-profiles.js";
-import { JobsResponseContract } from "./response-contract.js";
 export var JobsResponseScope;
 let initialized = false;
 export function initializeResponseScope() {
@@ -49,22 +48,4 @@ export function initializeResponseScope() {
     storageKey,
     read,
   };
-  chrome.runtime.onMessage.addListener((message, sender, reply) => {
-    if (message?.type !== "jobs:responses-read") return;
-    if (sender.id !== chrome.runtime.id) {
-      reply({ error: "Invalid response caller" });
-      return;
-    }
-    scopeFor(sender)
-      .then(storageKey)
-      .then(read)
-      .then(
-        (raw) => {
-          const result = JobsResponseContract.readList(raw);
-          reply({ data: result.data, rejected: result.rejected });
-        },
-        (error) => reply({ error: error.message }),
-      );
-    return true;
-  });
 }

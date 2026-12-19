@@ -534,3 +534,28 @@ test('a transcript belongs to one Profile and saving or removing it preserves th
   assert.deepEqual(h.errors,[]);
  } finally { h.dom.window.close(); }
 });
+
+test('settings display the loaded build and issue deliberate bridge commands',async()=>{
+ const h=await fixture('/settings');
+ try {
+   const messages=[];
+   h.w.postMessage=(value,target)=>{assert.equal(target,h.w.location.origin);messages.push(value.type)};
+   const status=async(connected,queued=0)=>{
+     h.w.dispatchEvent(new h.w.MessageEvent('message',{source:h.w,origin:h.w.location.origin,
+       data:{type:'jobs:extension-status',installed:true,connected,queued,buildId:'abcdef0123456789'}}));
+     await tick();
+   };
+   await status(true,2);
+   assert.match(h.w.document.body.textContent,/abcdef0123456789/);
+   assert(findButton(h,'断开同步').disabled);
+   await click(h,'打开答题台');
+   await status(true);
+   h.w.confirm=()=>false;
+   await click(h,'断开同步');
+   h.w.confirm=()=>true;
+   await click(h,'断开同步');
+   await status(false);
+   await click(h,'重新连接');
+   assert.deepEqual(messages,['jobs:open-console','jobs:extension-disconnect','jobs:extension-connect']);
+ }finally{h.dom.window.close()}
+});
