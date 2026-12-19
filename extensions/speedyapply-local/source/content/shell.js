@@ -1,16 +1,14 @@
+import { statusMessages } from "./status-messages.js";
 import { eightfoldPostingHint } from "../../src/custom/availability-context.js";
 import { avatureMethodChooser } from "../../src/custom/avature-site.js";
 import { JobsSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsOperator } from "../../src/custom/operator-state.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
-import { JobsControlFields } from "../../src/custom/control-fields.js";
 import {
-  fillEmailVerification,
   readEmailVerification,
   watchEmailVerification,
 } from "../../src/custom/email-verification.js";
-import { JobsReviewPresenter } from "../../src/custom/review-presenter.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
 import { greenhouseHostedReceipt } from "../../src/custom/receipt-evidence.js";
@@ -88,21 +86,23 @@ export function lifecycle() {
 }
 export function statusPresenter(context, { canFill = true } = {}) {
   const id = crypto.randomUUID();
-  let available,
-    active = true,
+  const panel = {
+    available: undefined,
+    active: true,
+    last: null,
+    run: "",
+    onRun: null,
+    onSignInRetry: null,
+    writingVerification: false,
+    transport: Promise.resolve(),
+  };
+  let ownCredentials = false,
     terminal = "",
     receiptJob = undefined,
     submissionUrl = "",
     savedSubmissionUrl = "",
     historicalConfirmed = false,
-    outcomeUrl = location.href,
-    last = null,
-    run = "",
-    onRun = null,
-    onSignInRetry = null,
-    ownCredentials = false,
-    writingVerification = false,
-    transport = Promise.resolve();
+    outcomeUrl = location.href;
   let submissionWait;
   const stopSubmissionWait = () => {
     if (!submissionWait) return;
@@ -118,13 +118,13 @@ export function statusPresenter(context, { canFill = true } = {}) {
         url,
         timer: window.setTimeout(() => {
           submissionWait = undefined;
-          if (active && location.href === url)
+          if (panel.active && location.href === url)
             void present("submission-unconfirmed");
         }, submissionConfirmationWaitMs),
       };
   };
   const verification = () =>
-    available || statusGroup(terminal) === "submitted"
+    panel.available || statusGroup(terminal) === "submitted"
       ? null
       : readEmailVerification(document);
   const accountOnly = () =>
@@ -138,9 +138,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
     ].includes(current);
   const perform = async (action) => {
     if (
-      !active ||
+      !panel.active ||
       !canFill ||
-      !!available ||
+      !!panel.available ||
       verification() ||
       accountOnly() ||
       !["draft", "refill"].includes(action)
@@ -152,190 +152,43 @@ export function statusPresenter(context, { canFill = true } = {}) {
   const fillable = () =>
     canFill &&
     !!JobsPageSession &&
-    !available &&
+    !panel.available &&
     !terminal &&
     !historicalConfirmed &&
     !accountOnly() &&
-    run === "started";
+    panel.run === "started";
   const canRetrySignIn = () =>
-    !available &&
-    run === "started" &&
+    !panel.available &&
+    panel.run === "started" &&
     ownCredentials &&
     current === "own-credentials" &&
     isSignInPage();
-  const publish = (text, extra = {}) => {
-    last = { text, extra };
-    const challenge = verification();
-    if (challenge) {
-      text = challenge.length
-        ? statusText("email-verification")
-        : "在网页填邮箱验证码";
-      extra = {
-        ...extra,
-        phase: "email-verification",
-        canFill: false,
-        ...(challenge.length
-          ? {
-              verification: {
-                id: challenge.id,
-                length: challenge.length,
-                ...(challenge.numeric ? { numeric: true } : {}),
-              },
-            }
-          : {}),
-      };
-    }
-    const documentUrl = location.href;
-    JobsReviewPresenter?.status?.(
-      {
-        id,
-        text,
-        canFill: fillable(),
-        run,
-        ...extra,
-      },
-      perform,
-    );
-    transport = transport
-      .catch(() => {})
-      .then(async () => {
-        if (!active) return;
-        const message = {
-          type: "jobs:panel-status",
-          id,
-          text,
-          documentUrl,
-          canFill: fillable(),
-          canRetrySignIn: canRetrySignIn(),
-          run,
-          ...extra,
-        };
-        // Retry only the status delivery, never a submission or receipt write.
-        const reply = await chrome.runtime
-          .sendMessage(message)
-          .catch(() => null);
-        if (
-          (!reply || reply.error) &&
-          extra.receiptSaved === true &&
-          active &&
-          last?.extra === extra &&
-          location.href === documentUrl
-        )
-          await chrome.runtime.sendMessage(message);
-      })
-      .catch(() => {});
-    return transport;
-  };
-  const listener = (message, sender, reply) => {
-    if (
-      message?.type === "jobs:status-refresh" &&
-      active &&
-      sender.id === chrome.runtime.id &&
-      !sender.tab
-    ) {
-      Promise.resolve(relocated()).then(
-        () => reply({ ok: true }),
-        (error) => reply({ error: error.message }),
-      );
-      return true;
-    }
-    if (message?.type !== "jobs:status-command") return;
-    if (
-      !active ||
-      sender.id !== chrome.runtime.id ||
-      sender.tab ||
-      message.id !== id
-    ) {
-      reply({ error: "岗位提示已过期" });
-      return;
-    }
-    if (["draft", "refill"].includes(message.action)) {
-      perform(message.action).then(reply, (error) =>
-        reply({ error: error.message }),
-      );
-      return true;
-    }
-    if (["start", "pause", "resume"].includes(message.action)) {
-      if (!onRun || available) {
-        reply({ error: "当前操作不可用" });
-        return;
-      }
-      onRun(message.action).then(
-        () => reply({ ok: true }),
-        (error) => reply({ error: error.message }),
-      );
-      return true;
-    }
-    if (message.action === "retry-sign-in") {
-      if (!canRetrySignIn() || !onSignInRetry) {
-        reply({ error: "当前页面不能重新尝试登录" });
-        return;
-      }
-      onSignInRetry().then(
-        () => reply({ ok: true }),
-        (error) => reply({ error: error.message }),
-      );
-      return true;
-    }
-    if (message.action === "locate") {
-      reply(
-        JobsPageSession?.locate(message.fieldId) || {
-          error: "当前没有可定位的表单。",
-        },
-      );
-      return;
-    }
-    if (message.action === "fill-verification") {
-      if (writingVerification || !JobsControlFields?.writeText) {
-        reply({ error: "当前无法填写验证码，请在网页操作。" });
-        return;
-      }
-      writingVerification = true;
-      fillEmailVerification(
-        document,
-        message.verificationId,
-        message.code,
-        JobsControlFields.writeText,
-        () =>
-          active && location.href === message.documentUrl && !!verification(),
-      ).then(
-        (result) => {
-          writingVerification = false;
-          reply(result);
-        },
-        () => {
-          writingVerification = false;
-          reply({ error: "网页未保留完整验证码，请在网页检查。" });
-        },
-      );
-      return true;
-    }
-    if (!available) {
-      reply({ error: "当前操作不可用" });
-      return;
-    }
-    if (message.action === "dismiss") {
-      available.onDismiss();
-      available = null;
-      present("idle");
-      reply({ ok: true });
-    } else reply({ error: "当前操作不可用" });
-  };
+  const { publish, listener } = statusMessages(panel, {
+    id,
+    verification,
+    fillable,
+    perform,
+    canRetrySignIn,
+    relocated: () => relocated(),
+    present: (phase) => present(phase),
+  });
   chrome.runtime.onMessage.addListener(listener);
   // The worker drops a tab's status when its URL changes, including SPA steps
   // such as Workday's move to Candidate Home after Submit. Re-announce it.
   const relocated = () => {
-    if (active && available) void JobsAvailability?.refresh?.();
-    if (active && last)
+    if (panel.active && panel.available) void JobsAvailability?.refresh?.();
+    if (panel.active && panel.last)
       return present(
-        last.extra.phase === "message" ? current : last.extra.phase || current,
+        panel.last.extra.phase === "message"
+          ? current
+          : panel.last.extra.phase || current,
         { reannounce: true },
       );
   };
   window.addEventListener("jobs:locationchange", relocated);
   const memoryChanged = async (changes, area) => {
     if (
-      !active ||
+      !panel.active ||
       area !== "local" ||
       !isSignInPage() ||
       !Object.keys(changes).some(
@@ -360,7 +213,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
         action: "read",
         documentUrl: location.href,
       });
-      if (active && current === phase)
+      if (panel.active && current === phase)
         present(
           memory.ownCredentials
             ? "own-credentials"
@@ -376,7 +229,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
   };
   chrome.storage?.onChanged?.addListener(memoryChanged);
   context.onInvalidated(() => {
-    active = false;
+    panel.active = false;
     stopSubmissionWait();
     chrome.runtime.onMessage.removeListener(listener);
     window.removeEventListener("jobs:locationchange", relocated);
@@ -406,24 +259,27 @@ export function statusPresenter(context, { canFill = true } = {}) {
         detail: String(detail || "").slice(0, 120),
       });
     else if (statusGroup(value) === "working") causes.clear();
-    if (available && available.url !== location.href) {
-      available = null;
+    if (panel.available && panel.available.url !== location.href) {
+      panel.available = null;
       current = "";
       if (reannounce) value = "preparing";
     }
-    if (available) {
+    if (panel.available) {
       stopSubmissionWait();
       current = "job-unavailable";
-      return publish(available.message, {
+      return publish(panel.available.message, {
         phase: current,
         canFill: false,
         canRetrySignIn: false,
         run: "",
         canRestore: false,
         dismissible: true,
-        availabilityState: available.state,
-        availabilityPosting: available.postingUrl
-          ? { postingUrl: available.postingUrl, code: available.code }
+        availabilityState: panel.available.state,
+        availabilityPosting: panel.available.postingUrl
+          ? {
+              postingUrl: panel.available.postingUrl,
+              code: panel.available.code,
+            }
           : undefined,
       });
     }
@@ -563,16 +419,16 @@ export function statusPresenter(context, { canFill = true } = {}) {
   present.phase = () => current;
   // ready: recognized and waiting for 开始; started; paused: waiting for 继续.
   present.run = (state, handler) => {
-    run = state;
-    onRun = handler;
+    panel.run = state;
+    panel.onRun = handler;
   };
   present.signInRetry = (handler) => {
-    onSignInRetry = handler;
+    panel.onSignInRetry = handler;
   };
   present.availability = (data) => {
     if (data.url && data.url !== location.href) return;
     JobsSubmissionGuard?.stopUnavailable?.();
-    available = { ...data, url: data.url || location.href };
+    panel.available = { ...data, url: data.url || location.href };
     return present("job-unavailable");
   };
   context.onInvalidated(watchEmailVerification(document, relocated));

@@ -71,6 +71,7 @@ export async function buildPackage({
     ]) {
       const result = await build({
         absWorkingDir: root,
+        preserveSymlinks: true,
         entryPoints: ["source/entries/" + entry + ".js"],
         outfile: path.join(stage, outfile),
         bundle: true,
@@ -110,6 +111,7 @@ export async function buildPackage({
     for (const name of ["diagnostics-ui", "site-bridge"])
       await build({
         absWorkingDir: root,
+        preserveSymlinks: true,
         entryPoints: ["src/custom/" + name + ".js"],
         bundle: true,
         outfile: path.join(stage, "custom", name + ".js"),

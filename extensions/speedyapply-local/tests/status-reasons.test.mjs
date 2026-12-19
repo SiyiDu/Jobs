@@ -78,7 +78,7 @@ test("each Profile refusal the plugin raises is shown as its own situation", asy
       "Profile 已更新，已停止使用旧答案；已填内容保留，请重新开始填写":
         "changed",
     },
-    "src/custom/sync.js": {
+    "src/custom/sync-requests.js": {
       "个人资料连接已过期，请打开 jobs 网站恢复连接": "disconnected",
       "请打开 jobs 网站，连接个人资料同步": "disconnected",
       "个人资料连接已改变，请重新开始": "disconnected",

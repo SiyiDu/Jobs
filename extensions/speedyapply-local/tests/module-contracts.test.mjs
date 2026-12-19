@@ -6,6 +6,17 @@ import { parse } from "@babel/parser";
 import { nativePackage } from "./helpers/native-package.mjs";
 test("packaged services use explicit ES imports and exports without a global service registry", async () => {
   const result = await nativePackage();
+  // Verification snapshots link the installed dependencies. Bundle names
+  // must stay relative to the snapshot on hosted and personal machines.
+  for (const filename of await fs.readdir(result.stage, { recursive: true })) {
+    if (!filename.endsWith(".js")) continue;
+    const code = await fs.readFile(path.join(result.stage, filename), "utf8");
+    assert.doesNotMatch(
+      code,
+      /(?:\.\.\/)+(?:Users|home|private|[A-Za-z]:)\/[^"'\n]+?\/node_modules\//,
+      filename,
+    );
+  }
   const files = new Set([
     ...JSON.parse(
       await fs.readFile(

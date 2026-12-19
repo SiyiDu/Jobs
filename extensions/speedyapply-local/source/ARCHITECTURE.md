@@ -6,16 +6,17 @@
 
 [构建脚本](../scripts/build.mjs)从 [content.js](entries/content.js) 和 [background.js](entries/background.js) 打包。构建输出的两个模块清单可用来核对实际依赖。
 
-| 要追踪的行为                 | 入口                                                                                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 页面启动、ATS 识别和平台结构 | [shell](content/shell.js)、[routing](content/routing.js)、[adapters 目录](content/adapters)、[platform-config](../src/custom/platform-config.js)        |
-| 账号与同公司排队             | [account-step](content/shared/account-step.js)、[application-run](../src/custom/application-run.js)                                                     |
-| 页面阶段、Profile 版本与文档 | [JobsPageSession](../src/custom/control-content.js)                                                                                                     |
-| 一轮填写、字段决定和写入     | [JobsAutomatic.advance](../src/custom/automatic-fill.js)、[JobsFormPipeline](../src/custom/form-pipeline.js)                                            |
-| 问题识别、回答来源、选项匹配 | [profile-answers](../src/custom/profile-answers.js)、[answer-resolver](../src/custom/answer-resolver.js)、[option-match](../src/custom/option-match.js) |
-| 控件发现、校验与读回         | [control-fields](../src/custom/control-fields.js) 、[写入](../src/custom/control-writes.js) 和 `*-controls.js`                                          |
-| 草稿、审核和本人回答学习     | [ai-review](../src/custom/ai-review.js)、[answer-memory](../src/custom/answer-memory.js)                                                                |
-| 提交尝试、回执和同步         | [response-capture](content/shared/response-capture.js)、[submission-background](../src/custom/submission-background.js)、[sync](../src/custom/sync.js)  |
+| 要追踪的行为                 | 入口                                                                                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 页面启动、ATS 识别和平台结构 | [shell](content/shell.js)、[routing](content/routing.js)、[adapters 目录](content/adapters)、[platform-config](../src/custom/platform-config.js)                                  |
+| 账号与同公司排队             | [account-step](content/shared/account-step.js)、[application-run](../src/custom/application-run.js)                                                                               |
+| 页面阶段、Profile 版本与文档 | [页面会话](../src/custom/control-content.js)、[远程命令和快照](../src/custom/page-commands.js)                                                                                    |
+| 一轮填写、字段决定和写入     | [调度](../src/custom/automatic-fill.js)、[规则](../src/custom/fill-rules.js)、[补答](../src/custom/fill-supplement.js)、[JobsFormPipeline](../src/custom/form-pipeline.js)        |
+| 问题识别、回答来源、选项匹配 | [识别](../src/custom/profile-answers.js)、[资料事实](../src/custom/profile-facts.js)、[回答选择](../src/custom/answer-resolver.js)、[选项匹配](../src/custom/option-match.js)     |
+| 控件发现、校验与读回         | [字段](../src/custom/control-fields.js)、[写入确认](../src/custom/field-commit.js)、[未知字段](../src/custom/unrecognized-fields.js)、[就绪判断](../src/custom/form-readiness.js) |
+| 草稿、审核和本人回答学习     | [审核](../src/custom/ai-review.js)、[数据](../src/custom/review-model.js)、[操作](../src/custom/review-actions.js)、[学习](../src/custom/answer-memory.js)                        |
+| 平台与状态                   | [平台声明](../src/custom/platform-config.js)、[导航判断](../src/custom/platform-navigation.js)、[状态文案](content/status-messages.js)                                            |
+| 提交尝试、回执和同步         | [回执](content/shared/response-capture.js)、[提交](../src/custom/submission-background.js)、[同步](../src/custom/sync.js)、[请求](../src/custom/sync-requests.js)                 |
 
 [页面入口](entries/content.js) 注入本轮的授权、会话和诊断依赖。[控件初始化](../src/custom/readers.js) 同时供线上与回放使用。离线只启用读取所需组件，不启动投递。
 

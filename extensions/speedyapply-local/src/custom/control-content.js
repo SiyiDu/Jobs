@@ -1,21 +1,16 @@
-import { stableStringify } from "./stable-value.js";
-import { avatureMethodChooser } from "./avature-site.js";
-import { publicPageUrl } from "./public-job-url.js";
+import { pageCommands } from "./page-commands.js";
 import {
   applicationDialogFieldId,
   applicationDialogIssues,
   completionIssues,
 } from "./completion-issues.js";
 import { locateField } from "./field-location.js";
-import { JobsControlConfig } from "./control-config.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsAutomatic } from "./automatic-fill.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsAIReview } from "./ai-review.js";
-import { claimAgentOperator } from "./operator-state.js";
-import { JobsOperationContext } from "./operation-context.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
@@ -43,15 +38,16 @@ export function initializeControlContent() {
       "select-profile",
       "awaiting_transition",
     ]);
-    let adapter,
-      profile,
-      profileId = null,
-      refill,
-      phase = "idle",
-      revision = 0,
-      signature = "",
-      busy = false,
-      submitted = false;
+    const session = {
+      adapter: undefined,
+      profile: undefined,
+      profileId: null,
+      refill: undefined,
+      phase: "idle",
+      busy: false,
+      submitted: false,
+      pipelineOptions: undefined,
+    };
     let profileVersion = null,
       runId = crypto.randomUUID(),
       sessionStartedAt = Date.now();
@@ -61,23 +57,19 @@ export function initializeControlContent() {
         return runId;
       },
       get phase() {
-        return phase;
+        return session.phase;
       },
       set phase(value) {
-        phase = value;
+        session.phase = value;
       },
       get profileName() {
-        return profile?.profileName || "";
+        return session.profile?.profileName || "";
       },
       get startedAt() {
         return sessionStartedAt;
       },
     };
     let execution = Promise.resolve();
-    const results = new Map();
-    let transition;
-    let nextWasRejected = false;
-    let pipelineOptions;
     let statusPresenter;
     let receiptJob;
     // A site can update history after rendering its receipt. Follow that
@@ -87,7 +79,8 @@ export function initializeControlContent() {
       const { marker, jobUrl, url } = receiptJob;
       if (
         marker &&
-        JobsPlatformConfig.confirmation(document, adapter?.ats) !== marker
+        JobsPlatformConfig.confirmation(document, session.adapter?.ats) !==
+          marker
       )
         return;
       if (
@@ -106,435 +99,24 @@ export function initializeControlContent() {
     const root = () => {
       return JobsPlatformConfig.root(
         document,
-        adapter?.ats,
-        adapter && JobsAutomatic?.root?.(),
+        session.adapter?.ats,
+        session.adapter && JobsAutomatic?.root?.(),
       );
     };
     const fields = JobsControlFields.create(document, root);
     JobsDiagnostics?.useReader(fields);
-    const safeUrl = () => publicPageUrl(location.href);
-    function button(action) {
-      return root()
-        ? JobsPlatformConfig.navigation(document, adapter?.ats, action)
-        : null;
-    }
-    function snapshot() {
-      if (!adapter) throw Error("No active ATS adapter");
-      const state = fields.state(),
-        rows = state.rows,
-        unresolved = rows.filter(
-          (row) => !JobsControlFields.complete(row.public),
-        );
-      if (
-        submitted &&
-        !receiptPhase() &&
-        !JobsPlatformConfig.appliedStatus(document) &&
-        (state.errors.length || rows.some((row) => row.public.invalid))
-      ) {
-        phase = "submission-error";
-        JobsSubmissionGuard?.validationError?.();
-      }
-      if (transition) {
-        const identity = stableStringify(
-          rows.map((row) => [row.public.id, row.public.question]),
-        );
-        if (
-          location.href !== transition.url ||
-          root() !== transition.root ||
-          identity !== transition.identity ||
-          rows.some((row) => row.public.invalid) ||
-          Array.from(
-            root()?.querySelectorAll(
-              '[role="alert"],[aria-live="assertive"]',
-            ) || [],
-          ).some((node) => fields.visible(node) && node.textContent.trim())
-        ) {
-          nextWasRejected =
-            rows.some((row) => row.public.invalid) || state.errors.length > 0;
-          transition = null;
-          phase = state.errors.length ? state.phase : "complete-required";
-        }
-      }
-      const reportedPhase =
-        receiptPhase() ||
-        (fields.pageFailure()
-          ? "site-error"
-          : phase === "site-error"
-            ? phase
-            : root()
-              ? state.phase === "email-verification" &&
-                !["confirmed", "already-applied"].includes(phase)
-                ? state.phase
-                : phase
-              : adapter.ats === "avature" && avatureMethodChooser(document)
-                ? phase
-                : "unsupported_form");
-      const review = JobsAIReview?.remoteState?.(root());
-      const fingerprint = stableStringify([
-        location.href,
-        reportedPhase,
-        profileId,
-        profile?.profileName,
-        rows.map((row) => [row.public, row.raw]),
-        review,
-      ]);
-      if (signature !== fingerprint) {
-        signature = fingerprint;
-        revision++;
-      }
-      const actions = ["inspect"];
-      if (
-        JobsControlConfig?.enabled === true &&
-        profileId &&
-        profile &&
-        !busy &&
-        !submitted &&
-        reportedPhase === "ai-review" &&
-        review?.ready
-      ) {
-        if (
-          review.items.some((item) =>
-            rows.some(
-              (row) => row.public.id === item.fieldId && row.public.supported,
-            ),
-          )
-        )
-          actions.push("answer_review");
-        actions.push("confirm_review");
-      }
-      if (
-        JobsControlConfig?.enabled === true &&
-        profileId &&
-        profile &&
-        reportedPhase !== "site-error" &&
-        reportedPhase !== "email-verification" &&
-        !busy &&
-        !phaseBusy.has(phase) &&
-        !submitted &&
-        root()
-      ) {
-        if (refill && !rows.some((row) => row.public.filled))
-          actions.push("autofill");
-        if (rows.some((row) => row.public.supported))
-          actions.push("fill_answers");
-        // Unknown controls are not proof of completeness. A supervised caller
-        // can inspect them; this first version refuses automatic advancement.
-        if (!JobsAIReview?.pending()) {
-          if (button("next") && fields.state({ next: true }).ready)
-            actions.push("next");
-          if (button("submit") && state.ready) actions.push("submit");
-        }
-      }
-      return {
-        documentId,
-        revision,
-        url: safeUrl(),
-        title: document.title.slice(0, 500),
-        profileId,
-        profileName: profile?.profileName || "",
-        ats: adapter.ats,
-        phase: reportedPhase,
-        visibility: document.visibilityState,
-        coverage: "partial",
-        fields: rows
-          .map((row) => {
-            // Internal field semantics evolve independently of the remote
-            // contract. Export its explicit fields, never a rest-object that
-            // leaks new section/adapter metadata into an older server schema.
-            const field = Object.fromEntries(
-              [
-                "id",
-                "question",
-                "type",
-                "required",
-                "filled",
-                "invalid",
-                "supported",
-                "options",
-              ]
-                .filter((key) => key in row.public)
-                .map((key) => [key, row.public[key]]),
-            );
-            return {
-              ...field,
-              ...(row.public.type === "file" ? {} : { value: row.raw }),
-              // Who decided this field and why it was left, from the run's ledger.
-              outcome: JobsFormPipeline.outcome(row.node),
-            };
-          })
-          .slice(0, 150),
-        ...(JobsDiagnostics ? { events: JobsDiagnostics.recentEvents() } : {}),
-        counts: {
-          total: rows.length,
-          unfilled: unresolved.length,
-          unsupported: rows.filter((row) => !row.public.supported).length,
-        },
-        ...(review ? { review } : {}),
-        actions,
-        observedAt: Date.now(),
-      };
-    }
-    const outcome = (action, extra = {}) => ({
-      action,
-      phase,
-      evidence: { type: "none", text: "" },
-      ...extra,
+    const {
+      snapshot,
+      execute,
+      clear: clearCommands,
+    } = pageCommands({
+      session,
+      documentId,
+      fields,
+      root,
+      receiptPhase,
+      phaseBusy,
     });
-    async function execute(command) {
-      if (JobsControlConfig?.enabled !== true)
-        throw Error("Remote execution is disabled");
-      if (!adapter || command?.target?.documentId !== documentId)
-        throw Error("Page was replaced");
-      if (
-        !Number.isFinite(command.expiresAt) ||
-        command.expiresAt <= Date.now()
-      )
-        throw Error("Command expired");
-      if (
-        typeof command.id !== "string" ||
-        command.id.length > 128 ||
-        !command.id
-      )
-        throw Error("Invalid command ID");
-      const key = stableStringify(command),
-        existing = results.get(command.id);
-      if (existing) {
-        if (existing.key !== key) throw Error("Command ID reused");
-        return existing.result;
-      }
-      const current = snapshot();
-      if (command.target.revision !== current.revision)
-        throw Error("Page changed; inspect it again");
-      if (!current.actions.includes(command.action))
-        throw Error("Action is unavailable in the current page state");
-      const record = {
-        key,
-        result:
-          /** @type {{id:string,state:string,error?:string,data?:object}} */ ({
-            id: command.id,
-            state: "unknown",
-            error: "Action interrupted; do not repeat automatically",
-          }),
-      };
-      results.set(command.id, record);
-      busy = true;
-      let operation;
-      try {
-        let data;
-        if (command.action === "inspect") data = outcome("inspect");
-        else {
-          await claimAgentOperator();
-          const owner = adapter;
-          const reviewAction = ["answer_review", "confirm_review"].includes(
-            command.action,
-          );
-          operation = JobsOperationContext.create({
-            root: root(),
-            getRoot: root,
-            profile,
-            profileId,
-            expiresAt: command.expiresAt,
-            canProceed: () =>
-              adapter === owner &&
-              !submitted &&
-              (!JobsAIReview?.pending() ||
-                (reviewAction &&
-                  JobsAIReview.matches(root(), current.review?.id))),
-          });
-          await operation.verify();
-          if (snapshot().revision !== command.target.revision)
-            throw Error("Page changed while checking Profile");
-        }
-        if (command.action === "answer_review") {
-          const answers = command.args?.answers;
-          if (
-            !Array.isArray(answers) ||
-            !answers.length ||
-            answers.length > 100 ||
-            new Set(answers.map((answer) => answer.fieldId)).size !==
-              answers.length
-          )
-            throw Error("Invalid review answers");
-          const appliedFieldIds = [],
-            failedFieldIds = [];
-          for (const answer of answers) {
-            const item = current.review.items.find(
-              (item) => item.fieldId === answer.fieldId,
-            );
-            try {
-              await operation.verify();
-              if (!item) throw Error("Answer is not in the current review");
-              const result = await operation.write(() =>
-                JobsAIReview.remoteAnswer(
-                  root(),
-                  current.review.id,
-                  item.itemId,
-                  { version: item.version, value: answer.value },
-                  operation.current,
-                ),
-              );
-              if (!result?.ok)
-                throw Error(result?.error || "Review did not accept answer");
-              appliedFieldIds.push(answer.fieldId);
-            } catch (error) {
-              failedFieldIds.push(answer.fieldId);
-              JobsDiagnostics?.note(
-                "auto_remote_review_failed",
-                null,
-                String(error.message || error),
-              );
-            }
-          }
-          data = outcome(command.action, { appliedFieldIds, failedFieldIds });
-        } else if (command.action === "confirm_review") {
-          await operation.verify();
-          if (snapshot().revision !== command.target.revision)
-            throw Error("Review changed while checking Profile");
-          const ok = await operation.write(() =>
-            JobsAIReview.remoteConfirm(
-              root(),
-              current.review.id,
-              operation.current,
-            ),
-          );
-          if (!ok) throw Error("Review confirmation failed");
-          if (current.review.action === "submit" && phase === "submitting")
-            submitted = true;
-          data = outcome(command.action);
-        } else if (command.action === "autofill") {
-          phase = "in-progress";
-          await operation.write(() => refill(operation.current));
-          await operation.verify();
-          phase = "autofill-complete";
-          data = outcome("autofill");
-        } else if (command.action === "fill_answers") {
-          const answers = command.args?.answers;
-          if (
-            !Array.isArray(answers) ||
-            !answers.length ||
-            answers.length > 100 ||
-            new Set(answers.map((answer) => answer.fieldId)).size !==
-              answers.length
-          )
-            throw Error("Invalid answer list");
-          const appliedFieldIds = [],
-            failedFieldIds = [];
-          const canProceed = operation.current;
-          const initial = new Map(
-            fields
-              .scan()
-              .map((row) => [
-                row.public.id,
-                stableStringify([
-                  row.public.question,
-                  row.public.type,
-                  row.public.options,
-                ]),
-              ]),
-          );
-          for (const answer of answers) {
-            let row;
-            try {
-              await operation.verify();
-              row = fields
-                .scan()
-                .find((item) => item.public.id === answer.fieldId);
-              if (
-                !row ||
-                !canProceed() ||
-                initial.get(answer.fieldId) !==
-                  stableStringify([
-                    row.public.question,
-                    row.public.type,
-                    row.public.options,
-                  ]) ||
-                JSON.stringify(answer.value).length > 10000
-              )
-                throw Error("Field changed or answer expired");
-              const scope = root();
-              const ledger =
-                JobsFormPipeline.ledgerFor(scope) ||
-                JobsFormPipeline.ledger(scope);
-              const written = await operation.write(() =>
-                JobsFormPipeline.write(
-                  row.node,
-                  { value: answer.value },
-                  {
-                    ledger,
-                    root: scope,
-                    decider: "remote",
-                    source: "remote",
-                    replace: answer.replace === true,
-                    canProceed,
-                  },
-                ),
-              );
-              if (!written.ok)
-                throw Error(
-                  written.reason || "Page did not keep the remote answer",
-                );
-              appliedFieldIds.push(answer.fieldId);
-            } catch (error) {
-              failedFieldIds.push(answer.fieldId);
-              JobsDiagnostics?.note(
-                "auto_remote_field_failed",
-                row?.node,
-                String(error.message || error),
-              );
-            }
-          }
-          data = outcome("fill_answers", { appliedFieldIds, failedFieldIds });
-        } else if (command.action !== "inspect") {
-          const target = button(command.action);
-          if (
-            !target ||
-            !fields.state({ next: command.action === "next" }).ready
-          )
-            throw Error("Button is missing or page changed");
-          // Remote and automatic navigation share the same finish barrier and
-          // durable submission guard. A remote command is never a second writer.
-          const advanced = await JobsAutomatic.advance({
-            root: root(),
-            profile,
-            action: command.action,
-            target,
-            retry: true,
-            retryAfterValidation: command.action === "next" && nextWasRejected,
-            canProceed: operation.current,
-            setMessage: (message) => {
-              phase = message;
-              if (message === "submitting") submitted = true;
-              if (message === "awaiting-transition") {
-                nextWasRejected = false;
-                transition = {
-                  url: location.href,
-                  root: root(),
-                  identity: JSON.stringify(
-                    current.fields.map((row) => [row.id, row.question]),
-                  ),
-                };
-              }
-              pipelineOptions?.setMessage(message);
-            },
-          });
-          if (!advanced) throw Error("Page did not permit continuation");
-          if (command.action === "submit") submitted = true;
-          data = outcome(command.action);
-        }
-        record.result = { id: command.id, state: "completed", data };
-      } catch (error) {
-        record.result = {
-          id: command.id,
-          state: submitted ? "unknown" : "failed",
-          error: String(error.message || error).slice(0, 500),
-        };
-        if (phase === "in-progress") phase = "complete-required";
-      } finally {
-        operation?.release();
-        busy = false;
-      }
-      return record.result;
-    }
     function run(script, options) {
       return start(script, options);
     }
@@ -543,7 +125,7 @@ export function initializeControlContent() {
         throw Error("An explicit ATS adapter ID is required");
       const owner = { ats: options.jobsAdapterId };
       const lifecycleId = crypto.randomUUID();
-      adapter = owner;
+      session.adapter = owner;
       JobsDiagnostics?.start(owner.ats, { ...options, pageSession: pageState });
       JobsAnswerMemory?.configure(
         options.autofillSettings?.saveResponses,
@@ -569,27 +151,27 @@ export function initializeControlContent() {
           } catch {}
         }
         stopHeartbeat();
-        if (adapter === owner) {
+        if (session.adapter === owner) {
           for (const node of document.querySelectorAll("[data-jobs-ai-review]"))
             node.setAttribute("data-jobs-review-pending", "");
           JobsAutomatic?.release?.(root());
           JobsAIReview?.release?.(root());
-          results.clear();
-          adapter = null;
+          clearCommands();
+          session.adapter = null;
           releaseSession = null;
-          profile = null;
-          profileId = null;
+          session.profile = null;
+          session.profileId = null;
           profileVersion = null;
-          refill = null;
+          session.refill = null;
           JobsDiagnostics?.clear?.();
           JobsAnswerMemory?.stop();
-          pipelineOptions = null;
+          session.pipelineOptions = null;
           JobsControlFields.dispose();
         }
       };
       const onPageHide = () => stop();
       releaseSession = () => {
-        if (adapter !== owner) return;
+        if (session.adapter !== owner) return;
         for (const node of document.querySelectorAll("[data-jobs-ai-review]"))
           node.setAttribute("data-jobs-review-pending", "");
         JobsAutomatic?.release?.(root());
@@ -597,7 +179,7 @@ export function initializeControlContent() {
         JobsAnswerMemory?.stop({ discard: true });
         stop();
         options.ctx?.abort?.("连接已改变，请重新开始填写");
-        phase = "profile-unavailable";
+        session.phase = "profile-unavailable";
         releaseSession = null;
       };
       const live = () => {
@@ -644,7 +226,7 @@ export function initializeControlContent() {
       // Loading notifications or a restarted worker can forget a live SPA frame.
       // Renew the read-only registration; this never restarts autofill.
       heartbeat = setInterval(() => {
-        if (adapter === owner) return register();
+        if (session.adapter === owner) return register();
       }, 10000);
       window.addEventListener("pagehide", onPageHide, { once: true });
       const setMessage = (message, metadata = undefined) => {
@@ -654,13 +236,13 @@ export function initializeControlContent() {
             ? "already-applied"
             : null);
         if (outcome) {
-          phase = outcome;
-          options.setMessage(phase);
+          session.phase = outcome;
+          options.setMessage(session.phase);
           return;
         }
-        phase = message || (submitted ? phase : "idle");
+        session.phase = message || (session.submitted ? session.phase : "idle");
         options.setMessage(message, metadata);
-        JobsDiagnostics?.phase(phase);
+        JobsDiagnostics?.phase(session.phase);
       };
       const getProfile = async () => {
         await registration;
@@ -668,8 +250,8 @@ export function initializeControlContent() {
         if (stopped)
           throw Error("Extension context invalidated; refresh this page");
         if (profileVersion) JobsDiagnostics?.finishRun();
-        phase = "in-progress";
-        profileId = null;
+        session.phase = "in-progress";
+        session.profileId = null;
         profileVersion = null;
         runId = crypto.randomUUID();
         sessionStartedAt = Date.now();
@@ -699,10 +281,10 @@ export function initializeControlContent() {
           )
             throw Error("恢复页面的 Profile 不一致，请核对已有填写内容");
           scope?.setAttribute("data-jobs-profile-id", after.data.id);
-          profile = current;
-          profileId = after.data.id;
+          session.profile = current;
+          session.profileId = after.data.id;
           profileVersion = after.data.lastSync || after.data.revision || null;
-          return profile;
+          return session.profile;
         } catch (error) {
           if (/Profile|资料/.test(error.message || ""))
             setMessage(
@@ -721,12 +303,12 @@ export function initializeControlContent() {
         setMessage,
         getProfile,
       };
-      pipelineOptions = JobsAutomatic
+      session.pipelineOptions = JobsAutomatic
         ? JobsAutomatic.observe(wrapped)
         : wrapped;
       // Reattach the adapter's step/receipt observers in both modes. The first
       // recovered run preserves the current form instead of replaying its fill.
-      return script(pipelineOptions);
+      return script(session.pipelineOptions);
     }
     chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (
@@ -749,7 +331,7 @@ export function initializeControlContent() {
         return;
       }
       if (message.type === "jobs:document-check") {
-        reply({ active: !!adapter, url: location.href });
+        reply({ active: !!session.adapter, url: location.href });
         return;
       }
       if (message.type === "jobs:control-inspect") {
@@ -774,11 +356,11 @@ export function initializeControlContent() {
     async function advance(target, action = "next", { review = false } = {}) {
       const scope = root();
       if (
-        !adapter ||
-        !profile ||
+        !session.adapter ||
+        !session.profile ||
         !scope ||
         !fields.visible(target) ||
-        !pipelineOptions ||
+        !session.pipelineOptions ||
         !JobsAutomatic
       ) {
         JobsDiagnostics?.note(
@@ -786,7 +368,7 @@ export function initializeControlContent() {
           target,
           "Application scope or bound Profile unavailable",
         );
-        pipelineOptions?.setMessage(
+        session.pipelineOptions?.setMessage(
           "plugin-error",
           scope ? undefined : { reason: "no_form" },
         );
@@ -794,50 +376,59 @@ export function initializeControlContent() {
       }
       return JobsAutomatic.advance({
         root: scope,
-        profile,
+        profile: session.profile,
         action,
         target,
         review,
-        setMessage: pipelineOptions.setMessage,
+        setMessage: session.pipelineOptions.setMessage,
       });
     }
     // Both local surfaces prepare only the current form. Never click a step
     // button here; review confirmation owns continuation and submission guards.
     async function prepareAnswers() {
-      if (busy || phaseBusy.has(phase) || submitted || JobsAIReview?.pending())
+      if (
+        session.busy ||
+        phaseBusy.has(session.phase) ||
+        session.submitted ||
+        JobsAIReview?.pending()
+      )
         throw Error("当前填写或审核尚未结束，请先检查当前状态。");
       const scope = root(),
-        owner = adapter;
-      if (!scope || !profile || !owner || !pipelineOptions)
+        owner = session.adapter;
+      if (!scope || !session.profile || !owner || !session.pipelineOptions)
         throw Error("当前没有可填写的申请表单。");
-      busy = true;
+      session.busy = true;
       try {
         const ok = await JobsAutomatic.advance({
           root: scope,
-          profile,
+          profile: session.profile,
           action: "fill",
           review: true,
-          canProceed: () => adapter === owner && !submitted,
-          setMessage: pipelineOptions.setMessage,
+          canProceed: () => session.adapter === owner && !session.submitted,
+          setMessage: session.pipelineOptions.setMessage,
         });
-        return { ok, phase, pendingReview: !!JobsAIReview?.pending() };
+        return {
+          ok,
+          phase: session.phase,
+          pendingReview: !!JobsAIReview?.pending(),
+        };
       } finally {
-        busy = false;
+        session.busy = false;
       }
     }
     JobsPageSession = {
       run,
       entryToFormMs(started, form) {
         if (
-          !pipelineOptions?.entryAt ||
-          !pipelineOptions.formPage ||
-          pipelineOptions.entryUrl !== location.href ||
+          !session.pipelineOptions?.entryAt ||
+          !session.pipelineOptions.formPage ||
+          session.pipelineOptions.entryUrl !== location.href ||
           !form?.isConnected ||
           !root()?.contains(form)
         )
           return;
-        const elapsed = started - pipelineOptions.entryAt;
-        delete pipelineOptions.entryAt;
+        const elapsed = started - session.pipelineOptions.entryAt;
+        delete session.pipelineOptions.entryAt;
         if (Number.isSafeInteger(elapsed) && elapsed >= 0 && elapsed < 10000)
           return elapsed;
       },
@@ -873,17 +464,17 @@ export function initializeControlContent() {
             : fields.scan().find((row) => row.public.id === fieldId),
         ),
       advance,
-      profile: () => profile,
+      profile: () => session.profile,
       setAutofill: (callback) => {
-        refill = callback;
+        session.refill = callback;
       },
       attachStatus(presenter) {
         statusPresenter = presenter;
         const receipt = currentReceipt();
-        if (submitted && (!receiptJob || receipt))
+        if (session.submitted && (!receiptJob || receipt))
           presenter(
-            ["confirmed", "already-applied"].includes(phase)
-              ? phase
+            ["confirmed", "already-applied"].includes(session.phase)
+              ? session.phase
               : "submitting",
             {
               reportedUrl: receipt?.url || "",
@@ -893,27 +484,30 @@ export function initializeControlContent() {
           );
       },
       attempted: () => {
-        submitted = true;
-        if (!["confirmed", "already-applied"].includes(phase))
-          phase = "submitting";
-        (statusPresenter || pipelineOptions?.setMessage)?.(phase);
+        session.submitted = true;
+        if (!["confirmed", "already-applied"].includes(session.phase))
+          session.phase = "submitting";
+        (statusPresenter || session.pipelineOptions?.setMessage)?.(
+          session.phase,
+        );
       },
       confirmed: (outcome = "confirmed", jobUrl = undefined) => {
-        submitted = true;
-        phase = outcome;
+        session.submitted = true;
+        session.phase = outcome;
         const receipt = {
           url: location.href,
           jobUrl,
           phase: outcome,
           saved: false,
           marker:
-            jobUrl && JobsPlatformConfig.confirmation(document, adapter?.ats),
+            jobUrl &&
+            JobsPlatformConfig.confirmation(document, session.adapter?.ats),
         };
         receiptJob = receipt;
         JobsAutomatic?.cancelPage?.();
         // The site's receipt is the page's outcome; show it in the side panel
         // and the answer console instead of a blank or "ready" state.
-        (statusPresenter || pipelineOptions?.setMessage)?.(
+        (statusPresenter || session.pipelineOptions?.setMessage)?.(
           outcome,
           jobUrl ? { jobUrl } : undefined,
         );
@@ -921,7 +515,7 @@ export function initializeControlContent() {
         return () => {
           if (currentReceipt() !== receipt) return;
           receipt.saved = true;
-          (statusPresenter || pipelineOptions?.setMessage)?.(outcome, {
+          (statusPresenter || session.pipelineOptions?.setMessage)?.(outcome, {
             jobUrl,
             reportedUrl: receipt.url,
             receiptSaved: true,

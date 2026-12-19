@@ -481,6 +481,44 @@ test("generic bachelor level does not become BS, while explicit Arts can select 
     }
 });
 
+test("Workday refills existing education panels and adds only the missing school once", async () => {
+  const h = setup();
+  try {
+    const { w } = h;
+    w.document.body.innerHTML = `
+      <main aria-label="Experience">
+        <div aria-labelledby="Education-section">
+          <div data-automation-id="education-1"><input data-automation-id="school" value="First University"></div>
+          <button aria-label="Add Education">Add</button>
+        </div>
+      </main>`;
+    let additions = 0;
+    w.document.querySelector("button").onclick = (event) => {
+      additions++;
+      event.target.insertAdjacentHTML(
+        "beforebegin",
+        '<div aria-labelledby="Education-2-panel"><input data-automation-id="school"></div>',
+      );
+    };
+    w.JobsDiagnostics ??= { note() {} };
+    w.eval(block("workdayAddRepeatedSection"));
+    w.eval(block("workdayFillEducationHistory"));
+    const schools = [
+      { school: "First University" },
+      { school: "Second University" },
+    ];
+    await w.workdayFillEducationHistory(schools);
+    await w.workdayFillEducationHistory(schools);
+    assert.equal(additions, 1);
+    assert.deepEqual(
+      Array.from(w.document.querySelectorAll("input"), (field) => field.value),
+      schools.map(({ school }) => school),
+    );
+  } finally {
+    h.close();
+  }
+});
+
 test("the actual education adapter validates an existing major without changing the selection", async () => {
   for (const label of ["Accounting", "Physics"]) {
     const h = setup();

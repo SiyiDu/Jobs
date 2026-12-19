@@ -8,6 +8,7 @@ export async function buildPopup(root, stage, plugins) {
   for (const name of ["popup", "console"])
     await build({
       absWorkingDir: root,
+      preserveSymlinks: true,
       entryPoints: ["src/custom/" + name + ".jsx"],
       bundle: true,
       outfile: path.join(stage, "custom/" + name + ".js"),
