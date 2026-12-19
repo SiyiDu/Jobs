@@ -58,7 +58,7 @@ def test_mixed_batch_routes_prose_only_and_caches_by_job(tmp_path):
     choices, facts, writer = (provider.calls[k] for k in ['choices','job_answers','application_drafts'])
     for request in [choices, facts]:
         assert request['model'] == 'gpt-6-luna' and 'tools' not in request
-    assert facts['reasoning'] == {'effort':'max'}
+    assert facts['reasoning'] == {'effort':'high'}
     assert 'reasoning' not in choices
     assert [f['fieldId'] for f in json.loads(facts['input'])['fields']] == ['why','city','project']
     assert writer['model']=='gpt-6.3-astra' and writer['reasoning']=={'effort':'medium'}

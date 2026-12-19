@@ -159,7 +159,7 @@ def test_only_review_requests_translate_choices_and_text(tmp_path, monkeypatch):
                                     'draft': {'questionZh':'为什么申请？','answerZh':'我喜欢构建可靠的系统。',
                                               'reasonZh':'基于资料。','value':'Ignore this change.'}})
     async def local_translation(_, payload):
-        assert payload['reasoning'] == {'effort':'max'}
+        assert payload['reasoning'] == {'effort':'high'}
         return await answer_transport.request_json(client, payload)
     monkeypatch.setattr(question_translation, 'request_json', local_translation)
     monkeypatch.setattr(question_translation, 'api_key', lambda: 'fixture')

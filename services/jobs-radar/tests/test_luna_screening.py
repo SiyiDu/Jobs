@@ -39,7 +39,7 @@ def test_bad_provider_result_does_not_write_and_can_resume(tmp_path,failure):
     def handler(request):
         payload=json.loads(request.content)
         assert payload['store'] is False
-        assert payload['reasoning'] == {'effort':'max'}
+        assert payload['reasoning'] == {'effort':'high'}
         rows=json.loads(payload['input'])
         assert all('status' not in r and 'application_version' not in r for r in rows)
         if failure=='http':return httpx.Response(429,json={'error':{'message':'untrusted provider body'}})

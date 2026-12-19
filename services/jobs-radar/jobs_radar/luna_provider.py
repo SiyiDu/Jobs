@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 MODEL = 'gpt-6-luna'
-LUNA_EFFORT = 'max'
+LUNA_EFFORT = 'high'
 
 
 def unique_object(pairs):
