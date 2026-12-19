@@ -26,9 +26,9 @@ export const flowSwitches: SettingSwitch[] = [
   },
   {
     key: "autoApproveLongDrafts",
-    label: "AI 长文本免审",
+    label: "AI 开放题免审",
     description:
-      "AI 在多行文本框写好的开放题草稿无需确认。选择题、单行填空、附件和不确定的回答仍按原规则处理。",
+      "单行和多行开放题的 AI 草稿均可免审。内容有改动或明确需要确认时仍会提示。选择题和附件不受影响。",
     defaultOn: false,
   },
   {

@@ -202,7 +202,7 @@ test('settings group every switch and entry by purpose, with automatic closing b
     assert.deepEqual(cardTitles(h),['settings-flow:页面流程','settings-connection:连接与诊断']);
     const flow=h.w.document.getElementById('settings-flow');
     assert.deepEqual([...flow.querySelectorAll('[role="switch"]')].map(node=>node.checked),[false,false,false,false,true]);
-    assert.match(flow.textContent,/自动开始.*自动下一页.*AI 长文本免审.*自动提交.*自动关闭已结束页面/s);
+    assert.match(flow.textContent,/自动开始.*自动下一页.*AI 开放题免审.*自动提交.*自动关闭已结束页面/s);
     assert.match(flow.textContent,/保留此页/);
     assert.equal(h.w.document.querySelectorAll('[role="switch"]').length,5,'every switch on the page belongs to the flow group');
     const saved=[];h.w.addEventListener('message',event=>{if(event.data?.type==='jobs:website-saved')saved.push(event.origin||h.w.location.origin);});
@@ -221,10 +221,10 @@ test('settings group every switch and entry by purpose, with automatic closing b
     assert.deepEqual(h.errors,[]);
   }finally{h.dom.window.close();}
 });
-test('long-form draft review is opt-in and independent of automatic navigation',async()=>{
+test('open-ended draft review is opt-in and independent of automatic navigation',async()=>{
   const h=await fixture('/settings/flow',true,false,undefined,{autofillSettings:{autoClickNextPage:true,autoSubmit:false}});
   try{
-    const toggle=()=>switchNamed(h,'AI 长文本免审');
+    const toggle=()=>switchNamed(h,'AI 开放题免审');
     assert.equal(toggle().checked,false);
     for(const enabled of [true,false]){
       toggle().click();
