@@ -600,6 +600,221 @@ export function initializeControlFields(page) {
           layout.discovered,
         );
       }
+      function readControl(
+        node,
+        kind,
+        {
+          owner,
+          details,
+          facts,
+          parts,
+          checkboxGroup,
+          choice,
+          singleChoice,
+          canonical,
+          seen,
+        },
+      ) {
+        let group = [node],
+          options,
+          value = /** @type {string | boolean | string[]} */ (""),
+          supported = true,
+          completionReadable = false,
+          label;
+        if (details) {
+          group = [
+            ...new Set([
+              node,
+              ...(details.group || []).filter(
+                (member) => !canonical.has(member) || member === node,
+              ),
+            ]),
+          ];
+          group.forEach((member) => seen.add(member));
+          value = details.value;
+          label = details.question;
+          supported = details.supported === true;
+          completionReadable = details.readable === true;
+          options = details.options;
+        } else if (parts) {
+          group = parts;
+          group.forEach((part) => seen.add(part));
+          value = dateValue(parts);
+          label = question(node, true);
+          supported = parts.every(
+            (part) =>
+              visible(part) &&
+              !part.disabled &&
+              !part.readOnly &&
+              part.getAttribute("aria-disabled") !== "true",
+          );
+        } else if (checkboxGroup) {
+          // The fieldset is the question; unchecked options are not unanswered questions.
+          group = Array.from(
+            node.querySelectorAll('input[type="checkbox"]'),
+          ).filter(visible);
+          group.forEach((other) => seen.add(other));
+          options = group
+            .filter((other) => !other.disabled || other.checked)
+            .map((other) => ({ value: id(other), label: labelled(other) }));
+          value = group.filter((other) => other.checked).map(id);
+          label = choice.question || question(node, true);
+          supported =
+            options.length > 0 && options.every((option) => option.label);
+        } else if (facts) {
+          // A component that reads the committed value while the scanner keeps
+          // the common label, required and validation interpretation.
+          value = facts.value ?? "";
+          supported = facts.supported === true;
+          completionReadable = facts.readable === true;
+          options = facts.options;
+          if (facts.question) label = facts.question;
+          if (facts.multiple) kind = "select-multiple";
+        } else if (kind === "radio") {
+          const container = node.form || doc;
+          group =
+            singleChoice?.group ||
+            Array.from(
+              container.querySelectorAll('input[type="radio"]'),
+            ).filter(
+              (other) =>
+                other.name && other.name === node.name && visible(other),
+            );
+          if (!group.length) group = [node];
+          group.forEach((other) => seen.add(other));
+          options = group.map((other) => ({
+            value: id(other),
+            label: (labelled(other) || adjacentCaption(other)).slice(0, 500),
+          }));
+          const checked = group.find((other) => other.checked);
+          value = checked ? id(checked) : "";
+          label = singleChoice?.question || question(node, true);
+          if (platform.radioQuestion)
+            label = platform.radioQuestion(node, label, ctx);
+          // Native radio sets often use a div title instead of a legend.
+          if (!label || label === labelled(node)) {
+            const common =
+              node.closest('fieldset,[role="radiogroup"]') ||
+              node.parentElement?.parentElement;
+            label = text(
+              common?.querySelector(titleSelector)?.textContent || label,
+            );
+          }
+          supported =
+            options.every((option) => option.label) &&
+            new Set(options.map((option) => option.value)).size ===
+              options.length;
+        } else if (kind === "yesno") {
+          group = Array.from(node.querySelectorAll("button[data-option]"));
+          options = group.map((button) => ({
+            value: button.dataset.option,
+            label: text(button.textContent),
+          }));
+          value =
+            group.find(
+              (button) => button.getAttribute("aria-pressed") === "true",
+            )?.dataset.option ?? "";
+          label = question(node, true);
+          supported = options.length === 2;
+        } else if (kind === "select-one" || kind === "select-multiple") {
+          // Some selects use a nonempty value for their unanswered placeholder.
+          // Share the same interpretation with supplementation, review and readiness.
+          options = Array.from(node.options)
+            .filter((option) => !option.disabled && !unansweredOption(option))
+            .map((option) => ({
+              value: option.value,
+              label: text(option.label),
+            }));
+          const selected = Array.from(node.selectedOptions).filter(
+            (option) => !unansweredOption(option),
+          );
+          value = node.multiple
+            ? selected.map((option) => option.value).filter(Boolean)
+            : (selected[0]?.value ?? "");
+        } else if (kind === "checkbox" || kind === "custom-checkbox") {
+          value = (
+            kind === "checkbox"
+              ? node.checked
+              : node.getAttribute("aria-checked") === "true"
+          )
+            ? true
+            : "";
+          supported = true;
+          const parent = node.closest(
+            ["fieldset", '[role="group"]', platform.questionBox]
+              .filter(Boolean)
+              .join(","),
+          );
+          const heading = text(
+            parent?.querySelector(titleSelector)?.textContent ||
+              (parent && labelled(parent)),
+          );
+          const option = labelled(node) || text(node.textContent);
+          // Each checkbox remains one boolean answer; never flatten a set into
+          // an ambiguous string or reuse an option label under another question.
+          label =
+            heading && option && heading !== option
+              ? heading + " — " + option
+              : heading || option;
+        } else if (kind === "file") {
+          value = node.files?.length ? "[attached]" : "";
+          supported = false;
+          completionReadable = true;
+        } else if (kind === "combobox") {
+          value =
+            node.getAttribute("aria-expanded") === "true"
+              ? ""
+              : node.value || "";
+          supported = !!owner;
+          // A visible control backed by a hidden native select reads the
+          // committed selection, not its search input.
+          const backed = platform.combobox?.(node, ctx);
+          if (backed) {
+            value = backed.value;
+            backed.seen.forEach((item) => seen.add(item));
+          }
+        } else if (kind === "custom-radio") {
+          group = visibleChildren(node, '[role="radio"]');
+          options = group.map((other) => ({
+            value: id(other),
+            label: labelled(other) || text(other.textContent),
+          }));
+          value = group.find(
+            (other) => other.getAttribute("aria-checked") === "true",
+          );
+          value = value ? id(value) : "";
+          label = question(node, true);
+          supported =
+            options.length > 0 && options.every((option) => option.label);
+        } else if (node.getAttribute("contenteditable") === "true") {
+          supported = false;
+          value = text(node.textContent);
+        } else {
+          value = node.value ?? "";
+          supported =
+            node.matches("textarea,input") &&
+            [
+              "text",
+              "textarea",
+              "email",
+              "tel",
+              "url",
+              "number",
+              "date",
+              "month",
+              "search",
+            ].includes(kind);
+        }
+        return {
+          group,
+          options,
+          value,
+          supported,
+          completionReadable,
+          label,
+          kind,
+        };
+      }
       function describe(nodes, discovered) {
         const rows = [],
           seen = new Set();
@@ -689,196 +904,26 @@ export function initializeControlFields(page) {
             // Visible native inputs own the question. Hidden backing inputs
             // leave the visible ARIA group as its scanner/writer surface.
             continue;
-          let group = [node],
+          let {
+            group,
             options,
-            value = /** @type {string | boolean | string[]} */ (""),
-            supported = true,
-            completionReadable = false,
-            label;
-          if (details) {
-            group = [
-              ...new Set([
-                node,
-                ...(details.group || []).filter(
-                  (member) => !canonical.has(member) || member === node,
-                ),
-              ]),
-            ];
-            group.forEach((member) => seen.add(member));
-            value = details.value;
-            label = details.question;
-            supported = details.supported === true;
-            completionReadable = details.readable === true;
-            options = details.options;
-          } else if (parts) {
-            group = parts;
-            group.forEach((part) => seen.add(part));
-            value = dateValue(parts);
-            label = question(node, true);
-            supported = parts.every(
-              (part) =>
-                visible(part) &&
-                !part.disabled &&
-                !part.readOnly &&
-                part.getAttribute("aria-disabled") !== "true",
-            );
-          } else if (checkboxGroup) {
-            // The fieldset is the question; unchecked options are not unanswered questions.
-            group = Array.from(
-              node.querySelectorAll('input[type="checkbox"]'),
-            ).filter(visible);
-            group.forEach((other) => seen.add(other));
-            options = group
-              .filter((other) => !other.disabled || other.checked)
-              .map((other) => ({ value: id(other), label: labelled(other) }));
-            value = group.filter((other) => other.checked).map(id);
-            label = choice.question || question(node, true);
-            supported =
-              options.length > 0 && options.every((option) => option.label);
-          } else if (facts) {
-            // A component that reads the committed value while the scanner keeps
-            // the common label, required and validation interpretation.
-            value = facts.value ?? "";
-            supported = facts.supported === true;
-            completionReadable = facts.readable === true;
-            options = facts.options;
-            if (facts.question) label = facts.question;
-            if (facts.multiple) kind = "select-multiple";
-          } else if (kind === "radio") {
-            const container = node.form || doc;
-            group =
-              singleChoice?.group ||
-              Array.from(
-                container.querySelectorAll('input[type="radio"]'),
-              ).filter(
-                (other) =>
-                  other.name && other.name === node.name && visible(other),
-              );
-            if (!group.length) group = [node];
-            group.forEach((other) => seen.add(other));
-            options = group.map((other) => ({
-              value: id(other),
-              label: (labelled(other) || adjacentCaption(other)).slice(0, 500),
-            }));
-            const checked = group.find((other) => other.checked);
-            value = checked ? id(checked) : "";
-            label = singleChoice?.question || question(node, true);
-            if (platform.radioQuestion)
-              label = platform.radioQuestion(node, label, ctx);
-            // Native radio sets often use a div title instead of a legend.
-            if (!label || label === labelled(node)) {
-              const common =
-                node.closest('fieldset,[role="radiogroup"]') ||
-                node.parentElement?.parentElement;
-              label = text(
-                common?.querySelector(titleSelector)?.textContent || label,
-              );
-            }
-            supported =
-              options.every((option) => option.label) &&
-              new Set(options.map((option) => option.value)).size ===
-                options.length;
-          } else if (kind === "yesno") {
-            group = Array.from(node.querySelectorAll("button[data-option]"));
-            options = group.map((button) => ({
-              value: button.dataset.option,
-              label: text(button.textContent),
-            }));
-            value =
-              group.find(
-                (button) => button.getAttribute("aria-pressed") === "true",
-              )?.dataset.option ?? "";
-            label = question(node, true);
-            supported = options.length === 2;
-          } else if (kind === "select-one" || kind === "select-multiple") {
-            // Some selects use a nonempty value for their unanswered placeholder.
-            // Share the same interpretation with supplementation, review and readiness.
-            options = Array.from(node.options)
-              .filter((option) => !option.disabled && !unansweredOption(option))
-              .map((option) => ({
-                value: option.value,
-                label: text(option.label),
-              }));
-            const selected = Array.from(node.selectedOptions).filter(
-              (option) => !unansweredOption(option),
-            );
-            value = node.multiple
-              ? selected.map((option) => option.value).filter(Boolean)
-              : (selected[0]?.value ?? "");
-          } else if (kind === "checkbox" || kind === "custom-checkbox") {
-            value = (
-              kind === "checkbox"
-                ? node.checked
-                : node.getAttribute("aria-checked") === "true"
-            )
-              ? true
-              : "";
-            supported = true;
-            const parent = node.closest(
-              ["fieldset", '[role="group"]', platform.questionBox]
-                .filter(Boolean)
-                .join(","),
-            );
-            const heading = text(
-              parent?.querySelector(titleSelector)?.textContent ||
-                (parent && labelled(parent)),
-            );
-            const option = labelled(node) || text(node.textContent);
-            // Each checkbox remains one boolean answer; never flatten a set into
-            // an ambiguous string or reuse an option label under another question.
-            label =
-              heading && option && heading !== option
-                ? heading + " — " + option
-                : heading || option;
-          } else if (kind === "file") {
-            value = node.files?.length ? "[attached]" : "";
-            supported = false;
-            completionReadable = true;
-          } else if (kind === "combobox") {
-            value =
-              node.getAttribute("aria-expanded") === "true"
-                ? ""
-                : node.value || "";
-            supported = !!owner;
-            // A visible control backed by a hidden native select reads the
-            // committed selection, not its search input.
-            const backed = platform.combobox?.(node, ctx);
-            if (backed) {
-              value = backed.value;
-              backed.seen.forEach((item) => seen.add(item));
-            }
-          } else if (kind === "custom-radio") {
-            group = visibleChildren(node, '[role="radio"]');
-            options = group.map((other) => ({
-              value: id(other),
-              label: labelled(other) || text(other.textContent),
-            }));
-            value = group.find(
-              (other) => other.getAttribute("aria-checked") === "true",
-            );
-            value = value ? id(value) : "";
-            label = question(node, true);
-            supported =
-              options.length > 0 && options.every((option) => option.label);
-          } else if (node.getAttribute("contenteditable") === "true") {
-            supported = false;
-            value = text(node.textContent);
-          } else {
-            value = node.value ?? "";
-            supported =
-              node.matches("textarea,input") &&
-              [
-                "text",
-                "textarea",
-                "email",
-                "tel",
-                "url",
-                "number",
-                "date",
-                "month",
-                "search",
-              ].includes(kind);
-          }
+            value,
+            supported,
+            completionReadable,
+            label,
+            kind: resolvedKind,
+          } = readControl(node, kind, {
+            owner,
+            details,
+            facts,
+            parts,
+            checkboxGroup,
+            choice,
+            singleChoice,
+            canonical,
+            seen,
+          });
+          kind = resolvedKind;
           const oracle = JobsOracleControls?.metadata(node);
           label ||= oracle?.question || question(node);
           if (platform.cleanLabel) label = platform.cleanLabel(label);
@@ -1334,6 +1379,105 @@ export function initializeControlFields(page) {
         };
       return one(value);
     }
+    async function chooseDynamic(
+      node,
+      api,
+      { wanted, match, canProceed, replace, kept, trace, pickLabels, timeout },
+    ) {
+      if (!api.chooseFrom) {
+        trace("unsupported-control");
+        return null;
+      }
+      if (!replace && api.describe?.(node)?.commitState === "unconfirmed") {
+        trace("unconfirmed");
+        return null;
+      }
+      const append =
+        wanted.append === true &&
+        (api.isPrompt?.(node) || api.multiple?.(node));
+      api.expect?.(node, wanted);
+      const retained = kept(
+        [api.value?.(node)].flat().filter((value) => text(value)),
+        append,
+      );
+      if (retained !== null) return retained ? node : null;
+      let labels = [],
+        picked = null,
+        committed = null;
+      // A spec may name several search terms (a school tries its full name,
+      // campus, then a distinctive word; a source prompt its categories'
+      // leaves). Each is searched once; the first the rule picks from is committed.
+      for (const term of searchTerms(
+        wanted,
+        wanted.query ?? wanted.tiers[0]?.[0] ?? "",
+      )) {
+        committed = await chooseComponent(
+          node,
+          api,
+          (found, observation) => {
+            recordCorpusOptions(node, found, observation?.query ?? term);
+            labels = found;
+            const selected = pickLabels(found);
+            picked =
+              selected == null
+                ? null
+                : wanted.selections
+                  ? { label: selected.join("; "), method: "exact-options" }
+                  : match.last;
+            return selected;
+          },
+          {
+            canProceed,
+            replace: replace || append,
+            append,
+            query: term,
+            optionSpec: wanted,
+            acceptCustomValue: (value) => {
+              const selector = JobsPlatformConfig.detect(
+                node.ownerDocument,
+              ).editableSuggestion;
+              if (
+                !selector ||
+                !node.matches(selector) ||
+                value !== wanted.answer
+              )
+                return false;
+              picked = { label: value, method: "literal" };
+              return true;
+            },
+            timeout,
+          },
+        );
+        if (committed || picked || !JobsPageActions.live(canProceed)) break;
+      }
+      const seen = {
+        options: labels.slice(0, 60),
+        optionCount: labels.length,
+      };
+      if (!picked) {
+        trace(labels.length ? "no-matching-option" : "no-options", {
+          ...seen,
+          reason: match.last?.reason,
+          ambiguous: match.last?.ambiguous,
+        });
+        return null;
+      }
+      if (
+        committed &&
+        create(node.ownerDocument)
+          .scan()
+          .find((item) => item.node === node)?.public.invalid
+      )
+        committed = null;
+      trace(committed ? "committed" : "not-committed", {
+        ...seen,
+        chosen: picked.label,
+        method: picked.method,
+        alias: picked.alias,
+        tier: picked.tier,
+      });
+      return committed ? node : null;
+    }
     async function chooseSpec(
       node,
       answer,
@@ -1480,100 +1624,41 @@ export function initializeControlFields(page) {
         !textTypes.has(componentType) &&
         !["checkbox", "custom-checkbox"].includes(componentType)
       ) {
-        if (!api.chooseFrom) {
-          trace("unsupported-control");
-          return null;
-        }
-        if (!replace && api.describe?.(node)?.commitState === "unconfirmed") {
-          trace("unconfirmed");
-          return null;
-        }
-        const append =
-          wanted.append === true &&
-          (api.isPrompt?.(node) || api.multiple?.(node));
-        api.expect?.(node, wanted);
-        const retained = kept(
-          [api.value?.(node)].flat().filter((value) => text(value)),
-          append,
-        );
-        if (retained !== null) return retained ? node : null;
-        let labels = [],
-          picked = null,
-          committed = null;
-        // A spec may name several search terms (a school tries its full name,
-        // campus, then a distinctive word; a source prompt its categories'
-        // leaves). Each is searched once; the first the rule picks from is committed.
-        for (const term of searchTerms(
+        return chooseDynamic(node, api, {
           wanted,
-          wanted.query ?? wanted.tiers[0]?.[0] ?? "",
-        )) {
-          committed = await chooseComponent(
-            node,
-            api,
-            (found, observation) => {
-              recordCorpusOptions(node, found, observation?.query ?? term);
-              labels = found;
-              const selected = pickLabels(found);
-              picked =
-                selected == null
-                  ? null
-                  : wanted.selections
-                    ? { label: selected.join("; "), method: "exact-options" }
-                    : match.last;
-              return selected;
-            },
-            {
-              canProceed,
-              replace: replace || append,
-              append,
-              query: term,
-              optionSpec: wanted,
-              acceptCustomValue: (value) => {
-                const selector = JobsPlatformConfig.detect(
-                  node.ownerDocument,
-                ).editableSuggestion;
-                if (
-                  !selector ||
-                  !node.matches(selector) ||
-                  value !== wanted.answer
-                )
-                  return false;
-                picked = { label: value, method: "literal" };
-                return true;
-              },
-              timeout,
-            },
-          );
-          if (committed || picked || !JobsPageActions.live(canProceed)) break;
-        }
-        const seen = {
-          options: labels.slice(0, 60),
-          optionCount: labels.length,
-        };
-        if (!picked) {
-          trace(labels.length ? "no-matching-option" : "no-options", {
-            ...seen,
-            reason: match.last?.reason,
-            ambiguous: match.last?.ambiguous,
-          });
-          return null;
-        }
-        if (
-          committed &&
-          create(node.ownerDocument)
-            .scan()
-            .find((item) => item.node === node)?.public.invalid
-        )
-          committed = null;
-        trace(committed ? "committed" : "not-committed", {
-          ...seen,
-          chosen: picked.label,
-          method: picked.method,
-          alias: picked.alias,
-          tier: picked.tier,
+          match,
+          canProceed,
+          replace,
+          kept,
+          trace,
+          pickLabels,
+          timeout,
         });
-        return committed ? node : null;
       }
+      return chooseDeclared(node, {
+        match,
+        wanted,
+        canProceed,
+        replace,
+        kept,
+        trace,
+        pickLabels,
+        onFailure,
+      });
+    }
+    async function chooseDeclared(
+      node,
+      {
+        match,
+        wanted,
+        canProceed,
+        replace,
+        kept,
+        trace,
+        pickLabels,
+        onFailure,
+      },
+    ) {
       // Every other field names its own options. The rule picks one, and the
       // field's one setter (reader.apply) writes it: the same setter that writes
       // an AI, review-card or remote answer, which were chosen from this list.

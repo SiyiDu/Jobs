@@ -1,8 +1,5 @@
-import {
-  JobsControlFields,
-  JobsPlatformConfig,
-  initializeReaders,
-} from "../../src/custom/readers.js";
+import * as diagnosticFields from "../../src/custom/diagnostic-fields.js";
+import { initializeReaders } from "../../src/custom/readers.js";
 import { captureCorpusFailure } from "../../src/custom/corpus-content.js";
 import {
   JobsSubmissionGuard,
@@ -66,18 +63,7 @@ if (!globalThis.__jobsNativePage) {
   initializeAnswerResolver();
   initializeControlConfig();
   initializeDomWait();
-  initializeDiagnostics({
-    get JobsControlFields() {
-      return JobsControlFields;
-    },
-    get JobsPlatformConfig() {
-      return JobsPlatformConfig;
-    },
-    get JobsFormPipeline() {
-      return JobsFormPipeline;
-    },
-    captureCorpusFailure,
-  });
+  initializeDiagnostics({ ...diagnosticFields, captureCorpusFailure });
   initializeAnswerMemory(page);
   initializeReaders(page);
   initializeManualAnswer();

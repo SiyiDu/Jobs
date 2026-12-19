@@ -65,6 +65,47 @@ test("extension source has no static import or re-export cycles", async () => {
       );
     }
   }
+  // A one-way import can reintroduce a caller dependency without forming a cycle.
+  const layers = new Map([
+    [
+      "diagnostics.js",
+      [
+        "control-fields.js",
+        "platform-config.js",
+        "form-pipeline.js",
+        "automatic-fill.js",
+        "corpus-content.js",
+      ],
+    ],
+    [
+      "field-ledger.js",
+      [
+        "form-pipeline.js",
+        "automatic-fill.js",
+        "ai-review.js",
+        "diagnostics.js",
+      ],
+    ],
+    [
+      "control-fields.js",
+      ["automatic-fill.js", "form-pipeline.js", "control-content.js"],
+    ],
+    [
+      "page-actions.js",
+      ["control-content.js", "automatic-fill.js", "form-pipeline.js"],
+    ],
+    [
+      "automatic-flow.js",
+      ["automatic-fill.js", "ai-review.js", "control-content.js"],
+    ],
+    ["completion-issues.js", ["console.jsx", "review-view.js", "ai-review.js"]],
+  ]);
+  for (const [name, denied] of layers) {
+    const dependencies = edges.get(path.join("src/custom", name));
+    assert(dependencies, name);
+    for (const target of dependencies)
+      assert(!denied.includes(path.basename(target)), name + " → " + target);
+  }
   const done = new Set(),
     active = new Set();
   function visit(file) {

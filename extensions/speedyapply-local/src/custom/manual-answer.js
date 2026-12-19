@@ -170,7 +170,8 @@ export function initializeManualAnswer() {
           onState("idle");
         }
       }
-      function write(value, change = false) {
+      let previewed = false;
+      function preview(value, change = false) {
         expected = String(value);
         writing = true;
         try {
@@ -197,7 +198,8 @@ export function initializeManualAnswer() {
           !node.disabled &&
           !node.readOnly
         ) {
-          write(original, true);
+          preview(original, true);
+          JobsDiagnostics?.note("luna_preview_restored", node);
           if (originalSource == null)
             node.removeAttribute("data-jobs-answer-source");
           else node.setAttribute("data-jobs-answer-source", originalSource);
@@ -231,10 +233,15 @@ export function initializeManualAnswer() {
       port.onMessage.addListener(async (message) => {
         if (!valid()) return;
         if (message.type === "STREAM_UPDATE") {
-          write(message.text);
+          if (!previewed) {
+            previewed = true;
+            JobsDiagnostics?.note("luna_preview_started", node);
+          }
+          preview(message.text);
           node.scrollTop = node.scrollHeight;
         } else if (message.type === "STREAM_ERROR") {
-          write(original, true);
+          preview(original, true);
+          JobsDiagnostics?.note("luna_preview_restored", node);
           onError(message.error || "Luna 暂时不可用，请重试");
           stop();
           onState(

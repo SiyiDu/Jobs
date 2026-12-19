@@ -77,3 +77,39 @@ export function createFlow(onTransition = (_from, _to) => {}) {
     }),
   });
 }
+
+// A confirmation accepts only the rows seen at click time. Recheck with fresh rows after waits.
+export function reviewSelection(nodes, reader, book, reviewShape) {
+  const rows = reader.scan(),
+    on = (node) => ({
+      row: rows.find((item) => item.node === node),
+      card: book.peek(node)?.card,
+    });
+  const accepted = nodes.filter((node) => {
+    const { row, card } = on(node);
+    return (
+      row &&
+      card &&
+      reviewShape(row) === card.shape &&
+      !row.public.invalid &&
+      reader.response(row)
+    );
+  });
+  const incomplete = (checkShape = true) => {
+    const currentRows = reader.scan();
+    return nodes.some((node) => {
+      const row = currentRows.find((item) => item.node === node),
+        card = book.peek(node)?.card;
+      return (
+        !row ||
+        !card ||
+        (checkShape && reviewShape(row) !== card.shape) ||
+        row.public.invalid ||
+        (!reader.response(row) &&
+          (row.public.required || row.public.requiredKnown === false))
+      );
+    });
+  };
+
+  return { rows, accepted, incomplete };
+}

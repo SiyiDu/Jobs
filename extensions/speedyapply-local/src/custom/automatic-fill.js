@@ -1,3 +1,4 @@
+import { reviewSelection } from "./automatic-flow.js";
 import { fillRules } from "./fill-rules.js";
 import { fillSupplement } from "./fill-supplement.js";
 import { observeFill } from "./fill-observer.js";
@@ -261,6 +262,58 @@ export function initializeAutomaticFill(runtime) {
         ...(Array.isArray(answers) ? { answers } : {}),
       };
     };
+    function navigateOnce(
+      settled,
+      {
+        action,
+        target,
+        selector,
+        reader,
+        resolveNavigation,
+        assertCurrent,
+        canProceed,
+        observedOutcome,
+        flow,
+        setMessage,
+        onNavigate,
+      },
+    ) {
+      const buttons = (
+        target ? [target] : [...document.querySelectorAll(selector)]
+      ).filter(
+        (node) =>
+          reader.visible(node) &&
+          !node.disabled &&
+          node.getAttribute("aria-disabled") !== "true",
+      );
+      const currentStep = resolveNavigation?.();
+      if (
+        currentStep &&
+        (currentStep.action !== action || currentStep.target !== settled.button)
+      )
+        throw Error("继续按钮已变化");
+      if (buttons.length !== 1 || buttons[0] !== settled.button)
+        throw Error("继续按钮已变化");
+      assertCurrent();
+      if (!canProceed()) throw Error("补答命令已过期或页面已变化");
+      const navigationOutcome = observedOutcome();
+      if (navigationOutcome) {
+        flow.block();
+        setMessage(navigationOutcome);
+        return false;
+      }
+      flow.navigate(action);
+      note("auto_navigation_attempt", null, action);
+      onNavigate(action);
+      setMessage(action === "submit" ? "submitting" : "awaiting-transition");
+      if (
+        !(JobsSubmissionGuard
+          ? JobsSubmissionGuard.clickNavigate(action, buttons[0])
+          : JobsPageActions.click(buttons[0]))
+      )
+        throw Error("Navigation cancelled before click");
+      return true; // Attempt only. The original ATS success observer owns receipts.
+    }
     async function run({
       root,
       profile,
@@ -489,6 +542,55 @@ export function initializeAutomaticFill(runtime) {
         !!confirmed &&
         (next !== confirmed.action ||
           (confirmed.keyboard && next === "submit"));
+      async function waitForVerification(canProceed) {
+        if (action !== "submit" || hold || book.handedOver() || needsReview())
+          return false;
+        // The site or the person may submit while we wait, including via a
+        // declared link rather than a button. Retire this intent on either.
+        stopSubmitWatch();
+        const manual = (event) => {
+          const button =
+            target || (selector && document.querySelector(selector));
+          if (flow.state === "navigation-attempted") return;
+          if (
+            (event.type === "click" &&
+              button &&
+              event.composedPath().includes(button)) ||
+            (event.type === "submit" &&
+              (root.contains(event.target) ||
+                event.target.contains(root) ||
+                event.target === button?.form))
+          ) {
+            setMessage("submitting");
+            controller.abort("manual_navigation");
+          }
+        };
+        document.addEventListener("click", manual, true);
+        document.addEventListener("submit", manual, true);
+        stopSubmitWatch = () => {
+          document.removeEventListener("click", manual, true);
+          document.removeEventListener("submit", manual, true);
+        };
+        setMessage("human-verification-submit");
+        waitedForVerification = true;
+        const verified = await JobsDOMWait.until(
+          () => {
+            if (!current() || !canProceed() || book.handedOver())
+              return { present: false };
+            const state = humanVerification(root);
+            return state.pending ? null : state;
+          },
+          { root, signal: controller.signal },
+        );
+        assertCurrent();
+        if (!canProceed()) return false;
+        if (!verified?.present) {
+          action = "fill";
+          stopBefore = "submit";
+        }
+        setMessage("checking");
+        return true;
+      }
       async function finish(prepared, canProceed = () => true) {
         const outcome = observedOutcome();
         if (outcome) {
@@ -538,55 +640,6 @@ export function initializeAutomaticFill(runtime) {
             null,
             "Waiting for stable review and submit button",
           );
-        const waitForVerification = async () => {
-          if (action !== "submit" || hold || book.handedOver() || needsReview())
-            return false;
-          // The site or the person may submit while we wait, including via a
-          // declared link rather than a button. Retire this intent on either.
-          stopSubmitWatch();
-          const manual = (event) => {
-            const button =
-              target || (selector && document.querySelector(selector));
-            if (flow.state === "navigation-attempted") return;
-            if (
-              (event.type === "click" &&
-                button &&
-                event.composedPath().includes(button)) ||
-              (event.type === "submit" &&
-                (root.contains(event.target) ||
-                  event.target.contains(root) ||
-                  event.target === button?.form))
-            ) {
-              setMessage("submitting");
-              controller.abort("manual_navigation");
-            }
-          };
-          document.addEventListener("click", manual, true);
-          document.addEventListener("submit", manual, true);
-          stopSubmitWatch = () => {
-            document.removeEventListener("click", manual, true);
-            document.removeEventListener("submit", manual, true);
-          };
-          setMessage("human-verification-submit");
-          waitedForVerification = true;
-          const verified = await JobsDOMWait.until(
-            () => {
-              if (!current() || !canProceed() || book.handedOver())
-                return { present: false };
-              const state = humanVerification(root);
-              return state.pending ? null : state;
-            },
-            { root, signal: controller.signal },
-          );
-          assertCurrent();
-          if (!canProceed()) return false;
-          if (!verified?.present) {
-            action = "fill";
-            stopBefore = "submit";
-          }
-          setMessage("checking");
-          return true;
-        };
         const settled =
           (!employmentHeldPreparation && prepared) ||
           (await reader.settle({
@@ -596,7 +649,7 @@ export function initializeAutomaticFill(runtime) {
             target: action === "fill" ? undefined : target,
             canProceed: () => current() && canProceed(),
             beforeReady,
-            onVerification: waitForVerification,
+            onVerification: () => waitForVerification(canProceed),
           }));
         if (!settled)
           throw Object.assign(Error("页面尚未就绪，请检查校验提示和继续按钮"), {
@@ -646,42 +699,19 @@ export function initializeAutomaticFill(runtime) {
           setMessage(readyPhase({ action, stopBefore }));
           return true;
         }
-        const buttons = (
-          target ? [target] : [...document.querySelectorAll(selector)]
-        ).filter(
-          (node) =>
-            reader.visible(node) &&
-            !node.disabled &&
-            node.getAttribute("aria-disabled") !== "true",
-        );
-        const currentStep = resolveNavigation?.();
-        if (
-          currentStep &&
-          (currentStep.action !== action ||
-            currentStep.target !== settled.button)
-        )
-          throw Error("继续按钮已变化");
-        if (buttons.length !== 1 || buttons[0] !== settled.button)
-          throw Error("继续按钮已变化");
-        assertCurrent();
-        if (!canProceed()) throw Error("补答命令已过期或页面已变化");
-        const navigationOutcome = observedOutcome();
-        if (navigationOutcome) {
-          flow.block();
-          setMessage(navigationOutcome);
-          return false;
-        }
-        flow.navigate(action);
-        note("auto_navigation_attempt", null, action);
-        onNavigate(action);
-        setMessage(action === "submit" ? "submitting" : "awaiting-transition");
-        if (
-          !(JobsSubmissionGuard
-            ? JobsSubmissionGuard.clickNavigate(action, buttons[0])
-            : JobsPageActions.click(buttons[0]))
-        )
-          throw Error("Navigation cancelled before click");
-        return true; // Attempt only. The original ATS success observer owns receipts.
+        return navigateOnce(settled, {
+          action,
+          target,
+          selector,
+          reader,
+          resolveNavigation,
+          assertCurrent,
+          canProceed,
+          observedOutcome,
+          flow,
+          setMessage,
+          onNavigate,
+        });
       }
       let resumeFields;
       async function approve(
@@ -698,36 +728,12 @@ export function initializeAutomaticFill(runtime) {
           if (!canProceed()) throw Error("补答命令已过期或页面已变化");
           await binding();
           if (!canProceed()) throw Error("补答命令已过期或页面已变化");
-          const rows = reader.scan(),
-            on = (node) => ({
-              row: rows.find((item) => item.node === node),
-              card: book.peek(node)?.card,
-            });
-          const accepted = nodes.filter((node) => {
-            const { row, card } = on(node);
-            return (
-              row &&
-              card &&
-              reviewShape(row) === card.shape &&
-              !row.public.invalid &&
-              reader.response(row)
-            );
-          });
-          const incomplete = (checkShape = true) => {
-            const currentRows = reader.scan();
-            return nodes.some((node) => {
-              const row = currentRows.find((item) => item.node === node),
-                card = book.peek(node)?.card;
-              return (
-                !row ||
-                !card ||
-                (checkShape && reviewShape(row) !== card.shape) ||
-                row.public.invalid ||
-                (!reader.response(row) &&
-                  (row.public.required || row.public.requiredKnown === false))
-              );
-            });
-          };
+          const { rows, accepted, incomplete } = reviewSelection(
+            nodes,
+            reader,
+            book,
+            reviewShape,
+          );
           onReviewCheck(incomplete);
           // Resolve newly revealed fields without retiring the existing review.
           await JobsFormPipeline.settled(root, { canProceed: current });

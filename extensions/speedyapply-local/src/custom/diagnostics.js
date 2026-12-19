@@ -34,6 +34,7 @@ export function initializeDiagnostics(inspection) {
         .replace(/(?:\+?\d[\s().-]*){7,}/g, "[number]")
         .replace(/[A-Za-z0-9_+/=-]{40,}/g, "[token]")
         .slice(0, 300);
+    let readOutcome;
     let session = null,
       stopped = false,
       timer,
@@ -83,7 +84,7 @@ export function initializeDiagnostics(inspection) {
           "[phone]",
         );
     function visible(node) {
-      fallbackReader ||= inspection.JobsControlFields.create(doc);
+      fallbackReader ||= inspection.diagnosticReader(doc);
       return !!node && fallbackReader.visible(node);
     }
     function textOnly(node) {
@@ -113,8 +114,7 @@ export function initializeDiagnostics(inspection) {
       return (
         rowByNode.get(node)?.row.public.id ||
         (
-          reader ||
-          (fallbackReader ||= inspection.JobsControlFields.create(doc))
+          reader || (fallbackReader ||= inspection.diagnosticReader(doc))
         ).identify(node)
       );
     }
@@ -361,25 +361,12 @@ export function initializeDiagnostics(inspection) {
       profileEvent = journal?.append(profileEvent) || profileEvent;
       schedule();
     }
-    function scope() {
-      const matches = inspection.JobsPlatformConfig.roots(doc, session?.ats);
-      if (matches.length === 1) return { nodes: matches, kind: "adapter_form" };
-      const forms = [...doc.querySelectorAll("form")].filter(visible);
-      return forms.length
-        ? { nodes: forms, kind: "visible_forms" }
-        : {
-            nodes: [doc.body || doc.documentElement],
-            kind: "document_fallback",
-          };
-    }
     function readRows() {
-      const selected = scope();
+      const selected = inspection.diagnosticScope(doc, session?.ats, visible);
       scanRoots = selected.nodes;
       const readers = reader
         ? [reader]
-        : selected.nodes.map((root) =>
-            inspection.JobsControlFields.create(doc, () => root),
-          );
+        : selected.nodes.map((root) => inspection.diagnosticReader(doc, root));
       const rows = readers.flatMap((item) =>
         item.scan().map((row) => {
           rowByNode.set(row.node, { row, reader: item });
@@ -450,14 +437,14 @@ export function initializeDiagnostics(inspection) {
           required: item.required,
           component: item.component,
           capabilities: item.capabilities,
-          completion: inspection.JobsControlFields.completion(item),
+          completion: inspection.diagnosticCompletion(item),
           hasValue: item.filled,
           invalid: item.invalid,
           status,
           attempts: record.attempts,
           answer,
           // The run's own record of this field: who decided it, why it was left.
-          outcome: inspection.JobsFormPipeline?.outcome?.(node) || {
+          outcome: readOutcome?.(node) || {
             state: "open",
           },
           ...(record.decision ? { decision: record.decision } : {}),
@@ -767,7 +754,7 @@ export function initializeDiagnostics(inspection) {
             [...record.addedNodes, ...record.removedNodes].some(
               (node) =>
                 intersects(node) ||
-                inspection.JobsPlatformConfig.containsRoot(node, session?.ats),
+                inspection.diagnosticRootAdded(node, session?.ats),
             ),
         );
         if (!changed.length) return;
@@ -1074,6 +1061,9 @@ export function initializeDiagnostics(inspection) {
       );
     }
     JobsDiagnostics = Object.freeze({
+      observeOutcomes(read) {
+        readOutcome = read;
+      },
       start,
       entryTimeout: (ats, since) => quiet(() => entryTimeout(ats, since)),
       beginRun,

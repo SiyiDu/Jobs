@@ -85,6 +85,7 @@ const dependencies = {
   ],
   "event-log-store.js": ["event-log-limits.js"],
   "diagnostics.js": [
+    "diagnostic-fields.js",
     "history-event-metrics.js",
     "diagnostic-evidence.js",
     "event-stream.js",
