@@ -218,43 +218,6 @@ export async function updateTests(root, current, previous) {
   return selectTests(root, current, changed);
 }
 
-// An ephemeral runner has no local installation. Compare the clean main
-// checkout to the last published extension, including both sides of renames.
-export async function releaseTests(directory, source, current, base) {
-  const git = async (...args) =>
-    (
-      await execute("git", args, {
-        cwd: directory,
-        maxBuffer: 16 * 1024 * 1024,
-      })
-    ).stdout;
-  if (!/^[0-9a-f]{40}$/.test(base)) return allTests(current);
-  let changed;
-  try {
-    await git("merge-base", "--is-ancestor", base, "HEAD");
-    if (await git("status", "--porcelain", "--untracked-files=normal"))
-      return allTests(current);
-    const prefix = (await git("rev-parse", "--show-prefix")).trim();
-    const diff = await git(
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      base,
-      "HEAD",
-    );
-    changed = diff
-      .split("\0")
-      .filter(Boolean)
-      .map((file) => path.posix.relative(prefix, file))
-      .filter(
-        (file) => !file.startsWith("../") || Object.hasOwn(current, file),
-      );
-  } catch {
-    return allTests(current);
-  }
-  return selectTests(source, current, changed);
-}
 // A snapshot is built by its own scripts, so generated modules and every
 // module-relative input come from the copy rather than the working tree.
 async function buildFrom({ personal, root: source }) {
@@ -395,12 +358,10 @@ export async function updateInstalled(options = {}) {
       : requiredChecks;
     // An existing package with no trustworthy comparison cannot tell us
     // which suites are safe to omit. Only a first install starts with smoke.
-    let files;
-    if (full || (baseHash && !saved?.fileHashes?.["package.json"]))
-      files = allTests(fileHashes);
-    else if (!baseHash && options.since !== undefined) {
-      files = await releaseTests(directory, source, fileHashes, options.since);
-    } else files = await updateTests(source, fileHashes, saved?.fileHashes);
+    const files =
+      full || (baseHash && !saved?.fileHashes?.["package.json"])
+        ? allTests(fileHashes)
+        : await updateTests(source, fileHashes, saved?.fileHashes);
     for (const name of checks) {
       if (name === "smoke" || name === "test") {
         // Package tests in separate Node processes share this exact build.
@@ -480,9 +441,6 @@ if (
     console.log(
       JSON.stringify(
         await updateInstalled({
-          since: process.argv
-            .find((arg) => arg.startsWith("--since="))
-            ?.slice("--since=".length),
           verifyOnly: process.argv.includes("--verify"),
           full: process.argv.includes("--full"),
           force:

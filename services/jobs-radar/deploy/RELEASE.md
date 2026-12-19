@@ -74,10 +74,11 @@ Public pushes and pull requests run the credential-free checks in
 [checks.yml](../../../.github/workflows/checks.yml). The private build checks public main hourly. [Changed paths](build_scope.py)
 select the extension, service or website. Shared inputs trigger all three.
 Manual **Trusted Jobs build** uses the same scope unless **full** is selected.
-The extension job compares with the most recent published extension, even
-when later candidates contain only a service or website. It uses the same
-test selector as a local update. An unknown base or changed shared build
-inputs require the full suite. Repeating a scoped run for a published
+Run `npm run update` locally for extension tests and installation. The private
+extension job runs the build only, checks the manifest identity, version,
+referenced files and ZIP integrity, and publishes the archive with a checksum.
+This also applies to full builds. Service and website jobs retain their checks.
+Repeating a scoped run for a published
 revision skips it. A completed candidate is immutable. Use the latest release containing
 the desired asset. A service image includes its website. A separate `web.tar`
 allows a compatible website-only upgrade without Docker. The licensed package

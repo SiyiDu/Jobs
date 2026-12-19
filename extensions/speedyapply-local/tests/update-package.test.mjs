@@ -8,7 +8,6 @@ import {
   updateInstalled,
   snapshotSource,
   updateTests,
-  releaseTests,
 } from "../scripts/update-package.mjs";
 import { verifyBrowser } from "../scripts/verify-browser.mjs";
 import {
@@ -323,25 +322,10 @@ test("single edits to split modules keep their integration and policy suites", a
   }
 });
 
-test("clean release and local updates select the same union, including renames; uncertain baselines run all", async (t) => {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), "jobs-release-tests-"));
-  t.after(() => fs.rm(repo, { recursive: true, force: true }));
-  const root = path.join(repo, "extensions/speedyapply-local");
-  const git = (...args) =>
-    execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
-  const commit = () => {
-    git("add", ".");
-    git(
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "-qm",
-      "update",
-    );
-    return git("rev-parse", "HEAD");
-  };
+test("local updates cover both sides of renames once and lockfile changes run all tests", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const { root } = f;
   const orig = {
     "src/before.js": "export const a = 1;",
     "src/other.js": "export const b = 2;",
@@ -350,27 +334,15 @@ test("clean release and local updates select the same union, including renames; 
     "tests/both.test.mjs": 'read("after","other")',
     "tests/unrelated.test.mjs": "",
   };
-  for (const [name, data] of Object.entries(orig)) {
-    const file = path.join(root, name);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, data);
-  }
-  git("init", "-q");
-  const base = commit();
-  await fs.rename(
-    path.join(root, "src/before.js"),
-    path.join(root, "src/after.js"),
-  );
-  await fs.writeFile(path.join(root, "src/other.js"), "export const b=3;");
-  commit();
   const now = {
     ...orig,
     "src/after.js": orig["src/before.js"],
     "src/other.js": "updated",
   };
   delete now["src/before.js"];
+  for (const [name, data] of Object.entries(now))
+    await fs.writeFile(path.join(root, name), data);
   const local = await updateTests(root, now, orig);
-  assert.deepEqual(await releaseTests(root, root, now, base), local);
   for (const file of ["renamed", "new-name", "both"])
     assert.equal(
       local.filter((x) => x === "tests/" + file + ".test.mjs").length,
@@ -380,10 +352,6 @@ test("clean release and local updates select the same union, including renames; 
   const all = Object.keys(now)
     .filter((x) => x.endsWith(".test.mjs"))
     .sort();
-  for (const bad of ["", "a".repeat(40)])
-    assert.deepEqual(await releaseTests(root, root, now, bad), all);
-  await fs.writeFile(path.join(root, "src/local.js"), "");
-  assert.deepEqual(await releaseTests(root, root, now, base), all);
   assert.deepEqual(
     await updateTests(root, now, { ...now, "package-lock.json": "changed" }),
     all,
