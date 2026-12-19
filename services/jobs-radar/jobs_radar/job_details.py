@@ -25,7 +25,7 @@ import httpcore
 import httpx
 
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
-from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
+from . import company_directions, h1b_records, posting_requirements, role_scope, title_families, title_levels
 from .role_families import DESCRIPTIONS, FAMILIES
 from .workday_identity import endpoint as workday_endpoint
 
@@ -677,7 +677,8 @@ def run(store, max_fetch=200, max_batches=20, batch_size=8, client=None, model_c
         with store.connect(True) as c:
             renew(c, owner)
             screened = posting_requirements.apply(c, POLICY)
-        return {'details': 'complete', 'titles': titles, 'families': families, 'fetched': fetched, 'extracted': extracted,
+        scopes = role_scope.read(store, model_client, max_batches, lambda c: renew(c, owner), MODEL_POSTING)
+        return {'details': 'complete', 'role_scopes': scopes, 'titles': titles, 'families': families, 'fetched': fetched, 'extracted': extracted,
                 'unreadable': unreadable, 'companies': companies, 'h1b': h1b, 'requirements': requirements,
                 'removal_enabled': posting_requirements.enabled(), **screened}
     finally:

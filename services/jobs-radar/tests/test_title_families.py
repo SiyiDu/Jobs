@@ -57,24 +57,25 @@ def test_the_same_title_lands_in_the_tier_its_judged_family_gives(tmp_path):
         tiers[family] = rows(store)[title]
     assert tiers['software'] == (1, 'software', 'title')
     assert tiers['ai_ml'] == (2, 'ai_ml', 'title')
-    assert all(tiers[family][0] == 3 for family in role_families.FAMILIES - {'software', 'ai_ml'})
-    assert tiers['unknown'] == (3, 'unknown', 'unknown') and tiers['quant'] == (3, 'quant', 'title')
+    assert tiers['data_engineering'] == (2, 'data_engineering', 'title')
+    assert all(tiers[family][0] == 3 for family in role_families.FAMILIES - {'software', 'ai_ml', 'data_engineering', 'unknown'})
+    assert tiers['unknown'] == (2, 'unknown', 'unknown') and tiers['quant'] == (3, 'quant', 'title')
 
 
 def test_an_unjudged_or_refused_title_has_no_family_and_a_leaning_software_title_is_software(tmp_path):
     titles = ['Backend Engineer, New Grad', 'Platform Engineer, New Grad', 'Systems Engineer, New Grad',
               'Web Engineer, New Grad', 'Hardware Engineer, New Grad']
     store = seed(tmp_path, titles)
-    assert set(rows(store).values()) == {(3, 'unknown', 'unknown')}
+    assert set(rows(store).values()) == {(2, 'unknown', 'unknown')}
     with provider({titles[1]: ('software', 0.3), titles[2]: {'type': 'refusal'},
                    titles[3]: ('software', title_families.THRESHOLD),
                    titles[4]: ('hardware', title_families.THRESHOLD - 0.01)}) as client:
         assert title_families.read(store, client, max_batches=5) == 5
-    # A missed software role sinks to tier 3, so a title most likely software
+    # A title most likely software
     # counts at any confidence. A less confident hardware answer stays unknown.
     assert rows(store) == {titles[0]: (1, 'software', 'title'), titles[1]: (1, 'software', 'title'),
-                           titles[2]: (3, 'unknown', 'unknown'), titles[3]: (1, 'software', 'title'),
-                           titles[4]: (3, 'unknown', 'unknown')}
+                           titles[2]: (2, 'unknown', 'unknown'), titles[3]: (1, 'software', 'title'),
+                           titles[4]: (2, 'unknown', 'unknown')}
 
 
 def test_leaning_ml_title_without_a_posting_still_gets_tier_two(tmp_path):
@@ -93,7 +94,7 @@ def test_source_titles_judged_into_different_families_leave_the_role_unknown_unl
         assert {row[0] for row in c.execute('SELECT title FROM board_source_titles')} == {
             'Trading Engineer, New Grad', 'Quant Developer, New Grad'}
     judge_families(store, {'Trading Engineer, New Grad': 'hardware', 'Quant Developer, New Grad': 'quant'})
-    assert set(rows(store).values()) == {(3, 'unknown', 'unknown')}
+    assert set(rows(store).values()) == {(2, 'unknown', 'unknown')}
     judge_families(store, {'Quant Developer, New Grad': 'software'})
     assert set(rows(store).values()) == {(1, 'software', 'title')}
 
@@ -134,7 +135,7 @@ def test_posting_work_and_reviewed_duties_come_before_the_title_judgment(tmp_pat
         c.execute("INSERT INTO job_details(job_id,url,status,fetched_at,facts,facts_policy) VALUES(?,?,'ok',0,?,'test')",
                   (trading['id'], trading['apply_url'], json.dumps({'primary_work': 'software', 'primary_work_quote': 'build services'})))
     listed = {row['title']: row for row in board.list()['jobs']}
-    assert listed['Software Engineer, New Grad']['role_basis'] == 'duties' and listed['Software Engineer, New Grad']['tier'] == 3
+    assert listed['Software Engineer, New Grad']['role_basis'] == 'duties' and listed['Software Engineer, New Grad']['tier'] == 2
     assert listed['Trading Analyst, New Grad']['role_family'] == 'quant' and listed['Trading Analyst, New Grad']['tier'] == 1
 
 

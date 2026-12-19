@@ -26,7 +26,8 @@ export type Job = {
   fingerprint: string;
   screening: string;
   tier: 1 | 2 | 3;
-  general_hire: boolean;
+  development_scope: "general" | "specialized" | "adjacent" | "other" | "unknown";
+  hiring_scope: "pooled" | "team" | "unknown";
   rank_reason: string;
   work_quote?: string;
   analysis: string;

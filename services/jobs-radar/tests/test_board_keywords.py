@@ -17,8 +17,8 @@ def test_data_engineering_roles_stay_listed_and_listing_preserves_state(tmp_path
         result=b.list(kind=kind,page_size=1)
         assert result['total']==6 and len(result['jobs'])==1
         result=b.list(kind=kind)
-        # Data engineering roles stay listed in tier 3 with their reason.
-        assert {r['title'] for r in result['jobs'] if [x['label'] for x in r['tier_reasons']]==['数据工程岗位']}=={
+        # Data engineering roles stay listed in tier 2 without an eligibility warning.
+        assert {r['title'] for r in result['jobs'] if r['rank_reason']=='机器学习或数据工程' and r['tier']==2 and not r['tier_reasons']}=={
             'Data Engineer Intern','Data Engineering Intern','Data-Engineer'}
     with s.connect() as c:
         assert c.execute("SELECT count(*) FROM applications WHERE version>0").fetchone()[0]==0

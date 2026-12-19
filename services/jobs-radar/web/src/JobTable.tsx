@@ -40,6 +40,10 @@ function ScreeningBadge({ job }: { job: Job }) {
   );
 }
 const tierNames = { 1: "第一档", 2: "第二档", 3: "第三档" } as const;
+const developmentText = (job: Job) =>
+  job.development_scope === "general" ? "通用开发" : job.development_scope === "specialized" ? "专项开发" : null;
+const hiringText = (job: Job) =>
+  job.hiring_scope === "pooled" ? "统招" : job.hiring_scope === "team" ? "组招" : null;
 const directionText = (job: Job) =>
   job.company_direction
     ? `公司方向：${job.company_direction.label}${job.company_direction.set_by === "owner" ? "（人工指定）" : ""}`
@@ -188,7 +192,7 @@ export function JobTable({
           {job.tier_reasons.map((r) => r.label).join("；")}
         </span>
       ) : (
-        [salaryText(job.salary), job.general_hire ? "General Hire" : job.tier === 3 ? job.rank_reason : null,
+        [salaryText(job.salary), developmentText(job), hiringText(job), job.tier === 3 ? job.rank_reason : null,
          job.analysis !== "已分析" ? job.analysis : null].filter(Boolean).join(" · ") || undefined
       ),
       onOpen: () => setDetail(job),
@@ -293,7 +297,7 @@ export function JobTable({
                     <>
                       <dt className="text-muted">档位</dt>
                       <dd>
-                        {tierNames[detail.tier]}{detail.general_hire && " · General Hire"}
+                        {[tierNames[detail.tier], developmentText(detail), hiringText(detail) ?? "招聘方式待确认"].filter(Boolean).join(" · ")}
                         <span className="block">{detail.rank_reason} · {detail.analysis}</span>
                         {detail.work_quote && <q className="block text-muted">{detail.work_quote}</q>}
                         {detail.retry_after && <span className="block text-muted">可重试时间 {new Date(detail.retry_after * 1000).toLocaleString("zh-CN")}</span>}

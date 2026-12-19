@@ -7,11 +7,8 @@ from . import company_directions
 from .intern_companies import normalize_company
 from .title_levels import EARLY as EARLY_LEVELS, SENIOR as SENIOR_LEVEL
 
-# Annual US dollars. Applies to full-time roles whose posting states a range.
-SALARY_FLOOR = 100_000
 # Full-time experience a bachelor's candidate can be asked for and still apply.
 MAX_YEARS = 2
-ANNUAL = {'year': 1, 'month': 12}
 RECENT_DAYS = 30
 CROWDED_COMPANY = 3
 TIER_WIDTH = 8  # Three binary tie-breaks.
@@ -25,11 +22,15 @@ def parse(facts_text):
     return json.loads(facts_text) if facts_text else {}
 
 
-def early_title(kind, level):
-    return kind == 'internship' or level in EARLY_LEVELS
+def campus(kind, level, facts):
+    if kind == 'internship' or level in EARLY_LEVELS:
+        return True
+    if level == 'mid' and facts.get('min_years'):
+        return False
+    return facts.get('early_career', False)
 
 
-def cautions(kind, title, level, family, facts):
+def cautions(kind, title, level, facts):
     found = []
     # Facts stored under earlier extraction rules may lack a field.
     def add(label, quote): found.append({'label': label, 'quote': quote or ''})
@@ -39,25 +40,7 @@ def cautions(kind, title, level, family, facts):
     if kind == 'newgrad' and years is not None and years > MAX_YEARS:
         add(f'本科路径要求 {years} 年全职经验', facts.get('min_years_quote'))
     if level == SENIOR_LEVEL and kind != 'internship': add('标题是高级岗位', title)
-    if family == 'data_engineering': add('数据工程岗位', facts.get('primary_work_quote') or title)
-    top, periods = facts.get('salary_max'), ANNUAL.get(facts.get('salary_period'))
-    if kind == 'newgrad' and periods and top is not None and top * periods < SALARY_FLOOR:
-        add(f'薪资上限低于 {SALARY_FLOOR // 1000}k', facts.get('salary_quote'))
     return found
-
-
-# A general title earns a tie-break only. Unrecognized wording never changes a tier.
-GENERAL_WORDS = set("""software developer development engineer engineering swe sde programmer general generalist hire
-    new grad newgrad graduate graduates university campus college early career entry level junior associate i intern internship
-    summer fall winter spring co op program us usa united states""".split())
-
-
-def general_title(title):
-    words = ''.join(ch if ch.isalpha() else ' ' for ch in title.casefold()).split()
-    if ' general hire ' in ' ' + ' '.join(words) + ' ':
-        return True
-    roles = {'software', 'swe', 'sde', 'developer', 'programmer', 'generalist'}
-    return GENERAL_WORDS.issuperset(words) and not roles.isdisjoint(words)
 
 
 class Priority(NamedTuple):
@@ -69,38 +52,46 @@ class Priority(NamedTuple):
 
 
 @lru_cache(maxsize=20000)
-def priority(kind, title, level, role_family, probabilities, kept, started, facts_text):
+def priority(kind, title, level, role_family, direction, kept, started, facts_text, development=None):
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
-    found = () if kept else tuple(cautions(kind, title, level, family, facts))
-    focus = facts.get('focus') if facts.get('primary_work_quote') else None
-    ml = 'ai_ml' in (role_family, family) or focus in ('ml_systems', 'applied_ml')
-    general = family == 'software' and not ml and focus != 'research' and general_title(title)
+    # Retain the detailed work family for display when the scope groups several families.
+    research = facts.get('primary_work_quote') and facts.get('focus') == 'research'
+    if development in ('general', 'specialized') and not research:
+        family = 'software'
+    track = development if development in ('adjacent', 'other') else family
+    general = development == 'general' and not research
+    found = () if kept else tuple(cautions(kind, title, level, facts))
     if found and not started:
         return Priority(3, found, found[0]['label'], family, general)
-    if not (early_title(kind, level) or facts.get('early_career')):
-        return Priority(3, found, '尚无应届或实习依据', family, general)
-    if family not in ('software', 'ai_ml'):
-        reason = '岗位方向待确认' if family == 'unknown' else '非软件或机器学习方向'
-        return Priority(3, found, reason, family, False)
-    if focus == 'research':
+    if research:
         return Priority(3, found, '研究为主', family, False)
-    if ml:
-        return Priority(2, found, '机器学习工程', family, False)
-    target = company_directions.is_target(probabilities)
-    return Priority(1 if target else 2, found, '重点行业软件岗' if target else '软件开发', family, general)
+    if track in ('ai_ml', 'data_engineering', 'adjacent'):
+        return Priority(2, found, '机器学习或数据工程', family, False)
+    if not track or track == 'unknown':
+        return Priority(2, found, '岗位方向待确认', family, False)
+    if track != 'software':
+        return Priority(3, found, '其他工作方向', family, False)
+    if not campus(kind, level, facts):
+        return Priority(2, found, '尚无应届或实习依据', family, general)
+    if general:
+        return Priority(1, found, '校招通用开发', family, True)
+    if direction in company_directions.TARGETS:
+        return Priority(1, found, '重点行业校招开发', family, False)
+    return Priority(2, found, '其他软件开发', family, False)
 
 
 def ranking(row, started):
     rank = priority(row['kind'], row['title'], row['title_level'], row['role_family'],
-                    row['direction_probabilities'], row['manual_keep'], started, row['job_facts'])
+                    row['company_direction'], row['manual_keep'], started, row['job_facts'], row['development_scope'])
     return dict(tier=rank.tier, tier_reasons=list(rank.reasons), rank_reason=rank.reason,
-                primary_work=rank.family, general_hire=rank.general, analysis=row['analysis'])
+                primary_work=rank.family, general_hire=rank.general, analysis=row['analysis'],
+                development_scope=row['development_scope'] or 'unknown', hiring_scope=row['hiring_scope'] or 'unknown')
 
 
 def order(tier, recent, no_h1b=False, general=False):
-    """Lexicographic order for SQLite: tier, general hire, H-1B history, crowding."""
+    """Lexicographic order for SQLite: tier, general development, H-1B history, crowding."""
     return tier * TIER_WIDTH + 4 * (not general) + 2 * no_h1b + (recent >= CROWDED_COMPANY)
 
 

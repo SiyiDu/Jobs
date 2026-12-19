@@ -49,7 +49,7 @@ def test_duty_classification_overrides_title_with_evidence_and_version(tmp_path)
     assert b.review(*args,role_family='data_engineering',role_evidence=evidence)==result
     assert family(b,'software')==[]
     row=next(r for r in family(b,'data_engineering') if r['id']==job['id'])
-    assert row['role_basis']=='duties' and row['tier']==3 and row['tier_reasons'][0]['label']=='数据工程岗位'
+    assert row['role_basis']=='duties' and row['tier']==2 and row['tier_reasons']==[]
     assert len(family(b,'software',kind='internship'))==1
     with pytest.raises(ValueError): b.review(*args,role_family='hardware',role_evidence=evidence)
     # A substantive source change invalidates the previous duty classification.

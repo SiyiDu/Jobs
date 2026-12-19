@@ -106,10 +106,10 @@ export function WeeklySummary({ kind, place, onChange }: {
               </details>
             </> : <p role="status">{failed ? "近七天统计暂时不可用，仍可调整地点偏好。" : "正在统计…"}</p>}
             <div className="space-y-1 text-muted">
-              <p>应届和实习岗位按以下顺序排列，同档优先通用软件岗（General Hire）。</p>
-              <p>第一档 · 金融科技与支付、消费互联网、量化交易、AI 产品与基础设施公司的软件岗。</p>
-              <p>第二档 · 其他软件岗，以及机器学习工程和 ML Infra 岗位。</p>
-              <p>第三档 · 研究为主、应届依据不足、有资格或薪资提醒等其余岗位。</p>
+              <p>第一档 · 互联网、企业软件、AI、金融公司的校招开发岗，以及各行业的校招通用开发岗。</p>
+              <p>第二档 · 其余开发岗、机器学习和数据工程岗，以及方向待确认的岗位。</p>
+              <p>第三档 · 以研究为主、其他工作方向或有资格限制的岗位。</p>
+              <p>同档优先通用开发。通用开发看技术要求，统招和组招看招聘方式。</p>
             </div>
             <TextField value={location} onChange={setLocation}>
               <Label>同等条件下优先的地点</Label>

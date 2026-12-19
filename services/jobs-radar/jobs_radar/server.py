@@ -313,7 +313,9 @@ def create_server(store, origin=None):
                         limit: Annotated[int, Field(ge=1, le=100)] = 50,
                         cursor: Annotated[str, Field(max_length=256)] | None = None) -> dict[str, Any]:
         """Read the same active job pool and tiers as the private web board. Omit tiers for all three.
-        Sorted by tier, general hire first within a tier, company history, discovery time and ID.
+        Sorted by tier, general software development first within a tier, company history, discovery time and ID.
+        development_scope describes the required background. hiring_scope is pooled, team or unknown,
+        independent of development. The compatibility field general_hire only indicates general development.
         Filter by discovery time with added_since (Unix seconds). weekly adds the whole kind's seven-day
         discovery breakdown to the first page, independent of filters. Keep filters unchanged while paging.
         unsubmitted excludes confirmed submissions and uncertain submission attempts. started and not_started

@@ -2,7 +2,7 @@ import time
 
 from starlette.testclient import TestClient
 
-from jobs_radar import title_levels
+from jobs_radar import role_scope, title_levels
 from jobs_radar.board import Board
 from jobs_radar.company_directions import set_direction
 from jobs_radar.server import create_server
@@ -26,8 +26,8 @@ def test_native_board_matches_web_membership_tiers_and_order(tmp_path):
         job('target', now - 60, company='Fixture Payments'),
         job('peer', now - 60),
         job('older', now - 90 * 86400),
-        job('unknown-one', None, title='Research Scientist'),
-        job('unknown-two', None, title='Research Scientist'),
+        job('unknown-one', None, title='Hardware Engineer'),
+        job('unknown-two', None, title='Hardware Engineer'),
         job('started', now - 90, company='Fixture Payments'),
         job('reopened', now - 120),
     ]
@@ -42,7 +42,7 @@ def test_native_board_matches_web_membership_tiers_and_order(tmp_path):
     store.ingest('simplify:internship', [job('intern', now - 10, kind='internship')], 'seed')
     store.ingest('jobright:newgrad:us:swe', [job('outside', now - 10, source='jobright')], 'seed')
     set_direction(store, 'Fixture Payments', 'fintech_payments', 0)
-    judge_families(store, {'Research Scientist': 'ai_ml'})
+    judge_families(store, {'Hardware Engineer': 'hardware'})
     with store.connect(True) as c:
         c.execute("INSERT INTO decisions VALUES('title_level',?,'Software Engineer, New Grad','new_grad',0.99,0)",
                   (title_levels.POLICY,))
@@ -142,10 +142,12 @@ def test_unfiltered_schedule_equals_union_of_all_tiers_in_board_order(tmp_path):
                 return jobs
             assert len(jobs) < result['total']
     set_direction(store, 'Fixture Payments', 'fintech_payments', 0)
-    judge_families(store, {titles[1]: 'ai_ml', titles[2]: 'unknown'})
+    judge_families(store, {titles[1]: 'ai_ml', titles[2]: 'hardware'})
     with store.connect(True) as c:
         c.executemany("INSERT INTO decisions VALUES('title_level',?,?,'new_grad',0.99,0)",
                       [(title_levels.POLICY, t) for t in titles])
+        c.execute("INSERT INTO decisions VALUES('development_scope',?,json_array(?,NULL),'general',0.99,0)",
+                  (role_scope.POLICY, titles[0]))
     parts = [job for tier in (1,2,3) for job in all_pages([tier], 2)]
     assert {job['tier'] for job in parts} == {1,2,3}
     ordered = sorted(parts, key=lambda job: (job['tier'], job['title'] != titles[0], -job['added_at'], job['id']))

@@ -8,7 +8,7 @@ import time
 from .application_progress import job_progress_value
 from .job_priority import TIER_WIDTH, order, parse, priority, ranking, recent_by_company, salary
 from .job_details import MAX_ATTEMPTS, POLICY, RETRY_AFTER
-from . import company_directions, h1b_records, posting_requirements, title_families, title_levels
+from . import company_directions, h1b_records, posting_requirements, role_scope, title_families, title_levels
 from .recruiting import authorized_mailbox, email_url, STAGES
 from .scope import discovery_scope
 from .dover_identity import held_jobs
@@ -26,7 +26,7 @@ MEMBER_JOINS = """FROM board_jobs b JOIN applications a ON a.job_id=b.job_id
 MEMBERS = f'WITH board AS (SELECT {MEMBER_COLUMNS} {MEMBER_JOINS}) '
 BASE = f"""WITH board AS (
     SELECT {MEMBER_COLUMNS},a.detail AS application_detail,a.confirmed_at,a.submission_error,
-        a.progress,cd.choice AS company_direction,cd.probabilities AS direction_probabilities,cd.actor AS direction_actor,
+        a.progress,cd.choice AS company_direction,cd.actor AS direction_actor,
         (a.status IN ('submitted','submitted_unconfirmed') AND u.version=a.version AND u.expires>?) AS can_undo_submission,
         CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN f.family ELSE {title_families.COLUMN} END AS role_family,
         CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown' THEN 'duties'
@@ -42,19 +42,23 @@ BASE = f"""WITH board AS (
             WHEN d.status='error' AND d.attempts<{MAX_ATTEMPTS} THEN '待重试'
             WHEN d.status IS NULL THEN '待读取' ELSE '未读到正文' END AS analysis,
         CASE WHEN d.status='error' AND d.attempts<{MAX_ATTEMPTS} THEN d.fetched_at+{RETRY_AFTER} END AS retry_after,
+        CASE WHEN f.fingerprint=b.fingerprint AND f.family!='unknown'
+                  AND (f.family!='software' OR dev.choice NOT IN ('general','specialized')) THEN NULL
+             ELSE dev.choice END AS development_scope,hire.choice AS hiring_scope,
         {title_levels.COLUMN}
     {MEMBER_JOINS}
     LEFT JOIN job_role_family f ON f.job_id=b.job_id AND f.kind=b.kind
     LEFT JOIN company_directions cd ON cd.company_key=b.company_key
     LEFT JOIN owner_submission_undo u ON u.job_id=b.job_id
-    LEFT JOIN job_details d ON d.job_id=b.job_id
+    {role_scope.DETAILS_JOIN}
     {title_levels.JOIN}
+    {role_scope.JOIN}
 ) """
 
 # A role already started keeps its place in the list whatever its cautions say.
 STARTED = "(status!='not_started' OR application_version>0)"
-PRIORITY_ARGS = (f'kind,title,title_level,role_family,direction_probabilities,'
-                 f'manual_keep,{STARTED},job_facts')
+PRIORITY_ARGS = (f'kind,title,title_level,role_family,company_direction,'
+                 f'manual_keep,{STARTED},job_facts,development_scope')
 RANK = f'board_rank({PRIORITY_ARGS},company_key)'
 VISIBLE = ("coalesce(review_state,'')!='trash'",
            "NOT (foreign_only=1 AND status='not_started' AND application_version=0 AND coalesce(manual_keep,0)=0)")
@@ -86,7 +90,7 @@ def hydrate(rows, c, *, public=False, recent=None, h1b=None):
             item.update(ranking(row, started))
             item.update(retry_after=row['retry_after'], salary=salary(row['job_facts']),
                         work_quote=parse(row['job_facts']).get('primary_work_quote'),
-                        company_direction=company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
+                        company_direction=company_directions.view(row['company_direction'],row['direction_actor']),
                         company_recent_applications=(recent or {}).get(row['company_key'],0),
                         company_h1b=(h1b or {}).get(row['company_key']))
             item.pop('all_sources',None)
@@ -104,8 +108,8 @@ def ranking_snapshot(c, job_id, kind=None):
     if row is None: return None
     scores = ranking(row, False)
     return {'reasons':scores.pop('tier_reasons'), **scores,
-            'policy':'priority-v2','kind':row['kind'],'recorded_at':time.time(),
-            'company_direction':company_directions.view(row['company_direction'],row['direction_probabilities'],row['direction_actor']),
+            'policy':'priority-v3','kind':row['kind'],'recorded_at':time.time(),
+            'company_direction':company_directions.view(row['company_direction'],row['direction_actor']),
             'company_h1b':h1b_records.views(c,[row['company_key']]).get(row['company_key'])}
 
 
@@ -195,7 +199,7 @@ def register_rank(c, now):
         score = priority(*args[:-1])
         return order(score.tier, recent.get(company, 0), company in no_h1b, score.general)
 
-    c.create_function('board_rank', 9, rank, deterministic=True)
+    c.create_function('board_rank', 10, rank, deterministic=True)
     return recent, h1b
 
 
@@ -223,7 +227,7 @@ def schedule(store, *, kind, tiers, status, limit, cursor, added_since=None, wee
 
     source = BASE + f''', ranked AS (
         SELECT job_id,status,{STARTED} AS started, payload,kind,title,title_level,role_family,
-               direction_probabilities,manual_keep,job_facts,analysis,retry_after,added_at,{RANK} AS sort_key
+               company_direction,development_scope,hiring_scope,manual_keep,job_facts,analysis,retry_after,added_at,{RANK} AS sort_key
         FROM board WHERE {' AND '.join(candidates)}
     ) '''
     # Every priority is in 1..3. Counting an unfiltered board needs no title or posting judgment.

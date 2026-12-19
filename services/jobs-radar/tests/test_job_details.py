@@ -172,19 +172,20 @@ def client_for(routes, calls=None):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='enterprise_software', judged=None,
+def model_for(reply=None, calls=None, refused=None, level='new_grad', direction='other', judged=None,
               requirement=('requirement', 0.99), family='software'):
     def answer(question):
         offered = {choice['value'] for choice in question['choices']}
         if 'new_grad' in offered: return level, 0.99
+        if 'general' in offered or 'pooled' in offered: return 'unknown', 0.99
         if 'software' in offered: return family, 0.99
         if 'requirement' in offered: return requirement
         return direction, 0.99
 
     def handler(request):
         if request.url.path.endswith('/decisions'):
-            # Every seeded title is a new-grad software title, every company an
-            # enterprise software company and every sponsorship quote unconfirmed
+            # Every seeded title is a new-grad software title, every company outside
+            # the priority industries and every sponsorship quote unconfirmed
             # unless a test says otherwise.
             questions = json.loads(request.content)['questions']
             if judged is not None: judged.extend(q['instructions'] for q in questions)
@@ -266,7 +267,8 @@ def test_a_company_is_judged_after_its_postings_with_their_quoted_description(tm
     with client_for({api(1): {'content': POSTING}}) as web, model_for(reply, direction='fintech_payments', judged=judged) as ai:
         result = run(store, client=web, model_client=ai)
     assert result['companies'] == 1
-    assert judged[-1].startswith('Company name: "Test Employer". Its own description') and '"We build payments software."' in judged[-1]
+    company, = [q for q in judged if q.startswith('Company name:')]
+    assert company.startswith('Company name: "Test Employer". Its own description') and '"We build payments software."' in company
     assert json.loads(details(store)[GH + '1']['facts'])['company_quote'] == 'We build payments software.'
     row = Board(store).list()['jobs'][0]
     assert row['tier'] == 1 and row['company_direction']['label'] == '金融科技或支付'

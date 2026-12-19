@@ -66,8 +66,7 @@ recent graduates (new grad, new college grad, recent graduate, university or
 campus hire, early career, entry-level, a graduating class or year); junior is a
 title naming junior, Jr., associate or level I or 1. The stored answer keeps the
 model's confidence. An early-career level (intern, new_grad) counts at any
-confidence: a wrong one only lifts a role the owner still reviews, while a
-missed one sinks a good role to tier 3. Every other level counts only at or
+confidence. Every other level counts only at or
 above `title_levels.THRESHOLD`, so a less confident senior answer gives no
 caution. A title not yet judged or refused has no level. Ranking never reads
 title wording. Changing the judgment's
@@ -87,7 +86,7 @@ any confidence. Otherwise a single family reaching `title_families.THRESHOLD`
 (0.7) wins. Conflicting confident titles stay unknown. When no family clears
 the threshold, a leading ML judgment still counts. Unjudged titles, refusals
 and unknown answers abstain. A deep review's duties override the title family.
-Quoted posting facts refine the work while preserving ML engineering evidence.
+Quoted posting facts refine the work. Software infrastructure supporting ML can qualify as development.
 No code reads title wording to decide the work. Changing the judgment's wording
 asks every title again. `deploy/verify_role_families.py --live` compares it with
 `deploy/fixtures/role-families.json`.
@@ -172,7 +171,7 @@ employer, or unknown, is looked up again when another year is loaded; a changed
 judgment asks the model's companies again. Nothing is asked while no year is
 loaded.
 
-Last, it confirms stated sponsorship requirements (`posting_requirements.py`).
+Next it confirms stated sponsorship requirements (`posting_requirements.py`).
 Each stored no_sponsorship or citizen_or_clearance quote is asked once, on its
 own, whether it states a hiring requirement that rules out a candidate who needs
 visa sponsorship: no sponsorship now or in the future, authorization required now
@@ -205,25 +204,34 @@ is removed and the rule's earlier removals are reopened for screening.
 removal would delete now: each role's job ID, kind, company, title, posting URL,
 reason, quote, confirmation and confidence, with `would_remove` and the counts.
 
-`job_priority.py` orders one waiting list. The first two tiers require
-an internship, an intern/new_grad title judgment or a quoted early-career fact.
-A junior title alone does not qualify. Cautions include an explicit sponsorship,
-citizenship or clearance restriction, more than two years of required full-time
-experience on the bachelor's path, seniority, data engineering and a full-time
-maximum below `SALARY_FLOOR`. Manual keeps ignore cautions. Started roles keep
-their uncautioned rank. Ranking never removes a role.
+Finally, `role_scope.py` asks Decisions two independent questions per distinct title
+and current public posting. A title-only judgment is replaced when a JD arrives.
+The cache uses the title and posting digest, without copying posting text. No
+applicant information or historical outcomes are sent. The two questions cover
 
-1. Software roles in the four target sectors (fintech and payments, consumer
-   internet, quantitative trading, AI products and infrastructure). Their
-   combined company probability must reach `TARGET_SHARE`.
-2. Other software roles and ML engineering, including applied ML and ML systems.
-   ML evidence can come from the role family or the posting.
-3. Remaining roles, including cited research, missing early-career evidence
-   and unstarted roles with cautions.
+- Development requirements. General development accepts normal CS knowledge and
+  programming projects. Specialized development requires prior expertise. Named
+  tools, a team name and preferences alone do not imply specialization.
+- Hiring scope. A shared intake or later team match is pooled. A specific hiring
+  team is team-specific. Unclear scope stays unknown. This never affects rank.
 
-Software specialties share the same industry rules. Generic software titles
-and General Hire come first within each tier. Unfamiliar titles get no bonus
-and keep their tier. Then come sponsorship history, recent applications,
+`job_priority.py` orders one waiting list. Ranking never removes a role.
+
+1. Campus software development in consumer internet, enterprise software, AI
+   products and infrastructure, banking, fintech/payments or quantitative trading,
+   plus general campus development across all industries. Use the company's
+   selected category. Campus evidence comes from the internship feed, an intern
+   or new_grad title judgment, or a stated early-career opening. Junior alone is
+   insufficient, as is early-career wording on a mid-level role requiring experience.
+2. Other development roles, ML and data engineering, or unclear work. Missing
+   scope uses the available duty or title-family evidence without a general bonus.
+3. Research, unrelated work and roles with eligibility cautions. These cover
+   sponsorship, citizenship or clearance restrictions, senior titles and more
+   than two years of full-time experience on the bachelor's path for full-time
+   roles. Manual keeps ignore cautions. Started roles retain their uncautioned
+   rank. Salary is display-only.
+
+General development comes first within each tier. Then come sponsorship history, recent applications,
 optional web location preference, discovery time (newest first) and job ID.
 The native schedule uses the same default order and pages by that key.
 The `added_since` filter uses discovery time.

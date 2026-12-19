@@ -2,8 +2,7 @@
 
 Ranking reads the stored level; it never reads title wording. A title not yet
 judged has no level. An early-career level (intern, new_grad) counts at any
-confidence: a wrong one only lifts a role the owner still reviews, while a missed
-one sinks a good role to tier 3. Every other level, the senior caution among
+confidence. Every other level, the senior caution among
 them, counts at THRESHOLD or above. Titles that address new graduates and junior
 titles are separate levels: only the first is early-career evidence.
 """

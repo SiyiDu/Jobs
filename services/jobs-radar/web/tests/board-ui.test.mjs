@@ -130,9 +130,9 @@ test('ranking shows three tiers with the company direction and salary, without a
  }finally{h.dom.window.close();}
 });
 test('weekly summary has one queue and only edits the optional location',async()=>{
- const h=await page(0,{general_hire:true});try{
+ const h=await page(0,{development_scope:'general',hiring_scope:'team'});try{
   assert(!h.requests.some(path=>path.includes('view=week')));
-  assert(h.w.document.querySelector('tbody tr').textContent.includes('General Hire'));
+  assert(h.w.document.querySelector('tbody tr').textContent.includes('通用开发 · 组招'));
   await toolbarAction(h,'近七天概览');
   const dialog=()=>h.w.document.querySelector('[role="dialog"]');
   await until(()=>dialog()?.textContent.includes('研究为主 1'));
