@@ -181,7 +181,7 @@ def test_runtime_state_writers_are_centralized():
     root=Path(__file__).parents[1]/'jobs_radar'
     for path in root.glob('*.py'):
         # Explicit transactional migrations are not runtime lifecycle writers.
-        if path.name in {'application_records.py','application_schema.py','migration_duplicate_records.py'}:continue
+        if path.name in {'application_state.py','application_schema.py','migration_duplicate_records.py'}:continue
         assert not re.search(r'UPDATE applications SET[^\n]*(?:status|progress)\s*=',path.read_text(encoding='utf-8')),path.name
 
 
@@ -256,3 +256,17 @@ def test_catalogue_attach_and_detach_keep_ledger_and_timeline(model):
     assert sync.receive(device,event) == original
     Board(store).undo_submitted(current['job_id'],1,'undo-detached')
     assert sync.receive(device,{**event, 'event_id':str(uuid.uuid4())})['state'] == 'ignored_after_undo'
+
+def test_domain_dependencies_include_delayed_imports():
+    import ast
+    from pathlib import Path
+    edges = {}
+    for path in (Path(__file__).parents[1] / "jobs_radar").glob("*.py"):
+        tree = ast.parse(path.read_text())
+        edges[path.stem] = {node.module or alias.name for node in ast.walk(tree)
+                            if isinstance(node, ast.ImportFrom) and node.level for alias in node.names}
+    for name, imports in edges.items():
+        for target in imports:
+            assert name not in edges.get(target, ()), (name, target)
+        if name.startswith(("application_", "job_", "screening", "board")) and not name.endswith("_tools"):
+            assert not imports & {"server", "web", "browser_tools", "application_tools"}, name

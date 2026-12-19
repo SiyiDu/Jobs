@@ -7,7 +7,7 @@ from .profiles import ProfileConflict
 
 def manual_placeholder(c, target):
     """Only an unchanged board attestation can be folded into its ATS record."""
-    from .application_records import manual_id, seed_progress
+    from .application_state import manual_id, seed_progress
     snapshot = c.execute('SELECT * FROM owner_submission_undo WHERE job_id=?', (target['job_id'],)).fetchone()
     before = json.loads(snapshot['application']) if snapshot else {}
     return bool(target['application_id'] == manual_id(target['job_id'])
@@ -20,7 +20,7 @@ def manual_placeholder(c, target):
 
 
 def merge_placeholder(c, app, target):
-    from .application_records import matching_applications
+    from .application_state import matching_applications
     from .comeet_identity import posting
     key = posting(json.loads(app['record'])['jobLink'])
     identities = {r['application_id'] for r in matching_applications(c, key) if r['record']}
@@ -65,7 +65,7 @@ def scoped_posting_key(c, url):
 
 
 def check_bound_attempt(c, app, source, old_url, source_url, observed):
-    from .application_records import receipt_application
+    from .application_state import receipt_application
     from .job_match import job_index, posting_key
     from .verified_postings import canonical_key
 
@@ -88,7 +88,7 @@ def check_bound_attempt(c, app, source, old_url, source_url, observed):
 
 
 def confirm(c, app, value):
-    from .application_records import write_state
+    from .application_state import write_state
     from .comeet_identity import bind, posting as comeet_posting
     from .posting_keys import job_key
     from .submission_events import observed_timestamp

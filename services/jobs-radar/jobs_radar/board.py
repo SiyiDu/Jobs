@@ -10,9 +10,8 @@ from .geography import non_us_only, screening_locations
 from .role_families import FAMILIES
 from .intern_companies import normalize_company
 
-KINDS = {'newgrad', 'internship'}
 REASONS = {'phd', 'data_analyst', 'data_science', 'off_target_role', 'non_us_only', 'no_sponsorship', 'citizenship', 'clearance', 'manual'}
-from .screening_policy import RULES
+from .screening_policy import KINDS, RULES
 
 
 # Older pages keep working until refreshed; ranking replaced these filters.

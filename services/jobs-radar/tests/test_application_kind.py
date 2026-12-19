@@ -5,7 +5,7 @@ import pytest
 from jobs_radar.store import Store
 from jobs_radar.application_records import ApplicationRecords, counts, upsert
 from jobs_radar.application_kind import backfill
-from jobs_radar.application_progress import stage_label
+from jobs_radar.application_timeline import stage_label
 from test_store import observation
 
 

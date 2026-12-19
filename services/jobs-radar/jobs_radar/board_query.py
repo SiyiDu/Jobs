@@ -5,7 +5,7 @@ import json
 import math
 import time
 
-from .application_progress import job_progress_value
+from .application_timeline import job_progress_value
 from .job_priority import TIER_WIDTH, order, parse, priority, ranking, recent_by_company, salary
 from .job_details import MAX_ATTEMPTS, POLICY, RETRY_AFTER
 from . import company_directions, h1b_records, posting_requirements, role_scope, title_families, title_levels

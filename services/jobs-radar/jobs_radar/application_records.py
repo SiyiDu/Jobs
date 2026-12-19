@@ -10,7 +10,8 @@ import uuid
 from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from .job_match import job_key, posting_key, job_index, posting_ids
-from .verified_postings import canonical_key, equivalent_keys
+from .verified_postings import canonical_key
+from .application_state import (save_inventory, write_state, remember_ranking, seed_progress, manual_id, matching_applications, receipt_application)
 from .profiles import ProfileConflict
 from .application_kind import resolve as application_kind, KINDS
 
@@ -22,9 +23,6 @@ SNAPSHOT_LIMITS = {'profileId': 36, 'profileName': 200, 'profileVersion': 100, '
                    # 'marked': assumed when the person marked the job 已投递 on the
                    # board (the job's Profile then); a receipt's snapshot replaces it.
                    'profileSource': 20}
-
-
-STATE_COLUMNS={'status','detail','evidence','owner_run_id','record','progress','attempted_at','confirmed_at','submission_error','deleted','updated'}
 
 
 def can_remove_unsubmitted(app):
@@ -49,45 +47,8 @@ def submission_state(app):
             'label': label}
 
 
-def remember_ranking(c, job_id, kind=None):
-    """Keep the job's ranking from when its application first started. It is
-    written once and never replaced; records made before this stay empty."""
-    from .board_query import ranking_snapshot
-    snapshot = ranking_snapshot(c, job_id, kind if kind in {'newgrad', 'internship'} else None)
-    if snapshot is not None:
-        c.execute('UPDATE applications SET ranking_snapshot=? WHERE job_id=? AND ranking_snapshot IS NULL',
-                  (json.dumps(snapshot, ensure_ascii=False), job_id))
-
-
-def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason, kind=None):
-    """Sole runtime lifecycle writer; the caller appends its event atomically.
-
-    All callers already hold the store write transaction. An unknown or confirmed
-    submission can only leave the submitted pool through the checked owner undo.
-    """
-    if not isinstance(changes,dict) or not changes or set(changes)-STATE_COLUMNS:
-        raise ValueError('Invalid application state change')
-    before=c.execute('SELECT * FROM applications WHERE job_id=?',(job_id,)).fetchone()
-    if not before:raise ValueError('Unknown application')
-    if before['status'] in {'submitted','submitted_unconfirmed'} and changes.get('status',before['status']) not in {'submitted','submitted_unconfirmed'} and reason!='owner_undo':
-        raise ValueError('Uncertain submission cannot be automatically retried')
-    if before['confirmed_at'] is not None and (changes.get('confirmed_at',before['confirmed_at']) is None or changes.get('status',before['status'])!='submitted') and reason!='owner_undo':
-        raise ValueError('Confirmation cannot be downgraded')
-    columns=list(changes)
-    assignments=','.join(name+'=?' for name in columns)
-    c.execute('UPDATE applications SET '+assignments+',version=version+?,record_version=record_version+? WHERE job_id=?',
-        [*(changes[name] for name in columns),version_step,record_step,job_id])
-    after=dict(c.execute('SELECT * FROM applications WHERE job_id=?',(job_id,)).fetchone())
-    if before['record'] is None and before['status']=='not_started' and before['version']==0 and after['status']!='not_started':
-        remember_ranking(c,job_id,kind)
-    if any(before[name]!=after[name] for name in columns):
-        c.execute("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created) VALUES(?,?,?,'state_change',?,?)",
-            ('state:'+str(uuid.uuid4()),after['application_id'],job_id,json.dumps({'reason':reason,'before':{name:before[name] for name in columns},'after':{name:after[name] for name in columns}},ensure_ascii=False),time.time()))
-    return after
-
-
 def read(c, *, application_id=None):
-    from .application_progress import progress_events
+    from .application_timeline import progress_events
     sql = """SELECT a.*,l.job_id,coalesce(j.canonical_id,l.job_id) AS listing
              FROM application_ledger a JOIN application_links l USING(entry_id)
              LEFT JOIN job_aliases j ON j.alias_id=l.job_id
@@ -148,7 +109,7 @@ def record(app, events=None):
     row.update(id=app['application_id'], job_id=app['job_id'], version=app['record_version'], submission=submission_state(app),
                ranking_snapshot=json.loads(app['ranking_snapshot']) if app['ranking_snapshot'] else None)
     if app['progress']:
-        from .application_progress import public_state, progress_summary, display_fields
+        from .application_timeline import public_state, progress_summary, display_fields
         progress=json.loads(app['progress']);row['status']=progress['stage'];row['progress']=public_state(progress)
         if events is not None:
             summary=progress_summary(progress,events)
@@ -223,30 +184,6 @@ def replace_assumed(c, current, value):
     return c.execute('SELECT * FROM applications WHERE application_id=?', (current['application_id'],)).fetchone()
 
 
-def seed_progress(aid, stage='applied', source='owner'):
-    return dict(application_id=aid,stage=stage,round=None,final=False,version=0,
-                observed_at=None,updated_at=None,source=source,summary='',reference='',
-                manual_updated_at=0,ended_from=None,receipt_confirmed=False)
-
-
-def matching_applications(c, key, *, verified=True):
-    keys=equivalent_keys(key, c) if verified else (key,) if key else ()
-    if not keys:return []
-    marks=','.join('?' for _ in keys)
-    return c.execute(f'SELECT * FROM applications WHERE job_key IN ({marks}) ORDER BY CASE WHEN record IS NULL THEN 1 ELSE 0 END,updated DESC',keys).fetchall()
-
-
-def receipt_application(c, job_id, key):
-    """A source row is not a new owner inventory identity for the same posting."""
-    matches=matching_applications(c,key)
-    identities={r['application_id'] for r in matches if r['application_id']}
-    if len(identities)>1:
-        raise ValueError('Multiple applications share the posting identity; review required')
-    owner=next((r for r in matches if r['application_id'] and r['record']),None)
-    return owner if owner is not None else (
-        c.execute('SELECT * FROM applications WHERE job_id=?',(job_id,)).fetchone() if job_id else None)
-
-
 def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
     value=validate(row);key=(job_key if migration else posting_key)(value['jobLink']);now=time.time()
     current=c.execute('SELECT * FROM applications WHERE application_id=?',(row.get('id'),)).fetchone() if row.get('id') else None
@@ -302,12 +239,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
         value['kind'] = application_kind(c, jid, value, legacy=migration)
     progress=(current['progress'] if current else None) or json.dumps(seed_progress(aid,value['status'],'migration' if migration else 'owner'))
     status=submission_status or (current['status'] if current and current['status']!='not_started' else 'submitted_unconfirmed')
-    if current:
-        c.execute('UPDATE applications SET application_id=?,job_key=?,record=?,progress=?,record_version=record_version+1,deleted=0 WHERE job_id=?',
-                  (aid,key,json.dumps(value,ensure_ascii=False),progress,jid))
-    else:
-        c.execute('INSERT INTO applications(job_id,status,updated,application_id,job_key,record,progress,record_version) VALUES(?,?,?,?,?,?,?,1)',
-                  (jid,status,now,aid,key,json.dumps(value,ensure_ascii=False),progress))
+    save_inventory(c, jid, aid, key, value, progress, status, now, current)
     if not migration and not (current and current['record']):
         remember_ranking(c,jid,value['kind'])
     if submission_status or migration and current and current['status']=='not_started':
@@ -370,9 +302,6 @@ def reconcile(c,job_ids=None,*,index=None,mapping=None):
     keys = {key for key, ids in index.items() if selected is None or ids & selected}
     consolidate(c, False, keys=keys, index=index)
     return changed
-
-
-def manual_id(jid):return str(uuid.uuid5(uuid.NAMESPACE_URL,'jobs-board:'+jid))
 
 
 def add_manual(c,jid,kind=None):

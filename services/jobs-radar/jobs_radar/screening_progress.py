@@ -8,7 +8,7 @@ import json
 import secrets
 import time
 
-from .board import Board, KINDS, RULES
+from .screening_policy import KINDS, RULES
 
 
 class ScreeningProgress:
@@ -51,8 +51,8 @@ class ScreeningProgress:
                 and not (row['review'] and row['review']['manual_keep']))
 
     def _current(self):
-        b = Board(self.store)
-        return [row for kind in sorted(KINDS) for row in b._rows(kind)]
+        from .board_query import rows
+        return [row for kind in sorted(KINDS) for row in rows(self.store, kind)]
 
     def request_recheck(self, source_run):
         """Owner repair: retry unresolved members without erasing any prior review.

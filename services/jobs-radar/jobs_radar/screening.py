@@ -8,7 +8,7 @@ requirements they state, are judged by initial screening (`luna_screening.py`).
 import json
 import time
 
-from .board import fingerprint, safe_url
+from .posting_fields import fingerprint, safe_url
 from .scope import discovery_scope
 from .sponsorship import restriction
 from .geography import non_us_only, screening_locations

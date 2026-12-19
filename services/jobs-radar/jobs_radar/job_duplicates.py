@@ -77,7 +77,7 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         source_keys = {posting_key(r[0], c) for r in c.execute(f"SELECT json_extract(payload,'$.apply_url') FROM observations WHERE job_id IN ({marks})", ids)}
         if source_keys != {key}: reason = 'conflicting_source_identities'
         reviews = [dict(r) for r in c.execute(f'SELECT * FROM job_screening WHERE job_id IN ({marks})', ids)]
-        from .application_progress import job_progress
+        from .application_timeline import job_progress
         progress = [p for jid in ids if (p:=job_progress(c,jid))]
         if not independent and len({(r['stage'], r['message_id']) for r in progress}) > 1: reason = 'recruiting_progress_conflict'
         if len(identities) > 1 and not independent:

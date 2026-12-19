@@ -4,7 +4,7 @@ import time
 from urllib.parse import quote
 
 from .application_kind import resolve
-from .application_progress import STAGES as PROGRESS_STAGES, job_progress_value, progress_events, progress_summary, recorded_stage
+from .application_timeline import STAGES as PROGRESS_STAGES, job_progress_value, progress_events, progress_summary, recorded_stage
 STAGES = set(PROGRESS_STAGES) | {'received'}
 
 

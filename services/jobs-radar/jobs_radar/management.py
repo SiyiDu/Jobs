@@ -96,7 +96,7 @@ class Management:
                     for r in c.execute('SELECT * FROM management_documents'+selection, params) if self.valid_key(r['key'])}
             if not include_applications:
                 return result
-            from .application_progress import pending_reviews
+            from .application_timeline import pending_reviews
             from .application_records import read
             result['appliedList']={'value':read(c),'revision':0}
             from .recruiting import authorized_mailbox, email_url
