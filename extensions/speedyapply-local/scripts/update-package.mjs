@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { generateContracts } from "./generate-contracts.mjs";
 import { buildPackage } from "./build.mjs";
 import { publishPackage } from "./publish-package.mjs";
+import { affectedTests } from "./test-selection.mjs";
 import { acquireUpdateLock } from "./update-lock.mjs";
 import {
   fingerprint,
@@ -168,7 +169,7 @@ async function installedReceipt(directory, baseHash) {
   }
 }
 // Local updates always exercise the actual package and critical application
-// boundaries. This is a focused suite, not a transitive dependency analysis.
+// boundaries. Add affected tests when there is an installed snapshot to compare.
 const smokeTests = [
   "module-contracts",
   "source",
@@ -186,33 +187,8 @@ export async function updateTests(root, current, previous) {
   const changed = [
     ...new Set([...Object.keys(current), ...Object.keys(previous)]),
   ].filter((file) => current[file] !== previous[file]);
-  const modules = changed.filter(
-    (file) => /\.(js|jsx|mjs)$/.test(file) && !file.endsWith(".test.mjs"),
-  );
-  const names = new Set(modules.map((file) => path.parse(file).name));
-  const adapters = modules
-    .filter((file) => file.startsWith("source/content/adapters/"))
-    .map((file) => path.parse(file).name);
-  for (const file of Object.keys(current)) {
-    if (!/^tests\/[^/]+\.test\.mjs$/.test(file) || selected.has(file)) continue;
-    const name = path.basename(file, ".test.mjs");
-    if (
-      current[file] !== previous[file] ||
-      names.has(name) ||
-      adapters.some((id) => name.startsWith(id + "-"))
-    ) {
-      selected.add(file);
-    } else if (modules.length) {
-      const text = await fs.readFile(path.join(root, file), "utf8");
-      if (
-        modules.some(
-          (module) =>
-            text.includes(module) || text.includes(path.basename(module)),
-        )
-      )
-        selected.add(file);
-    }
-  }
+  for (const file of await affectedTests(root, current, changed))
+    selected.add(file);
   return [...selected].sort();
 }
 // A snapshot is built by its own scripts, so generated modules and every
@@ -353,11 +329,14 @@ export async function updateInstalled(options = {}) {
     const checks = full
       ? ["typecheck", "format:check", "test"]
       : requiredChecks;
-    const files = full
-      ? Object.keys(fileHashes).filter((file) =>
-          /^tests\/[^/]+\.test\.mjs$/.test(file),
-        )
-      : await updateTests(source, fileHashes, saved?.fileHashes);
+    // An existing package with no trustworthy comparison cannot tell us
+    // which suites are safe to omit. Only a first install starts with smoke.
+    const files =
+      full || (baseHash && !saved?.fileHashes?.["package.json"])
+        ? Object.keys(fileHashes).filter((file) =>
+            /^tests\/[^/]+\.test\.mjs$/.test(file),
+          )
+        : await updateTests(source, fileHashes, saved?.fileHashes);
     for (const name of checks) {
       if (name === "smoke" || name === "test") {
         // Package tests in separate Node processes share this exact build.

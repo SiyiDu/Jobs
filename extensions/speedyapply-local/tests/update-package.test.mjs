@@ -193,6 +193,127 @@ test("local updates add changed tests, adapter suites and direct readers without
   assert(!files.includes("tests/unrelated.test.mjs"));
 });
 
+test("single edits to split modules keep their integration and policy suites", async () => {
+  const hashes = {};
+  await sourceFingerprint(process.cwd(), fs, hashes);
+  const flow = [
+    "automatic-fill",
+    "automatic-latency",
+    "automatic-flow-properties",
+    "navigation-settings",
+    "review-answer",
+    "review-confirmation",
+    "review-readback",
+    "required-gap-readiness",
+    "control-content",
+  ];
+  const fields = [
+    "field-description",
+    "field-numeric",
+    "semantic-fields",
+    "component-transactions",
+    "platform-controls",
+    "reader-regressions",
+    "automatic-fill",
+  ];
+  for (const [inputs, suites] of [
+    [
+      ["fill-navigation", "fill-review", "fill-pass", "platform-navigation"],
+      flow,
+    ],
+    [
+      ["review-view", "review-background"],
+      [
+        "review-confirmation",
+        "review-readback",
+        "page-review",
+        "deferred-review-view",
+      ],
+    ],
+    [["field-context", "field-values", "field-row", "field-commit"], fields],
+    [
+      ["oracle-controls"],
+      [
+        "oracle",
+        "oracle-startup",
+        "oracle-history-flow",
+        "component-dispatch",
+        "component-transactions",
+        "platform-controls",
+        "reader-regressions",
+      ],
+    ],
+    [
+      ["source/entries/workday-state.js"],
+      ["workday-form-commit", "packaged-routing"],
+    ],
+    [["readers"], ["reader-regressions", "corpus", "corpus-capture"]],
+    [
+      ["select2-multiple-controls"],
+      ["select2-components", "reader-regressions"],
+    ],
+    [
+      ["tests/fixtures/question-types.json"],
+      ["greenhouse-pipeline", "answer-routing"],
+    ],
+    [
+      ["tests/fixtures/profile-answer-expectations.json"],
+      ["profile-answer-expectations"],
+    ],
+    [["tests/helpers/readers.mjs"], ["platform-controls", "oracle-startup"]],
+  ]) {
+    for (const input of inputs) {
+      const file = input.includes("/") ? input : "src/custom/" + input + ".js";
+      assert(hashes[file], file);
+      const files = await updateTests(
+        process.cwd(),
+        { ...hashes, [file]: "changed" },
+        hashes,
+      );
+      for (const suite of suites)
+        assert(
+          files.includes("tests/" + suite + ".test.mjs"),
+          file + " → " + suite,
+        );
+      // The shared panel worker bundles review-background. Unrelated
+      // form edits must not pull in its whole test suite.
+      assert.equal(
+        files.includes("tests/panel-controller.test.mjs"),
+        input === "review-background",
+        file,
+      );
+    }
+  }
+});
+
+test("a new or removed dependency reaches short names through re-exports and fixture helpers", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const files = {
+    "src/reader.js": 'export {read} from "./nested/leaf.js";',
+    "tests/helpers/load.mjs": 'loadCustom(["reader"]);',
+    "tests/helpers/fixture.mjs": 'import "./load.mjs";',
+    "tests/via-helper.test.mjs": 'import "./helpers/fixture.mjs";',
+    "tests/other.test.mjs": 'loadCustom(["some-reader"]);',
+  };
+  const hashes = {};
+  for (const [file, text] of Object.entries(files)) {
+    const target = path.join(f.root, file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, text);
+    hashes[file] = "same";
+  }
+  const added = { ...hashes, "src/nested/leaf.js": "added" };
+  for (const [current, previous] of [
+    [added, hashes],
+    [hashes, added],
+  ]) {
+    const selected = await updateTests(f.root, current, previous);
+    assert(selected.includes("tests/via-helper.test.mjs"));
+    assert(!selected.includes("tests/other.test.mjs"));
+  }
+});
+
 test("verification and failed package tests leave dist untouched and clean the tested candidate", async (t) => {
   const f = await packageFixture();
   t.after(f.close);
@@ -517,6 +638,24 @@ test("full update checks one candidate once and test edits never change its vers
   assert.equal(await runtimeBuildId(f.root), first.buildId);
   await fs.writeFile(path.join(f.root, "src/fixture.js"), "change");
   assert.notEqual(await runtimeBuildId(f.root), first.buildId);
+});
+
+test("an existing package without a usable baseline runs all tests", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const suites = ["tests/related.test.mjs", "tests/unrelated.test.mjs"];
+  for (const name of suites) await fs.writeFile(path.join(f.root, name), "");
+  const opts = options(f);
+  const first = await updateInstalled(opts);
+  assert.deepEqual(first.testFiles, suites);
+  const receipt = await f.receipt(path.join(f.root, "dist"));
+  delete receipt.fileHashes;
+  await fs.writeFile(
+    path.join(f.root, "dist", receiptName),
+    JSON.stringify(receipt),
+  );
+  await fs.writeFile(path.join(f.root, "src/fixture.js"), "new logic");
+  assert.deepEqual((await updateInstalled(opts)).testFiles, suites);
 });
 
 test("an upgrade keeps the installed test baseline across a build ID change", async (t) => {
