@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SiteApp } from "./SiteApp";
 import type { BoardProps } from "./JobWorkspace";
@@ -13,31 +13,18 @@ import {
 } from "@heroui/react";
 import "./style.css";
 import { ExtensionSync } from "./ExtensionSync";
-import { createBoardLoader } from "./board-loader";
 import { DateWindowFilter } from "./DateWindowFilter";
-import { readBoardPosition, saveBoardPosition } from "./view-preferences";
-import { addedRange } from "./date-window";
-import { readBoardFilters, saveBoardFilters } from "./board-filters";
 import { BoardSummary, WeeklySummary } from "./BoardSummary";
 import { ListState, PageSpinner } from "./ListState";
-import {
-  weekRemovalParams,
-  weekRemovalsRequested,
-  weekRemovalsRoute,
-} from "./WeeklyRemovals";
+import { weekRemovalsRoute } from "./WeeklyRemovals";
+import { useBoardListing } from "./useBoardListing";
+import { useBoardActions } from "./useBoardActions";
+import { splitCompanies } from "./job-board-model";
 
 import { BatchButton } from "./BatchButton";
 import { JobTable } from "./JobTable";
 import { ListToolbar, ListPagination } from "./ListControls";
-import {
-  api,
-  defaults,
-  splitCompanies,
-  type Job,
-  type UndoTarget,
-  type Listing,
-  type Filters,
-} from "./job-board-model";
+
 export function JobsBoard({
   kind,
   trash,
@@ -47,131 +34,19 @@ export function JobsBoard({
   setQuery,
   onTotal,
 }: BoardProps) {
-  const kindRef = useRef(kind);
-  kindRef.current = kind;
-  const locationKey = "jobs:ranking:" + kind + ":location";
-  const [place, setPlace] = useState(() => localStorage.getItem(locationKey) || "");
-  const [data, setData] = useState<Listing | null>(null),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [exclusionsOpen, setExclusionsOpen] = useState(false),
-    [batchNotice, setBatchNotice] = useState(""),
-    [notice, setNotice] = useState("");
-  // The deleted view can open on this week's automatic deletions.
-  const [weekOnly, setWeekOnly] = useState(() => trash && weekRemovalsRequested());
-  const weekOnlyRef = useRef(weekOnly);
-  weekOnlyRef.current = weekOnly;
-  const [filters, setFilters] = useState<Filters>(() => {
-    if (trash)
-      return {
-        ...defaults,
-        text: query,
-        page: weekOnly ? 1 : readBoardPosition(kind, "trash").page,
-      };
-    return { ...readBoardFilters(localStorage, kind), text: query, page: readBoardPosition(kind, "jobs").page };
-  });
+  const {
+    data, busy, error, setError, load, listQuery, place, setPlace, locationKey,
+    weekOnly, setWeekOnly, filters, setFilters, filter, stale,
+  } = useBoardListing({ kind, trash, query, onTotal });
+  const {
+    action, setAction, detail, setDetail, actionError, saving, notice, undo,
+    open, keep, restore, submission, undoSubmission, confirm,
+  } = useBoardActions(kind, load, setError);
+  const [exclusionsOpen, setExclusionsOpen] = useState(false);
+  const [batchNotice, setBatchNotice] = useState("");
   const [excludedCompanies, setExcludedCompanies] = useState("");
-  const [action, setAction] = useState<{ type: "trash"; job: Job } | null>(
-      null,
-    ),
-    [detail, setDetail] = useState(""),
-    [actionError, setActionError] = useState(""),
-    [saving, setSaving] = useState(false);
-  const [undo, setUndo] = useState<UndoTarget | null>(null);
-  const mutation = useRef(false),
-    keys = useRef(new Map<string, string>());
-  const serial = useRef(0),
-    // Whether `data` holds this week's automatic deletions, whose total is
-    // not the view's count.
-    narrowedData = useRef(false),
-    actionRef = useRef(action);
+  const actionRef = useRef(action);
   actionRef.current = action;
-  const loader = useRef(createBoardLoader(api)).current;
-  const listQuery = (() => {
-    const { added_date, ...rest } = filters;
-    return new URLSearchParams({
-      ...rest,
-      ...(!trash && { preferred_location: place }),
-      ...addedRange(trash ? "" : added_date),
-      page: String(filters.page),
-      kind,
-      view: trash ? "trash" : "jobs",
-      page_size: "50",
-      status: trash ? "" : "unsubmitted",
-      ...(weekOnly ? weekRemovalParams() : {}),
-    }).toString();
-  })();
-  const load = useCallback(async () => {
-    if (kindRef.current !== kind) return;
-    const seq = ++serial.current,
-      current = () => seq === serial.current;
-    setBusy(true);
-    setError("");
-    const params = new URLSearchParams(listQuery);
-    try {
-      const v = await loader.jobs(params);
-      if (current()) {
-        if (filters.page > 1 && !v.jobs.length)
-          setFilters((f) => ({ ...f, page: 1 }));
-        else {
-          narrowedData.current = weekOnly;
-          setData(v);
-          // A narrowed list's total is not the view's count, and the
-          // workspace does not count the view it shows: read the count here.
-          if (weekOnly)
-            void api(
-              `/api/jobs?kind=${kind}&view=${trash ? "trash" : "jobs"}&status=${trash ? "" : "unsubmitted"}&count_only=1`,
-            )
-              .then((all: Pick<Listing, "total">) => {
-                if (current()) onTotal?.(all.total);
-              })
-              .catch(() => {});
-        }
-      }
-    } catch (e) {
-      if (current()) setError((e as Error).message);
-    } finally {
-      if (current()) setBusy(false);
-    }
-  }, [filters, kind, loader, trash, weekOnly, onTotal, listQuery]);
-  // The address can switch between all deletions and this week's automatic
-  // ones (an edited URL or a bookmark) without remounting the deleted view.
-  useEffect(() => {
-    if (!trash) return;
-    const follow = () => {
-      const requested = weekRemovalsRequested();
-      if (requested === weekOnlyRef.current) return;
-      setWeekOnly(requested);
-      setFilters((f) => ({ ...f, page: 1 }));
-    };
-    window.addEventListener("hashchange", follow);
-    return () => window.removeEventListener("hashchange", follow);
-  }, [trash]);
-  useEffect(
-    () => () => {
-      ++serial.current;
-      loader.cancel();
-    },
-    [loader],
-  );
-  useEffect(() => {
-    void load();
-  }, [load]);
-  useEffect(() => {
-    if (!trash) saveBoardFilters(localStorage, filters);
-    // The saved page belongs to the full list; this week's deletions open from their first page.
-    if (!weekOnly) saveBoardPosition(kind, trash ? "trash" : "jobs", query, filters.text === query ? filters.page : 1);
-  }, [weekOnly, filters, kind, trash, query]);
-  useEffect(() => {
-    const timer = setTimeout(
-      () =>
-        setFilters((f) =>
-          f.text === query ? f : { ...f, text: query, page: 1 },
-        ),
-      300,
-    );
-    return () => clearTimeout(timer);
-  }, [query]);
   useEffect(() => {
     const refresh = () => {
       if (!actionRef.current && document.visibilityState === "visible")
@@ -185,161 +60,10 @@ export function JobsBoard({
     };
   }, [load]);
   useEffect(() => {
-    if (notice) {
-      const timer = setTimeout(
-        () => {
-          setNotice("");
-          setUndo(null);
-        },
-        undo ? 30000 : 4000,
-      );
-      return () => clearTimeout(timer);
-    }
-  }, [notice, undo]);
-  useEffect(() => {
     if (!batchNotice) return;
     const timer = setTimeout(() => setBatchNotice(""), 4500);
     return () => clearTimeout(timer);
   }, [batchNotice]);
-  function filter(key: keyof Filters, value: string) {
-    setFilters((f) => ({ ...f, [key]: value, page: 1 }));
-  }
-  function open(type: "trash", job: Job) {
-    setDetail("");
-    setActionError("");
-    setAction({ type, job });
-  }
-  function review(job: Job, decision: "trash" | "restore" | "keep", text: string) {
-    return {
-      action: "review",
-      job_id: job.id,
-      kind,
-      decision,
-      reason: decision === "trash" ? "manual" : "owner_restore",
-      detail: text,
-      evidence:
-        decision === "trash"
-          ? [
-              {
-                url: job.apply_url || job.source_url,
-                quote: job.title,
-                observed_at: new Date().toISOString(),
-              },
-            ]
-          : [],
-      expected_fingerprint: job.fingerprint,
-      expected_version: job.review_version,
-      key: crypto.randomUUID(),
-    };
-  }
-  async function send(payload: unknown) {
-    return api("/api/actions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  }
-  async function restore(job: Job) {
-    if (saving) return;
-    setSaving(true);
-    try {
-      await send(review(job, "restore", "用户恢复并人工保留"));
-      setNotice(
-        job.active
-          ? "已恢复，自动初筛不会再次删除"
-          : "已恢复。来源已下架，岗位列表只显示在招岗位",
-      );
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-  async function keep(job: Job) {
-    if (saving) return;
-    setSaving(true);
-    try {
-      // A role with tier reasons was never removed; the owner keeps it, and it ranks without them.
-      await send(review(job, "keep", "用户保留，不再按档位原因排后"));
-      setNotice("已保留，这些原因不再影响排序");
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-  async function submission(job: Job) {
-    if (mutation.current) return;
-    mutation.current = true;
-    setSaving(true);
-    setError("");
-    try {
-      const token = "submitted:" + job.id + ":" + job.application_version;
-      if (!keys.current.has(token))
-        keys.current.set(token, crypto.randomUUID());
-      const v = await send({
-        action: "submitted",
-        job_id: job.id,
-        version: job.application_version,
-        key: keys.current.get(token),
-        // The record names this row's Profile: the kind's default.
-        kind,
-      });
-      setUndo({ id: job.id, version: v.version });
-      setNotice("已标记为已投递");
-      await load();
-    } catch (e) {
-      await load();
-      setError((e as Error).message);
-    } finally {
-      mutation.current = false;
-      setSaving(false);
-    }
-  }
-  async function undoSubmission(target: UndoTarget) {
-    if (mutation.current) return;
-    mutation.current = true;
-    setSaving(true);
-    setError("");
-    try {
-      const token = "undo:" + target.id + ":" + target.version;
-      if (!keys.current.has(token))
-        keys.current.set(token, crypto.randomUUID());
-      await send({
-        action: "undo_submitted",
-        job_id: target.id,
-        version: target.version,
-        key: keys.current.get(token),
-      });
-      setUndo(null);
-      setNotice("已撤销投递标记");
-      await load();
-    } catch (e) {
-      await load();
-      setError((e as Error).message);
-    } finally {
-      mutation.current = false;
-      setSaving(false);
-    }
-  }
-  async function confirm() {
-    if (!action || !detail.trim()) return;
-    setSaving(true);
-    try {
-      await send(review(action.job, "trash", detail.trim()));
-      setAction(null);
-      setNotice("已删除，随时可在“已删除”中恢复");
-      await load();
-    } catch (e) {
-      setActionError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-  const stale = data?.source_health.some((s) => s.stale);
-  useEffect(() => { if (data && !narrowedData.current) onTotal?.(data.total); }, [data, onTotal]);
   return (
     <section aria-label={trash ? "已删除岗位" : "岗位列表"}>
       {

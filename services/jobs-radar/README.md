@@ -2,6 +2,12 @@
 
 Jobs collects postings, manages Profiles and records applications. The authenticated MCP endpoint is `https://jobs.siyidu.com/mcp`. Check the running tool list for available actions. Local code and a connected client's tool list may reflect different versions.
 
+## Where to change behavior
+
+- [Store](jobs_radar/store.py) owns connections and transactions. [Database](jobs_radar/database.py) sets up the schema and migrations. [Ingest](jobs_radar/job_ingest.py) and [search](jobs_radar/job_search.py) use the caller’s connection. [URL keys](jobs_radar/posting_keys.py) are computed without database or network access. [Job matching](jobs_radar/job_match.py) resolves them against known postings. [Duplicate handling](jobs_radar/job_duplicates.py) and [application records](jobs_radar/application_records.py) maintain posting links.
+- [MCP](jobs_radar/server.py) assembles the job, Profile, application and browser tools. [HTTP](jobs_radar/web.py) mounts the [answer](jobs_radar/answer_routes.py), [application](jobs_radar/application_routes.py) and [extension](jobs_radar/extension_routes.py) routes. Keep access checks at the boundary and reuse business rules below it.
+- The website separates [board queries](web/src/useBoardListing.ts) from [mutations](web/src/useBoardActions.ts). [Profile](web/src/manage/Profile.tsx) owns the draft and save revision. [Profile facts](web/src/manage/ProfileFacts.tsx) edits that draft. [Applied records](web/src/manage/AppliedView.tsx) filters the list and opens record dialogs.
+
 ## Data and interfaces
 
 [Collector configuration](config/collector.json) selects repositories and the current cohort. The two job kinds are `newgrad` and `internship`. [Simplify](jobs_radar/simplify_scope.py) and [vanshb03](jobs_radar/vansh_scope.py) use structured feeds. The latter has no source categories. SpeedyApply dates are approximate. Invalid snapshots retain earlier observations. Search has no default date or location restriction. Location is a substring filter. See [screening and ranking](SCREENING.md) and [board queries](#board-queries).

@@ -54,12 +54,8 @@ export function AppliedView(props: AppliedProps) {
   const { shown, kind } = appliedKinds(props.kinds, all, props.kind);
   return <AppliedRecords key={kind} {...props} kind={kind} shown={shown} />;
 }
-function AppliedRecords({
-  kind,
-  shown,
-  setKind,
-  onTotal,
-}: AppliedProps & { shown: ProfileTag[] }) {
+
+function useAppliedRows(kind: AppliedProps["kind"], onTotal: AppliedProps["onTotal"]) {
   const { docs, profiles, applicationsLoading } = useManagement();
   const all: Application[] = docs.appliedList?.value || [];
   const { counts, failed } = useApplicationCounts(kind);
@@ -77,9 +73,6 @@ function AppliedRecords({
   }, [applicationsLoading, known.length, onTotal]);
   const setPage = (page: number) => preferences({ page });
   const [flow, setFlow] = useState<{ label: string; ids: string[] } | null>(
-    null,
-  );
-  const [dialog, setDialog] = useState<{ type: string; row?: AppRow } | null>(
     null,
   );
   const rows = useMemo(
@@ -101,9 +94,27 @@ function AppliedRecords({
     ? rows.filter((r) => flow.ids.includes(r.id || r.key))
     : rows;
   const pages = Math.max(1, Math.ceil(visible.length / 30)),
-    active = Math.min(page, pages),
-    close = () => setDialog(null);
+    active = Math.min(page, pages);
+  return {
+    profiles, applicationsLoading, all, counts, failed, query, status, from, to,
+    unclassified, preferences, unknown, scoped, reviews, setPage, flow, setFlow,
+    rows, visible, pages, active,
+  };
+}
 
+function AppliedRecords({
+  kind,
+  shown,
+  setKind,
+  onTotal,
+}: AppliedProps & { shown: ProfileTag[] }) {
+  const list = useAppliedRows(kind, onTotal);
+  const {
+    profiles, applicationsLoading, counts, failed, query, status, from, to,
+    unclassified, preferences, unknown, scoped, reviews, setPage, flow, setFlow,
+    visible, pages, active,
+  } = list;
+  const [dialog, setDialog] = useState<AppliedDialog | null>(null);
   const progressOptions = {
     all: "全部进展",
     ...statuses,
@@ -315,10 +326,28 @@ function AppliedRecords({
         }))}
       />
       <ListPagination page={active} pages={pages} onPage={setPage} />
-      {dialog?.type === "edit" && (
-        <RecordEditor row={dialog.row!} onClose={close} />
+      {dialog && <RecordDialog dialog={dialog} close={() => setDialog(null)} kind={kind} list={list} />}
+    </section>
+  );
+}
+
+type AppliedDialog =
+  | { type: "edit" | "delete" | "view"; row: AppRow }
+  | { type: "add" | "date" | "flow" | "reviews" };
+
+function RecordDialog({ dialog, close, kind, list }: {
+  dialog: AppliedDialog;
+  close: () => void;
+  kind: AppliedProps["kind"];
+  list: ReturnType<typeof useAppliedRows>;
+}) {
+  const { profiles, all, from, to, preferences, reviews, setPage, setFlow, rows } = list;
+  return (
+    <>
+      {dialog.type === "edit" && (
+        <RecordEditor row={dialog.row} onClose={close} />
       )}
-      {dialog?.type === "add" && (
+      {dialog.type === "add" && (
         <ApplicationEditor
           kind={kind}
           profiles={profiles}
@@ -326,7 +355,7 @@ function AppliedRecords({
           onClose={close}
         />
       )}
-      {dialog?.type === "date" && (
+      {dialog.type === "date" && (
         <DateFilter
           from={from}
           to={to}
@@ -337,7 +366,7 @@ function AppliedRecords({
           }}
         />
       )}
-      {dialog?.type === "flow" && (
+      {dialog.type === "flow" && (
         <Dialog title="投递进展" onClose={close} wide>
           <Suspense fallback={<PageSpinner label="正在读取进展图" />}>
             <ApplicationFlow
@@ -351,10 +380,10 @@ function AppliedRecords({
           </Suspense>
         </Dialog>
       )}
-      {dialog?.type === "reviews" && (
+      {dialog.type === "reviews" && (
         <ProgressReviews reviews={reviews} applications={all} onClose={close} />
       )}
-      {dialog?.type === "delete" && (
+      {dialog.type === "delete" && (
         <Dialog
           title="删除投递记录"
           danger
@@ -364,47 +393,47 @@ function AppliedRecords({
             await store.mutateApplications([
               {
                 action: "delete",
-                application_id: dialog.row!.id,
-                expected_version: dialog.row!.version,
+                application_id: dialog.row.id,
+                expected_version: dialog.row.version,
               },
             ]);
           }}
         >
           <p>
-            删除 {dialog.row!.companyName} · {dialog.row!.jobTitle} 的投递记录？
+            删除 {dialog.row.companyName} · {dialog.row.jobTitle} 的投递记录？
           </p>
         </Dialog>
       )}
-      {dialog?.type === "view" && (
+      {dialog.type === "view" && (
         <Dialog
-          title={dialog.row!.job?.title || dialog.row!.jobTitle}
+          title={dialog.row.job?.title || dialog.row.jobTitle}
           onClose={close}
         >
-          <p>{dialog.row!.job?.company || dialog.row!.companyName}</p>
+          <p>{dialog.row.job?.company || dialog.row.companyName}</p>
           <p className="text-muted">
-            {dialog.row!.job?.locations?.join(" · ") || "外部投递"}
+            {dialog.row.job?.locations?.join(" · ") || "外部投递"}
           </p>
           <p>
-            投递时间：{dateLabel(dialog.row!.date)} ·{" "}
-            {progressLabel(dialog.row!)}
+            投递时间：{dateLabel(dialog.row.date)} ·{" "}
+            {progressLabel(dialog.row)}
           </p>
-          {dialog.row!.submission?.label && (
-            <p>{dialog.row!.submission!.label}</p>
+          {dialog.row.submission?.label && (
+            <p>{dialog.row.submission!.label}</p>
           )}
-          {(dialog.row!.profileSnapshot?.profileName ||
-            dialog.row!.profileName) && (
+          {(dialog.row.profileSnapshot?.profileName ||
+            dialog.row.profileName) && (
             <p>
               资料：
-              <ProfileUsed row={dialog.row!} profiles={profiles} plain />
+              <ProfileUsed row={dialog.row} profiles={profiles} plain />
             </p>
           )}
-          {safeHref(dialog.row!.job?.apply_url || dialog.row!.jobLink) && (
+          {safeHref(dialog.row.job?.apply_url || dialog.row.jobLink) && (
             <a
               className="button button--secondary button--sm"
               target="_blank"
               rel="noreferrer"
               href={safeHref(
-                dialog.row!.job?.apply_url || dialog.row!.jobLink,
+                dialog.row.job?.apply_url || dialog.row.jobLink,
               )!}
             >
               查看岗位
@@ -412,7 +441,7 @@ function AppliedRecords({
           )}
         </Dialog>
       )}
-    </section>
+    </>
   );
 }
 // The Profile an application was submitted with, as it was then.

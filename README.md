@@ -16,6 +16,10 @@ Jobs 汇集岗位、管理 Profile 和投递记录。浏览器插件负责识别
 
 `notes/` 仅在本地保存接口参考、未解决问题与历史证据。需要时查阅 `notes/jobs-radar.md` 或 `notes/open-items.md`。当前接口以 MCP 公布的工具和源码为准。
 
+## 云端构建
+
+推送后自动运行公开检查。需要完整候选版本时，在私有构建仓库选择主分支，输入当前 Jobs 主分支完整提交号。按[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)核对产物并按需发布。两台电脑可从同一私有 Release 下载 `extension.zip` 并核对 `SHA256SUMS`，再解压至各自的固定安装目录。保留旧目录用于回退，结束当前填写后再重载。版本包不含登录态、个人配置或投递记录。
+
 ## 恢复开发环境
 
 用所需的 Git 提交恢复源码，分别恢复私有配置、密钥、数据库和本地依赖包。服务器 Profile 是个人资料与投递附件的来源。已有安装使用固定的 `extensions/speedyapply-local/dist/`，开发测试使用独立浏览器配置。
