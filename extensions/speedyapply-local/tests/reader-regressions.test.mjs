@@ -1,3 +1,4 @@
+import { adapterPage } from "./helpers/adapter-run.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -100,3 +101,55 @@ test("Avature scans a whole document before a form root has been selected", () =
   assert.equal(row.required, true);
   assert.equal(row.hasValue, false);
 });
+
+for (const [component, url, field] of [
+  [
+    "ashby-saved",
+    "https://jobs.ashbyhq.com/fixture/application",
+    '<div data-field-path="name"><label for="name">Name</label><input type="text" id="name"></div>',
+  ],
+  [
+    "tinymce",
+    "https://careers.example.com/en_US/careers/Register?jobId=1",
+    '<div class="fieldSpec"><label for="work" class="WizardFieldLabel">Responsibilities *</label><textarea id="work" style="display:none"></textarea><div class="tox-tinymce"><div class="tox-edit-area"><iframe></iframe></div></div></div>',
+  ],
+  [
+    "select2-multiple",
+    "https://careers.example.com/en_US/careers/Register?jobId=1",
+    '<label for="choice">Choice</label><select id="choice" class="select2-hidden-accessible" multiple aria-hidden="true"></select><span class="select2-container"><span class="select2-selection--multiple" role="combobox"><input class="select2-search__field" type="search"></span></span>',
+  ],
+]) {
+  test("adapter and offline readers agree on " + component, async (t) => {
+    const html = '<form class="tpt_wizard">' + field + "</form>";
+    const adapter = await adapterPage(t, { html, url });
+    const offline = new JSDOM(html, {
+      url,
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    });
+    t.after(() => offline.window.close());
+    offline.window.eval(readerSource);
+    function rows(w) {
+      const doc = w.document;
+      doc
+        .querySelector("iframe")
+        ?.contentDocument.body.setAttribute("contenteditable", "true");
+      return Array.from(
+        w.JobsControlFields.create(doc).scan(),
+        ({ public: r }) => [
+          r.component,
+          r.type,
+          r.question,
+          r.required,
+          r.supported,
+        ],
+      );
+    }
+    const reference = rows(offline.window);
+    assert.deepEqual(
+      reference.map((r) => r[0]),
+      [component],
+    );
+    assert.deepEqual(rows(adapter.w), reference);
+  });
+}

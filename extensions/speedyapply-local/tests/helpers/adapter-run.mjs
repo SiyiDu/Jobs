@@ -1,3 +1,6 @@
+import { build } from "esbuild";
+import { Script } from "node:vm";
+import { fileURLToPath } from "node:url";
 import { fixtureAnswers, explicitReply } from "./fixture-provider.mjs";
 import { readWithDependencies } from "./runtime-source.mjs";
 import { installAnswerResolver } from "./answer-resolver.mjs";
@@ -15,24 +18,6 @@ const custom = await Promise.all(
     "job-match-rules",
     "job-match",
     "answer-policy",
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "workday-controls",
-    "oracle-controls",
-    "tag-controls",
-    "legacy-select-controls",
-    "menu-controls",
-    "ats-choice-controls",
-    "shadow-controls",
-    "disclosure-controls",
-    "icims-controls",
-    "successfactors-controls",
-    "greenhouse-controls",
-    "ashby-controls",
-    "tesla-controls",
-    "aria-controls",
     "form-pipeline",
     "answer-memory",
     "review-presenter",
@@ -53,14 +38,55 @@ const shared = await Promise.all(
 );
 const adapters = new Map();
 
-// The date library the runtime bundles: only the formats adapters use.
-const dates = `
-  function dN(value){const [year,month]=String(value).split('-').map(Number);return new Date(year,month-1,1);}
-  function $j(date,format){
-    const pad=value=>String(value).padStart(2,'0'),months=['January','February','March','April','May','June','July','August','September','October','November','December'];
-    return format.replace(/yyyy|MMMM|MMM|MM|dd|d/g,token=>token==='yyyy'?date.getFullYear():token==='MMMM'?months[date.getMonth()]:token==='MMM'?months[date.getMonth()].slice(0,3):
-      token==='MM'?pad(date.getMonth()+1):token==='dd'?pad(date.getDate()):date.getDate());
-  }`;
+// Use the shipped initializer and its real imports. Only diagnostics are observed
+// by the fixture. Named exports below are also called directly by legacy adapters.
+const readers = new Script(
+  (
+    await build({
+      stdin: {
+        resolveDir: fileURLToPath(
+          new URL("../../src/custom/", import.meta.url),
+        ),
+        contents: `
+      import { initializeReaders, JobsControlFields, JobsPlatformConfig } from "./readers.js";
+      import { initializeDomWait, JobsDOMWait } from "./dom-wait.js";
+      import { initializePageActions, JobsPageActions } from "./page-actions.js";
+      import { initializeOptionMatch, JobsOptionMatch } from "./option-match.js";
+      import { initializeProfileAnswers, JobsProfileAnswers } from "./profile-answers.js";
+      import { JobsWorkdayControls } from "./workday-controls.js";
+      import { JobsAshbyControls } from "./ashby-controls.js";
+      import { JobsGreenhouseControls } from "./greenhouse-controls.js";
+      import { JobsIcimsControls } from "./icims-controls.js";
+      import { JobsShadowControls } from "./shadow-controls.js";
+      import { JobsMenuControls } from "./menu-controls.js";
+      initializePageActions(globalThis);
+      initializeDomWait();
+      initializeOptionMatch();
+      initializeProfileAnswers();
+      initializeReaders(globalThis);
+      Object.assign(globalThis, {JobsControlFields, JobsPlatformConfig, JobsDOMWait,
+        JobsPageActions, JobsOptionMatch, JobsProfileAnswers, JobsWorkdayControls,
+        JobsAshbyControls, JobsGreenhouseControls, JobsIcimsControls, JobsShadowControls, JobsMenuControls});
+    `,
+      },
+      platform: "browser",
+      format: "iife",
+      bundle: true,
+      write: false,
+      plugins: [
+        {
+          name: "fixture-diagnostics",
+          setup(build) {
+            build.onLoad({ filter: /[\\/]diagnostics\.js$/ }, () => ({
+              contents:
+                "export const JobsDiagnostics = globalThis.JobsDiagnostics;",
+            }));
+          },
+        },
+      ],
+    })
+  ).outputFiles[0].text,
+);
 
 export const profile = Object.freeze({
   profileName: "Fixture",
@@ -177,6 +203,7 @@ export async function adapterPage(
   };
   Object.assign(w, { format, parse });
   for (const code of [...custom, ...shared]) w.eval(code);
+  readers.runInContext(dom.getInternalVMContext());
   w.jobsBindLifecycle(lifecycle.signal);
   installAnswerResolver(w, saved);
   Object.defineProperty(w.HTMLElement.prototype, "innerText", {
