@@ -11,7 +11,7 @@ import time
 import uuid
 from functools import partial
 from .async_work import WAITED, WriteBehind, run_read
-from .answer_timing import CURRENT, DEFERRED
+from .answer_timing import CURRENT, DEFERRED, answer_durations
 
 ANSWER_TIMEOUT_SECONDS = 120
 QUEUE_TIMEOUT_SECONDS = 480
@@ -22,6 +22,20 @@ MAX_PENDING_WRITES = 256
 # A finished task answers from this process for as long as its client may ask again.
 REMEMBERED_SECONDS = 3600
 INTERRUPTED = {'error':'回答任务已中断，请检查后重试'}
+
+
+def answer_failure(error):
+    if isinstance(error, TimeoutError):
+        message = '回答超时，当前填写内容已保留，请重试'
+    elif isinstance(error, asyncio.CancelledError):
+        message = INTERRUPTED['error']
+    elif isinstance(error, (ValueError, KeyError, TypeError)):
+        message = str(error)[:600]
+    else:
+        return {'error': '回答任务失败，未填入任何答案'}
+    # asyncio.wait_for can wrap a cancellation with provider usage attached.
+    usage = getattr(error, 'answer_usage', None) or getattr(error.__cause__, 'answer_usage', None)
+    return {'error': message, **({'answerUsage': usage} if usage else {})}
 
 
 class AnswerQueueFull(Exception):
@@ -202,10 +216,6 @@ class AnswerJobs:
         state = 'completed'
         started = time.monotonic()
         queued_ms = None
-        def failed(message, error):
-            # wait_for keeps the cancelled coroutine's exception as its cause.
-            usage = getattr(error, 'answer_usage', None) or getattr(error.__cause__, 'answer_usage', None)
-            return {'error': message, **({'answerUsage': usage} if usage else {})}
         try:
             if receipt:
                 await asyncio.to_thread(self._reserve, receipt, job['digest'])
@@ -221,18 +231,9 @@ class AnswerJobs:
                 result = await asyncio.wait_for(self.answers.generate(payload), timeout=ANSWER_TIMEOUT_SECONDS)
             finally:
                 self.slots.release()
-        except TimeoutError as error:
-            state, result = 'failed', failed('回答超时，当前填写内容已保留，请重试', error)
-        except asyncio.CancelledError as error:
-            state, result = 'failed', failed(INTERRUPTED['error'], error)
-        except (ValueError, KeyError, TypeError) as error:
-            state, result = 'failed', failed(str(error)[:600], error)
-        except Exception:
-            state, result = 'failed', {'error':'回答任务失败，未填入任何答案'}
-        elapsed_ms = (time.monotonic()-started)*1000
-        if queued_ms is None: queued_ms = elapsed_ms
-        timings.update(queueMs=queued_ms,processingMs=elapsed_ms-queued_ms)
-        result['answerTimings'] = {key:min(86_400_000,max(0,round(value))) for key,value in timings.items()}
+        except (Exception, asyncio.CancelledError) as error:
+            state, result = 'failed', answer_failure(error)
+        result['answerTimings'] = answer_durations(timings, started, queued_ms)
         CURRENT.reset(token)
         DEFERRED.reset(deferred)
         # The client reads the result from here at once. Its row, then the

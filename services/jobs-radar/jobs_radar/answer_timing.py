@@ -1,4 +1,5 @@
 """Per-request phase durations, carried by existing answer diagnostics only."""
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
 import logging
@@ -20,13 +21,26 @@ def add(name, seconds):
         value[name] = value.get(name, 0) + seconds * 1000
 
 
-async def database(function, *args, **kwargs):
-    """What an answer reads. A read never waits for a writer."""
+@contextmanager
+def measure(phase):
     started = time.monotonic()
     try:
-        return await run_read(function, *args, **kwargs)
+        yield
     finally:
-        add('storageMs', time.monotonic()-started)
+        add(phase, time.monotonic() - started)
+
+
+def answer_durations(timings, started, queued_ms):
+    elapsed = (time.monotonic() - started) * 1000
+    queued = elapsed if queued_ms is None else queued_ms
+    values = dict(timings, queueMs=queued, processingMs=elapsed-queued)
+    return {name: min(86_400_000, max(0, round(value))) for name, value in values.items()}
+
+
+async def database(function, *args, **kwargs):
+    """What an answer reads. A read never waits for a writer."""
+    with measure('storageMs'):
+        return await run_read(function, *args, **kwargs)
 
 
 async def outside(function, *args, **kwargs):
@@ -67,11 +81,9 @@ async def bookkeeping(function, *args, **kwargs):
     if deferred is not None:
         deferred.append(partial(function, *args, **kwargs))
         return None
-    started = time.monotonic()
     try:
-        return await run_write(function, *args, **kwargs)
+        with measure('storageMs'):
+            return await run_write(function, *args, **kwargs)
     except sqlite3.OperationalError as error:
         logger.warning('answer_bookkeeping_skipped %s: %s', getattr(function, '__qualname__', 'write'), error)
         return None
-    finally:
-        add('storageMs', time.monotonic()-started)
