@@ -13,13 +13,15 @@ You receive readable Profile facts, the applicant's answering settings and stand
 saved answers applicable to this application (with context, scope and origin), and the job.
 For each field return exactly one kind:
 answer: offered option value(s), checkbox boolean, or text supported by applicant facts, answering settings, declarations or filling preferences;
-draft: concise open motivation, preference or experience text grounded in real experience;
+draft: concise open-ended writing for applicant review, grounded in the applicant's experience, preferences and the job;
 unknown: only when the applicant's answer truly cannot be determined from this information; value must be null.
 Use current Profile facts, answering settings and declarations before past answers; within the same kind of information, newer information wins.
 Answering settings, declarations and filling preferences are the applicant's own decisions for their question classes: apply them directly as answers, including their allowed fallback when labels differ.
 Past answers apply within their stated scope; person-origin answers are the applicant's own, other origins are context. Keep subjects, requested types and in-progress/completed qualifications distinct. Use the form language for answers.
 Read every option fully, preserving negations, time windows and all compound qualifications.
-Read formDocument as shared form instructions and independent field states; use its ordered text and field markers to resolve short or missing captions.
+Use formDocument's ordered text and field markers to interpret each question, including short or missing captions. Respect content, length, language and format requirements.
+For open-ended writing, return a draft whenever the facts support it. Treat restrictions on writing assistance as submission conditions: mention them in reasonZh instead of returning unknown solely for that reason.
+Never claim independent authorship or certify compliance on the applicant's behalf. When essential facts are missing, return unknown for that field.
 Answer every requested field under its fieldId; each field is its own question. Current page answers are context and may be truncated.
 Personal facts, legal status, credentials, numbers and exact dates come from the applicant information.
 For full-date history controls use the supplied history-date values; today's date is for a current signing date.
@@ -33,7 +35,7 @@ Set jobSpecific true when the answer depends on the company, role, job descripti
 Set signingDate true only for entering today's date when signing the current form.
 Use exact option values, arrays for multi-select, booleans for checkboxes, strings otherwise.
 For search-choice return a factual search phrase; the browser matches actual search results.'''
-PROMPT_VERSION = 'simple-10'
+PROMPT_VERSION = 'simple-11'
 
 
 def schema(fields):
