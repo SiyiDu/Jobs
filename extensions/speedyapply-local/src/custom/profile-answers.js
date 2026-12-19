@@ -4,7 +4,6 @@ import { stableStringify } from "./stable-value.js";
 import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
 import {
-  compositeFieldRule,
   factChoiceAnswer,
   hasAdditionalDescription,
   questionTypeRule,
@@ -1345,8 +1344,6 @@ export function initializeProfileAnswers() {
       const label = questionText(question).replace(/[\s*✱?:.]+$/g, "");
       if (!canonicalOnly && questionType)
         return questionTypeRule(questionType, question);
-      const composite = compositeFieldRule(label, context);
-      if (composite) return composite;
       if (hasAdditionalDescription(question, context)) return null;
       const rule =
         AnswerVocabulary.localFields[label] ||
@@ -1450,19 +1447,6 @@ export function initializeProfileAnswers() {
           )) ||
         null
       );
-    }
-    function personalValue(rule, data, key) {
-      if (rule.parts) {
-        const parts = rule.parts.map((part) => data?.[part]);
-        return parts.every((part) => typeof part === "string" && part.trim())
-          ? parts.map((part) => part.trim()).join(rule.separator)
-          : null;
-      }
-      return key === "fullName"
-        ? [data?.firstName, data?.middleName, data?.lastName]
-            .filter(Boolean)
-            .join(" ")
-        : data?.[key];
     }
     const primaryAnswers = {
       signature: {
@@ -1676,11 +1660,10 @@ export function initializeProfileAnswers() {
             context,
             extended,
           );
-          // A specified format stays known even when a component is missing.
-          // Reclassifying it could silently drop the missing component.
+          // An absent new optional field does not take ownership away from the
+          // existing Saved Answer / AI fallback for unchanged Profiles.
           if (
             rule.additional &&
-            !rule.parts &&
             !result?.answer &&
             /^missing(?:_|$)/.test(result?.reason || "")
           )
@@ -1721,7 +1704,16 @@ export function initializeProfileAnswers() {
           let { rule, profile } = state;
 
           const [group, key] = rule.field.split(".");
-          const value = personalValue(rule, profile?.[group], key);
+          const value =
+            key === "fullName"
+              ? [
+                  profile?.nameData?.firstName,
+                  profile?.nameData?.middleName,
+                  profile?.nameData?.lastName,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : profile?.[group]?.[key];
           if (
             rule.profileOnly &&
             profile?.[group] &&
@@ -2295,7 +2287,16 @@ export function initializeProfileAnswers() {
         let { rule, question, profile, context, missing, answered } = state;
 
         const [group, key] = rule.field.split(".");
-        let value = personalValue(rule, profile?.[group], key);
+        let value =
+          key === "fullName"
+            ? [
+                profile?.nameData?.firstName,
+                profile?.nameData?.middleName,
+                profile?.nameData?.lastName,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : profile?.[group]?.[key];
         if (key.startsWith("preferred")) {
           if (!profile?.nameData?.preferredName) {
             if (
@@ -2342,7 +2343,7 @@ export function initializeProfileAnswers() {
                   .filter(Boolean)
                   .join(", ")
               : null;
-        if (key === "location" && !rule.parts)
+        if (key === "location")
           value = present(profile?.addressData?.city)
             ? [
                 profile?.addressData?.city,

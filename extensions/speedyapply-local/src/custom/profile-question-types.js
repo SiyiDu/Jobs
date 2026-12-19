@@ -1,5 +1,5 @@
-// Resolve explicit Profile formats locally and turn judged types into rules.
-import { AnswerVocabulary } from "./answer-vocabulary.js";
+// The answer service identifies the question type. This module turns that type
+// into a Profile rule and reads any arguments it names.
 import { JobsProfileContract } from "./profile-contract.js";
 import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
 import { graduationWindow } from "./graduation-window.js";
@@ -14,64 +14,6 @@ const questionText = (question) =>
   normalize(question)
     .replace(/[\s*✱]+$/g, "")
     .replace(/\s*\((?:optional|required)\)([?:.]?)$/, "$1");
-
-// An ordered list of canonical fields can specify a composite value. Match
-// the entire caption and format together, never a fragment of an instruction.
-const compositeFormats = new Map();
-for (const { type, captions, layouts, separator } of [
-  {
-    type: "current_location",
-    captions: ["location", "current location"],
-    layouts: [
-      ["city", "state"],
-      ["city", "state", "country"],
-    ],
-    separator: ", ",
-  },
-  {
-    type: "full_name",
-    captions: ["name", "full name", "legal name"],
-    layouts: [
-      ["firstName", "lastName"],
-      ["firstName", "middleName", "lastName"],
-    ],
-    separator: " ",
-  },
-]) {
-  const group = JobsQuestionTypeVocabulary.types[type].rule.field.split(".")[0];
-  const formats = new Map();
-  for (const parts of layouts) {
-    // Expand aliases once from the same vocabulary used for single fields.
-    let labels = [""];
-    for (const part of parts) {
-      const aliases = Object.entries(AnswerVocabulary.localFields)
-        .filter(([, rule]) => rule.field === group + "." + part)
-        .map(([label]) => label);
-      labels = labels.flatMap((prefix) =>
-        aliases.map((alias) => (prefix ? prefix + separator + alias : alias)),
-      );
-    }
-    for (const label of labels) formats.set(label, { type, parts, separator });
-  }
-  for (const caption of captions) compositeFormats.set(caption, formats);
-}
-
-export function compositeFieldRule(label, context) {
-  const inline = label.match(/^([^()]+)\(([^()]+)\)$/);
-  const caption = (inline?.[1] ?? label).trim().replace(/:$/, "").trim();
-  const formats = compositeFormats.get(caption);
-  if (!formats) return null;
-  const description = normalize(context.description);
-  if (inline && description && description !== label) return null;
-  const format = (inline?.[2] ?? description)
-    .replace(/^\(([^()]+)\)$/, "$1")
-    .trim()
-    .replace(/\s*,\s*/g, ", ");
-  const match = formats.get(format);
-  if (!match) return null;
-  const { type, parts, separator } = match;
-  return { ...questionTypeRule(type, label), parts, separator };
-}
 
 // Some wrappers repeat the caption and all option labels as help text. This
 // adds no condition, but any text beyond those exact readings still does.

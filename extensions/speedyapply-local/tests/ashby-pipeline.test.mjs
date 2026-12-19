@@ -316,9 +316,26 @@ test("an AI city and state query commits the country-qualified search result", a
 });
 
 const onsite = "Will you be able to work onsite?";
-test("a field format uses the Profile search directly and still requires the right place", async (t) => {
+test("an uncertain type can use an AI answer and still search and verify the Profile place", async (t) => {
   const place = "Boston, Massachusetts, United States";
-  const f = fixture(t);
+  const f = fixture(t, [], { Location: place });
+  const send = f.w.chrome.runtime.sendMessage;
+  let classified = false;
+  f.w.chrome.runtime.sendMessage = async (message, ...args) => {
+    const reply = await send(message, ...args);
+    if (message.type === "jobs:question-types") {
+      for (const field of message.fields) {
+        if (field.question !== "Location") continue;
+        classified = true;
+        reply.data.types[field.fieldId] = {
+          type: null,
+          confidence: 0.81,
+          candidates: ["current_location", "city"],
+        };
+      }
+    }
+    return reply;
+  };
   const { input, selected } = locationField(f, {
     title: "Location",
     description: "(City, State, Country)",
@@ -348,18 +365,21 @@ test("a field format uses the Profile search directly and still requires the rig
   });
   assert.deepEqual(queries, ["Boston, Massachusetts", "Boston"]);
   assert.deepEqual(selected, [place]);
-  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "rule");
-  assert.ok(
-    !f.requests
+  assert.equal(classified, true);
+  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "ai");
+  assert.deepEqual(
+    f.requests
       .flatMap((request) => request.fields)
-      .some((field) => field.question === "Location"),
+      .filter((field) => field.question === "Location")
+      .map((field) => [field.type, field.description]),
+    [["search-choice", "(City, State, Country)"]],
   );
   assert.equal(f.submits(), 0);
 });
 
-for (const [source, description] of [
-  ["Profile", "(City, State, Country)"],
-  ["AI", "Choose your residence for scheduling."],
+for (const [source, title, description] of [
+  ["Profile", "Location (City)", ""],
+  ["AI", "Location", "(City, State, Country)"],
 ])
   test(`${source} search with no results cannot invalidate unrelated text or Yes/No answers`, async (t) => {
     const f = fixture(t, [], {
@@ -387,7 +407,7 @@ for (const [source, description] of [
       "afterbegin",
       entry(
         "_systemfield_location",
-        "Location *",
+        title + " *",
         `<div>${description}</div><div><input role="combobox" aria-haspopup="listbox" aria-expanded="false" required><button type="button">Toggle</button></div>`,
       ),
     );
