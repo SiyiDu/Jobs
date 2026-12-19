@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { applicationMatches } from "../source/configuration.js";
 import {
   sourceFingerprint,
+  runtimeBuildId,
   installedFingerprint,
   packageFingerprint,
   receiptName,
@@ -42,7 +43,7 @@ export async function buildPackage({
   );
   const stage = await fs.mkdtemp(path.join(root, ".build-"));
   try {
-    const buildId = sourceHash.slice(0, 16);
+    const buildId = await runtimeBuildId(root);
     const generated = {
       "build-info.js":
         "export const JobsBuildInfo=" + JSON.stringify({ id: buildId }) + ";",

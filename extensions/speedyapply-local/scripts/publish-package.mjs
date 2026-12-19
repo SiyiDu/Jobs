@@ -3,6 +3,7 @@ import path from "node:path";
 import { acquireUpdateLock } from "./update-lock.mjs";
 import {
   sourceFingerprint,
+  runtimeBuildId,
   installedFingerprint,
   packageFingerprint,
   receiptName,
@@ -65,13 +66,15 @@ export async function publishPackage(root, staging, io = fs, source = root) {
       receipt.root !== root ||
       receipt.personal !== true ||
       !requiredChecks.every((check) => receipt.checks?.includes(check)) ||
-      receipt.buildId !== next.version_name ||
-      receipt.sourceHash?.slice(0, 16) !== receipt.buildId
+      receipt.buildId !== next.version_name
     )
       throw Error("Unverified candidate; use npm run update");
     if ((await packageFingerprint(staging, io)) !== receipt.packageHash)
       throw Error("Candidate changed after checks; rerun npm run update");
-    if ((await sourceFingerprint(source, io)) !== receipt.sourceHash)
+    if (
+      (await sourceFingerprint(source, io)) !== receipt.sourceHash ||
+      (await runtimeBuildId(source, io)) !== receipt.buildId
+    )
       throw Error("Stale candidate: source changed; rerun npm run update");
     if ((await installedFingerprint(root, io)) !== receipt.baseHash)
       throw Error(

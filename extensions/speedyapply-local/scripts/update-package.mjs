@@ -12,6 +12,7 @@ import { acquireUpdateLock } from "./update-lock.mjs";
 import {
   fingerprint,
   sourceFingerprint,
+  runtimeBuildId,
   installedFingerprint,
   receiptName,
   requiredChecks,
@@ -146,7 +147,7 @@ async function installedReceipt(directory, baseHash) {
       saved.root === (await fs.realpath(directory)) &&
       saved.personal === true &&
       typeof saved.sourceHash === "string" &&
-      saved.buildId === saved.sourceHash.slice(0, 16) &&
+      saved.buildId === (await runtimeBuildId(directory)) &&
       saved.packageHash === baseHash &&
       Array.isArray(saved.checks) &&
       requiredChecks.every((name) => saved.checks.includes(name))
@@ -160,6 +161,7 @@ async function installedReceipt(directory, baseHash) {
 // Local updates always exercise the actual package and critical application
 // boundaries. This is a focused suite, not a transitive dependency analysis.
 const smokeTests = [
+  "module-contracts",
   "source",
   "tab-profiles",
   "submission-guard",
@@ -325,18 +327,19 @@ export async function updateInstalled(options = {}) {
     mark("fingerprints");
     if (
       !options.verifyOnly &&
+      !options.full &&
       !options.force &&
       key &&
       saved?.verificationKey === key &&
       saved.sourceHash === sourceHash
     )
       return {
-        buildId: sourceHash.slice(0, 16),
+        buildId: saved.buildId,
         published: false,
         unchanged: true,
         timingsMs,
       };
-    const full = options.verifyOnly;
+    const full = options.verifyOnly || options.full;
     const checks = full
       ? ["typecheck", "format:check", "test"]
       : requiredChecks;
@@ -376,7 +379,8 @@ export async function updateInstalled(options = {}) {
     const receiptPath = path.join(candidate.stage, receiptName);
     const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
     receipt.root = await fs.realpath(directory);
-    receipt.checks = checks;
+    // The full run includes every smoke file. Keep the existing installer contract.
+    receipt.checks = full ? [...requiredChecks, "test"] : checks;
     receipt.testFiles = files;
     receipt.fileHashes = fileHashes;
     receipt.verificationKey = key;
@@ -424,6 +428,7 @@ if (
       JSON.stringify(
         await updateInstalled({
           verifyOnly: process.argv.includes("--verify"),
+          full: process.argv.includes("--full"),
           force:
             process.argv.includes("--force") ||
             Boolean(

@@ -66,6 +66,13 @@ export async function fingerprint(
 
 export const sourceFingerprint = (root, io = fs, fileHashes) =>
   fingerprint(root, sourceInputs, io, [], fileHashes);
+// The receipt must still detect stale tests, even though the browser
+// does not ship them. Keep only runtime and build inputs in version_name.
+export async function runtimeBuildId(root, io = fs) {
+  return (
+    await fingerprint(root, sourceInputs, io, ["tests", "jsconfig.json"])
+  ).slice(0, 16);
+}
 export const packageFingerprint = (directory, io = fs) =>
   fingerprint(directory, ["."], io, [receiptName]);
 export async function installedFingerprint(root, io = fs) {

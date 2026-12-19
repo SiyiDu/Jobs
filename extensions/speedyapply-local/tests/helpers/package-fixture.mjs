@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   sourceInputs,
   sourceFingerprint,
+  runtimeBuildId,
   installedFingerprint,
   packageFingerprint,
   receiptName,
@@ -35,7 +36,7 @@ export async function packageFixture() {
     const dir = path.join(root, name);
     await fs.mkdir(dir, { recursive: true });
     const sourceHash = await sourceFingerprint(root),
-      buildId = sourceHash.slice(0, 16);
+      buildId = await runtimeBuildId(root);
     await fs.writeFile(
       path.join(dir, "manifest.json"),
       JSON.stringify({ manifest_version: 3, key, version_name: buildId }),

@@ -14,6 +14,7 @@ import {
   requiredChecks,
   receiptName,
   sourceFingerprint,
+  runtimeBuildId,
   installedFingerprint,
   packageFingerprint,
 } from "../scripts/package-state.mjs";
@@ -370,7 +371,7 @@ test("edits after the snapshot wait for the next update instead of cancelling th
             JSON.stringify({
               manifest_version: 3,
               key: "same-extension",
-              version_name: sourceHash.slice(0, 16),
+              version_name: await runtimeBuildId(root),
             }),
           );
           await fs.writeFile(path.join(stage, "code.js"), "snapshot");
@@ -378,7 +379,7 @@ test("edits after the snapshot wait for the next update instead of cancelling th
             version: 1,
             root: await fs.realpath(root),
             sourceHash,
-            buildId: sourceHash.slice(0, 16),
+            buildId: await runtimeBuildId(root),
             baseHash: await installedFingerprint(root),
             packageHash: await packageFingerprint(stage),
             personal: true,
@@ -486,4 +487,30 @@ test("a snapshot holds tracked and new files, links dependencies and omits ignor
   } finally {
     await fs.rm(repo, { recursive: true, force: true });
   }
+});
+
+test("full update checks one candidate once and test edits never change its version", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const checks = [];
+  let builds = 0;
+  const testFile = path.join(f.root, "tests/sample.test.mjs");
+  await fs.writeFile(testFile, "first");
+  const opts = options(f, {
+    full: true,
+    build: async () => {
+      builds++;
+      return f.build();
+    },
+    check: async (name) => checks.push(name),
+  });
+  const first = await updateInstalled(opts);
+  assert.equal(first.published, true);
+  assert.equal(builds, 1);
+  assert.deepEqual(checks, ["typecheck", "format:check", "test"]);
+  assert.deepEqual(first.testFiles, ["tests/sample.test.mjs"]);
+  await fs.writeFile(testFile, "second");
+  assert.equal(await runtimeBuildId(f.root), first.buildId);
+  await fs.writeFile(path.join(f.root, "src/fixture.js"), "change");
+  assert.notEqual(await runtimeBuildId(f.root), first.buildId);
 });
