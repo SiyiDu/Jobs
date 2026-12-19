@@ -38,6 +38,10 @@ def fields_input(payload):
         field['options']=list(unique.values())
         if item['type'] == 'search-choice' and options: raise ValueError('Search query cannot include offered choices')
         if item['type'] in CHOICES and not options: raise ValueError('选择题缺少可用选项')
+        if item.get('documentDraft') is True:
+            if field['type'] != 'textarea' or options or not field['required']:
+                raise ValueError('Invalid document draft')
+            field['documentDraft'] = True
         fields.append(field)
     if len({f['fieldId'] for f in fields})!=len(fields): raise ValueError('Duplicate fields')
     context=payload.get('formContext',[])

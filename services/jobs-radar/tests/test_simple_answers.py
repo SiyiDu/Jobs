@@ -68,8 +68,10 @@ def test_writing_conditions_reach_draft_review_separately_from_missing_facts(tmp
         answer('interest',kind='draft',value='I would like to use Python.',reason='Python is listed. Independent writing required.',jobSpecific=True),
         answer('date',kind='unknown',value=None,reason='Missing publication date.')])
     draft,missing=run(a,p,client,fields,formDocument=doc)['answers']
-    request,=client.calls
+    route,request=client.calls
+    assert route['model']=='gpt-6-luna' and request['model']=='gpt-6.3-astra'
     data=json.loads(request['input'])
+    assert [f['fieldId'] for f in data['fields']]==['interest']
     assert data['formDocument']['text']==doc['text'] and 'Python' in data['profile']
     assert 'return a draft whenever the facts support it' in request['instructions']
     assert 'restrictions on writing assistance as submission conditions' in request['instructions']
@@ -268,7 +270,7 @@ def test_a_free_text_prompt_asks_anew_instead_of_preselecting_a_stale_answer(tmp
         {**bound,'answerProtocol':4,'prompt':question,'jobUrl':ASHBY,'jobCountry':'US'},client))
     assert prompt(p,None)['text']=='Saved text'
     changed=save(a,p,employmentData={'eligibilityUS':True});c=Client([answer('text',kind='draft',value='New draft')])
-    assert prompt(changed,c)['text']=='New draft' and len(c.calls)==1
+    assert prompt(changed,c)['text']=='New draft' and len(c.calls)==2
 
 def test_the_most_specific_scope_wins_then_the_newest(tmp_path):
     from test_answer_context import THIRD

@@ -1,4 +1,4 @@
-"""Saved answer, private cache, a confident decision or one model call, or an explicit unknown."""
+"""Saved answer, private cache, a decision, factual answer or writing request, or an explicit unknown."""
 import asyncio
 import json
 import re
@@ -56,6 +56,7 @@ class SimpleAnswers:
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
         cache = AnswerCache(self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
+            ai_answers.WRITER,ai_answers.WRITING_EFFORT,digest(ai_answers.WRITING_INSTRUCTIONS),
             question_tree.POLICY, question_tree.DETAIL_POLICY, question_tree.question_types.POLICY, decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
             today, form_evidence(validated['formDocument'], validated['formContext'])])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
@@ -113,7 +114,7 @@ class SimpleAnswers:
             add('preparationMs',time.monotonic()-started)
             if pending:
                 decided = [f for f in pending if decision_answers.eligible(f)]
-                modeled = [f for f in pending if not decision_answers.eligible(f)]
+                modeled = [f for f in pending if not decision_answers.eligible(f) and not f.get('documentDraft')]
                 kinds = await database(question_tree.asked_types_active,self.store)
                 shared = {'profile':readable,'pastAnswers':await database(memory.candidates,pending,kinds),'job':{**context, 'applicationHistory':job['applicationHistory']},
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
@@ -123,20 +124,48 @@ class SimpleAnswers:
                         'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
                         'answer_missing':'AI 没有返回这道题的有效回答，请重试'}[failure])
                 async def model():
-                    if not modeled: return
-                    failure = 'ai_unavailable'; generated = {}
-                    if active:
+                    generated = {}
+                    failure = 'ai_unavailable'
+                    if active and modeled:
                         try:
-                            body = await ai_answers.generate(active,MODEL,modeled,{**shared,'fields':modeled})
-                            generated = ai_answers.model_rows(body,modeled)
+                            body = await ai_answers.generate(active, MODEL, modeled, {**shared, 'fields': modeled})
+                            generated = ai_answers.model_rows(body, modeled)
                             failure = 'answer_missing'
-                        except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
-                            failures.append(record_failure(error,rid,'simple'))
+                        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+                            failures.append(record_failure(error, rid, 'simple'))
+                    # Document requests are explicit. For ordinary text controls Luna already
+                    # distinguishes literal values from prose, including single-line questions.
+                    writing = [f for f in pending if f.get('documentDraft') or (
+                        f['type'] in {'text', 'textarea'} and not f['options']
+                        and generated.get(f['fieldId'], {}).get('kind') == 'draft')]
                     sources = readable + '\n'.join(r['answer'] for r in shared['pastAnswers'])
-                    dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
-                    for field in modeled:
-                        raw = generated.get(field['fieldId'])
-                        answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today,sources=sources) if raw else unavailable(field,failure)
+                    dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b', sources))
+                    def accept(fields, rows, missing):
+                        for field in fields:
+                            fid = field['fieldId']
+                            raw = rows.get(fid)
+                            answers[fid] = (ai_answers.checked(raw, field, pid, version, dates, today, sources=sources)
+                                            if raw else unavailable(field, missing))
+                    writing_ids = {f['fieldId'] for f in writing}
+                    accept([f for f in modeled if f['fieldId'] not in writing_ids], generated, failure)
+                    if not writing:
+                        return
+                    drafts = {}
+                    failure = 'ai_unavailable'
+                    if active:
+                        usage['modelCalls'] += 1
+                        try:
+                            # Leave time to return the other fields even when research stalls.
+                            async with asyncio.timeout(max(0, 110 - (time.monotonic() - started))):
+                                drafts = await ai_answers.write_drafts(active, writing, shared)
+                            failure = 'answer_missing'
+                        except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+                            failures.append(record_failure(error, rid, 'writing'))
+                    accept(writing, drafts, failure)
+                    for fid in writing_ids:
+                        answers[fid]['model'] = ai_answers.WRITER
+                        if answers[fid]['kind'] == 'draft' and drafts[fid].get('sourceUrls'):
+                            answers[fid]['sourceUrls'] = drafts[fid]['sourceUrls']
                 async def decide():
                     if not decided: return
                     rows = None
@@ -185,7 +214,8 @@ class SimpleAnswers:
                     if lean:
                         row['translationHint'] = [field['options'].index(lean[0]), lean[1]]
             rows = [answers[f['fieldId']] for f in fields]
-            return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
+            model = ai_answers.WRITER if all(r.get('model') == ai_answers.WRITER for r in rows) else MODEL
+            return {'answers':rows,'responseId':rid,'model':model,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
         try:
             if client is not None: return await run(client)
             try: key = api_key()

@@ -15,7 +15,7 @@ class AnswerProviderError(ValueError):
         self.details = details
 
 
-async def request_json(client, payload):
+async def request_json(client, payload, *, web_sources=None):
     started = time.monotonic()
     details = {}
     try:
@@ -37,6 +37,14 @@ async def request_json(client, payload):
             if reason in {'max_output_tokens', 'content_filter'}:
                 details['reason'] = reason
             raise ValueError()
+        if web_sources is not None:
+            for item in body.get('output', []):
+                if item.get('type') != 'web_search_call' or item.get('status') != 'completed':
+                    continue
+                for source in (item.get('action') or {}).get('sources') or []:
+                    url = source.get('url') if isinstance(source, dict) else None
+                    if isinstance(url, str) and len(url) <= 2048 and url.startswith('https://'):
+                        web_sources.add(url)
         text = ''.join(p.get('text', '') for o in body.get('output', [])
                        for p in o.get('content', []) if p.get('type') == 'output_text')
         parsed = json.loads(text)

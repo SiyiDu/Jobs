@@ -54,13 +54,15 @@ def test_choices_and_checkboxes_use_decisions_and_text_uses_the_model(tmp_path):
     assert rows['eligible']['source'] == 'decision' and rows['eligible']['reasonZh'] == ''
     assert rows['agree']['value'] is True
     assert rows['why']['kind'] == 'draft' and rows['country']['value'] == '3'
-    kinds = {kind: body for kind, body in client.calls}
+    kinds = {kind: body for kind, body in client.calls if body['model'] == 'gpt-6-luna'}
+    writer, = [body for _, body in client.calls if body['model'] == 'gpt-6.3-astra']
+    assert [f['fieldId'] for f in json.loads(writer['input'])['fields']] == ['why']
     assert [q['name'] for q in kinds['decisions']['questions']] == ['eligible', 'agree']
     assert kinds['decisions']['questions'][1]['type'] == 'predicate'
     assert sorted(json.loads(kinds['model']['input'])['fields'][i]['fieldId'] for i in range(2)) == ['country', 'why']
     shared = json.loads(kinds['decisions']['input'][1]['content'])
     assert 'Profile Name' in shared['profile'] or 'profile Name' in shared['profile']
-    assert result['answerUsage'] == {'fieldCount': 4, 'cacheHits': 0, 'modelFields': 4, 'modelCalls': 2}
+    assert result['answerUsage'] == {'fieldCount': 4, 'cacheHits': 0, 'modelFields': 4, 'modelCalls': 3}
 
 
 def test_uncertain_choices_are_left_for_the_person_with_a_hint(tmp_path):
@@ -161,8 +163,8 @@ def test_only_review_requests_translate_choices_and_text(tmp_path, monkeypatch):
     monkeypatch.setattr(question_translation, 'request_json', local_translation)
     monkeypatch.setattr(question_translation, 'api_key', lambda: 'fixture')
     result = run(a, p, client, [choice,text,draft], translationJob='review')
-    assert sorted(path for path,_ in client.calls)==['decisions','model']
-    requests = dict(client.calls)
+    assert sorted(path for path,_ in client.calls)==['decisions','model','model']
+    requests = {kind: body for kind, body in client.calls if body['model'] == 'gpt-6-luna'}
     assert requests['decisions']['questions'][0]['instructions'] == choice['question'] + '\n' + choice['description']
     assert json.loads(requests['model']['input'])['fields'][0]['question'] == text['question']
     assert all(not row['questionZh'] for row in result['answers'])

@@ -80,7 +80,7 @@ def event_metrics(event):
         else:
             keys = ('fieldCount', 'cacheHits', 'modelFields', 'modelCalls')
             shape(usage, keys)
-            usage = {key: integer(usage[key], 2 if key == 'modelCalls' else 30) for key in keys}
+            usage = {key: integer(usage[key], 3 if key == 'modelCalls' else 30) for key in keys}
             if (not usage['fieldCount'] or usage['cacheHits'] + usage['modelFields'] > usage['fieldCount']
                     or (usage['modelCalls'] == 0) != (usage['modelFields'] == 0)):
                 raise ValueError('Invalid answer usage counts')

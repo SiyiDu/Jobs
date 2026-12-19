@@ -173,10 +173,10 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
             assert row['binding']['profileId'] == rows[name]['body']['profileId']
         else:
             assert status['result']['text'] == 'I enjoy building reliable services.'
-    assert len(calls) == 2
+    assert len(calls) == 4
     assert all('Name: Fixture' in call['profile'] for call in calls)
-    assert calls[1]['fields'][0]['fieldId'] == 'motivation'
-    assert calls[1]['formContext'] == [{'question': 'First name', 'answer': 'Fixture'}]
+    assert calls[3]['fields'][0]['fieldId'] == 'motivation'
+    assert calls[3]['formContext'] == [{'question': 'First name', 'answer': 'Fixture'}]
 
 
 def test_review_translation_reuses_the_original_question_and_never_answers_again(clients, monkeypatch):
