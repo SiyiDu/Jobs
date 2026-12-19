@@ -4,6 +4,7 @@ import re
 from .answer_result import result
 from .answer_transport import request_json
 from .draft_quality import basic_issues
+from .luna_provider import LUNA_EFFORT
 from .field_answers import _exact_date
 from .profile_text import ENUM_TEXT
 
@@ -33,7 +34,7 @@ Set jobSpecific true when the answer depends on the company, role, job descripti
 Set signingDate true only for entering today's date when signing the current form.
 Use exact option values, arrays for multi-select, booleans for checkboxes, strings otherwise.
 For search-choice return a factual search phrase; the browser matches actual search results.'''
-PROMPT_VERSION = 'simple-13'
+PROMPT_VERSION = f'simple-13-{LUNA_EFFORT}'
 WRITER = 'gpt-6.3-astra'
 WRITING_EFFORT = 'medium'
 WRITING_INSTRUCTIONS = """Write application materials in the applicant's voice. Return one result per requested fieldId.
@@ -118,7 +119,7 @@ def checked(raw, field, pid, version, date_sources, today, *, saved=False, sourc
 async def generate(client, model, fields, data):
     return await request_json(client, {
         'model':model,'store':False,'instructions':INSTRUCTIONS,'input':json.dumps(data,ensure_ascii=False),
-        'reasoning':{'effort':'low'},'max_output_tokens':max(6000,min(24000,len(fields)*1000)),
+        'reasoning':{'effort':LUNA_EFFORT},'max_output_tokens':max(6000,min(24000,len(fields)*1000)),
         'text':{'format':{'type':'json_schema','name':'job_answers','strict':True,'schema':schema(fields)}}})
 
 

@@ -5,7 +5,7 @@ import json
 from .answer_cache import digest
 from .answer_timing import database, bookkeeping
 from .answer_transport import AnswerProviderError, record_failure, request_json
-from .luna_provider import MODEL
+from .luna_provider import LUNA_EFFORT, MODEL
 from .profile_contract import SCHEMA
 from .question_translation import CHINESE
 
@@ -126,7 +126,7 @@ async def relevant(client, store, fields, changes, request_id, failures):
         for f in fields
         if changes.get(f["fieldId"])
     }
-    keys = {fid: digest([MODEL, INSTRUCTIONS, row]) for fid, row in rows.items()}
+    keys = {fid: digest([MODEL, LUNA_EFFORT, INSTRUCTIONS, row]) for fid, row in rows.items()}
     known = await database(cache_rows, store, keys) if rows else {}
     missing = {k: v for k, v in rows.items() if k not in known}
     if client and missing:
@@ -150,7 +150,7 @@ async def relevant(client, store, fields, changes, request_id, failures):
                     "store": False,
                     "instructions": INSTRUCTIONS,
                     "input": json.dumps(missing, ensure_ascii=False),
-                    "reasoning": {"effort": "low"},
+                    "reasoning": {"effort": LUNA_EFFORT},
                     "max_output_tokens": max(2000, min(16000, 500 * len(missing))),
                     "text": {
                         "format": {

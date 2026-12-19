@@ -201,6 +201,7 @@ class RelevanceClient:
         payload = __import__('json')
         inputs = payload.loads(json['input'])
         assert json['text']['format']['name'] == 'changed_answer_fields'
+        assert json['reasoning'] == {'effort':'max'}
         assert inputs['eligible']['paths'] == self.expected
         result = {'eligible':[{'path':p, 'labelZh':label} for p,label in self.relevant.items()]}
         return httpx.Response(200,json={'status':'completed','output':[{'content':[

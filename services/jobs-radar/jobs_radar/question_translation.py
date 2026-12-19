@@ -15,7 +15,7 @@ from . import decision_answers
 from .answer_cache import digest
 from .answer_timing import database
 from .answer_transport import record_failure, request_json
-from .luna_provider import MODEL, api_key
+from .luna_provider import LUNA_EFFORT, MODEL, api_key
 
 VERSION = 'translate-1'
 MAX_OPTIONS = 60
@@ -27,7 +27,7 @@ QUESTION_ZH = (
 )
 INSTRUCTIONS = (QUESTION_ZH + ' Do not answer the question. '
                 'For optionsZh, translate each option faithfully into Chinese in the original order, preserving all distinctions.')
-POLICY = digest([MODEL, VERSION, INSTRUCTIONS])[:16]
+POLICY = digest([MODEL, LUNA_EFFORT, VERSION, INSTRUCTIONS])[:16]
 CHINESE = re.compile('[㐀-鿿]')
 
 
@@ -104,7 +104,7 @@ REVIEW_INSTRUCTIONS = (QUESTION_ZH + ' Translate only the supplied text into Chi
 async def _translate(items, instructions, request_id):
     if not items: return {}
     request = {
-        'model': MODEL, 'store': False, 'instructions': instructions, 'reasoning': {'effort': 'low'},
+        'model': MODEL, 'store': False, 'instructions': instructions, 'reasoning': {'effort': LUNA_EFFORT},
         'input': json.dumps(items, ensure_ascii=False),
         'max_output_tokens': max(2000, min(16000, sum(400 + 40 * len(item.get('options', []))
                                                      + len(item.get('answer', '')) for item in items))),

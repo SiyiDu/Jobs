@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 
 MODEL = 'gpt-6-luna'
+LUNA_EFFORT = 'max'
 
 
 def unique_object(pairs):
@@ -78,7 +79,7 @@ def request_output(client, instructions, inputs, schema):
         'model':MODEL,'store':False,
         'instructions':instructions,
         'input':json.dumps(inputs,ensure_ascii=False),
-        'reasoning':{'effort':'low'},'max_output_tokens':8192,
+        'reasoning':{'effort':LUNA_EFFORT},'max_output_tokens':8192,
         'text':{'format':{'type':'json_schema','name':'job_screening','strict':True,'schema':schema}},
     })
     if not isinstance(data, dict): raise ScreeningError('provider_shape')
