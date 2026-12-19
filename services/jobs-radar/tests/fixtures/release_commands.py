@@ -57,6 +57,31 @@ def copy_code(source, destination):
             shutil.copy2(path, destination / path.name)
 
 
+def snapshot(arguments):
+    """The stdlib snapshot tool, over opaque marker files instead of SQLite."""
+    data = root / 'live' / 'data'
+    command, path, *rest = arguments
+    path = data / path.removeprefix('/data/')
+    if command == 'copy':
+        destination = data / rest[0].removeprefix('/data/')
+        if path == data / 'jobs.sqlite':
+            state.setdefault('snapshots', []).append({'running': state['running'], 'replace': '--replace' in rest})
+            fail('fresh_snapshot' if '--replace' in rest else 'snapshot')
+        if destination.exists() and '--replace' not in rest:
+            raise ValueError('Snapshot must be a new file')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, destination)
+        print(json.dumps({'snapshot': str(destination)}))
+    elif command == 'digest':
+        print(json.dumps({'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}))
+        if '--remove' in rest:
+            path.unlink()
+    elif command == 'remove':
+        path.unlink(missing_ok=True)
+    else:
+        raise ValueError(command)
+
+
 def execute():
     live = root / 'live'
     data = live / 'data'
@@ -79,9 +104,9 @@ def execute():
             raise RuntimeError('Fixture lock is already held')
         return
     if command == 'curl':
-        fail('public_verify')
-        if state['active'] == 'bbbbbbbbbbbb':
-            fail('health')
+        # A public check keeps failing; verification polls before it gives up.
+        if state.get('fail') == 'public_verify' or state.get('fail') == 'health' and state['active'] == 'bbbbbbbbbbbb':
+            raise RuntimeError('Injected ' + state['fail'])
         return
     if command == 'tar':
         if args[0] == 'czf':
@@ -106,14 +131,16 @@ def execute():
         container_id = hashlib.sha256(name.encode()).hexdigest()
         image_index = args.index('--entrypoint') + 2
         labels = dict([args[args.index('--label') + 1].split('=', 1)])
+        options = [value for index, value in enumerate(args[:image_index - 2])
+                   if index and args[index - 1] in ('-v', '-e') or value in ('-v', '-e')]
         state.setdefault('containers', {})[container_id] = dict(Id=container_id, Name='/' + name,
-            Config={'Labels': labels}, image=args[image_index], payload=args[image_index + 1:])
+            Config={'Labels': labels}, image=args[image_index], payload=args[image_index + 1:], options=options)
         local(args[args.index('--cidfile') + 1]).write_text(container_id)
         print(container_id)
         return
     if args[0] == 'start':
         container = state['containers'][args[-1]]
-        translated = ['run', '--entrypoint', 'python', container['image'], *container['payload']]
+        translated = ['run', *container.get('options', []), '--entrypoint', 'python', container['image'], *container['payload']]
         if container['payload'][:3] == ['-m', 'jobs_radar.cli', 'serve']:
             translated[1:1] = ['--name', container['Name'][1:], '--network', 'none']
         args[:] = translated
@@ -168,13 +195,26 @@ def execute():
         image_index = args.index('--entrypoint') + 2
         image = args[image_index]
         payload = args[image_index + 1:]
+        mounts = dict(reversed(args[index + 1].split(':')[:2]) for index, value in enumerate(args[:image_index]) if value == '-v')
+        environment = dict(args[index + 1].split('=', 1) for index, value in enumerate(args[:image_index]) if value == '-e')
         if '--name' in args:
             if '--network' not in args or args[args.index('--network') + 1] != 'none' or '-p' in args or '--publish' in args:
                 raise ValueError('Probe exposed to a network')
             state['probe'] = image_label(image)
+            database = local(mounts['/data']) / environment['JOBS_DB'].removeprefix('/data/')
+            state.setdefault('probes', []).append({'image': state['probe'], 'database': str(database)})
+            if state['probe'] in state.get('changes_data', []):
+                # Starting this version changes stored data, as a schema change would.
+                if database == data / 'jobs.sqlite':
+                    database.write_text('new schema with preserved data')
+                    fail('probe_live')
+                else:
+                    database.write_text(database.read_text() + ' changed by trial')
         elif payload[0] == '-c':
             script = payload[1]
-            if 'HEADROOM_BYTES' in script:
+            if 'Release snapshot tool' in script:
+                snapshot(payload[2:])
+            elif 'HEADROOM_BYTES' in script:
                 fail('capacity')
                 print('{"passed":true}')
             elif 'release_compatibility' in script:
@@ -189,19 +229,15 @@ def execute():
                 fail('maintenance_check')
                 if flag.exists():
                     raise ValueError('Maintenance remains active')
+            elif 'interrupted release' in script:
+                if flag.exists():
+                    raise ValueError('An interrupted release needs review')
             else:
                 raise ValueError(script)
-        elif payload[0].endswith('verify_restore.py'):
-            destination = data / payload[1].removeprefix('/data/')
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            fail('backup')
-            shutil.copyfile(data / 'jobs.sqlite', destination)
         elif payload[0].endswith('migrate_release.py'):
-            if '--apply' in payload:
-                (data / 'jobs.sqlite').write_text('new schema with preserved data')
-                fail('apply')
-            else:
-                fail('dry_run')
+            if '--apply' in payload or payload[1] == '/data/jobs.sqlite':
+                raise ValueError('Format checks read the snapshot only')
+            fail('format')
         elif payload[0].endswith('restore_release.py'):
             if not flag.exists():
                 raise ValueError('Restore without pause')

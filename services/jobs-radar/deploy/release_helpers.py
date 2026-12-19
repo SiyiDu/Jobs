@@ -324,6 +324,7 @@ def main():
         child.add_argument('--memory', type=int, choices=(512, 768), default=512)
         child.add_argument('--mount', action='append', default=[])
         child.add_argument('--env', action='append', default=[])
+        child.add_argument('--timeout', type=float)
         child.add_argument('args', nargs=argparse.REMAINDER)
     options = parser.parse_args()
     containers = Containers(options.state, options.namespace, options.docker)
@@ -332,7 +333,7 @@ def main():
     else:
         result = containers.start(options.image, options.args[1:] if options.args[:1] == ['--'] else options.args,
             mounts=options.mount, environment=options.env, memory=options.memory, name=options.name,
-            detached=options.mode == 'start', image_id=options.image_id)
+            detached=options.mode == 'start', image_id=options.image_id, timeout=options.timeout)
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
 

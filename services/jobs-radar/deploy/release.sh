@@ -40,13 +40,17 @@ if [ "$MODE" = --prune ]; then
   exit $?
 fi
 ARTIFACT=
+# --careful pauses writers and stops the website for the snapshot even when the
+# trial start shows that the new version leaves stored data unchanged.
+CAREFUL=
+if [ "$#" = 3 ] && [ "$3" = --careful ]; then CAREFUL=careful; set -- "$1" "$2"; fi
 if [ "$#" = 2 ] && [ "$1" = --artifact ]; then
   ARTIFACT=$(cd "$2" && pwd)
   IMAGE_ID=$(python3 "$ENTRY_DIR/local_build.py" verify --artifact "$ARTIFACT")
 elif [ "$#" = 2 ] && [ "$1" = --image-id ] && [[ "$2" =~ ^sha256:[a-f0-9]{64}$ ]]; then
   IMAGE_ID=$2
 else
-  echo 'Release requires --artifact <local build directory> or --image-id sha256:<64 hex> for exact committed source. No production image will be built.' >&2
+  echo 'Release requires --artifact <local build directory> or --image-id sha256:<64 hex> for exact committed source, optionally followed by --careful. No production image will be built.' >&2
   exit 2
 fi
 
@@ -102,6 +106,6 @@ git archive --format=tar "$FULL_SHA" services/jobs-radar |
   remote "mkdir -p $STAGE && tar -x -C $STAGE --strip-components=2"
 
 remote "printf '%s\\n' $SHA > $STAGE/RELEASE"
-OUTPUT=$(remote bash "$STAGE/deploy/switch_release.sh" "$SHA" "$LIVE" "$STAGE" "$ARCHIVE" "$IMAGE_ID")
+OUTPUT=$(remote bash "$STAGE/deploy/switch_release.sh" "$SHA" "$LIVE" "$STAGE" "$ARCHIVE" "$IMAGE_ID" $CAREFUL)
 echo "$OUTPUT"
 grep -q "^Released $SHA " <<<"$OUTPUT" || { echo 'Release did not complete; check the server.' >&2; exit 1; }

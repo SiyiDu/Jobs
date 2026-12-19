@@ -143,3 +143,14 @@ def test_symlinked_run_swapped_in_after_planning_is_refused(tmp_path):
     with pytest.raises(ValueError, match='changed during cleanup'):
         prune.apply(result, docker=docker)
     assert (outside / 'pre-change.sqlite').exists()
+
+
+def test_leftover_trial_copies_are_removed_from_every_run_but_snapshots_stay(tmp_path):
+    live, stage, archive, runs = layout(tmp_path)
+    for name in ('trial.sqlite', 'trial.sqlite-wal', 'trial.sqlite-shm'):
+        (runs[CURRENT] / name).write_bytes(b'scratch')
+    result = prune.plan(live, stage, archive, now=NOW, docker=Docker([]))
+    removed = {entry['path'] for entry in result['remove']}
+    assert {str(runs[CURRENT] / name) for name in ('trial.sqlite', 'trial.sqlite-wal', 'trial.sqlite-shm')} <= removed
+    assert str(runs[CURRENT] / 'pre-change.sqlite') in result['retainedSnapshots']
+    assert str(runs[CURRENT] / 'pre-change.sqlite') not in removed
