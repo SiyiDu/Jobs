@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
-import { account, memoryFixture } from "./helpers/account-flow.mjs";
+import { account, memoryFixture } from "./helpers/account-memory.mjs";
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { readTestModule } from "./helpers/module-source.mjs";
 

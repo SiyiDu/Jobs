@@ -107,7 +107,7 @@ export async function snapshotSource(directory) {
   }
 }
 // Tests also read service fixtures outside the build inputs. Compare the
-// complete snapshot and linked input markers, never just HEAD or dist's ID.
+// snapshot inputs and linked markers, never just HEAD or dist's ID.
 async function verificationKey({ root, files }) {
   if (!files) return null;
   const hash = createHash("sha256");
@@ -120,7 +120,13 @@ async function verificationKey({ root, files }) {
       process.env.JOBS_PERF_BASELINE,
     ]),
   );
-  hash.update(await fingerprint(path.resolve(root, "../.."), files.sort()));
+  // The operation policy is a runtime input even though it uses Markdown.
+  const inputs = files.filter(
+    (file) =>
+      !file.endsWith(".md") ||
+      file === "services/jobs-radar/config/operation-policy.md",
+  );
+  hash.update(await fingerprint(path.resolve(root, "../.."), inputs.sort()));
   for (const file of [
     "node_modules/.package-lock.json",
     "../../services/jobs-radar/web/node_modules/.package-lock.json",
@@ -181,15 +187,73 @@ const smokeTests = [
   "publish-package",
 ].map((name) => `tests/${name}.test.mjs`);
 
-export async function updateTests(root, current, previous) {
+const allTests = (current) =>
+  Object.keys(current)
+    .filter((file) => /^tests\/[^/]+\.test\.mjs$/.test(file))
+    .sort();
+
+async function selectTests(root, current, changed) {
+  // Package layout and shared inputs can change what every fixture runs.
+  if (
+    changed.some(
+      (file) =>
+        file.startsWith("../") ||
+        /^(?:package(?:-lock)?\.json|src\/manifest\.json|scripts\/(?:build|build-popup|generate-contracts)\.mjs)$/.test(
+          file,
+        ),
+    )
+  )
+    return allTests(current);
   const selected = new Set(smokeTests);
-  if (!previous) return [...selected];
-  const changed = [
-    ...new Set([...Object.keys(current), ...Object.keys(previous)]),
-  ].filter((file) => current[file] !== previous[file]);
   for (const file of await affectedTests(root, current, changed))
     selected.add(file);
   return [...selected].sort();
+}
+
+export async function updateTests(root, current, previous) {
+  if (!previous) return [...smokeTests];
+  const changed = [
+    ...new Set([...Object.keys(current), ...Object.keys(previous)]),
+  ].filter((file) => current[file] !== previous[file]);
+  return selectTests(root, current, changed);
+}
+
+// An ephemeral runner has no local installation. Compare the clean main
+// checkout to the last published extension, including both sides of renames.
+export async function releaseTests(directory, source, current, base) {
+  const git = async (...args) =>
+    (
+      await execute("git", args, {
+        cwd: directory,
+        maxBuffer: 16 * 1024 * 1024,
+      })
+    ).stdout;
+  if (!/^[0-9a-f]{40}$/.test(base)) return allTests(current);
+  let changed;
+  try {
+    await git("merge-base", "--is-ancestor", base, "HEAD");
+    if (await git("status", "--porcelain", "--untracked-files=normal"))
+      return allTests(current);
+    const prefix = (await git("rev-parse", "--show-prefix")).trim();
+    const diff = await git(
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      base,
+      "HEAD",
+    );
+    changed = diff
+      .split("\0")
+      .filter(Boolean)
+      .map((file) => path.posix.relative(prefix, file))
+      .filter(
+        (file) => !file.startsWith("../") || Object.hasOwn(current, file),
+      );
+  } catch {
+    return allTests(current);
+  }
+  return selectTests(source, current, changed);
 }
 // A snapshot is built by its own scripts, so generated modules and every
 // module-relative input come from the copy rather than the working tree.
@@ -331,12 +395,12 @@ export async function updateInstalled(options = {}) {
       : requiredChecks;
     // An existing package with no trustworthy comparison cannot tell us
     // which suites are safe to omit. Only a first install starts with smoke.
-    const files =
-      full || (baseHash && !saved?.fileHashes?.["package.json"])
-        ? Object.keys(fileHashes).filter((file) =>
-            /^tests\/[^/]+\.test\.mjs$/.test(file),
-          )
-        : await updateTests(source, fileHashes, saved?.fileHashes);
+    let files;
+    if (full || (baseHash && !saved?.fileHashes?.["package.json"]))
+      files = allTests(fileHashes);
+    else if (!baseHash && options.since !== undefined) {
+      files = await releaseTests(directory, source, fileHashes, options.since);
+    } else files = await updateTests(source, fileHashes, saved?.fileHashes);
     for (const name of checks) {
       if (name === "smoke" || name === "test") {
         // Package tests in separate Node processes share this exact build.
@@ -416,6 +480,9 @@ if (
     console.log(
       JSON.stringify(
         await updateInstalled({
+          since: process.argv
+            .find((arg) => arg.startsWith("--since="))
+            ?.slice("--since=".length),
           verifyOnly: process.argv.includes("--verify"),
           full: process.argv.includes("--full"),
           force:

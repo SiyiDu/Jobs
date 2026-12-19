@@ -40,14 +40,6 @@ async function consumers(root, files) {
     for (const node of program.body) {
       const ref = node.source?.value;
       if (!ref?.startsWith(".")) continue;
-      // Bare field fixtures initialize only text dates. The other registry
-      // entries load via readers.js or explicit controls in individual tests.
-      if (
-        file === "src/custom/control-fields.js" &&
-        ref.endsWith("-controls.js") &&
-        ref !== "./text-date-controls.js"
-      )
-        continue;
       link(path.posix.join(path.posix.dirname(file), ref), file);
     }
   }
@@ -72,12 +64,27 @@ export async function affectedTests(root, current, changed) {
   const inputs = new Set();
   const suites = new Set();
   const families = new Set();
+  const platforms = new Set(
+    files
+      .filter((f) => f.startsWith(adapterDir))
+      .map((f) => path.posix.parse(f).name),
+  );
+  const sites = new Set();
   // Set iteration visits new parents once, including re-exports and helper chains.
   for (const file of affected) {
     if (!isInput(file)) continue;
     const { base, name } = path.posix.parse(file);
     suites.add(name);
-    if (file.startsWith(adapterDir)) families.add(name);
+    const adapter = file.startsWith(adapterDir);
+    if (adapter) {
+      families.add(name);
+      if (changed.includes(file)) sites.add(name);
+    }
+    const control =
+      name.endsWith("-controls") && name.slice(0, -"-controls".length);
+    const platform = control && control.split("-")[0];
+    const platformControl = platforms.has(platform);
+    if (platformControl) sites.add(platform);
     // Entries wire features into the shipped bundle. Their tests often
     // invoke the feature directly, without naming the browser entry.
     if (file.startsWith("source/entries/") && changed.includes(file)) {
@@ -85,14 +92,50 @@ export async function affectedTests(root, current, changed) {
       suites.add("packaged-routing");
       suites.add("content-modules");
     }
-    for (const key of file.startsWith(adapterDir)
-      ? [file, base]
-      : [file, base, name]) {
+    for (const key of adapter ? [file, base] : [file, base, name]) {
       inputs.add(key);
-      for (const parent of parents.get(key) || []) affected.add(parent);
+      for (const parent of parents.get(key) || []) {
+        // Registration doesn't exercise every registered widget. A platform
+        // control goes to that platform plus cross-platform reader contracts.
+        if (
+          control &&
+          name !== "text-date-controls" &&
+          parent === "src/custom/control-fields.js"
+        )
+          continue;
+        if (
+          platformControl &&
+          [
+            "src/custom/readers.js",
+            "tests/helpers/readers.mjs",
+            "src/custom/platform-config.js",
+          ].includes(parent)
+        )
+          continue;
+        // An adapter's imports are not changes to the router. Test the
+        // public boundary and its fixtures, not every sibling adapter.
+        if (adapter && parent === "source/content/routing.js") {
+          suites.add("content-modules");
+          suites.add("packaged-routing");
+          continue;
+        }
+        // Follow extracted steps up to the public fill/reader boundary.
+        // Direct changes to that boundary still reach all its consumers.
+        if (
+          !changed.includes(file) &&
+          [
+            "src/custom/automatic-fill.js",
+            "src/custom/control-fields.js",
+          ].includes(file) &&
+          !parent.startsWith("tests/") &&
+          parent !== "src/custom/readers.js"
+        )
+          continue;
+        affected.add(parent);
+      }
     }
-    if (name.endsWith("-controls")) {
-      const control = name.slice(0, -"-controls".length);
+    if (control) {
+      suites.add("reader-regressions");
       families.add(control);
       families.add(control.split("-")[0]);
       families.add("component");
@@ -100,14 +143,23 @@ export async function affectedTests(root, current, changed) {
     }
   }
   // Related policy tests enter through independent APIs.
+  const review =
+    modules.includes("src/custom/automatic-fill.js") ||
+    [...suites].some((name) => name.split("-").includes("review"));
   if (suites.has("automatic-fill")) {
     families.add("automatic");
+    for (const test of [
+      "control-content",
+      "required-gap-readiness",
+      "review-answer",
+      "review-confirmation",
+      "review-readback",
+      "adapter-submission-flow",
+    ])
+      suites.add(test);
     suites.add("navigation-settings");
   }
-  if (
-    suites.has("automatic-fill") ||
-    [...suites].some((name) => name.split("-").includes("review"))
-  ) {
+  if (review) {
     families.add("review");
     for (const test of [
       "recover-review",
@@ -116,7 +168,42 @@ export async function affectedTests(root, current, changed) {
     ])
       suites.add(test);
   }
+  if (suites.has("fill-navigation")) {
+    for (const test of [
+      "workday-submit",
+      "workday-lifecycle",
+      "smartrecruiters-navigation",
+      "status-flow",
+      "packaged-routing",
+    ])
+      suites.add(test);
+  }
+  if (suites.has("fill-pass")) {
+    for (const test of [
+      "pipeline-invariants",
+      "pipeline-contracts",
+      "profile-answer-flow",
+      "server-answer-flow",
+    ])
+      suites.add(test);
+  }
   if (suites.has("control-fields")) {
+    for (const test of [
+      "control-content",
+      "automatic-fill",
+      "required-gap-readiness",
+      "reader-regressions",
+      "packaged-routing",
+    ])
+      suites.add(test);
+    for (const test of [
+      "review-answer",
+      "review-confirmation",
+      "review-readback",
+      "navigation-settings",
+      "automatic-flow-properties",
+    ])
+      suites.add(test);
     families.add("field");
     families.add("component");
     suites.add("semantic-fields");
@@ -136,6 +223,11 @@ export async function affectedTests(root, current, changed) {
     const text = await fs.readFile(path.join(root, file), "utf8");
     if (
       direct.some((base) => text.includes(base)) ||
+      (sites.size &&
+        /adapter-run|native-package|control-fields|automatic-fill|helpers\/readers|content\/adapters/.test(
+          text,
+        ) &&
+        [...sites].some((site) => text.toLowerCase().includes(site))) ||
       [...fixtureInputs(text)].some((ref) => inputs.has(ref))
     )
       selected.push(file);

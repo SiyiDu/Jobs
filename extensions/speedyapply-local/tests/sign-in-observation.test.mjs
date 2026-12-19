@@ -1,9 +1,9 @@
+import { account } from "./helpers/account-memory.mjs";
 import test from "node:test";
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import assert from "node:assert/strict";
 import {
   accountPage,
-  account,
   chooser,
   login,
   registration,

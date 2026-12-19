@@ -9,7 +9,7 @@ import {
   applicationStorage,
   pruneApplicationStorage,
 } from "../src/custom/application-storage.js";
-import { storage } from "./helpers/account-flow.mjs";
+import { storage } from "./helpers/account-memory.mjs";
 
 const url = (job) =>
   `https://fixture.wd1.myworkdayjobs.com/en-US/search/job/City/Engineer_R${job}/apply`;

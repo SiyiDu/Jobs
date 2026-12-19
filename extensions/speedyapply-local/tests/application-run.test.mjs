@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { memoryFixture } from "./helpers/account-flow.mjs";
+import { memoryFixture } from "./helpers/account-memory.mjs";
 import { JSDOM } from "jsdom";
 import { readModule, functionBlock } from "./helpers/module-source.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";

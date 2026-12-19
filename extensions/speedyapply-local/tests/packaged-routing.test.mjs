@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 import { readModule } from "./helpers/module-source.mjs";
-import { memoryFixture, storage } from "./helpers/account-flow.mjs";
+import { memoryFixture, storage } from "./helpers/account-memory.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 initializeJobMatchRules();

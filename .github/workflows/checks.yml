@@ -25,6 +25,13 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Identify extension-only changes
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          components=$(python services/jobs-radar/deploy/build_scope.py "$BASE")
+          echo "components=$components" >> "$GITHUB_OUTPUT"
       - name: Install locked service tools
         working-directory: services/jobs-radar
         run: |
@@ -34,6 +41,10 @@ jobs:
         run: |
           node services/jobs-radar/deploy/check_clients.mjs
           node extensions/speedyapply-local/scripts/generate-contracts.mjs
+          git diff --exit-code --stat
+      - name: Validate website generation and deployment scripts
+        if: steps.scope.outputs.components != '["extension"]'
+        run: |
           node services/jobs-radar/scripts/build-profile-contract.mjs --target=web
           node services/jobs-radar/web/scripts/build-response-contract.mjs
           git diff --exit-code --stat
@@ -44,6 +55,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: services/jobs-radar/.venv/bin/python services/jobs-radar/deploy/check_interfaces.py "$BASE"
       - name: Service and API checks without licensed or personal data
+        if: steps.scope.outputs.components != '["extension"]'
         working-directory: services/jobs-radar
         run: |
           .venv/bin/python -m ruff check .

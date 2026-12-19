@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
-import { memoryFixture } from "./helpers/account-flow.mjs";
+import { memoryFixture } from "./helpers/account-memory.mjs";
 import { readTestModule } from "./helpers/module-source.mjs";
 import { canReadAccount } from "../source/account-access.js";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";

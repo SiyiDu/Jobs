@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { memoryFixture, account, url } from "./helpers/account-flow.mjs";
+import { memoryFixture, account, url } from "./helpers/account-memory.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 import { signInAttempt } from "../src/custom/application-run.js";
 import { signInScope } from "../src/custom/sign-in-scope.js";

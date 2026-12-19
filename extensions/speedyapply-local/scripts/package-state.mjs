@@ -64,8 +64,9 @@ export async function fingerprint(
   return hash.digest("hex");
 }
 
+const documentation = ["source/ARCHITECTURE.md", "source/REPRODUCTION.md"];
 export const sourceFingerprint = (root, io = fs, fileHashes) =>
-  fingerprint(root, sourceInputs, io, [], fileHashes);
+  fingerprint(root, sourceInputs, io, documentation, fileHashes);
 // The receipt must still detect stale tests, even though the browser
 // does not ship them. Keep only runtime and build inputs in version_name.
 export async function runtimeBuildId(root, io = fs) {
@@ -73,8 +74,7 @@ export async function runtimeBuildId(root, io = fs) {
     await fingerprint(root, sourceInputs, io, [
       "tests",
       "jsconfig.json",
-      "source/ARCHITECTURE.md",
-      "source/REPRODUCTION.md",
+      ...documentation,
     ])
   ).slice(0, 16);
 }

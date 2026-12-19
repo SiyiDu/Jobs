@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
-import { storage } from "./helpers/account-flow.mjs";
+import { storage } from "./helpers/account-memory.mjs";
 import { signInAttempt } from "../src/custom/application-run.js";
 import { bindAnswerEvidence } from "../src/custom/answer-proof.js";
 

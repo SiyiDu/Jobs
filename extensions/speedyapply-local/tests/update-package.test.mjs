@@ -8,6 +8,7 @@ import {
   updateInstalled,
   snapshotSource,
   updateTests,
+  releaseTests,
 } from "../scripts/update-package.mjs";
 import { verifyBrowser } from "../scripts/verify-browser.mjs";
 import {
@@ -116,16 +117,25 @@ test("reuse requires a matching snapshot, linked inputs and intact verified inst
   await write("node_modules/.package-lock.json", "locked");
   const fixture = "../../services/jobs-radar/tests/case.json";
   await write(fixture, "first");
+  await write("README.md", "first");
+  const policy = "services/jobs-radar/config/operation-policy.md";
+  await write("../../" + policy, "initial");
   const opts = options(f, {
     snapshot: async (root) => ({
       root,
       close: async () => {},
-      files: ["services/jobs-radar/tests/case.json"],
+      files: [
+        "services/jobs-radar/tests/case.json",
+        "extensions/speedyapply-local/README.md",
+        policy,
+      ],
     }),
   });
   const first = await updateInstalled(opts);
   assert.equal(first.published, true);
   assert(first.timingsMs.total >= 0);
+  await write("README.md", "edited documentation");
+  await write("source/ARCHITECTURE.md", "documentation");
   const repeat = await updateInstalled({
     ...opts,
     check: () => assert.fail("already checked"),
@@ -136,6 +146,7 @@ test("reuse requires a matching snapshot, linked inputs and intact verified inst
   assert.equal(await f.code("artifacts/previous-dist"), "old");
   for (const [file, value] of [
     [fixture, "second"],
+    ["../../" + policy, "edited policy"],
     [".qa/corpus/pages.json", "updated"],
     ["node_modules/.package-lock.json", "new dependencies"],
     ["src/fixture.js", "edit"],
@@ -270,6 +281,32 @@ test("single edits to split modules keep their integration and policy suites", a
         { ...hashes, [file]: "changed" },
         hashes,
       );
+      assert.equal(new Set(files).size, files.length);
+      if (input === "oracle-controls") {
+        for (const test of [
+          "adapter-submission-flow",
+          "packaged-routing",
+          "required-gap-readiness",
+          "live-verification-fixes",
+        ])
+          assert(files.includes("tests/" + test + ".test.mjs"), test);
+        for (const test of [
+          "application-storage",
+          "sign-in-memory",
+          "paylocity-upload",
+          "workday-account-notices",
+        ])
+          assert(!files.includes("tests/" + test + ".test.mjs"), test);
+      }
+      if (input === "fill-navigation") {
+        assert(files.includes("tests/workday-submit.test.mjs"));
+        assert(files.includes("tests/smartrecruiters-navigation.test.mjs"));
+        assert(!files.includes("tests/application-storage.test.mjs"));
+      }
+      if (input === "fill-review")
+        assert(files.includes("tests/review-surface.test.mjs"));
+      if (input === "fill-pass")
+        assert(files.includes("tests/pipeline-invariants.test.mjs"));
       for (const suite of suites)
         assert(
           files.includes("tests/" + suite + ".test.mjs"),
@@ -284,6 +321,73 @@ test("single edits to split modules keep their integration and policy suites", a
       );
     }
   }
+});
+
+test("clean release and local updates select the same union, including renames; uncertain baselines run all", async (t) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), "jobs-release-tests-"));
+  t.after(() => fs.rm(repo, { recursive: true, force: true }));
+  const root = path.join(repo, "extensions/speedyapply-local");
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const commit = () => {
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "update",
+    );
+    return git("rev-parse", "HEAD");
+  };
+  const orig = {
+    "src/before.js": "export const a = 1;",
+    "src/other.js": "export const b = 2;",
+    "tests/renamed.test.mjs": 'read("before")',
+    "tests/new-name.test.mjs": 'read("after")',
+    "tests/both.test.mjs": 'read("after","other")',
+    "tests/unrelated.test.mjs": "",
+  };
+  for (const [name, data] of Object.entries(orig)) {
+    const file = path.join(root, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, data);
+  }
+  git("init", "-q");
+  const base = commit();
+  await fs.rename(
+    path.join(root, "src/before.js"),
+    path.join(root, "src/after.js"),
+  );
+  await fs.writeFile(path.join(root, "src/other.js"), "export const b=3;");
+  commit();
+  const now = {
+    ...orig,
+    "src/after.js": orig["src/before.js"],
+    "src/other.js": "updated",
+  };
+  delete now["src/before.js"];
+  const local = await updateTests(root, now, orig);
+  assert.deepEqual(await releaseTests(root, root, now, base), local);
+  for (const file of ["renamed", "new-name", "both"])
+    assert.equal(
+      local.filter((x) => x === "tests/" + file + ".test.mjs").length,
+      1,
+    );
+  assert(!local.includes("tests/unrelated.test.mjs"));
+  const all = Object.keys(now)
+    .filter((x) => x.endsWith(".test.mjs"))
+    .sort();
+  for (const bad of ["", "a".repeat(40)])
+    assert.deepEqual(await releaseTests(root, root, now, bad), all);
+  await fs.writeFile(path.join(root, "src/local.js"), "");
+  assert.deepEqual(await releaseTests(root, root, now, base), all);
+  assert.deepEqual(
+    await updateTests(root, now, { ...now, "package-lock.json": "changed" }),
+    all,
+  );
 });
 
 test("a new or removed dependency reaches short names through re-exports and fixture helpers", async (t) => {

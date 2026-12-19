@@ -73,8 +73,12 @@ metadata.
 Public pushes and pull requests run the credential-free checks in
 [checks.yml](../../../.github/workflows/checks.yml). The private build checks public main hourly. [Changed paths](build_scope.py)
 select the extension, service or website. Shared inputs trigger all three.
-Manual **Trusted Jobs build** creates a full candidate for the current main
-commit. A completed candidate is immutable. Use the latest release containing
+Manual **Trusted Jobs build** uses the same scope unless **full** is selected.
+The extension job compares with the most recent published extension, even
+when later candidates contain only a service or website. It uses the same
+test selector as a local update. An unknown base or changed shared build
+inputs require the full suite. Repeating a scoped run for a published
+revision skips it. A completed candidate is immutable. Use the latest release containing
 the desired asset. A service image includes its website. A separate `web.tar`
 allows a compatible website-only upgrade without Docker. The licensed package
 stays in a private Release and must match both lockfiles. Optional local corpus
