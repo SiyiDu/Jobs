@@ -8,6 +8,10 @@
 @import "@agile-avocation/ui-pro/css/components/kpi-group.css" layer(components);
 @import "@agile-avocation/ui-pro/css/components/empty-state.css" layer(components);
 
+/* Standalone releases build inside an ignored directory where automatic
+   discovery can otherwise treat dependency code as application markup. */
+@source not "../node_modules";
+
 /* A theme with a page gradient (glass) shows it behind the page. */
 body {
   background-image: var(--background-gradient, none);

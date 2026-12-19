@@ -4,6 +4,13 @@ import fs from "node:fs/promises";
 
 const output = new URL("../../jobs_radar/static/", import.meta.url);
 
+test("utility discovery keeps entry markup and excludes bundler internals", async () => {
+  const css = await fs.readFile(new URL("board.css", output), "utf8");
+  assert(css.includes(".m-0{") && css.includes(".font-sans{"));
+  // Tailwind once interpreted a Vite diagnostic label as a CSS declaration.
+  assert(!css.includes("{vite:html}"));
+});
+
 test("website entries pin every lazy import to the same immutable asset directory", async () => {
   const root = await fs.readFile(new URL("index.html", output), "utf8");
   const manage = await fs.readFile(new URL("manage/index.html", output), "utf8");
