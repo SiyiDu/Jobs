@@ -93,7 +93,6 @@ test("Workday numeric semantics reach both answer sources and preserve an explic
     operation: {},
     current: () => true,
     assertCurrent() {},
-    isChoice: () => false,
     leave() {
       assert.fail("the numeric question must still reach AI fallback");
     },

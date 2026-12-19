@@ -1,3 +1,4 @@
+import { isChoiceType } from "./field-input-type.js";
 import { JobsControlFields } from "./control-fields.js";
 import { isDraftField, documentField } from "./application-documents.js";
 import { shape } from "./automatic-field-policy.js";
@@ -26,7 +27,7 @@ export function handleAnswerWriteFailure(
           value,
       );
   if (
-    JobsControlFields.choiceTypes.includes(row.public.type) &&
+    isChoiceType(row.public.type) &&
     row.public.question === field.question &&
     (answerContextForRow(row).description || "") ===
       (field.description || "") &&
@@ -58,17 +59,7 @@ export function handleAnswerWriteFailure(
 // Capture a bounded batch from current controls, after reading exact choices.
 export async function prepareAnswerBatch(
   candidates,
-  {
-    book,
-    reader,
-    binding,
-    operation,
-    current,
-    assertCurrent,
-    isChoice,
-    leave,
-    note,
-  },
+  { book, reader, binding, operation, current, assertCurrent, leave, note },
 ) {
   let submitted = [];
   for (let row of candidates) {
@@ -85,7 +76,7 @@ export async function prepareAnswerBatch(
       row.public.options?.filter((option) => option.value && option.label) ||
       [];
     if (
-      isChoice(row) &&
+      isChoiceType(row.public.type) &&
       JobsControlFields.component(row.node) &&
       !observedChoices
     ) {
@@ -117,12 +108,12 @@ export async function prepareAnswerBatch(
     const search =
       !options.length &&
       ["combobox", "search-choice"].includes(row.public.type);
-    if (isChoice(row) && !options.length && !search) {
+    if (isChoiceType(row.public.type) && !options.length && !search) {
       note("auto_unhandled_control", row.node, "No exact options");
       leave(row, "No exact options");
       continue;
     }
-    if (isChoice(row)) {
+    if (isChoiceType(row.public.type)) {
       record.choiceAttempts ||= new Set();
       record.choiceAttempts.add(choicesKey(options));
     }

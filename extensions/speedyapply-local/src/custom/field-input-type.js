@@ -1,4 +1,15 @@
 import { fieldDescription } from "./field-description.js";
+const choiceTypes = Object.freeze([
+  "radio",
+  "yesno",
+  "custom-radio",
+  "select-one",
+  "select-multiple",
+  "combobox",
+  "search-choice",
+]);
+export const isChoiceType = (type) => choiceTypes.includes(type);
+
 // Keep numeric meaning separate from the native input type and its current value.
 export function fieldInputType(type = "text", context = {}) {
   if (!["text", "textarea"].includes(type)) return type;
@@ -116,6 +127,7 @@ export function fieldSemantics(
   platform,
   visible,
   rendered,
+  sectionLabel,
 ) {
   const description = fieldDescription(
     node,
@@ -126,7 +138,7 @@ export function fieldSemantics(
     rendered,
   );
   const section =
-    platform.section?.(node) ||
+    sectionLabel ||
     node
       .closest('section[aria-label],[role="region"][aria-label]')
       ?.getAttribute("aria-label")

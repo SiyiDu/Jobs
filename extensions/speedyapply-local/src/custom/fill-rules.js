@@ -1,8 +1,42 @@
 import { isDraftField } from "./application-documents.js";
 import { optionalBlank } from "./completion-issues.js";
-import { prepareAnswerBatch } from "./prepare-answers.js";
+import { JobsProfileAnswers } from "./profile-answers.js";
+import { JobsControlFields } from "./control-fields.js";
+import { isChoiceType } from "./field-input-type.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { shape } from "./automatic-field-policy.js";
+const hint = (result) => {
+  const value = result.profileAnswer,
+    optionSpec = result.optionSpec || value?.optionSpec,
+    answer = result.answer ?? value?.answer,
+    answers = value?.answers;
+  return {
+    ...(optionSpec ? { optionSpec } : {}),
+    ...(typeof answer === "string" && answer
+      ? { answer: optionSpec?.query ?? answer }
+      : {}),
+    ...(Array.isArray(answers) ? { answers } : {}),
+  };
+};
+const literal = (answer) =>
+  JobsProfileAnswers.literalSpec("known-answer", answer);
+const isCheckbox = (row) =>
+  ["checkbox", "custom-checkbox"].includes(row.public.type);
+// A rule answer in the form its control is written with.
+function ruleAnswer(row, result) {
+  if (isChoiceType(row.public.type))
+    return { specs: [result.optionSpec || literal(result.answer)] };
+  if (isCheckbox(row))
+    return /^(yes|no)$/i.test(result.answer)
+      ? { value: /^yes$/i.test(result.answer) }
+      : null;
+  if (row.dateParts) {
+    const date = JobsControlFields.calendarDate(result.answer);
+    return date ? { value: date.iso } : null;
+  }
+  return { value: result.answer };
+}
+
 export function fillRules({
   canFill,
   book,
@@ -16,14 +50,11 @@ export function fillRules({
   assertCurrent,
   current,
   binding,
-  hint,
   note,
   leave,
   omit,
-  ruleAnswer,
   operation,
   unchanged,
-  isChoice,
 }) {
   const open = (row) =>
     canFill(row.node, row.public) &&
@@ -187,19 +218,5 @@ export function fillRules({
     }
     return written;
   }
-  async function prepareSupplement(candidates) {
-    return prepareAnswerBatch(candidates, {
-      book,
-      reader,
-      binding,
-      operation,
-      current,
-      assertCurrent,
-      isChoice,
-      leave,
-      note,
-    });
-  }
-
-  return { fillByRules, unruled, prepareSupplement };
+  return { fillByRules, unruled };
 }

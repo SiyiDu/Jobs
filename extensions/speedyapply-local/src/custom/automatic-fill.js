@@ -1,13 +1,9 @@
 import { releaseLedger } from "./field-ledger.js";
 import { fillRules } from "./fill-rules.js";
-import { fillSupplement } from "./fill-supplement.js";
+import { fillSupplement, needsSupplement } from "./fill-supplement.js";
 import { observeFill } from "./fill-observer.js";
 import { resumeEmployment } from "./resume-employment.js";
-import {
-  isDraftField,
-  isTranscript,
-  wantsDocument,
-} from "./application-documents.js";
+import { isTranscript } from "./application-documents.js";
 import { optionalBlank } from "./completion-issues.js";
 import { humanVerification } from "./human-verification.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -36,7 +32,7 @@ import { JobsAnswerResolver } from "./answer-resolver.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsOperationContext } from "./operation-context.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
-import { JobsProfileAnswers } from "./profile-answers.js";
+
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
 import { restoreReview, finishRecovery } from "./recover-review.js";
@@ -67,11 +63,7 @@ export function initializeAutomaticFill(runtime) {
       latest = null;
     const note = (type, node, detail) =>
       JobsDiagnostics?.note(type, node, detail);
-    const isChoice = (row) =>
-      JobsControlFields.choiceTypes.includes(row.public.type);
     const needsReview = () => JobsAIReview.pending();
-    const supplement = (row) =>
-      JobsControlFields.needsAnswer({ ...row.public, required: true });
     const fieldKey = (root) =>
       JobsControlFields.create(document, () => root)
         .scan()
@@ -254,19 +246,6 @@ export function initializeAutomaticFill(runtime) {
     }
     // What a field's one decision offers its option reader later (before AI):
     // the spec (search terms, the rule that picks), the answer, several answers.
-    const hint = (result) => {
-      const value = result.profileAnswer,
-        optionSpec = result.optionSpec || value?.optionSpec,
-        answer = result.answer ?? value?.answer,
-        answers = value?.answers;
-      return {
-        ...(optionSpec ? { optionSpec } : {}),
-        ...(typeof answer === "string" && answer
-          ? { answer: optionSpec?.query ?? answer }
-          : {}),
-        ...(Array.isArray(answers) ? { answers } : {}),
-      };
-    };
     function navigateOnce(
       settled,
       {
@@ -348,23 +327,9 @@ export function initializeAutomaticFill(runtime) {
       const reader = createAttemptReader(root, controller.signal);
       const book = JobsFormPipeline.ledger(root);
       const canFill = automaticFillPolicy(root, reader, book);
-      // An optional omission is settled only while the field is optional.
-      // A later answer can make the same control required, even during review.
-      const pending = (row) => {
-        const record = book.peek(row.node);
-        return (
-          canFill(row.node, row.public) &&
-          (isTranscript(row)
-            ? !!profile.transcriptData?.transcriptBase64 &&
-              !!profile.transcriptData?.fileName &&
-              wantsDocument(row)
-            : isDraftField(row)
-              ? wantsDocument(row)
-              : supplement(row)) &&
-          !record?.card &&
-          (record?.state === "omitted" ? row.public.required : !record?.aiTried)
-        );
-      };
+      const pending = (row) =>
+        canFill(row.node, row.public) &&
+        needsSupplement(row, book.peek(row.node), profile);
       const operation = JobsOperationContext.create({
         root,
         profile,
@@ -396,10 +361,6 @@ export function initializeAutomaticFill(runtime) {
       let recognitionMs = 0;
       // The adapter already fetched the Profile; reuse this step's bound snapshot.
       const binding = () => operation.verify({ fresh: false });
-      const literal = (answer) =>
-        JobsProfileAnswers.literalSpec("known-answer", answer);
-      const isCheckbox = (row) =>
-        ["checkbox", "custom-checkbox"].includes(row.public.type);
       // A fill step can report what it could not complete (an upload never
       // confirmed). Rules, AI and review still run; the step never navigates.
       let hold = null;
@@ -457,20 +418,6 @@ export function initializeAutomaticFill(runtime) {
           live?.public.filled ? "already_filled" : "control_changed",
         );
         return null;
-      }
-      // A rule answer in the form its control is written with.
-      function ruleAnswer(row, result) {
-        if (isChoice(row))
-          return { specs: [result.optionSpec || literal(result.answer)] };
-        if (isCheckbox(row))
-          return /^(yes|no)$/i.test(result.answer)
-            ? { value: /^yes$/i.test(result.answer) }
-            : null;
-        if (row.dateParts) {
-          const date = JobsControlFields.calendarDate(result.answer);
-          return date ? { value: date.iso } : null;
-        }
-        return { value: result.answer };
       }
       const ready = () =>
         current() && reader.state({ review, next: action === "next" }).ready;
@@ -906,19 +853,16 @@ export function initializeAutomaticFill(runtime) {
           leave,
           operation,
           unchanged,
-          isChoice,
         };
-        const { fillByRules, unruled, prepareSupplement } = fillRules({
+        const { fillByRules, unruled } = fillRules({
           ...fields,
           resolveAnswers,
           onRecognized: (ms) => {
             recognitionMs += ms;
           },
-          hint,
           omit,
-          ruleAnswer,
         });
-        const { attachDocument, applySupplement } = fillSupplement({
+        const { attachTranscript, supplement } = fillSupplement({
           ...fields,
           drafts,
           onHold: (reason) => {
@@ -980,11 +924,7 @@ export function initializeAutomaticFill(runtime) {
             const candidates = settled.state.rows.filter(pending);
             const transcript = candidates.find(isTranscript);
             if (transcript) {
-              const expected = shape(transcript);
-              book.entry(transcript).aiTried = true;
-              await binding();
-              flow.move("writing");
-              await attachDocument(transcript, expected);
+              await attachTranscript(transcript);
               continue;
             }
             if (resolveAnswers && candidates.some(unruled)) {
@@ -993,11 +933,7 @@ export function initializeAutomaticFill(runtime) {
             }
             if (!rows.some(pending))
               note("auto_fields_discovered", null, String(candidates.length));
-            for (const row of candidates)
-              note("auto_gap_stable", row.node, row.public.type);
-            const submitted = await prepareSupplement(candidates);
-            if (!submitted.length) continue;
-            await applySupplement(submitted);
+            await supplement(candidates);
           }
           if (needsReview()) {
             // Review earlier drafts together with this step's unanswered questions.

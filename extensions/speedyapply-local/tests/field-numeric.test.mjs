@@ -58,7 +58,6 @@ test("numeric amount stays numeric through scan, first-pass rules and supplement
     operation: {},
     current: () => true,
     assertCurrent() {},
-    isChoice: () => false,
     leave() {
       assert.fail("numeric text input should be answerable");
     },
@@ -104,7 +103,6 @@ test("Breezy's text amount carries numeric semantics while period and prose ques
     operation: {},
     current: () => true,
     assertCurrent() {},
-    isChoice: () => false,
     leave() {
       assert.fail("amount must reach the chooser");
     },
@@ -158,7 +156,6 @@ test("Oracle extra-information single rates reach the first answer request as nu
     operation: {},
     current: () => true,
     assertCurrent() {},
-    isChoice: () => false,
     leave: assert.fail,
     note() {},
   });
@@ -201,7 +198,6 @@ test("Oracle relocation length reaches the first answer request with a whole-num
     operation: {},
     current: () => true,
     assertCurrent() {},
-    isChoice: () => false,
     leave: assert.fail,
     note() {},
   });
@@ -469,7 +465,6 @@ test("JazzHR questionnaire amounts reach the chooser as numbers before submissio
     operation: {},
     current: () => true,
     assertCurrent() {},
-    isChoice: () => false,
     leave() {
       assert.fail();
     },

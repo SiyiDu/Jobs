@@ -1,3 +1,4 @@
+import { isChoiceType } from "./field-input-type.js";
 import { answered } from "./field-ledger.js";
 import { answerContextForRow } from "./field-description.js";
 import { JobsDiagnostics } from "./diagnostics.js";
@@ -90,7 +91,7 @@ export function initializeAnswerMemory(page) {
         disposers = [];
       const isChoice = (row) =>
         ["checkbox", "custom-checkbox"].includes(row.public.type) ||
-        JobsControlFields.choiceTypes.includes(row.public.type);
+        isChoiceType(row.public.type);
       let active = true;
       const key = (record) =>
         JSON.stringify(

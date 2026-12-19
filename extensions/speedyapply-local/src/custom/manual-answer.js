@@ -1,3 +1,4 @@
+import { isChoiceType } from "./field-input-type.js";
 import { ledgerFor } from "./field-ledger.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
@@ -41,7 +42,7 @@ export function initializeManualAnswer() {
           ? reader.scan().filter((row) => parent.contains(row.node))
           : [];
         const row = matches.length === 1 ? matches[0] : null;
-        if (row && JobsControlFields.choiceTypes.includes(row.public.type)) {
+        if (row && isChoiceType(row.public.type)) {
           parentQuestion = row.public.question;
           parentAnswer = reader.response(row)?.response || null;
           const selected = parentAnswer

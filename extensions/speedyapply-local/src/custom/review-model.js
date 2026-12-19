@@ -1,3 +1,4 @@
+import { isChoiceType } from "./field-input-type.js";
 import { ledgerFor, fieldDecision } from "./field-ledger.js";
 import { requirementParts } from "./field-description.js";
 import { stableStringify } from "./stable-value.js";
@@ -121,7 +122,7 @@ export function reviewModel(
         record &&
         !unchanged &&
         !incomplete &&
-        JobsControlFields.choiceTypes.includes(row.public.type) &&
+        isChoiceType(row.public.type) &&
         !item.reconfirm &&
         !item.answerOrigin;
       item.responseChanged = !unchanged;
@@ -191,7 +192,7 @@ export function reviewModel(
           options = row.public.options?.filter(
             (option) => option.value && option.label,
           );
-        if (JobsControlFields.choiceTypes.includes(kind) && options?.length)
+        if (isChoiceType(kind) && options?.length)
           editor = {
             kind:
               kind === "select-multiple"
@@ -202,10 +203,7 @@ export function reviewModel(
             options: withChinese(options, item.optionsZh),
             value: kind === "search-choice" ? row.raw[0] || "" : row.raw,
           };
-        else if (
-          JobsControlFields.choiceTypes.includes(kind) &&
-          reader.readOptions
-        )
+        else if (isChoiceType(kind) && reader.readOptions)
           editor = { kind: "options", value: "" };
         else if (["checkbox", "custom-checkbox"].includes(kind))
           editor = {

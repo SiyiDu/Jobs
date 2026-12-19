@@ -8,13 +8,34 @@ import {
 import { jobsPdfFileFromBase64, uploadPdf } from "./pdf-upload.js";
 import { requestAnswerBatch } from "./request-answers.js";
 import { searchAnswerSpec } from "./search-answer.js";
-import { handleAnswerWriteFailure } from "./prepare-answers.js";
+import { isChoiceType } from "./field-input-type.js";
+import { JobsControlFields } from "./control-fields.js";
+import {
+  prepareAnswerBatch,
+  handleAnswerWriteFailure,
+} from "./prepare-answers.js";
 import { captureFormDocument } from "./form-context.js";
 import { JobsOperator } from "./operator-state.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { shape, answerNeedsReview } from "./automatic-field-policy.js";
+
+// An omitted field becomes eligible again if another answer makes it required.
+export function needsSupplement(row, record, profile) {
+  const requested = isTranscript(row)
+    ? !!profile.transcriptData?.transcriptBase64 &&
+      !!profile.transcriptData?.fileName &&
+      wantsDocument(row)
+    : isDraftField(row)
+      ? wantsDocument(row)
+      : JobsControlFields.needsAnswer({ ...row.public, required: true });
+  return (
+    requested &&
+    !record?.card &&
+    (record?.state === "omitted" ? row.public.required : !record?.aiTried)
+  );
+}
 export function fillSupplement({
   profile,
   current,
@@ -32,7 +53,6 @@ export function fillSupplement({
   binding,
   unchanged,
   leave,
-  isChoice,
   canFill,
   toCard,
 }) {
@@ -219,7 +239,10 @@ export function fillSupplement({
         leave(row, "answer_missing");
         continue;
       }
-      if (isChoice(row) && previous.field.type !== "search-choice") {
+      if (
+        isChoiceType(row.public.type) &&
+        previous.field.type !== "search-choice"
+      ) {
         const values =
           row.public.type === "select-multiple" ? answer.value : [answer.value];
         if (
@@ -367,5 +390,27 @@ export function fillSupplement({
     assertCurrent();
   }
 
-  return { attachDocument, applySupplement };
+  async function attachTranscript(row) {
+    const expected = shape(row);
+    book.entry(row).aiTried = true;
+    await binding();
+    flow.move("writing");
+    await attachDocument(row, expected);
+  }
+  async function supplement(candidates) {
+    for (const row of candidates)
+      note("auto_gap_stable", row.node, row.public.type);
+    const submitted = await prepareAnswerBatch(candidates, {
+      book,
+      reader,
+      binding,
+      operation,
+      current,
+      assertCurrent,
+      leave,
+      note,
+    });
+    if (submitted.length) await applySupplement(submitted);
+  }
+  return { attachTranscript, supplement };
 }
