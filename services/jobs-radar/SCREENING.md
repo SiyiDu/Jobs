@@ -212,6 +212,8 @@ applicant information or historical outcomes are sent. The two questions cover
 - Development requirements. General development accepts normal CS knowledge and
   programming projects. Specialized development requires prior expertise. Named
   tools, a team name and preferences alone do not imply specialization.
+  Cited research as the main duty overrides a conflicting development label
+  in both the ranking and the displayed classification.
 - Hiring scope. A shared intake or later team match is pooled. A specific hiring
   team is team-specific. Unclear scope stays unknown. This never affects rank.
 
