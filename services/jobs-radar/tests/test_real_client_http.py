@@ -145,8 +145,7 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
             calls.append(data)
             # The provider replies with one object per requested fieldId.
             result = {'answers': {f['fieldId']: {'value':'I enjoy building reliable services.',
-                            'questionZh':'为什么对这个机会感兴趣？','answerZh':'我喜欢构建可靠的服务。',
-                            'kind':'draft','reasonZh':'开放式动机草稿。','jobSpecific':True,'signingDate':False} for f in data['fields']}}
+                            'kind':'draft','reason':'Motivation draft.','jobSpecific':True,'signingDate':False} for f in data['fields']}}
             class Response:
                 status_code = 200
                 headers = {}
@@ -170,7 +169,7 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
             row = status['result']['answers'][0]
             assert row['kind'] == 'draft', row
             assert row['value'] == 'I enjoy building reliable services.'
-            assert row['reasonZh'] and row['questionZh']
+            assert row['reason']=='Motivation draft.' and not row['questionZh'] and not row['answerZh']
             assert row['binding']['profileId'] == rows[name]['body']['profileId']
         else:
             assert status['result']['text'] == 'I enjoy building reliable services.'
@@ -229,7 +228,9 @@ def test_review_translation_reuses_the_original_question_and_never_answers_again
         if 'q1' in question_translation.remembered(store, fields): break
         time.sleep(.01)
     cached = request(client, answer | {'body':answer['body'] | {'requestId':str(uuid.uuid4())}}).json()['result']['answers']
-    assert cached[1]['answerZh'] == '是' and 'translationJob' not in cached[1]
+    assert not cached[1]['answerZh']
+    cached_review = review['body'] | {'fieldIds':['q1'], 'requestId':cached[1]['translationJob']}
+    assert request(client, review | {'body':cached_review}).json()['translations']['q1']['answerZh']=='是'
     assert cached[2]['translationJob'] != first.json()['requestId']
     assert not any(kind == 'translate' for kind, _ in provider.calls[3:])
     provider.fail = 'translate'

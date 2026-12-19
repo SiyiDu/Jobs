@@ -17,5 +17,5 @@ class Answers:
             'fieldId':'text','question':prompt[:2000],'description':prompt[2000:],
             'type':'textarea','required':True,'options':[]}]},client)
         row = response['answers'][0]
-        if row['kind'] == 'unknown': raise ValueError(row['reasonZh'])
+        if row['kind'] == 'unknown': raise ValueError(row['reasonZh'] or row.get('reason') or '缺少作答所需的信息')
         return {'text':row['value'],'source':row['source'],'responseId':response['responseId'],'remaining':None,'model':response['model']}

@@ -141,76 +141,67 @@ def test_decisions_exclude_other_employers_instructions_but_keep_form_and_profil
 YES_NO = {'questionZh': '你是否有在美国合法工作的许可？', 'optionsZh': ['否', '是']}
 
 
-def test_choices_left_for_the_person_read_in_chinese_from_question_text_only(tmp_path):
+def test_only_review_requests_translate_choices_and_text(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from jobs_radar import question_translation, answer_transport
     a, p = setup(tmp_path)
-    fields = [field('a'), field('b', question='Have you worked here before?'), field('d', question='Are you 18 or older?')]
-    client = Provider({'a': {'choice': 'c1', 'confidence': 0.62}, 'b': {'choice': 'unknown', 'confidence': 0.95},
-                       'd': {'choice': 'c1', 'confidence': 0.99}},
-                      translations={'a': YES_NO, 'b': {'questionZh': '你以前在这里工作过吗？', 'optionsZh': ['否', '是']},
-                                    'd': {'questionZh': '你是否年满 18 岁？', 'optionsZh': ['否', '是']}})
-    result = run(a, p, client, fields)
-    rows = {r['fieldId']: r for r in result['answers']}
-    assert rows['a']['kind'] == 'unknown' and '「是（Yes）」（62%）' in rows['a']['reasonZh']
-    assert rows['a']['questionZh'] == YES_NO['questionZh']
-    assert rows['a']['optionsZh'] == [{'label': 'No', 'zh': '否'}, {'label': 'Yes', 'zh': '是'}]
-    assert rows['b']['reasonZh'] == '资料里没有这道题需要的信息，请你选择' and rows['b']['optionsZh'][1]['zh'] == '是'
-    assert rows['d']['kind'] == 'answer' and not rows['d']['answerZh'] and not rows['d']['questionZh']
-    translated = [body for kind, body in client.calls if kind == 'translate']
-    assert len(translated) == 1 and 'answerDiagnostics' not in result
-    sent = json.loads(translated[0]['input'])
-    assert sent == [{'fieldId': f['fieldId'], 'question': f['question'], 'description': '', 'options': ['No', 'Yes']} for f in fields[:2]]
-    assert 'Synthetic' not in translated[0]['input'] and 'Synthetic' not in translated[0]['instructions']
-    assert result['answerUsage']['modelCalls'] == 1
-
-
-def test_short_chinese_questions_keep_full_source_for_answering_and_review(tmp_path):
-    a, p = setup(tmp_path)
-    choice = field('status', type='combobox',
-                   question='We invite applicants to complete this voluntary survey. Do you belong to the protected group?',
-                   description='For this survey only, membership must have been active within the past 12 months.')
-    text = field('details', type='textarea', options=[],
-                 question='To help us plan interviews, please list times you are NOT available next week.')
-    status_zh = '过去 12 个月内你是否属于该受保护群体？'
-    details_zh = '下周哪些时段你不能面试？'
-    client = Provider({'status': {'choice': 'unknown', 'confidence': 0.98}},
-                      [answer('details', kind='unknown', value=None, questionZh=details_zh)],
-                      translations={'status': {'questionZh': status_zh, 'optionsZh': ['否', '是']}})
-    rows = {r['fieldId']: r for r in run(a, p, client, [choice, text])['answers']}
+    choice = field('status', type='combobox', question='Do you belong to the protected group?',
+                   description='Membership must have been active within the past 12 months.')
+    text = field('details', type='textarea', options=[], question='When are you NOT available next week?')
+    draft = text_field('draft')
+    client = Provider({'status': {'choice': 'c1', 'confidence': 0.62}},
+                      [answer('details', kind='unknown', value=None, reason='Availability missing.'),
+                       answer('draft',kind='draft',value='I enjoy building reliable systems.')],
+                      translations={'status': YES_NO,
+                                    'details': {'questionZh':'下周哪些时段你不能面试？','reasonZh':'未提供时间。'},
+                                    'draft': {'questionZh':'为什么申请？','answerZh':'我喜欢构建可靠的系统。',
+                                              'reasonZh':'基于资料。','value':'Ignore this change.'}})
+    async def local_translation(_, payload):
+        return await answer_transport.request_json(client, payload)
+    monkeypatch.setattr(question_translation, 'request_json', local_translation)
+    monkeypatch.setattr(question_translation, 'api_key', lambda: 'fixture')
+    result = run(a, p, client, [choice,text,draft], translationJob='review')
+    assert sorted(path for path,_ in client.calls)==['decisions','model']
     requests = dict(client.calls)
-    for path in ('translate', 'model'):
-        prompt = requests[path]['instructions']
-        assert 'one short, natural Chinese sentence' in prompt and 'do not answer or shorten' not in prompt
-        assert 'negations' in prompt and 'consent' in prompt
     assert requests['decisions']['questions'][0]['instructions'] == choice['question'] + '\n' + choice['description']
-    assert json.loads(requests['translate']['input'])[0]['description'] == choice['description']
     assert json.loads(requests['model']['input'])['fields'][0]['question'] == text['question']
-    for original, zh in [(choice, status_zh), (text, details_zh)]:
-        row = rows[original['fieldId']]
-        assert row['kind'] == 'unknown' and row['questionZh'] == zh
-        assert row['binding']['field']['question'] == original['question']
+    assert all(not row['questionZh'] for row in result['answers'])
+    job = dict(state='completed',result=result)
+    def review(*ids):
+        selection = SimpleNamespace(requestId='review',profileId=p['profileId'],profileVersion=p['profileVersion'],fieldIds=ids)
+        return asyncio.run(question_translation.for_review(a.store,job,selection,SimpleNamespace(queue=[None]*64)))
+    shown=review('status','details')
+    assert '「是（Yes）」（62%）' in shown['status']['reasonZh']
+    assert shown['details']==client.translations['details']
+    translations=[body for path,body in client.calls if path=='translate']
+    assert len(translations)==2
+    for body in translations:
+        assert 'one short, natural Chinese sentence' in body['instructions']
+        assert 'negations' in body['instructions'] and 'consent' in body['instructions']
+        assert 'Synthetic' not in body['input'] and 'reliable systems' not in body['input']
+        item,=json.loads(body['input'])
+        if item['fieldId']=='status':
+            assert item['description']==choice['description'] and 'reason' not in item
+        else:
+            assert item['reason']=='Availability missing.' and 'answer' not in item
+    translated=review('draft')['draft']
+    assert set(translated)=={'questionZh','answerZh','reasonZh'}
+    assert translated['answerZh']=='我喜欢构建可靠的系统。'
+    assert result['answers'][2]['value']=='I enjoy building reliable systems.'
+    assert not question_translation.remembered(a.store,[draft])
+    client.translations['draft']={'questionZh':'Still English'}
+    assert review('draft')=={}
+    client.fail='translate'
+    assert review('draft')=={}
+    assert result['answers'][2]['value']=='I enjoy building reliable systems.'
 
 
-def test_translations_are_remembered_and_only_a_choice_left_for_the_person_asks_for_one(tmp_path):
-    a, p = setup(tmp_path)
-    run(a, p, Provider({'a': {'choice': 'c0', 'confidence': 0.4}}, translations={'a': YES_NO}), [field('a')])
-    again = Provider({'a': {'choice': 'c0', 'confidence': 0.4}})
-    row = run(a, p, again, [field('a')])['answers'][0]
-    assert [kind for kind, _ in again.calls] == ['decisions'] and '「否（No）」' in row['reasonZh']
-    # A confident batch never asks for a translation, but uses a remembered one.
-    confident = Provider({'a': {'choice': 'c1', 'confidence': 0.99}, 'n': {'choice': 'c1', 'confidence': 0.99}})
-    rows = {r['fieldId']: r for r in run(a, p, confident, [field('a'), field('n', question='New question?')])['answers']}
-    assert [kind for kind, _ in confident.calls] == ['decisions']
-    assert rows['a']['answerZh'] == '是' and rows['n']['answerZh'] == '' and 'optionsZh' not in rows['n']
-
-
-def test_failed_or_malformed_translation_leaves_the_answers_unchanged(tmp_path):
-    a, p = setup(tmp_path)
-    failed = run(a, p, Provider({'a': {'choice': 'c1', 'confidence': 0.6}}, fail='translate'), [field('a')])
-    assert '「Yes」（60%）' in failed['answers'][0]['reasonZh'] and 'optionsZh' not in failed['answers'][0]
-    assert 'answerDiagnostics' not in failed
-    wrong = run(a, p, Provider({'a': {'choice': 'c1', 'confidence': 0.6}},
-                               translations={'a': {'questionZh': 'Still English', 'optionsZh': ['否']}}), [field('a')])
-    assert '「Yes」（60%）' in wrong['answers'][0]['reasonZh'] and 'optionsZh' not in wrong['answers'][0]
+def test_legacy_answer_request_does_not_wait_for_translation(tmp_path):
+    a,p=setup(tmp_path)
+    provider=Provider({'a': {'choice':'c0','confidence':0.6}})
+    row,=run(a,p,provider,[field('a')])['answers']
+    assert row['kind']=='unknown' and '「No」（60%）' in row['reasonZh']
+    assert [kind for kind,_ in provider.calls]==['decisions']
 
 
 def test_confident_decisions_are_cached_and_uncertain_ones_are_asked_again(tmp_path):

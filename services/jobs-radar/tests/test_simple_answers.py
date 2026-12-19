@@ -27,7 +27,7 @@ def keyed(rows):
     return {r['fieldId']:{k:v for k,v in r.items() if k!='fieldId'} for r in rows}
 
 def answer(fid='eligible', **patch):
-    return dict(fieldId=fid,kind='answer',value='y',questionZh='是否有工作许可',answerZh='是',reasonZh='根据当前资料',jobSpecific=False,signingDate=False)|patch
+    return dict(fieldId=fid,kind='answer',value='y',reason='Based on the profile.',jobSpecific=False,signingDate=False)|patch
 
 def run(a,p,client=None,fields=None,**patch):
     return asyncio.run(Answers(a.store).generate({**p,'answerProtocol':3,'fields':fields or [field()],**patch},client))
@@ -65,23 +65,37 @@ def test_writing_conditions_reach_draft_review_separately_from_missing_facts(tmp
     doc=dict(version=1,title='Application',truncated=False,fields=fields,
              text='Write without AI assistance. Limit each response to 50 words. [field:interest] [field:date]')
     client=Client([
-        answer('interest',kind='draft',value='I would like to use Python.',questionZh='想使用什么技能？',
-               answerZh='想使用 Python。',reasonZh='资料列有 Python，提交时要求独立撰写。',jobSpecific=True),
-        answer('date',kind='unknown',value=None,questionZh='文章何时发表？',answerZh='',reasonZh='缺少发表日期')])
+        answer('interest',kind='draft',value='I would like to use Python.',reason='Python is listed. Independent writing required.',jobSpecific=True),
+        answer('date',kind='unknown',value=None,reason='Missing publication date.')])
     draft,missing=run(a,p,client,fields,formDocument=doc)['answers']
     request,=client.calls
     data=json.loads(request['input'])
     assert data['formDocument']['text']==doc['text'] and 'Python' in data['profile']
     assert 'return a draft whenever the facts support it' in request['instructions']
     assert 'restrictions on writing assistance as submission conditions' in request['instructions']
-    assert draft['kind']=='draft' and draft['source']=='suggestion' and '独立撰写' in draft['reasonZh']
-    assert missing['kind']=='unknown' and missing['value'] is None and missing['reasonZh']=='缺少发表日期'
+    assert draft['kind']=='draft' and draft['source']=='suggestion' and 'Independent writing required' in draft['reason']
+    assert missing['kind']=='unknown' and missing['value'] is None and missing['reason']=='Missing publication date.'
 
-def test_isolated_failure_and_unknown_have_chinese(tmp_path):
+def test_failure_is_isolated_from_answer_and_unknown(tmp_path):
     a,p=setup(tmp_path)
-    result=run(a,p,Client([answer('one'),answer('two',value='invented'),answer('three',kind='unknown',value=None,reasonZh='资料缺少此项')]),[field(x) for x in ['one','two','three']])
+    result=run(a,p,Client([answer('one'),answer('two',value='invented'),answer('three',kind='unknown',value=None,reason='Missing information.')]),[field(x) for x in ['one','two','three']])
     rows=result['answers']; assert [r['kind'] for r in rows]==['answer','unknown','unknown']
-    assert all(r['reasonZh'] for r in rows) and result['answerUsage']['modelCalls']==1
+    assert all(r['reasonZh'] or r.get('reason') for r in rows) and result['answerUsage']['modelCalls']==1
+
+def test_answer_model_has_only_form_language_output_and_rejects_translated_prose(tmp_path):
+    a,p=setup(tmp_path)
+    fields=[field(fid,type='text',options=[],question='How long can you relocate?') for fid in ('bad','good')]
+    client=Client([answer('bad',value='长期；可按岗位需要搬迁。'),answer('good',value='Two years.')])
+    bad,good=run(a,p,client,fields,answerProtocol=4,translationJob='review')['answers']
+    request,=client.calls
+    assert 'Chinese' not in request['instructions'] and 'Zh' not in request['instructions']
+    properties=request['text']['format']['schema']['properties']['answers']['properties']['good']['properties']
+    assert set(properties)=={'kind','value','reason','jobSpecific','signingDate'}
+    assert bad['interruptionReason']=='answer_invalid' and bad['value'] is None
+    assert good['value']=='Two years.' and good['translationJob']=='review'
+    native=field('name',type='text',options=[],question='Native name')
+    assert checked(answer('name',value='李明'),native,'fixture',1,set(),'2026-12-18',sources='Native name: 李明')['value']=='李明'
+
 
 def test_cache_scope_profile_memory_and_job(tmp_path):
     a,p=setup(tmp_path);c=Client([answer()]); url='https://jobs.ashbyhq.com/example/11111111-1111-1111-1111-111111111111/application'

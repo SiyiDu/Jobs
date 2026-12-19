@@ -2,11 +2,11 @@
 import asyncio
 import json
 import re
+import sqlite3
 import time
 import uuid
 from datetime import date, datetime, timezone
 import httpx
-import sqlite3
 from . import answer_changes, ai_answers, decision_answers, question_translation, question_tree
 from .answer_timing import database, bookkeeping, outside, add
 from .answer_cache import AnswerCache, digest, form_evidence
@@ -107,35 +107,6 @@ class SimpleAnswers:
                     usage['cacheHits'] += 1
                 else: pending.append(field)
             return fingerprints
-        async def chinese(active, decision_rows):
-            # A new client requests missing wording only for the review it shows.
-            # Older clients still receive unresolved required choices in Chinese.
-            job_id = payload.get('translationJob')
-            shown, requested = [], set()
-            for field in fields:
-                row = answers[field['fieldId']]
-                if row.get('interruptionReason') or row.get('optionsZh') or not question_translation.translatable(field):
-                    continue
-                if row['kind'] == 'unknown' and field['required']:
-                    if active and not job_id:
-                        requested.add(field['fieldId'])
-                elif row.get('source') != 'decision':
-                    continue
-                shown.append(field)
-            if not shown: return
-            try:
-                texts = await question_translation.translate(active, self.store, shown, requested=requested)
-            except (ValueError,sqlite3.Error) as error:
-                record_failure(error,rid,'translation'); return
-            for field in shown:
-                text, row = texts.get(field['fieldId']), answers[field['fieldId']]
-                lean = decision_answers.leaning(decision_rows.get(field['fieldId']),field)
-                hint = [field['options'].index(lean[0]), lean[1]] if lean else None
-                if text:
-                    row.update(question_translation.display(row, text, hint))
-                elif job_id:
-                    row['translationJob'] = job_id
-                    if hint: row['translationHint'] = hint
         async def run(active):
             decision_rows = {}
             fingerprints = await prepare(active)
@@ -165,7 +136,7 @@ class SimpleAnswers:
                     dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                     for field in modeled:
                         raw = generated.get(field['fieldId'])
-                        answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)
+                        answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today,sources=sources) if raw else unavailable(field,failure)
                 async def decide():
                     if not decided: return
                     rows = None
@@ -196,14 +167,23 @@ class SimpleAnswers:
                             answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
                                 answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
                 await bookkeeping(cache.store_entries,[cache.entry(f,job,answers[f['fieldId']],fingerprints[f['fieldId']]) for f in pending])
-            # Review references belong to this request, never to the answer cache.
-            # Keep the final saved-answer check after any legacy translation wait.
-            await chinese(active, decision_rows)
             outdated = set(await database(memory.outdated,fields,exact,fingerprints))
             for field in fields:
                 if field['fieldId'] in outdated:
                     answers[field['fieldId']] = result(field,pid,version,interruptionReason='saved_answer_changed',
                         questionZh=answers[field['fieldId']].get('questionZh',''),reasonZh='这道题参考的已存回答刚刚改变，请重试此题')
+            # The review asks for display text only when it becomes visible.
+            # Never put a request-specific reference in the answer cache.
+            if job_id := payload.get('translationJob'):
+                for field in fields:
+                    fid = field['fieldId']
+                    row = answers[fid]
+                    if row.get('optionsZh') or row.get('questionZh'):
+                        continue
+                    row['translationJob'] = job_id
+                    lean = decision_answers.leaning(decision_rows.get(fid), field)
+                    if lean:
+                        row['translationHint'] = [field['options'].index(lean[0]), lean[1]]
             rows = [answers[f['fieldId']] for f in fields]
             return {'answers':rows,'responseId':rid,'model':MODEL,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
         try:
