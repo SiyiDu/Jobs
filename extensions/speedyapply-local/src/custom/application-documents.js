@@ -109,6 +109,7 @@ export function documentField(row, field) {
     return {
       ...field,
       type: "textarea",
+      documentDraft: true,
       question: [
         "Decide from the employer request and instructions what this upload needs.",
         "Only draft a new applicant-authored one-page PDF if it can fully satisfy the request using real Profile facts and the requested number of entries.",
@@ -126,6 +127,7 @@ export function documentField(row, field) {
   return {
     ...field,
     type: "textarea",
+    documentDraft: true,
     question: [
       "Cover letter for this specific job. Draft the complete letter in the form language, ready to send.",
       "Connect one or two concrete experiences from the applicant's Profile to the role. Use only known facts. No placeholders, Markdown, commentary or address block.",

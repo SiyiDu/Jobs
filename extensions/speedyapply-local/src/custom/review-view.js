@@ -8,6 +8,7 @@ import {
   releaseReviewControls,
 } from "./review-components.js";
 import { stableStringify } from "./stable-value.js";
+import { draftSources } from "./draft-sources.js";
 import { calendarDate } from "./calendar-date.js";
 import {
   completionIssueLabel,
@@ -599,6 +600,20 @@ export function createReviewView({
       description.textContent = row.description || "";
       description.hidden = !row.description;
       item.querySelector(".answer").textContent = row.answer;
+      item.querySelector(".draft-sources")?.remove();
+      if (row.sourceUrls?.length) {
+        const links = document.createElement("div");
+        links.className = "draft-sources";
+        for (const { href, label } of draftSources(row.sourceUrls)) {
+          const link = document.createElement("a");
+          link.href = href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = label;
+          links.append(link, " ");
+        }
+        item.querySelector(".item").after(links);
+      }
       item.title = row.originalQuestion || row.question;
       const source = item.querySelector(".source");
       source.textContent = row.source;

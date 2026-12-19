@@ -96,13 +96,17 @@ test("usage metrics allow only bounded integers and never carry private payloads
     }),
     { answerUsage: usage },
   );
+  const mixed = { fieldCount: 2, cacheHits: 0, modelFields: 2, modelCalls: 3 };
+  assert.deepEqual(historyEventMetrics("auto_answer_batch", mixed), {
+    answerUsage: mixed,
+  });
   for (const invalid of [
     null,
     "{broken",
     {},
     { ...usage, cacheHits: true },
     { ...usage, fieldCount: 31 },
-    { ...usage, modelCalls: 3 },
+    { ...usage, modelCalls: 4 },
     { ...usage, modelFields: 1 },
     { unavailable: true, answer: "PRIVATE" },
   ])

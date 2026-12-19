@@ -34,6 +34,32 @@ function fixture(t, act) {
   };
 }
 
+test("draft sources are separate safe links and disappear after an edit", (t) => {
+  const act = async () => ({ ok: true });
+  const h = fixture(t, act);
+  const row = {
+    id: "summary-0",
+    question: "Why?",
+    answer: "A draft",
+    reviewState: "pending",
+    source: "提交前核对的草稿",
+  };
+  const sourceUrls = [
+    "https://example.org/product",
+    "javascript:alert(1)",
+    "https://user@example.org",
+    "not a URL",
+  ];
+  h.view.show({ ...h.data, items: [{ ...row, sourceUrls }] }, act);
+  const links = h.shadow().querySelectorAll(".draft-sources a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, sourceUrls[0]);
+  assert.equal(links[0].rel, "noopener noreferrer");
+  assert.equal(h.shadow().querySelector(".answer").textContent, row.answer);
+  h.view.show({ ...h.data, items: [{ ...row, answer: "Edited" }] }, act);
+  assert.equal(h.shadow().querySelector(".draft-sources"), null);
+});
+
 test("a rejected confirmation response shows the error and releases the grey button", async (t) => {
   let calls = 0;
   const h = fixture(t, async () => {

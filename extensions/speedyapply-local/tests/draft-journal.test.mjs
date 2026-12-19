@@ -71,12 +71,15 @@ test("checklist uses current retained values and flushes a user correction befor
       options: [],
     },
     row,
+    { value: "A draft", sourceUrls: ["https://example.org/product"] },
   );
   const before = await checklist.read();
+  assert.deepEqual(before.items[0].sourceUrls, ["https://example.org/product"]);
   node.value = "User correction";
   node.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   await assert.rejects(checklist.approve(before.revision), /草稿已改变/);
   assert.equal((await checklist.read()).items[0].answer, "User correction");
+  assert.equal((await checklist.read()).items[0].sourceUrls, undefined);
   checklist.dispose();
   dom.window.close();
 });

@@ -33,6 +33,10 @@ export function updateDraftJournal(current, changes) {
         throw Error("Invalid draft translation");
       translations[name] = row[name];
     }
+    if (Array.isArray(row.sourceUrls) && row.sourceUrls.length)
+      translations.sourceUrls = row.sourceUrls
+        .filter((url) => typeof url === "string" && url.length <= 2048)
+        .slice(0, 5);
     items.set(row.key, {
       key: row.key,
       question: row.question,

@@ -44,7 +44,7 @@ const fixtureImports = [
   ["icims-progress", null],
   ["retained-form-errors", "trackRetainedErrors"],
   [
-    "application-sender application-steps completion-issues icims-entry phenom-entry successfactors-entry ultipro-account panel-availability",
+    "application-sender application-steps draft-sources completion-issues icims-entry phenom-entry successfactors-entry ultipro-account panel-availability",
     null,
   ],
   [

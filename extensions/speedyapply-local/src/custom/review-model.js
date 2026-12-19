@@ -338,6 +338,7 @@ export function reviewModel(
         originalQuestion: item.question,
         answer: item.answerZh || item.answer,
         reason: item.reasonZh || "",
+        ...(item.sourceUrls?.length ? { sourceUrls: item.sourceUrls } : {}),
         source: "提交前核对的草稿",
         reviewState: "pending",
         error: "",

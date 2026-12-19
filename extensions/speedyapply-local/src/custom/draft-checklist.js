@@ -61,6 +61,9 @@ export function createDraftChecklist(root, reader, send = request) {
           ...(item.openDraft && current?.response === item.answer
             ? { openDraft: true }
             : {}),
+          ...(item.sourceUrls?.length && current?.response === item.answer
+            ? { sourceUrls: item.sourceUrls }
+            : {}),
           ...(item.questionZh ? { questionZh: item.questionZh } : {}),
           ...(item.translation && current?.response === item.answer
             ? { translation: item.translation }
@@ -114,6 +117,10 @@ export function createDraftChecklist(root, reader, send = request) {
               answer: answer.value,
             }
           : { answer: written }),
+        sourceUrls:
+          field.type === "file" || answer.value?.trim() === written
+            ? answer.sourceUrls
+            : undefined,
         questionZh: answer.questionZh,
         answerZh: answer.answerZh,
         reasonZh: answer.reasonZh || answer.reason,

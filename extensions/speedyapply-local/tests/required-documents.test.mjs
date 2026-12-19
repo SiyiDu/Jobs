@@ -184,6 +184,7 @@ test("Workday drafts only the required supplemental letter and waits for its own
     h.calls[0].fields[0].question,
     /Cover letter for this specific job/,
   );
+  assert.equal(h.calls[0].fields[0].documentDraft, true);
   assert.equal(h.calls[0].documentUploads[0].title, "Cover Letter");
   assert.equal(
     fields().find((row) => row.node === input).public.completion,

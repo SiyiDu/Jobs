@@ -47,7 +47,7 @@ export function historyEventMetrics(type, detail) {
         (key) =>
           Number.isInteger(value[key]) &&
           value[key] >= 0 &&
-          value[key] <= (key === "modelCalls" ? 2 : 30),
+          value[key] <= (key === "modelCalls" ? 3 : 30),
       ) &&
       value.fieldCount > 0 &&
       value.cacheHits + value.modelFields <= value.fieldCount &&

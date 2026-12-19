@@ -25,6 +25,7 @@ import {
 } from "@heroui/react";
 import { EmptyState } from "@agile-avocation/ui-pro";
 import { createConsoleController } from "./console-controller.js";
+import { draftSources } from "./draft-sources.js";
 import { calendarDate } from "./calendar-date.js";
 import {
   answerable,
@@ -417,6 +418,17 @@ function Question({
           )
         )}
       </div>
+      {draftSources(item.sourceUrls).map(({ href, label }) => (
+        <a
+          key={href}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline"
+        >
+          {label}
+        </a>
+      ))}
       {item.reason && <p className="console-reason">{item.reason}</p>}
       {active &&
         item.editor &&
