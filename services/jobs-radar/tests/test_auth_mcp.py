@@ -184,3 +184,31 @@ def test_consent_post_bounds_form_before_database_write(tmp_path):
         assert client.post('/consent?request=missing',content='csrf=x&csrf=y',headers=headers).status_code==400
         assert client.post('/consent?request=missing',json={'csrf':'x'},headers={'origin':ORIGIN}).status_code==415
         assert client.post('/consent?request=missing',content='unread',headers={'origin':'https://other.test'}).status_code==403
+
+
+def test_browser_mode_preserves_tool_and_http_contracts(tmp_path, monkeypatch):
+    import asyncio
+    from jobs_radar import browser_control
+
+    store = Store(tmp_path / 'modes.sqlite')
+    core = set("""
+        search_jobs list_board_jobs get_jobs get_status get_company_directions set_company_direction
+        get_profiles record_profile_answers update_profile_facts list_application_states
+        change_application_record update_application_progress get_recruiting_sync_state
+        finish_recruiting_sync record_unmatched_recruiting_email find_application_records
+        get_browser_history get_page_outcomes retain_browser_diagnostic
+    """.split())
+    commands = {'command_browser_page', 'get_browser_command', 'reconcile_browser_command'}
+    for mode in ('off', 'observe', 'full'):
+        monkeypatch.setattr(browser_control, 'observable', lambda: mode != 'off')
+        monkeypatch.setattr(browser_control, 'enabled', lambda: mode == 'full')
+        server = create_server(store, ORIGIN)
+        expected = core | ({'get_browser_pages'} if mode != 'off' else set())
+        if mode == 'full':
+            expected |= commands
+        tools = asyncio.run(server.list_tools())
+        assert {tool.name for tool in tools} == expected
+        assert len(tools) == len(expected)
+        routes = [r for r in server.streamable_http_app().routes if r.path.startswith('/api/')]
+        operations = [(r.path, m) for r in routes for m in r.methods if m != 'HEAD']
+        assert len(set(operations)) == len(operations) == (58 if mode == 'off' else 59)

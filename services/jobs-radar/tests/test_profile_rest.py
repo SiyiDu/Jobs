@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 from jobs_radar.http_routes import RouteAPI
 from jobs_radar.profile_routes import register_profile_routes
 from jobs_radar.profiles import Profiles
+from jobs_radar.profile_answers import ProfileAnswers
 from jobs_radar.store import Store
 from jobs_radar.client_protocol import CURRENT_HEADERS, HEADER, register_retired_routes
 from test_profile_contract import fixture
@@ -42,9 +43,9 @@ def test_rest_conflicts_versions_deletion_and_readonly_projection(tmp_path):
         assert record["profile"] == value
         assert record["schema_version"] == 4
         assert client.get(first).headers["cache-control"] == "no-store"
-        assert "resumeBase64" not in profiles.agent_read(created["id"])["profile"]["resumeData"]
-        assert profiles.agent_read(created["id"])["profile"]["transcriptData"] == {"fileName": "grades.pdf"}
-        assert "profile" not in profiles.agent_read()["profiles"][0]
+        assert "resumeBase64" not in ProfileAnswers(profiles.store).agent_read(created["id"])["profile"]["resumeData"]
+        assert ProfileAnswers(profiles.store).agent_read(created["id"])["profile"]["transcriptData"] == {"fileName": "grades.pdf"}
+        assert "profile" not in ProfileAnswers(profiles.store).agent_read()["profiles"][0]
         assert client.put(first, json={"profile": {**value, "profileName": "Changed"}}).status_code == 409
         assert client.put(first, json={"profile": value, "schema_version": 99}).status_code == 426
         assert client.put(first, json={"profile": value, "expected_sync": 5}).status_code == 400

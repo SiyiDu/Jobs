@@ -270,3 +270,47 @@ def test_count_route_uses_normal_access_and_filters_without_ranking(tmp_path, mo
         monkeypatch.setattr(board_query, 'recent_by_company', unexpected)
         assert client.get(path + '&count_only=1').json() == {
             'total': page['total'], 'application_counts': page['application_counts']}
+
+
+def test_index_version_tracks_derivation_not_presentation(tmp_path):
+    from jobs_radar import board_index
+    from pathlib import Path
+    import shutil
+    for file in ('board_index.py', 'posting_fields.py', 'geography.py', 'intern_companies.py',
+                 'profile.schema.json'):
+        shutil.copy(Path(board_index.__file__).with_name(file), tmp_path)
+    version = board_index.index_version(tmp_path)
+    assert version == board_index.VERSION
+    (tmp_path / 'board.py').write_text('presentation = 2')
+    rules = tmp_path / 'posting_fields.py'
+    rules.write_text(rules.read_text() + '\n# Documentation update\n')
+    schema = tmp_path / 'profile.schema.json'
+    profile = json.loads(schema.read_text())
+    profile['title'] = 'New title'
+    schema.write_text(json.dumps(profile))
+    assert board_index.index_version(tmp_path) == version
+    profile['x-uiOptions']['countries'].append('Example')
+    schema.write_text(json.dumps(profile))
+    assert board_index.index_version(tmp_path) != version
+    profile['x-uiOptions']['countries'].pop()
+    schema.write_text(json.dumps(profile))
+    assert board_index.index_version(tmp_path) == version
+    rules.write_text(rules.read_text().replace('sponsorship', 'eligibility'))
+    assert board_index.index_version(tmp_path) != board_index.VERSION
+
+
+def test_batch_reingest_preserves_duplicate_order_and_reappearance(tmp_path):
+    store = Store(tmp_path / 'feed.sqlite')
+    stream = 'simplify:newgrad'
+    rows = [source(i) for i in range(30)]
+    store.ingest(stream, rows, 'first')
+    store.ingest(stream, rows[1:], 'gone')
+    earlier = dict(rows[0], posted_at=rows[0]['posted_at'] - 200, time_precision='approximate_day')
+    later = dict(rows[0], title='Updated role', time_precision='approximate_day')
+    store.ingest(stream, [earlier, later, later, *rows[1:]], 'back')
+    with store.connect(read_only=True) as c:
+        assert c.execute('SELECT count(*) FROM observations WHERE present=1').fetchone()[0] == len(rows)
+        value = json.loads(c.execute("SELECT payload FROM observations WHERE source_id='0'").fetchone()[0])
+        assert value['title'] == later['title']
+        assert value['posted_at'] == earlier['posted_at']
+        assert c.execute('SELECT count(*) FROM board_refresh').fetchone()[0] == 0

@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .sources import source_health
 from .identity import source_identity, stable_id
 from .scope import STREAM_IDS, discovery_scope
 
@@ -244,6 +245,10 @@ class Store:
         observations = tuple(observations)
         if not observations:
             raise ValueError("Empty source snapshot; old data retained for inspection")
+        from .job_match import job_key, job_index
+        urls = {row.get('apply_url') for row in observations}
+        raw_keys = {url: job_key(url) for url in urls}
+        source_ids = json.dumps([str(row['source_id']) for row in observations])
         now = time.time()
         accepted = 0
         accepted_ids = set()
@@ -251,13 +256,11 @@ class Store:
         with self.connect(True) as c:
             from .cross_platform_identity import apply_redirects, apply_reviewed
             from .comeet_identity import remember_source_key, remember_source_variant
-            from .job_match import job_key, job_index
             from .job_duplicates import preferred_job
             from .verified_postings import canonical_map, canonical_key
             apply_reviewed(c, observations)
             apply_redirects(c, redirects)
             from .ashby_identity import link_rows
-            raw_keys = {url: job_key(url) for url in {row.get('apply_url') for row in observations}}
             link_rows(c, raw_keys.values())
             for raw in set(raw_keys.values()):
                 if raw and '","exact",' in raw and 'uid=' in raw:
@@ -268,11 +271,20 @@ class Store:
                     mapping[raw] = target
             keys = {mapping.get(k, k) for k in raw_keys.values()}
             matches = job_index(c, mapping=mapping, keys=keys)
+            # Resolve aliases before taking this snapshot. A duplicate ID later
+            # in the feed must see the earlier row's corrected payload.
+            prior = {row['source_id']: row for row in c.execute("""
+                SELECT o.source_id, o.payload, o.job_id, s.job_id AS indexed, j.identity
+                  FROM observations o
+                  LEFT JOIN search_index s USING(stream,source_id)
+                  LEFT JOIN jobs j ON j.id=o.job_id
+                 WHERE o.stream=? AND o.source_id IN (SELECT value FROM json_each(?))
+            """, (stream, source_ids))}
+            unchanged = set()
             for observation in observations:
                 observation = dict(observation)
                 source_id = observation['source_id']
-                previous = c.execute("""SELECT o.payload,o.job_id,s.job_id AS indexed FROM observations o
-                    LEFT JOIN search_index s USING(stream,source_id) WHERE o.stream=? AND o.source_id=?""", (stream, source_id)).fetchone()
+                previous = prior.get(str(source_id))
                 old = json.loads(previous['payload']) if previous else {}
                 if observation.get("time_precision") == "approximate_day" and old.get("posted_at") and observation.get("posted_at"):
                     observation["posted_at"] = min(old["posted_at"], observation["posted_at"])
@@ -293,7 +305,8 @@ class Store:
                         jid = next(iter(candidates))
                     else:
                         jid = previous['job_id'] if previous and previous['job_id'] in candidates else preferred_job(c, candidates)
-                    key = c.execute('SELECT identity FROM jobs WHERE id=?', (jid,)).fetchone()[0]
+                    key = (previous['identity'] if previous and previous['job_id'] == jid and previous['identity']
+                           else c.execute('SELECT identity FROM jobs WHERE id=?', (jid,)).fetchone()[0])
                 else:
                     key = raw or source_identity(observation)
                     jid = stable_id(key)
@@ -312,8 +325,10 @@ class Store:
                 payload = encoded(observation)
                 # A verified alias can change the job even when the feed is identical.
                 if previous and previous['job_id'] == jid == previous['indexed'] and previous['payload'] == payload:
-                    c.execute("UPDATE observations SET last_seen=?,present=1 WHERE stream=? AND source_id=?", (now, stream, source_id))
+                    unchanged.add(str(source_id))
                     continue
+                unchanged.discard(str(source_id))
+                prior[str(source_id)] = dict(payload=payload, job_id=jid, indexed=jid, identity=key)
                 c.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,1) ON CONFLICT(stream,source_id) DO UPDATE SET job_id=excluded.job_id,payload=excluded.payload,last_seen=excluded.last_seen,present=1",
                           (stream, source_id, jid, payload, now, now))
                 c.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)", (stream, source_id, hashlib.sha256(payload.encode()).hexdigest(), now, payload))
@@ -325,6 +340,10 @@ class Store:
                      (observation["title"] + " " + observation["company"] + " " + observation.get("description", "")).casefold(),
                      " ".join(observation.get("locations", [])).casefold(), observation.get("h1b"),
                      observation.get("active", True), observation.get("visible", True), observation.get("posted_at")))
+            if unchanged:
+                c.execute("""UPDATE observations SET last_seen=?,present=1 WHERE stream=?
+                          AND source_id IN (SELECT value FROM json_each(?))""",
+                          (now, stream, json.dumps(sorted(unchanged))))
             c.execute('''UPDATE observations SET present=0 WHERE stream=? AND present=1
                 AND source_id NOT IN (SELECT value FROM json_each(?))''',(stream,json.dumps(sorted(accepted_sources))))
             if scoped_only:
@@ -345,23 +364,13 @@ class Store:
         with self.connect(True) as c:
             c.execute("INSERT INTO source_health VALUES(?,?,NULL,0,?,?) ON CONFLICT(stream) DO UPDATE SET last_attempt=excluded.last_attempt,error=excluded.error,run_id=excluded.run_id", (stream, time.time(), error[:500], run_id))
 
-    @staticmethod
-    def _source_health(c):
-        sources = [dict(r) for r in c.execute("SELECT * FROM source_health ORDER BY stream") if r["stream"] in STREAM_IDS]
-        from .sources import ACTIVE_STREAMS
-        known = {s["stream"] for s in sources}
-        sources.extend({"stream": s.id, "last_attempt": None, "last_success": None, "count": 0, "error": "not_collected", "run_id": None} for s in ACTIVE_STREAMS if s.id not in known)
-        for s in sources:
-            s["stale"] = not s["last_success"] or time.time() - s["last_success"] > 7200 or bool(s["error"])
-        return sources
-
     def source_health(self):
         with self.connect(read_only=True) as c:
-            return self._source_health(c)
+            return source_health(c)
 
     def health(self):
         with self.connect(read_only=True) as c:
-            return {"sources": self._source_health(c), "jobs": c.execute("SELECT count(*) FROM jobs").fetchone()[0],
+            return {"sources": source_health(c), "jobs": c.execute("SELECT count(*) FROM jobs").fetchone()[0],
                     "observations": c.execute("SELECT count(*) FROM observations").fetchone()[0], "expected_streams": len(STREAM_IDS),
                     "storage": self.storage_health()}
 
@@ -458,7 +467,7 @@ class Store:
             ids = [r['job_id'] for r in page]
             matches = {rowid for r in page for rowid in json.loads(r['matches'])}
             jobs = self._job_rows(c, ids, matching_rows=matches) if ids else []
-            sources = self._source_health(c)
+            sources = source_health(c)
         return {"jobs": jobs, "next_cursor": ids[-1] if len(rows) > limit else None,
                 "data_as_of": min((s["last_success"] for s in sources if s["last_success"]), default=None),
                 "source_health": sources, "location_semantics": "case-insensitive substring; not geographic verification"}

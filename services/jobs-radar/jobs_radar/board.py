@@ -1,10 +1,9 @@
 """Private board and screening share canonical jobs and the application ledger."""
-import hashlib
 import json
 import math
 import re
 import time
-from urllib.parse import urlsplit
+from .posting_fields import fingerprint, safe_url
 
 from .scope import discovery_scope
 from .geography import non_us_only, screening_locations
@@ -15,17 +14,6 @@ KINDS = {'newgrad', 'internship'}
 REASONS = {'phd', 'data_analyst', 'data_science', 'off_target_role', 'non_us_only', 'no_sponsorship', 'citizenship', 'clearance', 'manual'}
 from .screening_policy import RULES
 
-
-def safe_url(value):
-    p = urlsplit(value or '')
-    return p.scheme in {'https', 'http'} and bool(p.hostname) and not p.username and not p.password
-
-
-def fingerprint(sources):
-    # Ages, sync timestamps and source ordering must not requeue unchanged roles.
-    fields = ['title','company','locations','description','degrees','sponsorship','h1b','apply_url','category']
-    values = sorted({json.dumps({k:s.get(k) for k in fields}, sort_keys=True, ensure_ascii=False) for s in sources})
-    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 # Older pages keep working until refreshed; ranking replaced these filters.
 RETIRED_FILTERS = {'ranking', 'region', 'compact', 'intern_companies', 'exclude_data_engineering',

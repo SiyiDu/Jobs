@@ -64,6 +64,17 @@ class ProfileAnswers:
         self.store = store
         self.management = Management(store)
 
+    def agent_read(self, profile_id=None):
+        """Read-only facts; no credential-store access or binary attachment payloads."""
+        from .profile_contract import VERSION
+        profiles = Profiles(self.store)
+        if profile_id:
+            from .answer_defaults import default_categories
+            value = profiles.get(profile_id, include_attachment=False)
+            return {**value, 'answer_policy': default_categories(value['profile']),
+                    'saved_answers': self.read(profile_id)}
+        return {'schema_version': VERSION, 'profiles': profiles.list()}
+
     def read(self, profile_id):
         key = 'jobsResponses:' + Profiles.identifier(profile_id)
         return self.management.snapshot(include_applications=False, keys=[key]).get(key, {'value': [], 'revision': 0})

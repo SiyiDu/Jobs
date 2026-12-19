@@ -325,17 +325,6 @@ class Profiles:
             profile.get('transcriptData', {}).pop('transcriptBase64', None)
         return {'id': row['id'], 'profile': profile, 'last_sync': row['last_sync'], 'schema_version': VERSION}
 
-    def agent_read(self, profile_id=None):
-        """Read-only facts; no credential-store access or binary attachment payloads."""
-        from .profile_contract import VERSION
-        if profile_id:
-            from .profile_answers import ProfileAnswers
-            from .answer_defaults import default_categories
-            value = self.get(profile_id, include_attachment=False)
-            return {**value, 'answer_policy': default_categories(value['profile']),
-                    'saved_answers': ProfileAnswers(self.store).read(profile_id)}
-        return {'schema_version': VERSION, 'profiles': self.list()}
-
     def at_version(self, profile_id, version):
         """Read the exact server revision selected by a page, never a newer version."""
         identifier = self.identifier(profile_id)

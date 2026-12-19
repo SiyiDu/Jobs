@@ -311,3 +311,12 @@ async def collect(store, selected=None):
         with store.connect(True) as c:
             c.execute("DELETE FROM locks WHERE name='collector' AND owner=?", (run_id,))
     return results
+
+
+def source_health(c):
+    sources = [dict(r) for r in c.execute("SELECT * FROM source_health ORDER BY stream") if r["stream"] in STREAM_IDS]
+    known = {s["stream"] for s in sources}
+    sources.extend({"stream": s.id, "last_attempt": None, "last_success": None, "count": 0, "error": "not_collected", "run_id": None} for s in ACTIVE_STREAMS if s.id not in known)
+    for s in sources:
+        s["stale"] = not s["last_success"] or time.time() - s["last_success"] > 7200 or bool(s["error"])
+    return sources

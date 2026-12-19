@@ -150,7 +150,7 @@ def queue(store, kind, limit, cursor):
 
 def week(c, kind, now):
     """Seven rolling days by discovery, before personal board filters. Each job has one destination."""
-    from .store import Store
+    from .sources import source_health
     since = now - 7 * 86400
     scope_sql, params = discovery_scope(now)
     rows = c.execute(BASE + f'''
@@ -182,7 +182,7 @@ def week(c, kind, now):
         if scores['tier'] == 3: reasons[scores['rank_reason']] += 1
         if row['analysis'] in ('待读取','待重试','待提取','待更新') and not row['started']:
             oldest = row['added_at']
-    health = [{k: s[k] for k in ('stream','stale','last_success')} for s in Store._source_health(c)
+    health = [{k: s[k] for k in ('stream','stale','last_success')} for s in source_health(c)
               if s['stream'].endswith(':'+kind)]
     return dict(kind=kind, added_since=since, as_of=now, source_rows=total, unique=sum(destinations.values()),
                 destinations=destinations, analysis=analysis, tiers=tiers, third_reasons=reasons,

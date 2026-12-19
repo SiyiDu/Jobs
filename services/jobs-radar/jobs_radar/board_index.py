@@ -5,6 +5,7 @@ rebuild those jobs in the same transaction, including writes from other processe
 Reads do no classification or source decoding. Future-dated sources are rebuilt
 when they enter the discovery window; no TTL or response cache is involved.
 """
+import ast
 import json
 import time
 import hashlib
@@ -13,18 +14,25 @@ from pathlib import Path
 from .geography import non_us_only, screening_locations
 from .intern_companies import normalize_company
 from .scope import STREAM_IDS
+from .posting_fields import fingerprint, safe_url
 
 # A stream's first snapshot is its existing backlog. Its roles posted within
 # this window count as discovered then; older ones keep their posting time.
 BACKLOG_RECENT_SECONDS = 7 * 86400
 
-# Derived browsing rules are rebuilt once after a code change, including a
-# rollback. No deployment needs to remember to flush an in-memory cache.
-VERSION = 'board-index-v1:' + hashlib.sha256(b''.join(
-    Path(__file__).with_name(name).read_bytes()
-    for name in ('board_index.py','board.py','geography.py','role_families.py',
-                 'intern_companies.py','scope.py','profile.schema.json')
-)).hexdigest()
+
+def index_version(directory):
+    """Only derivation, schema and trigger changes invalidate materialized fields."""
+    digest = hashlib.sha256()
+    for name in ('board_index', 'posting_fields', 'geography', 'intern_companies'):
+        module = ast.parse((directory / (name + '.py')).read_bytes())
+        digest.update(ast.dump(module, include_attributes=False).encode())
+    countries = json.loads((directory / 'profile.schema.json').read_bytes())['x-uiOptions']['countries']
+    digest.update(json.dumps([STREAM_IDS, countries], ensure_ascii=False).encode())
+    return 'board-index-v2:' + digest.hexdigest()
+
+
+VERSION = index_version(Path(__file__).parent)
 
 
 def initialize(c):
@@ -75,7 +83,6 @@ def pending(c):
 
 
 def refresh(c):
-    from .board import fingerprint, safe_url
     now = time.time()
     ids = [r[0] for r in c.execute('SELECT job_id FROM board_refresh WHERE due<=?', (now,))]
     if not ids:

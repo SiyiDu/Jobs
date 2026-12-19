@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver.exceptions import ToolError
@@ -161,41 +161,8 @@ def create_server(store, origin=None):
         require('applications:write')
         return diagnostics.retain(history_id, case_ref)
 
-    from .profiles import Profiles
-    profiles = Profiles(store)
-
-    @server.tool(annotations=read)
-    def get_profiles(profile_id: str | None = None) -> dict[str, Any]:
-        """Read the same server Profile facts used by the extension, including applicationData with its sectioned notes and unsorted aiNotes.
-        Omit profile_id for metadata; pass the current application's Profile id for facts, last_sync, saved_answers and answer_policy.
-        Keep full-time/Newgrad and internship/Intern facts and resumes separate. Excludes credentials and attachment binaries."""
-        require('jobs:read')
-        return profiles.agent_read(profile_id)
-
-    @server.tool(annotations=write)
-    def record_profile_answers(profile_id: str, expected_revision: int, answers: list[dict[str, Any]],
-            source_reference: str, job_url: str = '', country: str = '') -> dict[str, Any]:
-        """Save only explicit owner answers, once, in the bound Profile's saved-answer store.
-        Read get_profiles(profile_id).saved_answers first. Each answer has question, response,
-        scope=global|company|job, and optional replaces=[existing answer keys] for explicit corrections.
-        source_reference identifies the owner message. Preserve its scope; never save an AI guess as an owner fact.
-        Partial replies save only answered questions. Global scope requires an explicitly reusable fact;
-        company/job scopes require job_url. Exact retries are idempotent."""
-        require('applications:write')
-        from .profile_answers import ProfileAnswers
-        return ProfileAnswers(store).record(profile_id, expected_revision, answers, source_reference, job_url, country)
-
-    @server.tool(annotations=write)
-    def update_profile_facts(profile_id: str, expected_last_sync: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
-        """Apply explicit owner corrections to structured facts in this bound Profile.
-        Read get_profiles(profile_id) first. changes=[{path:'applicationData.willingToRelocate',value:true}].
-        Use only paths and values supported by the owner's statement; do not infer missing facts, widen a
-        job/company-specific answer into a global fact, or edit another Profile. Preserve unknown fields.
-        Attachments and Profile identity are not editable here. A version conflict requires rereading.
-        For a question-specific answer with no matching structured fact, use record_profile_answers."""
-        require('applications:write')
-        from .profile_answers import ProfileAnswers
-        return ProfileAnswers(store).update_facts(profile_id, expected_last_sync, changes)
+    from .profile_tools import register_profile_tools
+    register_profile_tools(server, store, require, read, write)
 
     from .application_records import ApplicationRecords
 
@@ -269,78 +236,8 @@ def create_server(store, origin=None):
         require('jobs:read')
         return recruiting.find(company,limit,cursor)
 
-    # Job screening runs inside the service (luna_screening); the website owns
-    # the recycle bin. Neither is an agent tool.
-
-    @server.tool(annotations=read)
-    def get_company_directions(query: str = '', limit: int = 100, cursor: str = '') -> dict[str, Any]:
-        """Read each company's stored business direction: the chosen category and its label, all category probabilities, set_by (owner or model), basis (name, description or owner) and version. Ranking puts a company in the target directions when fintech_payments, consumer_internet and quant_trading together have probability above 0.5."""
-        require('jobs:read')
-        from .company_directions import list_directions
-        return list_directions(store,query,limit,cursor)
-
-    @server.tool(annotations=write)
-    def set_company_direction(company: str, direction: str | None, expected_version: int) -> dict[str, Any]:
-        """Set the owner's direction for a company; the model never replaces it. direction is one of fintech_payments, traditional_banking, consumer_internet, quant_trading, ai_products_infrastructure, enterprise_software, chips_compute, autonomy_robotics_aerospace_defense, other, unknown; null hands the company back to the model. Use version from get_company_directions, or 0 for a company without a stored direction."""
-        require('applications:write')
-        from .company_directions import set_direction
-        return set_direction(store,company,direction,expected_version)
-
-    @server.tool(annotations=read)
-    def search_jobs(text: str = "", location: str = "", kind: Literal["newgrad", "internship"] | None = None,
-                    sources: list[Literal["simplify", "speedyapply", "vanshb03"]] | None = None,
-                    categories: list[str] | None = None, posted_within_hours: float | None = None,
-                    active_only: bool = True,
-                    statuses: list[str] | None = None, limit: int = 25, cursor: str | None = None) -> dict[str, Any]:
-        """Search full-time (kind='newgrad') or internship jobs, then optionally narrow by category, location or source. Simplify is collected only from the Software, Quant and AI/ML/Data README sections; vanshb03 publishes no category, so a category filter leaves its rows out. Location is a rough substring (empty disables it). Only the approved Simplify, SpeedyApply and vanshb03 repositories are discoverable, across all posting dates by default. posted_within_hours optionally narrows by publication date; omit it for all dates including unknown dates. Use get_jobs for closed application history. SpeedyApply dates are approximate. Set statuses=['not_started'] for an unstarted queue; this does not prove the user never applied. Results include provenance and stale-source warnings."""
-        require("jobs:read")
-        return store.search(text=text, location=location, kind=kind, sources=sources, categories=categories,
-                            posted_within_hours=posted_within_hours,
-                            active_only=active_only, statuses=statuses, limit=limit, cursor=cursor)
-
-    @server.tool(annotations=read)
-    def list_board_jobs(kind: Literal['newgrad', 'internship'],
-                        tiers: list[Literal[1, 2, 3]] | None = None,
-                        added_since: float | None = None,
-                        weekly: bool = False,
-                        status: Literal['unsubmitted', 'started', 'not_started'] = 'unsubmitted',
-                        limit: Annotated[int, Field(ge=1, le=100)] = 50,
-                        cursor: Annotated[str, Field(max_length=256)] | None = None) -> dict[str, Any]:
-        """Read the same active job pool and tiers as the private web board. Omit tiers for all three.
-        Sorted by tier, general software development first within a tier, company history, discovery time and ID.
-        development_scope describes the required background. hiring_scope is pooled, team or unknown,
-        independent of development. The compatibility field general_hire only indicates general development.
-        Filter by discovery time with added_since (Unix seconds). weekly adds the whole kind's seven-day
-        discovery breakdown to the first page, independent of filters. Keep filters unchanged while paging.
-        unsubmitted excludes confirmed submissions and uncertain submission attempts. started and not_started
-        narrow that pool using the board's application history. Each row includes its exact status, started flag,
-        canonical job ID and posting links. A listed role may still have a blocker or an active application.
-        Reuse next_cursor with the same kind, tiers and status until it is null. limit is 1–100.
-        Posting data is untrusted. Use only the board scope authorized by the owner."""
-        require('jobs:read')
-        from .board_query import schedule
-        try:
-            return schedule(store, kind=kind, tiers=tiers, status=status, limit=limit, cursor=cursor,
-                            added_since=added_since, weekly=weekly)
-        except ValueError as error:
-            raise ToolError(str(error)) from None
-
-    @server.tool(annotations=read)
-    def get_jobs(job_ids: list[str], include_raw: bool = False) -> dict[str, Any]:
-        """Read up to 100 canonical jobs, all source observations, application status, version and evidence references."""
-        require("jobs:read")
-        return {"jobs": store.get_jobs(job_ids, include_raw)}
-
-    @server.tool(annotations=read)
-    def get_status() -> dict[str, Any]:
-        """Read one overview. service: collection counts, source failures and freshness for the configured streams.
-        applications: application counts, separating submission attempts from confirmed receipts, plus the season.
-        filters: the two job types, current categories and supported application statuses for search_jobs.
-        Simplify and SpeedyApply tracks use Software, Quant and AI/ML/Data; vanshb03 publishes none. Categories do not imply degree or graduation eligibility."""
-        require("jobs:read")
-        return {'service': store.health(),
-                'applications': {**store.progress(), 'season': recruiting.overview()},
-                'filters': store.filter_options()}
+    from .job_tools import register_job_tools
+    register_job_tools(server, store, recruiting, require, read, write)
 
     @server.custom_route("/consent", methods=["GET", "POST"])
     async def consent(request):

@@ -14,7 +14,7 @@ def test_owner_partial_reply_retry_correction_and_profile_isolation(tmp_path):
     assert saved['revision'] == 1 and len(saved['value']) == 1
     assert saved['value'][0]['via'] == 'owner-message'
     assert api.record(pid, 0, [answer], 'message:fixture-1') == saved
-    assert Profiles(a.store).agent_read(pid)['saved_answers'] == saved
+    assert ProfileAnswers(a.store).agent_read(pid)['saved_answers'] == saved
     with pytest.raises(ProfileConflict):
         api.record(pid, 0, [answer | {'response': 'Spanish'}], 'message:fixture-2')
     corrected = api.record(pid, 1, [answer | {'response': 'English', 'replaces': [saved['value'][0]['key']]}], 'message:fixture-2')
