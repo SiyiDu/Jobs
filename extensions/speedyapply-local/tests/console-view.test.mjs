@@ -1,3 +1,5 @@
+import { supportView } from "./helpers/native-package.mjs";
+import { Script } from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
@@ -20,6 +22,7 @@ const bundle = (
   })
 ).outputFiles[0].text;
 
+const script = new Script(bundle);
 const event = () => {
   const handlers = new Set();
   return {
@@ -107,11 +110,12 @@ const working = (tabId, extra = {}) =>
   );
 
 function mount(t, initial, act = () => ({ ok: true })) {
-  const w = new JSDOM('<div id="console-test"></div>', {
+  const dom = new JSDOM('<div id="console-test"></div>', {
     url: "chrome-extension://jobs/console.html",
     runScripts: "outside-only",
     pretendToBeVisual: true,
-  }).window;
+  });
+  const w = dom.window;
   const state = { rows: initial, commands: [] };
   const changed = event(),
     removed = event();
@@ -129,10 +133,8 @@ function mount(t, initial, act = () => ({ ok: true })) {
     },
     tabs: { onRemoved: removed, onUpdated: event() },
   };
-  w.eval(
-    "globalThis.CSS ||= {escape: value=>String(value), supports:()=>false}; globalThis.matchMedia ||= ()=>({matches:false,addEventListener(){},removeEventListener(){}}); globalThis.ResizeObserver ||= class {observe(){} unobserve(){} disconnect(){}}; globalThis.IntersectionObserver ||= class {observe(){} unobserve(){} disconnect(){}}; globalThis.requestAnimationFrame ||= callback=>setTimeout(callback,0); globalThis.cancelAnimationFrame ||= clearTimeout; HTMLElement.prototype.getAnimations ||= ()=>[]; HTMLElement.prototype.scrollIntoView ||= ()=>{};",
-  );
-  w.eval(bundle);
+  supportView(w);
+  script.runInContext(dom.getInternalVMContext());
   const unmount = w.mountConsole();
   t.after(() => {
     unmount();

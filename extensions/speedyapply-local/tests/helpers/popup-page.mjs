@@ -1,19 +1,8 @@
-import { build } from "esbuild";
+import { packagedScript, supportView } from "./native-package.mjs";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { fileURLToPath } from "node:url";
+
 import assert from "node:assert/strict";
-const bundle = (
-  await build({
-    entryPoints: [
-      fileURLToPath(new URL("../../src/custom/popup.jsx", import.meta.url)),
-    ],
-    bundle: true,
-    write: false,
-    format: "iife",
-    logLevel: "silent",
-    define: { "process.env.NODE_ENV": '"production"' },
-  })
-).outputFiles[0].text;
+const install = await packagedScript("custom/popup.js");
 export async function until(check) {
   for (let i = 0; i < 100; i++) {
     if (check()) return;
@@ -26,12 +15,13 @@ export function popupPage(sendMessage, local = {}) {
     console = new VirtualConsole();
   console.on("jsdomError", (error) => errors.push(error.message));
   console.on("error", (error) => errors.push(String(error)));
-  const w = new JSDOM('<div id="root"></div>', {
+  const dom = new JSDOM('<div id="root"></div>', {
     url: "https://popup.test/",
     runScripts: "outside-only",
     pretendToBeVisual: true,
     virtualConsole: console,
-  }).window;
+  });
+  const w = dom.window;
   const event = () => {
     const handlers = new Set();
     return {
@@ -48,20 +38,7 @@ export function popupPage(sendMessage, local = {}) {
     url: "https://example.wd5.myworkdayjobs.com/job/Engineer_R123",
     title: "Fixture role",
   };
-  w.matchMedia = () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-  });
-  w.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-  w.CSS = { escape: (value) => String(value), supports: () => false };
-  w.HTMLElement.prototype.scrollIntoView = () => {};
-  w.HTMLElement.prototype.scrollTo = () => {};
-  w.HTMLElement.prototype.getAnimations = () => [];
+  supportView(w);
   w.chrome = {
     runtime: { id: "fixture", onMessage: event(), sendMessage },
     storage: { onChanged: changed, local },
@@ -77,7 +54,7 @@ export function popupPage(sendMessage, local = {}) {
     opened.push(args);
     return null;
   };
-  w.eval(bundle);
+  install(dom);
   // An entry is named by its label; a second line may describe its state.
   const labelOf = (node) =>
     (node.querySelector('[data-slot="label"]') || node).textContent;

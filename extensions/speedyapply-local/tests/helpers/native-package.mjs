@@ -1,3 +1,4 @@
+import { Script } from "node:vm";
 import { buildPackage } from "../../scripts/build.mjs";
 import { after } from "node:test";
 import fs from "node:fs/promises";
@@ -22,3 +23,32 @@ after(async () => {
       candidate.stage,
     );
 });
+
+export async function packagedScript(filename, { module = false } = {}) {
+  const { stage } = await nativePackage();
+  const source = await fs.readFile(path.join(stage, filename), "utf8");
+  // The diagnostics bundle is self-contained and uses top-level await.
+  const script = new Script(
+    module ? `(async () => {"use strict";\n${source}\n})()` : source,
+    { filename },
+  );
+  return (dom) => script.runInContext(dom.getInternalVMContext());
+}
+
+export function supportView(w) {
+  w.matchMedia = () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  w.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  w.CSS = { escape: (value) => String(value), supports: () => false };
+  w.HTMLElement.prototype.scrollIntoView = () => {};
+  w.HTMLElement.prototype.scrollTo = () => {};
+  w.HTMLElement.prototype.getAnimations = () => [];
+  w.IntersectionObserver = w.ResizeObserver;
+}

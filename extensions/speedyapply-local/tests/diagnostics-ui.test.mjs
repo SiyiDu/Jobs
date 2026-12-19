@@ -1,18 +1,24 @@
-import { readWithDependencies as readModule } from "./helpers/runtime-source.mjs";
+import {
+  nativePackage,
+  packagedScript,
+  supportView,
+} from "./helpers/native-package.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+const html = await fs.readFile(
+  (await nativePackage()).stage + "/diagnostics.html",
+  "utf8",
+);
+const render = await packagedScript("custom/diagnostics-ui.js", {
+  module: true,
+});
 test("diagnostics viewer renders records as text and refreshes without requesting mutations", async () => {
-  const html = await readModule(
-      new URL("../src/diagnostics.html", import.meta.url),
-      "utf8",
-    ),
-    code = await readModule(
-      new URL("../src/custom/diagnostics-ui.js", import.meta.url),
-      "utf8",
-    );
-  const dom = new JSDOM(html, { runScripts: "outside-only" }),
+  const dom = new JSDOM(html, {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    }),
     w = dom.window,
     calls = [];
   const row = {
@@ -95,7 +101,8 @@ test("diagnostics viewer renders records as text and refreshes without requestin
     },
   };
   try {
-    await w.eval(code);
+    supportView(w);
+    await render(dom);
     assert.match(w.document.getElementById("overview").textContent, /Intern/);
     assert.match(
       w.document.getElementById("sync").textContent,
@@ -150,15 +157,10 @@ test("diagnostics viewer renders records as text and refreshes without requestin
   }
 });
 test("diagnostics capture and export use the selected page and stored case without fill commands", async () => {
-  const html = await readModule(
-      new URL("../src/diagnostics.html", import.meta.url),
-      "utf8",
-    ),
-    code = await readModule(
-      new URL("../src/custom/diagnostics-ui.js", import.meta.url),
-      "utf8",
-    );
-  const dom = new JSDOM(html, { runScripts: "outside-only" }),
+  const dom = new JSDOM(html, {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    }),
     w = dom.window,
     calls = [];
   let archived = false,
@@ -220,7 +222,8 @@ test("diagnostics capture and export use the selected page and stored case witho
     download = this.download;
   };
   try {
-    await w.eval(code);
+    supportView(w);
+    await render(dom);
     await w.document.getElementById("capture-case").onclick();
     assert.equal(
       calls.find((m) => m.type === "jobs:diagnostics-capture-case").id,
