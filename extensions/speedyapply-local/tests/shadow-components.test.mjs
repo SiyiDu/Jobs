@@ -167,29 +167,35 @@ test("SPL date preserves Enter keydown+keyup and UI5 preserves attributes and co
   }
 });
 
-test("shadow search text is not a selection; strict choice commits the exact candidate", async () => {
-  const h = setup("auto", { required: true });
-  try {
-    h.input.value = "Example City";
-    assert.equal(h.reader.scan()[0].public.filled, false);
-    assert.equal(h.reader.state().ready, false);
-    assert.deepEqual(
-      JSON.parse(
-        JSON.stringify(await h.reader.readOptions(h.reader.scan()[0])),
-      ),
-      [
-        { label: "Example City", value: "Example City" },
-        { label: "Other City", value: "Other City" },
-      ],
-    );
-    await h.reader.apply(h.reader.scan()[0], "Example City");
-    assert.equal(h.reader.scan()[0].raw, "Example City");
-    assert.equal(h.reader.state().ready, true);
-    assert.equal(h.events.filter((e) => e[0] === "option").length, 1);
-  } finally {
-    h.close();
-  }
-});
+for (const question of ["Favorite town", "Assigned site"])
+  test(
+    "shadow autocomplete commits the exact option for " + question,
+    async () => {
+      const h = setup("auto", { required: true });
+      try {
+        h.host.setAttribute("label", question + "*");
+        assert.ok(h.reader.scan()[0].public.question.includes(question));
+        h.input.value = "Example City";
+        assert.equal(h.reader.scan()[0].public.filled, false);
+        assert.equal(h.reader.state().ready, false);
+        assert.deepEqual(
+          JSON.parse(
+            JSON.stringify(await h.reader.readOptions(h.reader.scan()[0])),
+          ),
+          [
+            { label: "Example City", value: "Example City" },
+            { label: "Other City", value: "Other City" },
+          ],
+        );
+        await h.reader.apply(h.reader.scan()[0], "Example City");
+        assert.equal(h.reader.scan()[0].raw, "Example City");
+        assert.equal(h.reader.state().ready, true);
+        assert.equal(h.events.filter((e) => e[0] === "option").length, 1);
+      } finally {
+        h.close();
+      }
+    },
+  );
 
 test("closed shadow roots and hidden host ancestors do not masquerade as completed inputs", () => {
   const h = setup("text");

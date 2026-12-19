@@ -377,3 +377,37 @@ test("later candidate arrival cannot write after cancellation, replacement or hu
     }
   }
 });
+
+for (const kind of ["ashby", "lever"]) {
+  test(
+    kind + " binds a renamed autocomplete to its own popup and committed state",
+    async (t) => {
+      const f = fixture(kind, { options: ["Spring", "Spring break"] });
+      t.after(() => f.close());
+      const label = f.doc.querySelector("label,.application-label");
+      label.textContent = "Which session?";
+      f.input.name = f.input.id = "custom__term";
+      if (kind === "ashby") {
+        label.htmlFor = f.input.id;
+        const unrelated = f.doc.createElement("input");
+        unrelated.setAttribute("aria-label", "Reference code");
+        f.input.after(unrelated);
+        assert(f.reader.scan().some((row) => row.node === unrelated));
+        assert.equal(f.window.JobsAshbyControls.isControl(f.input), false);
+      }
+      assert(f.controls.isControl(f.input));
+      const field = f.controls.describe(f.input);
+      assert.equal(field.question, "Which session?");
+      assert(!field.component.endsWith("-location"));
+      assert.equal(
+        await chooseAnswer(f.input, "Spring", { timeout: 180 }),
+        f.input,
+      );
+      assert.equal(f.controls.value(f.input), "Spring");
+      assert.equal(
+        f.reader.scan().find((row) => row.node === f.input).raw,
+        "Spring",
+      );
+    },
+  );
+}

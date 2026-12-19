@@ -104,10 +104,14 @@ test("offline corpus replay uses the same text calendar component", (t) => {
   assert.equal(row.public.component, "text-date");
 });
 
-for (const display of ["05/2031", "May 2031"])
-  test(`Workable month accepts its retained ${display} display without inventing a day`, async (t) => {
+for (const [display, field] of [
+  ["05/2031", "start_date"],
+  ["May 2031", "start_date"],
+  ["05/2031", "expected_availability"],
+])
+  test(`Workable ${field} month accepts its retained ${display} display without inventing a day`, async (t) => {
     const dom = new JSDOM(
-      '<form><label>From<input name="start_date" placeholder="mm/yyyy"></label></form>',
+      `<form><label>${field === "start_date" ? "From" : "Available"}<input name="${field}" placeholder="mm/yyyy"></label></form>`,
       {
         url: "https://apply.workable.com/example/j/1/apply",
         runScripts: "outside-only",

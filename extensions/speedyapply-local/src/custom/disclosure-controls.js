@@ -32,29 +32,27 @@ export function initializeDisclosureControls() {
       return true;
     }
     function legend(list) {
-      if (!list?.matches?.("ul")) return null;
-      // Match the original legend-parent/following-div/list relationship. Never
-      // adopt another disclosure's legend from a broad enclosing form.
+      if (
+        !list?.matches?.("form#applyForm ul") ||
+        list.matches('[role="menu"],[role="listbox"],[role="navigation"]') ||
+        list.closest('nav,[role="navigation"]') ||
+        !list.querySelector(":scope > li div")
+      )
+        return null;
+      // Comeet renders each question as adjacent caption and choice wrappers.
+      // Stop at the local pair; do not borrow the previous question's legend.
       for (
         let owner = list.parentElement;
-        owner && !owner.matches("form,body");
+        owner && !owner.matches("form,section,body");
         owner = owner.parentElement
       ) {
         if (!owner.matches("div")) continue;
-        for (
-          let previous = owner.previousElementSibling;
-          previous;
-          previous = previous.previousElementSibling
-        ) {
-          const labels = [...previous.children].filter((child) =>
-            child.matches("legend"),
-          );
-          if (
-            labels.length === 1 &&
-            /gender|ethnicity|veteran|disability/i.test(labels[0].textContent)
-          )
-            return labels[0];
-        }
+        const previous = owner.previousElementSibling;
+        if (!previous) continue;
+        const labels = previous.querySelectorAll(":scope > legend");
+        return labels.length === 1 && text(labels[0].textContent)
+          ? labels[0]
+          : null;
       }
       return null;
     }

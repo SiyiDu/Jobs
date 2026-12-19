@@ -1444,7 +1444,8 @@ export function initializePlatformConfig() {
             }
           },
           textDate: {
-            selector: 'input[name="start_date"],input[name="end_date"]',
+            selector:
+              'input[placeholder="MM/YYYY" i],input[name="start_date"],input[name="end_date"]',
             type: "month",
             format: "MM/YYYY",
           },
@@ -1510,6 +1511,18 @@ export function initializePlatformConfig() {
     const oracle = Object.freeze({
       id: "oracle",
       selectors: oracleCheckGroup,
+      fieldState(node, ctx) {
+        const box = node.closest(".input-row");
+        if (!box) return;
+        const title = box.querySelector(".input-row__label");
+        return {
+          question: ctx.text(title?.textContent),
+          ...(title?.classList.contains("input-row__label--required")
+            ? { required: true }
+            : {}),
+          invalid: box.classList.contains("input-row--invalid"),
+        };
+      },
       errorSelector: ".input-row__validation",
       // Some Oracle text controls only reveal their numeric validator on blur.
       inputType(node, question) {

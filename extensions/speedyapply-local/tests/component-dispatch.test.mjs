@@ -1,4 +1,5 @@
 import { fixtureAnswers } from "./helpers/fixture-provider.mjs";
+import { installReaders } from "./helpers/readers.mjs";
 import { readModule } from "./helpers/module-source.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
 import fs from "node:fs/promises";
@@ -15,29 +16,6 @@ import { icimsFixture } from "./helpers/icims-fixture.mjs";
 import { successfactorsFixture } from "./helpers/successfactors-fixture.mjs";
 import { withQuestionTypes } from "./helpers/question-types.mjs";
 
-const names = [
-  "rich-text-controls",
-  "select2-multiple-controls",
-  "ashby-controls",
-  "greenhouse-controls",
-  "workday-controls",
-  "icims-controls",
-  "successfactors-controls",
-  "menu-controls",
-  "legacy-select-controls",
-  "ats-choice-controls",
-  "shadow-controls",
-  "tag-controls",
-  "disclosure-controls",
-];
-const modules = await Promise.all(
-  names.map((name) =>
-    readModule(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
 const shape = (reader) =>
   reader
     .scan()
@@ -47,9 +25,30 @@ const shape = (reader) =>
       row.public.type,
       row.public.component,
     ]);
-const all = (window) => {
-  for (const source of modules) window.eval(source);
-};
+function installedReader(window) {
+  installReaders(window);
+  return window.JobsControlFields.create(
+    window.document,
+    () => window.document.querySelector("form"),
+    { write: true },
+  );
+}
+
+// Change the caption without changing menu relations, site selectors or
+// option values. The same widget must still be found and committed once.
+function renameQuestion(node, caption) {
+  const doc = node.ownerDocument;
+  node.setAttribute("aria-label", caption);
+  for (const element of doc.querySelectorAll(
+    "label,.application-label,.body-question-label,h2",
+  )) {
+    if (element.children.length || element.htmlFor?.startsWith("choice-"))
+      continue;
+    if (element.htmlFor === "other-native" || element.htmlFor === "other")
+      continue;
+    element.textContent = caption;
+  }
+}
 
 test("all component modules loaded together preserve each menu and search family identity and writer", async () => {
   const cases = [
@@ -72,6 +71,7 @@ test("all component modules loaded together preserve each menu and search family
       "rippling",
       "rippling-legacy",
       "greenhouse",
+      "greenhouse-location",
       "rippling-location",
       "ashby",
       "lever",
@@ -94,17 +94,23 @@ test("all component modules loaded together preserve each menu and search family
     const h = await create();
     try {
       const before = shape(h.reader);
-      all(h.window);
+      const reader = installedReader(h.window);
       assert.deepEqual(
-        shape(h.reader),
+        shape(reader),
         before,
         "Unrelated modules must not claim or hide " + before[0]?.[3],
       );
-      const row = h.reader.scan().find((row) => row.node === h.canonical);
+      renameQuestion(h.canonical, "Alternate prompt");
+      const row = reader.scan().find((row) => row.node === h.canonical);
       assert(row);
-      await h.reader.apply(row, h.answer);
+      assert.match(
+        row.public.question,
+        /Alternate prompt/,
+        row.public.component + " : " + row.public.question,
+      );
+      await reader.apply(row, h.answer);
       assert.equal(
-        h.reader.scan().find((row) => row.node === h.canonical).public.filled,
+        reader.scan().find((row) => row.node === h.canonical).public.filled,
         true,
         row.public.component,
       );
@@ -126,13 +132,13 @@ test("all modules preserve iCIMS/SF canonical fields and suppress tag editor sea
       doc = h.doc;
     try {
       if (["seek", "ultipro"].includes(kind)) h.open();
-      const reader = window.JobsControlFields.create(
+      const isolated = window.JobsControlFields.create(
         doc,
         () => doc.querySelector("form"),
         { write: true },
       );
-      const before = shape(reader);
-      all(window);
+      const before = shape(isolated);
+      const reader = installedReader(window);
       assert.deepEqual(shape(reader), before, kind);
       const node =
         kind === "icims"
@@ -140,8 +146,14 @@ test("all modules preserve iCIMS/SF canonical fields and suppress tag editor sea
           : kind === "successfactors"
             ? reader.scan()[0].node
             : h.editor;
+      renameQuestion(node, "Alternate prompt");
       const row = reader.scan().find((row) => row.node === node);
       assert(row, kind);
+      assert.match(
+        row.public.question,
+        /Alternate prompt/,
+        kind + " : " + row.public.question,
+      );
       await reader.apply(
         row,
         ["seek", "ultipro"].includes(kind)
@@ -194,7 +206,7 @@ test("a custom month picker commits a verified Profile month without a fabricate
     },
   };
   try {
-    all(h.w);
+    installReaders(h.w);
     for (const name of [
       "prepare-answers",
       "request-answers",

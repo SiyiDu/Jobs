@@ -99,39 +99,51 @@ test("scalar, boolean, date and multiselect literals produce one verified common
   }
 });
 
-test("independent checks in one fieldset keep their own boolean answer and preserve a different existing answer", async () => {
-  const dom = new JSDOM(
-    '<fieldset><legend>Available days</legend><label>Monday<input type="checkbox"></label><label>Tuesday<input type="checkbox"></label></fieldset>',
-    { url: "https://fixture.invalid", runScripts: "outside-only" },
+for (const name of ["", "day[]"])
+  test(
+    "independent checks keep their own booleans with " +
+      (name ? "a shared name" : "no name"),
+    async () => {
+      const dom = new JSDOM(
+        `<fieldset><legend>Available days</legend><label>Monday<input name="${name}" type="checkbox"></label><label>Tuesday<input name="${name}" type="checkbox" checked></label></fieldset>`,
+        { url: "https://fixture.invalid", runScripts: "outside-only" },
+      );
+      try {
+        const w = dom.window,
+          traces = [];
+        w.eval(source);
+        w.JobsDiagnostics = {
+          trace: (_node, entry) => traces.push(entry),
+          note() {},
+        };
+        const reader = w.JobsControlFields.create(
+          w.document,
+          () => w.document,
+          {
+            write: true,
+          },
+        );
+        const [monday, tuesday] = reader.scan();
+        await reader.apply(monday, true);
+        assert.equal(monday.node.checked, true);
+        assert.equal(tuesday.node.checked, true);
+        assert.equal(
+          await w.JobsControlFields.chooseSpec(
+            monday.node,
+            w.JobsControlFields.literalSpec(monday.node, false),
+          ),
+          null,
+        );
+        assert.equal(monday.node.checked, true);
+        assert.equal(traces.at(-1).result, "preserved-existing");
+        await reader.apply(reader.scan()[0], false, () => true, {
+          replace: true,
+        });
+        assert.equal(monday.node.checked, false);
+        assert.equal(tuesday.node.checked, true);
+        assert.equal(traces.at(-1).result, "committed");
+      } finally {
+        dom.window.close();
+      }
+    },
   );
-  try {
-    const w = dom.window,
-      traces = [];
-    w.eval(source);
-    w.JobsDiagnostics = {
-      trace: (_node, entry) => traces.push(entry),
-      note() {},
-    };
-    const reader = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    const [monday, tuesday] = reader.scan();
-    await reader.apply(monday, true);
-    assert.equal(monday.node.checked, true);
-    assert.equal(tuesday.node.checked, false);
-    assert.equal(
-      await w.JobsControlFields.chooseSpec(
-        monday.node,
-        w.JobsControlFields.literalSpec(monday.node, false),
-      ),
-      null,
-    );
-    assert.equal(monday.node.checked, true);
-    assert.equal(traces.at(-1).result, "preserved-existing");
-    await reader.apply(reader.scan()[0], false, () => true, { replace: true });
-    assert.equal(monday.node.checked, false);
-    assert.equal(traces.at(-1).result, "committed");
-  } finally {
-    dom.window.close();
-  }
-});

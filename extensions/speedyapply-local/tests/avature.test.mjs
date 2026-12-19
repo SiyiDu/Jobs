@@ -23,8 +23,8 @@ const field = (label, control) =>
   `<div class="fieldSpec"><label class="WizardFieldLabel">${label}</label>${control}</div>`;
 const native = (label, type = "text") =>
   field(label, `<input class="WizardFieldInput" type="${type}" required>`);
-const rich = (id = "summary") =>
-  `<div class="fieldSpec"><label class="WizardFieldLabel" for="${id}">Responsibilities *</label><textarea id="${id}" class="WizardFieldInput" aria-required="true" style="display:none"></textarea><div class="tox-tinymce"><div class="tox-edit-area"><iframe></iframe></div></div></div>`;
+const rich = (id = "summary", title = "Responsibilities *") =>
+  `<div class="fieldSpec"><label class="WizardFieldLabel" for="${id}">${title}</label><textarea id="${id}" class="WizardFieldInput" aria-required="true" style="display:none"></textarea><div class="tox-tinymce"><div class="tox-edit-area"><iframe></iframe></div></div></div>`;
 const multi = `<div class="fieldSpec"><label class="WizardFieldLabel" for="communication">Preferred method of communication</label><select id="communication" class="select2-hidden-accessible" aria-hidden="true" multiple></select><span class="select2-container"><span class="select2-selection--multiple" role="combobox" aria-expanded="false" aria-required="true"><ul class="select2-selection__rendered"><li><input class="select2-search__field" type="search"></li></ul></span></span></div>`;
 function fixture(t, html) {
   const dom = new JSDOM(`<form class="tpt_wizard">${html}</form>`, {
@@ -743,4 +743,25 @@ test("Avature folder forms keep the posting and bind distinct employment and cur
     w.JobsPlatformConfig.navigation(doc, "avature", "next"),
     root.querySelector("button"),
   );
+});
+
+test("Avature recognizes renamed rich text and Select2 fields without their backing controls leaking", async (t) => {
+  const f = fixture(
+    t,
+    rich("workshop", "Outline your workshop") +
+      multi
+        .replace("Preferred method of communication", "Notification channels")
+        .replaceAll("communication", "channels"),
+  );
+  const m = installMenu(f);
+  const [editor, channels] = f.reader.scan();
+  assert.equal(editor.public.question, "Outline your workshop");
+  assert.equal(channels.public.question, "Notification channels");
+  await f.reader.apply(editor, "Example outline");
+  await f.reader.apply(channels, ["SMS", "Phone"]);
+  const rows = f.reader.scan();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].raw, "Example outline");
+  assert.deepEqual(Array.from(rows[1].raw), ["SMS", "Phone"]);
+  assert.deepEqual(m.clicks, ["SMS", "Phone"]);
 });

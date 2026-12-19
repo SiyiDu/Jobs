@@ -150,6 +150,37 @@ test("the ARIA fallback lists options without leaving a selection and writes one
   }
 });
 
+for (const phase of ["loading", "mounting"]) {
+  test(`a ${phase} linked menu never commits stale or unrelated options`, async (t) => {
+    const h = setup(select());
+    t.after(h.close);
+    const clicked = [];
+    h.doc.addEventListener("click", (event) => {
+      if (event.target.matches('[role="option"]'))
+        clicked.push(event.target.dataset.source);
+    });
+    h.box.addEventListener("click", () => {
+      if (phase === "mounting") {
+        const unrelated = h.list.cloneNode(true);
+        unrelated.id = "other-list";
+        h.list.replaceWith(unrelated);
+      } else h.list.setAttribute("aria-busy", "true");
+      h.w.setTimeout(() => {
+        h.list.innerHTML =
+          '<li role="option" data-source="ready">They/them</li>';
+        if (phase === "mounting") h.doc.body.append(h.list);
+        else h.list.removeAttribute("aria-busy");
+      }, 20);
+    });
+    assert.equal(
+      await h.w.JobsControlFields.chooseSpec(h.box, "They/them"),
+      h.box,
+    );
+    assert.deepEqual(clicked, ["ready"]);
+    assert.equal(h.row().raw, "They/them");
+  });
+}
+
 test("a page that ignores the option click leaves the field unconfirmed instead of claiming success", async () => {
   const h = setup(select(), { commit: false });
   try {
@@ -264,4 +295,56 @@ test("the common scanner holds no site structure; platforms declare it", () => {
       scanner,
     ),
   );
+});
+
+for (const mode of ["both", "list"]) {
+  test(
+    "ARIA " +
+      mode +
+      " searches beyond initial suggestions for a different question",
+    async (t) => {
+      const h = setup(
+        '<label for="topic">Session topic</label><input id="topic" role="combobox" aria-controls="suggestions" aria-expanded="false" aria-autocomplete="' +
+          mode +
+          '"><ul role="listbox" id="suggestions" hidden><li role="option">Biology</li></ul>',
+        { search: true },
+      );
+      t.after(() => h.close());
+      const options = await h.reader.readOptions(h.row(), () => true, {
+        answer: "Physics",
+      });
+      assert.deepEqual(
+        Array.from(options, (o) => o.label),
+        ["Physics", "Physical Therapy"],
+      );
+      assert.equal(h.box.value, "");
+      h.list.innerHTML = '<li role="option">Biology</li>';
+      assert.equal(
+        await h.w.JobsControlFields.chooseSpec(h.box, "Physics"),
+        h.box,
+      );
+      assert.equal(h.row().raw, "Physics");
+    },
+  );
+}
+
+test("option matching and commit validation stay within the reader's own form", async () => {
+  const h = setup(select());
+  try {
+    const other = h.doc.createElement("form");
+    other.innerHTML = "<label>Preferred pronouns<input></label>";
+    h.doc.body.append(other);
+    let reads = 0;
+    Object.defineProperty(other.querySelector("input"), "value", {
+      get() {
+        reads++;
+        return "Other draft";
+      },
+    });
+    await h.reader.apply(h.row(), "They/them");
+    assert.equal(h.row().raw, "They/them");
+    assert.equal(reads, 0);
+  } finally {
+    h.close();
+  }
 });

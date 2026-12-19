@@ -131,7 +131,10 @@ export function initializeFormPipeline() {
           } else {
             written = radio
               ? answer.checked &&
-                (await JobsControlFields.writeChoice(node, { canProceed }))
+                (await JobsControlFields.writeChoice(node, {
+                  canProceed,
+                  scope: root,
+                }))
               : await JobsControlFields.writeChecked(node, answer.checked, {
                   canProceed,
                 });
@@ -168,6 +171,7 @@ export function initializeFormPipeline() {
               total: answer.specs.length,
             });
             const chosen = await JobsControlFields.chooseSpec(node, spec, {
+              root,
               canProceed,
               replace,
               source,

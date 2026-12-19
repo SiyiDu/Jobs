@@ -1,6 +1,4 @@
-import { build } from "esbuild";
-import { Script } from "node:vm";
-import { fileURLToPath } from "node:url";
+import { installReaders } from "./readers.mjs";
 import { fixtureAnswers, explicitReply } from "./fixture-provider.mjs";
 import { readWithDependencies } from "./runtime-source.mjs";
 import { installAnswerResolver } from "./answer-resolver.mjs";
@@ -37,48 +35,6 @@ const shared = await Promise.all(
   ].map((name) => read("source/content/shared/" + name + ".js")),
 );
 const adapters = new Map();
-
-// Use the shipped initializer and its real imports. Only diagnostics are observed
-// by the fixture. Named exports below are also called directly by legacy adapters.
-const readers = new Script(
-  (
-    await build({
-      stdin: {
-        resolveDir: fileURLToPath(
-          new URL("../../src/custom/", import.meta.url),
-        ),
-        contents: `
-      import { initializeReaders, JobsControlFields, JobsPlatformConfig } from "./readers.js";
-      import { initializeDomWait, JobsDOMWait } from "./dom-wait.js";
-      import { initializePageActions, JobsPageActions } from "./page-actions.js";
-      import { initializeOptionMatch, JobsOptionMatch } from "./option-match.js";
-      import { initializeProfileAnswers, JobsProfileAnswers } from "./profile-answers.js";
-      import { JobsWorkdayControls } from "./workday-controls.js";
-      import { JobsAshbyControls } from "./ashby-controls.js";
-      import { JobsGreenhouseControls } from "./greenhouse-controls.js";
-      import { JobsIcimsControls } from "./icims-controls.js";
-      import { JobsShadowControls } from "./shadow-controls.js";
-      import { JobsMenuControls } from "./menu-controls.js";
-      import { observeControls } from "./control-observations.js";
-      observeControls(globalThis.JobsDiagnostics);
-      import { pageLifetime } from "./page-lifetime.js";
-      initializePageActions();
-      initializeDomWait();
-      initializeOptionMatch();
-      initializeProfileAnswers();
-      initializeReaders(globalThis, globalThis.recordedChoices);
-      Object.assign(globalThis, {pageLifetime, JobsControlFields, JobsPlatformConfig, JobsDOMWait,
-        JobsPageActions, JobsOptionMatch, JobsProfileAnswers, JobsWorkdayControls,
-        JobsAshbyControls, JobsGreenhouseControls, JobsIcimsControls, JobsShadowControls, JobsMenuControls});
-    `,
-      },
-      platform: "browser",
-      format: "iife",
-      bundle: true,
-      write: false,
-    })
-  ).outputFiles[0].text,
-);
 
 export const profile = Object.freeze({
   profileName: "Fixture",
@@ -196,7 +152,7 @@ export async function adapterPage(
   };
   Object.assign(w, { format, parse, recordedChoices });
   for (const code of [...custom, ...shared]) w.eval(code);
-  readers.runInContext(dom.getInternalVMContext());
+  installReaders(w, dom);
   w.jobsBindLifecycle(lifecycle.signal);
   installAnswerResolver(w, saved);
   Object.defineProperty(w.HTMLElement.prototype, "innerText", {

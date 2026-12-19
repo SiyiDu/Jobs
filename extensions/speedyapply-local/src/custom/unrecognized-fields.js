@@ -1,19 +1,18 @@
 import { emailVerificationSelector } from "./email-verification.js";
 
-export function unrecognizedFields({
-  textOnly,
-  visible,
-  scan,
-  root,
-  text,
-  platform,
-  ctx,
-  boxSelector,
-  labelled,
-  question,
-  titleSelector,
-  doc,
-}) {
+export function unrecognizedFields({ ctx, scan }) {
+  const {
+    textOnly,
+    visible,
+    root,
+    text,
+    platform,
+    boxSelector,
+    labelled,
+    question,
+    titleSelector,
+    doc,
+  } = ctx;
   const interactiveSelector =
     'input,select,textarea,button,[role],[contenteditable]:not([contenteditable="false"])';
   const unownedSelector =

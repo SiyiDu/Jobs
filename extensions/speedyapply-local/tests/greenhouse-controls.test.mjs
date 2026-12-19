@@ -1494,3 +1494,96 @@ test("review keyword browsing lists candidates without selecting an answer", asy
     f.close();
   }
 });
+
+for (const [id, question] of [
+  ["question_703", "Professional interest"],
+  ["catalog--2", "Preferred team"],
+]) {
+  test(
+    "Greenhouse filters past a partial initial list for " + question,
+    async () => {
+      const target = "Applied Sciences";
+      const f = fixture({
+        id,
+        question,
+        finite: true,
+        portal: true,
+        filter: (q) => (q ? [target] : ["Other"]),
+        delay: 25,
+      });
+      try {
+        const writer = w.JobsControlFields.create(
+          w.document,
+          () => w.document,
+          { write: true },
+        );
+        const found = await w.JobsGreenhouseControls.readOptions(
+          f.input,
+          () => true,
+          { answer: target },
+        );
+        assert.deepEqual(
+          Array.from(found, (o) => o.label),
+          [target],
+        );
+        assert.equal(f.input.value, "");
+        assert.deepEqual(f.clicks, []);
+        await writer.apply(writer.scan()[0], target);
+        assert.deepEqual(f.clicks, [target]);
+        assert.equal(writer.scan()[0].raw, target);
+        assert.deepEqual(f.queries.filter(Boolean), [target, target]);
+      } finally {
+        f.close();
+      }
+    },
+  );
+}
+test("Greenhouse preserves the visible catalog on a former search ID", async () => {
+  const f = fixture({
+    id: "school--0",
+    question: "Choose a level",
+    finite: true,
+    labels: ["First", "Second"],
+  });
+  try {
+    const visible = await w.JobsGreenhouseControls.readOptions(f.input);
+    assert.deepEqual(
+      Array.from(visible, (o) => o.label),
+      ["First", "Second"],
+    );
+    assert.deepEqual(f.queries, []);
+  } finally {
+    f.close();
+  }
+});
+for (const [id, question] of [
+  ["interest_82", "Choose a workshop"],
+  ["custom_2", "Pick a project"],
+]) {
+  test(
+    "Greenhouse filters a multi-select past its initial page for " + question,
+    async () => {
+      const f = fixture({
+        id,
+        question,
+        multi: true,
+        finite: true,
+        portal: true,
+        filter: (q) => (q === "Studio" ? ["Studio"] : ["Other"]),
+      });
+      try {
+        const reader = w.JobsControlFields.create(
+          w.document,
+          () => w.document.querySelector("form") || w.document,
+          { write: true },
+        );
+        const row = reader.field(f.input);
+        await reader.apply(row, ["Studio"]);
+        assert.deepEqual(Array.from(reader.field(f.input).raw), ["Studio"]);
+        assert.deepEqual(f.clicks, ["Studio"]);
+      } finally {
+        f.close();
+      }
+    },
+  );
+}

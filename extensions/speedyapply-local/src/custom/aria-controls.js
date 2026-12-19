@@ -65,10 +65,10 @@ export function initializeAriaControls() {
           ).split(" "),
         )
         .filter(Boolean);
-    function linked(node) {
+    function linked(node, references = ids(node)) {
       const found = [
         ...new Set(
-          ids(node)
+          references
             .map((id) => node.ownerDocument.getElementById(id))
             .filter(Boolean),
         ),
@@ -82,12 +82,19 @@ export function initializeAriaControls() {
     const listboxes = (doc) =>
       [...doc.querySelectorAll('[role="listbox"]')].filter(visible);
     function popup(node, before) {
-      const own = linked(node);
-      if (own) return visible(own) ? own : null;
-      const opened = listboxes(node.ownerDocument).filter(
-        (item) => !before?.has(item),
-      );
-      return opened.length === 1 ? opened[0] : null;
+      // Wait for the linked list, even if a different menu opens first.
+      // A portal with no declared owner must be the only new list.
+      const references = ids(node);
+      let menu = linked(node, references);
+      if (!references.length) {
+        const opened = listboxes(node.ownerDocument).filter(
+          (item) => !before?.has(item),
+        );
+        if (opened.length === 1) menu = opened[0];
+      }
+      return menu && visible(menu) && menu.getAttribute("aria-busy") !== "true"
+        ? menu
+        : null;
     }
     const multiple = (node) =>
       linked(node)?.getAttribute("aria-multiselectable") === "true";
@@ -292,7 +299,16 @@ export function initializeAriaControls() {
       // An open but empty searchable list is waiting for a query; do not wait
       // out the timeout before typing it.
       const open = popup(node, before),
-        searchable = query && input && !input.readOnly && !input.value;
+        mode =
+          input?.getAttribute("aria-autocomplete") ||
+          node.getAttribute("aria-autocomplete"),
+        searchable =
+          query &&
+          mode !== "none" &&
+          input &&
+          !input.readOnly &&
+          !input.disabled &&
+          !input.value;
       const read = () => {
         const found = optionNodes(popup(node, before));
         return found.length ? found : null;
@@ -308,9 +324,12 @@ export function initializeAriaControls() {
       if (
         searchable &&
         (!found ||
-          (pick &&
-            !chosen &&
-            input.getAttribute("aria-autocomplete") === "list"))
+          (["list", "both"].includes(mode) &&
+            (pick
+              ? !chosen
+              : !labels(found).some(
+                  (label) => normalize(label) === normalize(query),
+                ))))
       ) {
         const initialLabels = labels(found);
         typed = !!(await life.perform(() =>
@@ -321,6 +340,7 @@ export function initializeAriaControls() {
         ));
         if (typed) {
           const fresh = () => {
+            if (input.value !== String(query)) return [];
             const options = read();
             return options &&
               (options.length !== initialLabels.length ||
@@ -336,11 +356,12 @@ export function initializeAriaControls() {
       }
       return { found: found || [], typed, chosen };
     }
-    async function close(node, typed) {
+    async function close(node, query, current) {
       if (expanded(node)) press(textbox(node) || node, "Escape");
       // A search query left in the textbox would read as an answer.
       const input = textbox(node);
-      if (typed && input?.value) await writeText(input, "", { blur: false });
+      if (query && current() && input?.value === String(query))
+        await writeText(input, "", { blur: false, canProceed: current });
     }
     async function readOptions(
       node,
@@ -367,7 +388,7 @@ export function initializeAriaControls() {
         });
         return options;
       } finally {
-        if (life.current()) await close(node, typed);
+        if (life.current()) await close(node, typed && answer, life.current);
         life.close();
       }
     }
@@ -433,7 +454,7 @@ export function initializeAriaControls() {
           }
         }
         if (!life.current() || matches.length !== 1) {
-          if (life.current()) await close(node, typed);
+          if (life.current()) await close(node, typed && query, life.current);
           return null;
         }
         const expected = text(matches[0].textContent);

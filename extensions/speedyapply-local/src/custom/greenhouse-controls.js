@@ -69,24 +69,17 @@ export function initializeGreenhouseControls() {
           !!node.closest(greenhouseEpicForm))
       );
     }
-    // Location and education school lists are remote searches: they list
-    // nothing until a term is typed. Other lists are read whole first.
-    const searchable = (node) =>
-      isControl(node) &&
-      (node.id === "candidate-location" ||
-        /^school--\d+$/.test(node.id) ||
-        !!inline(node)
-          ?.closest(".field-group")
-          ?.querySelector('label[for$=".school_name_id"]'));
     // The education entry a school--N field belongs to (page structure).
     const educationIndex = (node) => {
       const index = node.id.match(/^school--(\d+)$/)?.[1];
       return index === undefined ? undefined : Number(index);
     };
-    // A remote search types its term; a fixed list is read whole first, then
-    // filtered with the term like a person typing it (a country picker has ~240 entries).
+    // Ask the actual control first. The same React Select can have a full
+    // list, suggestions or no choices until the user types.
     const plan = (input, term) =>
-      searchable(input) ? (term ? [term] : []) : ["", ...(term ? [term] : [])];
+      term && input.getAttribute("aria-autocomplete") !== "none"
+        ? ["", term]
+        : [""];
     const cache = new WeakMap();
     const committedLabels = new WeakMap();
     const watched = new WeakSet();
@@ -183,6 +176,13 @@ export function initializeGreenhouseControls() {
       const doc = input.ownerDocument,
         reader = controlVisibility(doc);
       if (!current()) return [];
+      const initial = query && popupFor(input);
+      const before = initial
+        ? optionsIn(input, initial, reader).map((node) => ({
+            node,
+            label: optionLabel(node),
+          }))
+        : [];
       if (
         query &&
         !(await writeText(input, query, {
@@ -226,6 +226,17 @@ export function initializeGreenhouseControls() {
           )
             return null;
           const options = optionsIn(input, popup, reader);
+          if (!query) return options;
+          // Some async selects retain the previous menu while debouncing.
+          if (
+            options.length === before.length &&
+            options.every(
+              (node, i) =>
+                node === before[i].node &&
+                optionLabel(node) === before[i].label,
+            )
+          )
+            return null;
           return options.length ? options : null;
         },
         { root: doc, timeout: 2500, interval: 100 },
@@ -271,9 +282,8 @@ export function initializeGreenhouseControls() {
         spec =
           optionSpec ||
           JobsProfileAnswers.literalSpec("known-answer", requested);
-      if (searchable(input) && !requested) return [];
       let query = "",
-        listed = false;
+        initial = [];
       controlNote("auto_options_wait", input, "Greenhouse");
       try {
         for (query of plan(input, requested)) {
@@ -282,12 +292,21 @@ export function initializeGreenhouseControls() {
           if (multiple(input))
             for (const label of value(input))
               if (!labels.includes(label)) labels.push(label);
-          if (!query && labels.length) listed = true;
+          if (
+            !query &&
+            labels.length &&
+            requested &&
+            spec &&
+            !JobsOptionMatch.pick(labels, spec)
+          ) {
+            initial = labels;
+            continue;
+          }
           // A search that lists nothing until typed exposes only the candidate
           // its rule verifies, not unrelated schools/places for a model to guess from.
-          const search = !!query && !listed;
+          const search = !!query && !initial.length;
           const relevant =
-            search && !browse
+            search && !browse && !multiple(input)
               ? labels.filter(
                   (label) => spec && JobsOptionMatch.pick([label], spec),
                 )
@@ -299,6 +318,11 @@ export function initializeGreenhouseControls() {
             return options;
           }
           if (!current()) return [];
+        }
+        if (initial.length && current()) {
+          const options = catalogOptions(initial);
+          cache.set(input, { title: title(input), options });
+          return options;
         }
         cache.delete(input);
         controlNote(
@@ -385,14 +409,14 @@ export function initializeGreenhouseControls() {
       try {
         let option;
         for (query of plan(input, term)) {
-          await candidates(input, query, current, previous);
+          const available = await candidates(input, query, current, previous);
           if (
             !current() ||
             input.value !== query ||
             selected(input) !== previous
           )
             return null;
-          option = find();
+          option = available.length ? find() : null;
           if (option) break;
         }
         if (!current() || !option || option.cancelled || option !== find()) {
@@ -441,7 +465,7 @@ export function initializeGreenhouseControls() {
         // Escape closes without accepting a highlighted default (unlike Tab/Enter).
         if (current()) {
           close(input);
-          if (!selected(input) && input.value === query)
+          if (query && !selected(input) && input.value === query)
             await writeText(input, "", {
               blur: false,
               canProceed: current,
@@ -470,26 +494,17 @@ export function initializeGreenhouseControls() {
         term: String(query ?? "").trim(),
       });
     }
-    async function chooseMultipleUntraced(
+    async function chooseMultiple(
       input,
-      answers,
+      pick,
       {
-        canProceed = /** @type {() => boolean} */ (() => true),
+        canProceed = () => true,
         replace = false,
-        available,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean, available?: import('./control-types.js').ControlOption[]}} */ ({}),
+        append = false,
+        query = "",
+      } = {},
     ) {
       canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !multiple(input) ||
-        !Array.isArray(answers) ||
-        answers.length > 150 ||
-        answers.some(
-          (answer) => typeof answer !== "string" || !answer.trim(),
-        ) ||
-        new Set(answers).size !== answers.length
-      )
-        return null;
       const doc = input.ownerDocument,
         url = doc.location.href,
         reader = controlVisibility(doc);
@@ -507,24 +522,44 @@ export function initializeGreenhouseControls() {
       const same = (a, b) =>
         a.length === b.length && a.every((label) => b.includes(label));
       let expected = value(input);
-      if (
-        !current() ||
-        (expected.length && !replace && !same(expected, answers))
-      )
-        return null;
-      if (same(expected, answers)) return input;
+      if (!current() || (expected.length && !replace && !append)) return null;
       for (const event of ["input", "keydown", "pointerdown"])
         input.addEventListener(event, touched);
+      let term = "";
       try {
-        const options = available || (await readOptions(input, current));
-        if (
-          !current() ||
-          !same(value(input), expected) ||
-          answers.some(
-            (answer) => !options.some((option) => option.value === answer),
+        let answers, nodes;
+        // Preflight all additions in one catalog before touching any pill.
+        // Keep that menu open so a remote result is clicked in the list
+        // which supplied it, without requesting the same search twice.
+        for (term of plan(input, query)) {
+          nodes = await candidates(input, term, current);
+          if (
+            !current() ||
+            input.value !== term ||
+            !same(value(input), expected)
           )
-        )
-          return null;
+            return null;
+          const labels = nodes.map(optionLabel);
+          const selected = pick([...new Set([...expected, ...labels])]);
+          if (selected == null) continue;
+          const chosen = [selected].flat();
+          answers = append ? [...new Set([...expected, ...chosen])] : chosen;
+          if (
+            answers.length > 150 ||
+            new Set(answers).size !== answers.length ||
+            answers.some(
+              (label) =>
+                typeof label !== "string" ||
+                !label.trim() ||
+                (!expected.includes(label) &&
+                  labels.filter((other) => other === label).length !== 1),
+            )
+          )
+            return null;
+          break;
+        }
+        if (!answers) return null;
+        if (same(expected, answers)) return input;
         const accepted = async () =>
           !!(await JobsDOMWait.until(
             () => current() && same(value(input), expected) && !expanded(input),
@@ -549,6 +584,8 @@ export function initializeGreenhouseControls() {
             pills[0].querySelector(".select__multi-value__remove");
           if (!remove || remove.getAttribute("aria-disabled") === "true")
             return null;
+          close(input);
+          nodes = null;
           expected = expected.filter((item) => item !== label);
           JobsPageActions.click(remove);
           if (!(await accepted())) return null;
@@ -557,14 +594,19 @@ export function initializeGreenhouseControls() {
           (label) => !expected.includes(label),
         )) {
           if (!current() || !same(value(input), expected)) return null;
-          const nodes = await candidates(input, "", current),
-            matches = nodes.filter((node) => node.textContent.trim() === label);
+          nodes ||= await candidates(input, term, current);
+          const matches = nodes.filter(
+            (node) =>
+              optionLabel(node) === label && popupFor(input)?.contains(node),
+          );
           if (
             !current() ||
             !same(value(input), expected) ||
+            input.value !== term ||
             matches.length !== 1
           )
             return null;
+          nodes = null;
           expected = [...expected, label];
           JobsPageActions.click(matches[0]);
           if (!(await accepted())) return null;
@@ -577,7 +619,11 @@ export function initializeGreenhouseControls() {
       } finally {
         for (const event of ["input", "keydown", "pointerdown"])
           input.removeEventListener(event, touched);
-        if (current()) close(input);
+        if (current()) {
+          close(input);
+          if (term && input.value === term)
+            await writeText(input, "", { blur: false, canProceed: current });
+        }
       }
     }
     // Every entrance (a binding, a known answer, AI, remote review)
@@ -605,18 +651,7 @@ export function initializeGreenhouseControls() {
     // The only public component transaction. Selection belongs to the caller;
     // this component exposes page facts, commits the selection and reads it back.
     async function chooseFrom(node, pick, options = {}) {
-      if (multiple(node)) {
-        const available = await readOptions(node, options.canProceed, {
-          answer: options.query,
-          optionSpec: options.optionSpec,
-        });
-        const selected = pick(available.map((item) => item.label));
-        if (selected == null) return null;
-        const answers = options.append
-          ? [...new Set([...value(node), ...[selected].flat()])]
-          : [selected].flat();
-        return chooseMultipleUntraced(node, answers, { ...options, available });
-      }
+      if (multiple(node)) return chooseMultiple(node, pick, options);
       return chooseOptions(node, pick, options);
     }
     JobsGreenhouseControls = Object.freeze({

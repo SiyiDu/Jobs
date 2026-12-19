@@ -792,3 +792,20 @@ test("candidate evidence from a recycled virtual row cannot authorize its new la
     h.close();
   }
 });
+
+test("Workday prompt on an unfamiliar question waits for its own search and commits one pill", async () => {
+  const h = fixture({ stale: true, labels: ["Lab East", "Lab West"] });
+  try {
+    const field = h.w.document.getElementById("field");
+    field.setAttribute("data-automation-id", "formField-custom-710");
+    field.querySelector("label").textContent = "Where is the workshop?";
+    assert.ok(await h.choose("Lab West"));
+    assert.deepEqual(h.values(), ["Lab West"]);
+    assert.deepEqual(
+      h.trace.filter((e) => e.startsWith("search:")),
+      ["search:Lab West"],
+    );
+  } finally {
+    h.close();
+  }
+});

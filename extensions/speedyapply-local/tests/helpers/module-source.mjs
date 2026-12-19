@@ -38,6 +38,8 @@ const fixtureImports = [
     null,
   ],
   ["greenhouse-hosted-form", null],
+  ["field-context", "createFieldContext"],
+  ["field-values field-row fill-review fill-navigation fill-pass", null],
   ["upload-completion application-documents pdf-upload", null],
   ["icims-progress", null],
   ["retained-form-errors", "trackRetainedErrors"],

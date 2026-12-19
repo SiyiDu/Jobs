@@ -127,16 +127,32 @@ export function initializeOracleControls() {
         !node.ownerDocument.getElementById(node.id + "-error")
       );
     }
-    // Remote searches: their list is filled by typing a term.
-    const remote = (node) =>
-      /\bgetOptions\s*:/.test(
-        node
-          .closest(".cx-select-container")
-          ?.parentElement?.getAttribute("data-bind") || "",
-      ) ||
-      ["educationalEstablishment", "city", "postalCode", "skills"].includes(
-        node.name,
+    // Use the picker declaration first. Older CX grids expose only their
+    // popup: a suggestion, an empty search or a truncated page of results.
+    function canSearch(node, popup, count) {
+      if (datePart(node) || node.matches(".cx-select-input--auto-suggest"))
+        return false;
+      const mode = node.getAttribute("aria-autocomplete");
+      if (mode === "none") return false;
+      if (mode === "list" || mode === "both") return true;
+      const container = node.closest(".cx-select-container");
+      for (const element of [node, container, container?.parentElement]) {
+        const binding = element?.getAttribute("data-bind") || "";
+        if (/\bgetOptions\s*:/.test(binding)) return true;
+        if (/\boptions\s*:/.test(binding)) return false;
+      }
+      // Unmarked CX listboxes support filtering. A populated legacy grid
+      // normally holds a finite menu. Oracle caps the initial page at 500.
+      return (
+        popup.getAttribute("role") === "listbox" ||
+        count <= 1 ||
+        count >= 500 ||
+        Number(popup.getAttribute("aria-rowcount")) > count ||
+        Number(
+          popup.querySelector("[aria-setsize]")?.getAttribute("aria-setsize"),
+        ) > count
       );
+    }
     function committedText(node, label) {
       // Geography options include their ancestors; the model retains only
       // this level's value, including administrative levels such as county.
@@ -271,7 +287,7 @@ export function initializeOracleControls() {
           : {}),
       };
     }
-    async function open(node, canProceed, allowEmpty = false) {
+    async function open(node, canProceed, term = "") {
       canProceed = JobsPageActions.guard(canProceed);
       const current = () =>
         JobsPageActions.live(canProceed) &&
@@ -290,14 +306,19 @@ export function initializeOracleControls() {
         }
       }
       const ready = await JobsDOMWait.until(
-        () =>
-          !current() ||
-          (node.getAttribute("aria-expanded") === "true" &&
-            list(node) &&
-            list(node).getAttribute("aria-busy") !== "true" &&
-            // Fixed catalogs mount their empty grid before rendering its cells.
-            // Remote catalogs may stay empty until a search term is entered.
-            (allowEmpty || options(node).length > 0)),
+        () => {
+          if (!current()) return true;
+          const popup = list(node);
+          if (
+            node.getAttribute("aria-expanded") !== "true" ||
+            !popup ||
+            popup.getAttribute("aria-busy") === "true"
+          )
+            return false;
+          const count = options(node).length;
+          const searchable = !!text(term) && canSearch(node, popup, count);
+          return (count || searchable) && { searchable };
+        },
         // Oracle may schedule list rendering behind a throttled background
         // timer. A DOM mutation still resolves this wait immediately.
         {
@@ -305,7 +326,7 @@ export function initializeOracleControls() {
           timeout: node.ownerDocument.hidden && toggle(node) ? 65000 : 5000,
         },
       );
-      return !!ready && current();
+      return current() && ready && ready !== true ? ready : null;
     }
     // Observe the response to this query, not a guessed debounce duration.
     async function search(node, term, canProceed, found) {
@@ -332,8 +353,14 @@ export function initializeOracleControls() {
           }))
         )
           return false;
-        return !!(await JobsDOMWait.until(
+        const active = () =>
+          JobsPageActions.live(canProceed) &&
+          node.isConnected &&
+          node.value === text(term) &&
+          node.getAttribute("aria-expanded") === "true";
+        const ready = await JobsDOMWait.until(
           () => {
+            if (!active()) return true;
             observe();
             const current = options(node);
             const changed =
@@ -345,38 +372,49 @@ export function initializeOracleControls() {
                   option.label !== before[index]?.label,
               );
             return (
-              JobsPageActions.live(canProceed) &&
-              node.value === text(term) &&
               list(node)?.getAttribute("aria-busy") !== "true" &&
               (changed || busy) &&
               found()
             );
           },
           { root: node.ownerDocument, timeout: 5000 },
-        ));
+        );
+        return !!ready && active();
       } finally {
         observer.disconnect();
       }
     }
-    // A remote search reads the results of its term; the search text is cleared afterwards.
+    async function clearQuery(node, term, canProceed) {
+      if (
+        JobsPageActions.live(canProceed) &&
+        node.isConnected &&
+        node.value === text(term) &&
+        !record(node).committedValue
+      )
+        await writeText(node, "", { canProceed, blur: false });
+    }
+    function matchingLabels(items, term) {
+      const target = normal(term);
+      return items.filter((item) => normal(item.label) === target).length;
+    }
+    // Reuse an exact label from the open list. Only a missing label needs
+    // a fresh search, which must not return the unchanged default page.
     async function readOptions(
       node,
       canProceed = /** @type {() => boolean} */ (() => true),
       { answer } = /** @type {{answer?: string}} */ ({}),
     ) {
       canProceed = JobsPageActions.guard(canProceed);
-      const searchable =
-        remote(node) &&
-        !node.matches(".cx-select-input--auto-suggest") &&
-        !!text(answer);
       const wasOpen = node.getAttribute("aria-expanded") === "true";
       let found = [],
         dismissed = wasOpen;
       try {
-        if (!(await open(node, canProceed, searchable))) return [];
+        const catalog = await open(node, canProceed, answer);
+        if (!catalog) return [];
         const labels = () =>
           options(node).map(({ value, label }) => ({ value, label }));
-        if (searchable) {
+        const visible = labels();
+        if (catalog.searchable && !matchingLabels(visible, answer)) {
           try {
             const ready = await search(
               node,
@@ -386,17 +424,9 @@ export function initializeOracleControls() {
             );
             if (ready) found = labels();
           } finally {
-            if (
-              JobsPageActions.live(canProceed) &&
-              node.value &&
-              !record(node).committedValue
-            )
-              await writeText(node, "", {
-                canProceed,
-                blur: false,
-              });
+            await clearQuery(node, answer, canProceed);
           }
-        } else found = labels();
+        } else found = visible;
       } finally {
         if (!wasOpen) dismissed = await close(node, canProceed);
       }
@@ -410,6 +440,8 @@ export function initializeOracleControls() {
       if (
         !JobsPageActions.live(canProceed) ||
         !node.isConnected ||
+        !list(node)?.contains(chosen.node) ||
+        text(chosen.node.textContent) !== chosen.label ||
         !JobsPageActions.click(chosen.node)
       )
         return false;
@@ -421,6 +453,7 @@ export function initializeOracleControls() {
           normal(node.value) === normal(committedText(node, chosen.label)),
         { root: node.ownerDocument, timeout: 1000 },
       );
+      if (!JobsPageActions.live(canProceed) || !node.isConnected) return false;
       node.blur();
       const committed = await JobsDOMWait.until(
         () =>
@@ -439,6 +472,22 @@ export function initializeOracleControls() {
         record(node).options = [{ value: chosen.value, label: chosen.label }];
       }
       return !!committed;
+    }
+    // Inspect a single live popup. A delayed default page after typing is
+    // not the search result until the caller can resolve the requested set.
+    async function findChoice(node, term, current, resolve) {
+      const catalog = await open(node, current, term);
+      if (!catalog) return null;
+      const visible = options(node);
+      const initial = resolve(visible);
+      if (initial || !catalog.searchable) return initial;
+      // Retyping an ambiguous label cannot identify the intended record.
+      if (matchingLabels(visible, term) > 1) return null;
+      const pick = () => resolve(options(node));
+      const ready = await search(node, term, current, () => !!pick());
+      const found = ready ? pick() : null;
+      if (!found) await clearQuery(node, term, current);
+      return found;
     }
     // One transaction: open once; a remote search with nothing the rule accepts
     // types its term once. The rule picks among the listed options and that
@@ -475,64 +524,22 @@ export function initializeOracleControls() {
         }
         return null;
       }
-      const searchable = remote(node) && !!text(query);
       const wasOpen = node.getAttribute("aria-expanded") === "true";
       try {
-        if (!(await open(node, canProceed, searchable))) return null;
-        const pickFrom = () => {
-          const found = options(node),
-            label = found.length
-              ? pickLabel(found.map((option) => option.label))
-              : null,
-            same = label
-              ? found.filter((option) => option.label === label)
-              : [];
+        const chosen = await findChoice(node, query, canProceed, (found) => {
+          const label = found.length
+            ? pickLabel(found.map((option) => option.label))
+            : null;
+          const same = label
+            ? found.filter((option) => option.label === label)
+            : [];
           return same.length === 1 ? same[0] : null;
-        };
-        let chosen = pickFrom();
-        if (!chosen && searchable) {
-          const ready = await search(
-            node,
-            query,
-            canProceed,
-            // The opening request can return its default catalog after typing.
-            // Keep waiting for a selectable answer instead of ending the search
-            // at the first nonempty (but unrelated) response.
-            () => !!pickFrom(),
-          );
-          chosen = ready ? pickFrom() : null;
-          if (!chosen) {
-            if (
-              JobsPageActions.live(canProceed) &&
-              node.value &&
-              !record(node).committedValue
-            )
-              await writeText(node, "", {
-                canProceed,
-                blur: false,
-              });
-            return null;
-          }
-        }
+        });
         if (!chosen) return null;
         return (await commit(node, chosen, canProceed)) ? node : null;
       } finally {
         if (!wasOpen) await close(node, canProceed);
       }
-    }
-    function metadata(node) {
-      if (!oracleHost(node.ownerDocument.location.hostname)) return null;
-      const box = owner(node),
-        label = box?.querySelector(".input-row__label");
-      if (!box) return null;
-      return {
-        question: text(label?.textContent),
-        required: !!label?.classList.contains("input-row__label--required"),
-        invalid: box.classList.contains("input-row--invalid"),
-        signature:
-          node.getAttribute("name") === "fullName" &&
-          !!node.closest('[role="region"][aria-label*="Signature"]'),
-      };
     }
     function phonePrefix(row) {
       const prefix = row.querySelector(
@@ -597,31 +604,41 @@ export function initializeOracleControls() {
         return null;
       const wasOpen = node.getAttribute("aria-expanded") === "true";
       try {
-        if (!(await open(node, current))) return null;
-        const catalog = options(node).map((item) => item.label);
-        const picked = pick([...new Set([...expected, ...catalog])]);
-        if (picked == null) return null;
-        const desired = [
-          ...new Set([
-            ...(settings.append ? expected : []),
-            ...[picked].flat(),
-          ]),
-        ];
-        if (
-          !desired.length ||
-          expected.some((label) => !desired.includes(label))
-        )
-          return null;
+        const desired = await findChoice(
+          node,
+          settings.query,
+          current,
+          (found) => {
+            const catalog = found.map((item) => item.label);
+            const picked = pick([...new Set([...expected, ...catalog])]);
+            if (picked == null) return null;
+            const labels = [
+              ...new Set([
+                ...(settings.append ? expected : []),
+                ...[picked].flat(),
+              ]),
+            ];
+            // Never add the first pill until the entire requested set can
+            // be resolved, without removing any existing choice.
+            if (
+              !labels.length ||
+              expected.some((label) => !labels.includes(label)) ||
+              labels.some(
+                (label) =>
+                  !expected.includes(label) &&
+                  catalog.filter((item) => item === label).length !== 1,
+              )
+            )
+              return null;
+            return labels;
+          },
+        );
+        if (!desired) return null;
         const additions = desired.filter((label) => !expected.includes(label));
-        if (
-          additions.some(
-            (label) => catalog.filter((item) => item === label).length !== 1,
-          )
-        )
-          return null;
         for (const label of additions) {
           if (
-            !(await open(node, current)) ||
+            (node.getAttribute("aria-expanded") !== "true" &&
+              !(await open(node, current))) ||
             !current() ||
             !same(selections(node), expected)
           )
@@ -653,7 +670,6 @@ export function initializeOracleControls() {
       readOptions,
       cachedOptions: (node) => record(node).options,
       chooseFrom,
-      metadata,
     };
     JobsOraclePhoneControls = {
       isControl: isPhone,

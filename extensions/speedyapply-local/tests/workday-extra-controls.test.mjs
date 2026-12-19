@@ -200,9 +200,7 @@ async function fixture(
       }),
       language: (answer = "Advanced") => ({
         find: () =>
-          w.JobsWorkdayControls.listbox(doc.getElementById("control"), {
-            language: true,
-          }),
+          w.JobsWorkdayControls.listbox(doc.getElementById("control")),
         answer: answers.languageSpec(answer),
       }),
     }[kind];
@@ -508,4 +506,82 @@ test("Workday native checkbox group preserves optional and required completion a
   } finally {
     h.close();
   }
+});
+
+test("Workday listboxes detect an ignored click even outside the language adapter", async (t) => {
+  const h = await fixture("language", { uncommitted: true });
+  t.after(() => h.close());
+  const control = h.control;
+  h.doc.querySelector("label").textContent = "Which track?";
+  control.setAttribute("data-automation-id", "otherList");
+  assert.equal(await chooseAnswer(control, "Advanced"), null);
+  const row = h.reader.scan()[0];
+  assert.equal(row.public.completion, "unconfirmed");
+  assert.equal(h.w.JobsControlFields.needsAnswer(row.public), false);
+  const count = h.trace.length;
+  assert.equal(await chooseAnswer(control, "Advanced"), null);
+  assert.equal(h.trace.length, count);
+  control.textContent = "Beginner";
+  assert.equal(h.reader.scan()[0].public.completion, "filled");
+});
+test("Workday refuses two distinct options with the same visible label", async (t) => {
+  const h = await fixture("language");
+  t.after(() => h.close());
+  h.doc.getElementById("level0").textContent = "Advanced";
+  assert.equal(await chooseAnswer(h.control, "Advanced"), null);
+  assert.equal(h.control.textContent, "Select one");
+});
+
+test("Workday accepts an explicitly month-only date widget outside work history", async (t) => {
+  const h = await fixture("month");
+  t.after(() => h.close());
+  h.control.parentElement.setAttribute(
+    "data-automation-id",
+    "formField-custom-201",
+  );
+  h.control.parentElement.querySelector("label").textContent =
+    "Presentation month*";
+  h.control.setAttribute("aria-label", "MM/YYYY");
+  const rows = h.reader.scan();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].public.type, "month");
+  assert.equal(rows[0].public.question, "Presentation month*");
+  await h.reader.apply(rows[0], "2028-07");
+  assert.equal(h.reader.scan()[0].raw, "2028-07");
+});
+for (const [title, value] of [
+  ["Choose one session", "Second choice"],
+  ["Available shifts", ["First choice", "Second choice"]],
+]) {
+  test(
+    "Workday recognizes an independently captioned choice grid for " + title,
+    async (t) => {
+      const h = await fixture("checkbox");
+      t.after(() => h.close());
+      h.control.setAttribute("data-automation-id", "custom-814");
+      h.control.querySelector("legend").textContent = title;
+      const rows = h.reader.scan();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].public.question, title);
+      assert.equal(rows[0].public.component, "workday-checkbox-group");
+      await h.reader.apply(rows[0], value);
+      const raw = h.reader.scan()[0].raw;
+      assert.deepEqual(Array.isArray(raw) ? Array.from(raw) : raw, value);
+    },
+  );
+}
+test("Workday does not combine unrelated required consents in a layout grid", async (t) => {
+  const h = await fixture("checkbox");
+  t.after(() => h.close());
+  h.control.setAttribute("data-automation-id", "custom-814");
+  h.control.querySelector("legend").textContent = "Terms";
+  for (const input of h.control.querySelectorAll("input")) {
+    input.style.display = "";
+    input.required = true;
+  }
+  const rows = h.reader.scan();
+  assert.equal(rows.length, 2);
+  assert.ok(
+    rows.every((row) => row.public.type === "checkbox" && row.public.required),
+  );
 });

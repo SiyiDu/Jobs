@@ -18,19 +18,12 @@ export function initializeTagControls() {
         .replace(/\s+/g, " ")
         .trim();
     const lower = (value) => text(value).toLowerCase();
-    const ultiRegion = `//h2[contains(text(),'Skills')]/../../following-sibling::div`;
-    const allXp = (doc, path) => {
-      const result = doc.evaluate(
-        path,
-        doc,
-        null,
-        doc.defaultView.XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-        null,
-      );
-      return Array.from({ length: result.snapshotLength }, (_, index) =>
-        result.snapshotItem(index),
-      );
+    const single = (node, selector) => {
+      const matches = node.querySelectorAll(selector);
+      return matches.length === 1 ? matches[0] : null;
     };
+    const seekDrawer = '[data-automation$="-form-drawer"]';
+    const ultiPanel = "div[aria-expanded]";
     function info(node) {
       if (!node?.matches) return null;
       const doc = node.ownerDocument,
@@ -48,53 +41,58 @@ export function initializeTagControls() {
           editing: true,
         };
       if (/(^|\.)seek\.com\.au$/.test(host)) {
-        const drawer = doc.querySelector(
-          '[data-automation="skills-form-drawer"]',
-        );
-        if (node === drawer)
-          return {
-            kind: "seek",
-            input: node.querySelector(
-              'input[data-automation="skills-tags-input"]',
-            ),
-            add: node.querySelector('[data-automation="add-skill-button"]'),
-            list: node.querySelector('[data-testid="added-skills"] ul'),
-            editing: true,
-          };
-        if (!drawer && node.matches('[data-automation="skill-section"]'))
+        if (node.matches(seekDrawer)) {
+          const input = single(node, 'input[data-automation$="-tags-input"]');
+          const add = single(
+            node,
+            '[data-automation^="add-"][data-automation$="-button"]',
+          );
+          const list = single(node, '[data-testid^="added-"] ul');
+          if (input && add && list)
+            return { kind: "seek", input, add, list, editing: true };
+        }
+        // The read-only summary has no editor; the adapter owns opening it.
+        if (
+          node.matches('[data-automation="skill-section"]') &&
+          !doc.querySelector('[data-automation="skills-form-drawer"]')
+        )
           return {
             kind: "seek",
             list: node.querySelector("ul"),
             editing: false,
           };
       }
-      if (
-        /(^|\.)ultipro\.(com|ca)$/.test(host) &&
-        allXp(doc, ultiRegion).includes(node) &&
-        (node.hasAttribute("aria-expanded") ||
-          node.querySelector('ul.listtype,input[aria-label="Skills"]'))
-      )
-        return {
-          kind: "ultipro",
-          input: node.querySelector('input[aria-label="Skills"]'),
-          add: node.querySelector('[data-automation="item-add-button"]'),
-          list: node.querySelector("ul.listtype"),
-          editing: node.getAttribute("aria-expanded") === "true",
-        };
+      if (/(^|\.)ultipro\.(com|ca)$/.test(host) && node.matches(ultiPanel)) {
+        const list = single(node, "ul.listtype");
+        const input = single(
+          node,
+          'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])',
+        );
+        const add = single(node, '[data-automation="item-add-button"]');
+        const heading = text(
+          node.previousElementSibling?.querySelector("h2")?.textContent,
+        );
+        const editing = node.getAttribute("aria-expanded") === "true";
+        // Other panels (e.g. employment history) have the same summary list.
+        // Only adopt an editor with a single tag input and its own Add button.
+        if (
+          list &&
+          ((editing && input && add) ||
+            (!editing && /^skills\b/i.test(heading)))
+        )
+          return { kind: "ultipro", input, add, list, editing, heading };
+      }
       return null;
     }
     const isControl = (node) => !!info(node);
     function find(scope) {
       if (!scope) return [];
-      const doc = scope.ownerDocument || scope;
-      const nodes = [
-        ...scope.querySelectorAll(
-          '[data-automation="skills-form-drawer"],[data-automation="skill-section"],.react-tagsinput',
-        ),
-        ...allXp(doc, ultiRegion).filter(
-          (node) => scope === doc || scope.contains(node),
-        ),
-      ];
+      const host = (scope.ownerDocument || scope).location.hostname;
+      const selectors = [".react-tagsinput"];
+      if (/(^|\.)seek\.com\.au$/.test(host))
+        selectors.push(seekDrawer, '[data-automation="skill-section"]');
+      if (/(^|\.)ultipro\.(com|ca)$/.test(host)) selectors.push(ultiPanel);
+      const nodes = [...scope.querySelectorAll(selectors.join(","))];
       if (isControl(scope)) nodes.unshift(scope);
       return [...new Set(nodes.filter(isControl))];
     }
@@ -154,13 +152,23 @@ export function initializeTagControls() {
       );
       return {
         type: "select-multiple",
-        component: details.kind + "-skills",
+        component: details.kind + "-tags",
         question:
+          text(node.getAttribute("aria-label")) ||
           (details.kind === "react-tagsinput" &&
             text(
               node.parentElement?.querySelector(":scope > label")?.textContent,
             )) ||
-          "Skills",
+          details.heading ||
+          text(node.querySelector("h2")?.textContent) ||
+          text(details.input?.getAttribute("aria-label")) ||
+          (details.kind === "seek" &&
+            text(
+              node.ownerDocument.querySelector(
+                '[data-automation="skill-section"] h2',
+              )?.textContent,
+            )) ||
+          "",
         value: selected,
         required,
         requiredKnown,
@@ -179,7 +187,7 @@ export function initializeTagControls() {
           (details.input?.value && details.input.value !== entry.query)
             ? "unconfirmed"
             : undefined,
-        group: [node, ...node.querySelectorAll("input,button")],
+        group: [node, details.input, details.add].filter(Boolean),
         options: cachedOptions(node),
       };
     }

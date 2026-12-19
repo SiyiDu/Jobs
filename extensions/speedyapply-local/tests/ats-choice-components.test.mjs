@@ -199,3 +199,13 @@ test("Paylocity input-select reads its displayed selection and treats its placeh
     h.close();
   }
 });
+
+test("Paylocity recognizes its menu and selected-value caption independently of form section", async (t) => {
+  const h = await fixture("paylocity-dropdown");
+  t.after(() => h.close());
+  h.control.id = "custom.team";
+  h.control.setAttribute("aria-label", "Choose an event");
+  assert(h.api.isControl(h.control));
+  assert.equal(await chooseAnswer(h.control, "Daytime"), h.control);
+  assert.equal(h.reader.scan()[0].raw, "Daytime");
+});

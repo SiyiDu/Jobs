@@ -263,3 +263,44 @@ test("late concrete selected-state evidence clears the earlier unconfirmed attem
     h.close();
   }
 });
+
+for (const evidence of ["aria", "native"]) {
+  test(
+    "Comeet recognizes " + evidence + " choices without a demographic keyword",
+    async (t) => {
+      const f = fixture({ evidence });
+      t.after(() => f.close());
+      const list = f.doc.getElementById("Gender");
+      list.id = "slot";
+      list.closest("section").querySelector("legend").textContent =
+        "Choose your session";
+      const labels = ["Morning", "Afternoon", "Evening"];
+      [...list.querySelectorAll("li > div")].forEach(
+        (option, i) => (option.firstChild.textContent = labels[i]),
+      );
+      const reader = f.w.JobsControlFields.create(
+        f.doc,
+        () => f.doc.getElementById("applyForm"),
+        { write: true },
+      );
+      const row = reader.scan().find((item) => item.node === list);
+      assert.equal(row?.public.question, "Choose your session");
+      assert.equal(await chooseAnswer(list, "Afternoon"), list);
+      assert.equal(f.api.value(list), "Afternoon");
+      assert.deepEqual(f.trace, ["slot:Afternoon"]);
+    },
+  );
+}
+test("Comeet ignores a menu or a second field with no associated legend", (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  const section = f.doc.querySelector("section");
+  section.insertAdjacentHTML(
+    "beforeend",
+    '<div><ul id="next"><li><div role="radio">Unrelated</div></li></ul></div>',
+  );
+  assert.equal(f.api.isControl(f.doc.getElementById("next")), false);
+  const list = f.doc.getElementById("Gender");
+  list.setAttribute("role", "listbox");
+  assert.equal(f.api.isControl(list), false);
+});

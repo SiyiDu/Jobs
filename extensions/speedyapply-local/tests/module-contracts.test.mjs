@@ -66,7 +66,49 @@ test("extension source has no static import or re-export cycles", async () => {
     }
   }
   // A one-way import can reintroduce a caller dependency without forming a cycle.
+  // Reading and committing a field may depend on DOM facts, not on the
+  // running application. Only the run coordinates answering and navigation.
+  const fieldOwners = [
+    "control-fields.js",
+    "automatic-fill.js",
+    "form-pipeline.js",
+    "fill-pass.js",
+    "fill-navigation.js",
+    "fill-review.js",
+    "submission-guard.js",
+  ];
   const layers = new Map([
+    ["field-context.js", fieldOwners],
+    ["field-values.js", fieldOwners],
+    ["field-row.js", fieldOwners],
+    ["field-commit.js", fieldOwners],
+    [
+      "fill-review.js",
+      [
+        "automatic-fill.js",
+        "fill-pass.js",
+        "fill-navigation.js",
+        "submission-guard.js",
+      ],
+    ],
+    [
+      "fill-pass.js",
+      [
+        "automatic-fill.js",
+        "fill-review.js",
+        "fill-navigation.js",
+        "submission-guard.js",
+      ],
+    ],
+    [
+      "fill-navigation.js",
+      [
+        "automatic-fill.js",
+        "fill-pass.js",
+        "fill-rules.js",
+        "fill-supplement.js",
+      ],
+    ],
     [
       "control-observations.js",
       [

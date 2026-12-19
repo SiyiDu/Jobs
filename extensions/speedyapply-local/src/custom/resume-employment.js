@@ -109,7 +109,16 @@ export function resumeEmployment({
     captureResumePrefill,
     reconcileResumeEmployment,
     pendingEmploymentReview,
-    employmentReview,
+    markForReview(row) {
+      employmentReview.set(row.node, null);
+    },
+    confirm(rows, accepted) {
+      for (const node of accepted) {
+        if (!employmentReview.has(node)) continue;
+        const row = rows.find((item) => item.node === node);
+        employmentReview.set(node, reader.response(row)?.response);
+      }
+    },
     clearPrefill() {
       resumeEmploymentFields = [];
     },

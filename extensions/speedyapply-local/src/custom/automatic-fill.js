@@ -1,29 +1,19 @@
 import { releaseLedger } from "./field-ledger.js";
-import { fillRules } from "./fill-rules.js";
-import { fillSupplement, needsSupplement } from "./fill-supplement.js";
+import { createFillPass } from "./fill-pass.js";
 import { observeFill } from "./fill-observer.js";
 import { resumeEmployment } from "./resume-employment.js";
-import { isTranscript } from "./application-documents.js";
-import { optionalBlank } from "./completion-issues.js";
-import { humanVerification } from "./human-verification.js";
-import { JobsDOMWait } from "./dom-wait.js";
 import {
-  navigationAction,
-  effectiveAutofillSettings,
-} from "./autofill-settings.js";
-import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
+  createFillNavigation,
+  confirmationChanged,
+} from "./fill-navigation.js";
+import { createFillReview } from "./fill-review.js";
+import { bindCorpusPage } from "./corpus-content.js";
 import { createDraftReview } from "./draft-review.js";
 import { createRunState } from "./run-state.js";
-import {
-  createFlow,
-  adoptNavigation,
-  reviewSelection,
-  reviewDisposition,
-} from "./automatic-flow.js";
+import { createFlow, adoptNavigation } from "./automatic-flow.js";
 import { touchPage } from "./site-error-reload.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import { canReportProfileFailure, reportRunStop } from "./run-stop.js";
-import { JobsPageActions } from "./page-actions.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAIReview } from "./ai-review.js";
@@ -33,16 +23,10 @@ import { JobsJobMatch } from "./job-match.js";
 import { JobsOperationContext } from "./operation-context.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 
-import { JobsAnswerMemory } from "./answer-memory.js";
-import { JobsSubmissionGuard } from "./submission-guard.js";
 import { restoreReview, finishRecovery } from "./recover-review.js";
 import {
   automaticFillPolicy,
-  shape,
-  reviewShape,
-  reviewFailure,
   failurePhase,
-  readyPhase,
   canRetryRun,
   stoppedPhases,
   failureCause,
@@ -244,107 +228,36 @@ export function initializeAutomaticFill(runtime) {
       latest = record;
       return task;
     }
-    // What a field's one decision offers its option reader later (before AI):
-    // the spec (search terms, the rule that picks), the answer, several answers.
-    function navigateOnce(
-      settled,
-      {
-        action,
-        target,
-        selector,
-        reader,
-        resolveNavigation,
-        assertCurrent,
-        canProceed,
-        observedOutcome,
-        flow,
-        setMessage,
-        onNavigate,
-      },
-    ) {
-      const buttons = (
-        target ? [target] : [...document.querySelectorAll(selector)]
-      ).filter(
-        (node) =>
-          reader.visible(node) &&
-          !node.disabled &&
-          node.getAttribute("aria-disabled") !== "true",
-      );
-      const currentStep = resolveNavigation?.();
-      if (
-        currentStep &&
-        (currentStep.action !== action || currentStep.target !== settled.button)
-      )
-        throw Error("继续按钮已变化");
-      if (buttons.length !== 1 || buttons[0] !== settled.button)
-        throw Error("继续按钮已变化");
-      assertCurrent();
-      if (!canProceed()) throw Error("补答命令已过期或页面已变化");
-      const navigationOutcome = observedOutcome();
-      if (navigationOutcome) {
-        flow.block();
-        setMessage(navigationOutcome);
-        return false;
-      }
-      flow.navigate(action);
-      note("auto_navigation_attempt", null, action);
-      onNavigate(action);
-      setMessage(action === "submit" ? "submitting" : "awaiting-transition");
-      if (
-        !(JobsSubmissionGuard
-          ? JobsSubmissionGuard.clickNavigate(action, buttons[0])
-          : JobsPageActions.click(buttons[0]))
-      )
-        throw Error("Navigation cancelled before click");
-      return true; // Attempt only. The original ATS success observer owns receipts.
-    }
     async function run({
       root,
       profile,
       flow,
       controller,
-      selector,
-      target,
-      action = "submit",
-      // With action "fill": the kind of click left to the person.
-      stopBefore,
       canProceed = () => true,
       setMessage = (_message, _metadata = undefined) => {},
-      review = false,
       resolveAnswers,
       autoConfirm = true,
-      onNavigate = (_action) => {},
-      resolveNavigation,
-      allowsNavigation = (_action) => true,
       fill,
       repairOnResume,
       recover = false,
       resume = false,
-      navigation,
-      verifyNavigation,
       onReviewCheck = (_check) => {},
+      ...stepOptions
     }) {
       const reader = createAttemptReader(root, controller.signal);
       const book = JobsFormPipeline.ledger(root);
       const canFill = automaticFillPolicy(root, reader, book);
-      const pending = (row) =>
-        canFill(row.node, row.public) &&
-        needsSupplement(row, book.peek(row.node), profile);
+      // A remote review command can expire during a follow-up lookup. Keep
+      // its guard on the whole pass, including writers and the final click.
+      let confirmationValid = null;
       const operation = JobsOperationContext.create({
         root,
         profile,
         controller,
-        canProceed,
+        canProceed: () =>
+          canProceed() && (!confirmationValid || confirmationValid()),
       });
-      const { current, assertCurrent, stamp } = operation;
-      const onWaiting = () => setMessage("waiting-form");
-      async function waitForLoad() {
-        if (!(await reader.waitForLoad(current, operation.signal, onWaiting))) {
-          assertCurrent();
-          throw Error("网页加载中断，请检查网页提示");
-        }
-      }
-      bindCorpusPage(root, profile, reader, () => review);
+      const { current, assertCurrent } = operation;
       const drafts = createDraftReview?.(
         root,
         reader,
@@ -358,69 +271,8 @@ export function initializeAutomaticFill(runtime) {
       const started = Date.now(),
         scans = JobsControlFields.scans?.() || 0,
         structuralScans = JobsControlFields.structuralScans?.() || 0;
-      let recognitionMs = 0;
       // The adapter already fetched the Profile; reuse this step's bound snapshot.
       const binding = () => operation.verify({ fresh: false });
-      // A fill step can report what it could not complete (an upload never
-      // confirmed). Rules, AI and review still run; the step never navigates.
-      let hold = null;
-      function toCard(row, options = {}) {
-        book.entry(row).card = {
-          shape: reviewShape(row),
-          ...(options.reconfirm
-            ? {
-                reconfirm: options.reconfirm,
-                // Recovered: no write of this run decided the field.
-                recovered: !!options.recoveryShape,
-              }
-            : {}),
-        };
-        options.profileStamp = operation.reviewScope();
-        JobsAIReview.add(root, reader, row, { ...options, defer: autoConfirm });
-      }
-      const leave = (row, reason, options = {}) => {
-        if (optionalBlank(row.public)) return book.omit(row, reason, reason);
-        if (!book.leave(row, reason)) return;
-        // A file has no text response. Keep it on the page checklist, where
-        // a manual upload can resolve it without a stale answer card.
-        if (row.public.type === "file") return;
-        toCard(row, {
-          needsInput: true,
-          source: "unknown",
-          ...reviewFailure(reason),
-          ...options,
-        });
-      };
-      function omit(row, answer) {
-        if (!book.omit(row, answer.reason, answer.interruptionReason)) return;
-        toCard(row, {
-          omitted: true,
-          source: answer.source,
-          questionZh: answer.questionZh,
-          needsConfirmation: answer.needsConfirmation,
-        });
-        JobsAnswerMemory?.remember(row.public.question, row.node, {
-          requireReview: true,
-          learn: false,
-        });
-      }
-      // The row is still the one the answer was resolved for; otherwise the
-      // answer is obsolete and this field is looked at again.
-      async function unchanged(row, expected) {
-        await binding();
-        assertCurrent();
-        const live = reader.read(row);
-        if (live && shape(live) === expected && !live.public.filled)
-          return live;
-        note(
-          "auto_answer_obsolete",
-          row.node,
-          live?.public.filled ? "already_filled" : "control_changed",
-        );
-        return null;
-      }
-      const ready = () =>
-        current() && reader.state({ review, next: action === "next" }).ready;
       const employment = resumeEmployment({
         profile,
         reader,
@@ -430,275 +282,79 @@ export function initializeAutomaticFill(runtime) {
         root,
         current,
       });
-      const {
-        employmentReview,
-        captureResumePrefill,
-        reconcileResumeEmployment,
-      } = employment;
-      const pendingEmploymentReview = () =>
-        employment.pendingEmploymentReview(action, stopBefore);
-      let employmentHeldPreparation = false;
-      const applySwitch = () => {
-        if (action !== "fill" && !allowsNavigation(action)) {
-          stopBefore = action;
-          action = "fill";
-        }
+      const attempt = {
+        root,
+        reader,
+        book,
+        flow,
+        operation,
+        controller,
+        drafts,
+        employment,
+        setMessage,
+        note,
       };
-      let waitedForVerification = false;
-      const beforeReady = async () => {
-        await binding();
-        if (await reconcileResumeEmployment()) return;
-        if (!(await reader.verify(current)))
-          throw Error("页面显示的答案尚未确认保存，请检查填写诊断");
-        if (waitedForVerification && action === "submit") {
-          const settings = effectiveAutofillSettings(
-            await chrome.storage.local.get(["settings", "autofillEnabled"]),
-          );
-          if (
-            !settings.enabled ||
-            navigationAction(settings.autofillSettings, "submit") !== "submit"
-          ) {
-            action = "fill";
-            stopBefore = "submit";
-          }
-          assertCurrent();
-        }
-        applySwitch();
-        // A held step can finish reading fields, but has no click to reserve.
-        employmentHeldPreparation = pendingEmploymentReview().length > 0;
-        if (
-          action !== "fill" &&
-          !hold &&
-          !book.handedOver() &&
-          !employmentHeldPreparation
-        ) {
-          if (verifyNavigation) {
-            await verifyNavigation(action);
-            assertCurrent();
-          }
-          await JobsSubmissionGuard?.beforeNavigate(
-            action,
-            root,
-            target || document.querySelector(selector),
-          );
-        }
-      };
-      // The step the person confirmed (approve), pinned to the click: its
-      // action, whether a key press sent it, and whom to tell if it changed.
-      let confirmed = null;
-      let stopSubmitWatch = () => {};
-      // A step other than the confirmed one (a submit attached to a fill or
-      // next review, any submit after a key press) needs its own pointer
-      // confirmation.
-      const stepMoved = (next) =>
-        !!confirmed &&
-        (next !== confirmed.action ||
-          (confirmed.keyboard && next === "submit"));
-      async function waitForVerification(canProceed) {
-        if (action !== "submit" || hold || book.handedOver() || needsReview())
-          return false;
-        // The site or the person may submit while we wait, including via a
-        // declared link rather than a button. Retire this intent on either.
-        stopSubmitWatch();
-        const manual = (event) => {
-          const button =
-            target || (selector && document.querySelector(selector));
-          if (flow.state === "navigation-attempted") return;
-          if (
-            (event.type === "click" &&
-              button &&
-              event.composedPath().includes(button)) ||
-            (event.type === "submit" &&
-              (root.contains(event.target) ||
-                event.target.contains(root) ||
-                event.target === button?.form))
-          ) {
-            setMessage("submitting");
-            controller.abort("manual_navigation");
-          }
-        };
-        document.addEventListener("click", manual, true);
-        document.addEventListener("submit", manual, true);
-        stopSubmitWatch = () => {
-          document.removeEventListener("click", manual, true);
-          document.removeEventListener("submit", manual, true);
-        };
-        setMessage("human-verification-submit");
-        waitedForVerification = true;
-        const verified = await JobsDOMWait.until(
-          () => {
-            if (!current() || !canProceed() || book.handedOver())
-              return { present: false };
-            const state = humanVerification(root);
-            return state.pending ? null : state;
-          },
-          { root, signal: controller.signal },
-        );
-        assertCurrent();
-        if (!canProceed()) return false;
-        if (!verified?.present) {
-          action = "fill";
-          stopBefore = "submit";
-        }
-        setMessage("checking");
-        return true;
-      }
-      async function finish(prepared, canProceed = () => true) {
-        const outcome = observedOutcome();
-        if (outcome) {
-          flow.block();
-          setMessage(outcome);
-          return false;
-        }
-        flow.move("checking");
-        const next = navigation?.();
-        if (
-          next &&
-          (action !== next.action ||
-            (resolveNavigation &&
-              (target !== next.target || stopBefore !== next.stopBefore)))
-        ) {
-          if (resolveNavigation) stopBefore = next.stopBefore;
-          action = next.action;
-          selector = next.selector;
-          target = next.target;
-          review = next.review ?? review;
-          prepared = null;
-        }
-        // A step adopted after the person confirmed another one (a submit
-        // after a fill or next, any submit after a key press) is shown for
-        // its own pointer confirmation, never clicked.
-        applySwitch();
-        if (stepMoved(action)) {
-          const step = confirmed;
-          confirmed = null;
-          if (!(await drafts?.beforeTarget(action, review, target, selector)))
-            JobsAIReview.summary(root, reader, []);
-          step.changed?.(action);
-          JobsAIReview.stepChanged?.(root, action);
-          flow.move("review");
-          setMessage("ai-review");
-          return false;
-        }
-        if (await drafts?.beforeTarget(action, review, target, selector)) {
-          flow.move("review");
-          setMessage("ai-review");
-          return false;
-        }
-        // Wait for stable committed values on every step; never retry a click.
-        if (review)
-          note(
-            "auto_review_waiting",
-            null,
-            "Waiting for stable review and submit button",
-          );
-        const settled =
-          (!employmentHeldPreparation && prepared) ||
-          (await reader.settle({
-            review,
-            next: action === "next",
-            selector: action === "fill" ? undefined : selector,
-            target: action === "fill" ? undefined : target,
-            canProceed: () => current() && canProceed(),
-            beforeReady,
-            onVerification: () => waitForVerification(canProceed),
-          }));
-        if (!settled)
-          throw Object.assign(Error("页面尚未就绪，请检查校验提示和继续按钮"), {
-            reason: "not_ready",
-          });
-        // settle includes navigation authorization and revalidates its snapshot.
-        // Keep the accepted barrier and click in one synchronous continuation.
-        if (!ready())
-          throw Object.assign(Error("仍有必填、校验错误或不支持的控件"), {
-            reason: "not_ready",
-          });
-        // A field its operator took over hands the page back to them as well.
-        if (hold || book.handedOver()) {
-          flow.block();
-          note(
-            "auto_navigation_held",
-            null,
-            hold?.reason || "operator_took_field",
-          );
-          setMessage(hold?.phase || "complete-manually", hold?.cause);
-          return false;
-        }
-        const employmentConflicts = pendingEmploymentReview();
-        if (employmentConflicts.length) {
-          for (const row of employmentConflicts) {
-            employmentReview.set(row.node, null);
-            toCard(row, {
-              source: "employment_review",
-              needsConfirmation: true,
-              reason: "网页上的答案与资料中已结束的任职一致，请核对当前任职。",
-            });
-          }
-          flow.move("review");
-          setMessage("ai-review");
-          return false;
-        }
-        if (employmentHeldPreparation) {
-          // A website edit after readiness cannot use a skipped preparation.
-          flow.block();
-          setMessage("complete-manually");
-          return false;
-        }
-        captureCorpusPage();
-        applySwitch();
-        if (action === "fill") {
-          flow.move("complete");
-          setMessage(readyPhase({ action, stopBefore }));
-          return true;
-        }
-        return navigateOnce(settled, {
-          action,
-          target,
-          selector,
-          reader,
-          resolveNavigation,
-          assertCurrent,
-          canProceed,
-          observedOutcome,
-          flow,
-          setMessage,
-          onNavigate,
-        });
-      }
-      let resumeFields;
+      const cards = createFillReview(attempt, { autoConfirm, onReviewCheck });
+      const navigation = createFillNavigation(attempt, {
+        ...stepOptions,
+        observedOutcome,
+        cards,
+      });
+      bindCorpusPage(root, profile, reader, () => navigation.review);
+      const fields = createFillPass(attempt, {
+        profile,
+        canFill,
+        binding,
+        resolveAnswers,
+        cards,
+        needsReview,
+        onHold: navigation.hold,
+      });
       async function approve(
         nodes,
         release,
-        { automatic = false, canProceed = () => true, step = null } = {},
+        { canProceed = () => true, step = null } = {},
       ) {
-        // User corrections during the review are intentional. Guard fresh edits
-        // during this confirmation and recheck the original tab Profile.
-        operation.resume();
-        confirmed = automatic ? null : step;
+        confirmationValid = canProceed;
         try {
+          return await progress({ nodes, release }, step);
+        } finally {
+          confirmationValid = null;
+          navigation.stopWatching();
+          endPass();
+        }
+      }
+
+      // A review may reveal more required fields. Return to the same pass,
+      // preserving the confirmed action. Only the outer entry pauses/releases
+      // the operation, including when an automatic review completes inline.
+      async function progress(approval = null, confirmed = null) {
+        for (;;) {
+          if (!approval) {
+            const result = await fields.resolve(navigation.settleOptions);
+            if (!result) return false;
+            if (!needsReview())
+              return navigation.finish(result.prepared, confirmed);
+            await navigation.beforeTarget();
+            approval = cards.present(navigation.review, navigation.action);
+            if (!approval) return false;
+          }
+          const { nodes, release, automatic = false } = approval;
+          // Corrections made while the card was open are intentional.
+          operation.resume();
           flow.move("verifying");
-          if (!canProceed()) throw Error("补答命令已过期或页面已变化");
           await binding();
-          if (!canProceed()) throw Error("补答命令已过期或页面已变化");
-          const { rows, accepted, incomplete, renewals } = reviewSelection(
+          const { decision, incomplete, ...selection } = await cards.check(
             nodes,
-            reader,
-            book,
-            reviewShape,
-          );
-          onReviewCheck(incomplete);
-          // Resolve newly revealed fields without retiring the existing review.
-          await JobsFormPipeline.settled(root, { canProceed: current });
-          const decision = reviewDisposition(
-            reader.state(),
-            pending,
-            !!resumeFields,
-            incomplete,
+            fields.pending,
+            !recover,
             automatic,
           );
+          assertCurrent();
           if (decision === "resume") {
             flow.move("checking");
-            return await resumeFields();
+            approval = null;
+            continue;
           }
           if (decision === "dialog" || decision === "hold") {
             flow.move("review");
@@ -714,8 +370,12 @@ export function initializeAutomaticFill(runtime) {
             flow.block();
             note("auto_navigation_held", null, "review_incomplete_manual");
             setMessage(
-              action === "fill" ? "complete-manually" : "review-unconfirmed",
-              action === "fill" ? { reason: "review_incomplete" } : undefined,
+              navigation.action === "fill"
+                ? "complete-manually"
+                : "review-unconfirmed",
+              navigation.action === "fill"
+                ? { reason: "review_incomplete" }
+                : undefined,
             );
             return false;
           }
@@ -723,61 +383,54 @@ export function initializeAutomaticFill(runtime) {
           // this review: it shows that step, says why, and waits for its own
           // confirmation (finish() also checks after the review is released).
           const keep = () => {
-            const next = navigation?.()?.action || action;
-            if (!stepMoved(next)) return false;
-            const step = confirmed;
-            confirmed = null;
-            step.changed?.(next);
+            const next = navigation.nextAction;
+            if (!confirmationChanged(confirmed, next)) return false;
+            confirmed.changed?.(next);
             flow.move("review");
             setMessage("ai-review");
             return true;
           };
           if (keep()) return false;
-          if (automatic) JobsAnswerMemory?.discardReview?.(nodes);
-          else {
-            for (const node of accepted) {
-              if (!employmentReview.has(node)) continue;
-              const row = rows.find((item) => item.node === node);
-              employmentReview.set(node, reader.response(row)?.response);
-            }
-            JobsAnswerMemory?.confirmReview(accepted);
-            // A stale saved answer the person confirmed unchanged is renewed.
-            JobsAnswerMemory?.reconfirm?.(renewals());
-          }
-          await drafts?.confirm();
+          await cards.accept(nodes, selection, automatic);
           // Publish progress before retiring the separately delivered card.
           await setMessage("checking");
+          assertCurrent();
           if (keep()) return false;
           release();
           note("auto_review_confirmed", null, String(nodes.length));
           try {
-            return await finish(undefined, canProceed);
+            return await navigation.finish(undefined, confirmed);
           } catch (error) {
             flow.block();
             note("auto_blocked", null, error.message);
             const failed = failurePhase(root, error);
             setMessage(failed, failureCause(failed, error));
             return false;
-          } finally {
-            stopSubmitWatch();
-          }
-        } finally {
-          confirmed = null;
-          if (needsReview()) {
-            if (flow.state === "verifying") flow.move("review");
-            attachReview();
-          } else {
-            operation.release();
-            drafts?.dispose();
           }
         }
       }
-      function attachReview() {
+
+      function endPass() {
+        if (!needsReview()) {
+          operation.release();
+          drafts?.dispose();
+          return;
+        }
+        if (
+          ![
+            "review",
+            "cancelled",
+            "blocked",
+            "navigation-attempted",
+            "complete",
+          ].includes(flow.state)
+        )
+          flow.move("review");
         // The active fill stops tracking direct page edits during review.
         employment.clearPrefill();
         operation.pause();
         // A navigation adopted later (adoptNavigation) is what confirming does.
-        JobsAIReview.ready(approve, () => navigation?.()?.action || action, {
+        JobsAIReview.ready(approve, () => navigation.nextAction, {
           validate: async () => {
             operation.resume();
             try {
@@ -796,7 +449,7 @@ export function initializeAutomaticFill(runtime) {
         setMessage("in-progress");
         const fillStep = resume ? repairOnResume : fill;
         if (fillStep && !recover) {
-          await waitForLoad();
+          await fields.waitForLoad();
           note(
             "auto_adapter_fill_started",
             null,
@@ -807,15 +460,16 @@ export function initializeAutomaticFill(runtime) {
               { root, ledger: book, canProceed: current, canFill },
               () => {
                 assertCurrent();
-                return fillStep(current, captureResumePrefill);
+                return fillStep(current, employment.captureResumePrefill);
               },
             ),
           );
           if (filled?.hold) {
-            hold = {
+            const hold = {
               reason: String(filled.hold).slice(0, 80),
               ...holdStatus(filled),
             };
+            navigation.hold(hold);
             note("auto_fill_held", null, hold.reason);
             // A live parser can still replace contact/history values. Wait for
             // attachment confirmation before either adapter or supplemental writes.
@@ -831,143 +485,22 @@ export function initializeAutomaticFill(runtime) {
         if (recover || resume) {
           await reader.verify(current);
           assertCurrent();
-          await restoreReview(root, operation, reader, toCard, resume);
+          await restoreReview(root, operation, reader, cards.toCard, resume);
         }
         if (recover) {
-          finishRecovery(reader, review, flow, needsReview, setMessage);
+          finishRecovery(
+            reader,
+            navigation.review,
+            flow,
+            needsReview,
+            setMessage,
+          );
           return false;
         }
-        let prepared;
-        const fields = {
-          canFill,
-          book,
-          reader,
-          flow,
-          profile,
-          root,
-          setMessage,
-          assertCurrent,
-          current,
-          binding,
-          note,
-          leave,
-          operation,
-          unchanged,
-        };
-        const { fillByRules, unruled } = fillRules({
-          ...fields,
-          resolveAnswers,
-          onRecognized: (ms) => {
-            recognitionMs += ms;
-          },
-          omit,
-        });
-        const { attachTranscript, supplement } = fillSupplement({
-          ...fields,
-          drafts,
-          onHold: (reason) => {
-            hold = reason;
-          },
-          stamp,
-          toCard,
-        });
-        resumeFields = async () => {
-          // Bounded dependency waves; large forms may need several batches but
-          // known Profile answers do not consume the provider's 30-field limit.
-          for (let round = 0; round < 10; round++) {
-            // An optional Profile answer can reveal a required conditional field.
-            // Keep it inside the same settle/scan wave so that field is resolved
-            // before this step can navigate.
-            flow.move("scanning");
-            assertCurrent();
-            await waitForLoad();
-            const written = await fillByRules();
-            assertCurrent();
-            flow.move("scanning");
-            if (written) continue;
-            const rows = reader.scan();
-            note(
-              "auto_fields_scanned",
-              null,
-              JSON.stringify({
-                fields: rows.length,
-                candidates: rows.filter(pending).length,
-                round,
-              }),
-            );
-            if (needsReview() && !rows.some(pending)) {
-              await reconcileResumeEmployment();
-              break;
-            }
-            const settled = await reader.settle({
-              review,
-              next: action === "next",
-              selector: action === "fill" ? undefined : selector,
-              target: action === "fill" ? undefined : target,
-              canProceed: current,
-              pending,
-              signal: operation.signal,
-              onWaiting,
-              beforeReady,
-            });
-            assertCurrent();
-            if (settled?.blocked) {
-              flow.block();
-              setMessage(settled.blocked);
-              return false;
-            }
-            if (!settled) throw Error("页面尚未就绪，请检查校验提示和继续按钮");
-            if (!settled.pending) {
-              prepared = settled.state.ready ? settled : null;
-              break;
-            }
-            const candidates = settled.state.rows.filter(pending);
-            const transcript = candidates.find(isTranscript);
-            if (transcript) {
-              await attachTranscript(transcript);
-              continue;
-            }
-            if (resolveAnswers && candidates.some(unruled)) {
-              note("auto_fields_discovered", null, String(candidates.length));
-              continue;
-            }
-            if (!rows.some(pending))
-              note("auto_fields_discovered", null, String(candidates.length));
-            await supplement(candidates);
-          }
-          if (needsReview()) {
-            // Review earlier drafts together with this step's unanswered questions.
-            await drafts?.beforeTarget(action, review, target, selector);
-            flow.move("review");
-            if (
-              autoConfirm &&
-              current() &&
-              reader.state({ review, next: action === "next" })
-                .readyExceptVerification &&
-              JobsAIReview.canAutoConfirm(root)
-            ) {
-              setMessage("checking");
-              note("auto_review_automatic", null, "Complete answers validated");
-              return await approve(
-                book.carded().map((record) => record.node),
-                () => JobsAIReview.release(root),
-                { automatic: true },
-              );
-            }
-            setMessage("ai-review");
-            note(
-              "auto_awaiting_review",
-              null,
-              "Unresolved answers require attention",
-            );
-            return false;
-          }
-          return await finish(prepared);
-        };
-        return await resumeFields();
+        return await progress();
       } finally {
         // One timing record per run: where its time went.
-        stopSubmitWatch();
+        navigation.stopWatching();
         note(
           "auto_run_timing",
           null,
@@ -978,7 +511,7 @@ export function initializeAutomaticFill(runtime) {
               root,
             ),
             firstWriteMs: book.firstWriteAt && book.firstWriteAt - started,
-            recognitionMs,
+            recognitionMs: fields.recognitionMs,
             scans: (JobsControlFields.scans?.() || 0) - scans,
             structuralScans:
               (JobsControlFields.structuralScans?.() || 0) - structuralScans,
@@ -986,22 +519,7 @@ export function initializeAutomaticFill(runtime) {
             profileChecks: operation.checks(),
           }),
         );
-        if (needsReview()) {
-          if (
-            ![
-              "review",
-              "cancelled",
-              "blocked",
-              "navigation-attempted",
-              "complete",
-            ].includes(flow.state)
-          )
-            flow.move("review");
-          attachReview();
-        } else {
-          operation.release();
-          drafts?.dispose();
-        }
+        endPass();
       }
     }
     JobsAutomatic = Object.freeze({

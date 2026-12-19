@@ -1,3 +1,4 @@
+import { linkedAutocomplete } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { performControlAction } from "./control-observations.js";
@@ -17,7 +18,7 @@ export function initializeLegacySelectControls() {
   if (initialized) return;
   initialized = true;
   // ATS search/select widgets (Pinpoint, Rippling, Lever, Seek, Greenhouse
-  // legacy, Ashby location). Matching policy belongs to the caller; opening,
+  // legacy, Ashby autocomplete). Matching policy belongs to the caller; opening,
   // typing and committing have one owner.
   (() => {
     const states = new WeakMap();
@@ -26,27 +27,12 @@ export function initializeLegacySelectControls() {
         .replace(/\s+/g, " ")
         .trim();
     const normal = (value) => text(value).toLowerCase();
-    const xpath = (doc, expression) =>
-      doc.evaluate(
-        expression,
-        doc,
-        null,
-        doc.defaultView.XPathResult.FIRST_ORDERED_NODE_TYPE,
-        null,
-      ).singleNodeValue;
-    const xpathAll = (doc, expression) => {
-      const result = doc.evaluate(
-        expression,
-        doc,
-        null,
-        doc.defaultView.XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-        null,
+    function leverPopup(node) {
+      const lists = node.parentElement?.querySelectorAll(
+        ":scope > div > .dropdown-results",
       );
-      return Array.from({ length: result.snapshotLength }, (_, index) =>
-        result.snapshotItem(index),
-      );
-    };
-    const ashbyLocationXPath = `//label[@for='_systemfield_location']/following-sibling::input | //label[contains(translate(text(),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'), 'location')]/following-sibling::input[@aria-haspopup='listbox'] | //label[contains(translate(text(),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'), 'location')]/following-sibling::div/input[@aria-haspopup='listbox']`;
+      return lists?.length === 1 ? lists[0] : null;
+    }
     function details(node) {
       if (!node?.matches) return null;
       const doc = node.ownerDocument,
@@ -72,7 +58,8 @@ export function initializeLegacySelectControls() {
         return null;
       if (
         /(^|\.)greenhouse\.io$/.test(host) &&
-        node.id === "auto_complete_input"
+        node.id === "auto_complete_input" &&
+        !node.matches(linkedAutocomplete)
       )
         return { kind: "greenhouse-location", box: node, input: node };
       if (host === "ats.rippling.com") {
@@ -83,7 +70,9 @@ export function initializeLegacySelectControls() {
           '[data-testid="location"],[data-testid^="eeoc."],[data-testid="field"]',
         );
         if (box?.getAttribute("data-testid") === "location")
-          return { kind: "rippling-location", box, input: node };
+          return node.matches(linkedAutocomplete)
+            ? null
+            : { kind: "rippling-location", box, input: node };
         if (box && node.getAttribute("role") === "combobox")
           return { kind: "rippling-search", box, input: node };
       }
@@ -109,27 +98,32 @@ export function initializeLegacySelectControls() {
         };
       if (
         host === "jobs.ashbyhq.com" &&
-        xpathAll(doc, ashbyLocationXPath).includes(node)
+        JobsAshbyControls?.isAutocomplete(node)
       )
         return {
-          kind: "ashby-location",
+          kind: "ashby-autocomplete",
           box:
             node.closest("fieldset,.ashby-application-form-field-entry") ||
             node.parentElement,
           input: node,
         };
-      if (/(^|\.)lever\.co$/.test(host) && node.name === "location")
-        return {
-          kind: "lever-location",
-          box: node.closest(".application-field") || node.parentElement,
-          input: node,
-          backing: node.parentElement.querySelector(
-            'input[type="hidden"][name="selectedLocation"]',
-          ),
-        };
+      if (/(^|\.)lever\.co$/.test(host) && node.parentElement) {
+        const box = node.parentElement;
+        const backing = box.querySelector(
+          ':scope > input[type="hidden"][name="selectedLocation"]',
+        );
+        if (
+          (backing ||
+            (box.matches(".application-field") && leverPopup(node))) &&
+          box.querySelectorAll(':scope > input:not([type="hidden"])').length ===
+            1
+        )
+          return { kind: "lever-autocomplete", box, input: node, backing };
+      }
       if (
         /(^|\.)seek\.com\.au$/.test(host) &&
-        node.matches('input[data-automation="current-location2"]')
+        node.matches('input[data-automation="current-location2"]') &&
+        !node.matches(linkedAutocomplete)
       )
         return { kind: "seek-location", box: node.parentElement, input: node };
       return null;
@@ -180,7 +174,7 @@ export function initializeLegacySelectControls() {
           : node.getAttribute("aria-label"),
       );
       if (direct) return direct;
-      if (info?.kind === "lever-location") {
+      if (info?.kind === "lever-autocomplete") {
         const heading = info.box.previousElementSibling;
         if (heading?.matches(".application-label"))
           return text(heading.textContent);
@@ -236,13 +230,7 @@ export function initializeLegacySelectControls() {
           ?.closest('.select2-drop,[role="listbox"]');
       if (info.kind === "greenhouse-location")
         return doc.getElementById("location_autocomplete-items-popup");
-      if (info.kind === "lever-location")
-        return (
-          [
-            ...(node.parentElement?.querySelectorAll(".dropdown-results") ||
-              []),
-          ][0] || null
-        );
+      if (info.kind === "lever-autocomplete") return leverPopup(node);
       if (info.kind === "seek-location")
         return node.nextElementSibling?.matches("ul")
           ? node.nextElementSibling
@@ -264,7 +252,7 @@ export function initializeLegacySelectControls() {
         return [...root.querySelectorAll("li")].filter(
           (option) => !/no matches found/i.test(option.textContent),
         );
-      if (kind === "lever-location")
+      if (kind === "lever-autocomplete")
         return [...root.querySelectorAll(":scope > div")];
       return [...root.querySelectorAll('[role="option"]')];
     }
@@ -306,7 +294,7 @@ export function initializeLegacySelectControls() {
     function value(node) {
       const info = details(node);
       if (!info) return "";
-      if (info.kind === "ashby-location") {
+      if (info.kind === "ashby-autocomplete") {
         const current = JobsAshbyControls?.selection(node);
         if (current != null) return current;
       }
@@ -348,7 +336,7 @@ export function initializeLegacySelectControls() {
       const question = label(node, info),
         evidence = [node, info.input, info.box].filter(Boolean),
         leverTitle =
-          info.kind === "lever-location" &&
+          info.kind === "lever-autocomplete" &&
           info.box.previousElementSibling?.matches(".application-label")
             ? info.box.previousElementSibling
             : null;
@@ -376,7 +364,11 @@ export function initializeLegacySelectControls() {
       const group = [
         node,
         popup(node, info),
-        ...info.box.querySelectorAll('input,button,[role="combobox"]'),
+        ...(info.kind === "ashby-autocomplete"
+          ? node.parentElement.querySelectorAll(
+              ':scope > button[type="button"]',
+            )
+          : info.box.querySelectorAll('input,button,[role="combobox"]')),
         ...extras,
       ].filter(
         (item, index, all) =>
@@ -395,7 +387,12 @@ export function initializeLegacySelectControls() {
             entry.attempted?.box === info.box));
       return {
         type: "combobox",
-        component: info.kind,
+        // Only a place question may use the location answer policy. The
+        // spelling of the question never determines how the picker operates.
+        component:
+          info.kind.endsWith("-autocomplete") && /\blocation\b/i.test(question)
+            ? info.kind.replace("-autocomplete", "-location")
+            : info.kind,
         question,
         value: chosen,
         required,
@@ -579,7 +576,7 @@ export function initializeLegacySelectControls() {
       const { node, info, doc } = op;
       if (!op.current()) return [];
       const previous =
-        info.kind === "lever-location"
+        info.kind === "lever-autocomplete"
           ? new Set(choices(popup(node, info), info.kind))
           : null;
       if (info.kind === "pinpoint") {
@@ -615,8 +612,8 @@ export function initializeLegacySelectControls() {
       }
       if (
         !(await write(op, node, answer, {
-          blur: !["lever-location", "seek-location"].includes(info.kind),
-          ashby: info.kind === "ashby-location",
+          blur: !["lever-autocomplete", "seek-location"].includes(info.kind),
+          ashby: info.kind === "ashby-autocomplete",
           minimal: info.kind === "seek-location",
         }))
       )
@@ -634,18 +631,14 @@ export function initializeLegacySelectControls() {
           })) || []
         );
       }
-      if (info.kind === "lever-location") {
-        // Lever renders its results inside an existing wrapper.
-        const root = xpath(
-          doc,
-          `//input[@name='location']/following-sibling::div/div[contains(@class, 'dropdown-results')]`,
-        );
-        if (!root) return [];
+      if (info.kind === "lever-autocomplete") {
+        if (!popup(node, info)) return [];
         // Keydown debounces the search; old result nodes remain until it runs.
         // Only the replacement results belong to this query.
         return (
           (await wait(op, () => {
-            const options = choices(root, info.kind);
+            const root = popup(node, info);
+            const options = choices(root, info.kind).filter(availableOption);
             return options.length &&
               visible(root) &&
               options.every((option) => !previous.has(option))
@@ -716,7 +709,7 @@ export function initializeLegacySelectControls() {
             "pinpoint",
             "rippling-legacy",
             "greenhouse-legacy",
-            "lever-location",
+            "lever-autocomplete",
           ].includes(info.kind)
         )
           await mouse(option);
@@ -901,7 +894,7 @@ export function initializeLegacySelectControls() {
       return chooseOptions(node, pick, options);
     }
     async function refresh(node, options) {
-      if (details(node)?.kind === "ashby-location")
+      if (details(node)?.kind === "ashby-autocomplete")
         await JobsAshbyControls?.refresh(node, options);
     }
     JobsLegacySelectControls = Object.freeze({

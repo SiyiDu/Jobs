@@ -123,7 +123,7 @@ export function initializeAshbyControls() {
       const selected = selection(input);
       if (selected) return !inspect && pick([selected]) === selected;
       if (input.value.trim()) return false;
-      const toggle = input.parentElement.querySelector("button");
+      const toggle = toggleFor(input);
       if (!toggle || toggle.disabled) return false;
       let draft = "",
         edited = false,
@@ -281,9 +281,22 @@ export function initializeAshbyControls() {
       check();
       return stop;
     }
+    // A toggle-driven list needs its own adjacent button. Leave ordinary
+    // ARIA comboboxes to the shared owner; never use a neighbouring submit.
+    function toggleFor(input) {
+      const buttons = input.parentElement?.querySelectorAll(
+        ':scope > button[type="button"]',
+      );
+      return buttons?.length === 1 ? buttons[0] : null;
+    }
+    const isAutocomplete = (node) =>
+      node?.ownerDocument.location.hostname === "jobs.ashbyhq.com" &&
+      node.matches('input[aria-haspopup="listbox"]');
     const isControl = (node) =>
       node?.ownerDocument.location.hostname === "jobs.ashbyhq.com" &&
-      node.matches('input[role="combobox"]');
+      node.matches('input[role="combobox"]') &&
+      !isAutocomplete(node) &&
+      !!toggleFor(node);
     // Every entrance (a binding, a known answer, AI, remote review)
     // ends here: record what was asked and what the control holds afterwards.
 
@@ -294,6 +307,7 @@ export function initializeAshbyControls() {
     }
     JobsAshbyControls = Object.freeze({
       isControl,
+      isAutocomplete,
       refresh,
       selection,
       facts(node) {

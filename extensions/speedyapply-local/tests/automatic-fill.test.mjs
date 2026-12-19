@@ -2802,6 +2802,69 @@ test("three Ashby open-ended questions receive AI drafts through the saved-contr
   }
 });
 
+for (const phase of ["check", "follow-up"]) {
+  test(`remote confirmation expiring during ${phase} keeps review open without navigating`, async () => {
+    let live = true;
+    const h = setup(
+      "<label>Preference<input required></label>",
+      async (message) => {
+        if (
+          message.fields.some((field) => field.question.startsWith("Follow-up"))
+        )
+          live = false;
+        return message.fields.map((field) => reply(field, "Draft"));
+      },
+    );
+    try {
+      const { w } = h;
+      const form = w.document.querySelector("form");
+      let automatic = false;
+      w.JobsAIReview = { ...w.JobsAIReview, canAutoConfirm: () => automatic };
+      await h.run({ action: "next", autoConfirm: true });
+      const review = w.JobsAIReview.remoteState(form);
+      assert.ok(review?.id);
+      if (phase === "check") {
+        const settle = w.JobsFormPipeline.settled;
+        w.JobsFormPipeline = {
+          ...w.JobsFormPipeline,
+          async settled(...args) {
+            const settled = await settle(...args);
+            live = false;
+            return settled;
+          },
+        };
+      } else {
+        form.insertAdjacentHTML(
+          "beforeend",
+          "<label>Follow-up<input required></label>",
+        );
+        automatic = true;
+      }
+      const ok = await w.JobsAIReview.remoteConfirm(
+        form,
+        review.id,
+        () => live,
+      );
+      assert.equal(live, false);
+      assert.equal(h.clicks(), 0);
+      assert.equal(ok, false);
+      assert.equal(w.JobsAIReview.pending(), true);
+      if (phase === "follow-up")
+        assert.equal(form.lastElementChild.querySelector("input").value, "");
+      if (phase === "check") {
+        live = true;
+        assert.equal(
+          await w.JobsAIReview.remoteConfirm(form, review.id, () => true),
+          true,
+        );
+        assert.equal(h.clicks(), 1);
+      }
+    } finally {
+      h.close();
+    }
+  });
+}
+
 test("required controls revealed during review return to the same answer pipeline and stay visible", async () => {
   const h = setup(
     "<label>Preference<input required></label>",

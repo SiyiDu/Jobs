@@ -4,24 +4,40 @@ import {
   writeChoice,
   writeText,
 } from "./control-writes.js";
-import { JobsWorkdayControls } from "./workday-controls.js";
 import { controlNote } from "./control-observations.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
-export function fieldCommit({
-  validateRow,
-  visible,
-  component,
-  ctx,
-  id,
-  read,
-  replacement,
-  root,
-  doc,
-  platform,
-  plainText,
-}) {
+import { stableStringify } from "./stable-value.js";
+
+export function fieldCommit({ ctx, component, read, replacement, plainText }) {
+  const { doc, root, id, visible, platform } = ctx;
+  function validateRow(row, replace) {
+    const fresh = read(row);
+    if (
+      !fresh ||
+      fresh.widget !== row.widget ||
+      fresh.identityScope !== row.identityScope ||
+      fresh.public.type !== row.public.type ||
+      fresh.public.question !== row.public.question ||
+      (row.group &&
+        (row.dateParts || !component(row.node)) &&
+        (row.group.length !== fresh.group?.length ||
+          row.group.some((node, index) => node !== fresh.group[index]))) ||
+      stableStringify(fresh.public.conditional) !==
+        stableStringify(row.public.conditional)
+    )
+      throw Error("Field changed before writing");
+    if (
+      !fresh.writable ||
+      ((fresh.public.filled || fresh.public.commitState === "unconfirmed") &&
+        !replace)
+    )
+      throw Error("Field is no longer an editable empty control");
+    if (fresh.public.conditional && fresh.public.conditional.active !== true)
+      throw Error("Field condition is not active");
+    return fresh;
+  }
   async function applyValue(
     row,
     value,
@@ -29,16 +45,11 @@ export function fieldCommit({
     { replace = false } = /** @type {{replace?: boolean}} */ ({}),
   ) {
     canProceed = JobsPageActions.guard(canProceed);
-    row = validateRow(row);
-    if (row.public.conditional && row.public.conditional.active !== true)
-      throw Error("Field condition is not active");
+    row = validateRow(row, replace);
     const { node, group } = row,
       kind = row.public.type;
     if (
       !JobsPageActions.live(canProceed) ||
-      !row.writable ||
-      ((row.public.filled || row.public.commitState === "unconfirmed") &&
-        !replace) ||
       !visible(node) ||
       node.disabled ||
       (node.readOnly &&
@@ -72,9 +83,7 @@ export function fieldCommit({
       });
       if (!accepted) throw Error("Control change was not committed");
     } else if (row.dateParts) {
-      await JobsWorkdayControls.chooseFrom(node, () => value, {
-        canProceed,
-      });
+      throw Error("The segmented date control is no longer available");
     } else if (
       kind === "radio" ||
       kind === "yesno" ||
@@ -99,6 +108,7 @@ export function fieldCommit({
       if (
         !(await writeChoice(target, {
           canProceed,
+          scope: root(),
           attribute:
             kind === "radio"
               ? null
@@ -262,5 +272,5 @@ export function fieldCommit({
     }
   }
 
-  return { applyValue };
+  return { applyValue, validateRow };
 }

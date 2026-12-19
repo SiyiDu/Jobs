@@ -1,3 +1,4 @@
+import { selectableOption } from "./option-catalog.js";
 import { controlNote } from "./control-observations.js";
 import { activateChoice } from "./choice-activation.js";
 import { JobsPageActions } from "./page-actions.js";
@@ -54,20 +55,29 @@ export function writeValue(
 }
 export function writeSelect(node, values, { input = true } = {}) {
   if (!JobsPageActions.allowed()) return null;
-  if (!node?.isConnected || node.disabled || !node.matches("select"))
-    return null;
   if (
+    !node?.isConnected ||
+    !node.matches("select:enabled") ||
+    node.getAttribute("aria-disabled") === "true" ||
     !Array.isArray(values) ||
-    values.some(
-      (value) =>
-        ![...node.options].some(
-          (option) => !option.disabled && option.value === value,
-        ),
-    )
+    (!node.multiple && values.length !== 1) ||
+    new Set(values).size !== values.length
   )
     return null;
-  for (const option of node.options)
-    option.selected = values.includes(option.value);
+  // Repeated equal value/label pairs represent one choice. Select just one
+  // live entry per requested value and validate all of them before mutation.
+  const options = [...node.options],
+    requested = new Set(values),
+    chosen = new Map();
+  for (const option of options) {
+    if (!requested.has(option.value) || !selectableOption(option)) continue;
+    const previous = chosen.get(option.value);
+    if (!previous) chosen.set(option.value, option);
+    else if (previous.label.trim() !== option.label.trim()) return null;
+  }
+  if (chosen.size !== requested.size) return null;
+  for (const option of options)
+    option.selected = chosen.get(option.value) === option;
   const view = node.ownerDocument.defaultView;
   if (input)
     JobsPageActions.dispatch(node, new view.Event("input", { bubbles: true }));
@@ -87,7 +97,7 @@ export async function writeChecked(
   if (
     !JobsPageActions.live(canProceed) ||
     !node?.isConnected ||
-    node.disabled ||
+    node.matches(":disabled") ||
     node.getAttribute("aria-disabled") === "true"
   )
     return null;
@@ -111,13 +121,14 @@ export async function writeChoice(
   {
     canProceed = /** @type {() => boolean} */ (() => true),
     attribute = null,
+    scope = undefined,
   } = {},
 ) {
   canProceed = JobsPageActions.guard(canProceed);
   if (
     !JobsPageActions.live(canProceed) ||
     !node?.isConnected ||
-    node.disabled ||
+    node.matches(":disabled") ||
     node.getAttribute("aria-disabled") === "true"
   )
     return null;
@@ -125,6 +136,23 @@ export async function writeChoice(
     JobsPageActions.live(canProceed) &&
     node.isConnected &&
     (attribute ? node.getAttribute(attribute) === "true" : node.checked);
+  // Selecting a native radio also unchecks its named peer, even outside
+  // the section currently being filled. Do not change that other answer.
+  if (
+    scope &&
+    node.name &&
+    node.matches('input[type="radio"]') &&
+    !node.checked &&
+    [
+      ...node.getRootNode().querySelectorAll('input[type="radio"]:checked'),
+    ].some(
+      (other) =>
+        other.name === node.name &&
+        other.form === node.form &&
+        !scope.contains(other),
+    )
+  )
+    return null;
   if (!accepted() && !activateChoice(node)) return null;
   return accepted() ||
     (await JobsDOMWait.until(accepted, {

@@ -65,7 +65,14 @@ export async function fixture(
 ) {
   const dom = new JSDOM(
     `<form>${html(kind, { multi, virtualComplete })}</form><main></main>`,
-    { url: "https://fixture.eightfold.ai/careers", runScripts: "outside-only" },
+    {
+      url: kind.startsWith("paylocity-")
+        ? "https://recruiting.paylocity.com/Recruiting/Jobs/Apply/1"
+        : kind.startsWith("tiktok-")
+          ? "https://lifeattiktok.com/search/123/apply"
+          : "https://fixture.eightfold.ai/careers",
+      runScripts: "outside-only",
+    },
   );
   const w = dom.window,
     doc = w.document,

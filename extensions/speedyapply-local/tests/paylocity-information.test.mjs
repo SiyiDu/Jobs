@@ -57,82 +57,93 @@ test("Paylocity reports the actual missing selections and field errors", async (
   );
 });
 
-test("Paylocity country and region are one field per widget, with a stable title and separate search input validity", async (t) => {
-  const name = "public-candidate-work-history-address-0-us-state";
-  const h = await page(
-    t,
-    `
-    <label for="${name}" data-automation-id="${name}-label"><span data-automation-id="${name}-label-span">State</span>
+for (const [name, caption, answer] of [
+  ["public-candidate-work-history-address-0-us-state", "State", "WA"],
+  ["public-candidate-choices-0-workshop", "Choose a workshop", "Workshop B"],
+])
+  test(
+    "Paylocity confirms the separate caption after blur for " + caption,
+    async (t) => {
+      const h = await page(
+        t,
+        `
+    <label for="${name}" data-automation-id="${name}-label"><span data-automation-id="${name}-label-span">${caption}</span>
       <div class="pcty-input-select-full-container" data-automation-id="${name}-input-base" id="wrapper" aria-expanded="false">
-        <div class="input-select-input-single-value">WA</div><input required id="${name}">
+        <div class="input-select-input-single-value">${answer}</div><input required id="${name}">
       </div></label>`,
-  );
-  const reader = h.w.JobsControlFields.create(h.doc);
-  const field = () => {
-    const rows = reader.scan();
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].public.question, "State");
-    return rows[0];
-  };
-  const input = h.doc.getElementById(name);
-  const display = h.doc.querySelector(".input-select-input-single-value");
-  const wrapper = input.closest(".pcty-input-select-full-container");
-  assert.equal(input.validity.valueMissing, true);
-  assert.equal(field().raw, "WA");
-  assert.equal(field().public.completion, "filled");
-  // Paylocity restores its selected label into the text box on blur.
-  input.value = "WA";
-  assert.equal(field().public.completion, "filled");
-  input.focus();
-  wrapper.setAttribute("aria-expanded", "true");
-  input.value = display.textContent = "Wash";
-  assert.equal(field().public.completion, "required-empty");
-  input.setCustomValidity("Rejected");
-  assert.equal(field().public.invalid, true);
-  input.setCustomValidity("");
-  input.value = display.textContent = "partial";
-  input.focus();
-  assert.equal(field().public.completion, "required-empty");
-  input.blur();
-  input.value = display.textContent = "";
-  assert.equal(field().public.completion, "required-empty");
-
-  input.addEventListener("input", () => {
-    display.textContent = input.value;
-    wrapper.setAttribute("aria-expanded", "true");
-    const list = h.doc.createElement("div");
-    list.id = name + "-dropdown-list-container";
-    wrapper.after(list);
-    h.w.setTimeout(() => {
-      const option = h.doc.createElement("div");
-      option.className = "ListItemOdd";
-      option.textContent = "WA";
-      option.onclick = () => {
-        // The row accepts the option while the editable input retains focus.
-        // Its caption only becomes visible when the search loses focus.
-        display.textContent = "";
-        input.addEventListener(
-          "blur",
-          () => {
-            input.value = "";
-            display.textContent = "WA";
-          },
-          { once: true },
-        );
-        wrapper.setAttribute("aria-expanded", "false");
-        list.remove();
+      );
+      const reader = h.w.JobsControlFields.create(h.doc);
+      const field = () => {
+        const rows = reader.scan();
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].public.question, caption);
+        return rows[0];
       };
-      list.append(option);
-    }, 10);
-  });
-  const selection = h.w.JobsProfileAnswers.regionSpec("Washington", "US");
-  assert.equal(
-    await h.w.JobsControlFields.chooseSpec(wrapper, selection),
-    wrapper,
+      const input = h.doc.getElementById(name);
+      const display = h.doc.querySelector(".input-select-input-single-value");
+      const wrapper = input.closest(".pcty-input-select-full-container");
+      assert.equal(input.validity.valueMissing, true);
+      assert.equal(field().raw, answer);
+      assert.equal(field().public.completion, "filled");
+      // Paylocity restores its selected label into the text box on blur.
+      input.value = answer;
+      assert.equal(field().public.completion, "filled");
+      input.value = "Draft";
+      assert.equal(field().public.filled, false);
+      input.focus();
+      wrapper.setAttribute("aria-expanded", "true");
+      input.value = display.textContent = "Wash";
+      assert.equal(field().public.completion, "required-empty");
+      input.setCustomValidity("Rejected");
+      assert.equal(field().public.invalid, true);
+      input.setCustomValidity("");
+      input.value = display.textContent = "partial";
+      input.focus();
+      assert.equal(field().public.completion, "required-empty");
+      input.blur();
+      input.value = display.textContent = "";
+      assert.equal(field().public.completion, "required-empty");
+
+      input.addEventListener("input", () => {
+        display.textContent = input.value;
+        wrapper.setAttribute("aria-expanded", "true");
+        const list = h.doc.createElement("div");
+        list.id = name + "-dropdown-list-container";
+        wrapper.after(list);
+        h.w.setTimeout(() => {
+          const option = h.doc.createElement("div");
+          option.className = "ListItemOdd";
+          option.textContent = answer;
+          option.onclick = () => {
+            // The row accepts the option while the editable input retains focus.
+            // Its caption only becomes visible when the search loses focus.
+            display.textContent = "";
+            input.addEventListener(
+              "blur",
+              () => {
+                input.value = "";
+                display.textContent = answer;
+              },
+              { once: true },
+            );
+            wrapper.setAttribute("aria-expanded", "false");
+            list.remove();
+          };
+          list.append(option);
+        }, 10);
+      });
+      const selection =
+        caption === "State"
+          ? h.w.JobsProfileAnswers.regionSpec("Washington", "US")
+          : h.w.JobsControlFields.literalSpec(wrapper, answer);
+      assert.equal(
+        await h.w.JobsControlFields.chooseSpec(wrapper, selection),
+        wrapper,
+      );
+      assert.equal(field().raw, answer);
+      assert.equal(field().public.completion, "filled");
+    },
   );
-  assert.equal(field().raw, "WA");
-  assert.equal(field().public.completion, "filled");
-});
 
 test("Paylocity keeps the address caption stable while its nested suggestions change", async (t) => {
   const name = "public-site-address-address-1";

@@ -619,33 +619,48 @@ function teslaCalendarHarness() {
   return { ...h, counters: () => ({ moves, selected, next }) };
 }
 
-test("Tesla remote date uses the visible calendar for an exact date and preserves readonly; thesis gets the actual question", async () => {
-  const h = teslaCalendarHarness();
-  try {
-    await h.activate("tesla");
-    const before = await h.inspect(),
-      date = before.fields.find((f) => f.type === "date"),
-      radio = before.fields.find((f) => f.type === "radio");
-    assert(date?.required);
-    assert(date.supported);
-    assert.match(radio.question, /write a thesis/);
-    const result = await h.execute(
-      await h.command("fill_answers", {
-        answers: [{ fieldId: date.id, value: "2027-05-17" }],
-      }),
-    );
-    assert.deepEqual(result.data.appliedFieldIds, [date.id]);
-    assert.deepEqual(h.counters(), { moves: 8, selected: 1, next: 0 });
-    assert.equal(h.doc.getElementById("start").readOnly, true);
-    assert.equal(h.doc.getElementById("start").value, "May 17, 2027");
-    assert.equal(
-      (await h.inspect()).fields.find((f) => f.id === date.id).value,
-      "2027-05-17",
-    );
-  } finally {
-    h.close();
-  }
-});
+for (const caption of [
+  "When are you available to start an internship?",
+  "Project presentation day",
+])
+  test(
+    "Tesla commits one exact date with the readonly calendar for " + caption,
+    async () => {
+      const h = teslaCalendarHarness();
+      try {
+        h.doc.querySelector('label[for="start"]').textContent = caption;
+        await h.activate("tesla");
+        const before = await h.inspect(),
+          date = before.fields.find((f) => f.type === "date"),
+          radio = before.fields.find((f) => f.type === "radio");
+        assert(date?.required);
+        assert.equal(date.question, caption);
+        assert(date.supported);
+        assert.match(radio.question, /write a thesis/);
+        const result = await h.execute(
+          await h.command("fill_answers", {
+            answers: [{ fieldId: date.id, value: "2027-05-17" }],
+          }),
+        );
+        assert.deepEqual(result.data.appliedFieldIds, [date.id]);
+        assert.deepEqual(h.counters(), { moves: 8, selected: 1, next: 0 });
+        assert.equal(h.doc.getElementById("start").readOnly, true);
+        assert.equal(h.doc.getElementById("start").value, "May 17, 2027");
+        const reader = h.doc.defaultView.JobsControlFields.create(h.doc);
+        assert.equal(
+          reader.response(reader.field(h.doc.getElementById("start")))
+            ?.response,
+          "2027-05-17",
+        );
+        assert.equal(
+          (await h.inspect()).fields.find((f) => f.id === date.id).value,
+          "2027-05-17",
+        );
+      } finally {
+        h.close();
+      }
+    },
+  );
 
 test("Tesla calendar refuses partial dates and disabled months without changing input or navigating", async () => {
   const h = teslaCalendarHarness();

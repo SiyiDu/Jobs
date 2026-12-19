@@ -987,6 +987,22 @@ test("Oracle waits for cells added after a non-busy catalog shell", async (t) =>
   assert.equal(f.reader.scan()[0].raw, "Massachusetts");
 });
 
+test("Oracle catalogs already showing the requested label do not retype it or wait for a new page", async (t) => {
+  const f = fixture(t, grid("groupRef", "Select a division"));
+  const input = menu(f, ["North", "South"], { listbox: true });
+  const edits = [];
+  input.addEventListener("input", () => edits.push(input.value));
+  const found = await f.w.JobsOracleControls.readOptions(input, () => true, {
+    answer: "North",
+  });
+  assert.deepEqual(edits, []);
+  assert.deepEqual(
+    Array.from(found, (option) => option.label),
+    ["North", "South"],
+  );
+  assert.equal(input.value, "");
+});
+
 test("Oracle remote reads search despite initial results and retain results before clearing text", async (t) => {
   const f = fixture(t, grid("city", "City"));
   const input = menu(f, ["Albany"]);
@@ -1059,7 +1075,10 @@ test("Oracle listbox catalogs commit the selected option and refuse duplicate vi
     const input = menu(f, duplicate ? ["North", "North"] : ["South", "North"], {
       listbox: true,
     });
+    const edits = [];
+    input.addEventListener("input", () => edits.push(input.value));
     assert.equal(await chooseAnswer(input, "North"), duplicate ? null : input);
+    assert.deepEqual(edits, []);
     assert.equal(f.reader.field(input).raw, duplicate ? "" : "North");
   }
 });
@@ -1370,4 +1389,142 @@ test("Oracle discovers Work Experience by its scoped Add action and verifies the
   for (let i = 0; i < 2; i++)
     assert.equal(await f.w.oracleFillHistory(f.root, profile), true);
   assert.deepEqual([adds, saves], [2, 2]);
+});
+
+for (const [name, question, listbox, count, autocomplete] of [
+  ["topicRef", "Choose a course", true, 500],
+  ["teamRef", "Preferred department", false, 500],
+  ["awardRef", "Award issuer", false, 3, "both"],
+  ["termRef", "Preferred term", true, 3],
+]) {
+  test("Oracle searches beyond initial choices for " + question, async (t) => {
+    const f = fixture(t, grid(name, question));
+    const input = menu(
+      f,
+      Array.from({ length: count }, (_, i) => "Other " + i),
+      { listbox },
+    );
+    if (autocomplete) input.setAttribute("aria-autocomplete", autocomplete);
+    const terms = [],
+      target = "Applied Sciences";
+    input.addEventListener("input", () => {
+      terms.push(input.value);
+      if (input.value !== target) return;
+      const box = f.doc.getElementById(input.getAttribute("aria-controls"));
+      const result = box.firstElementChild.cloneNode();
+      result.textContent = target;
+      result.onclick = () => {
+        input.value = target;
+        input.setAttribute("aria-expanded", "false");
+        input.closest(".input-row").classList.add("input-row--filled");
+        box.remove();
+      };
+      box.replaceChildren(result);
+    });
+    const found = await f.w.JobsOracleControls.readOptions(input, () => true, {
+      answer: target,
+    });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].label, target);
+    assert.equal(input.value, "");
+    assert.equal(await chooseAnswer(input, target), input);
+    assert.equal(f.reader.scan()[0].raw, target);
+    assert.deepEqual(terms, [target, "", target]);
+  });
+}
+test("Oracle respects a fixed list even if the field used to be a search field", async (t) => {
+  const f = fixture(t, grid("city", "Preferred track"));
+  const input = menu(f, ["First", "Second"], { listbox: true });
+  input.setAttribute("aria-autocomplete", "none");
+  let edits = 0;
+  input.addEventListener("input", () => edits++);
+  const until = f.w.JobsDOMWait.until;
+  f.w.JobsDOMWait.until = (read, opts) => until(read, { ...opts, timeout: 60 });
+  assert.equal(await chooseAnswer(input, "Third"), null);
+  assert.equal(edits, 0);
+});
+test("Oracle leaves a later edit alone if the query changes while results load", async (t) => {
+  const f = fixture(t, grid("city", "Local office"));
+  const input = menu(f, ["Old"]);
+  input.setAttribute("aria-autocomplete", "list");
+  input.addEventListener("input", () => {
+    if (input.value === "Expected") input.value = "User draft";
+  });
+  const until = f.w.JobsDOMWait.until;
+  f.w.JobsDOMWait.until = (read, opts) => until(read, { ...opts, timeout: 60 });
+  const found = await f.w.JobsOracleControls.readOptions(input, () => true, {
+    answer: "Expected",
+  });
+  assert.equal(found.length, 0);
+  assert.equal(input.value, "User draft");
+});
+for (const [id, title] of [
+  ["interest_82", "Which track?"],
+  ["project_1", "Choose a project"],
+]) {
+  test(
+    "Oracle filters a multi-select past its initial page for " + title,
+    async (t) => {
+      const f = fixture(
+        t,
+        `<div class="input-row"><label class="input-row__label" for="${id}">${title}</label><input class="cx-multi-select-input" id="${id}" role="combobox" aria-autocomplete="list" aria-controls="choices" aria-expanded="false"><ul class="cx-multi-select-pill__values"></ul></div>`,
+      );
+      const input = f.doc.querySelector("input"),
+        pills = f.doc.querySelector("ul");
+      let clicks = 0,
+        terms = [];
+      const render = () => {
+        const box = f.doc.getElementById("choices");
+        const opt = f.doc.createElement("li");
+        const label = input.value === "Studio" ? "Studio" : "Unrelated";
+        opt.textContent = label;
+        opt.setAttribute("role", "option");
+        opt.onclick = () => {
+          clicks++;
+          const pill = f.doc.createElement("li");
+          pill.textContent = label;
+          pills.append(pill);
+          box.remove();
+          input.value = "";
+          input.setAttribute("aria-expanded", "false");
+        };
+        box.replaceChildren(opt);
+      };
+      input.onclick = () => {
+        if (f.doc.getElementById("choices")) return;
+        input.setAttribute("aria-expanded", "true");
+        f.root.insertAdjacentHTML(
+          "beforeend",
+          '<ul id="choices" role="listbox"></ul>',
+        );
+        render();
+      };
+      input.oninput = () => {
+        terms.push(input.value);
+        render();
+      };
+      input.onkeydown = (e) => {
+        if (e.key === "Escape") {
+          input.setAttribute("aria-expanded", "false");
+          f.doc.getElementById("choices")?.remove();
+        }
+      };
+      const row = f.reader.field(input);
+      await f.reader.apply(row, ["Studio"]);
+      assert.equal(clicks, 1);
+      assert.deepEqual(terms, ["Studio"]);
+      assert.deepEqual(Array.from(f.reader.field(input).raw), ["Studio"]);
+    },
+  );
+}
+
+test("Oracle uses the phone prefix widget even for a renamed contact prompt", async (t) => {
+  const f = phoneFixture(t);
+  f.root.querySelector("label").textContent = "Alternate callback";
+  f.mountPrefix();
+  f.selectPrefix();
+  const row = f.reader.field(f.phone);
+  await f.reader.apply(row, "2025550136");
+  assert.deepEqual(f.writes, [true]);
+  assert.equal(f.phone.value, "(202) 555-0136");
 });

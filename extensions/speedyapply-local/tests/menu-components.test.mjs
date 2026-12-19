@@ -352,3 +352,30 @@ test("a rule answer is searched and committed in one menu transaction: Dayforce 
     h.close();
   }
 });
+
+test("ADP text containers and a real menu have separate owners even under the same caption", async () => {
+  const h = menuFixture("adp");
+  try {
+    const container = h.doc.createElement("div");
+    container.className = "input-container";
+    container.innerHTML =
+      '<label>Choice<input type="text" name="notes"></label>';
+    h.doc.querySelector("form").append(container);
+    const entries = h.api.find(h.doc);
+    assert.ok(entries.includes(h.node));
+    assert.ok(!entries.includes(container));
+    const reader = h.w.JobsControlFields.create(
+      h.doc,
+      () => h.doc.querySelector("form"),
+      { write: true },
+    );
+    const text = container.querySelector("input");
+    const row = reader.field(text);
+    assert.equal(row.public.type, "text");
+    await reader.apply(row, "My notes");
+    assert.equal(text.value, "My notes");
+    assert.equal(h.api.value(h.node), "");
+  } finally {
+    h.close();
+  }
+});

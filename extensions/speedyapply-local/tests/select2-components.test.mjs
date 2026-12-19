@@ -14,8 +14,8 @@ function fixture({
   initial = "",
   commit = true,
   lever = true,
+  title = "Which institution do you attend?",
 } = {}) {
-  const title = "Which institution do you attend?";
   const dom = new JSDOM(
     `<form><div class="application-question">
     <div class="application-label"><div class="text">${title}${required ? '<span class="required">✱</span>' : ""}</div></div>
@@ -149,26 +149,30 @@ test("Select2 optional blanks are known optional and selected labels never repla
   }
 });
 
-test("Select2 lists options without answering, then commits one choice through its menu", async () => {
-  const h = fixture();
-  try {
-    const options = await h.reader.readOptions(h.row());
-    assert.deepEqual(
-      Array.from(options, (option) => option.label),
-      ["Example Institute", "Sample College"],
-    );
-    assert.equal(h.native.value, "");
-    assert.equal(h.box.getAttribute("aria-expanded"), "false");
-    await h.reader.apply(h.row(), "Sample College");
-    assert.deepEqual(h.events, ["b"]);
-    assert.equal(h.native.value, "b");
-    assert.equal(h.row().public.filled, true);
-    assert.equal(h.reader.state().ready, true);
-    assert.equal(h.row().public.question, h.title + "✱");
-  } finally {
-    h.close();
-  }
-});
+for (const title of [
+  "Which institution do you attend?",
+  "Where did you speak?",
+])
+  test("Select2 reads and commits a menu choice for " + title, async () => {
+    const h = fixture({ title });
+    try {
+      const options = await h.reader.readOptions(h.row());
+      assert.deepEqual(
+        Array.from(options, (option) => option.label),
+        ["Example Institute", "Sample College"],
+      );
+      assert.equal(h.native.value, "");
+      assert.equal(h.box.getAttribute("aria-expanded"), "false");
+      await h.reader.apply(h.row(), "Sample College");
+      assert.deepEqual(h.events, ["b"]);
+      assert.equal(h.native.value, "b");
+      assert.equal(h.row().public.filled, true);
+      assert.equal(h.reader.state().ready, true);
+      assert.equal(h.row().public.question, h.title + "✱");
+    } finally {
+      h.close();
+    }
+  });
 
 test("Select2 does not certify a display-only change when the native selection stays empty", async () => {
   const h = fixture({ commit: false });

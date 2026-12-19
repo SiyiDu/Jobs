@@ -1,4 +1,4 @@
-import { catalogOptions } from "./option-catalog.js";
+import { catalogOptions, linkedAutocomplete } from "./option-catalog.js";
 import { controlNote } from "./control-observations.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -63,6 +63,14 @@ export function initializeMenuControls() {
         return "bamboo-menu";
       if (
         node.matches("div.input-container") &&
+        !node.querySelector(linkedAutocomplete) &&
+        // ADP also uses input-container for native text fields. Some older
+        // menu triggers have no input at all until they are opened.
+        (!node.querySelector('input:not([type="hidden"]),textarea,select') ||
+          node.matches('[role="combobox"],[aria-haspopup]') ||
+          node.querySelector(
+            '[role="combobox"],[aria-haspopup],[aria-autocomplete],[role="listbox"]',
+          )) &&
         (node.closest(
           ".personal-step-container,.applicationvsid-main-container",
         ) ||
@@ -75,8 +83,8 @@ export function initializeMenuControls() {
           node.hasAttribute("aria-owns")) &&
         !node.closest("div.input-container") &&
         (node.closest(".ant-select") ||
-          node.id.startsWith("jobPostingApplication_") ||
-          /(^|\.)dayforcehcm\.com$/.test(node.ownerDocument.location.hostname))
+          (node.id.startsWith("jobPostingApplication_") &&
+            !node.matches(linkedAutocomplete)))
       )
         return "dayforce-menu";
       return null;
@@ -94,8 +102,7 @@ export function initializeMenuControls() {
     }
     function host(node, type = kind(node)) {
       if (type === "select2-menu") return node.closest(".select2-container");
-      if (type === "dayforce-menu")
-        return node.closest(".ant-select") || node.parentElement;
+      if (type === "dayforce-menu") return node.closest(".ant-select") || node;
       if (type === "adp-menu") return node;
       return node.closest('[class*="multiSelect"]') || node.parentElement;
     }
@@ -107,8 +114,9 @@ export function initializeMenuControls() {
         scope && depth < 3 && !scope.matches("form,body");
         depth++, scope = scope.parentElement
       ) {
-        const selects = [...scope.querySelectorAll("select")],
-          triggers = find(scope);
+        const selects = [...scope.querySelectorAll("select")];
+        if (selects.some((select) => visible(select))) break;
+        const triggers = find(scope);
         if (
           selects.length === 1 &&
           triggers.length === 1 &&
@@ -515,7 +523,7 @@ export function initializeMenuControls() {
           : type === "bamboo-menu"
             ? '[role="menuitem"],[role="option"]'
             : type === "dayforce-menu"
-              ? 'div[role="option"]'
+              ? '[role="option"]'
               : menu.querySelector('[role="option"],li')
                 ? '[role="option"],li'
                 : "div";

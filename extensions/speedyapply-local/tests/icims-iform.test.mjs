@@ -862,3 +862,12 @@ test("nested IForm date wrappers retain the caption outside both wrappers", (t) 
   assert.equal(row.public.question, "EDUCATION — Start Date");
   assert.equal(row.public.supported, true);
 });
+
+test("IForm writes the same date parts under an unrelated caption", async (t) => {
+  const f = fixture(t, section("EVENTS", `<p>Presentation day<br>${date}</p>`));
+  const row = f.reader.scan()[0];
+  assert.equal(row.public.question, "Presentation day");
+  assert(await f.w.JobsControlFields.chooseSpec(row.node, "2028-05-01"));
+  assert.equal(f.reader.scan()[0].raw, "2028-05-01");
+  assert.equal(f.submits(), 0);
+});

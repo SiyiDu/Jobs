@@ -1,3 +1,18 @@
+import {
+  createFieldContext,
+  controlSelector,
+  caption,
+  text,
+} from "./field-context.js";
+import { readControl, fieldResponse, nativeChoices } from "./field-values.js";
+import {
+  fieldRow,
+  annotateCompletion,
+  completion,
+  complete,
+  blocksCompletion,
+  needsAnswer,
+} from "./field-row.js";
 import { fieldCommit } from "./field-commit.js";
 import { unrecognizedFields } from "./unrecognized-fields.js";
 import { formReadiness } from "./form-readiness.js";
@@ -8,17 +23,10 @@ import {
   writeChoice,
   writeText,
 } from "./control-writes.js";
-import { controlVisibility } from "./control-visibility.js";
 import { answerDescription } from "./field-description.js";
 import { continuation } from "./continuation.js";
-import { nativeValidationError, optionalBlank } from "./completion-issues.js";
-import { emailVerificationSelector } from "./email-verification.js";
-import { stableStringify } from "./stable-value.js";
-import { MAX_FIELD_OPTIONS } from "./option-catalog.js";
+import { optionalBlank } from "./completion-issues.js";
 import { calendarDate } from "./calendar-date.js";
-import { fieldSemantics } from "./field-input-type.js";
-import { letterLabel } from "./application-documents.js";
-import { fileField } from "./file-field.js";
 import { JobsSelectState } from "./select-state.js";
 import { JobsWorkdayControls } from "./workday-controls.js";
 import {
@@ -55,12 +63,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
   initialized = true;
   if (typeof document !== "undefined") JobsSelectState.observe(document);
   (() => {
-    const text = (value) =>
-      String(value ?? "")
-        .replace(/\s+/g, " ")
-        .trim();
-    const empty = (value) =>
-      value === "" || value == null || (Array.isArray(value) && !value.length);
     // An adapter may confirm a new entry in a reused section. Its identity
     // survives control replacement until the adapter confirms the next entry.
     const entryScopes = new WeakMap();
@@ -69,9 +71,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         if (entryScopes.has(current)) return entryScopes.get(current);
       return null;
     }
-    // The fields answered by picking an option: from the field's own list, or
-    // (search-choice) from the results of a search whose committed values are
-    // pills. Every caller uses this one list.
     // How many field scans this page has run (timing diagnostics).
     let scanned = 0,
       structuralScans = 0;
@@ -248,74 +247,12 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         control.api = recordedChoices.get(node);
       return control;
     }
-    // A select's "nothing chosen" entry that uses a sentinel value instead of an
-    // empty one (JazzHR "No answer" = 0, "-- Select --" = -1). Only the first
-    // option, only prompt wording: a real answer is never mistaken for it.
-    const placeholderWords =
-      /^[-—–\s]*(?:no answer|none selected|not selected|select(?: one| an option)?|please (?:select|choose)(?: one| an option)?|choose(?: one| an option)?|make a selection)[\s.…]*[-—–\s]*$/i;
-    function placeholderOption(option) {
-      return (
-        option?.index === 0 &&
-        ["0", "-1", "-999"].includes(option.value) &&
-        placeholderWords.test(text(option.textContent || option.label))
-      );
+    function create(doc, root = () => doc, options = {}) {
+      return createScope(doc, root, options).reader;
     }
-    // Some ATSs mark a required question only with a class on its title
-    // (Ashby `_required_…`), without aria-required on the control itself.
-    function markedRequired(node, siteTitle, label, caption) {
-      const star = /\*\s*$/;
-      if (
-        star.test(label) ||
-        star.test(caption) ||
-        star.test(siteTitle?.textContent)
-      )
-        return true;
-      const doc = node.ownerDocument;
-      const titles = [
-        ...(node.labels || []),
-        ...(node.getAttribute("aria-labelledby") || "")
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((id) => doc.getElementById(id)),
-        siteTitle,
-      ].filter(Boolean);
-      return titles.some((title) => {
-        const names = String(title.className || "");
-        return (
-          /(?:^|[\s_-])required(?:[\s_-]|$)/i.test(names) &&
-          !/optional|not-required/i.test(names)
-        );
-      });
-    }
-    // A field keeps its identity across the adapter, answer resolver and
-    // diagnostics readers, even when those readers scan different form scopes.
-    const documentIdentities = new WeakMap();
-    // What the common scanner reads by itself. Anything else a platform or
-    // component must declare (a question group, date wrapper or custom widget).
-    const controlSelector =
-      'input,textarea,select,button[aria-haspopup="listbox"],[role="combobox"],[role="radiogroup"],[role="checkbox"],[contenteditable="true"]';
-    // A choice input's caption when its own label is missing: the text right
-    // after it (Phenom: <input value="code-2"><span>No, I do not have a disability</span>).
-    const adjacentCaption = (input) =>
-      input.nextElementSibling?.matches("span")
-        ? text(input.nextElementSibling.textContent)
-        : "";
-    const caption = (input) =>
-      text(
-        input.labels?.[0]?.textContent ||
-          (input.getAttribute("aria-labelledby") || "")
-            .split(/\s+/)
-            .map(
-              (id) => input.ownerDocument.getElementById(id)?.textContent || "",
-            )
-            .join(" ")
-            .trim() ||
-          input.getAttribute("aria-label") ||
-          input.closest("label")?.textContent ||
-          "",
-      ) || adjacentCaption(input);
-    const commitValues = new WeakMap();
-    function create(
+    // The public reader never exposes the raw setter. A write keeps its
+    // originating form scope through matching, validation and readback.
+    function createScope(
       doc,
       root = () => doc,
       { write = false, cache = true } = {},
@@ -324,132 +261,11 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       // never branches on a platform id.
       const platform = JobsPlatformConfig.detect(doc);
       JobsSelectState.observe(doc);
-      const unansweredOption = (option) =>
-        platform.placeholder?.(option) || placeholderOption(option);
-      const boxSelector = [
-        "fieldset",
-        '[role="radiogroup"]',
-        platform.questionBox,
-      ]
-        .filter(Boolean)
-        .join(",");
-      const titleSelector = ["legend", platform.questionTitle]
-        .filter(Boolean)
-        .join(",");
-      if (!documentIdentities.has(doc))
-        documentIdentities.set(doc, { ids: new WeakMap(), counter: 0 });
-      const identity = documentIdentities.get(doc);
-      const id = (node) => {
-        if (!identity.ids.has(node))
-          identity.ids.set(node, "field-" + ++identity.counter);
-        return identity.ids.get(node);
-      };
-      const { visible, rendered } = controlVisibility(doc);
-      function textOnly(node) {
-        if (!node) return "";
-        const copy = node.cloneNode(true);
-        copy
-          .querySelectorAll?.(
-            'input,textarea,select,[contenteditable]:not([contenteditable="false" i]),script,style',
-          )
-          .forEach((child) => child.remove());
-        return text(copy.textContent);
-      }
-      const linkedText = (node) =>
-        text(
-          (node.getAttribute("aria-labelledby") || "")
-            .split(/\s+/)
-            .filter(Boolean)
-            .map((i) => textOnly(doc.getElementById(i)))
-            .join(" "),
-        );
-      const ctx = {
-        doc,
-        root,
-        text,
-        textOnly,
-        visible,
-        linkedText,
-        labelled,
-        question,
-        response,
-      };
+      const ctx = createFieldContext(doc, root, platform, fieldResponse);
+      const { id, visible } = ctx;
       const pageFailure = () => platform.failure?.(ctx) || null;
       const errorSummary = () =>
         platform.errorSummary?.(root(), ctx) || { nodes: [], titles: [] };
-      function labelled(node) {
-        const own = platform.label?.(node, ctx);
-        if (own !== undefined) return own;
-        return (
-          linkedText(node) ||
-          text(
-            node.getAttribute("aria-label") ||
-              Array.from(node.labels || [])
-                .map(textOnly)
-                .join(" "),
-          )
-        );
-      }
-      // A radio group can be wrapped separately from its visible prompt.
-      // Only read the paired title within that field, never a neighboring input.
-      function adjacentRadioTitle(box) {
-        if (!box?.matches('[role="radiogroup"]')) return "";
-        const scope = root();
-        let branch = box;
-        while (
-          branch !== scope &&
-          branch.matches(":only-child") &&
-          branch.parentElement?.matches("div")
-        )
-          branch = branch.parentElement;
-        const title = branch.previousElementSibling;
-        if (
-          branch === scope ||
-          !branch.parentElement?.matches("div") ||
-          branch.parentElement.childElementCount !== 2 ||
-          !title?.matches("div,span,p,label:not([for]),h1,h2,h3,h4,h5,h6") ||
-          !visible(title)
-        )
-          return "";
-        const controls =
-          controlSelector +
-          ',button,a[href],label[for],[role="alert"],[role="status"]';
-        return title.matches(controls) || title.querySelector(controls)
-          ? ""
-          : textOnly(title);
-      }
-      function question(node, grouped = false) {
-        const own = platform.question?.(node, grouped, ctx);
-        if (own !== undefined) return own;
-        const box = node.closest(boxSelector);
-        const title = box?.querySelector(titleSelector);
-        const immediate = platform.questionTitle
-          ? node.parentElement?.querySelector(
-              ":scope > " + platform.questionTitle,
-            )
-          : null;
-        return text(
-          (grouped &&
-            (title?.textContent ||
-              (box && labelled(box)) ||
-              adjacentRadioTitle(box))) ||
-            labelled(node) ||
-            immediate?.textContent ||
-            title?.textContent ||
-            platform.fallbackLabel?.(node) ||
-            node.getAttribute("placeholder"),
-        ).slice(0, 700);
-      }
-      const dateParts = (node) => platform.dateParts?.(node, ctx) || null;
-      function dateValue(parts) {
-        const values = parts.map((part) => text(part.value));
-        if (values.every((value) => !value)) return "";
-        const [month, day, year] = values;
-        return (
-          calendarDate(`${month}/${day}/${year}`)?.iso ||
-          values.map((value) => value || "__").join("/")
-        );
-      }
       async function readOptions(
         row,
         canProceed = /** @type {() => boolean} */ (() => true),
@@ -457,9 +273,11 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       ) {
         canProceed = JobsPageActions.guard(canProceed);
         const url = doc.location.href,
-          scope = root();
+          scope = root(),
+          owner = component(row.node)?.api;
         const active = () =>
           JobsPageActions.live(canProceed) &&
+          row.node.isConnected &&
           doc.location.href === url &&
           root() === scope;
         const current = () =>
@@ -467,6 +285,9 @@ export function initializeControlFields(page, recordedChoices = undefined) {
           scan().some(
             (fresh) =>
               fresh.node === row.node &&
+              component(row.node)?.api === owner &&
+              fresh.widget === row.widget &&
+              fresh.identityScope === row.identityScope &&
               fresh.public.type === row.public.type &&
               fresh.public.question === row.public.question,
           );
@@ -477,13 +298,13 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         // term in turn: use results the rule can pick from, otherwise restore
         // the unfiltered list for the model (a city may be offered as a region).
         let options = [];
-        if (component(row.node))
+        if (owner?.readOptions)
           for (const term of new Set([
             ...searchTerms(context.optionSpec, context.answer ?? ""),
             "",
           ])) {
             const found =
-              (await component(row.node).api.readOptions(row.node, active, {
+              (await owner.readOptions(row.node, active, {
                 ...context,
                 answer: term,
               })) || [];
@@ -516,71 +337,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         );
         return options;
       }
-      // Normalize exposed choices once, retaining ambiguity as unsupported.
-      function normalizeOptions(options) {
-        if (!options) return { options, supported: true };
-        let supported = true;
-
-        // Some real native lists repeat exactly the same value and label.
-        // Those are one answer; conflicting labels for one value are ambiguous.
-        const unique = new Map();
-        for (const option of options) {
-          if (
-            unique.has(option.value) &&
-            unique.get(option.value).label !== option.label
-          )
-            supported = false;
-          else unique.set(option.value, option);
-        }
-        options = [...unique.values()];
-        if (
-          options.length > MAX_FIELD_OPTIONS ||
-          options.some((option) => option.value.length > 2000)
-        )
-          supported = false;
-        options = options
-          .filter((option) => option.value.length <= 2000)
-          .slice(0, MAX_FIELD_OPTIONS)
-          .map((option) => ({
-            ...option,
-            label: option.label.slice(0, 500),
-          }));
-
-        return { options, supported };
-      }
-      // Apply form-wide errors and dependency state after all canonical rows exist.
-      function annotateCompletion(rows) {
-        const title = (value) =>
-          text(value)
-            .replace(/\s*\*\s*$/, "")
-            .toLowerCase();
-        for (const target of errorSummary().titles) {
-          const matches = rows.filter(
-            (row) => title(row.public.question) === title(target),
-          );
-          if (matches.length === 1) {
-            matches[0].public.invalid = true;
-            matches[0].public.completion = completion(matches[0].public);
-          }
-        }
-        for (const row of rows)
-          if (row.dependsOn) {
-            const parents = row.dependsOn.map((node) =>
-              rows.find((candidate) => candidate.node === node),
-            );
-            row.public.dependsOn = parents
-              .filter(Boolean)
-              .map((parent) => parent.public.id);
-            row.public.dependencyBlocked = parents.some(
-              (parent) =>
-                !parent || !parent.public.filled || !complete(parent.public),
-            );
-          }
-        platform.conditions?.(rows, ctx);
-        return rows;
-      }
-      const visibleChildren = (node, selector) =>
-        Array.from(node.querySelectorAll(selector)).filter(visible);
       function scan(
         only = null,
         layout = structure(root(), platform, ctx, cache),
@@ -591,221 +347,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
           layout.discovered,
         );
       }
-      function readControl(
-        node,
-        kind,
-        {
-          owner,
-          details,
-          facts,
-          parts,
-          checkboxGroup,
-          choice,
-          singleChoice,
-          canonical,
-          seen,
-        },
-      ) {
-        let group = [node],
-          options,
-          value = /** @type {string | boolean | string[]} */ (""),
-          supported = true,
-          completionReadable = false,
-          label;
-        if (details) {
-          group = [
-            ...new Set([
-              node,
-              ...(details.group || []).filter(
-                (member) => !canonical.has(member) || member === node,
-              ),
-            ]),
-          ];
-          group.forEach((member) => seen.add(member));
-          value = details.value;
-          label = details.question;
-          supported = details.supported === true;
-          completionReadable = details.readable === true;
-          options = details.options;
-        } else if (parts) {
-          group = parts;
-          group.forEach((part) => seen.add(part));
-          value = dateValue(parts);
-          label = question(node, true);
-          supported = parts.every(
-            (part) =>
-              visible(part) &&
-              !part.disabled &&
-              !part.readOnly &&
-              part.getAttribute("aria-disabled") !== "true",
-          );
-        } else if (checkboxGroup) {
-          // The fieldset is the question; unchecked options are not unanswered questions.
-          group = Array.from(
-            node.querySelectorAll('input[type="checkbox"]'),
-          ).filter(visible);
-          group.forEach((other) => seen.add(other));
-          options = group
-            .filter((other) => !other.disabled || other.checked)
-            .map((other) => ({ value: id(other), label: labelled(other) }));
-          value = group.filter((other) => other.checked).map(id);
-          label = choice.question || question(node, true);
-          supported =
-            options.length > 0 && options.every((option) => option.label);
-        } else if (facts) {
-          // A component that reads the committed value while the scanner keeps
-          // the common label, required and validation interpretation.
-          value = facts.value ?? "";
-          supported = facts.supported === true;
-          completionReadable = facts.readable === true;
-          options = facts.options;
-          if (facts.question) label = facts.question;
-          if (facts.multiple) kind = "select-multiple";
-        } else if (kind === "radio") {
-          const container = node.form || doc;
-          group =
-            singleChoice?.group ||
-            Array.from(
-              container.querySelectorAll('input[type="radio"]'),
-            ).filter(
-              (other) =>
-                other.name && other.name === node.name && visible(other),
-            );
-          if (!group.length) group = [node];
-          group.forEach((other) => seen.add(other));
-          options = group.map((other) => ({
-            value: id(other),
-            label: (labelled(other) || adjacentCaption(other)).slice(0, 500),
-          }));
-          const checked = group.find((other) => other.checked);
-          value = checked ? id(checked) : "";
-          label = singleChoice?.question || question(node, true);
-          if (platform.radioQuestion)
-            label = platform.radioQuestion(node, label, ctx);
-          // Native radio sets often use a div title instead of a legend.
-          if (!label || label === labelled(node)) {
-            const common =
-              node.closest('fieldset,[role="radiogroup"]') ||
-              node.parentElement?.parentElement;
-            label = text(
-              common?.querySelector(titleSelector)?.textContent || label,
-            );
-          }
-          supported =
-            options.every((option) => option.label) &&
-            new Set(options.map((option) => option.value)).size ===
-              options.length;
-        } else if (kind === "yesno") {
-          group = Array.from(node.querySelectorAll("button[data-option]"));
-          options = group.map((button) => ({
-            value: button.dataset.option,
-            label: text(button.textContent),
-          }));
-          value =
-            group.find(
-              (button) => button.getAttribute("aria-pressed") === "true",
-            )?.dataset.option ?? "";
-          label = question(node, true);
-          supported = options.length === 2;
-        } else if (kind === "select-one" || kind === "select-multiple") {
-          // Some selects use a nonempty value for their unanswered placeholder.
-          // Share the same interpretation with supplementation, review and readiness.
-          options = Array.from(node.options)
-            .filter((option) => !option.disabled && !unansweredOption(option))
-            .map((option) => ({
-              value: option.value,
-              label: text(option.label),
-            }));
-          const selected = Array.from(node.selectedOptions).filter(
-            (option) => !unansweredOption(option),
-          );
-          value = node.multiple
-            ? selected.map((option) => option.value).filter(Boolean)
-            : (selected[0]?.value ?? "");
-        } else if (kind === "checkbox" || kind === "custom-checkbox") {
-          value = (
-            kind === "checkbox"
-              ? node.checked
-              : node.getAttribute("aria-checked") === "true"
-          )
-            ? true
-            : "";
-          supported = true;
-          const parent = node.closest(
-            ["fieldset", '[role="group"]', platform.questionBox]
-              .filter(Boolean)
-              .join(","),
-          );
-          const heading = text(
-            parent?.querySelector(titleSelector)?.textContent ||
-              (parent && labelled(parent)),
-          );
-          const option = labelled(node) || text(node.textContent);
-          // Each checkbox remains one boolean answer; never flatten a set into
-          // an ambiguous string or reuse an option label under another question.
-          label =
-            heading && option && heading !== option
-              ? heading + " — " + option
-              : heading || option;
-        } else if (kind === "file") {
-          value = node.files?.length ? "[attached]" : "";
-          supported = false;
-          completionReadable = true;
-        } else if (kind === "combobox") {
-          value =
-            node.getAttribute("aria-expanded") === "true"
-              ? ""
-              : node.value || "";
-          supported = !!owner;
-          // A visible control backed by a hidden native select reads the
-          // committed selection, not its search input.
-          const backed = platform.combobox?.(node, ctx);
-          if (backed) {
-            value = backed.value;
-            backed.seen.forEach((item) => seen.add(item));
-          }
-        } else if (kind === "custom-radio") {
-          group = visibleChildren(node, '[role="radio"]');
-          options = group.map((other) => ({
-            value: id(other),
-            label: labelled(other) || text(other.textContent),
-          }));
-          value = group.find(
-            (other) => other.getAttribute("aria-checked") === "true",
-          );
-          value = value ? id(value) : "";
-          label = question(node, true);
-          supported =
-            options.length > 0 && options.every((option) => option.label);
-        } else if (node.getAttribute("contenteditable") === "true") {
-          supported = false;
-          value = text(node.textContent);
-        } else {
-          value = node.value ?? "";
-          supported =
-            node.matches("textarea,input") &&
-            [
-              "text",
-              "textarea",
-              "email",
-              "tel",
-              "url",
-              "number",
-              "date",
-              "month",
-              "search",
-            ].includes(kind);
-        }
-        return {
-          group,
-          options,
-          value,
-          supported,
-          completionReadable,
-          label,
-          kind,
-        };
-      }
       function describe(nodes, discovered) {
         const rows = [],
           seen = new Set();
@@ -815,201 +356,14 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         // exactly once.
         const canonical = new Set(discovered);
         for (const node of nodes) {
-          const owner = component(node);
-          const details = owner?.api.describe?.(node);
-          const facts = details
-            ? null
-            : owner?.api.facts?.(node, ctx) ||
-              platform.fileField?.(node, ctx) ||
-              fileField(node, ctx);
-          if (details?.disabled)
-            for (const member of details.group || [])
-              if (!canonical.has(member) || member === node) seen.add(member);
-          if (
-            seen.has(node) ||
-            (!visible(node) && !(details || facts)?.visibleUpload) ||
-            node.disabled ||
-            details?.disabled ||
-            (node.readOnly && !details && !facts?.readonly) ||
-            node.getAttribute("aria-disabled") === "true"
-          )
-            continue;
-          if (
-            node.matches(
-              'input[type="hidden"],input[type="password"],input[type="submit"],input[type="button"],input[type="reset"],input[type="image"]',
-            ) ||
-            details?.group?.some((member) =>
-              member.matches?.('input[type="password"]'),
-            ) ||
-            node.closest(emailVerificationSelector) ||
-            platform.skip?.(node, ctx)
-          )
-            continue;
-          const parts = details?.dateParts || dateParts(node);
-          // One question formed by several inputs: an exclusive group uses radio
-          // semantics, a multiple group checkbox-set semantics.
-          const choice = details
-            ? null
-            : platform.choiceGroup?.(node, ctx) || null;
-          const singleChoice = choice?.exclusive ? choice : null,
-            checkboxGroup = !!choice?.multiple;
-          // A matched container (fieldset, date wrapper, question block) is a
-          // field only when something declares what it holds.
-          if (
-            !details &&
-            !facts &&
-            !parts &&
-            !choice &&
-            !node.matches(controlSelector)
-          )
-            continue;
-          let kind =
-            details?.type ||
-            (parts
-              ? "date"
-              : checkboxGroup
-                ? "select-multiple"
-                : singleChoice
-                  ? "radio"
-                  : choice?.yesno
-                    ? "yesno"
-                    : facts?.type ||
-                      (node.matches("select")
-                        ? node.type
-                        : node.getAttribute("role") === "combobox"
-                          ? "combobox"
-                          : node.getAttribute("role") === "radiogroup"
-                            ? "custom-radio"
-                            : node.getAttribute("role") === "checkbox" &&
-                                !node.matches("input")
-                              ? "custom-checkbox"
-                              : node.type ||
-                                (node.isContentEditable
-                                  ? "contenteditable"
-                                  : "text")));
-          if (
-            !details &&
-            kind === "custom-radio" &&
-            visibleChildren(node, 'input[type="radio"]').length
-          )
-            // Visible native inputs own the question. Hidden backing inputs
-            // leave the visible ARIA group as its scanner/writer surface.
-            continue;
-          let {
-            group,
-            options,
-            value,
-            supported,
-            completionReadable,
-            label,
-            kind: resolvedKind,
-          } = readControl(node, kind, {
-            owner,
-            details,
-            facts,
-            parts,
-            checkboxGroup,
-            choice,
-            singleChoice,
+          const field = readControl(
+            node,
+            component(node),
+            ctx,
             canonical,
             seen,
-          });
-          kind = resolvedKind;
-          const oracle = JobsOracleControls?.metadata(node);
-          label ||= oracle?.question || question(node);
-          if (platform.cleanLabel) label = platform.cleanLabel(label);
-          const normalizedOptions = normalizeOptions(options);
-          options = normalizedOptions.options;
-          supported = supported && normalizedOptions.supported;
-          // Do not expose or fill account secrets/verification codes just because
-          // a site renders them as ordinary text instead of password inputs.
-          if (
-            /password|passcode|one.?time|verification code|social security|\bssn\b|credit card/i.test(
-              label + " " + node.name + " " + node.autocomplete,
-            )
-          )
-            continue;
-          // Writable: the control can be operated (an adapter that knows it by id may write it).
-          // Supported: the question is also known, so rules, AI and remote review may answer it.
-          const writable = details
-            ? (details.writable ?? details.supported) === true
-            : supported;
-          if (!label) supported = false;
-          const siteState = platform.fieldState?.(node, ctx);
-          // Ashby marks mandatory questions on their own titles. An unmarked
-          // title also settles optionality for widgets without aria-required.
-          const siteTitle = platform.requiredTitle?.(node);
-          const required =
-            siteState?.requiredKnown === true
-              ? siteState.required
-              : siteState?.required === true ||
-                (details?.requiredKnown === true
-                  ? details.required === true
-                  : oracle?.required === true ||
-                    details?.required === true ||
-                    facts?.required === true ||
-                    node.getAttribute("aria-required") === "true" ||
-                    node.closest('[role="radiogroup"][aria-required="true"]') !=
-                      null ||
-                    group.some(
-                      (other) =>
-                        other.required ||
-                        other.getAttribute("aria-required") === "true",
-                    ) ||
-                    (["file", "text", "textarea"].includes(kind) &&
-                      /(?:\brequired\b|必填)/i.test(label) &&
-                      !/(?:not required|非必填)/i.test(label) &&
-                      (letterLabel(label) || kind === "file")) ||
-                    markedRequired(node, siteTitle, label, labelled(node)) ||
-                    !!platform.required?.(node, ctx));
-          const conflictingYesNo =
-            choice?.singleYesNo &&
-            Array.isArray(value) &&
-            value.length > 1 &&
-            options.length === 2 &&
-            options.every((option) => /^(yes|no)$/i.test(option.label));
-          const invalid =
-            siteState?.invalid === true ||
-            (details
-              ? details.invalid === true
-              : oracle?.invalid === true ||
-                facts?.invalid === true ||
-                !!conflictingYesNo ||
-                !!(parts && value && !calendarDate(value)) ||
-                (siteState?.ignoreOwnAriaInvalid
-                  ? node.parentElement
-                  : node
-                )?.closest('[aria-invalid="true"]') != null ||
-                group.some(
-                  (other) =>
-                    (siteState?.ignoreOwnAriaInvalid !== true &&
-                      other.getAttribute("aria-invalid") === "true") ||
-                    nativeValidationError(
-                      other,
-                      empty(value) ||
-                        (choice?.requiredAsGroup &&
-                          Array.isArray(value) &&
-                          value.length > 0),
-                    ),
-                ));
-          // Declared optional blanks are not missing answers: a rule may fill
-          // them, but they never trigger supplemental AI.
-          const skipSupplement =
-            (platform.optionalSupplement === false ||
-              siteState?.optionalSupplement === false ||
-              facts?.optionalSupplement === false) &&
-            !required &&
-            !invalid;
-          const readable = details
-            ? completionReadable
-            : completionReadable || writable || !!owner;
-          const optionalSurvey = !!platform.optionalSurvey?.(node, ctx);
-          // Which education entry a field belongs to is page structure (its
-          // section); the rule layer uses it to pick that entry's facts.
-          const educationIndex =
-            details?.educationIndex ??
-            facts?.educationIndex ??
-            platform.educationIndex?.(node);
+          );
+          if (!field) continue;
           // The platform locates a section. Only the scanner knows which
           // registered control owns the section's displayed value.
           const section = platform.section?.(node);
@@ -1022,78 +376,17 @@ export function initializeControlFields(page, recordedChoices = undefined) {
                 .join(" — ")
                 .slice(0, 300)
             : section;
-          const description = fieldSemantics(
+          const row = fieldRow(
             node,
-            kind,
-            label,
-            group,
+            field,
+            ctx,
             scope,
-            platform,
-            visible,
-            rendered,
             sectionLabel,
+            entryScope(node) || platform.fieldScope?.(node),
           );
-          const descriptor = {
-            id: id(node),
-            question: label || "Unlabelled control",
-            section: description.section,
-            type: description.inputType,
-            required,
-            filled: !empty(value),
-            invalid,
-            supported,
-            completion: "",
-            ...(node.dataset?.jobsTopic
-              ? { topicHint: node.dataset.jobsTopic }
-              : {}),
-            ...(optionalSurvey ? { optionalSurvey: true } : {}),
-            ...(Number.isInteger(educationIndex) ? { educationIndex } : {}),
-            requiredKnown:
-              required ||
-              typeof siteState?.required === "boolean" ||
-              (details
-                ? details.requiredKnown === true || !!siteTitle
-                : readable ||
-                  node.matches("input,textarea,select") ||
-                  node.hasAttribute("aria-required")),
-            component:
-              details?.component ||
-              owner?.name ||
-              (parts ? "segmented-date" : kind),
-            ...((details || facts)?.commitState === "unconfirmed"
-              ? { commitState: "unconfirmed" }
-              : {}),
-            capabilities: {
-              read: readable,
-              write: supported,
-              options: !!options || !!owner,
-            },
-            completionReadable: readable,
-            ...(skipSupplement ? { supplement: false } : {}),
-            ...(options ? { options } : {}),
-          };
-          descriptor.completion = completion(descriptor);
-          const identityScope = entryScope(node) || platform.fieldScope?.(node);
-          rows.push({
-            node,
-            group,
-            ...description,
-            // Repeated entries are separate fields even when one editor closes
-            // before the next opens. A replacement inside the same entry follows.
-            identityScope: identityScope ? id(identityScope) : "",
-            ...(details?.answerContext
-              ? { answerContext: details.answerContext }
-              : {}),
-            ...(details?.dependsOn?.length
-              ? { dependsOn: details.dependsOn }
-              : {}),
-            ...(parts ? { dateParts: parts } : {}),
-            raw: value,
-            writable,
-            public: descriptor,
-          });
+          if (row) rows.push(row);
         }
-        return annotateCompletion(rows);
+        return annotateCompletion(rows, ctx, errorSummary().titles);
       }
       // Reuse discovery, never a field's old value/validity. Structural changes
       // and cross-field conditions require the complete canonical scan again.
@@ -1123,19 +416,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         canProceed = /** @type {() => boolean} */ (() => true),
         options = {},
       ) {
-        const fresh = validateRow(row);
-        if (
-          !fresh.writable ||
-          ((fresh.public.filled ||
-            fresh.public.commitState === "unconfirmed") &&
-            !options.replace)
-        )
-          throw Error("Field is no longer an editable empty control");
-        if (
-          fresh.public.conditional &&
-          fresh.public.conditional.active !== true
-        )
-          throw Error("Field condition is not active");
+        const fresh = validateRow(row, options.replace);
         if (
           value === "" &&
           options.replace &&
@@ -1159,6 +440,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
               failure = error;
             },
           },
+          { reader, applyValue, root, row: fresh },
         );
         if (!result && failure) throw failure;
         const after = read(row) || replacement(row);
@@ -1166,33 +448,11 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         if (!result) throw Error("Control change was not committed");
         return result;
       }
-      function validateRow(row) {
-        const fresh = read(row);
-        if (
-          !fresh ||
-          fresh.public.type !== row.public.type ||
-          fresh.public.question !== row.public.question ||
-          (row.group &&
-            !component(row.node) &&
-            (row.group.length !== fresh.group?.length ||
-              row.group.some((node, index) => node !== fresh.group[index]))) ||
-          stableStringify(fresh.public.conditional) !==
-            stableStringify(row.public.conditional)
-        )
-          throw Error("Field changed before writing");
-        return fresh;
-      }
-      const { applyValue } = fieldCommit({
-        validateRow,
-        visible,
-        component,
+      const { applyValue, validateRow } = fieldCommit({
         ctx,
-        id,
+        component,
         read,
         replacement,
-        root,
-        doc,
-        platform,
         plainText,
       });
       // A row whose element the page replaced: the unique row with its question and type.
@@ -1201,75 +461,12 @@ export function initializeControlFields(page, recordedChoices = undefined) {
           ? null
           : follow(scan(), row.node, fieldKey(row));
       }
-      function response(row) {
-        const { node, raw, public: field } = row;
-        if (
-          !node.isConnected ||
-          node.disabled ||
-          (node.readOnly && !component(node)?.api.describe) ||
-          field.invalid ||
-          (field.conditional && field.conditional.active !== true) ||
-          field.commitState === "unconfirmed" ||
-          field.capabilities?.read === false ||
-          !field.question ||
-          field.question === "Unlabelled control"
-        )
-          return null;
-        let answer;
-        if (
-          ["radio", "yesno", "custom-radio", "select-one"].includes(field.type)
-        )
-          answer = field.options?.find((option) => option.value === raw)?.label;
-        else if (field.type === "select-multiple")
-          answer =
-            component(node) && Array.isArray(raw)
-              ? raw.join("; ")
-              : field.options
-                  ?.filter((option) => raw.includes(option.value))
-                  .map((option) => option.label)
-                  .join("; ");
-        else if (["checkbox", "custom-checkbox"].includes(field.type)) {
-          if (
-            node.indeterminate ||
-            node.getAttribute("aria-checked") === "mixed"
-          )
-            return null;
-          answer = raw === true ? "Yes" : "No";
-        } else if (field.type === "search-choice") answer = raw.join("; ");
-        else if (field.type === "combobox") {
-          if (node.getAttribute("aria-expanded") === "true") return null;
-          answer = raw;
-        } else if (
-          !["file", "select-multiple", "contenteditable"].includes(field.type)
-        )
-          answer = raw;
-        if (
-          typeof answer !== "string" ||
-          !answer.trim() ||
-          (field.type === "select-one" && !raw)
-        )
-          return null;
-        return { question: field.question, response: answer.trim() };
-      }
       // The reverse check: questions on the page that the scanner did not turn
       // into a field. A required-marked title with no field around it, or an
       // interactive element no reader or component took, is reported with its
       // structure (tags, roles, classes; never text values), so a missed control
       // is visible in the record instead of silently skipped.
-      const { unrecognized } = unrecognizedFields({
-        textOnly,
-        visible,
-        scan,
-        root,
-        text,
-        platform,
-        ctx,
-        boxSelector,
-        labelled,
-        question,
-        titleSelector,
-        doc,
-      });
+      const { unrecognized } = unrecognizedFields({ ctx, scan });
       const { state, waitForLoad, settle } = formReadiness({
         visible,
         platform,
@@ -1282,40 +479,24 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         verify,
         doc,
       });
-      const reader =
-        write || JobsControlConfig?.enabled === true
-          ? {
-              scan,
-              field,
-              read,
-              unrecognized,
-              response,
-              apply,
-              readOptions,
-              visible,
-              state,
-              waitForLoad,
-              settle,
-              verify,
-              pageFailure,
-              identify: id,
-            }
-          : {
-              scan,
-              field,
-              read,
-              unrecognized,
-              response,
-              visible,
-              state,
-              waitForLoad,
-              settle,
-              verify,
-              pageFailure,
-              identify: id,
-            };
-      commitValues.set(reader, applyValue);
-      return reader;
+      const reader = {
+        scan,
+        field,
+        read,
+        unrecognized,
+        response: fieldResponse,
+        visible,
+        state,
+        waitForLoad,
+        settle,
+        verify,
+        pageFailure,
+        identify: id,
+        ...(write || JobsControlConfig?.enabled === true
+          ? { apply, readOptions }
+          : {}),
+      };
+      return { reader, applyValue, root };
       async function verify(canProceed = () => true) {
         for (const row of scan()) {
           if (!JobsPageActions.live(canProceed)) return false;
@@ -1386,7 +567,17 @@ export function initializeControlFields(page, recordedChoices = undefined) {
     async function chooseDynamic(
       node,
       api,
-      { wanted, match, canProceed, replace, kept, trace, pickLabels, timeout },
+      {
+        reader,
+        wanted,
+        match,
+        canProceed,
+        replace,
+        kept,
+        trace,
+        pickLabels,
+        timeout,
+      },
     ) {
       if (!api.chooseFrom) {
         trace("unsupported-control");
@@ -1466,13 +657,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         });
         return null;
       }
-      if (
-        committed &&
-        create(node.ownerDocument)
-          .scan()
-          .find((item) => item.node === node)?.public.invalid
-      )
-        committed = null;
+      if (committed && reader.field(node)?.public.invalid) committed = null;
       trace(committed ? "committed" : "not-committed", {
         ...seen,
         chosen: picked.label,
@@ -1488,12 +673,14 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       {
         canProceed = /** @type {() => boolean} */ (() => true),
         replace = false,
+        root,
         source = "adapter",
         decider,
         reason,
         timeout,
         onFailure,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean, source?: string, decider?: string, reason?: string, timeout?: number, onFailure?: (error: Error) => void}} */ ({}),
+      } = /** @type {{canProceed?: () => boolean, replace?: boolean, root?: Document|Element, source?: string, decider?: string, reason?: string, timeout?: number, onFailure?: (error: Error) => void}} */ ({}),
+      sourceField = undefined,
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       // A control missing on this page, or a fact the Profile does not hold, is
@@ -1503,10 +690,13 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       const plain = plainText(node);
       // Adapters may name a field container. Resolve only a single registered
       // component inside that container; never fall through to another field.
-      const described = create(
-        node.ownerDocument,
-        () => node.parentElement || node.ownerDocument,
-      ).field(node);
+      const local =
+        sourceField ||
+        createScope(
+          node.ownerDocument,
+          () => root || node.closest("form,main") || node.ownerDocument,
+        );
+      let described = sourceField?.row || local.reader.field(node);
       const grouped = described?.group?.length,
         segmented = !!described?.dateParts;
       if (
@@ -1523,6 +713,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         ].filter((candidate) => node.contains(candidate));
         if (found.length !== 1) return null;
         node = found[0];
+        described = local.reader.field(node);
       }
       const match = JobsOptionMatch,
         wanted = match.spec(
@@ -1543,13 +734,9 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       )
         replace = true;
       const trace = (result, detail = {}) => {
-        const observer = create(
-            node.ownerDocument,
-            () => node.parentElement || node.ownerDocument,
-          ),
-          current = observer.field(node);
+        const current = local.reader.field(node);
         const readback = current
-          ? observer.response(current)?.response
+          ? local.reader.response(current)?.response
           : undefined;
         controlTrace(node, {
           ...(readback !== undefined ? { readback } : {}),
@@ -1629,6 +816,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         !["checkbox", "custom-checkbox"].includes(componentType)
       ) {
         return chooseDynamic(node, api, {
+          reader: local.reader,
           wanted,
           match,
           canProceed,
@@ -1640,6 +828,9 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         });
       }
       return chooseDeclared(node, {
+        row: described,
+        applyValue: local.applyValue,
+        scope: local.root(),
         match,
         wanted,
         canProceed,
@@ -1653,6 +844,9 @@ export function initializeControlFields(page, recordedChoices = undefined) {
     async function chooseDeclared(
       node,
       {
+        row,
+        applyValue,
+        scope,
         match,
         wanted,
         canProceed,
@@ -1663,54 +857,23 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         onFailure,
       },
     ) {
-      // Every other field names its own options. The rule picks one, and the
-      // field's one setter (reader.apply) writes it: the same setter that writes
-      // an AI, review-card or remote answer, which were chosen from this list.
-      const reader = create(
-        node.ownerDocument,
-        () => node.closest("form,main") || node.ownerDocument,
-        { write: true },
-      );
-      const row = reader.field(node);
-      // Independent inputs of one question (Lever's checkboxes share only a name):
-      // the rule picks among their captions; each is set with its own primitive.
-      const siblings =
-        node.matches('input[type="radio"],input[type="checkbox"]') &&
-        // A saved answer to one independent checkbox addresses that checkbox,
-        // even when the page puts several independent checks in one fieldset.
-        !(
-          row?.public.type === "checkbox" &&
-          !node.name &&
-          /^(yes|no|true|false)$/i.test(
-            String(wanted.answer ?? wanted.tiers[0]?.[0]),
-          )
-        ) &&
-        !(row?.group?.length > 1)
-          ? (node.name
-              ? [
-                  ...node.ownerDocument.querySelectorAll(
-                    'input[type="radio"],input[type="checkbox"]',
-                  ),
-                ].filter(
-                  (other) =>
-                    other.name === node.name && other.form === node.form,
-                )
-              : [
-                  ...(
-                    node.closest(
-                      'fieldset,[role="radiogroup"],[role="group"]',
-                    ) || node.parentElement
-                  ).querySelectorAll(
-                    'input[type="radio"],input[type="checkbox"]',
-                  ),
-                ]
-            ).filter(
+      // A literal boolean belongs to its own checkbox even if a site
+      // reuses the name. Legacy bindings may address a choice by caption.
+      const ownCheck =
+        row?.public.type === "checkbox" &&
+        (wanted.literal || !node.name) &&
+        /^(yes|no|true|false)$/i.test(
+          String(wanted.answer ?? wanted.tiers[0]?.[0]),
+        );
+      const inputs =
+        ownCheck || row?.group?.length > 1
+          ? []
+          : nativeChoices(node, scope).filter(
               (other) =>
-                other.type === node.type && !other.matches(":disabled"),
-            )
-          : [];
-      if (siblings.length > 1) {
-        const inputs = siblings;
+                !other.matches(":disabled") &&
+                other.getAttribute("aria-disabled") !== "true",
+            );
+      if (inputs.length > 1) {
         const labels = inputs.map((input) => caption(input) || input.value),
           append = wanted.append === true && node.type === "checkbox";
         const retained = kept(
@@ -1741,7 +904,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
             }
         const committed =
           target.type === "radio"
-            ? await writeChoice(target, { canProceed })
+            ? await writeChoice(target, { canProceed, scope })
             : await writeChecked(target, true, { canProceed });
         trace(committed ? "committed" : "not-committed", {
           ...seen,
@@ -1767,7 +930,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       if (textual) {
         if (row.public.filled && !replace) {
           const existing =
-            reader.response(row)?.response || String(row.raw ?? "");
+            fieldResponse(row)?.response || String(row.raw ?? "");
           const same = !!match.pick([existing], wanted);
           trace(same ? "kept-existing" : "preserved-existing", {
             chosen: existing,
@@ -1843,7 +1006,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       }
       // The setter records the write, with this match's details.
       try {
-        await commitValues.get(reader)(row, value, canProceed, { replace });
+        await applyValue(row, value, canProceed, { replace });
         trace("committed", detail);
         return node;
       } catch (error) {
@@ -1887,37 +1050,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         ...(timeout == null ? {} : { timeout }),
       });
     }
-    // Reading a committed complex control and knowing how to write it are
-    // separate capabilities. All navigation checks share this distinction.
-    function completion(field) {
-      if (field.invalid) return "invalid";
-      if (field.commitState === "unconfirmed") return "unconfirmed";
-      if (field.required && !field.filled) return "required-empty";
-      if (field.requiredKnown === false) return "unknown-requiredness";
-      if (!field.required && !field.filled) return "optional-empty";
-      if (field.capabilities?.read === false) return "unreadable";
-      if (
-        field.completionReadable ||
-        field.supported ||
-        ["file", "search-choice"].includes(field.type)
-      )
-        return "filled";
-      return "unreadable";
-    }
-    const complete = (field) =>
-      ["filled", "optional-empty"].includes(completion(field));
-    // An uncertain read is still diagnostic evidence, not a required answer.
-    // Declared optional controls only hold navigation for actual validation.
-    const blocksCompletion = (field) =>
-      !complete(field) &&
-      (field.invalid || field.required || field.requiredKnown === false);
-    const needsAnswer = (field) =>
-      (field.required === true || field.optionalSurvey === true) &&
-      !field.filled &&
-      !field.dependencyBlocked &&
-      field.commitState !== "unconfirmed" &&
-      field.supported &&
-      field.supplement !== false;
     // One read-only question description for first-pass, gap-fill and diagnostics.
     // Site collectors retain their fast locators and option-opening procedures.
     function describeQuestions(
@@ -2027,7 +1159,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       blocksCompletion,
       needsAnswer,
       component,
-      chooseSpec,
+      chooseSpec: (node, answer, options) => chooseSpec(node, answer, options),
       literalSpec,
       scans: () => scanned,
       structuralScans: () => structuralScans,

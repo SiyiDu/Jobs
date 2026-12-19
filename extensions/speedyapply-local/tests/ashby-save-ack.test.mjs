@@ -42,7 +42,7 @@ async function until(read) {
   }
   assert.fail("condition did not become true");
 }
-function fixture(types = ["text", "text"]) {
+function fixture(types = ["text", "text"], labels = []) {
   let pending = [],
     server = {},
     calls = [],
@@ -222,7 +222,7 @@ function fixture(types = ["text", "text"]) {
                 className: "ashby-application-form-question-title",
                 htmlFor: "field-" + i,
               },
-              "Fixture " + i,
+              labels[i] || "Fixture " + i,
             ),
             React.createElement(Field, {
               field: { path: "field-" + i },
@@ -703,6 +703,22 @@ test("invalid or partial calendar drafts never become confirmed dates", async ()
         (await w.readAshbyCommit("field-0", "saved", 0)).state,
         "invalid-date",
       );
+    }
+  } finally {
+    f.close();
+  }
+});
+
+test("Ashby waits for distinct acknowledgements on two renamed text prompts", async () => {
+  const f = fixture(["text", "text"], ["Workshop title", "Organizer"]);
+  try {
+    for (const [index, value] of ["Studio", "Research lab"].entries()) {
+      const saved = chooseAnswer(f.nodes[index], value);
+      await until(() => f.pending.length === 1);
+      assert.equal(f.server["field-" + index], undefined);
+      f.pending.shift()();
+      assert.equal(await saved, f.nodes[index]);
+      assert.equal(f.server["field-" + index], value);
     }
   } finally {
     f.close();

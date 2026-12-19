@@ -77,6 +77,7 @@ export function initializeAnswerMemory(page) {
         timers = new Map(),
         inFlight = new Set(),
         userChoices = new WeakSet(),
+        selectedLabels = new WeakMap(),
         // 以后所有公司都这样答 chosen for a generated answer (manual-answer.js):
         // node -> {question, via, saved}. The all-companies answer is the
         // field's value once the person has seen it: saved at their first
@@ -92,6 +93,36 @@ export function initializeAnswerMemory(page) {
       const isChoice = (row) =>
         ["checkbox", "custom-checkbox"].includes(row.public.type) ||
         isChoiceType(row.public.type);
+      // In an editable ARIA combo the query can survive closing the menu.
+      // Keep the option the person actually pressed, before the portal unmounts.
+      const editableCombo = (row) =>
+        row.widget === "aria-combobox" &&
+        row.group.find((item) => item.matches?.("input:not([readonly])"));
+      function rememberPress(row, target, event) {
+        userChoices.add(row.node);
+        const input = editableCombo(row);
+        if (!input) return;
+        const activeId =
+          input.getAttribute("aria-activedescendant") ||
+          row.node.getAttribute("aria-activedescendant");
+        const option =
+          event.type === "pointerdown"
+            ? target.closest('[role="option"]')
+            : event.key === "Enter" &&
+              row.group.find(
+                (item) =>
+                  item.matches?.('[role="option"]') &&
+                  (activeId
+                    ? item.id === activeId
+                    : item.getAttribute("aria-selected") === "true"),
+              );
+        if (option && row.group.includes(option))
+          selectedLabels.set(
+            row.node,
+            option.textContent.replace(/\s+/g, " ").trim(),
+          );
+        else selectedLabels.delete(row.node);
+      }
       let active = true;
       const key = (record) =>
         JSON.stringify(
@@ -254,6 +285,8 @@ export function initializeAnswerMemory(page) {
         for (const row of rows) {
           // Even a user correction of an AI draft waits for the same confirmation.
           if (review.has(row.node)) continue;
+          if (editableCombo(row) && selectedLabels.get(row.node) !== row.raw)
+            continue;
           // The person's edit of a generated answer is the all-companies
           // answer they chose for it, not this company's exception. An edit
           // that leaves nothing to save (cleared, invalid) also drops the
@@ -286,7 +319,7 @@ export function initializeAnswerMemory(page) {
         const target = event.composedPath?.()[0] || event.target;
         if (event.type === "pointerdown" || event.type === "keydown") {
           for (const row of rowsFor(target))
-            if (isChoice(row)) userChoices.add(row.node);
+            if (isChoice(row)) rememberPress(row, target, event);
           return;
         }
         if (event.type === "focusout") {

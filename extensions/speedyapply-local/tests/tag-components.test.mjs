@@ -219,3 +219,46 @@ test("a react-tagsinput box adds each skill as its own tag with Enter", async ()
     window.close();
   }
 });
+
+for (const kind of ["seek", "ultipro"]) {
+  test(
+    kind + " adds a tag to a renamed editor without treating it as a skill",
+    async (t) => {
+      const f = fixture(kind);
+      t.after(() => f.close());
+      f.open();
+      f.doc.querySelector("h2").textContent = "Topics";
+      f.editor.setAttribute("aria-label", "Topics");
+      f.input.setAttribute("aria-label", "Topics");
+      if (kind === "seek") {
+        f.editor.setAttribute("data-automation", "topics-form-drawer");
+        f.input.setAttribute("data-automation", "topics-tags-input");
+        f.list.parentNode.setAttribute("data-testid", "added-topics");
+        f.editor
+          .querySelector('[data-automation="add-skill-button"]')
+          .setAttribute("data-automation", "add-topic-button");
+      }
+      const row = f.reader.scan().find((item) => item.node === f.editor);
+      assert.equal(row?.public.question, "Topics");
+      assert.equal(
+        await chooseAnswer(f.editor, ["Hiking", "Cycling"]),
+        f.editor,
+      );
+      assert.deepEqual(Array.from(f.controls.value(f.editor)), [
+        "Hiking",
+        "Cycling",
+      ]);
+      assert(!f.events.includes("save"));
+    },
+  );
+}
+test("UltiPro does not mistake an unrelated list under another heading for a tag editor", (t) => {
+  const f = fixture("ultipro");
+  t.after(() => f.close());
+  const region = f.doc.getElementById("skills-region");
+  region.insertAdjacentHTML(
+    "afterend",
+    '<div><div><h2>History</h2></div></div><div id="entries" aria-expanded="true"><ul class="listtype"><li>Entry</li></ul><input><input><button data-automation="item-add-button">Add</button></div>',
+  );
+  assert.equal(f.controls.isControl(f.doc.getElementById("entries")), false);
+});

@@ -1,6 +1,5 @@
 import { workdayDateParts as dateParts } from "./workday-date.js";
 import { catalogOptions } from "./option-catalog.js";
-import { stableStringify } from "./stable-value.js";
 import { writeText } from "./control-writes.js";
 import { calendarDate } from "./calendar-date.js";
 import { controlVisibility } from "./control-visibility.js";
@@ -24,9 +23,7 @@ export function initializeWorkdayControls() {
     const cache = new WeakMap(),
       expectedSelections = new WeakMap();
     const namedDropdowns = new WeakSet();
-    const extraAttempts = new WeakMap(),
-      languageDropdowns = new WeakSet(),
-      checkboxGroups = new Set();
+    const pendingDropdowns = new WeakMap();
     const visible = (node) =>
       !!node && controlVisibility(node.ownerDocument).visible(node);
     const field = (node) => node.closest('[data-automation-id^="formField-"]');
@@ -57,7 +54,10 @@ export function initializeWorkdayControls() {
     const isPaste = (node) =>
       !!node?.matches?.(
         'input[data-automation-id="company"],input[name="companyName"]',
-      ) && !isPrompt(node);
+      ) &&
+      node.type === "text" &&
+      !node.matches('[role="combobox"],[aria-autocomplete],[list]') &&
+      !isPrompt(node);
     const isDropdown = (node) =>
       !!node &&
       (namedDropdowns.has(node) ||
@@ -71,6 +71,7 @@ export function initializeWorkdayControls() {
         isDropdown(node) ||
         isUpload(node) ||
         isMonth(node) ||
+        !!dateParts(node) ||
         isCheckboxGroup(node) ||
         isPaste(node));
     const container = (node) =>
@@ -103,11 +104,7 @@ export function initializeWorkdayControls() {
                     ),
                   )
                   .filter(Boolean)
-              : /^(select one|select|choose)(?:\s*[.…]*)?$/i.test(
-                    text(node.textContent),
-                  )
-                ? ""
-                : text(node.textContent);
+              : promptValue(node);
     const title = (node) =>
       text(
         field(node)?.querySelector('[data-automation-id="richText"],label')
@@ -539,6 +536,32 @@ export function initializeWorkdayControls() {
       const number = Number(name.match(/(\d+)(?:-panel)?$/)?.[1]);
       return number >= 1 ? number - 1 : undefined;
     }
+    // Browsing for a decision and applying a decision must inspect the same
+    // live menu. Enter can itself select a pill, even before options appear.
+    async function candidates(
+      node,
+      current,
+      query,
+      optionSpec,
+      policy = undefined,
+    ) {
+      if (isPrompt(node)) {
+        if (optionSpec) expect(node, optionSpec);
+        if (query)
+          return (
+            (await search(node, query, current, policy ?? { optionSpec })) || []
+          );
+        return (await open(node, current)) ? options(node) : [];
+      }
+      if (!(await open(node, current))) return [];
+      return (
+        (await wait(() => {
+          if (!current()) return [];
+          const found = options(node);
+          return found.length ? found : null;
+        }, node)) || []
+      );
+    }
     async function readOptions(
       node,
       canProceed = /** @type {() => boolean} */ (() => true),
@@ -549,38 +572,16 @@ export function initializeWorkdayControls() {
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       if (!isControl(node)) return [];
-      if (isMonth(node) || isPaste(node)) return [];
+      if (isMonth(node) || dateParts(node) || isPaste(node)) return [];
       if (isCheckboxGroup(node))
         return checkboxItems(node).map((item) => ({
           value: item.label,
           label: item.label,
         }));
       const current = guard(node, canProceed);
-      let query = "";
+      const query = isPrompt(node) ? text(answer) : "";
       try {
-        let found;
-        if (isPrompt(node)) {
-          // Searching can itself commit a site's default. Establish the semantic
-          // expectation before Enter, including when no candidate is returned.
-          if (optionSpec && !optionSpec.append)
-            expectedSelections.set(node, {
-              spec: optionSpec,
-              url: node.ownerDocument.location.href,
-            });
-          query = text(answer);
-          found = query
-            ? await search(node, query, current, { optionSpec })
-            : (await open(node, current))
-              ? options(node)
-              : [];
-        } else
-          found = (await open(node, current))
-            ? await wait(
-                () =>
-                  !current() ? [] : options(node).length ? options(node) : null,
-                node,
-              )
-            : [];
+        const found = await candidates(node, current, query, optionSpec);
         if (!current()) return [];
         const labels = [
           ...new Set((found || []).map((option) => option.label)),
@@ -662,33 +663,16 @@ export function initializeWorkdayControls() {
         return null;
       // Replacing one of several pills needs a separately identified remove control.
       if (prompt && previous.length && replace && !append) return null;
+      if (!replace && pendingDropdown(node)) return null;
       const typed = query;
       try {
-        // Searching can itself commit a site's default. Establish the semantic
-        // expectation before Enter, including when no candidate is returned.
-        if (prompt && optionSpec && !optionSpec.append)
-          expectedSelections.set(node, {
-            spec: optionSpec,
-            url: node.ownerDocument.location.href,
-          });
-        const found =
-          (prompt
-            ? typed
-              ? await search(node, typed, current, policy ?? { optionSpec })
-              : (await open(node, current))
-                ? options(node)
-                : []
-            : (await open(node, current))
-              ? await wait(
-                  () =>
-                    !current()
-                      ? []
-                      : options(node).length
-                        ? options(node)
-                        : null,
-                  node,
-                )
-              : []) || [];
+        const found = await candidates(
+          node,
+          current,
+          typed,
+          optionSpec,
+          policy,
+        );
         if (!current()) return null;
         // Some prompts commit the searched value on Enter; the rule then judges
         // the new pill instead of an option list.
@@ -712,20 +696,21 @@ export function initializeWorkdayControls() {
         if (!label) return null;
         if (prompt && value(node).some((item) => norm(item) === norm(label)))
           return node;
-        const selected = found.find((option) => option.label === label);
-        if (!selected || !selected.target.isConnected) return null;
-        // Virtual lists can reuse a still-connected option for another label.
-        // Previously inspected windows are evidence, not permission to click
-        // a recycled row that now represents a different choice.
+        // A virtual row can be recycled, and distinct rows can share the
+        // same caption. Recheck both identity and uniqueness at click time.
+        const matches = options(node).filter(
+          (option) => option.label === label,
+        );
         if (
-          !options(node).some(
+          matches.length !== 1 ||
+          !found.some(
             (option) =>
-              option.target === selected.target && option.label === label,
+              option.label === label && option.target === matches[0].target,
           )
         )
           return null;
-        if (prompt && !append)
-          container(node).setAttribute("data-jobs-expected-choice", label);
+        const selected = matches[0];
+        if (prompt && !append) expect(node, optionSpec, label);
         if (!selected.target.checked) JobsPageActions.click(selected.target);
         const readAccepted = () => {
           if (!current()) return { cancelled: true };
@@ -740,11 +725,15 @@ export function initializeWorkdayControls() {
         const accepted = await (prompt
           ? promptWait(readAccepted, node, current, 1500)
           : wait(readAccepted, node, 1500));
-        if (languageDropdowns.has(node) && accepted !== true)
-          extraAttempts.set(node, {
-            expected: text(label),
-            url: node.ownerDocument.location.href,
-          });
+        if (!prompt && current()) {
+          if (accepted === true) pendingDropdowns.delete(node);
+          else
+            pendingDropdowns.set(node, {
+              raw: value(node),
+              title: title(node),
+              url: node.ownerDocument.location.href,
+            });
+        }
         if (prompt)
           controlNote(
             accepted === true ? "auto_prompt_committed" : "auto_prompt_failed",
@@ -777,9 +766,12 @@ export function initializeWorkdayControls() {
         )
       )
         return null;
-      // The original month writer targets Start/End employment or education
-      // fields. A full calendar briefly missing its Day input is not a month picker.
+      // A calendar can temporarily lack its day segment while mounting.
+      // Require a month format or the known history widget in that case.
       if (
+        !/^(?:MM[/-]YYYY|YYYY[/-]MM)$/i.test(
+          text(node.getAttribute("aria-label")),
+        ) &&
         !node.closest(
           '[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
         )
@@ -833,13 +825,27 @@ export function initializeWorkdayControls() {
         .filter((item) => item.input && item.labelNode)
         .map((item) => ({ ...item, label: text(item.labelNode.textContent) }));
     }
+    const declaredGroups =
+      '[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"]';
+    const choiceGrid = "fieldset[data-automation-id][aria-required]";
     function isCheckboxGroup(node) {
+      if (node?.matches?.(declaredGroups))
+        return checkboxItems(node).length > 0;
+      // A group-level requirement, its own legend and one labelled checkbox
+      // per cell distinguish an answer grid from a table of separate consents.
+      if (
+        !node?.matches?.(choiceGrid) ||
+        !node.querySelector(":scope > legend") ||
+        node.querySelector(
+          "fieldset,input:not([type=checkbox]),select,textarea,input:required,input[aria-required=true]",
+        )
+      )
+        return false;
+      const items = checkboxItems(node);
       return (
-        (!!node?.matches?.(
-          '[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"]',
-        ) &&
-          checkboxItems(node).length > 0) ||
-        checkboxGroups.has(node)
+        items.length > 1 &&
+        items.length === node.querySelectorAll("input").length &&
+        items.every(({ input, labelNode }) => labelNode.control === input)
       );
     }
     function checkboxTitle(node) {
@@ -874,14 +880,15 @@ export function initializeWorkdayControls() {
       const candidates = [
         scope,
         ...scope.querySelectorAll(
-          '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"],[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"],input[data-automation-id="company"],input[name="companyName"],' +
+          [
+            declaredGroups,
+            choiceGrid,
             resumeUpload,
+            '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
+            'input[data-automation-id="company"],input[name="companyName"]',
+          ].join(","),
         ),
       ];
-      for (const node of checkboxGroups) {
-        if (!node.isConnected) checkboxGroups.delete(node);
-        else if (node === scope || scope.contains(node)) candidates.push(node);
-      }
       return [
         ...new Set(
           candidates.filter(
@@ -987,9 +994,8 @@ export function initializeWorkdayControls() {
       if (isUpload(node)) return describeUpload(node);
       const parts = monthParts(node),
         choice = isCheckboxGroup(node),
-        language = languageDropdowns.has(node),
         paste = isPaste(node);
-      if (!parts && !choice && !language && !paste) return null;
+      if (!parts && !choice && !paste) return null;
       const group = parts
         ? [node, parts.year, parts.month]
         : choice
@@ -1026,13 +1032,6 @@ export function initializeWorkdayControls() {
       const explicitOptional =
         group.some((item) => item.getAttribute("aria-required") === "false") ||
         /\boptional\b/i.test(label);
-      const attempt = extraAttempts.get(node);
-      if (
-        attempt &&
-        (attempt.url !== node.ownerDocument.location.href ||
-          stableStringify(raw) === stableStringify(attempt.expected))
-      )
-        extraAttempts.delete(node);
       const isDisabled = (item) =>
         item.disabled || item.getAttribute("aria-disabled") === "true";
       // Exclusive groups disable the unselected peers after a choice. That
@@ -1046,18 +1045,14 @@ export function initializeWorkdayControls() {
           ? "workday-company-paste"
           : parts
             ? "workday-month"
-            : choice
-              ? "workday-checkbox-group"
-              : "workday-listbox",
+            : "workday-checkbox-group",
         type: paste
           ? "text"
           : parts
             ? "month"
-            : choice
-              ? multiple(node)
-                ? "select-multiple"
-                : "custom-radio"
-              : "combobox",
+            : multiple(node)
+              ? "select-multiple"
+              : "custom-radio",
         question: label,
         value: raw,
         group,
@@ -1065,8 +1060,7 @@ export function initializeWorkdayControls() {
         // These groups expose their native checkbox required/aria-required state,
         // as the pre-migration scanner did. Absence of a required marker must not
         // turn an already selected native group into an unknown custom widget.
-        requiredKnown:
-          required || explicitOptional || language || paste || choice,
+        requiredKnown: required || explicitOptional || paste || choice,
         disabled,
         invalid:
           !!(parts && (fieldHasError(node) || (raw && !parseMonth(raw)))) ||
@@ -1097,7 +1091,6 @@ export function initializeWorkdayControls() {
               label: item.label,
             }))
           : cachedOptions(node),
-        ...(extraAttempts.has(node) ? { commitState: "unconfirmed" } : {}),
       };
     }
     // Both month/year and full dates are one transaction. Numeric segments
@@ -1424,41 +1417,50 @@ export function initializeWorkdayControls() {
 
     // Older Workday buttons acquire aria-controls only after opening and lack
     // aria-haspopup. A reviewed page selector names them as a listbox.
-    function listbox(node, { language = false } = {}) {
+    function listbox(node) {
       if (node?.matches?.("button")) {
         namedDropdowns.add(node);
         node.setAttribute("data-jobs-component", "workday-listbox");
       }
-      if (language && node) languageDropdowns.add(node);
       return node;
     }
-    function expect(node, spec) {
-      if (!isPrompt(node) || spec.append) return;
-      expectedSelections.set(node, {
+    function pendingDropdown(node) {
+      const attempt = pendingDropdowns.get(node);
+      if (!attempt) return false;
+      if (
+        attempt.url === node.ownerDocument.location.href &&
+        attempt.title === title(node) &&
+        attempt.raw === value(node)
+      )
+        return true;
+      // The site finally committed, or the person changed the selection.
+      pendingDropdowns.delete(node);
+      return false;
+    }
+    // Bind expectations to the prompt (its textbox may remount). Before the
+    // click the answer rule judges defaults. Afterwards verify the chosen pill.
+    function expect(node, spec, label = "") {
+      if (!isPrompt(node) || spec?.append) return;
+      expectedSelections.set(container(node), {
         spec,
+        label,
+        title: title(node),
         url: node.ownerDocument.location.href,
       });
-      if (spec.topic === "field-of-study")
-        container(node).setAttribute(
-          "data-jobs-expected-choice",
-          spec.answer || spec.tiers[0][0],
-        );
     }
-    function selectionExpectation(node) {
-      const expected = expectedSelections.get(node);
-      return expected?.url === node.ownerDocument.location.href
-        ? expected.spec
-        : null;
-    }
-    function selectionValid(node) {
-      const expected = selectionExpectation(node);
-      if (!expected) return true;
-      const values = value(node);
-      return (
-        values.length === 1 &&
-        (expected.preferenceOnly === true ||
-          !!JobsOptionMatch.pick(values, expected))
-      );
+    function selectionValid(node, values = value(node)) {
+      const expected = expectedSelections.get(container(node));
+      if (
+        !expected ||
+        expected.url !== node.ownerDocument.location.href ||
+        expected.title !== title(node)
+      )
+        return true;
+      if (values.length !== 1) return false;
+      if (expected.spec?.preferenceOnly) return true;
+      if (expected.label && norm(values[0]) !== norm(expected.label))
+        return false;
+      return !expected.spec || !!JobsOptionMatch.pick(values, expected.spec);
     }
     // Partial facts for the common scanner: listbox buttons and search prompts.
     // The other Workday kinds own a full describe.
@@ -1479,22 +1481,9 @@ export function initializeWorkdayControls() {
       if (isPrompt(node)) {
         // Workday clears the search input once a value becomes a selected pill.
         // Search text is never evidence of a committed selection.
-        const selected = value(node) || [],
-          expected = selectionExpectation(node)?.preferenceOnly
-            ? null
-            : node
-                .closest('[data-automation-id="multiSelectContainer"]')
-                ?.getAttribute("data-jobs-expected-choice");
-        // An expectation judges a committed selection; an empty prompt is only unanswered
-        // (an optional major whose search found nothing must not block the step).
-        const wrong =
-          [selected].flat().length > 0 &&
-          ((expected &&
-            (!Array.isArray(selected) ||
-              selected.length !== 1 ||
-              text(selected[0]).toLowerCase() !==
-                text(expected).toLowerCase())) ||
-            selectionValid(node) === false);
+        const selected = value(node);
+        // A failed search with no pill is unanswered, not an invalid selection.
+        const wrong = selected.length > 0 && !selectionValid(node, selected);
         return {
           type: "search-choice",
           value: selected,
@@ -1509,6 +1498,7 @@ export function initializeWorkdayControls() {
       return {
         type: "combobox",
         value: promptValue(node),
+        ...(pendingDropdown(node) ? { commitState: "unconfirmed" } : {}),
         supported: true,
         options: cachedOptions(node),
         required: /\bRequired\b/i.test(node.getAttribute("aria-label") || ""),

@@ -414,3 +414,64 @@ test("a field record follows a replacement only when both sides identify one fie
       }
     }
 });
+
+for (const kind of ["checkbox", "radio"]) {
+  test(`an unnamed ${kind} cannot take the option of an adjacent named question`, async (t) => {
+    const { w, root } = page(
+      t,
+      `<fieldset><legend>Interests</legend><label><input type="${kind}">Course</label>
+      <label><input type="${kind}" name="other">Music</label></fieldset>`,
+    );
+    const result = await w.JobsFormPipeline.write(
+      root.querySelector("input"),
+      { specs: [{ tiers: [["Music"]] }] },
+      { root, decider: "binding:interest" },
+    );
+    assert.equal(root.querySelector(":checked"), null);
+    assert.equal(result.ok, false);
+  });
+  test(
+    "a " +
+      kind +
+      " binding cannot select an option outside the active step with the same input name",
+    async (t) => {
+      const { w, root } = page(
+        t,
+        `<section><fieldset><legend>Track</legend><label><input name="track" type="${kind}">Studio</label><label><input name="track" type="${kind}">Lab</label></fieldset></section>
+ <fieldset><legend>Next record</legend><label><input name="track" type="${kind}">Tour</label></fieldset>`,
+      );
+      const scope = root.querySelector("section");
+      const first = scope.querySelector("input");
+      const result = await w.JobsFormPipeline.write(
+        first,
+        { specs: [{ tiers: [["Tour"]] }] },
+        { root: scope, decider: "binding:track" },
+      );
+      assert.equal(root.querySelector(":checked"), null);
+      assert.equal(result.ok, false);
+    },
+  );
+}
+
+test("an in-scope radio selection cannot implicitly clear a checked peer on another step", async (t) => {
+  const { w, root } = page(
+    t,
+    '<section><fieldset><legend>Track</legend><label><input name="track" type="radio">Studio</label><label><input name="track" type="radio">Lab</label></fieldset></section><label>Other<input type="radio" name="track" checked></label>',
+  );
+  const scope = root.querySelector("section"),
+    other = root.lastElementChild.querySelector("input");
+  for (const answer of [
+    { value: "Lab" },
+    { checked: true },
+    { specs: [{ tiers: [["Studio"]] }] },
+  ]) {
+    const result = await w.JobsFormPipeline.write(
+      scope.querySelector("input"),
+      answer,
+      { root: scope, decider: "binding:track" },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(other.checked, true);
+    assert.equal(scope.querySelector(":checked"), null);
+  }
+});

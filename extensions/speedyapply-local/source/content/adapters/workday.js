@@ -608,10 +608,7 @@ async function workdayFillLanguages(languages) {
       await JobsFormPipeline.bind([
         {
           name: `language-${index}-level-${skill}`,
-          find: () =>
-            JobsWorkdayControls.listbox(jobsFindXPath(level(skill)), {
-              language: true,
-            }),
+          find: () => JobsWorkdayControls.listbox(jobsFindXPath(level(skill))),
           answer: JobsProfileAnswers.languageSpec(entry.proficiency, entry),
         },
       ]);

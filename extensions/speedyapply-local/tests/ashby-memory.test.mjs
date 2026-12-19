@@ -1,3 +1,4 @@
+import { installReaders } from "./helpers/readers.mjs";
 import { readModule } from "./helpers/module-source.mjs";
 import { runAnswerStage } from "./helpers/answer-stage.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
@@ -5,24 +6,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-// Load the same committed-value capability that the production manifest loads.
-// A bare unknown combobox has no evidence that its text is a selected answer.
-const captureCode = (
-  await Promise.all(
-    [
-      "job-match-rules",
-      "job-match",
-      "ashby-controls",
-      "control-fields",
-      "answer-memory",
-    ].map((name) =>
-      readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    ),
-  )
-).join("\n");
+const captureCode = await readWithDependencies(
+  new URL("../src/custom/answer-memory.js", import.meta.url),
+  "utf8",
+);
 const writer = await readModule(
   new URL("../source/saved-responses.js", import.meta.url),
   "utf8",
@@ -120,6 +107,7 @@ function setup(data, company = "example", kind = "radio") {
       handlers[type] = listener;
     return add(type, listener, ...args);
   };
+  installReaders(w, dom);
   w.eval(captureCode);
   w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   let pending = Promise.resolve();
@@ -463,7 +451,6 @@ test("Ashby dropdown does not learn search fragments and captures a portal optio
 test("an unknown combobox does not learn a closed query as a committed answer", async () => {
   const data = {},
     a = setup(data);
-  a.w.JobsAshbyControls = undefined;
   a.doc.body.innerHTML =
     '<label>Referral source<input role="combobox" aria-expanded="false" value="Unconfirmed search"></label>';
   a.memory.start(a.doc, true, a.save);
@@ -479,6 +466,40 @@ test("an unknown combobox does not learn a closed query as a committed answer", 
   assert.equal(data[responseKey], undefined);
   a.dom.window.close();
 });
+
+for (const committed of [true, false]) {
+  test(`editable ARIA keyboard selection must match the committed option (${committed})`, async (t) => {
+    const data = {},
+      a = setup(data);
+    t.after(() => a.w.close());
+    a.doc.body.innerHTML =
+      '<label>Which department?<input role="combobox" aria-expanded="true" aria-controls="departments" aria-activedescendant="design"></label><div id="departments" role="listbox"><div id="design" role="option">Design</div></div>';
+    a.memory.start(a.doc, true, a.save);
+    const node = a.doc.querySelector("input");
+    node.value = "Des";
+    a.handlers.keydown({
+      type: "keydown",
+      isTrusted: true,
+      key: "Enter",
+      target: node,
+    });
+    if (committed) node.value = "Design";
+    node.setAttribute("aria-expanded", "false");
+    node.removeAttribute("aria-activedescendant");
+    a.doc.querySelector('[role="listbox"]').remove();
+    a.handlers.keyup({
+      type: "keyup",
+      isTrusted: true,
+      key: "Enter",
+      target: node,
+    });
+    await a.settle();
+    assert.equal(
+      data[responseKey]?.[0].response,
+      committed ? "Design" : undefined,
+    );
+  });
+}
 
 test("failed saving stays diagnosable and retries on the next flush, then avoids rewriting identical values", async () => {
   const data = {};
