@@ -328,3 +328,67 @@ test("the website opens the answer console only through its own window message",
     w.close();
   }
 });
+
+test("only a real batch click grants a single bounded request", async () => {
+  const { window: w } = new JSDOM('<button data-jobs-batch="1"></button>', {
+    url: origin,
+    runScripts: "outside-only",
+  });
+  const button = w.document.querySelector("button"),
+    calls = [],
+    posts = [];
+  let click;
+  const add = w.document.addEventListener.bind(w.document);
+  w.document.addEventListener = (type, callback, ...rest) => {
+    if (type === "click") click = callback;
+    add(type, callback, ...rest);
+  };
+  w.chrome = {
+    runtime: {
+      id: "fixture",
+      onMessage: { addListener() {} },
+      sendMessage: async (m) => {
+        if (m.type === "jobs:open-batch") {
+          calls.push(m);
+          return { data: { opened: ["one"], skipped: [] } };
+        }
+        return { connected: true, profilesConnected: true };
+      },
+    },
+  };
+  w.postMessage = (m) => posts.push(m);
+  try {
+    w.eval(code);
+    const send = (links = [{}]) =>
+      w.dispatchEvent(
+        new w.MessageEvent("message", {
+          source: w,
+          origin,
+          data: {
+            type: "jobs:open-batch",
+            id: button.dataset.jobsTicket,
+            links,
+          },
+        }),
+      );
+    button.click();
+    send();
+    assert.equal(calls.length, 0);
+    const press = () => click({ button: 0, isTrusted: true, target: button });
+    press();
+    send([{}, {}]);
+    send();
+    assert.equal(calls.length, 0);
+    press();
+    send();
+    send();
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(
+      posts.findLast((m) => m.type === "jobs:batch-result").result.opened[0],
+      "one",
+    );
+  } finally {
+    w.close();
+  }
+});

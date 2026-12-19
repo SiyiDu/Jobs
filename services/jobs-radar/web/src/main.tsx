@@ -26,6 +26,7 @@ import {
   weekRemovalsRoute,
 } from "./WeeklyRemovals";
 
+import { BatchButton } from "./BatchButton";
 import { JobTable } from "./JobTable";
 import { ListToolbar, ListPagination } from "./ListControls";
 import {
@@ -53,6 +54,7 @@ export function JobsBoard({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [exclusionsOpen, setExclusionsOpen] = useState(false),
+    [batchNotice, setBatchNotice] = useState(""),
     [notice, setNotice] = useState("");
   // The deleted view can open on this week's automatic deletions.
   const [weekOnly, setWeekOnly] = useState(() => trash && weekRemovalsRequested());
@@ -84,14 +86,9 @@ export function JobsBoard({
     actionRef = useRef(action);
   actionRef.current = action;
   const loader = useRef(createBoardLoader(api)).current;
-  const load = useCallback(async () => {
-    if (kindRef.current !== kind) return;
-    const seq = ++serial.current,
-      current = () => seq === serial.current;
-    setBusy(true);
-    setError("");
+  const listQuery = (() => {
     const { added_date, ...rest } = filters;
-    const params = new URLSearchParams({
+    return new URLSearchParams({
       ...rest,
       ...addedRange(trash ? "" : added_date),
       page: String(filters.page),
@@ -100,7 +97,15 @@ export function JobsBoard({
       page_size: "50",
       status: trash ? "" : "unsubmitted",
       ...(weekOnly ? weekRemovalParams() : {}),
-    });
+    }).toString();
+  })();
+  const load = useCallback(async () => {
+    if (kindRef.current !== kind) return;
+    const seq = ++serial.current,
+      current = () => seq === serial.current;
+    setBusy(true);
+    setError("");
+    const params = new URLSearchParams(listQuery);
     try {
       const v = await loader.jobs(params);
       if (current()) {
@@ -126,7 +131,7 @@ export function JobsBoard({
     } finally {
       if (current()) setBusy(false);
     }
-  }, [filters, kind, loader, trash, weekOnly, onTotal]);
+  }, [filters, kind, loader, trash, weekOnly, onTotal, listQuery]);
   // The address can switch between all deletions and this week's automatic
   // ones (an edited URL or a bookmark) without remounting the deleted view.
   useEffect(() => {
@@ -190,6 +195,11 @@ export function JobsBoard({
       return () => clearTimeout(timer);
     }
   }, [notice, undo]);
+  useEffect(() => {
+    if (!batchNotice) return;
+    const timer = setTimeout(() => setBatchNotice(""), 4500);
+    return () => clearTimeout(timer);
+  }, [batchNotice]);
   function filter(key: keyof Filters, value: string) {
     setFilters((f) => ({ ...f, [key]: value, page: 1 }));
   }
@@ -360,6 +370,9 @@ export function JobsBoard({
             )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
+            action={!trash && <BatchButton query={listQuery}
+              disabled={busy || saving || !data?.jobs.length || query !== filters.text || !!error}
+              notify={setBatchNotice}/>}
           />
           {!data && !error && <PageSpinner label="正在读取岗位" />}
           {data?.jobs.length === 0 && (
@@ -391,13 +404,14 @@ export function JobsBoard({
           {error}
         </p>
       )}
-      {notice && (
+      {(notice || batchNotice) && (
         <Alert
           className="fixed bottom-6 left-4 right-4 z-50 mx-auto max-w-xl"
           role="status"
         >
           <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
+            {batchNotice && <Alert.Description>{batchNotice}</Alert.Description>}
+            {notice && <Alert.Description>{notice}</Alert.Description>}
           </Alert.Content>
           {undo && (
             <Button

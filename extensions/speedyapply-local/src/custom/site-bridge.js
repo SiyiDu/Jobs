@@ -40,8 +40,19 @@ import { JobsBrand } from "./brand.js";
       throw error;
     }
   };
+  // One trusted press authorizes one bounded batch, including any later
+  // pages the board needs to fetch to fill it.
+  let batch;
   const clicked = (event) => {
     if (!event.isTrusted || event.button > 1) return;
+    const button = event.target.closest?.("button[data-jobs-batch]");
+    if (button && event.button === 0 && !button.disabled && live()) {
+      const limit = Number(button.dataset.jobsBatch);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) return;
+      batch = { id: crypto.randomUUID(), limit, until: Date.now() + 30000 };
+      button.dataset.jobsTicket = batch.id;
+      return;
+    }
     const anchor = event.target.closest?.("a[data-jobs-id]");
     // Observe only. Browser-native left/middle/Ctrl clicks and context-menu
     // opening never depend on a running worker, network, or Profile sync.
@@ -153,6 +164,20 @@ import { JobsBrand } from "./brand.js";
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== ORIGIN) return;
     if (stale) return;
+    if (event.data?.type === "jobs:open-batch") {
+      const { id, links } = event.data;
+      if (!batch || batch.id !== id) return;
+      const { limit, until } = batch;
+      batch = undefined;
+      const finish = (result) =>
+        window.postMessage({ type: "jobs:batch-result", id, result }, ORIGIN);
+      if (Date.now() > until || !Array.isArray(links) || links.length > limit)
+        return finish(null);
+      void send({ type: "jobs:open-batch", links })
+        .then((reply) => finish(reply?.data || null))
+        .catch(() => finish(null));
+      return;
+    }
     if (event.data?.type === "jobs:website-ready") {
       publishLinks();
       void connect();

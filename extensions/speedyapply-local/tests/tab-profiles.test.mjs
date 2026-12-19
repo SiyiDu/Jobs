@@ -211,7 +211,7 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
         {
           id: "jobs",
           url: "https://jobs.siyidu.com/",
-          tab: { id: 1 },
+          tab: { id: 1, windowId: 7 },
           frameId: 0,
         },
         resolve,
@@ -1463,4 +1463,44 @@ test("popup exposes only bound attachment metadata and the same effective settin
   assert.equal(reply.data.settings.enabled, false);
   assert.equal(reply.data.settings.autofillSettings.autoSubmit, true);
   assert(!JSON.stringify(reply).includes("PRIVATE-BINARY"));
+});
+
+test("batch opens ordered background tabs with website Profile hints, leaving failures retryable", async () => {
+  const h = setup();
+  const links = ["a", "b", "c", "d"].map((key) => ({
+    jobId: key.repeat(24),
+    kind: "intern",
+    url: "https://ats.example/" + key,
+  }));
+  h.chrome.tabs.query = async ({ windowId }) => {
+    assert.equal(windowId, 7);
+    return [{ pendingUrl: links[1].url }];
+  };
+  const calls = [];
+  h.chrome.tabs.create = async ({ active, url, windowId }) => {
+    assert.equal(active, false);
+    assert.equal(windowId, 7);
+    assert.ok(h.data.jobsWebsiteLinksV2);
+    calls.push(url);
+    if (url === links[2].url) throw Error("blocked");
+    const tab = { id: 1 + calls.length, url, active };
+    h.tabs.set(tab.id, tab);
+    await h.created[0](tab);
+    return tab;
+  };
+  const send = (links) => h.request({ type: "jobs:open-batch", links });
+  for (const invalid of [
+    [links[0], { ...links[1], url: "javascript:void(0)" }],
+    Array(51).fill(links[0]),
+    [{ ...links[0], kind: "other" }],
+  ]) {
+    assert.ok((await send(invalid)).error);
+  }
+  assert.equal(calls.length, 0);
+  const { data } = await send([...links, links[0]]);
+  assert.deepEqual([...data.opened], [links[0].jobId, links[3].jobId]);
+  assert.deepEqual([...data.skipped], [links[1].jobId]);
+  assert.deepEqual(calls, [links[0].url, links[2].url, links[3].url]);
+  assert.equal((await h.scope.ensure({ tab: h.tabs.get(2) })).id, "intern");
+  assert.equal(h.session["jobsTabBinding:2"].websiteJobId, links[0].jobId);
 });

@@ -124,6 +124,7 @@ export function ListToolbar({
   date,
   query,
   onQuery,
+  action,
   menu = [],
   searchLabel = "搜索公司或岗位",
 }: {
@@ -132,6 +133,7 @@ export function ListToolbar({
   date?: ReactNode;
   query: string;
   onQuery: (value: string) => void;
+  action?: ReactNode;
   menu?: MenuAction[];
   searchLabel?: string;
 }) {
@@ -144,6 +146,7 @@ export function ListToolbar({
         <Search value={query} onChange={onQuery} label={searchLabel} />
       </div>
       <div className="list-more">
+        {action}
         {menu.length > 0 && <ActionMenu label="列表更多操作" items={menu} />}
       </div>
     </div>

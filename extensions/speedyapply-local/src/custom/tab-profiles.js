@@ -556,6 +556,47 @@ export function initializeTabProfiles() {
       void JobsManagementSync.profiles().catch(() => {});
       return { ok: true };
     }
+    async function openBatch({ links }, sender) {
+      const windowId = sender.tab?.windowId;
+      if (
+        sender.frameId !== 0 ||
+        !Number.isInteger(windowId) ||
+        !Array.isArray(links) ||
+        !links.length ||
+        links.length > 50 ||
+        !["newgrad", "intern"].includes(links[0]?.kind)
+      )
+        throw Error("Invalid batch");
+      const rows = links.map(({ jobId, kind, url }) => {
+        if (kind !== links[0].kind || !/^[a-f0-9]{24}$/.test(jobId))
+          throw Error("Invalid job");
+        return { jobId, kind, url: safeUrl(url) };
+      });
+      // Verify the sender and publish the same Profile hints as single
+      // links before any destination can start loading.
+      await register({ links: rows }, sender);
+      const existing = await chrome.tabs.query({ windowId });
+      const urls = new Set(existing.map((tab) => tab.pendingUrl || tab.url));
+      const opened = [],
+        skipped = [],
+        seen = new Set();
+      for (const { jobId, url } of rows) {
+        if (seen.has(jobId)) continue;
+        seen.add(jobId);
+        if (urls.has(url)) {
+          skipped.push(jobId);
+          continue;
+        }
+        try {
+          await chrome.tabs.create({ windowId, active: false, url });
+          opened.push(jobId);
+          urls.add(url);
+        } catch {
+          // Leave this job eligible for the next press.
+        }
+      }
+      return { opened, skipped };
+    }
     async function websiteLink(url) {
       let keys;
       try {
@@ -812,9 +853,12 @@ export function initializeTabProfiles() {
     }
     chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (
-        !["jobs:site-links", "jobs:tab-profile", "jobs:popup-profile"].includes(
-          msg?.type,
-        )
+        ![
+          "jobs:site-links",
+          "jobs:open-batch",
+          "jobs:tab-profile",
+          "jobs:popup-profile",
+        ].includes(msg?.type)
       )
         return;
       if (sender.id !== chrome.runtime.id) {
@@ -823,9 +867,11 @@ export function initializeTabProfiles() {
       }
       (msg.type === "jobs:site-links"
         ? register(msg, sender)
-        : msg.type === "jobs:popup-profile"
-          ? popup(msg, sender)
-          : context(sender, msg)
+        : msg.type === "jobs:open-batch"
+          ? openBatch(msg, sender)
+          : msg.type === "jobs:popup-profile"
+            ? popup(msg, sender)
+            : context(sender, msg)
       ).then(
         (data) => reply({ data }),
         (error) => reply({ error: error.message }),
