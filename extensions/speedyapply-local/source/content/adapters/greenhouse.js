@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsJobMatch } from "../../../src/custom/job-match.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -727,11 +728,12 @@ async function greenhouseObserveConfirmation(context, setMessage, record) {
             jobTitle: "",
             jobsSyncProof: "ats_confirmation",
           });
-          if (reply?.ok !== true) throw Error("Receipt was not acknowledged");
+          if (reply?.ok !== true || reply.data?.receiptSaved === false)
+            throw Error("Receipt was not acknowledged");
         }
         recorded = true;
         if (!context.isInvalid && location.href === url)
-          setMessage("confirmed", { jobUrl: jobLink });
+          setMessage("confirmed", { jobUrl: jobLink, receiptSaved: true });
       } catch {
         if (!context.isInvalid && location.href === url)
           setMessage("receipt-unsaved");
@@ -813,7 +815,7 @@ async function greenhouseRunApplication({
         root: form(),
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.greenhouse.olderSubmit,
         fill: (current) => greenhouseLegacyFillApplication(profile, current),
@@ -850,7 +852,7 @@ async function greenhouseRunApplication({
           root: form(),
           profile,
           setMessage,
-          action: autofillSettings.autoSubmit ? `submit` : `fill`,
+          action: navigationAction(autofillSettings, "submit"),
           stopBefore: `submit`,
           selector: JobsPlatformConfig.structure.greenhouse.submit,
           fill: (current) => greenhouseFillApplication(profile, current),

@@ -1,3 +1,5 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsOptionMatch } from "../../../src/custom/option-match.js";
@@ -10,6 +12,7 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsSubmissionGuard } from "../../../src/custom/submission-guard.js";
 import { JobsJobMatch } from "../../../src/custom/job-match.js";
+import { readEmailVerification } from "../../../src/custom/email-verification.js";
 import { jobsUploadResume } from "../shared/dom-controls.js";
 // Oracle Recruiting Candidate Experience. The host route deliberately excludes
 // Taleo, job descriptions, sign-in and candidate self-service pages.
@@ -237,10 +240,8 @@ async function oracleFillHistoryEntry(
       ),
     ]);
   if (label === "Education") {
-    const date = entry.graduationDate || entry.endDate;
-    const projected =
-      entry.currentlyAttending === true ||
-      (date && date.slice(0, 7) > new Date().toISOString().slice(0, 7));
+    const { end, attending, graduated } = educationHistory(entry);
+    const projected = attending === true || graduated === false;
     return bind([
       oracleBinding(region, "major", 'input[name="major"]', entry.fieldOfStudy),
       // The shared degree rule over this list's own options (subtype, then level).
@@ -266,7 +267,7 @@ async function oracleFillHistoryEntry(
       ...oracleMonthBindings(
         region,
         projected ? "projectedCompletionDate" : "dateAcquired",
-        projected ? date : entry.graduationDate,
+        projected ? end : graduated === true ? entry.graduationDate : undefined,
       ),
     ]);
   }
@@ -587,6 +588,7 @@ function oracleRunApplication({
     owner.root.isConnected &&
     owner.root.contains(owner.ready) &&
     location.href === owner.url &&
+    !readEmailVerification(owner.root) &&
     (!owner.number ||
       (owner.ready.getAttribute("data-section-number") === owner.number &&
         owner.scope.contains(owner.ready) &&
@@ -611,18 +613,25 @@ function oracleRunApplication({
       );
       if (buttons.length === 1) owner.next = buttons[0];
     }
+    const submit = JobsPlatformConfig.navigation(
+      document,
+      "oracle",
+      "submit",
+      root,
+    );
+    const action =
+      owner.next && lastNextUrl !== owner.url
+        ? "next"
+        : !owner.next && submit
+          ? "submit"
+          : undefined;
     const fill = () =>
       JobsAutomatic.advance({
         root,
         profile,
-        action:
-          owner.next &&
-          autofillSettings?.autoClickNextPage &&
-          lastNextUrl !== owner.url
-            ? "next"
-            : "fill",
-        target: owner.next,
-        stopBefore: owner.next ? "next" : undefined,
+        action: navigationAction(autofillSettings, action),
+        target: owner.next || submit,
+        stopBefore: owner.next ? "next" : action,
         retry: true,
         setMessage,
         canProceed,
@@ -647,6 +656,7 @@ function oracleRunApplication({
     if (step && !current(step)) release();
     const root = document.querySelector(structure.root);
     if (!root || !JobsJobMatch.same(jobUrl, location.href)) return;
+    if (readEmailVerification(root)) return;
     const sections = [
       ...root.querySelectorAll(".apply-flow-section[data-section-number]"),
     ];
@@ -729,6 +739,7 @@ function oracleRunApplication({
       "style",
       "hidden",
       "aria-hidden",
+      "aria-label",
       "class",
       "inert",
     ],

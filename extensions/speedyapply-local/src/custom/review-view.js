@@ -6,7 +6,7 @@ import {
 import { stableStringify } from "./stable-value.js";
 import { calendarDate } from "./calendar-date.js";
 import {
-  completionIssueLabels,
+  completionIssueLabel,
   issueQuestion,
   outsideIssues,
 } from "./completion-issues.js";
@@ -557,7 +557,7 @@ export function createReviewView({
         entry.append(
           Object.assign(document.createElement("span"), {
             className: "web-reason",
-            textContent: completionIssueLabels[issue.reason],
+            textContent: completionIssueLabel(issue),
           }),
           error,
         );
@@ -636,7 +636,7 @@ export function createReviewView({
       item.querySelector(".input-hint").textContent = [
         row.scopeNotice,
         !showReasons &&
-          confirming &&
+          (confirming || row.showReason) &&
           row.reason !== row.scopeNotice &&
           row.reason,
         row.editor?.inputType === "number" &&

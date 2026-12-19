@@ -155,10 +155,28 @@ export function workdayReceipt(doc, jobUrl, attemptedAt) {
   return receipt;
 }
 
+// Oracle can render the colon with ::after, leaving adjacent label and value text.
 const oracleAcceptedStatus =
-  /^Status\s*:\s*Under Consideration[\s\uE000-\uF8FF]*$/i;
+  /^Status(?:\s*:)?\s*(Under Consideration|To Be Reviewed)[\s\uE000-\uF8FF]*$/i;
 
-export function oracleReceivedRow(doc, jobUrl, attemptedAt) {
+function oracleProfileToast(doc) {
+  for (const region of doc.querySelectorAll('.notifications[role="alert"]')) {
+    if (!receiptVisible(region)) continue;
+    const quote = text(
+      region,
+      (node) =>
+        visible(node) &&
+        !node.closest(
+          'button,[role="button"],form,[data-jobs-ui],[data-jobs-owner]',
+        ),
+    );
+    if (/^Thank you for your job application[.!]$/i.test(quote))
+      return { url: doc.URL, quote, oracleToast: true };
+  }
+  return null;
+}
+
+export function oracleProfileReceipt(doc, jobUrl, attemptedAt) {
   const page = oracleCandidateRoute(doc.URL);
   if (!page?.profile || (jobUrl && !receiptMatchesAttempt(doc.URL, jobUrl)))
     return null;
@@ -175,11 +193,10 @@ export function oracleReceivedRow(doc, jobUrl, attemptedAt) {
   const postingLinks = (root) =>
     [...root.querySelectorAll("a[href]")].filter((link) => {
       const posting = oracleCandidateRoute(link.href);
-      return allowed(link) && posting?.id && posting.origin === page.origin;
+      return posting?.id && allowed(link);
     });
-  let receipt = null;
+  const rows = new Set();
   for (const link of postingLinks(doc)) {
-    if (job && oracleCandidateRoute(link.href).id !== job.id) continue;
     const list = link.closest(listSelector);
     if (!list) continue;
     let row = link.closest('li,[role="listitem"]');
@@ -187,32 +204,70 @@ export function oracleReceivedRow(doc, jobUrl, attemptedAt) {
       row = link;
       while (row.parentElement !== list) row = row.parentElement;
     }
-    // Profile links can use a different site slug. The attempt is scoped
-    // to this portal, and the row must contain its official requisition link.
-    if (postingLinks(row).length !== 1) continue;
-    const status = [
-      ...row.querySelectorAll('button,[role="button"],[aria-haspopup]'),
-    ].some((node) => oracleAcceptedStatus.test(text(node, allowed)));
+    rows.add(row);
+  }
+  for (const tile of doc.querySelectorAll(
+    'li.cs-application-tile,[role="listitem"].cs-application-tile',
+  )) {
+    if (tile.closest(listSelector) && allowed(tile)) rows.add(tile);
+  }
+  let receipt = null;
+  let toast = oracleProfileToast(doc);
+  for (const row of rows) {
+    const links = postingLinks(row).map((link) =>
+      oracleCandidateRoute(link.href),
+    );
+    // Some Oracle portals render a span instead of a posting link. The tile's
+    // metadata lists employer, requisition and applied date, in that order.
+    const metadata = row.matches(".cs-application-tile")
+      ? [...row.querySelectorAll(".cs-job-info__metadata")].filter(allowed)
+      : [];
+    const fields = metadata.length === 1 ? metadata[0].children : null;
+    const tileId =
+      fields?.length === 3 &&
+      fields[1].matches("span") &&
+      /^Applied on\s+/i.test(text(fields[2], allowed))
+        ? text(fields[1], allowed)
+        : "";
+    const matchesJob =
+      job && (tileId === job.id || links.some((link) => link.id === job.id));
+    if (job && !matchesJob && !toast) continue;
     const applied = [
       ...text(row, allowed).matchAll(
         /Applied on\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gi,
       ),
     ];
+    const recent =
+      applied.length === 1 &&
+      dates.has(applied[0].slice(1).map(Number).join("/"));
+    // A generic toast cannot override a conflicting current application.
+    if (recent || matchesJob) toast = null;
     if (
-      !status ||
-      applied.length !== 1 ||
-      !dates.has(applied[0].slice(1).map(Number).join("/"))
+      !recent ||
+      links.length > 1 ||
+      (links.length && links[0].origin !== page.origin)
     )
       continue;
+    if (links.length && tileId && links[0].id !== tileId) continue;
+    const id = links[0]?.id || tileId;
+    if (!/^\d+$/.test(id) || (job && id !== job.id)) continue;
+    let status;
+    for (const node of row.querySelectorAll(
+      'button,[role="button"],[aria-haspopup]',
+    )) {
+      status = text(node, allowed).match(oracleAcceptedStatus)?.[1];
+      if (status) break;
+    }
+    if (!status) continue;
     if (receipt && job) return null;
     receipt = {
       url: doc.URL,
-      quote: "Under Consideration",
+      quote: status,
       candidateRow: true,
     };
     if (!job) break;
   }
-  return receipt;
+  return receipt || toast;
 }
 
 // These are complete acceptance statements, not arbitrary occurrences of
@@ -328,7 +383,7 @@ export function detectReceiptEvidence(doc) {
       if (!/\balready\s+applied\b/i.test(node.textContent)) continue;
       const quote = text(node);
       if (/^You already applied for this job[.!]?$/i.test(quote))
-        return { url: doc.URL, quote };
+        return { url: doc.URL, quote, previouslyApplied: true };
     }
   }
   if (site === "janestreet") {
@@ -399,7 +454,7 @@ export function detectRoutedReceiptEvidence(doc, jobUrl) {
           quote,
           jobTitle: "",
           companyName: "",
-          icimsConfirmation: !!confirmation,
+          previouslyApplied: !confirmation,
         }
       : null;
   }

@@ -6,6 +6,8 @@ The extension uses an exact canonical label or requests `POST /api/manage/questi
 
 [Single-round recognition](jobs_radar/question_types.py) and the optional [two-round tree](jobs_radar/question_tree.py) have separate judgments. Check the active setting with `jobs-radar question-tree`. The tree maps a type and its details through [question-tree.json](jobs_radar/question-tree.json) to an existing rule in [question-types.json](jobs_radar/question-types.json). Conditions such as a specific employer or work arrangement limit what a general fact can answer.
 
+For general current employment, the extension answers Yes if any identified job is marked current. It answers No for a nonempty history where every identified job has ended and no incomplete rows remain. An explicit work flag takes precedence over a date. Without a flag, the end date must have passed at its recorded precision. Incomplete histories without a current job require review. Questions limited to a particular employer or work arrangement do not use this rule.
+
 ## Answer sources
 
 [The answer service](jobs_radar/simple_answers.py) receives the bound Profile ID and revision, current fields and application context. It checks each field in order.

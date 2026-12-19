@@ -1,4 +1,5 @@
 import { JobsControlFields } from "./control-fields.js";
+import { isDraftField, documentField } from "./application-documents.js";
 import { shape } from "./automatic-field-policy.js";
 import { recordCorpusOptions } from "./corpus-observations.js";
 import { answerContextForRow } from "./field-description.js";
@@ -125,22 +126,31 @@ export async function prepareAnswerBatch(
       record.choiceAttempts ||= new Set();
       record.choiceAttempts.add(choicesKey(options));
     }
+    const field = {
+      fieldId: row.public.id,
+      question: row.public.question,
+      type: search
+        ? "search-choice"
+        : row.public.type === "search-choice"
+          ? "combobox"
+          : row.public.type,
+      required: row.public.required,
+      options,
+      description: "",
+      ...answerContextForRow(row),
+    };
+    const documentDraft = isDraftField(row);
+    const request = documentDraft ? documentField(row, field) : field;
+    // A long upload caption plus its instructions must not invalidate the batch.
+    if (documentDraft && request.question.length > 2000) {
+      leave(row, "unrecognized_question");
+      continue;
+    }
     submitted.push({
       row,
       shape: shape(row),
-      field: {
-        fieldId: row.public.id,
-        question: row.public.question,
-        type: search
-          ? "search-choice"
-          : row.public.type === "search-choice"
-            ? "combobox"
-            : row.public.type,
-        required: row.public.required,
-        options,
-        description: "",
-        ...answerContextForRow(row),
-      },
+      documentDraft,
+      field: request,
     });
   }
   const fresh = reader.scan();

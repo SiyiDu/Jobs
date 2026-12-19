@@ -49,12 +49,18 @@ def test_external_record_then_later_ingestion_and_duplicate_preserves_progress(t
 
 def test_ingest_builds_one_job_index_for_all_external_records(tmp_path, monkeypatch):
     import jobs_radar.application_records as records
+    import jobs_radar.job_match as matching
     s=Store(tmp_path/'r.db')
     others=[record(ALIAS.replace('hpe.wd5',f'other{n}.wd5')) for n in range(3)]
     ApplicationRecords(s).mutate([dict(action='create',value=v) for v in [*others,record(status='interview')]],'external-create')
     calls=[]
     original=records.job_index
-    monkeypatch.setattr(records,'job_index',lambda c:calls.append(1) or original(c))
+    def counted(c, **options):
+        calls.append(1)
+        return original(c, **options)
+    # Count both the ingest index and a possible rebuild in reconciliation.
+    monkeypatch.setattr(matching, 'job_index', counted)
+    monkeypatch.setattr(records, 'job_index', counted)
     s.ingest('speedyapply:newgrad:swe',[observation('speedyapply',url=URL)],'test')
     assert len(calls)==1
     with s.connect() as c:
@@ -251,3 +257,18 @@ def test_correction_cannot_attach_an_unbound_non_comeet_record(recorded_attempt,
     with pytest.raises(ValueError):
         records.mutate([change], 'no-new-binding')
     assert records.list() == before
+
+
+def test_one_refreshed_candidate_does_not_make_an_ambiguous_link_unique(tmp_path):
+    from jobs_radar.application_records import upsert
+    from test_job_duplicates import legacy_pair, URL as ambiguous_url
+    s = Store(tmp_path / 'ambiguous.sqlite')
+    with s.connect(True) as c:
+        value = upsert(c, record(ambiguous_url))
+    first, second = legacy_pair(s)
+    # Construct the older, unresolved pair before the current collection batch.
+    with s.connect(True) as c:
+        c.execute("UPDATE application_links SET job_id='external:'||? WHERE job_id=?",(value['id'],first))
+        c.execute('INSERT INTO application_links(job_id, job_key) VALUES(?,?)',(first, job_key(ambiguous_url)))
+        assert reconcile(c, [second]) == 0
+        assert c.execute('SELECT job_id FROM applications WHERE application_id=?',(value['id'],)).fetchone()[0].startswith('external:')

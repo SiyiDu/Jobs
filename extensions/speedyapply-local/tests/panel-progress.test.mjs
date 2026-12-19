@@ -80,7 +80,7 @@ test("the real sidebar renders named required and invalid fields, then removes r
   );
   const list = w.document.querySelector('ul[aria-label="待完成项"]');
   assert.match(list.textContent, /Application privacy acknowledgement必填未答/);
-  assert.match(list.textContent, /Email address网页校验未通过/);
+  assert.match(list.textContent, /Email address网页校验没过/);
   list.querySelector("button").click();
   await until(() => commands.length === 1);
   assert.equal(commands[0].action, "locate");
@@ -136,7 +136,7 @@ test("the real sidebar renders named required and invalid fields, then removes r
     false,
   );
   assert.equal(outside()[0].textContent.includes(missing.question), false);
-  assert.match(outside()[0].textContent, /Email address网页校验未通过/);
+  assert.match(outside()[0].textContent, /Email address网页校验没过/);
   outside()[0].querySelector("button").click();
   await until(() => commands.length === 2);
   assert.equal(commands[1].type, "jobs:review-action");

@@ -5,6 +5,7 @@ unchanged: this key is only for connecting application records to source URLs.
 """
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, parse_qsl, urlencode
 from .verified_postings import canonical_key
@@ -23,6 +24,12 @@ def normalized_host(host):
     return 'job-boards.greenhouse.io' if host == 'boards.greenhouse.io' else host
 
 
+@lru_cache(maxsize=2048)
+def _host_rules(host):
+    """Cache public hosts only, never page URLs, queries or application data."""
+    return tuple(rule for rule in RULES if re.search(rule['host'], host))
+
+
 def job_key(url, *, preserve_workday_case=False):
     try:
         p = urlsplit(url)
@@ -30,8 +37,7 @@ def job_key(url, *, preserve_workday_case=False):
             return None
         host = normalized_host(p.hostname)
         query = parse_qs(p.query)
-        for rule in RULES:
-            if not re.search(rule['host'],host): continue
+        for rule in _host_rules(host):
             if 'path' in rule and not re.search(rule['path'],p.path,re.I): continue
             parts = []
             if rule['name'] == 'greenhouse':
@@ -76,13 +82,44 @@ def posting_key(url, c=None):
     return canonical_key(job_key(url), c)
 
 
-def job_index(c):
+def job_index(c, *, mapping=None, keys=None):
     from .verified_postings import canonical_map
-    mapping = canonical_map(c)
+    if mapping is None:
+        mapping = canonical_map(c)
+    params = ()
+    where = 'job_key IS NOT NULL'
+    if keys is not None:
+        # Ingestion only needs the incoming groups. Expand their historical
+        # routes once, then seek those keys through jobs_job_key.
+        wanted = set(keys) - {None}
+        if not wanted:
+            return {}
+        routes = wanted | {raw for raw, root in mapping.items() if root in wanted}
+        where = 'job_key IN (SELECT value FROM json_each(?))'
+        params = (json.dumps(list(routes)),)
     index = {}
-    for row in c.execute("SELECT id,job_key FROM jobs WHERE job_key IS NOT NULL AND id NOT IN (SELECT alias_id FROM job_aliases)"):
+    for row in c.execute(f"SELECT id,job_key FROM jobs WHERE {where} AND id NOT IN (SELECT alias_id FROM job_aliases)", params):
         index.setdefault(mapping.get(row['job_key'], row['job_key']),set()).add(row['id'])
     return index
+
+
+def posting_ids(c, key):
+    """Look up one canonical group in the same transaction as its caller.
+
+    The full index belongs to bulk jobs such as ingestion. A tab only needs
+    the reviewed raw keys for *its* posting, including archived URL formats.
+    """
+    from .verified_postings import equivalent_keys
+    if not key:
+        return set()
+    # Never lose the direct match (and its submission guard) to incomplete
+    # alias metadata. identity_job_keys still validates the exported group.
+    keys = tuple({key, *equivalent_keys(key, c)})
+    marks = ','.join('?' for _ in keys)
+    return {row[0] for row in c.execute(f'''SELECT id,job_key FROM jobs
+        WHERE job_key IN ({marks}) AND NOT EXISTS (
+            SELECT 1 FROM job_aliases a WHERE a.alias_id=jobs.id)''', keys)
+        if canonical_key(row[1], c) == key}
 
 
 def identity_job_keys(c, ids, url):
@@ -203,8 +240,7 @@ def resolve(c, url, hint=None):
 
     Returns (job_ids, method): method is 'url', 'hint' or None.
     """
-    index = job_index(c)
-    ids = index.get(posting_key(url, c), set()) if posting_key(url, c) else set()
+    ids = posting_ids(c, posting_key(url, c))
     if ids: return sorted(ids), 'url'
     if not hint or not re.fullmatch(r'[a-f0-9]{24}', hint): return [], None
     alias = c.execute('SELECT canonical_id FROM job_aliases WHERE alias_id=?', (hint,)).fetchone() \
@@ -221,7 +257,8 @@ def resolve(c, url, hint=None):
     except ValueError:
         return [], None
     group = set()
-    for u in urls: group |= index.get(posting_key(u, c), set())
+    for key in {posting_key(u, c) for u in urls}:
+        group.update(posting_ids(c, key))
     return sorted(group or {target}), 'hint'
 
 

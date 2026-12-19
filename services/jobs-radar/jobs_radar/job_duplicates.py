@@ -31,6 +31,20 @@ def preferred_job(c, ids):
         r['attempted_at'] is None, rank.get(r['status'], 9), r['first_seen'], r['id']))['id']
 
 
+def reconcile_postings(c, keys):
+    """Move sources, then attach eligible outside receipts to unique owners."""
+    from .application_records import reconcile
+    from .verified_postings import canonical_map
+    mapping = canonical_map(c) if keys else {}
+    index = job_index(c, keys=keys, mapping=mapping)
+    report = consolidate(c, False, index=index)
+    archived = {alias for row in report['details'] if not row['reason'] for alias in row['aliases']}
+    unique = {key: current for key, ids in index.items() if len(current := ids - archived) == 1}
+    if unique:
+        reconcile(c, index=unique, mapping=mapping)
+    return report
+
+
 def consolidate(c, dry_run=True, *, keys=None, index=None):
     # A caller that already built the job index in this transaction passes it;
     # only jobs rows define it, so record reattachment does not invalidate it.
@@ -58,7 +72,7 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
         # outcome. Conflicting processed states or an explicit reset stay held.
         if not independent and len(states - {'not_started'}) > 1: reason = 'application_state_conflict'
         if len(states)>1 and any(r['status']=='not_started' and r['version']>0 for r in apps): reason = 'owner_reset_conflict'
-        # The owner's undo restores the canonical record and its screening rows.
+        # The owner's undo restores the canonical application only.
         # An untouched source may join it meanwhile, so a submitted posting is
         # not listed again as new; the canonical's screening is left as is.
         undo = {r[0] for r in c.execute(f'SELECT job_id FROM owner_submission_undo WHERE job_id IN ({marks}) AND expires>?', [*ids, now])}

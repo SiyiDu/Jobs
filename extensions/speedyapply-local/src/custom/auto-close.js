@@ -1,141 +1,79 @@
-import { createAutoCloseView } from "./auto-close-view.js";
-
+// Only the live top document can request closing its own tab. A newer status
+// or navigation invalidates the request while the worker checks the tab.
 let initialized = false;
 export function initializeAutoClose() {
   if (initialized || window !== window.top) return;
   initialized = true;
   let current,
-    timer,
-    disposed = false;
-  const valid = (item) =>
-    !disposed && current === item && item.url === location.href;
-  function clear() {
-    clearTimeout(timer);
-    current?.view?.remove();
-    current = null;
-  }
-  const send = async (item, type) => {
-    const result = await chrome.runtime.sendMessage({
-      type,
-      url: item.url,
-      reason: item.reason,
-      sourceDocumentId: item.sourceDocumentId,
-      token: item.token,
-    });
-    if (result?.error) throw Error(result.error);
-    return result?.data;
-  };
-  async function keep(item) {
-    // Local cancellation also invalidates the worker's last document check.
-    item.kept = true;
-    clearTimeout(timer);
-    item.view?.remove();
-    await send(item, "jobs:auto-close-keep").catch(() => {});
-  }
-  async function tick(item) {
-    if (!valid(item) || item.kept || !item.view?.connected())
-      return current === item ? clear() : undefined;
-    const seconds = Math.max(0, Math.ceil((item.deadline - Date.now()) / 1000));
-    item.view.update(seconds);
-    if (seconds) {
-      timer = setTimeout(
-        () => void tick(item),
-        Math.min(250, item.deadline - Date.now()),
-      );
-      return;
-    }
-    try {
-      await send(item, "jobs:auto-close-finish");
-    } catch {
-      // The worker could not confirm that this is still the finished page.
-    } finally {
-      if (current === item) await keep(item);
-    }
-  }
-  async function prepare(item) {
-    if (!valid(item) || item.busy || item.kept || item.token) return;
+    hidden = false;
+  const refresh = async () => {
+    const item = current;
+    if (!item || hidden || item.busy || item.url !== location.href) return;
     item.busy = true;
-    let retry = false;
     try {
-      const reply = await send(item, "jobs:auto-close-prepare");
-      if (!valid(item)) return;
-      retry = reply?.state === "pending";
-      if (reply?.state === "kept") {
-        item.kept = true;
-        return;
-      }
-      if (reply?.state !== "ready") return;
-      item.token = reply.token;
-      item.view = createAutoCloseView(item.reason, () => void keep(item));
-      item.deadline = Date.now() + 5000;
-      void tick(item).catch(() => {});
+      const reply = await chrome.runtime.sendMessage({
+        type: "jobs:auto-close",
+        url: item.url,
+        reason: item.reason,
+        sourceDocumentId: item.documentId,
+      });
+      if (reply?.data?.state === "closed" && current === item) current = null;
     } catch {
-      /* Keep the page; a later sync/focus event can try again. */
-      retry = true;
+      // A later status or focus event can retry after worker interruption.
     } finally {
       item.busy = false;
-      if (retry && valid(item) && !item.kept && !item.token)
-        timer = setTimeout(() => void prepare(item), 5000);
-    }
-  }
-  function report({ url, reason, documentId: sourceDocumentId }) {
-    if (disposed || url !== location.href) return;
-    if (
-      current?.url === url &&
-      current.reason === reason &&
-      current.sourceDocumentId === sourceDocumentId
-    )
-      return;
-    clear();
-    if (!reason || !sourceDocumentId) return;
-    current = { url, reason, sourceDocumentId };
-    void prepare(current);
-  }
-  chrome.runtime.onMessage.addListener((message, sender, reply) => {
-    if (sender.id !== chrome.runtime.id || sender.tab) return;
-    if (message?.type === "jobs:page-status" && message.data?.close)
-      return report(message.data.close);
-    if (message?.type !== "jobs:auto-close-check") return;
-    const item = current;
-    reply(
-      item &&
-        valid(item) &&
-        !item.kept &&
-        (!message.token ||
-          (message.token === item.token && item.view?.connected()))
-        ? {
-            url: item.url,
-            reason: item.reason,
-            sourceDocumentId: item.sourceDocumentId,
-          }
-        : null,
-    );
-  });
-  const refresh = () => {
-    if (!current) return;
-    if (!valid(current)) return clear();
-    if (!current.token) {
-      clearTimeout(timer);
-      void prepare(current);
+      if (current === item && item.retry) {
+        item.retry = false;
+        void refresh();
+      }
     }
   };
+  const request = () => {
+    if (current?.busy) current.retry = true;
+    else void refresh();
+  };
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id !== chrome.runtime.id || sender.tab || hidden) return;
+    if (message?.type === "jobs:page-status" && message.data?.close) {
+      const { url, reason, documentId } = message.data.close;
+      if (url !== location.href) return;
+      if (!reason || !documentId) current = null;
+      else {
+        if (
+          current?.url !== url ||
+          current.reason !== reason ||
+          current.documentId !== documentId
+        )
+          current = { url, reason, documentId };
+        request();
+      }
+    } else if (message?.type === "jobs:auto-close-check") {
+      reply(
+        current?.url === location.href
+          ? {
+              url: current.url,
+              reason: current.reason,
+              sourceDocumentId: current.documentId,
+            }
+          : null,
+      );
+    }
+  });
   const changed = (changes, area) => {
-    if (area !== "local") return;
-    if (changes.settings || changes.autofillEnabled) {
-      if (!current || current.kept) return;
-      const { url, reason, sourceDocumentId } = current;
-      clear();
-      report({ url, reason, documentId: sourceDocumentId });
-    } else if (changes.jobsSyncV1) refresh();
+    if (area === "local" && (changes.settings || changes.autofillEnabled))
+      request();
   };
   chrome.storage.onChanged.addListener(changed);
-  for (const event of ["focus", "online", "pageshow", "jobs:locationchange"])
-    window.addEventListener(event, refresh);
+  window.addEventListener("focus", request);
+  window.addEventListener("jobs:locationchange", () => {
+    if (current?.url !== location.href) current = null;
+  });
+  window.addEventListener("pageshow", () => {
+    hidden = false;
+  });
   window.addEventListener("pagehide", (event) => {
-    clear();
-    // Cached documents can return via pageshow; only final exits dispose them.
-    if (event.persisted) return;
-    disposed = true;
-    chrome.storage.onChanged.removeListener(changed);
+    hidden = true;
+    current = null;
+    if (!event.persisted) chrome.storage.onChanged.removeListener(changed);
   });
 }

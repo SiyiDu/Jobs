@@ -32,6 +32,7 @@ function flowSummary(settings) {
   return [
     "自动开始" + onOff(settings.enabled && flags.autoStart !== false),
     "自动下一页" + onOff(flags.autoClickNextPage),
+    "开放题免审" + onOff(flags.autoApproveLongDrafts === true),
     "自动提交" + onOff(flags.autoSubmit),
     "自动关闭" +
       onOff(settings.enabled && flags.autoCloseFinishedPages !== false),

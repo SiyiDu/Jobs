@@ -211,3 +211,268 @@ test("the Indeed review page names the job that is recorded once the application
     "without the job key nothing is recorded",
   );
 });
+
+test("declared application controls honor independent settings and reread an enabled or replaced button", async (t) => {
+  for (const [site, url, form] of [
+    [
+      "freshteam",
+      "https://example.freshteam.com/jobs/1",
+      '<div id="applicant-form" style="display: block;"><form>',
+    ],
+    [
+      "pinpoint",
+      "https://example.pinpointhq.com/postings/1/applications/new",
+      '<form id="application-form">',
+    ],
+    [
+      "indeed",
+      "https://smartapply.indeed.com/beta/indeedapply/form/questions/1",
+      "<main><form>",
+    ],
+  ]) {
+    const p = await adapterPage(t, {
+      site,
+      url,
+      html:
+        form +
+        '<button type="button">Save draft</button><button type="button" id="action">Continue</button></form>',
+    });
+    const root = p.doc.querySelector("form"),
+      button = p.doc.getElementById("action");
+    const flow = (settings) => p.w.jobsFormNavigation(site, root, settings);
+    assert.equal(flow({ autoSubmit: true }).action, "fill");
+    assert.equal(flow({ autoClickNextPage: true }).target, button);
+    assert.equal(flow({ autoClickNextPage: true }).action, "next");
+    const run = flow({ autoSubmit: true });
+    button.textContent = "Submit application";
+    if (site === "indeed") {
+      assert.equal(run.resolveNavigation().action, "fill");
+      p.w.history.pushState({}, "", "/beta/indeedapply/form/review");
+    }
+    assert.equal(run.resolveNavigation().action, "submit");
+    assert.equal(flow({ autoClickNextPage: true }).action, "fill");
+    button.replaceWith(button.cloneNode(true), button.cloneNode(true));
+    assert.equal(run.resolveNavigation().action, "fill");
+    if (site !== "indeed") {
+      root.insertAdjacentHTML(
+        "beforeend",
+        '<button type="button">Next</button>',
+      );
+      assert.equal(
+        flow({ autoClickNextPage: true, autoSubmit: true }).action,
+        "fill",
+      );
+    }
+  }
+});
+
+test("Indeed routes a questionnaire to Next and a review to Submit through the actual guarded form run", async (t) => {
+  for (const [stage, label, settings, clicksExpected] of [
+    [
+      "questions/1",
+      "Continue",
+      { autoClickNextPage: true, autoSubmit: false },
+      1,
+    ],
+    [
+      "review",
+      "Submit application",
+      { autoClickNextPage: false, autoSubmit: true },
+      1,
+    ],
+    [
+      "review",
+      "Submit application",
+      { autoClickNextPage: true, autoSubmit: false },
+      0,
+    ],
+  ]) {
+    const p = await adapterPage(t, {
+      site: "indeed",
+      url: "https://smartapply.indeed.com/beta/indeedapply/form/" + stage,
+      html:
+        '<div class="ia-JobHeader"><h1>Engineer</h1><span>Example</span></div><script>{"jk":"abc123"}</script><main><form><div class="ia-Questions-item">' +
+        (stage === "questions/1"
+          ? '<label>Email<input value="person@example.test"></label>'
+          : "") +
+        '</div><button type="button">' +
+        label +
+        "</button></form></main>",
+    });
+    let clicks = 0;
+    p.doc.querySelector("button").onclick = () => clicks++;
+    await p.w.indeedRunApplication({
+      getProfile: async () => profile,
+      setMessage() {},
+      autofillSettings: settings,
+      ctx: { addEventListener() {} },
+    });
+    if (clicksExpected)
+      await until(() => clicks > 0, stage + " did not advance");
+    assert.equal(clicks, clicksExpected);
+  }
+});
+
+for (const acknowledged of [false, true])
+  test(`Freshteam waits for its resume before filling or submitting: ${acknowledged}`, async (t) => {
+    const p = await adapterPage(t, {
+      site: "freshteam",
+      url: "https://example.freshteam.com/jobs/1",
+      waitCap: 60,
+      html: `<div id="applicant-form" style="display: block;"><form>
+        <input type="file" id="uploadFile"><label id="uploadValue"></label>
+        <label>First name<input id="applicant_lead_attributes[first_name]"></label>
+        <button type="button">Submit application</button></form></div>`,
+    });
+    const current = {
+      ...profile,
+      resumeData: { fileName: "fixture.pdf", resumeBase64: "JVBERg==" },
+    };
+    const first = p.doc.querySelector("label input");
+    let clicks = 0,
+      uploads = 0;
+    p.doc.querySelector("button").onclick = () => clicks++;
+    const send = p.w.chrome.runtime.sendMessage;
+    p.w.chrome.runtime.sendMessage = async (message) =>
+      message.type === "jobs:tab-profile"
+        ? { data: { id: "fixture", profile: current } }
+        : send(message);
+    p.w.jobsUploadResume = () => {
+      uploads++;
+      if (acknowledged)
+        p.doc.querySelector("#uploadValue").textContent =
+          current.resumeData.fileName;
+      return p.doc.querySelector("#uploadFile");
+    };
+    await p.w.freshteamRunApplication({
+      getProfile: async () => current,
+      setMessage: (phase) => p.phases.push(phase),
+      autofillSettings: { autoSubmit: true },
+      ctx: {},
+    });
+    await until(
+      () => clicks || p.phases.includes("resume-save-unconfirmed"),
+      "resume step did not settle",
+    );
+    assert.equal(uploads, 1);
+    assert.equal(first.value, acknowledged ? profile.nameData.firstName : "");
+    assert.equal(clicks, acknowledged ? 1 : 0);
+    assert.equal(p.requests.length, 0);
+  });
+
+test("Freshteam binds work history and education to their own Profile facts", async (t) => {
+  const p = await adapterPage(t, { site: "freshteam", html: "<form></form>" });
+  const groups = {};
+  p.w.JobsFormPipeline = {
+    ...p.w.JobsFormPipeline,
+    section: async (_name, run) => run(),
+    bind: async (values) => {
+      if (values.length) groups[values[0].name] = values;
+    },
+  };
+  // The adapter looks up its existing history rows with these normal controls.
+  p.doc.querySelector("form").innerHTML =
+    '<button>Add Employer</button><div class="employer-group"></div><button>Add Education</button><div class="education-group"></div>';
+  await p.w.freshteamFillApplication({
+    ...profile,
+    jobData: [
+      { jobTitle: "Past role", endDate: "2020-02", graduationDate: "2030-02" },
+    ],
+    educationData: [
+      {
+        school: "University",
+        currentlyAttending: true,
+        currentlyWorkHere: false,
+        endDate: "2020-02",
+      },
+    ],
+  });
+  const binding = (group, name) => groups[group].find((b) => b.name === name);
+  assert.match(binding("title", "end-date").answer, /2020$/);
+  assert.equal(binding("degree", "current").checked, true);
+  assert.equal(binding("degree", "end-date").answer, undefined);
+});
+
+test("Freshteam and Pinpoint enter the regular submit flow only with automatic submission enabled", async (t) => {
+  for (const [site, url, markup] of [
+    [
+      "freshteam",
+      "https://example.freshteam.com/jobs/1",
+      '<div id="applicant-form" style="display: block;"><form>',
+    ],
+    [
+      "pinpoint",
+      "https://example.pinpointhq.com/postings/1/applications/new",
+      '<form id="application-form"><fieldset id="application-fieldset-questions"></fieldset>',
+    ],
+  ]) {
+    for (const autoSubmit of [true, false]) {
+      const p = await adapterPage(t, {
+        site,
+        url,
+        html:
+          markup +
+          '<label>Email<input value="person@example.test"></label><button type="button">Submit application</button></form>',
+      });
+      let clicks = 0;
+      const phases = [];
+      p.doc.querySelector("button").onclick = () => clicks++;
+      await p.w[site + "RunApplication"]({
+        getProfile: async () => ({ ...profile, resumeData: {} }),
+        setMessage: (m) => phases.push(m),
+        autofillSettings: { autoSubmit },
+        ctx: {},
+      });
+      await until(
+        () => (autoSubmit ? clicks > 0 : phases.includes("ready-submit")),
+        site + " did not finish: " + autoSubmit,
+      );
+      assert.equal(clicks, autoSubmit ? 1 : 0);
+    }
+  }
+});
+
+test("turning off autoSubmit while a filled form waits stops the current automatic click", async (t) => {
+  const p = await adapterPage(t, {
+    site: "pinpoint",
+    html: '<form id="application-form"><label>Email<input value="person@example.test"></label><button type="button">Submit application</button></form>',
+  });
+  const root = p.doc.querySelector("form");
+  const listeners = new Set();
+  p.w.chrome.storage = {
+    onChanged: {
+      addListener: (fn) => listeners.add(fn),
+      removeListener: (fn) => listeners.delete(fn),
+    },
+  };
+  const settings = { autoSubmit: true, autoClickNextPage: false };
+  const phases = [];
+  const wrapped = p.w.JobsAutomatic.observe({
+    ctx: {},
+    autofillSettings: settings,
+    getProfile: async () => profile,
+    setMessage: (message) => phases.push(message),
+  });
+  let clicks = 0;
+  root.querySelector("button").onclick = () => clicks++;
+  const options = p.w.jobsFormNavigation("pinpoint", root, settings);
+  assert.equal(options.action, "submit");
+  const task = p.w.JobsAutomatic.advance({
+    root,
+    profile,
+    ...options,
+    setMessage: wrapped.setMessage,
+    fill: () => {
+      for (const notify of listeners)
+        notify(
+          {
+            settings: { newValue: { autofillSettings: { autoSubmit: false } } },
+          },
+          "local",
+        );
+    },
+  });
+  await task;
+  assert.equal(clicks, 0);
+  assert.equal(phases.at(-1), "ready-submit");
+});

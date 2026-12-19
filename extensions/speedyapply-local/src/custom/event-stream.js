@@ -11,9 +11,9 @@ export function createEventStream({ context, send, defer, cancel }) {
     dropped = 0,
     lastAck = 0,
     error = "";
-  function append(event) {
+  function append(event, metadata = undefined) {
     if (disposed) return event;
-    const metadata = context();
+    metadata ??= context();
     if (!metadata) return event;
     sequence = (sequences.get(metadata.runId) || 0) + 1;
     sequences.set(metadata.runId, sequence);

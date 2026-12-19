@@ -1,8 +1,10 @@
+import { educationHistory } from "./education-history.js";
 import { graduationWindowAnswer } from "./graduation-window.js";
 import { stableStringify } from "./stable-value.js";
 import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
 import {
+  compositeFieldRule,
   factChoiceAnswer,
   hasAdditionalDescription,
   questionTypeRule,
@@ -129,10 +131,9 @@ export function initializeProfileAnswers() {
         containsWhen: (tier, alias) =>
           (tiers.length > 1 && tier === 0) || /\bdegree\b/i.test(alias),
       };
+      const education = educationHistory(entry);
       const incomplete =
-        entry.currentlyAttending === true ||
-        (/^\d{4}-\d{2}/.test(entry.endDate || "") &&
-          entry.endDate.slice(0, 7) > new Date().toISOString().slice(0, 7));
+        education.attending === true || education.graduated === false;
       return {
         ...base,
         select: (labels) =>
@@ -233,9 +234,17 @@ export function initializeProfileAnswers() {
       "I choose not to self-identify",
       "I do not wish to self-identify",
       "I choose not to identify",
+      "I do not wish to respond",
+      "I prefer not to specify",
+      "Decline to declare",
+      "I do not wish to provide this information",
+      "I do not wish to share",
       "Not declared",
       "Not specified",
       "Not disclosed",
+      "Undeclared",
+      "Unspecified",
+      "Undisclosed",
       "Opt Out",
       "Decline",
     ];
@@ -273,17 +282,41 @@ export function initializeProfileAnswers() {
     };
     const undisclosed = (value) =>
       value === "I choose not to disclose" || value === "undisclosed";
-    const eeoKey = (value) =>
+    // How a site presents an option is no part of its meaning: a list number
+    // ("2. Man", "2 - Asian"), the "Yes," / "No," that opens a full statement,
+    // the definition printed after a category ("Asian - A person having
+    // origins in…") and the spellings of Latino. The statement stays exact.
+    const eeoText = (value) =>
       normalize(value)
-        .replace(/[.!]+$/, "")
+        .replace(/^\d{1,2}\s*[.):–—-]\s+/, "")
+        .replace(/^(?:yes|no)\s*[,:–—-]\s*(?=\S)/, "")
         .replace(
-          /\s*\((?:united states(?: of america)?|not hispanic or latino)\)/g,
+          /(?<=\S)\s*[(:–—-]*\s*(?:a person (?:having origins|of)\b|all persons who\b).*$/,
           "",
         )
-        .replace(/,\s*not hispanic or latino$/, "")
         .replace(/african-american/g, "african american")
-        .replace(/hispanic\s*\/\s*latino/g, "hispanic or latino")
-        .trim();
+        .replace(/\blatin[xe]\b/g, "latino")
+        .replace(/hispanic\s*\/\s*latino/g, "hispanic or latino");
+    // The qualifier a combined list adds to a race category. Choosing such an
+    // option states that second identity too, so it needs its own fact.
+    const nonHispanic =
+      /\bnot (?:hispanic or latino|latino or hispanic)\b|\bno hispanic origin\b/;
+    // A refusal to state the fact, however the site words it ("I prefer not to
+    // say", "Choose not to disclose", "Declined to state"). What is refused
+    // stays, so two different refusals in one list remain two options.
+    const refusal =
+      /^(?:i )?(?:(?:do not|don't) (?:wish|want) to|wish (?:to not|not to)|(?:prefer|choose|elect) not to|declined? to) (say|answer|respond|disclose|state|declare|specify|provide|share|identify|self[- ]identify)(?: (?:this information|my status|(?:for|my) protected veteran status))?$/;
+    const eeoKey = (value) =>
+      eeoText(value)
+        .replace(/[.!]+$/, "")
+        .replace(/\s*\(united states(?: of america)?\)/g, "")
+        .replace(
+          /\s*\(not (?:hispanic or latino|latino or hispanic)\)|,\s*not hispanic or latino$|\s*\/\s*no hispanic origin$/g,
+          "",
+        )
+        .replace(/[.!]+$/, "")
+        .trim()
+        .replace(refusal, (_, what) => "decline to " + what.replace(" ", "-"));
     function eeoSpec(topic, employment = {}, context = {}) {
       const key = (label) => {
         const text = eeoKey(label);
@@ -301,7 +334,7 @@ export function initializeProfileAnswers() {
           labels.length === 1 &&
           !!JobsOptionMatch.pick(labels, { tiers: [declineWords] }),
         equals: (label, alias) =>
-          (!/\bnot hispanic or latino\b/i.test(label) ||
+          (!nonHispanic.test(eeoText(label)) ||
             topic === "hispanic" ||
             employment.hispanicOrLatino === false) &&
           key(label) === key(alias),
@@ -738,12 +771,22 @@ export function initializeProfileAnswers() {
     }
     const phoneDialCode = (label) =>
       String(label ?? "").match(/^\s*\(\+(\d{1,4})\)/)?.[1];
-    function phoneCountrySpec(profile) {
+    function phoneCountrySpec(profile, locale = "") {
       const phone = profile.contactData?.phoneCountryCode?.trim();
       const code = phone?.match(/^\+?(\d{1,4})$/)?.[1];
-      const namedCountry = countrySpec(
-        phone && !code ? phone : profile.addressData?.country,
-      );
+      const name = phone && !code ? phone : profile.addressData?.country;
+      const namedCountry = countrySpec(name);
+      const region = locale && namedCountry && country(name, { exact: true });
+      if (region) {
+        try {
+          const localized = new Intl.DisplayNames(locale, {
+            type: "region",
+          }).of(region === "UK" ? "GB" : region);
+          if (localized) namedCountry.tiers[0].push(localized);
+        } catch {
+          // A page can supply an unsupported language tag. Keep the original aliases.
+        }
+      }
       if (!code) return namedCountry;
       // Prefer the recorded country when several entries share a calling code.
       // A different calling code must never qualify from the address alone.
@@ -1302,6 +1345,8 @@ export function initializeProfileAnswers() {
       const label = questionText(question).replace(/[\s*✱?:.]+$/g, "");
       if (!canonicalOnly && questionType)
         return questionTypeRule(questionType, question);
+      const composite = compositeFieldRule(label, context);
+      if (composite) return composite;
       if (hasAdditionalDescription(question, context)) return null;
       const rule =
         AnswerVocabulary.localFields[label] ||
@@ -1405,6 +1450,19 @@ export function initializeProfileAnswers() {
           )) ||
         null
       );
+    }
+    function personalValue(rule, data, key) {
+      if (rule.parts) {
+        const parts = rule.parts.map((part) => data?.[part]);
+        return parts.every((part) => typeof part === "string" && part.trim())
+          ? parts.map((part) => part.trim()).join(rule.separator)
+          : null;
+      }
+      return key === "fullName"
+        ? [data?.firstName, data?.middleName, data?.lastName]
+            .filter(Boolean)
+            .join(" ")
+        : data?.[key];
     }
     const primaryAnswers = {
       signature: {
@@ -1618,10 +1676,11 @@ export function initializeProfileAnswers() {
             context,
             extended,
           );
-          // An absent new optional field does not take ownership away from the
-          // existing Saved Answer / AI fallback for unchanged Profiles.
+          // A specified format stays known even when a component is missing.
+          // Reclassifying it could silently drop the missing component.
           if (
             rule.additional &&
+            !rule.parts &&
             !result?.answer &&
             /^missing(?:_|$)/.test(result?.reason || "")
           )
@@ -1662,16 +1721,7 @@ export function initializeProfileAnswers() {
           let { rule, profile } = state;
 
           const [group, key] = rule.field.split(".");
-          const value =
-            key === "fullName"
-              ? [
-                  profile?.nameData?.firstName,
-                  profile?.nameData?.middleName,
-                  profile?.nameData?.lastName,
-                ]
-                  .filter(Boolean)
-                  .join(" ")
-              : profile?.[group]?.[key];
+          const value = personalValue(rule, profile?.[group], key);
           if (
             rule.profileOnly &&
             profile?.[group] &&
@@ -1736,15 +1786,21 @@ export function initializeProfileAnswers() {
           let { rule, profile, context } = state;
           const educations = profile?.educationData || [];
 
-          const end = educations.length === 1 ? educations[0].endDate : null;
-          const now = context.now || new Date().toISOString().slice(0, 7);
-          const future = /^\d{4}-(0[1-9]|1[0-2])$/.test(end || "") && end > now;
-          // A past end month alone does not establish that a degree was awarded.
+          const entry = Number.isInteger(context.educationIndex)
+            ? educations[context.educationIndex]
+            : educations.length === 1
+              ? educations[0]
+              : null;
+          const answer = entry
+            ? educationHistory(entry, context.now).graduated
+            : undefined;
+          const value =
+            typeof answer === "boolean" ? (answer ? "Yes" : "No") : null;
           return {
             ...rule,
-            answer: future ? "No" : null,
-            aliases: future ? ["No"] : [],
-            reason: future ? "profile" : "completion_unconfirmed",
+            answer: value,
+            aliases: value ? [value] : [],
+            reason: value ? "profile" : "completion_unconfirmed",
           };
         },
       },
@@ -2174,9 +2230,44 @@ export function initializeProfileAnswers() {
           )
             ? answered("Yes")
             : missing("history_not_confirmed_complete");
-        if (rule.currentOnly)
-          rows = rows.filter((row) => row.currentlyWorkHere === true);
-        else if (rows.length > 1) {
+        if (rule.currentOnly) {
+          const employment = currentEmployment(
+            rows,
+            rule.jobField,
+            context.now || today(),
+          );
+          if (rule.kind === "employment-boolean") {
+            if (employment.state === "unknown")
+              return missing("current_employment_unknown");
+            return answered(employment.state === "current" ? "Yes" : "No");
+          }
+          if (employment.state === "current") return answered(employment.value);
+          if (optionalBlank(context))
+            return answered("", [], {
+              profileOnly: true,
+              reason: "optional_skipped",
+            });
+          if (employment.state === "unknown")
+            return missing("current_employment_unknown");
+          const { employment_status, applicability } =
+            AnswerVocabulary.optionConcepts;
+          const [answer] = applicability.not_applicable;
+          const tiers = [
+            employment_status.not_employed,
+            applicability.not_applicable,
+          ];
+          return answered(answer, tiers.flat(), {
+            reason: "no_current_employment",
+            optionSpec: {
+              topic: rule.topic,
+              answer,
+              query: answer,
+              tiers,
+              equivalentMatches: true,
+            },
+          });
+        }
+        if (rows.length > 1) {
           const dated = rows.map((row) => ({
             row,
             date: row.currentlyWorkHere ? "9999-12" : row.endDate,
@@ -2196,13 +2287,6 @@ export function initializeProfileAnswers() {
             .map((item) => item.row);
         }
         const value = rows.length === 1 ? rows[0][rule.jobField] : null;
-        // An optional current-employment field can be left blank when the
-        // Profile cannot supply a current fact.
-        if (rule.currentOnly && !present(value) && optionalBlank(context))
-          return answered("", [], {
-            profileOnly: true,
-            reason: "optional_skipped",
-          });
         return present(value)
           ? answered(value)
           : missing("missing_or_ambiguous_employment");
@@ -2211,16 +2295,7 @@ export function initializeProfileAnswers() {
         let { rule, question, profile, context, missing, answered } = state;
 
         const [group, key] = rule.field.split(".");
-        let value =
-          key === "fullName"
-            ? [
-                profile?.nameData?.firstName,
-                profile?.nameData?.middleName,
-                profile?.nameData?.lastName,
-              ]
-                .filter(Boolean)
-                .join(" ")
-            : profile?.[group]?.[key];
+        let value = personalValue(rule, profile?.[group], key);
         if (key.startsWith("preferred")) {
           if (!profile?.nameData?.preferredName) {
             if (
@@ -2267,7 +2342,7 @@ export function initializeProfileAnswers() {
                   .filter(Boolean)
                   .join(", ")
               : null;
-        if (key === "location")
+        if (key === "location" && !rule.parts)
           value = present(profile?.addressData?.city)
             ? [
                 profile?.addressData?.city,
@@ -2336,8 +2411,7 @@ export function initializeProfileAnswers() {
             ],
             {
               isoDate: value,
-              referenceDate:
-                context.now || new Date().toISOString().slice(0, 10),
+              referenceDate: context.now || today(),
             },
           );
         }
@@ -2432,18 +2506,29 @@ export function initializeProfileAnswers() {
           return resolve(question, profile, context);
         if (rule.educationField) {
           if (rule.kind === "education-boolean") {
-            const value =
-              educations.length === 1 ? educations[0].currentlyAttending : null;
-            if (typeof value !== "boolean")
+            const fact = educationHistory(
+              educations.length === 1 ? educations[0] : undefined,
+              context.now,
+            );
+            if (fact.conflict) return missing("education_status_conflict");
+            const value = fact.attending;
+            if (value === undefined)
               return missing("missing_or_ambiguous_education");
-            const now = context.now || new Date().toISOString().slice(0, 7),
-              end = educations[0].endDate;
-            if (
-              value === false &&
-              /^\d{4}-\d{2}$/.test(end || "") &&
-              end >= now
-            )
-              return missing("education_status_conflict");
+            if (value && context.throughInternship) {
+              const { earliestStartDate, availableUntil } =
+                profile.applicationData || {};
+              // A month alone cannot establish attendance through that same month.
+              if (
+                !dateParts(earliestStartDate) ||
+                !dateParts(availableUntil) ||
+                earliestStartDate > availableUntil ||
+                earliestStartDate < (context.now || today()) ||
+                (!dateParts(fact.end) &&
+                  !/^\d{4}-(0[1-9]|1[0-2])$/.test(fact.end || "")) ||
+                fact.end < availableUntil
+              )
+                return missing("missing_or_ambiguous_education");
+            }
             return answered(value ? "Yes" : "No");
           }
           const canonical = {
@@ -2561,6 +2646,30 @@ export function initializeProfileAnswers() {
       return strategy?.answer(state) ?? null;
     }
 
+    function currentEmployment(rows, field, asOf) {
+      const current = rows.filter((row) => row.currentlyWorkHere === true);
+      const identified = (row) => present(row.company) || present(row.jobTitle);
+      // Any current role settles employment, even if there is no unique employer.
+      if (!field && current.some(identified)) return { state: "current" };
+      if (field && current.length === 1 && present(current[0][field]))
+        return { state: "current", value: current[0][field] };
+      const allEnded =
+        rows.length > 0 &&
+        rows.every((row) => identified(row) && employmentEnded(row, asOf));
+      return { state: allEnded ? "none" : "unknown" };
+    }
+    function employmentEnded(row, asOf) {
+      if (typeof row.currentlyWorkHere === "boolean")
+        return !row.currentlyWorkHere;
+      const end = historyDate(row.endDate);
+      if (!end) return false;
+      // Month-only dates do not establish which day employment ended.
+      const precision = Math.min(
+        row.endDate.length === 7 ? 7 : 10,
+        asOf.length,
+      );
+      return end.slice(0, precision) < asOf.slice(0, precision);
+    }
     function isFormerEmploymentAnswer(question, response, profile, context) {
       const rule = classify(question, context);
       if (rule?.topic !== "employment_current" || !rule.currentOnly)
@@ -2571,16 +2680,9 @@ export function initializeProfileAnswers() {
       const matching = (profile?.jobData || []).filter(
         (row) => normalize(row[rule.jobField]) === answer,
       );
-      const month = today().slice(0, 7);
       return (
         matching.length > 0 &&
-        matching.every((row) => {
-          if (row.currentlyWorkHere === true) return false;
-          const endMonth = historyDate(row.endDate)?.slice(0, 7);
-          return (
-            row.currentlyWorkHere === false || (endMonth && endMonth < month)
-          );
-        })
+        matching.every((row) => employmentEnded(row, today()))
       );
     }
 
@@ -3055,13 +3157,20 @@ export function initializeProfileAnswers() {
               String(result.referenceDate).slice(0, 10) + "T00:00:00Z",
             )) /
           86400000;
-        const later = labels.filter((label) => {
-          const match = normalize(label).match(
+        const intervals = labels.filter((label) => {
+          const text = normalize(label);
+          if (text === "immediately") return delta <= 0;
+          const range = text.match(/^in (\d+)\s*(?:-|–|—|to)\s*(\d+) weeks?$/);
+          if (range) {
+            const weeks = Math.ceil(delta / 7);
+            return weeks >= Number(range[1]) && weeks <= Number(range[2]);
+          }
+          const match = text.match(
             /^(?:greater than|more than|over) (\d+) weeks?$/,
           );
           return match && delta > Number(match[1]) * 7;
         });
-        return later.length === 1 ? later[0] : null;
+        return intervals.length === 1 ? intervals[0] : null;
       }
       if (result.kind === "gpa-scale") {
         const matching = labels.filter((label) => {

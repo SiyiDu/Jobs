@@ -33,17 +33,20 @@ export function functionBlock(source, name) {
 }
 // Preserve global initialization order for fixtures that supply some dependencies themselves.
 const fixtureImports = [
-  ["rippling-fields oracle-site pinpoint-site option-catalog", null],
+  [
+    "rippling-fields avature-site oracle-site pinpoint-site option-catalog",
+    null,
+  ],
   ["greenhouse-hosted-form", null],
-  ["upload-completion", null],
+  ["upload-completion application-documents pdf-upload", null],
   ["icims-progress", null],
   ["retained-form-errors", "trackRetainedErrors"],
   [
-    "application-sender application-steps completion-issues ultipro-account panel-availability",
+    "application-sender application-steps completion-issues icims-entry phenom-entry successfactors-entry ultipro-account panel-availability",
     null,
   ],
   [
-    "history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case corpus-content field-outcome field-outcome-vocabulary tab-submissions application-storage",
+    "education-history history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case corpus-content field-outcome field-outcome-vocabulary tab-submissions application-storage",
     null,
   ],
   ["review-recovery", null],

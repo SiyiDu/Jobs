@@ -256,7 +256,7 @@ class Profiles:
         and notes do, also those the AI never sees (a saved answer can repeat a
         phone number or email the person typed into a form)."""
         from .profile_contract import assert_profile
-        content = {key: item for key, item in assert_profile(value).items() if key not in ('profileName', 'resumeData')}
+        content = {key: item for key, item in assert_profile(value).items() if key not in ('profileName', 'resumeData', 'transcriptData')}
         return hashlib.sha256(json.dumps(content, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
     def answer_version(self, profile_id, version, profile=None):
@@ -322,6 +322,7 @@ class Profiles:
         profile = self.profile(json.loads(row['profile']))
         if not include_attachment:
             profile.get('resumeData', {}).pop('resumeBase64', None)
+            profile.get('transcriptData', {}).pop('transcriptBase64', None)
         return {'id': row['id'], 'profile': profile, 'last_sync': row['last_sync'], 'schema_version': VERSION}
 
     def agent_read(self, profile_id=None):
@@ -357,7 +358,7 @@ class Profiles:
         """Facts in force at confirmation, bounded by the revision the page is using."""
         cutoff = min(datetime.fromtimestamp(captured, timezone.utc).isoformat(), version)
         with self.store.connect(read_only=True) as c:
-            row = c.execute("""SELECT json_remove(profile,'$.resumeData','$.profileName') FROM
+            row = c.execute("""SELECT json_remove(profile,'$.resumeData','$.transcriptData','$.profileName') FROM
                 (SELECT last_sync,profile FROM owner_profiles WHERE id=? AND deleted=0 AND last_sync<=?
                  UNION ALL SELECT last_sync,profile FROM owner_profile_revisions WHERE id=? AND last_sync<=?
                  ORDER BY last_sync DESC LIMIT 1)""", (profile_id, cutoff, profile_id, cutoff)).fetchone()

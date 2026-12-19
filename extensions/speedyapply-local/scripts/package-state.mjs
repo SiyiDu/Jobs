@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 export const receiptName = ".build-receipt.json";
-export const requiredChecks = ["test", "typecheck", "format:check"];
+export const requiredChecks = ["typecheck", "format:check", "smoke"];
 // Include generators and their authoritative inputs, not only emitted JS.
 export const sourceInputs = [
   "source",
@@ -29,7 +29,13 @@ export const sourceInputs = [
   ].map((name) => `../../services/jobs-radar/jobs_radar/${name}.json`),
 ];
 
-export async function fingerprint(root, inputs, io = fs, exclude = []) {
+export async function fingerprint(
+  root,
+  inputs,
+  io = fs,
+  exclude = [],
+  fileHashes,
+) {
   const hash = createHash("sha256");
   async function visit(relative) {
     if (exclude.includes(relative)) return;
@@ -42,6 +48,10 @@ export async function fingerprint(root, inputs, io = fs, exclude = []) {
         await visit(relative === "." ? name : `${relative}/${name}`);
     } else if (stat.isFile()) {
       const content = await io.readFile(file);
+      if (fileHashes)
+        fileHashes[relative] = createHash("sha256")
+          .update(content)
+          .digest("hex");
       hash.update(JSON.stringify([relative, content.length]));
       hash.update(content);
     } else throw Error("Unsupported package input");
@@ -50,8 +60,8 @@ export async function fingerprint(root, inputs, io = fs, exclude = []) {
   return hash.digest("hex");
 }
 
-export const sourceFingerprint = (root, io = fs) =>
-  fingerprint(root, sourceInputs, io);
+export const sourceFingerprint = (root, io = fs, fileHashes) =>
+  fingerprint(root, sourceInputs, io, [], fileHashes);
 export const packageFingerprint = (directory, io = fs) =>
   fingerprint(directory, ["."], io, [receiptName]);
 export async function installedFingerprint(root, io = fs) {

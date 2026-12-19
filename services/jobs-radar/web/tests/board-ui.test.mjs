@@ -42,6 +42,9 @@ async function page(actionFailures=0,jobState={},saved={},applications=[],profil
    value={version:jobState.application_version};
    }
   }
+  else if(u.pathname==='/api/jobs' && u.searchParams.get('view')==='week')
+   value={source_rows:8,unique:6,destinations:{'待投':4,'已确认':2},tiers:[1,2,1],
+    third_reasons:{'研究为主':1},analysis:{'已分析':3,'待读取':1},health:[],sources:{simplify:4}};
   else if(u.pathname==='/api/jobs' && u.searchParams.get('count_only')==='1')
    value={total:u.searchParams.get('removal')==='automatic'?3:100,application_counts:{submitted:0}};
   else if(u.pathname==='/api/jobs')value={total:u.searchParams.get('removal')==='automatic'?3:100,application_counts:{submitted:0},source_health:[],jobs:[{
@@ -126,6 +129,26 @@ test('ranking shows three tiers with the company direction and salary, without a
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
+test('weekly summary has one queue and only edits the optional location',async()=>{
+ const h=await page(0,{development_scope:'general',hiring_scope:'team'});try{
+  assert(!h.requests.some(path=>path.includes('view=week')));
+  assert(h.w.document.querySelector('tbody tr').textContent.includes('通用开发 · 组招'));
+  await toolbarAction(h,'近七天概览');
+  const dialog=()=>h.w.document.querySelector('[role="dialog"]');
+  await until(()=>dialog()?.textContent.includes('研究为主 1'));
+  assert(dialog().textContent.includes('去重后 6 岗'));
+  assert(dialog().textContent.includes('第一档 1 · 第二档 2 · 第三档 1'));
+  const input=dialog().querySelector('input');
+  Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype,'value').set.call(input,' Seattle ');
+  input.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+  await until(()=>input.value===' Seattle ');
+  [...dialog().querySelectorAll('button')].find(n=>n.textContent==='保存地点偏好').click();
+  await until(()=>lastJobs(h).get('preferred_location')==='Seattle' && !dialog());
+  assert(!lastJobs(h).has('ranking'));
+  assert.equal(lastJobs(h).get('status'),'unsubmitted');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
 test('a row shows how many roles at the company were applied to in the last 30 days',async()=>{
  const h=await page(0,{company_recent_applications:3,tier:2,company_direction:null});try{
   const row=h.w.document.querySelector('tbody tr');
@@ -140,9 +163,9 @@ test('a row without an approved H-1B petition says so and the tier shows the rec
  const h=await page(0,{company_h1b:none});try{
   const row=h.w.document.querySelector('tbody tr');
   const chip=[...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='未找到 H-1B 记录');
-  assert.equal(chip.title,'H-1B：FY2024–2026 未找到获批记录，排在本档最后');
+  assert.equal(chip.title,'H-1B：FY2024–2026 未找到获批记录，同类岗位中靠后');
   assert.equal([...row.querySelectorAll('.job-badge')].find(n=>n.textContent==='第一档').title,
-   '公司方向：金融科技或支付\nH-1B：FY2024–2026 未找到获批记录，排在本档最后');
+   '公司方向：金融科技或支付\nH-1B：FY2024–2026 未找到获批记录，同类岗位中靠后');
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
  const found=await page(0,{company_h1b:{employer:'FIXTURE EMPLOYER INC',new_hires:12,approvals:30,years:[2024,2026]}});try{

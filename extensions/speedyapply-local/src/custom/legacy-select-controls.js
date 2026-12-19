@@ -6,6 +6,8 @@ import { JobsAshbyControls } from "./ashby-controls.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
 import {
   pinpointBrandedJobUrl,
+  pinpointQuestion,
+  pinpointForm,
   pinpointHostedDomain,
 } from "./pinpoint-site.js";
 
@@ -50,14 +52,14 @@ export function initializeLegacySelectControls() {
       const doc = node.ownerDocument,
         host = doc.location.hostname;
       if (
-        (pinpointHostedDomain(host) ||
-          (node.closest("form#application-form") &&
-            pinpointBrandedJobUrl(doc.URL))) &&
         (node.matches(".react-select__control") ||
           (node.matches(
             ".react-select__placeholder,.react-select__single-value",
           ) &&
-            !node.closest(".react-select__control")))
+            !node.closest(".react-select__control"))) &&
+        (pinpointHostedDomain(host) ||
+          (node.closest("form#application-form") &&
+            (pinpointBrandedJobUrl(doc.URL) || pinpointForm(doc))))
       )
         return {
           kind: "pinpoint",
@@ -159,6 +161,12 @@ export function initializeLegacySelectControls() {
       return states.get(node);
     }
     function label(node, info = details(node)) {
+      if (info?.kind === "pinpoint") {
+        const local =
+          pinpointQuestion(node) ||
+          text(info.input?.getAttribute("aria-label"));
+        if (local) return local;
+      }
       const declared = ripplingFieldLabel(node);
       if (declared) return declared;
       const doc = node.ownerDocument;
@@ -258,7 +266,7 @@ export function initializeLegacySelectControls() {
         );
       if (kind === "lever-location")
         return [...root.querySelectorAll(":scope > div")];
-      return [...root.querySelectorAll('div[role="option"]')];
+      return [...root.querySelectorAll('[role="option"]')];
     }
     function explicitValue(node, info) {
       if (info.backing) {
@@ -281,6 +289,11 @@ export function initializeLegacySelectControls() {
               ? info.box.querySelector(".select2-chosen")
               : null;
       if (marker) return text(marker.textContent);
+      // An expanded autocomplete can mark its active suggestion aria-selected
+      // while the input still contains only the query. Never cache that
+      // highlight or use it to acknowledge a click that the page ignored.
+      if (info.input?.matches('[role="combobox"][aria-expanded="true"]'))
+        return "";
       const selected = choices(popup(node, info), info.kind).filter(
         (option) => option.getAttribute("aria-selected") === "true",
       );
@@ -419,8 +432,8 @@ export function initializeLegacySelectControls() {
       info,
       {
         canProceed = /** @type {() => boolean} */ (() => true),
-        timeout = 3000,
-      } = {},
+        timeout,
+      } = /** @type {{canProceed?: () => boolean, timeout?: number}} */ ({}),
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       const entry = record(node),
@@ -452,7 +465,10 @@ export function initializeLegacySelectControls() {
         doc,
         question,
         url,
-        timeout,
+        timeout: timeout ?? 3000,
+        // Background tabs can throttle both debounce timers and rendering.
+        searchTimeout: timeout ?? (doc.hidden ? 8000 : 3000),
+        wasOpen: node.getAttribute("aria-expanded") === "true",
         current,
         written() {
           expected = info.input?.value;
@@ -463,10 +479,10 @@ export function initializeLegacySelectControls() {
         },
       };
     }
-    async function wait(op, read) {
+    async function wait(op, read, timeout = op.timeout) {
       const found = await JobsDOMWait.until(
         () => (op.current() ? read() : { cancelled: true }),
-        { root: op.doc, timeout: op.timeout },
+        { root: op.doc, timeout },
       );
       return op.current() && !found?.cancelled ? found : null;
     }
@@ -569,14 +585,27 @@ export function initializeLegacySelectControls() {
           ? new Set(choices(popup(node, info), info.kind))
           : null;
       if (info.kind === "pinpoint") {
+        const liveOptions = () =>
+          choices(popup(node, info), info.kind).filter(visible);
+        const open = liveOptions();
+        if (open.length) return open;
         await mouse(
           node.querySelector(
             ".react-select__placeholder,.react-select__single-value",
           ) || node,
         );
+        if (
+          op.current() &&
+          !popup(node, info) &&
+          info.input?.matches('[role="combobox"][aria-expanded="false"]')
+        ) {
+          info.input.focus({ preventScroll: true });
+          if (op.current() && !popup(node, info))
+            key(info.input, "ArrowDown", "keydown");
+        }
         return (
           (await wait(op, () => {
-            const options = choices(popup(node, info), info.kind);
+            const options = liveOptions();
             return options.length ? options : null;
           })) || []
         );
@@ -627,29 +656,53 @@ export function initializeLegacySelectControls() {
           })) || []
         );
       }
-      if (info.kind === "ashby-location")
-        return (
-          (await wait(op, () => {
-            const found = choices(popup(node, info), info.kind);
+      // A mounted list or a disabled loading row is not a search result.
+      // Re-read the linked popup on every mutation, including replacement.
+      return (
+        (await wait(
+          op,
+          () => {
+            const root = popup(node, info);
+            const loading =
+              '[aria-busy="true"],[data-loading]:not([data-loading="false"])';
+            if (!root || root.matches(loading) || root.querySelector(loading))
+              return null;
+            const found = choices(root, info.kind).filter(availableOption);
             return found.length ? found : null;
-          })) || []
-        );
-      const root = await wait(op, () => popup(node, info));
-      if (
-        info.kind === "rippling-location" ||
-        info.kind === "seek-location" ||
-        info.kind === "greenhouse-location"
-      )
-        return (
-          (await wait(op, () => {
-            const found = choices(popup(node, info), info.kind);
-            return found.length ? found : null;
-          })) || []
-        );
-      return choices(root, info.kind);
+          },
+          op.searchTimeout,
+        )) || []
+      );
     }
     const enabled = (option) =>
       !option.closest('[aria-disabled="true"],[disabled]');
+    const availableOption = (option) =>
+      enabled(option) && visible(option) && !!text(option.textContent);
+
+    // Dismiss only a popup opened by this transaction, while we still own
+    // its query. A person's edit or a focus change ends that ownership.
+    function dismissSearch(op) {
+      const { node, doc, entry } = op;
+      if (
+        op.wasOpen ||
+        !entry.query ||
+        node.value !== entry.query ||
+        doc.activeElement !== node ||
+        node.getAttribute("aria-expanded") !== "true" ||
+        !op.current()
+      )
+        return;
+      JobsPageActions.dispatch(
+        node,
+        new doc.defaultView.KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      if (op.current() && doc.activeElement === node) node.blur();
+    }
     async function select(op, option) {
       if (!op.current() || !option?.isConnected) return null;
       const { info, node } = op,
@@ -715,7 +768,7 @@ export function initializeLegacySelectControls() {
         info = details(node),
         canProceed = /** @type {() => boolean} */ (() => true),
         replace = false,
-        timeout = 3000,
+        timeout,
         readOnly = false,
         pick,
       } = /** @type {{info?: ReturnType<typeof details>, canProceed?: () => boolean, replace?: boolean, timeout?: number, readOnly?: boolean, pick?: (labels: string[], observation?: {query: string}) => string | null}} */ ({}),
@@ -737,9 +790,7 @@ export function initializeLegacySelectControls() {
         if (!replace) return null;
       }
       function offered(options, query) {
-        const available = options.filter(
-            (option) => enabled(option) && visible(option),
-          ),
+        const available = options.filter(availableOption),
           labels = available.map((option) => text(option.textContent));
         const unambiguous =
           labels.every(Boolean) &&
@@ -775,11 +826,20 @@ export function initializeLegacySelectControls() {
         );
         if (selected) return select(op, selected);
       }
-      const options = await observe(op, answer);
-      if (!op.current()) return null;
-      const selected = offered(options, answer);
-      if (readOnly) return op.entry.options;
-      return selected ? select(op, selected) : null;
+      let committed = null;
+      try {
+        const options = await observe(op, answer);
+        if (!op.current()) return null;
+        const selected = offered(options, answer);
+        if (readOnly) return op.entry.options;
+        if (selected) committed = await select(op, selected);
+        return committed;
+      } finally {
+        // A probe only needs the popup to stay open when it has choices
+        // to reuse. An empty probe would otherwise hide sibling questions.
+        if (!committed && (!readOnly || !op.entry.options?.length))
+          dismissSearch(op);
+      }
     }
 
     async function chooseOptions(node, pick, { query = "", ...options } = {}) {
@@ -792,8 +852,32 @@ export function initializeLegacySelectControls() {
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       const info = details(node);
-      if (!info) return [];
+      if (!info || !JobsPageActions.live(canProceed)) return [];
       if (value(node)) return cachedOptions(node) || [];
+      // The responsive select shares this widget's choices. Read it without
+      // opening competing menus. Writes still use the live desktop list.
+      if (info.kind === "pinpoint" && info.box.matches(".react-select")) {
+        const mirror = info.box.nextElementSibling;
+        if (mirror?.matches("select.hide-at-sm-block") && !mirror.disabled) {
+          const labels = [...mirror.options]
+            .filter((o) => o.value && enabled(o))
+            .map((o) => text(o.textContent));
+          if (
+            labels.length &&
+            labels.every(Boolean) &&
+            new Set(labels.map(normal)).size === labels.length
+          ) {
+            const options = labels.map((label) => ({ value: label, label }));
+            Object.assign(record(node), {
+              options,
+              box: info.box,
+              question: label(node, info),
+              url: node.ownerDocument.location.href,
+            });
+            return options;
+          }
+        }
+      }
       const query = context.answer || "";
       if (
         !["pinpoint", "rippling-legacy", "rippling-search"].includes(
@@ -806,7 +890,7 @@ export function initializeLegacySelectControls() {
         (await run(node, query, {
           readOnly: true,
           canProceed,
-          timeout: context.timeout ?? 3000,
+          timeout: context.timeout,
         })) || []
       );
     }

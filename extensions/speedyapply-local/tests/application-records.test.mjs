@@ -35,7 +35,10 @@ function guardFixture(local = {}, options = {}) {
     tabs: {
       sendMessage: async (tabId, message, target) => {
         options.checks?.push(target.documentId);
-        return { active: true, url: options.liveUrl || url };
+        return {
+          active: true,
+          url: options.pages?.[tabId] || options.liveUrl || url,
+        };
       },
     },
   };
@@ -51,11 +54,12 @@ function guardFixture(local = {}, options = {}) {
       },
     },
     JobsSync: {
-      removalPending: async () => false,
-      resolveJob: async () =>
-        options.prior === undefined
-          ? { matched: false, application: null }
-          : options.prior,
+      resolveJob:
+        options.resolveJob ??
+        (async () =>
+          options.prior === undefined
+            ? { state: "unmatched", application: null }
+            : options.prior),
       record: async (app, source) => {
         if (recordFails) throw Error("Event outbox unavailable");
         events.push({ app, source });
@@ -77,6 +81,7 @@ function guardFixture(local = {}, options = {}) {
     local,
     events,
     request,
+    key: context.JobsJobMatch.key,
     sender,
     writeFails: (value) => (writeFails = value),
     recordFails: (value) => (recordFails = value),
@@ -99,10 +104,9 @@ test("preparing a submit creates protection but no executed event; duplicate tab
     /待核实/,
   );
   const restarted = guardFixture(h.local);
-  assert.match(
-    (await restarted.request("jobs:submission-prepare")).error,
-    /待核实/,
-  );
+  const retry = await restarted.request("jobs:submission-prepare");
+  assert.match(retry.error, /待核实/);
+  assert.equal(retry.code, "submission_pending");
   assert.equal(restarted.events.length, 0);
 });
 test("a History API move to another company path is confirmed by the sending document", async () => {
@@ -139,6 +143,84 @@ test("simultaneous submit contenders produce one recoverable guard", async () =>
   assert.equal(results.filter((row) => row.data?.id).length, 1);
   assert.equal(Object.keys(h.local.jobsSubmissionGuardsV1).length, 1);
 });
+test("a slow job check lets other tabs prepare but cannot overwrite their guards or admit a verified alias", async () => {
+  const held = Promise.withResolvers();
+  const alias = url.replace("/example/", "/organization/");
+  const other = url.replace("0001/application", "0002/application");
+  const pages = { 1: url, 2: other, 3: alias };
+  const h = guardFixture(
+    {},
+    {
+      pages,
+      resolveJob: async (page) => {
+        if (page === url) await held.promise;
+        return {
+          state: "matched",
+          identity_job_keys:
+            page === other ? [h.key(page)] : [url, alias].map(h.key),
+        };
+      },
+    },
+  );
+  const prepare = (id) =>
+    h.request(
+      "jobs:submission-prepare",
+      { url: pages[id] },
+      {
+        ...h.sender,
+        url: pages[id],
+        tab: { id },
+        documentId: "doc-" + id,
+      },
+    );
+  const pending = Promise.all([1, 2, 3].map(prepare));
+  await new Promise(setImmediate);
+  const beforeRelease = structuredClone(h.local.jobsSubmissionGuardsV1);
+  held.resolve();
+  const [slow, independent, verified] = await pending;
+  assert.equal(beforeRelease?.[h.key(other)]?.id, independent.data.id);
+  assert.equal(beforeRelease?.[h.key(alias)]?.id, verified.data.id);
+  assert.equal(slow.code, "submission_pending");
+  assert.deepEqual(h.local.jobsSubmissionGuardsV1, beforeRelease);
+  assert.equal(h.events.length, 0);
+});
+test("a verified alias remains protected across restart even if a later response lacks the other key", async () => {
+  const alias = url.replace("/example/", "/organization/");
+  const h = guardFixture(
+    {},
+    {
+      resolveJob: async () => ({
+        state: "matched",
+        identity_job_keys: [url, alias].map(h.key),
+      }),
+    },
+  );
+  assert((await h.request("jobs:submission-prepare")).data.id);
+  const other = guardFixture(h.local, { createdUrl: alias, liveUrl: alias });
+  assert.equal(
+    (await other.request("jobs:submission-prepare", { url: alias })).code,
+    "submission_pending",
+  );
+  assert.equal(Object.keys(h.local.jobsSubmissionGuardsV1).length, 1);
+});
+
+test("a document or Profile replaced during remote identity lookup cannot leave a preparation", async () => {
+  for (const change of [
+    { liveUrl: url.replace("0001/application", "0002/application") },
+    { profileInvalid: true },
+  ]) {
+    const options = {
+      resolveJob: async () => {
+        Object.assign(options, change);
+        return { state: "unmatched" };
+      },
+    };
+    const h = guardFixture({}, options);
+    assert.match((await h.request("jobs:submission-prepare")).error, /changed/);
+    assert.equal(h.local.jobsSubmissionGuardsV1, undefined);
+  }
+});
+
 test("attempt and validation error use distinct event IDs; no preparation is misreported as an attempt", async () => {
   const h = guardFixture(),
     id = (await h.request("jobs:submission-prepare")).data.id;
@@ -147,8 +229,11 @@ test("attempt and validation error use distinct event IDs; no preparation is mis
     /No executed/,
   );
   assert.equal(h.events.length, 0);
-  assert((await h.request("jobs:submission-attempted", { id })).data.ok);
-  assert((await h.request("jobs:submission-validation-error", { id })).data.ok);
+  const replies = await Promise.all([
+    h.request("jobs:submission-attempted", { id }),
+    h.request("jobs:submission-validation-error", { id }),
+  ]);
+  assert(replies.every((r) => r.data.ok));
   assert.deepEqual(
     h.events.map((row) => row.source.proof),
     ["submit_attempt", "submit_validation_error"],
@@ -178,43 +263,23 @@ test("event or storage failure cannot clear a guard or enable replay", async () 
   assert.equal(unavailable.events.length, 0);
 });
 test("a replaced document, changed Profile and foreign sender cannot prepare or acknowledge a submit", async () => {
-  assert.match(
-    (
-      await guardFixture(
-        {},
-        { liveUrl: "https://jobs.ashbyhq.com/other/job" },
-      ).request("jobs:submission-prepare")
-    ).error,
-    /changed/,
-  );
-  assert.match(
-    (
-      await guardFixture({}, { profileInvalid: true }).request(
-        "jobs:submission-prepare",
-      )
-    ).error,
-    /Profile changed/,
-  );
+  for (const [options, reason] of [
+    [{ liveUrl: "https://jobs.ashbyhq.com/other/job" }, /changed/],
+    [{ profileInvalid: true }, /Profile changed/],
+  ]) {
+    const h = guardFixture({}, options);
+    assert.match((await h.request("jobs:submission-prepare")).error, reason);
+  }
   const h = guardFixture();
+  const foreign = { ...h.sender, id: "foreign" };
   assert.match(
-    (
-      await h.request(
-        "jobs:submission-prepare",
-        {},
-        { ...h.sender, id: "foreign" },
-      )
-    ).error,
+    (await h.request("jobs:submission-prepare", {}, foreign)).error,
     /document required/,
   );
   const id = (await h.request("jobs:submission-prepare")).data.id;
+  const replacement = { ...h.sender, documentId: "replacement" };
   assert.match(
-    (
-      await h.request(
-        "jobs:submission-attempted",
-        { id },
-        { ...h.sender, documentId: "replacement" },
-      )
-    ).error,
+    (await h.request("jobs:submission-attempted", { id }, replacement)).error,
     /guard changed/,
   );
   assert.equal(h.events.length, 0);
@@ -292,26 +357,9 @@ test("native worker preserves phase proof and reports event persistence failure 
   );
 });
 
-test("server-owned attempts and unavailable history both prevent a fresh local submit", async () => {
-  assert.match(
-    (
-      await guardFixture(
-        {},
-        {
-          prior: {
-            matched: true,
-            application: { submitted: true, confirmed: false },
-          },
-        },
-      ).request("jobs:submission-prepare")
-    ).error,
-    /已有提交记录/,
-  );
-  assert.match(
-    (await guardFixture({}, { prior: null }).request("jobs:submission-prepare"))
-      .error,
-    /无法核对/,
-  );
+test("unavailable history prevents a fresh local submit", async () => {
+  const h = guardFixture({}, { prior: null });
+  assert.match((await h.request("jobs:submission-prepare")).error, /无法核对/);
 });
 
 for (const confirmed of [false, true])
@@ -319,10 +367,14 @@ for (const confirmed of [false, true])
     const h = guardFixture(
       {},
       {
-        prior: { matched: true, application: { submitted: true, confirmed } },
+        prior: {
+          state: "matched",
+          application: { submitted: true, confirmed },
+        },
       },
     );
     const reply = await h.request("jobs:submission-prepare");
+    assert.match(reply.error, /已有提交记录/);
     assert.equal(
       reply.code,
       confirmed ? "submission_confirmed" : "submission_pending",
@@ -331,17 +383,6 @@ for (const confirmed of [false, true])
     assert.equal(h.events.length, 0);
     assert.equal(h.local.jobsSubmissionGuardsV1, undefined);
   });
-
-test("a retained local guard reports an unconfirmed stop after restart", async () => {
-  const h = guardFixture();
-  await h.request("jobs:submission-prepare");
-  const restarted = guardFixture(h.local);
-  assert.equal(
-    (await restarted.request("jobs:submission-prepare")).code,
-    "submission_pending",
-  );
-  assert.equal(restarted.events.length, 0);
-});
 
 test("a manual child intent is durable before outbox failure and retains its identity on worker retry", async () => {
   const h = guardFixture(),

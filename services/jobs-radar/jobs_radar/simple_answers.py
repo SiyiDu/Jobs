@@ -70,7 +70,7 @@ class SimpleAnswers:
         job['additionalContext']=stable_context
         readable = render_profile(profile,date.fromisoformat(today)); answers = {}; pending = []
         usage = {'fieldCount':len(fields),'cacheHits':0,'modelFields':0,'modelCalls':0}
-        exact = {f['fieldId']:memory.exact(f, with_capture=True) for f in fields}
+        exact = await database(memory.matches, fields)
         differences = (await database(answer_changes.differences, self.profiles, pid, version, profile, exact)
                        if confirm_stale and any(a and a['stale'] for a in exact.values()) else {})
         rid = str(uuid.uuid4()); failures = []
@@ -98,13 +98,15 @@ class SimpleAnswers:
                             **({'savedKey':saved['savedKey']} if 'savedKey' in saved else {})} if review else {})}
                         continue
                 unsaved.append(field)
-            found = await database(cache.lookup,[(f,job,memory.fingerprint(f)) for f in unsaved]) if unsaved else {}
+            fingerprints = await database(memory.fingerprints, exact) if unsaved else {}
+            found = await database(cache.lookup,[(f,job,fingerprints[f['fieldId']]) for f in unsaved]) if unsaved else {}
             for field in unsaved:
                 cached = found.get(field['fieldId'])
                 if cached and not (cached.get('signingDate') and cached['value'] != today):
                     answers[field['fieldId']] = {**cached,'binding':{'profileId':pid,'profileVersion':version,'field':field}}
                     usage['cacheHits'] += 1
                 else: pending.append(field)
+            return fingerprints
         async def chinese(active, decision_rows):
             # A new client requests missing wording only for the review it shows.
             # Older clients still receive unresolved required choices in Chinese.
@@ -136,13 +138,13 @@ class SimpleAnswers:
                     if hint: row['translationHint'] = hint
         async def run(active):
             decision_rows = {}
-            await prepare(active)
+            fingerprints = await prepare(active)
             add('preparationMs',time.monotonic()-started)
             if pending:
                 decided = [f for f in pending if decision_answers.eligible(f)]
                 modeled = [f for f in pending if not decision_answers.eligible(f)]
                 kinds = await database(question_tree.asked_types_active,self.store)
-                shared = {'profile':readable,'pastAnswers':memory.candidates(pending,kinds),'job':{**context, 'applicationHistory':job['applicationHistory']},
+                shared = {'profile':readable,'pastAnswers':await database(memory.candidates,pending,kinds),'job':{**context, 'applicationHistory':job['applicationHistory']},
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
                 if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))
                 def unavailable(field, failure):
@@ -159,9 +161,9 @@ class SimpleAnswers:
                             failure = 'answer_missing'
                         except (httpx.HTTPError,ValueError,KeyError,TypeError) as error:
                             failures.append(record_failure(error,rid,'simple'))
+                    sources = readable + '\n'.join(r['answer'] for r in shared['pastAnswers'])
+                    dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                     for field in modeled:
-                        sources = readable + '\n'.join(r['answer'] for r in shared['pastAnswers'])
-                        dates = set(re.findall(r'\b\d{4}-\d{2}-\d{2}\b',sources))
                         raw = generated.get(field['fieldId'])
                         answers[field['fieldId']] = ai_answers.checked(raw,field,pid,version,dates,today) if raw else unavailable(field,failure)
                 async def decide():
@@ -193,11 +195,11 @@ class SimpleAnswers:
                         if DECLARATION_TYPES.get(recognized.get(f['fieldId'], {}).get('type')) in enabled:
                             answers[f['fieldId']] = result(f, pid, version, 'answer', True, source='profile',
                                 answerZh='同意', reasonZh='已按当前资料中的申请条款偏好作答', jobSpecific=True)
-                await bookkeeping(cache.store_entries,[cache.entry(f,job,answers[f['fieldId']],memory.fingerprint(f)) for f in pending])
+                await bookkeeping(cache.store_entries,[cache.entry(f,job,answers[f['fieldId']],fingerprints[f['fieldId']]) for f in pending])
             # Review references belong to this request, never to the answer cache.
             # Keep the final saved-answer check after any legacy translation wait.
             await chinese(active, decision_rows)
-            outdated = set(await database(memory.outdated,fields))
+            outdated = set(await database(memory.outdated,fields,exact,fingerprints))
             for field in fields:
                 if field['fieldId'] in outdated:
                     answers[field['fieldId']] = result(field,pid,version,interruptionReason='saved_answer_changed',

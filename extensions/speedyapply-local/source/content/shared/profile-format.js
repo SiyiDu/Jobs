@@ -19,10 +19,6 @@ export function jobsFormatHistoryDate(value, pattern = "yyyy-MM-dd") {
 export function jobsFormatToday(pattern = "MM/dd/yyyy") {
   return format(new Date(), pattern);
 }
-export function jobsIsProfileMonthInPast(value) {
-  const [year, month] = value.split("-");
-  return new Date(Number(year), Number(month) - 1) < new Date();
-}
 export function jobsProfileWebsiteEntries(websites) {
   return [
     { name: "LinkedIn", url: websites.linkedin },

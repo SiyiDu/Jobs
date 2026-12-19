@@ -193,36 +193,38 @@ def test_a_provider_failure_stores_nothing(tmp_path):
     assert stored(store) == {}
 
 
-def test_ranking_counts_the_summed_target_probability_and_shows_the_chosen_category(tmp_path):
+def test_ranking_and_display_use_the_selected_category_even_with_mixed_probabilities(tmp_path):
     store = seed(tmp_path, ['Ledgerly', 'Spread Co', 'Mostly Banking', 'Modelworks', 'Northwind Tools'], title='Software Engineer, New Grad')
     with store.connect(True) as c:
         c.execute("INSERT INTO decisions VALUES('title_level',?,?,'new_grad',0.99,0)", (title_levels.POLICY, 'Software Engineer, New Grad'))
     answers = {
         # Chosen with less than the title-level threshold; still a target company.
         'Ledgerly': {'fintech_payments': 0.83, 'traditional_banking': 0.17},
-        # Chosen outside the targets, yet leaning toward them.
-        'Spread Co': {'enterprise_software': 0.65, 'consumer_internet': 0.2, 'quant_trading': 0.15},
+        # A non-target company stays outside even with substantial probability in target categories.
+        'Spread Co': {'chips_compute': 0.65, 'consumer_internet': 0.2, 'quant_trading': 0.15},
+        'Northwind Tools': 'enterprise_software',
         'Mostly Banking': {'traditional_banking': 0.8, 'fintech_payments': 0.2},
         'Modelworks': {'ai_products_infrastructure': 0.9, 'enterprise_software': 0.1},
     }
     with provider(answers) as client:
         company_directions.read(store, client, max_batches=5)
     rows = board_rows(store)
-    assert {row['company'] for row in rows[:3]} == {'Ledgerly', 'Spread Co', 'Modelworks'} and {row['tier'] for row in rows[:3]} == {1}
-    assert {row['company'] for row in rows[3:]} == {'Mostly Banking', 'Northwind Tools'} and {row['tier'] for row in rows[3:]} == {2}
+    assert {row['company'] for row in rows[:4]} == {'Ledgerly', 'Mostly Banking', 'Modelworks', 'Northwind Tools'}
+    assert {row['tier'] for row in rows[:4]} == {1}
+    assert [(row['company'], row['tier']) for row in rows[4:]] == [('Spread Co', 2)]
     shown = {row['company']: row['company_direction'] for row in rows}
     assert shown['Ledgerly'] == {'direction': 'fintech_payments', 'label': '金融科技或支付', 'target': True, 'ai': False, 'set_by': 'model'}
-    assert shown['Spread Co']['label'] == '企业软件' and shown['Spread Co']['target'] is True
-    assert shown['Mostly Banking']['target'] is False
+    assert shown['Spread Co']['direction'] == 'chips_compute' and shown['Spread Co']['target'] is False
+    assert shown['Mostly Banking']['target'] is True
 
 
-def test_a_junior_title_ranks_in_the_third_tier(tmp_path):
+def test_a_junior_title_alone_stays_in_the_second_tier(tmp_path):
     store = seed(tmp_path, [('Ledgerly', 'Software Engineer I'), ('Ledgerly', 'Software Engineer, New Grad')])
     with store.connect(True) as c:
         c.executemany("INSERT INTO decisions VALUES('title_level',?,?,?,0.99,0)",
                       [(title_levels.POLICY, 'Software Engineer I', 'junior'), (title_levels.POLICY, 'Software Engineer, New Grad', 'new_grad')])
     set_direction(store, 'Ledgerly', 'fintech_payments', 0)
-    assert {row['title']: row['tier'] for row in board_rows(store)} == {'Software Engineer, New Grad': 1, 'Software Engineer I': 3}
+    assert {row['title']: row['tier'] for row in board_rows(store)} == {'Software Engineer, New Grad': 1, 'Software Engineer I': 2}
 
 
 def application(company, days_ago, url):

@@ -1,5 +1,7 @@
+import { autoCloseApplication } from "../src/custom/auto-close-background.js";
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { applicationSender } from "../src/custom/application-sender.js";
+import { avatureAccountPage } from "../src/custom/avature-site.js";
 import { icimsFormJobUrl } from "../src/custom/public-job-url.js";
 import { icimsIformStep } from "../src/custom/icims-progress.js";
 import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
@@ -57,6 +59,31 @@ export async function handle(message, sender) {
   sender = await applicationSender(sender);
   if (!sender) throw Error("Application tab required");
   const id = sender.tab.id;
+  // At a top-level navigation the message can still carry the previous
+  // tab snapshot. Refresh only from Chrome, never from message.documentUrl.
+  if (
+    [
+      "getAutofillConfig",
+      "jobs:sign-in-memory",
+      "jobs:sign-in-attempt",
+    ].includes(message.type) &&
+    sender.frameId === 0 &&
+    sender.documentId &&
+    avatureAccountPage(sender.url) &&
+    !canReadAccount(sender)
+  ) {
+    const tab = await chrome.tabs.get(id);
+    if (canReadAccount({ ...sender, tab })) {
+      const live = await chrome.tabs
+        .sendMessage(
+          id,
+          { type: "jobs:document-check" },
+          { documentId: sender.documentId },
+        )
+        .catch(() => null);
+      if (live?.url === tab.url) sender = { ...sender, tab };
+    }
+  }
   if (message.type === "jobs:icims-iform-step") return icimsIformStep(sender);
   if (
     [
@@ -90,6 +117,12 @@ export async function handle(message, sender) {
       page.url,
       message.action,
       message.entryTarget,
+      undefined,
+      (message.action === "enter" || message.form === true) &&
+        sender.frameId === 0 &&
+        !!sender.documentId &&
+        sender.url === page.url &&
+        (!sender.documentLifecycle || sender.documentLifecycle === "active"),
     );
     return result;
   }
@@ -98,7 +131,9 @@ export async function handle(message, sender) {
   if (message.type === "jobs:sign-in-attempt")
     return handleSignInAttempt(message, sender);
   if (message.type === "jobs:applied-status-observed")
-    return recordAppliedStatus(message, sender);
+    return recordAppliedStatus(message, sender, {
+      queueOnly: !!(await autoCloseApplication(id, message.url)),
+    });
   if (message.type === "jobs:submitted-notice-observed")
     return recordSubmittedNotice(message, sender);
   if (message.type === "jobs:job-title-observed")
@@ -134,11 +169,13 @@ export async function handle(message, sender) {
       ...(accountAllowed ? data.autofillAccount : {}),
     };
     // Reading local settings must not prepare and synchronize a filling run.
-    // Only Profile-derived account email needs resolution before account entry.
+    // Profile-derived email and the login/registration choice both need
+    // the posting's Profile before the application form starts.
     const bound = hosted
       ? hostedSource &&
         (await JobsTabProfiles.ensure(sender, false, hostedSource))
-      : account.useProfileEmail
+      : account.useProfileEmail ||
+          (accountAllowed && avatureAccountPage(sender.url))
         ? await JobsTabProfiles.ensure(sender, false)
         : await JobsTabProfiles.selected(id);
     if (hosted)
@@ -216,7 +253,7 @@ export async function handle(message, sender) {
   if (message.type === "saveApplication") {
     const embedded = await embeddedPosting(sender);
     const bound = await JobsTabProfiles.ensure(sender, false);
-    await JobsSync.record(
+    const receiptSaved = await JobsSync.record(
       {
         status: "applied",
         // A receipt may have no posting title. Keep the server's existing
@@ -242,7 +279,7 @@ export async function handle(message, sender) {
         resumeSha256: bound?.resumeRef,
       },
     );
-    return { ok: true };
+    return { ok: true, receiptSaved };
   }
   if (message.type === "jobs:application-status") {
     const jobUrl = (await linkedReceiptSource(id, message.url)) || message.url;

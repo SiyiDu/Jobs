@@ -53,7 +53,12 @@ const dependencies = {
     "stable-value.js",
   ],
   "account-observation.js": ["operator-state.js"],
-  "account-step.js": ["account-observation.js", "sign-in-scope.js"],
+  "account-step.js": [
+    "account-observation.js",
+    "sign-in-scope.js",
+    "account-run.js",
+    "page-answer.js",
+  ],
   "application-steps.js": ["../../source/content/shared/account-step.js"],
   "diagnostics-ui.js": ["history-event-metrics.js", "diagnostics-view.jsx"],
   "review-presenter.js": ["operator-state.js", "page-review.js"],

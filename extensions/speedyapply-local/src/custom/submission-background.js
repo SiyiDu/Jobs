@@ -9,30 +9,45 @@ export function initializeSubmissionBackground() {
   initialized = true;
   (() => {
     const KEY = "jobsSubmissionGuardsV1";
-    let serial = Promise.resolve();
+    // Keep each posting's attempts and validation in arrival order. Only the
+    // journal read-modify-write is shared across otherwise independent checks.
+    const pending = new Map();
+    function serial(key, work) {
+      const task = (pending.get(key) || Promise.resolve()).then(work, work);
+      pending.set(key, task);
+      return task.finally(() => {
+        if (pending.get(key) === task) pending.delete(key);
+      });
+    }
+    const read = async () => (await chrome.storage.local.get(KEY))[KEY] || {};
+    const duplicate = (message, confirmed = false) =>
+      Object.assign(Error(message), {
+        code: confirmed ? "submission_confirmed" : "submission_pending",
+      });
+    const protectedJob = () =>
+      duplicate("此岗位已有提交保护记录，结果待核实，不能再次自动提交");
+    const checkDocument = (sender) =>
+      chrome.tabs.sendMessage(
+        sender.tab.id,
+        { type: "jobs:document-check" },
+        { documentId: sender.documentId },
+      );
     // History API transitions (Ashby moving /company/job to /org-id/job)
     // keep sender.url at the URL the document was created with. Only the exact
     // sending document can report the live location it claims.
     async function sameDocumentUrl(sender, url) {
       if (JobsJobMatch.same(sender.url, url)) return true;
-      const live = await chrome.tabs
-        .sendMessage(
-          sender.tab.id,
-          { type: "jobs:document-check" },
-          { documentId: sender.documentId },
-        )
-        .catch(() => null);
+      const live = await checkDocument(sender).catch(() => null);
       return JobsJobMatch.same(live?.url, url);
     }
-    async function handle(message, sender) {
-      const epoch = JobsPrivateSession.epoch;
+    async function handle(message, sender, key, epoch) {
+      JobsPrivateSession.assertCurrent(epoch);
       sender = await applicationSender(sender);
       if (!sender?.documentId || !sender.url.startsWith("https://"))
         throw Error("Application document required");
-      const key = JobsJobMatch.key(message.url);
       if (!key || !(await sameDocumentUrl(sender, message.url)))
         throw Error("Application identity unavailable");
-      const state = (await chrome.storage.local.get(KEY))[KEY] || {},
+      const state = await read(),
         observed = message.type === "jobs:submission-observed",
         storageKey =
           JobsJobMatch.storedKeys(state, [key]).find(
@@ -43,60 +58,60 @@ export function initializeSubmissionBackground() {
         root = state[storageKey],
         child = !!root && root.documentId !== sender.documentId;
       let old = child ? root.observed?.[sender.documentId] : root;
-      const persist = async (row) => {
-        // A later manual click has its own document/Profile identity. Keep the
-        // original automatic guard intact so it can never authorize a retry.
-        state[storageKey] = child
-          ? {
-              ...root,
-              observed: { ...root.observed, [sender.documentId]: row },
-            }
-          : row;
-        await chrome.storage.local.set({ [KEY]: state });
-      };
+      const persist = (row, match = undefined) =>
+        serial(KEY, async () => {
+          const latest = await read();
+          JobsPrivateSession.assertCurrent(epoch);
+          if (match) {
+            // Another posting can have committed under a server-verified alias
+            // while this tab was waiting. A manual click has already happened.
+            const identities = JobsJobMatch.verifiedKeys(
+              key,
+              match.identity_job_keys,
+            );
+            if (
+              JobsJobMatch.storedKeys(latest, identities).length ||
+              Object.values(latest).some((guard) =>
+                guard.aliases?.some((alias) => identities.includes(alias)),
+              )
+            )
+              throw protectedJob();
+            // Future responses may cover only a subset of verified posting keys.
+            if (identities.length > 1)
+              row.aliases = identities.filter((id) => id !== key);
+            if (match.application?.submitted)
+              throw duplicate(
+                "此岗位已有提交记录，不能重复自动提交",
+                match.application.confirmed,
+              );
+          }
+          latest[storageKey] = child
+            ? {
+                ...root,
+                observed: { ...root.observed, [sender.documentId]: row },
+              }
+            : row;
+          await chrome.storage.local.set({ [KEY]: latest });
+          JobsPrivateSession.assertCurrent(epoch);
+        });
       if (message.type === "jobs:submission-prepare" || (observed && !old)) {
-        if (!observed && root)
-          throw Object.assign(
-            Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交"),
-            { code: "submission_pending" },
-          );
+        if (!observed && root) throw protectedJob();
         if (observed && message.validationError)
           throw Error("No executed submission attempt");
-        const live = await chrome.tabs.sendMessage(
-          sender.tab.id,
-          { type: "jobs:document-check" },
-          { documentId: sender.documentId },
-        );
+        const live = await checkDocument(sender);
         if (!live?.active || !JobsJobMatch.same(live.url, message.url))
           throw Error("Application document changed");
+        const match = observed
+          ? null
+          : await JobsSync.resolveJob(live.url, undefined, { fresh: true });
+        if (!observed && !["matched", "unmatched"].includes(match?.state))
+          throw Error("无法核对既有投递记录，暂不提交");
         const bound = await JobsTabProfiles.verify(sender);
         if (!observed) {
-          const application = await JobsSync.resolveJob(live.url, undefined, {
-            fresh: true,
-          });
-          if (!application) throw Error("无法核对既有投递记录，暂不提交");
-          // Only the fresh service response can relate existing raw-key journals.
-          // An observed manual click already happened; retain its attempt evidence.
-          if (
-            application.removal?.removed ||
-            (await JobsSync.removalPending(
-              live.url,
-              application.identity_job_keys,
-            ))
-          )
-            throw Error("岗位已停止并请求移除，暂不提交");
-          const identities = application.identity_job_keys ?? [key];
-          if (JobsJobMatch.storedKeys(state, identities).length)
-            throw Object.assign(
-              Error("此岗位已有提交保护记录，结果待核实，不能再次自动提交"),
-              { code: "submission_pending" },
-            );
-          if (application.application?.submitted)
-            throw Object.assign(Error("此岗位已有提交记录，不能重复自动提交"), {
-              code: application.application.confirmed
-                ? "submission_confirmed"
-                : "submission_pending",
-            });
+          if (!bound?.id) throw Error("Submission Profile changed");
+          const current = await checkDocument(sender);
+          if (!current?.active || !JobsJobMatch.same(current.url, message.url))
+            throw Error("Application document changed");
         }
         JobsPrivateSession.assertCurrent(epoch);
         const row = {
@@ -111,7 +126,7 @@ export function initializeSubmissionBackground() {
           resumeName: bound?.profile?.resumeData?.fileName,
           resumeSha256: bound?.resumeRef,
         };
-        await persist(row);
+        await persist(row, match);
         if (!observed) return { id: row.id };
         old = row;
       }
@@ -172,11 +187,9 @@ export function initializeSubmissionBackground() {
         ].includes(message?.type)
       )
         return;
-      const task = serial.then(() => handle(message, sender));
-      serial = task.then(
-        () => {},
-        () => {},
-      );
+      const key = JobsJobMatch.key(message.url);
+      const epoch = JobsPrivateSession.epoch;
+      const task = serial(key, () => handle(message, sender, key, epoch));
       task.then(
         (data) => reply({ data }),
         (error) => reply({ error: error.message, code: error.code }),

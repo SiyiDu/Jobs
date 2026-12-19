@@ -13,9 +13,12 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { captureCorpusPage } from "./corpus-content.js";
 import { JobsOperator } from "./operator-state.js";
+import { JobsPlatformConfig } from "./platform-config.js";
 import {
+  applicationDialogFieldId,
+  applicationDialogIssues,
   completionIssues,
-  completionIssueLabels,
+  completionIssueLabel,
   optionalBlank,
   verificationIssue,
 } from "./completion-issues.js";
@@ -121,6 +124,10 @@ export function initializeAiReview() {
       const held = JobsAnswerMemory?.scopeOf?.(node);
       return held === undefined ? !!item.globalChosen : held === "global";
     };
+    const inApplicationDialog = (own, event) =>
+      JobsPlatformConfig.applicationDialog?.(own.root)?.node.contains(
+        event.target,
+      );
     // Withdrawing the choice from an answer already saved for all companies.
     const withdrawnGlobal =
       "已改为只用于本公司；之前保存的通用回答请到网站「答过的题」删除";
@@ -239,16 +246,19 @@ export function initializeAiReview() {
       if (key && key === own.presented) return;
       own.presented = key;
       if (window === window.top)
-        JobsReviewPresenter.show(data, (action, id, payload) =>
-          action === "confirm"
-            ? confirmStep(payload)
-            : action === "answer"
-              ? answer(id, payload)
-              : action === "options"
-                ? options(id, payload)
-                : action === "translate"
-                  ? translateVisible(own, true)
-                  : own.locate(id),
+        JobsReviewPresenter.show(
+          data,
+          (action, id, payload) =>
+            action === "confirm"
+              ? confirmStep(payload)
+              : action === "answer"
+                ? answer(id, payload)
+                : action === "options"
+                  ? options(id, payload)
+                  : action === "translate"
+                    ? translateVisible(own, true)
+                    : own.locate(id),
+          (event) => inApplicationDialog(own, event),
         );
       else
         own.transport = own.transport
@@ -433,6 +443,16 @@ export function initializeAiReview() {
           if (record && !incomplete) filled++;
           const response = record?.response,
             unchanged = response === item.originalResponse;
+          // A failed choice may still show its old value after recovery.
+          // Only a changed, committed choice counts as a page correction.
+          const correctedChoice =
+            item.failure &&
+            record &&
+            !unchanged &&
+            !incomplete &&
+            JobsControlFields.choiceTypes.includes(row.public.type) &&
+            !item.reconfirm &&
+            !item.answerOrigin;
           item.responseChanged = !unchanged;
           // Read the committed website value, including widgets that signal a
           // change only by replacing a pill. Retire an error belonging to the
@@ -576,6 +596,9 @@ export function initializeAiReview() {
             ...(item.source === "saved" && item.needsConfirmation
               ? { savedAnswerConfirmation: true }
               : {}),
+            ...(item.source === "employment_review" && unchanged
+              ? { showReason: true }
+              : {}),
             // Only a value that was already there and then changed is news;
             // filling a blank or answering in this card is not. A withdrawn
             // all-companies answer the website still holds is named first.
@@ -616,7 +639,8 @@ export function initializeAiReview() {
               incomplete ||
               item.error ||
               (!record && !(item.omitted && !row.public.required)) ||
-              (!(item.reviewed || item.userAnswered) &&
+              (!correctedChoice &&
+                !(item.reviewed || item.userAnswered) &&
                 (item.needsConfirmation || !unchanged))
                 ? "pending"
                 : "ready",
@@ -633,7 +657,10 @@ export function initializeAiReview() {
               item.error ||
               (incomplete &&
                 !row.public.invalid &&
-                completionIssueLabels[row.public.completion]) ||
+                completionIssueLabel({
+                  reason: row.public.completion,
+                  why: JobsFormPipeline.outcome?.(row.node)?.reason,
+                })) ||
               "",
           });
         }
@@ -650,7 +677,8 @@ export function initializeAiReview() {
           });
         own.recovery.save(rows, own.items);
         // Confirmation waits for manual writes; whole-page validation still owns navigation.
-        own.canConfirm = !own.confirming && !!own.onConfirm;
+        const dialog = JobsPlatformConfig.applicationDialog?.(root);
+        own.canConfirm = !dialog && !own.confirming && !!own.onConfirm;
         if (own.hidden || !render) return rows;
         // Fields outside this card that still hold the page (a filled but
         // invalid control, a required blank) are named, so the person can see
@@ -690,8 +718,13 @@ export function initializeAiReview() {
           action: actionOf(own),
           canConfirm: own.canConfirm,
           blockers: [
+            ...applicationDialogIssues(dialog),
             ...(verificationPending ? [verificationIssue] : []),
-            ...completionIssues(rows, JobsControlFields.blocksCompletion),
+            ...completionIssues(
+              rows,
+              JobsControlFields.blocksCompletion,
+              JobsFormPipeline.outcome,
+            ),
           ],
           items,
           keyAnswers: keyAnswers(own, rows, items),
@@ -766,6 +799,10 @@ export function initializeAiReview() {
           return { error: "这份补答已过期，请检查当前页面。" };
         if (id === verificationIssue.fieldId)
           return locateField({ node: pendingVerificationWidget(root) });
+        if (id === applicationDialogFieldId)
+          return locateField({
+            node: JobsPlatformConfig.applicationDialog?.(root)?.node,
+          });
         const rows = own.rows();
         const [node] = [...own.items].find(([, item]) => item.id === id) || [];
         const outside = own.presentation?.blockers?.some(
@@ -800,17 +837,43 @@ export function initializeAiReview() {
           ),
         );
       };
+      // Some components remove the selected option when they close. Ask
+      // only the affected component for its committed value. A query is not
+      // a selection, even when its text matches an available label.
+      const changed = new Set();
+      const currentReview = () =>
+        active === own &&
+        !own.hidden &&
+        !own.busy &&
+        !own.confirming &&
+        root.isConnected &&
+        location.href === own.url;
+      const readSelection = async (node) => {
+        if (
+          !currentReview() ||
+          !node.isConnected ||
+          node.getAttribute("aria-expanded") === "true"
+        )
+          return;
+        const api = JobsControlFields.component(node)?.api;
+        if (!api?.refresh) return;
+        const canProceed = () =>
+          currentReview() &&
+          node.isConnected &&
+          node.getAttribute("aria-expanded") !== "true" &&
+          affected(node);
+        await api.refresh(node, { canProceed });
+        if (canProceed()) own.refresh();
+      };
       const refresh = (event) => {
         // A card write mutates its control many times; its own completion
         // refreshes once instead of rescanning the form for every mutation.
-        if (
-          own.busy ||
-          (event && !affected(event.composedPath?.()[0] || event.target)) ||
-          queued
-        )
-          return;
-        if (event) {
-          const target = event.composedPath?.()[0] || event.target;
+        const target = event?.composedPath?.()[0] || event?.target;
+        if (own.busy || (event && !affected(target))) return;
+        if (target?.matches?.('[role="combobox"]')) changed.add(target);
+        else if (event?.type === "focusout") return;
+        if (queued) return;
+        if (event && event.type !== "focusout") {
           for (const item of own.items.values()) {
             if (
               item.members?.some(
@@ -827,11 +890,15 @@ export function initializeAiReview() {
         queued = true;
         queueMicrotask(() => {
           queued = false;
+          const controls = [...changed];
+          changed.clear();
           if (active === own) own.refresh();
+          for (const node of controls) void readSelection(node).catch(() => {});
         });
       };
       document.addEventListener("input", refresh, true);
       document.addEventListener("change", refresh, true);
+      document.addEventListener("focusout", refresh, true);
       const stopVerification = watchHumanVerification(
         root,
         (state) => {
@@ -840,6 +907,10 @@ export function initializeAiReview() {
         },
         true,
       );
+      const stopDialog = JobsPlatformConfig.watchApplicationDialog?.(
+        root,
+        refresh,
+      );
       // A field's 以后所有公司都这样答 choice changed on another surface (beside
       // 生成回答, a confirmed answer): the card and console show it.
       const stopScope = JobsAnswerMemory?.onScopeChange?.((node) => {
@@ -847,6 +918,15 @@ export function initializeAiReview() {
       });
       // Workday can commit/remove a pill without an input/change event.
       const observer = new MutationObserver((records) => {
+        for (const { attributeName, target } of records)
+          if (
+            !own.busy &&
+            attributeName === "aria-expanded" &&
+            target instanceof Element &&
+            target.matches('[role="combobox"][aria-expanded="false"]') &&
+            affected(target)
+          )
+            changed.add(target);
         if (
           records.some((record) => {
             const target =
@@ -869,6 +949,7 @@ export function initializeAiReview() {
         attributeFilter: [
           "aria-invalid",
           "aria-checked",
+          "aria-pressed",
           "aria-expanded",
           "aria-selected",
           "aria-hidden",
@@ -879,10 +960,12 @@ export function initializeAiReview() {
       own.dispose = () => {
         own.recovery.clear();
         stopVerification();
+        stopDialog?.();
         observer.disconnect();
         stopScope?.();
         document.removeEventListener("input", refresh, true);
         document.removeEventListener("change", refresh, true);
+        document.removeEventListener("focusout", refresh, true);
         for (const node of own.items.keys())
           node.removeAttribute("data-jobs-ai-review");
         if (active === own) active = null;
@@ -1125,7 +1208,13 @@ export function initializeAiReview() {
     }
     async function confirm({ canProceed = () => true, step = undefined } = {}) {
       const own = active;
-      if (!own || own.confirming || !own.onConfirm) return false;
+      if (
+        !own ||
+        own.confirming ||
+        !own.onConfirm ||
+        JobsPlatformConfig.applicationDialog?.(own.root)
+      )
+        return false;
       own.confirmationError = "";
       own.stepChanged = "";
       own.confirming = own.draining = true;
@@ -1134,7 +1223,13 @@ export function initializeAiReview() {
         // Answers already chosen in the card land before confirmation.
         await own.writes;
         own.draining = false;
-        if (active !== own || own.busy || !own.onConfirm) return false;
+        if (
+          active !== own ||
+          own.busy ||
+          !own.onConfirm ||
+          JobsPlatformConfig.applicationDialog?.(own.root)
+        )
+          return false;
         if (!canProceed()) throw Error("补答命令已过期或页面已变化");
         own.refresh(false, false);
         own.busy = true;
@@ -1207,7 +1302,8 @@ export function initializeAiReview() {
       if (
         !active ||
         (event.type === "click" &&
-          !JobsControlFields.continuation(event.target))
+          !JobsControlFields.continuation(event.target)) ||
+        inApplicationDialog(active, event)
       )
         return;
       event.preventDefault();
@@ -1295,7 +1391,7 @@ export function initializeAiReview() {
         const rows = own.refresh(false, false);
         return {
           id: own.id,
-          ready: !own.busy && !!own.onConfirm,
+          ready: !own.busy && own.canConfirm,
           action: actionOf(own) || "fill",
           items: [...own.items]
             .filter(([, item]) => !item.inactiveBlank)

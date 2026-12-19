@@ -1,4 +1,6 @@
-import { Button } from "@heroui/react";
+import { useEffect, useState } from "react";
+import { Button, Input, Label, Modal, TextField } from "@heroui/react";
+import { api, type Kind } from "./job-board-model";
 import { useApplicationCounts } from "./application-counts";
 import { useWeeklyRemovals } from "./WeeklyRemovals";
 import { SummaryStrip } from "./SummaryStrip";
@@ -43,4 +45,84 @@ export function BoardSummary({
       ]}
     />
   );
+}
+
+type Week = {
+  unique: number;
+  source_rows: number;
+  destinations: Record<string, number>;
+  tiers: number[];
+  analysis: Record<string, number>;
+  third_reasons: Record<string, number>;
+  sources: Record<string, number>;
+  health: { stream: string; stale: boolean; last_success: number | null }[];
+  oldest_pending: number | null;
+};
+const breakdown = (rows: Record<string, number>) => Object.entries(rows)
+  .sort((a,b) => b[1] - a[1]).map(([k,n]) => k + " " + n).join(" · ") || "无";
+const when = (time: number) => new Date(time * 1000).toLocaleString("zh-CN");
+
+export function WeeklySummary({ kind, place, onChange }: {
+  kind: Kind;
+  place: string;
+  onChange: (location: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [location, setLocation] = useState(place);
+  const [data, setData] = useState<Week | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const request = new AbortController();
+    setFailed(false);
+    setData(null);
+    api("/api/jobs?view=week&kind=" + kind, { signal: request.signal })
+      .then(value => { if (!request.signal.aborted) setData(value); })
+      .catch(() => { if (!request.signal.aborted) setFailed(true); });
+    return () => request.abort();
+  }, [open, kind]);
+  return <>
+    <Button size="sm" variant="secondary" aria-label="近七天概览" onPress={() => { setLocation(place); setOpen(true); }}>
+      近 7 天概览
+    </Button>
+    <Modal.Backdrop isOpen={open} onOpenChange={setOpen}>
+      <Modal.Container scroll="inside">
+        <Modal.Dialog>
+          <Modal.CloseTrigger/>
+          <Modal.Header><Modal.Heading>近 7 天收录的{kind === "newgrad" ? "全职" : "实习"}岗位</Modal.Heading></Modal.Header>
+          <Modal.Body className="space-y-3 text-sm">
+            {data ? <>
+              <p>来源记录 {data.source_rows} 条，去重后 {data.unique} 岗。以下统计含被筛选隐藏的岗位。</p>
+              <p>{breakdown(data.destinations)}</p>
+              <p className="font-medium tabular-nums">
+                待投分档　第一档 {data.tiers[0]} · 第二档 {data.tiers[1]} · 第三档 {data.tiers[2]}
+              </p>
+              <p>待投正文分析 · {breakdown(data.analysis)}</p>
+              {data.oldest_pending && <p>最早等待处理的岗位收录于 {when(data.oldest_pending)}</p>}
+              <p>第三档原因 · {breakdown(data.third_reasons)}</p>
+              <details><summary className="cursor-pointer">来源组合与最近成功时间</summary>
+                <p>{breakdown(data.sources)}</p>
+                {data.health.map(s => <p key={s.stream}>{s.stream} · {s.last_success ? when(s.last_success) : "暂无记录"}{s.stale && " · 待更新"}</p>)}
+              </details>
+            </> : <p role="status">{failed ? "近七天统计暂时不可用，仍可调整地点偏好。" : "正在统计…"}</p>}
+            <div className="space-y-1 text-muted">
+              <p>第一档 · 互联网、企业软件、AI、金融公司的校招开发岗，以及各行业的校招通用开发岗。</p>
+              <p>第二档 · 其余开发岗、机器学习和数据工程岗，以及方向待确认的岗位。</p>
+              <p>第三档 · 以研究为主、其他工作方向或有资格限制的岗位。</p>
+              <p>同档优先通用开发。通用开发看技术要求，统招和组招看招聘方式。</p>
+            </div>
+            <TextField value={location} onChange={setLocation}>
+              <Label>同等条件下优先的地点</Label>
+              <Input maxLength={100} placeholder="可留空，按地点文字匹配" variant="secondary"/>
+            </TextField>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="primary" onPress={() => { onChange(location.trim()); setOpen(false); }}>
+              保存地点偏好
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  </>;
 }

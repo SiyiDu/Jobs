@@ -58,6 +58,25 @@ def test_prompt_general_and_short():
     assert len(INSTRUCTIONS.splitlines())<=30
     assert not re.search(r'Lucid|Handshake|Northrop|Proofpoint|Petra|False Claims|One Badge',INSTRUCTIONS,re.I)
 
+def test_writing_conditions_reach_draft_review_separately_from_missing_facts(tmp_path):
+    a,p=setup(tmp_path)
+    fields=[field('interest',type='textarea',options=[],question='What skill would you like to use here?'),
+            field('date',type='textarea',options=[],question='When was your article published?')]
+    doc=dict(version=1,title='Application',truncated=False,fields=fields,
+             text='Write without AI assistance. Limit each response to 50 words. [field:interest] [field:date]')
+    client=Client([
+        answer('interest',kind='draft',value='I would like to use Python.',questionZh='想使用什么技能？',
+               answerZh='想使用 Python。',reasonZh='资料列有 Python，提交时要求独立撰写。',jobSpecific=True),
+        answer('date',kind='unknown',value=None,questionZh='文章何时发表？',answerZh='',reasonZh='缺少发表日期')])
+    draft,missing=run(a,p,client,fields,formDocument=doc)['answers']
+    request,=client.calls
+    data=json.loads(request['input'])
+    assert data['formDocument']['text']==doc['text'] and 'Python' in data['profile']
+    assert 'return a draft whenever the facts support it' in request['instructions']
+    assert 'restrictions on writing assistance as submission conditions' in request['instructions']
+    assert draft['kind']=='draft' and draft['source']=='suggestion' and '独立撰写' in draft['reasonZh']
+    assert missing['kind']=='unknown' and missing['value'] is None and missing['reasonZh']=='缺少发表日期'
+
 def test_isolated_failure_and_unknown_have_chinese(tmp_path):
     a,p=setup(tmp_path)
     result=run(a,p,Client([answer('one'),answer('two',value='invented'),answer('three',kind='unknown',value=None,reasonZh='资料缺少此项')]),[field(x) for x in ['one','two','three']])
@@ -277,6 +296,23 @@ def test_applicable_saved_answers_retire_inflight_answers_without_keyword_guessi
     after=lambda: before()+[record(key='new',question='Favorite office snack',response='Fruit')]
     result=run(a,p,Saving([answer('one'),answer('two')],a,p,after),[field('one'),field('two')])
     assert all(row['kind']=='unknown' and row['interruptionReason']=='saved_answer_changed' for row in result['answers'])
+
+
+def test_each_saved_revision_is_prepared_once_per_batch(tmp_path, monkeypatch):
+    from jobs_radar import saved_answers
+    a,p=setup(tmp_path); p.update(jobUrl=OTHER,jobCountry='US'); document(a,p,before())
+    fields=[field(str(i),question=f'Synthetic question {i}') for i in range(10)]
+    client=Saving([answer(f['fieldId']) for f in fields],a,p,lambda: before()+[elsewhere()])
+    calls, prepare = [], saved_answers.applicable_content
+    def counted(records):
+        with pytest.raises(RuntimeError): asyncio.get_running_loop()
+        calls.append(len(records))
+        return prepare(records)
+    monkeypatch.setattr(saved_answers,'applicable_content',counted)
+    assert run(a,p,client,fields)['answerUsage']['modelFields']==10
+    assert calls==[2,3]
+    assert run(a,p,None,fields)['answerUsage']['cacheHits']==10
+    assert calls==[2,3,3]
 
 
 # Parallel tabs save answers for other jobs while a batch is with the model.

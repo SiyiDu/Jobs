@@ -118,6 +118,67 @@ test("Breezy's text amount carries numeric semantics while period and prose ques
   );
 });
 
+test("Oracle extra-information single rates reach the first answer request as numbers", async (t) => {
+  const row = (id, label, control = "input") =>
+    `<div class="input-row input-row--text">
+      <form-element-label><label class="input-row__label" for="${id}">${label}</label></form-element-label>
+      <div class="input-row__control-container">
+        <${control} class="input-row__control" id="${id}" aria-required="true" aria-describedby="${id}-error">${control === "textarea" ? "</textarea>" : ""}
+      </div>
+    </div>`;
+  const question = "What is your expected hourly rate?";
+  const h = fixture(
+    t,
+    `<div class="apply-flow-block--extra-information">
+      <div role="region" aria-label="Salary Information "><form-builder>
+        ${row("rate", question)}
+        ${row("wage", "Desired hourly wage")}
+        ${row("range", "What is your expected hourly rate range?")}
+        ${row("optional", "Expected hourly rate or negotiable")}
+        ${row("currency", "Hourly rate currency")}
+        ${row("details", question, "textarea")}
+        ${row("other", "Additional information")}
+      </form-builder></div>
+    </div>${row("ordinary", question)}`,
+    "https://example.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/1/apply/section/1",
+  );
+  h.w.eval(await readRuntime("src/custom/oracle-controls.js"));
+  const read = (id) => h.reader.scan().find((item) => item.node.id === id);
+  const rate = read("rate");
+  assert.equal(rate.public.type, "number");
+  assert.equal(rate.node.type, "text");
+  assert.equal(read("wage").public.type, "number");
+  for (const id of ["range", "optional", "currency", "ordinary", "other"])
+    assert.equal(read(id).public.type, "text", id);
+  assert.equal(read("details").public.type, "textarea");
+  const [submitted] = await prepareAnswerBatch([rate], {
+    book: { entry: () => ({}), peek: () => ({ state: "open" }) },
+    reader: h.reader,
+    binding: async () => {},
+    operation: {},
+    current: () => true,
+    assertCurrent() {},
+    isChoice: () => false,
+    leave: assert.fail,
+    note() {},
+  });
+  assert.equal(submitted.field.type, "number");
+  assert.equal(submitted.field.question, question);
+  assert.equal(submitted.field.section, "Salary Information");
+  assert.equal(rate.node.value, "");
+  rate.node.value = "42.50";
+  assert.equal(read("rate").public.completion, "filled");
+  rate.node.closest(".input-row").classList.add("input-row--invalid");
+  assert.equal(read("rate").public.completion, "invalid");
+  const other = read("other").node;
+  other.insertAdjacentHTML(
+    "afterend",
+    '<span class="input-row__validation">Enter a valid number. Use a dot as a separator.</span>',
+  );
+  assert.equal(read("other").public.type, "number");
+  assert.equal(read("range").public.type, "text");
+});
+
 test("unlabelled native selections remain readable without becoming answerable", (t) => {
   const h = fixture(
     t,

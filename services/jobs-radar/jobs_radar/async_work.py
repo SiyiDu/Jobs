@@ -1,9 +1,8 @@
 """Bounded blocking work; each operation owns its complete SQLite transaction.
 
 Work is kept apart by what it may wait for, so one kind of wait never holds
-the workers another kind needs. A read waits for nothing and finishes in
-milliseconds. A write may wait for the one writer the database allows. A call
-to an outside service may wait for that service."""
+the workers another kind needs. Posting identity checks can fan out across
+aliases. They must not occupy the workers for Profile and answer reads."""
 import asyncio
 import logging
 import sqlite3
@@ -41,6 +40,9 @@ run_sync = _worker_pool(8)
 # A burst of SQLite write waiters can occupy every ordinary worker. Reads never
 # wait for a writer, so they keep their own workers and stay available.
 run_read = _worker_pool(8)
+# Resolve bursts independently. Bound concurrent SQLite lookups instead of
+# competing for the short reads or for workers waiting on the writer.
+run_lookup = _worker_pool(4)
 # Writes nobody is waiting on take turns here: the database allows one writer,
 # and a queue of them holds no worker a request needs.
 run_write = _worker_pool(1)
@@ -80,11 +82,12 @@ class WriteBehind:
     retry_seconds = 1.0
 
     def __init__(self):
-        self.queue, self.task = [], None
+        self.queue, self.task, self.pending = [], None, 0
 
     def add(self, write):
         """write() makes one complete transaction of its own."""
         self.queue.append((write, time.monotonic()))
+        self.pending += 1
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self._drain())
 
@@ -96,6 +99,8 @@ class WriteBehind:
             except BaseException:
                 self.queue = batch + self.queue
                 raise
+            # A batch in the worker can still be waiting for the database.
+            self.pending -= len(batch) - len(waiting)
             if waiting:
                 self.queue = waiting + self.queue
                 await asyncio.sleep(self.retry_seconds)

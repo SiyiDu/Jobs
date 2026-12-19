@@ -42,11 +42,6 @@ def identity(row):
         [row.get(k) for k in ('companyName', 'jobTitle', 'date', 'profileName')])
 
 
-def state(c, application_id):
-    row = c.execute('SELECT progress FROM applications WHERE application_id=?', (application_id,)).fetchone()
-    return json.loads(row[0]) if row and row[0] else None
-
-
 def put(c, value):
     row=c.execute('SELECT job_id FROM applications WHERE application_id=?',(value['application_id'],)).fetchone()
     if not row:raise ValueError('Progress must belong to an existing application')
@@ -65,22 +60,13 @@ def qualifies(stage, assessment_type='unknown'):
         stage=='assessment' and assessment_type in {'screened', 'owner_confirmed'})
 
 
-def advanced_applications(c):
-    """Verified historical advancement, with owner reclassifications respected."""
-    states={r['application_id']:json.loads(r['progress']) for r in c.execute('SELECT application_id,progress FROM applications WHERE progress IS NOT NULL')}
-    advanced={aid for aid,s in states.items() if qualifies(s['stage'],s.get('assessment_type'))}
-    events=c.execute("SELECT rowid,event_key,application_id,payload FROM application_events WHERE kind='progress'").fetchall()
-    event_order={row['event_key']:row['rowid'] for row in events}
-    for row in events:
-        event=json.loads(row['payload']); current=states.get(row['application_id'])
-        if not current: continue
-        reset_key=current.get('advancement_reset_key')
-        if reset_key in event_order:
-            if row['rowid']<event_order[reset_key]: continue
-        elif event['recorded_at']<=current.get('advancement_reset_at',0): continue
-        if not event['applied'] and event.get('reason') not in HISTORICAL_REASONS: continue
-        if qualifies(event['to'],event.get('assessment_type')): advanced.add(row['application_id'])
-    return advanced, {aid for aid,s in states.items() if s.get('advancement_reset_at')}
+def progress_events(c, application_id=None):
+    events={}
+    sql="SELECT rowid,event_key,application_id,payload FROM application_events WHERE kind='progress'"
+    if application_id: sql+=' AND application_id=?'
+    for row in c.execute(sql+' ORDER BY rowid', (application_id,) if application_id else ()):
+        events.setdefault(row['application_id'],[]).append(row)
+    return events
 
 
 def display_stage(stage, advanced=False, assessment_type='unknown'):
@@ -91,9 +77,8 @@ def display_stage(stage, advanced=False, assessment_type='unknown'):
     return 'interview' if stage == 'phone_screen' else stage
 
 
-def chart_path(current, events, advanced):
-    """Only recorded steps; never fill in presumed screening or interview rounds."""
-    if not advanced and display_stage(current['stage'],advanced,current.get('assessment_type'))=='no_answer': return [{'stage':'no_answer'}]
+def progress_summary(current, events):
+    """Use the same evidence and owner correction boundary for the chart and totals."""
     reset=current.get('advancement_reset_key')
     cutoff=next((r['rowid'] for r in events if r['event_key']==reset),None)
     usable=[]
@@ -103,6 +88,18 @@ def chart_path(current, events, advanced):
         if cutoff is None and event['recorded_at']<=current.get('advancement_reset_at',0): continue
         if not event['applied'] and event.get('reason') not in HISTORICAL_REASONS: continue
         usable.append(event)
+    assessment=current.get('assessment_type')
+    times = [e.get('observed_at') for e in usable if qualifies(e['to'], e.get('assessment_type'))]
+    if qualifies(current['stage'], assessment): times.append(current.get('observed_at'))
+    advanced = bool(times)
+    display=display_stage(current['stage'],advanced,assessment)
+    path=[{'stage':'no_answer'}] if not advanced and display=='no_answer' else chart_path(current,usable)
+    return dict(ever_advanced=advanced, first_advanced_at=min((t for t in times if t is not None), default=None),
+                display_stage=display, chart_path=path, highest_stage=highest_stage(path))
+
+
+def chart_path(current, usable):
+    """Only recorded steps; never fill in presumed screening or interview rounds."""
     path=[]
     def append(stage,round=None,final=False,correct=False,assessment_type='unknown'):
         if stage in {'applied','screen'}: return
@@ -154,22 +151,9 @@ def display_fields(current, advanced):
     return dict(label=label,stage_label=stage_label(stage,current.get('round'),current.get('final'),current.get('assessment_type')),next_stages={key:'下一轮面试' if key=='next_interview' else LABELS.get(key,stage_label(key)) for key in next_values})
 
 
-def project_display(c, rows):
-    advanced, _ = advanced_applications(c)
-    events={}
-    for event in c.execute("SELECT rowid,event_key,application_id,payload FROM application_events WHERE kind='progress'"):
-        events.setdefault(event['application_id'],[]).append(event)
-    states = {r['application_id']:json.loads(r['progress']) for r in c.execute('SELECT application_id,progress FROM applications WHERE progress IS NOT NULL')}
-    for row in rows:
-        current = states.get(row.get('id'))
-        if not current: continue
-        row['status'] = current['stage']
-        row['progress'] = {**public_state(current), 'ever_advanced': row['id'] in advanced,
-                           'display_stage': display_stage(current['stage'], row['id'] in advanced,current.get('assessment_type')),
-                           'chart_path': chart_path(current,events.get(row['id'],[]),row['id'] in advanced),
-                           **display_fields(current,row['id'] in advanced)}
-        row['progress']['highest_stage'] = highest_stage(row['progress']['chart_path'])
-    return rows
+def recorded_stage(current):
+    if not current: return None
+    return 'received' if current['stage']=='applied' and current['receipt_confirmed'] else current['stage']
 
 
 def job_progress(c, job_id):
@@ -180,7 +164,7 @@ def job_progress(c, job_id):
 def job_progress_value(job_id, value):
     if not value:return None
     current=json.loads(value)
-    return dict(job_id=job_id,stage='received' if current['stage']=='applied' and current['receipt_confirmed'] else current['stage'],
+    return dict(job_id=job_id,stage=recorded_stage(current),
         received_at=current['observed_at'],message_id=current['reference'] if current['source']=='email' else '',
         summary=current['summary'],version=current['version'])
 
@@ -286,11 +270,12 @@ class ApplicationProgress:
         if not isinstance(company,str) or not 1<=len(company)<=100: raise ValueError('Invalid company')
         if not isinstance(summary,str) or not 1<=len(summary)<=300: raise ValueError('Use a brief factual summary')
         with self.store.connect(True) as c:
-            rows=records.read(c); candidates=[]
+            candidates=[]
             for aid in candidate_ids or []:
-                row=next((r for r in rows if r.get('id')==aid),None)
-                if row is None: raise ValueError('Unknown candidate application')
-                candidates.append({k:row[k] for k in ('id','companyName','jobTitle','jobLink')})
+                app=c.execute('SELECT record FROM application_ledger WHERE application_id=? AND deleted=0',(aid,)).fetchone()
+                if not app or not app[0]: raise ValueError('Unknown candidate application')
+                row=json.loads(app[0])
+                candidates.append({'id':aid, **{k:row[k] for k in ('companyName','jobTitle','jobLink')}})
             for jid in candidate_job_ids or []:
                 if not c.execute('SELECT 1 FROM jobs WHERE id=?',(jid,)).fetchone(): raise ValueError('Unknown candidate job')
             key='email:'+message_id
@@ -332,26 +317,24 @@ class ApplicationProgress:
     def list(self, query='', stage=None, limit=50, cursor=None, application_id=None):
         if not isinstance(query,str) or len(query)>200 or not 1<=limit<=100: raise ValueError('Invalid search')
         if stage is not None and stage not in STAGES: raise ValueError('Invalid stage')
-        with self.store.connect() as c:
-            rows=project_display(c,records.read(c))
+        with self.store.connect(read_only=True) as c:
+            c.execute('BEGIN')
+            rows=records.read(c, application_id=application_id)
             index=job_index(c)
             result=[]
             for row in sorted(rows,key=lambda r:r.get('id','')):
                 if not row.get('id'): continue
-                if application_id and row['id']!=application_id: continue
                 if cursor and row['id']<=cursor: continue
                 if query.lower() not in (row['companyName']+' '+row['jobTitle']).lower(): continue
-                current=state(c,row['id'])
+                current=row.get('progress')
                 if not current or stage and current['stage']!=stage: continue
-                item={k:row[k] for k in ('id','jobTitle','jobLink','companyName','date','profileName','kind')}
-                item['progress']=row['progress']
+                item={k:row[k] for k in ('id','jobTitle','jobLink','companyName','date','profileName','kind',
+                                         'progress','submission','ranking_snapshot')}
                 item['record_version']=row['version']
-                item['submission']=row['submission']
-                item['ranking_snapshot']=row['ranking_snapshot']
                 item['job_ids']=sorted(index.get(posting_key(row['jobLink'], c),set()))
                 if application_id:
-                    item['history']=[{**(event:=json.loads(r[0])), 'from_label':stage_label(event['from'],event.get('previous_round')),'to_label':stage_label(event['to'],event.get('round'),event.get('final'),event.get('assessment_type'))} for r in c.execute(
-                        "SELECT payload FROM application_events WHERE application_id=? AND kind='progress' ORDER BY rowid",(row['id'],))]
+                    item['history']=[{**e,'from_label':stage_label(e['from'],e.get('previous_round')),
+                        'to_label':stage_label(e['to'],e.get('round'),e.get('final'),e.get('assessment_type'))} for e in row['history']]
                 result.append(item)
                 if len(result)>limit: break
             return dict(applications=result[:limit], next_cursor=result[limit-1]['id'] if len(result)>limit else None,

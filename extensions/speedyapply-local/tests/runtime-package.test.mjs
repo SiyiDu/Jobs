@@ -6,7 +6,7 @@ import { readModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 import { canReadAccount } from "../source/account-access.js";
-import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
+import { careerPostingHint } from "../source/configuration.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 initializeJobMatchRules();
 initializeJobMatch();
@@ -750,13 +750,12 @@ test("LinkedIn records only an observed completion for the current job", async (
     h.close();
   }
 });
-test("custom-domain injection uses locally registered job candidates and includes required frames only there", async () => {
+test("custom-domain injection checks branded iCIMS, Greenhouse and SuccessFactors postings without a local job binding", async () => {
   const calls = [],
     checked = [];
   let updated;
   vm.runInNewContext(registration, {
     URL,
-    greenhouseCareerPostingHint,
     chrome: {
       tabs: { onUpdated: { addListener: (fn) => (updated = fn) } },
       scripting: { executeScript: async (options) => calls.push(options) },
@@ -767,6 +766,7 @@ test("custom-domain injection uses locally registered job candidates and include
         return tab.id === 7;
       },
     },
+    careerPostingHint,
   });
   updated(
     3,
@@ -779,26 +779,58 @@ test("custom-domain injection uses locally registered job candidates and include
     { id: 7, url: "https://custom-careers.example/job/fixture" },
   );
   updated(8, { status: "complete" }, { id: 8, url: "chrome://settings" });
+  const icims = "https://careers.fixture.test/jobs/123?lang=en-us&icims=1";
+  updated(9, { status: "complete" }, { id: 9, url: icims });
   const greenhouse = "https://careers.fixture.test/roles/456?gh_jid=456";
-  const invalid = greenhouse + "&gh_jid=789";
-  updated(9, { status: "complete" }, { id: 9, url: greenhouse });
-  updated(10, { status: "complete" }, { id: 10, url: invalid });
+  updated(10, { status: "complete" }, { id: 10, url: greenhouse });
+  const nested = "https://jobs.fixture.test/careers-home/jobs/123";
+  updated(20, { status: "complete" }, { id: 20, url: nested });
+  const successFactors =
+    "https://work.fixture.test/job/City-Role/123/?ats=successfactors";
+  updated(21, { status: "complete" }, { id: 21, url: successFactors });
+  updated(
+    22,
+    { status: "complete" },
+    {
+      id: 22,
+      url: "https://careers.fixture.test/job/City-Role/123?locale=fr_FR",
+    },
+  );
+  const other = [
+    nested + "/apply",
+    nested + "?icims=0",
+    nested.replace("jobs.fixture", "docs.fixture"),
+    icims.replace("/123?", "/search?"),
+    icims.replace("icims=1", "icims=0"),
+    icims.replace("icims=1", "ref=icims%3D1"),
+    greenhouse.replace("gh_jid=456", "gh_jid=non-numeric"),
+    greenhouse + "&gh_jid=789",
+    successFactors.replace("ats=successfactors", "ref=ats%3Dsuccessfactors"),
+    successFactors.replace("/123/", "/other/"),
+    successFactors.replace("/job/", "/talentcommunity/apply/"),
+    successFactors + "&ats=other",
+    "https://jobs.fixture.test/job/Role/123?ats=other",
+    "https://docs.fixture.test/job/Role/123",
+  ];
+  for (const [index, url] of other.entries())
+    updated(30 + index, { status: "complete" }, { id: 30 + index, url });
   await tick();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 6);
   const target = (id) =>
     JSON.parse(JSON.stringify(calls.find((call) => call.target.tabId === id)));
-  assert.deepEqual(target(9), {
-    target: { tabId: 9, allFrames: false },
-    files: ["custom/runtime-bundle.js"],
-  });
   assert.deepEqual(target(7), {
     target: { tabId: 7, allFrames: true },
     files: ["custom/runtime-bundle.js"],
   });
+  for (const tabId of [9, 10, 20, 21, 22])
+    assert.deepEqual(target(tabId), {
+      target: { tabId, allFrames: false },
+      files: ["custom/runtime-bundle.js"],
+    });
   assert.deepEqual(checked, [
     "https://example.test/news",
     "https://custom-careers.example/job/fixture",
-    invalid,
+    ...other,
   ]);
 });
 
@@ -1472,4 +1504,47 @@ test("ManTech registration can read local account settings only on its same HTTP
     }),
     false,
   );
+});
+
+test("Avature folder credentials are restricted to the top-level account steps", () => {
+  const site = "https://jobs.siemens.com/en_US/externaljobs/";
+  for (const step of ["ApplicationMethods", "Register"]) {
+    const url = site + step + "?folderId=123";
+    assert(canReadAccount({ url, tab: { url }, frameId: 0 }));
+    const sender = {
+      url,
+      tab: { url: url + "&ste_sid=fixture#main" },
+      frameId: 0,
+    };
+    assert(canReadAccount(sender));
+    assert(!canReadAccount({ ...sender, documentLifecycle: "prerender" }));
+    for (const other of [
+      url.replace("123", "456"),
+      url + "&folderId=123",
+      url + "&view=other",
+      site +
+        (step === "Register" ? "ApplicationMethods" : "Register") +
+        "?folderId=123",
+      site + "JobDetail/123",
+    ])
+      assert(!canReadAccount({ ...sender, tab: { url: other } }));
+    assert(
+      !canReadAccount({
+        url,
+        tab: { url },
+        frameId: 1,
+        origin: new URL(url).origin,
+      }),
+    );
+    for (const invalid of [
+      site + "JobDetail/123",
+      site + "Login",
+      url.replace("https:", "http:"),
+      url.replace(".com/", ".com.invalid/"),
+      url + "&jobId=333",
+    ])
+      assert(
+        !canReadAccount({ url: invalid, tab: { url: invalid }, frameId: 0 }),
+      );
+  }
 });

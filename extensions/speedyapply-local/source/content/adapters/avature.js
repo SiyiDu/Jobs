@@ -1,3 +1,15 @@
+import {
+  avatureFolderLink,
+  avatureFolderPage,
+  avatureLoginForm,
+  avatureMethodChooser,
+} from "../../../src/custom/avature-site.js";
+import {
+  jobsAccountStep,
+  jobsStepControl,
+} from "../shared/application-steps.js";
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -13,7 +25,6 @@ import {
 } from "../shared/dom-controls.js";
 import {
   jobsFormatHistoryDate,
-  jobsFormatProfileDate,
   jobsFormatToday,
 } from "../shared/profile-format.js";
 
@@ -42,6 +53,8 @@ function avatureField(root, ...labels) {
   );
 }
 const employer = ["Company", "Employer"];
+const positionTitle = ["Position title", "Job title"];
+const currentStudy = "Is current study?";
 const currentPosition = ["Is current position?", "Current position?"];
 const school = ["University", "University/School"];
 const major = ["Field of Study", "Major"];
@@ -127,7 +140,8 @@ async function avatureFillRecords(
           .some(
             (field) =>
               field.public.filled &&
-              field.node !== avatureField(row, ...currentPosition),
+              field.node !==
+                avatureField(row, ...currentPosition, currentStudy),
           ),
       add: () => JobsPageActions.click(dataset.querySelector(config.add)),
     });
@@ -167,7 +181,7 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
           ...binding(
             root,
             "home-country",
-            "Home country",
+            ["Home country", "Country / Region of residence"],
             JobsProfileAnswers.countrySpec(addressData?.country),
           ),
           after: () => JobsFormPipeline.settled(root, { canProceed }),
@@ -175,7 +189,7 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
         binding(
           root,
           "home-region",
-          "Home state/province",
+          ["Home state/province", "State / Province / County"],
           JobsProfileAnswers.regionSpec(
             addressData?.state,
             addressData?.country,
@@ -196,14 +210,14 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
     avatureFillRecords(
       root,
       profile.jobData || [],
-      [employer, "Position title"],
-      { company: employer, jobTitle: "Position title" },
+      [employer, positionTitle],
+      { company: employer, jobTitle: positionTitle },
       (entry, row) => {
         const field = (name, labels, answer) =>
           binding(row, name, labels, answer);
         return [
           field("company", employer, entry.company),
-          field("title", "Position title", entry.jobTitle),
+          field("title", positionTitle, entry.jobTitle),
           {
             ...field(
               "current",
@@ -232,13 +246,53 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
               ? undefined
               : jobsFormatHistoryDate(entry.endDate, "yyyy-MM"),
           ),
-          field("responsibilities", "Responsibilities", entry.description),
+          field(
+            "responsibilities",
+            ["Responsibilities", "Description"],
+            entry.description,
+          ),
+          field("location", "Location", entry.location),
         ];
       },
       canProceed,
     ),
   );
   const today = jobsFormatToday("yyyy-MM-dd");
+  const studies = await section("education-history", () =>
+    avatureFillRecords(
+      root,
+      (profile.educationData || []).filter((entry) => entry.school),
+      ["School", "Degree", "Major", currentStudy],
+      { school: "School", fieldOfStudy: "Major" },
+      (entry, row) => {
+        const { attending, attendanceEnd } = educationHistory(entry, today);
+        return [
+          binding(row, "school", "School", entry.school),
+          binding(row, "degree", "Degree", entry.degree),
+          binding(row, "field-of-study", "Major", entry.fieldOfStudy),
+          binding(row, "location", "Location", entry.location),
+          binding(row, "description", "Description", entry.description),
+          {
+            ...binding(
+              row,
+              "current",
+              currentStudy,
+              choice(currentStudy, attending),
+            ),
+            after: () => JobsFormPipeline.settled(row, { canProceed }),
+          },
+          binding(
+            row,
+            "start",
+            "Start date",
+            jobsFormatHistoryDate(entry.startDate),
+          ),
+          binding(row, "end", "End date", jobsFormatHistoryDate(attendanceEnd)),
+        ];
+      },
+      canProceed,
+    ),
+  );
   const enrollment = await section("education-enrollment", () =>
     avatureFillRecords(
       root,
@@ -246,7 +300,10 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
       ["Degree", school, graduated, pursuing],
       { school },
       (entry, row) => {
-        const date = jobsFormatProfileDate(entry.graduationDate, "yyyy-MM-dd");
+        const { attending, graduated: completed } = educationHistory(
+          entry,
+          today,
+        );
         return [
           {
             ...binding(
@@ -257,26 +314,9 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
             ),
             after: () => JobsFormPipeline.settled(row, { canProceed }),
           },
-          binding(
-            row,
-            "graduated",
-            graduated,
-            choice(
-              graduated,
-              entry.currentlyAttending
-                ? false
-                : date
-                  ? date <= today
-                  : undefined,
-            ),
-          ),
+          binding(row, "graduated", graduated, choice(graduated, completed)),
           {
-            ...binding(
-              row,
-              "pursuing",
-              pursuing,
-              choice(pursuing, entry.currentlyAttending),
-            ),
+            ...binding(row, "pursuing", pursuing, choice(pursuing, attending)),
             after: () => JobsFormPipeline.settled(row, { canProceed }),
           },
           binding(
@@ -295,13 +335,9 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
     avatureFillRecords(
       root,
       // A Year Received record asks for awarded qualifications, not an expected date.
-      (profile.educationData || []).filter((entry) => {
-        const awarded = jobsFormatProfileDate(
-          entry.graduationDate,
-          "yyyy-MM-dd",
-        );
-        return !entry.currentlyAttending && awarded && awarded <= today;
-      }),
+      (profile.educationData || []).filter(
+        (entry) => educationHistory(entry, today).graduated === true,
+      ),
       ["Type of degree", "University", "Year Received"],
       { school: "University", fieldOfStudy: "Field of Study" },
       (entry, row) => [
@@ -331,25 +367,87 @@ async function avatureFillApplication(profile, root, canProceed = () => true) {
       ],
       canProceed,
       !!profile.educationData?.length &&
-        profile.educationData.every((entry) => {
-          const end = entry.graduationDate || entry.endDate;
-          return (
-            entry.currentlyAttending ||
-            (end?.length === 7
-              ? end > today.slice(0, 7)
-              : jobsFormatProfileDate(end, "yyyy-MM-dd") > today)
-          );
-        }),
+        profile.educationData.every(
+          (entry) => educationHistory(entry, today).graduated === false,
+        ),
     ),
   );
-  return employment || enrollment || education;
+  return employment || studies || enrollment || education;
 }
+// ApplicationMethods offers both existing-account login and a self-complete
+// link. Leave provider choice, account memory and one-shot claims to the shared flow.
+function avatureAccount(
+  account,
+  settings,
+  report,
+  ctx,
+  registration = undefined,
+) {
+  const registering = !!registration;
+  const form = registering ? "form.tpt_wizard" : avatureLoginForm;
+  const email =
+    form +
+    (registering
+      ? " input[type=email][autocomplete=email]"
+      : " #username[autocomplete=username]");
+  const password =
+    form +
+    (registering
+      ? " input[type=password][autocomplete=new-password]"
+      : " #password[type=password][autocomplete=current-password]");
+  if (!jobsStepControl(email) || !jobsStepControl(password))
+    return report(registering ? "create-account" : "choose-application-method");
+  return jobsAccountStep({
+    canProceed: registration?.canProceed,
+    kind: registering ? "create-account" : "sign-in",
+    email: account.accountEmail,
+    password: account.accountPassword,
+    version: account.accountVersion || 0,
+    credentialFields: email + "," + password,
+    // Registration is embedded in a full Profile wizard. Its Continue is
+    // reviewed with the form and never pressed as a standalone account action.
+    manualSubmit: registering,
+    separateRegistrationEntry: !registering,
+    button: registering
+      ? "form.tpt_wizard button.saveButton[name=save][type=submit]"
+      : form + " button#login[name=login][type=submit]",
+    switchToCreateAccount: registering
+      ? undefined
+      : {
+          find: "a#methodButton--later.uploadResumeTriggerLater[href]",
+          match: (link) =>
+            avatureFolderLink(location.href, link.href, "register"),
+        },
+    fill: (canProceed, onFields, options) =>
+      jobsFillAccount(
+        [
+          { find: () => jobsStepControl(email), value: account.accountEmail },
+          ...Array.from(document.querySelectorAll(password))
+            .filter(JobsControlFields.create(document).visible)
+            .map((node) => ({
+              find: () => node,
+              value: account.accountPassword,
+            })),
+        ],
+        { canProceed, onFields, ...options },
+      ),
+    settings,
+    report,
+    ctx,
+  });
+}
+
 async function avatureRunApplication({
   getProfile,
   setMessage,
+  ctx = undefined,
   accountSettings = { accountPassword: "" },
-  autofillSettings = { autoClickNextPage: false },
+  autofillSettings = {},
 }) {
+  const folder = avatureFolderPage(location.href);
+  if (avatureMethodChooser(document)) {
+    return avatureAccount(accountSettings, autofillSettings, setMessage, ctx);
+  }
   const [root] = await jobsWaitForCssNodes(
     JobsPlatformConfig.structure.avature.root,
   );
@@ -366,18 +464,32 @@ async function avatureRunApplication({
   ].filter(reader.visible);
   const registering = passwords.length > 0;
   const next = JobsPlatformConfig.navigation(document, "avature", "next");
+  const submit = JobsPlatformConfig.navigation(document, "avature", "submit");
+  const step =
+    registering || (next && submit)
+      ? undefined
+      : next
+        ? "next"
+        : submit
+          ? "submit"
+          : undefined;
   await JobsAutomatic.advance({
     root,
     profile,
     setMessage,
-    action:
-      !registering && next && autofillSettings.autoClickNextPage
-        ? "next"
-        : "fill",
-    stopBefore: !registering && next ? "next" : undefined,
-    target: next,
+    action: navigationAction(autofillSettings, step),
+    stopBefore: step,
+    target: next || submit,
     fill: async (canProceed) => {
-      if (registering)
+      if (registering && folder?.step === "register")
+        await avatureAccount(
+          accountSettings,
+          autofillSettings,
+          setMessage,
+          ctx,
+          { canProceed },
+        );
+      else if (registering)
         await jobsFillAccount(
           passwords.map((node) => ({
             find: () => node,

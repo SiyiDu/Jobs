@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
@@ -34,13 +35,13 @@ async function adpRunApplication({
         setMessage,
         ...(navigation === `next`
           ? {
-              action: autofillSettings.autoClickNextPage ? `next` : `fill`,
+              action: navigationAction(autofillSettings, "next"),
               stopBefore: `next`,
               selector: JobsPlatformConfig.structure.adp.next,
             }
           : navigation === `submit`
             ? {
-                action: autofillSettings.autoSubmit ? `submit` : `fill`,
+                action: navigationAction(autofillSettings, "submit"),
                 stopBefore: `submit`,
                 selector: JobsPlatformConfig.structure.adp.submit,
               }

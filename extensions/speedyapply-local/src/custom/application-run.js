@@ -1,3 +1,4 @@
+import { avatureFolderPage } from "./avature-site.js";
 import {
   applicationStorage,
   pruneApplicationStorage,
@@ -8,6 +9,9 @@ import { JobsJobMatch } from "./job-match.js";
 import { brandedOraclePosting } from "./oracle-site.js";
 import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
 import { JobsBrand } from "./brand.js";
+import { radancyPosting, phenomApplication } from "./phenom-entry.js";
+import { icimsCareerApplyLink } from "./icims-entry.js";
+import { successFactorsPostingKey } from "./successfactors-entry.js";
 import {
   avatureCareerApplyLink,
   avatureCareerPosting,
@@ -45,7 +49,7 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, queueScope?:string, fromJobs?:boolean, entered?:string, continuedEntry?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, entry?:{id:string,at:number}, queueScope?:string, fromJobs?:boolean, entered?:string, continuedEntry?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
 
 // Dover also serves /job/<uuid>, where the path contains no employer name.
 // Its UUID identifies the posting across branded, generic and legacy links.
@@ -66,11 +70,32 @@ async function doverQueueScope(tabId, url, previous) {
   return name ? "dover:company:" + name.toLowerCase() : "";
 }
 
+// Only replace the generic URL fallback for a posting. The service's job
+// identity and existing platform-specific keys stay unchanged.
+function runJobKey(url) {
+  const key = JobsJobMatch.key(url);
+  const postingKey = successFactorsPostingKey(url);
+  return postingKey && key && JSON.parse(key)[1] === "exact" ? postingKey : key;
+}
+
 function scope(url) {
   const page = new URL(url);
+  const phenom = phenomApplication(url);
+  if (phenom || radancyPosting(url)) {
+    const company = "disneycareers.com";
+    return {
+      queueScope: company,
+      company,
+      host: page.host,
+      job: phenom
+        ? JSON.stringify([page.host, "phenom", phenom.id])
+        : runJobKey(url),
+    };
+  }
   if (
     page.origin === "https://intuit.avature.net" ||
-    avatureCareerPosting(url)
+    avatureCareerPosting(url) ||
+    avatureFolderPage(url)
   ) {
     const site = receiptScope(url);
     return {
@@ -83,7 +108,7 @@ function scope(url) {
   const ukg = ultiproPosting(url);
   const lever =
     leverReceiptJobUrl(url) || leverReceiptJobUrl(url, "already-received");
-  const key = JobsJobMatch.key(ukg || breezyReceiptJobUrl(url) || lever || url);
+  const key = runJobKey(ukg || breezyReceiptJobUrl(url) || lever || url);
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
@@ -116,9 +141,8 @@ const accountSite = (host) =>
       ? "tiktok"
       : "";
 const posting = (url) =>
-  JobsJobMatch.key(
-    avatureCareerPosting(url) ? receiptPosting(url).jobUrl : url,
-  ) || new URL(url).origin + new URL(url).pathname;
+  runJobKey(avatureCareerPosting(url) ? receiptPosting(url).jobUrl : url) ||
+  new URL(url).origin + new URL(url).pathname;
 // Sign-in and account pages carry no posting identity; within one site they
 // still belong to the application that led there. A tab Jobs opened belongs
 // to the first employer it reaches.
@@ -140,10 +164,13 @@ function sameApplication(record, current) {
           accountSite(record.host) === accountSite(current.host));
 }
 
-// The SmartRecruiters posting links to a form with a different publication ID.
-// Only the claimed same-employer link can carry this run to that form.
-function linkedFormJob(source, target) {
-  if (avatureCareerApplyLink(source, target)) return scope(target).job;
+// Only a verified Apply link can carry the run into a different job identity.
+function linkedFormScope(source, target) {
+  if (radancyPosting(source) && phenomApplication(target)?.step === "apply")
+    return scope(target);
+  if (icimsCareerApplyLink(source, target)) return scope(target);
+  if (avatureCareerApplyLink(source, target)) return { job: scope(target).job };
+  // SmartRecruiters publishes a different ID for its hosted form.
   const form = new URL(target);
   const job = JobsJobMatch.key(target);
   const company = JobsJobMatch.companyFromKey(job);
@@ -161,7 +188,7 @@ function linkedFormJob(source, target) {
     company !== JobsJobMatch.companyFromKey(JobsJobMatch.key(source))
   )
     throw Error("申请入口与岗位不匹配");
-  return job;
+  return { job };
 }
 function differentJob(record, job) {
   return !!(
@@ -179,20 +206,50 @@ function normalizedRunJob(record) {
     return JobsJobMatch.key(`https://${host}${path}`);
   return record.job;
 }
-/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"|"continue-entry"} action @param {string} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] */
+
+// Older direct Apply claims contain the exact URL key but no posting ID.
+// Preserve them when the user reloads the extension on an open posting.
+function restorePostingClaim(record) {
+  if (
+    record?.job ||
+    typeof record?.entered !== "string" ||
+    !record.entered.startsWith('["')
+  )
+    return;
+  try {
+    const [host, kind, path, query] = JSON.parse(record.entered);
+    if (kind !== "exact") return;
+    const job = successFactorsPostingKey(`https://${host}${path}?${query}`);
+    if (job) {
+      record.job = job;
+      record.entered = job;
+    }
+  } catch {
+    // Leave an unrecognized legacy claim intact.
+  }
+}
+/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"|"continue-entry"} action @param {string} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] @param {boolean} [measureEntry] */
 export async function applicationRun(
   tabId,
   url,
   action,
   entryTarget,
   referrer,
+  measureEntry = false,
 ) {
   await opening.get(tabId);
   return serialize("applications", () =>
-    changeApplication(tabId, url, action, entryTarget, referrer),
+    changeApplication(tabId, url, action, entryTarget, referrer, measureEntry),
   );
 }
-async function changeApplication(tabId, url, action, entryTarget, referrer) {
+async function changeApplication(
+  tabId,
+  url,
+  action,
+  entryTarget,
+  referrer,
+  measureEntry,
+) {
   const key = storageKey(tabId);
   const stored = /** @type {ApplicationRecord | undefined} */ (
     (await applicationStorage.get(key))[key]
@@ -218,9 +275,14 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
     return { state: "", fromJobs: false, entered: false };
   }
   const current = scope(continued || entryOrigin ? ukg.source : url);
+  restorePostingClaim(stored);
   const newJob = differentJob(stored, current.job);
   let record =
-    stored && sameApplication(stored, current) && !newJob ? stored : null;
+    stored &&
+    !newJob &&
+    (sameApplication(stored, current) || stored.entered === posting(url))
+      ? stored
+      : null;
   if (stored && !record) {
     await applicationStorage.remove(key);
     await companyApplication(tabId, "", "release");
@@ -233,7 +295,26 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
     if (record?.queueScope && !current.queueScope)
       await companyApplication(tabId, "", "release");
   }
+  // A child initially inherits its opener even before its URL is known.
+  // Only a verified posting may carry the claim time into a form.
+  const entry = record?.entry;
+  const age = Date.now() - entry?.at;
+  const measured =
+    measureEntry &&
+    action === "read" &&
+    !hosted &&
+    !entryOrigin &&
+    entry?.id &&
+    Number.isSafeInteger(entry.at) &&
+    age >= 0 &&
+    age < 10000 &&
+    entry.id === record.id &&
+    current.job &&
+    current.job === record.job &&
+    record.state === "started";
   if (record?.state && record.state !== "finished") {
+    if (measured || action === "pause" || age >= 10000 || age < 0)
+      delete record.entry;
     record = {
       ...record,
       id: record.id || crypto.randomUUID(),
@@ -260,17 +341,20 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
           resume,
         })
       : { state: record.state === "paused" ? "paused" : "queued" };
-  if (action === "read")
+  if (action === "read") {
+    const state =
+      record?.state && record.state !== "finished"
+        ? (await queue()).state
+        : record?.state || "";
     return {
-      state:
-        record?.state && record.state !== "finished"
-          ? (await queue()).state
-          : record?.state || "",
+      state,
+      ...(measured && state === "started" ? { entryAt: entry.at } : {}),
       ...(record?.id ? { id: record.id } : {}),
       fromJobs: !!record?.fromJobs,
       entered: !!record?.entered && record.entered === posting(url),
       ...(continued && record?.ukg ? { accountSource: ukg.source } : {}),
     };
+  }
   if (action === "enter" || action === "continue-entry") {
     if (record?.state !== "started" || (await queue()).state !== "started")
       throw Error("申请尚未开始");
@@ -281,8 +365,11 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
       [key]: {
         ...record,
         [claim]: job,
+        ...(measureEntry && action === "enter" && current.job
+          ? { entry: { id: record.id, at: Date.now() } }
+          : {}),
         ...(action === "enter" && entryTarget
-          ? { job: linkedFormJob(url, entryTarget) }
+          ? linkedFormScope(url, entryTarget)
           : {}),
       },
     });
@@ -291,6 +378,7 @@ async function changeApplication(tabId, url, action, entryTarget, referrer) {
   const state = states[action];
   if (!state) throw Error("Unknown application action");
   if (record?.state === "finished") {
+    delete record.entry;
     delete record.entered;
     delete record.continuedEntry;
   }
@@ -337,6 +425,13 @@ async function opened(tab) {
       ? { ...parent, at: Date.now() }
       : null;
   if (record) await applicationStorage.set({ [storageKey(tab.id)]: record });
+  // The opener's click is answered: its application continues in this tab.
+  if (record && !website)
+    void Promise.resolve(
+      chrome.tabs.sendMessage(tab.openerTabId, {
+        type: "jobs:application-tab-opened",
+      }),
+    ).catch(() => {});
 }
 
 // Re-renders and redirects of the same application cannot repeat a login.
@@ -389,12 +484,19 @@ export async function finishApplication(tabId, url) {
     const record = /** @type {ApplicationRecord|undefined} */ (
       (await applicationStorage.get(key))[key]
     );
-    if (!record || !sameApplication(record, scope(url))) return false;
-    const job = scope(url).job;
-    if (differentJob(record, job)) return false;
-    if (record.state === "finished") return false;
+    if (!record || record.state === "finished") return false;
+    const current = scope(url);
+    if (!sameApplication(record, current) || differentJob(record, current.job))
+      return false;
+    // A receipt can be the first page Jobs opens. In that case Start never
+    // bound the opener to an employer and posting. Bind it before finishing
+    // so the next read recognizes this page and rejects a different posting.
     await applicationStorage.set({
-      [key]: { ...record, state: "finished" },
+      [key]: {
+        ...record,
+        ...(!record.state ? current : {}),
+        state: "finished",
+      },
     });
     await companyApplication(tabId, "", "release", { finished: true });
     return true;

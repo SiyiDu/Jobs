@@ -1,3 +1,4 @@
+import { avatureFolderPage } from "./avature-site.js";
 import { JobsMatchRules } from "./job-match-rules.js";
 import { brandedOraclePosting } from "./oracle-site.js";
 import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
@@ -34,7 +35,9 @@ export function initializeJobMatch() {
         const page = new URL(value);
         // Keep the existing server key for the branded public posting.
         const posting =
-          brandedOraclePosting(page) || pinpointBrandedJobUrl(page.href);
+          avatureFolderPage(page.href)?.jobUrl ||
+          brandedOraclePosting(page) ||
+          pinpointBrandedJobUrl(page.href);
         const u = posting ? new URL(posting) : page;
         if (
           !["http:", "https:"].includes(u.protocol) ||
@@ -115,6 +118,35 @@ export function initializeJobMatch() {
       const k = key(a);
       return !!k && k === key(b);
     };
+    function verifiedKeys(current, keys = [current]) {
+      if (
+        !current ||
+        !Array.isArray(keys) ||
+        !keys.length ||
+        keys.length > 64 ||
+        !keys.includes(current) ||
+        new Set(keys).size !== keys.length ||
+        !keys.every((key) => {
+          if (typeof key !== "string" || !key.length || key.length > 4096)
+            return false;
+          try {
+            const parts = JSON.parse(key);
+            return (
+              Array.isArray(parts) &&
+              parts.length >= 3 &&
+              parts.every((part) => typeof part === "string") &&
+              /^[a-z][a-z0-9_]*$/.test(parts[1]) &&
+              new URL("https://" + parts[0]).hostname === parts[0] &&
+              JSON.stringify(parts) === key
+            );
+          } catch {
+            return false;
+          }
+        })
+      )
+        throw Error("岗位身份校验失败，暂不继续");
+      return keys;
+    }
     // Local submission and removal journals can predate case normalization.
     function storedKeys(records, keys) {
       const wanted = new Set(keys);
@@ -229,6 +261,7 @@ export function initializeJobMatch() {
       key,
       same,
       storedKeys,
+      verifiedKeys,
       companyFromKey,
       tracking: (name) => tracking.test(name),
     });

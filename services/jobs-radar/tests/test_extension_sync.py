@@ -9,6 +9,10 @@ def test_one_receipt_updates_all_validated_legacy_source_aliases(tmp_path):
     result=sync.receive(DEVICE,{**receipt(),'job_url':URL+'/apply/applyManually'})
     assert result['state']=='submitted' and set(result['job_ids'])==set(ids)
     assert {r['status'] for r in store.get_jobs(ids)}=={'submitted'}
+    with store.connect() as c:
+        assert c.execute('SELECT count(*) FROM application_ledger').fetchone()[0] == 1
+    Board(store).undo_submitted(result['job_id'], 1, 'single-owner-undo')
+    assert {r['status'] for r in store.get_jobs(ids)} == {'not_started'}
 from starlette.testclient import TestClient
 from jobs_radar.store import Store
 from jobs_radar.board import Board

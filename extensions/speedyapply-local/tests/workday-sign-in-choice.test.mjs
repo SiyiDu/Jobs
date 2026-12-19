@@ -11,11 +11,21 @@ import {
 } from "./helpers/account-flow.mjs";
 import { profile } from "./helpers/adapter-run.mjs";
 
+const loginOnly = login.replace(
+  '<button data-automation-id="createAccountLink">Create Account</button>',
+  "",
+);
+const socialOnly = chooser.replace(
+  /<button data-automation-id="SignInWithEmailButton">.*?<\/button>/,
+  "",
+);
+
 for (const configured of [true, false])
-  test(`unknown chooser waits; person's first email selection learns without overriding (${configured})`, async (t) => {
+  test(`chooser waits without automation or default credentials (${configured})`, async (t) => {
     const p = await accountPage(t, {
       html: chooser,
       account: configured ? account : {},
+      autoNext: !configured,
     });
     let clicks = 0;
     p.doc.addEventListener("click", (e) => {
@@ -24,7 +34,7 @@ for (const configured of [true, false])
     await p.start();
     await until(() => p.phases.at(-1) === "choose-sign-in");
     assert.equal(clicks, 0);
-    p.select("SignInWithEmailButton").onclick = () => p.show(login);
+    p.select("SignInWithEmailButton").onclick = () => p.show(loginOnly);
     p.humanClick("SignInWithEmailButton");
     await until(() => p.phases.at(-1) === "unknown-account");
     const s = await p.read();
@@ -39,7 +49,7 @@ test("remembered email opens once per application and a return/alternate choice 
   let entries = 0;
   p.select("SignInWithEmailButton").onclick = () => {
     entries++;
-    p.show(login);
+    p.show(loginOnly);
   };
   await p.start();
   await until(() => p.phases.at(-1) === "unknown-account");
@@ -51,7 +61,7 @@ test("remembered email opens once per application and a return/alternate choice 
   assert.equal((await p.read()).flow.overridden, true);
   p.humanClick("SignInWithEmailButton");
   assert.equal((await p.read()).provider, "email");
-  p.show(login);
+  p.show(loginOnly);
   await until(() => p.phases.at(-1) === "unknown-account");
   assert.equal(entries, 1);
   const refreshed = await accountPage(t, { html: chooser, backend: p.backend });
@@ -68,7 +78,7 @@ test("remembered email opens once per application and a return/alternate choice 
   let nextClicks = 0;
   next.select("SignInWithEmailButton").onclick = () => {
     nextClicks++;
-    next.show(login);
+    next.show(loginOnly);
   };
   await next.start();
   await until(() => next.phases.at(-1) === "unknown-account");
@@ -76,7 +86,7 @@ test("remembered email opens once per application and a return/alternate choice 
 });
 for (const provider of ["google", "linkedin"])
   test(`${provider} is remembered as a hint only; cancellation then email becomes the next preference`, async (t) => {
-    const p = await accountPage(t, { html: chooser });
+    const p = await accountPage(t, { html: chooser, autoNext: false });
     await p.start();
     await until(() => p.phases.at(-1) === "choose-sign-in");
     p.humanClick(
@@ -99,10 +109,7 @@ for (const provider of ["google", "linkedin"])
   });
 test("remembered missing email button waits without consuming a quota or substituting Google", async (t) => {
   const p = await accountPage(t, {
-    html: chooser.replace(
-      /<button data-automation-id="SignInWithEmailButton">.*?<\/button>/,
-      "",
-    ),
+    html: socialOnly,
   });
   await p.backend.act("provider", { provider: "email" });
   let clicks = 0;
@@ -185,7 +192,7 @@ test("automatic login remaining on its form, refresh and later expiry never regr
   let clicks = 0;
   p.select("click_filter").onclick = () => clicks++;
   await p.start();
-  await until(() => p.phases.at(-1) === "sign-in-attempted");
+  await until(() => p.phases.at(-1) === "signing-in");
   assert.equal(clicks, 1);
   p.show("<main>Candidate Home</main>");
   await delay(20);
@@ -195,7 +202,7 @@ test("automatic login remaining on its form, refresh and later expiry never regr
   const refreshed = await accountPage(t, { backend: p.backend });
   refreshed.select("click_filter").onclick = () => clicks++;
   await refreshed.start();
-  await until(() => refreshed.phases.at(-1) === "sign-in-attempted");
+  await until(() => refreshed.phases.at(-1) === "signing-in");
   assert.equal(clicks, 1);
   assert(
     !p.messages.some((m) =>
@@ -220,7 +227,7 @@ for (const delayed of ["read", "claim"])
     });
     await p.start();
     await until(() => !!release);
-    p.show(chooser);
+    p.show(socialOnly);
     await until(() => p.phases.at(-1) === "choose-sign-in");
     release();
     await delay(30);
@@ -233,7 +240,7 @@ for (const delayed of ["read", "claim"])
   });
 test("hidden provider buttons do not mask email login; application filling resumes after chooser", async (t) => {
   const p = await accountPage(t, {
-    html: `<div hidden>${chooser}</div>${login}`,
+    html: `<div hidden>${chooser}</div>${loginOnly}`,
   });
   await p.start();
   await until(() => p.phases.at(-1) === "unknown-account");
@@ -242,6 +249,7 @@ test("hidden provider buttons do not mask email login; application filling resum
     runs = 0;
   const next = await accountPage(t, {
     html: chooser,
+    autoNext: false,
     getProfile: async () => {
       profiles++;
       return profile;

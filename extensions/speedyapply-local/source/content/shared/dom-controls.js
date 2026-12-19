@@ -1,4 +1,9 @@
 import {
+  jobsPdfFileFromBase64,
+  uploadPdf,
+} from "../../../src/custom/pdf-upload.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import {
   fillAccountConsent,
   reviewAccountConsents,
 } from "../../../src/custom/account-consent.js";
@@ -172,15 +177,28 @@ function autofilled(node) {
 }
 // A step's navigation for its run: its Next button when the step has one,
 // otherwise the final submit; each only when the person's settings allow it.
+export function jobsFormNavigation(platform, root, settings) {
+  const resolveNavigation = () => {
+    const { step, target } =
+      JobsPlatformConfig.formStep(document, platform, root) || {};
+    return {
+      action: navigationAction(settings, step),
+      stopBefore: step,
+      target,
+    };
+  };
+  return { ...resolveNavigation(), resolveNavigation };
+}
+
 function jobsStepNavigation(settings, next, submit) {
   return document.querySelector(next)
     ? {
-        action: settings?.autoClickNextPage ? `next` : `fill`,
+        action: navigationAction(settings, "next"),
         stopBefore: `next`,
         selector: next,
       }
     : {
-        action: settings?.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(settings, "submit"),
         stopBefore: `submit`,
         selector: submit,
       };
@@ -324,14 +342,6 @@ async function jobsWaitAndClickValue(selector, useXPath = false) {
     : jobsWaitForCssNodes(selector));
   return nodes.length > 0 && JobsPageActions.click(nodes[0]) ? nodes[0] : null;
 }
-function jobsPdfFileFromBase64(base64, fileName) {
-  const decoded = atob(base64),
-    bytes = Array(decoded.length);
-  for (let index = 0; index < decoded.length; index++)
-    bytes[index] = decoded.charCodeAt(index);
-  const blob = new Blob([new Uint8Array(bytes)], { type: `application/pdf` });
-  return new File([blob], fileName, { type: `application/pdf` });
-}
 /** @param {Document|Element|ShadowRoot} [root] */
 function jobsUploadResume(resume, selector, useXPath = false, root = document) {
   const find = () =>
@@ -344,21 +354,11 @@ function jobsUploadResume(resume, selector, useXPath = false, root = document) {
   return JobsDiagnostics ? JobsDiagnostics.perform("upload", find, run) : run();
 }
 function jobsUploadResumeValue(resume, input) {
-  if (!JobsPageActions.allowed()) return null;
-  if (input) {
-    const run = () => {
-      const transfer = new DataTransfer();
-      transfer.items.add(
-        jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
-      );
-      input.files = transfer.files;
-      JobsPageActions.dispatch(input, new Event(`input`, { bubbles: true }));
-      JobsPageActions.dispatch(input, new Event(`change`, { bubbles: true }));
-      return input;
-    };
-    const upload = JobsPlatformConfig.detect(input.ownerDocument).upload;
-    return upload ? upload(input, run) : run();
-  }
+  if (!JobsPageActions.allowed() || !input) return null;
+  return uploadPdf(
+    input,
+    jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
+  );
 }
 function jobsDelay(milliseconds) {
   return owned(new Promise((resolve) => setTimeout(resolve, milliseconds)));

@@ -280,6 +280,120 @@ test("explicitly required worksite address parts come from the matching employme
   }
 });
 
+test("Paylocity reads the posting's requirements across an applicant address, not Citrus defaults", async (t) => {
+  const fields = [
+    ["address-1", "Address Line 1"],
+    ["city", "City"],
+    ["county", "County"],
+    ["zip", "Zip Code"],
+  ];
+  const h = await page(
+    t,
+    `<div data-automation-id="public-site-address">
+      ${fields.map(([key, label]) => `<label><span data-automation-id="public-site-address-${key}-label-span">${label}</span><input required id="${key}" data-automation-id="public-site-address-${key}"></label>`).join("")}
+      <label>State<div class="pcty-input-select-full-container" data-automation-id="public-site-address-us-state-input-base" aria-expanded="false">
+        <div class="input-select-input-single-value"></div><input required id="region">
+      </div></label>
+    </div>
+    <button type="button" id="next">Next Step</button>`,
+  );
+  const reader = h.w.JobsControlFields.create(h.doc);
+  const rows = reader.scan();
+  assert.equal(rows.length, fields.length + 1);
+  for (const { public: field } of rows) {
+    assert.equal(field.requiredKnown, true, field.question);
+    assert.equal(field.completion, "optional-empty", field.question);
+  }
+  let clicks = 0;
+  h.doc.getElementById("next").onclick = () => clicks++;
+  const current = { ...profile, addressData: { city: "Boston" } };
+  const advanced = await h.fill(
+    (w) => w.paylocityFillPersonalInformation(current),
+    { current, action: "next", selector: "#next" },
+  );
+  assert.equal(h.value("#city"), "Boston");
+  for (const id of ["county", "address-1", "zip", "region"])
+    assert.equal(h.value("#" + id), "");
+  assert.equal(h.w.JobsAIReview.pending(), false);
+  assert.equal(advanced, true, h.phases.join(", "));
+  assert.equal(clicks, 1);
+});
+
+test("Paylocity keeps explicit address requirements, validation and reference names actionable", async (t) => {
+  const h = await page(
+    t,
+    `<div data-automation-id="public-site-reference">
+      <label>City (required)<input id="city" required data-automation-id="public-site-reference-city"></label>
+      <label>Zip Code<input id="zip" required aria-required="true" data-automation-id="public-site-reference-zip"></label>
+      <label>County<input id="county" required data-automation-id="public-site-reference-county"></label>
+    </div>
+    <div class="form-group form-required"><label>Name (required)</label><input id="name"></div>
+    <div class="form-group"><label>Email Address</label><input id="email"></div>`,
+  );
+  const reader = h.w.JobsControlFields.create(h.doc);
+  const status = (id) =>
+    reader.field(h.doc.getElementById(id)).public.completion;
+  for (const id of ["city", "zip", "name"])
+    assert.equal(status(id), "required-empty", id);
+  assert.equal(status("email"), "optional-empty");
+  assert.equal(status("county"), "optional-empty");
+  const county = h.doc.getElementById("county");
+  county.setCustomValidity("Rejected");
+  assert.equal(status("county"), "invalid");
+  county.setCustomValidity("");
+  county.setAttribute("aria-invalid", "true");
+  assert.equal(status("county"), "invalid");
+  county.removeAttribute("aria-invalid");
+  assert.equal(status("county"), "optional-empty");
+});
+
+test("Paylocity keeps the applicant's contact details out of blank reference fields", async (t) => {
+  const h = await page(
+    t,
+    `<div id="pcty-wr-apply-references">
+      <span class="reference-group">
+        <div class="section-heading">Reference 1</div>
+        <div class="form-group form-required"><label>Name (required)</label><input id="ref-name"></div>
+        <div class="form-group"><label>Email Address</label><input id="ref-email" type="email"></div>
+        <div class="form-group"><label>Phone Number</label><input id="ref-phone" type="tel"></div>
+      </span>
+    </div><button id="next" type="button">Next Step</button>`,
+  );
+  let clicks = 0;
+  h.doc.getElementById("next").onclick = () => clicks++;
+  await h.fill(() => {}, { action: "next", selector: "#next" });
+  for (const id of ["ref-email", "ref-phone", "ref-name"])
+    assert.equal(h.value("#" + id), "", id);
+  const fields = h.requests.flatMap((message) => message.fields);
+  assert.equal(fields.length, 3);
+  assert(fields.every((field) => field.section === "Reference 1"));
+  const missing = h.doc.querySelectorAll("[data-jobs-ai-review]");
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].id, "ref-name");
+  assert.equal(clicks, 0);
+});
+
+test("Paylocity can mark just one address part as required with a CSS caption", async (t) => {
+  const h = await page(
+    t,
+    `<div data-automation-id="public-site-address">
+      <label><span data-automation-id="public-site-address-city-label-span">City</span><input required></label>
+      <label><span data-automation-id="public-site-address-zip-label-span">Zip Code</span><input required></label>
+    </div>`,
+  );
+  // JSDOM has no pseudo-element styles. Reproduce the employer's ::after rule.
+  const style = h.w.getComputedStyle.bind(h.w);
+  h.w.CSS.supports = (query) => query === "selector(::after)";
+  h.w.getComputedStyle = (node, pseudo) =>
+    pseudo === "::after"
+      ? { content: node.textContent === "City" ? '" (required)"' : "none" }
+      : style(node, pseudo);
+  const reader = h.w.JobsControlFields.create(h.doc);
+  const [city, zip] = reader.scan();
+  assert.equal(city.public.completion, "required-empty");
+  assert.equal(zip.public.completion, "optional-empty");
+});
+
 test("Paylocity proceeds with optional worksite street, county and ZIP blank, even when the inputs say required", async (t) => {
   const h = await page(
     t,

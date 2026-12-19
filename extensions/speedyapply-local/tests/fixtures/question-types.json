@@ -102,6 +102,8 @@
   "are you available to work at least 20 hours per week?": "weekly_hours_minimum",
   "are you currently a student?": "education_attending",
   "are you currently authorized to work for any employer in canada?": "work_authorization_detail",
+  "are you currently employed?": "currently_employed",
+  "are you currently employed by example labs?": "employment_condition",
   "are you currently enrolled and actively pursuing a degree?*": "education_attending",
   "are you currently enrolled in a degree seeking program?*": "education_attending",
   "are you currently enrolled in a university?": "education_attending",

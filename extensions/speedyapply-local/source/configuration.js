@@ -1,9 +1,42 @@
+import { avatureFolderHosts } from "../src/custom/avature-site.js";
 import { receiptMatches } from "../src/custom/receipt-sites.js";
-// Static injection is limited to known ATS and job pages. Listed custom
-// domains are resolved and injected by the worker when a tab completes.
+import { icimsCareerPosting } from "../src/custom/icims-entry.js";
+import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
+import { successFactorsPostingHint } from "../src/custom/successfactors-entry.js";
+
+// A jobs subdomain may omit the iCIMS marker on a site-prefixed posting.
+// The content route verifies the actual Apply link before any click.
+function icimsCareerPostingHint(url) {
+  if (!URL.canParse(url)) return false;
+  const page = new URL(url);
+  const posting = icimsCareerPosting(page);
+  if (!posting) return false;
+  const marker = page.searchParams.get("icims");
+  return (
+    marker === "1" ||
+    (marker === null &&
+      !!posting.site &&
+      /^(?:jobs|careers)\./.test(page.hostname))
+  );
+}
+
+// Both first load and reconnect inspect the same branded top documents.
+// A URL hint alone cannot start an application.
+export function careerPostingHint(url) {
+  return (
+    icimsCareerPostingHint(url) ||
+    greenhouseCareerPostingHint(url) ||
+    successFactorsPostingHint(url)
+  );
+}
+
+// Static injection is limited to known ATS and job pages.
 export const applicationMatches = [
   ...receiptMatches,
   "https://careers.mantech.com/*",
+  "https://www.disneycareers.com/*/job/*",
+  "https://join.disneycareers.com/global/en/hvhapply*",
+  ...avatureFolderHosts.map((host) => `https://${host}/*`),
   "https://account.amazon.jobs/*",
   "https://amazon.jobs/*",
   "https://www.amazon.jobs/*",

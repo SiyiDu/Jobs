@@ -210,6 +210,50 @@ function locationField(f, { title, description = "" }) {
   return { input, selected };
 }
 
+test("an optional Ashby location still fills and does not hold the review", async (t) => {
+  const city = "Boston, Massachusetts, United States";
+  const f = fixture(t, [], { Location: city });
+  const { input, selected } = locationField(f, { title: "Location" });
+  input.required = false;
+  input.labels[0].removeAttribute("for");
+  const reader = f.w.JobsControlFields.create(f.doc);
+  const location = () => reader.field(input).public;
+  assert.equal(location().component, "ashby-location");
+  assert.equal(location().completion, "optional-empty");
+  await f.run(false);
+  await f.until(() => f.phases.includes("ready-submit"), "form completes");
+  assert.deepEqual(selected, [city]);
+  assert.equal(location().required, false);
+  assert.equal(location().completion, "filled");
+  assert.equal(reader.state().blockers.length, 0);
+  assert.equal(f.submits(), 0);
+
+  input.setAttribute("aria-invalid", "true");
+  assert.equal(location().completion, "invalid");
+  assert.equal(reader.state().ready, false);
+});
+
+test("Ashby location uses its own required marker and keeps a missing title unknown", (t) => {
+  const f = fixture(t);
+  const { input } = locationField(f, { title: "Location" });
+  input.required = false;
+  const title = input.labels[0];
+  title.removeAttribute("for");
+  const reader = f.w.JobsControlFields.create(f.doc);
+  title.classList.add("_required_fixture_91");
+  assert.equal(reader.field(input).public.completion, "required-empty");
+  title.classList.remove("_required_fixture_91");
+  input.setAttribute("aria-required", "true");
+  assert.equal(reader.field(input).public.completion, "required-empty");
+  input.removeAttribute("aria-required");
+  input.setAttribute("aria-label", "Location");
+  title.textContent = "Location *";
+  assert.equal(reader.field(input).public.completion, "required-empty");
+  title.textContent = "Location";
+  title.removeAttribute("class");
+  assert.equal(reader.field(input).public.completion, "unknown-requiredness");
+});
+
 test("Ashby location captions use their descriptions before choosing a Profile address", async (t) => {
   for (const [title, description, expected] of [
     ["Location", "Country you're currently residing in", "United States"],
@@ -272,6 +316,118 @@ test("an AI city and state query commits the country-qualified search result", a
 });
 
 const onsite = "Will you be able to work onsite?";
+test("a field format uses the Profile search directly and still requires the right place", async (t) => {
+  const place = "Boston, Massachusetts, United States";
+  const f = fixture(t);
+  const { input, selected } = locationField(f, {
+    title: "Location",
+    description: "(City, State, Country)",
+  });
+  const queries = [];
+  input.addEventListener("input", () => {
+    if (!input.value) return;
+    queries.push(input.value);
+    const list = f.doc.getElementById("location-options");
+    if (input.value !== "Boston") {
+      list?.remove();
+      input.setAttribute("aria-expanded", "false");
+    } else {
+      const other = f.doc.createElement("div");
+      other.setAttribute("role", "option");
+      other.textContent = "Boston, Ontario, Canada";
+      list.prepend(other);
+    }
+  });
+  await withFixtureClock(f.w, async () => {
+    await f.run(false);
+    while (
+      !f.phases.includes("ready-submit") &&
+      !f.phases.includes("ai-review")
+    )
+      await new Promise((resolve) => f.w.setTimeout(resolve, 100));
+  });
+  assert.deepEqual(queries, ["Boston, Massachusetts", "Boston"]);
+  assert.deepEqual(selected, [place]);
+  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "rule");
+  assert.ok(
+    !f.requests
+      .flatMap((request) => request.fields)
+      .some((field) => field.question === "Location"),
+  );
+  assert.equal(f.submits(), 0);
+});
+
+for (const [source, description] of [
+  ["Profile", "(City, State, Country)"],
+  ["AI", "Choose your residence for scheduling."],
+])
+  test(`${source} search with no results cannot invalidate unrelated text or Yes/No answers`, async (t) => {
+    const f = fixture(t, [], {
+      Location: "Example Town, Ontario",
+      "Would you move": "Yes",
+    });
+    const { doc, w } = f;
+    const section = doc.querySelector(
+      ".ashby-application-form-section-container",
+    );
+    const fields = doc.createElement("div");
+    fields.append(doc.getElementById("why").parentElement);
+    fields.insertAdjacentHTML(
+      "beforeend",
+      entry(
+        "move",
+        "Would you move? *",
+        '<div class="ashby-application-form-input-yesno"><button type="button" data-option="yes" aria-pressed="false">Yes</button><button type="button" data-option="no" aria-pressed="false">No</button></div>',
+      ),
+    );
+    section.append(fields);
+    const yes = fields.querySelector("button");
+    yes.onclick = () => yes.setAttribute("aria-pressed", "true");
+    section.insertAdjacentHTML(
+      "afterbegin",
+      entry(
+        "_systemfield_location",
+        "Location *",
+        `<div>${description}</div><div><input role="combobox" aria-haspopup="listbox" aria-expanded="false" required><button type="button">Toggle</button></div>`,
+      ),
+    );
+    const input = section.querySelector('[role="combobox"]');
+    let opened = 0,
+      closed = 0;
+    input.oninput = () => {
+      if (!input.value) return;
+      opened++;
+      input.setAttribute("aria-expanded", "true");
+      fields.setAttribute("aria-hidden", "true");
+    };
+    input.onkeydown = (event) => {
+      if (event.key !== "Escape") return;
+      closed++;
+      input.setAttribute("aria-expanded", "false");
+      fields.removeAttribute("aria-hidden");
+    };
+    await withFixtureClock(w, async () => {
+      await f.run(false);
+      while (!f.phases.includes("ai-review"))
+        await new Promise((resolve) => w.setTimeout(resolve, 100));
+    });
+    if (source === "AI") assert.equal(opened, 1);
+    else assert.ok(opened >= 2);
+    assert.equal(closed, opened);
+    assert.equal(fields.hasAttribute("aria-hidden"), false);
+    assert.equal(yes.getAttribute("aria-pressed"), "true");
+    assert.equal(f.value("why"), "The mission and the team.");
+    assert.equal(f.requests.length, 1);
+    assert.equal(
+      f.notes.some((note) => note.type === "auto_answer_obsolete"),
+      false,
+    );
+    assert.equal(
+      w.JobsControlFields.create(doc).field(input).public.filled,
+      false,
+    );
+    assert.equal(f.submits(), 0);
+  });
 test("new candidates reach the closed-choice fallback when the open picker aria-hides its instructions", async (t) => {
   const title = "Current Location";
   const description = "Select your residence for scheduling.";

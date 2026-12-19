@@ -14,15 +14,16 @@ const sources = await Promise.all(
   ].map(read),
 );
 
-test("deleted-job copy names the website's 已删除 and limits only the undo here", () => {
+test("deleted-job copy names the website's 已删除 and limits only the undo here", async () => {
   for (const source of sources) assert(!source.includes("回收站"));
-  const [popupJob, availability] = sources;
+  const [popupJob] = sources;
   assert.match(popupJob, /24 小时内可在这里撤销，之后可在网站「已删除」中恢复/);
-  for (const source of [popupJob, availability]) {
-    assert.match(
-      source,
-      /restore_expired: "撤销期限已过，可到网站「已删除」恢复"/,
-    );
-    assert.match(source, /already_removed: "该岗位已在网站「已删除」中"/);
-  }
+  assert.match(
+    popupJob,
+    /restore_expired: "撤销期限已过，可到网站「已删除」恢复"/,
+  );
+  assert.match(popupJob, /already_removed: "该岗位已在网站「已删除」中"/);
+  const { availabilityView } = await import("../src/custom/status-catalog.js");
+  assert.equal(availabilityView().canRestore, false);
+  assert.doesNotMatch(availabilityView().message, /已删除|撤销|同步/);
 });

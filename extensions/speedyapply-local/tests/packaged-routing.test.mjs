@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 import { readModule } from "./helpers/module-source.mjs";
-import { storage } from "./helpers/account-flow.mjs";
+import { memoryFixture, storage } from "./helpers/account-flow.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
 initializeJobMatchRules();
@@ -254,6 +254,97 @@ async function fixture(
   return { w, api: w.packagedJobs, inspect, sent, command, notifyRun };
 }
 
+for (const autoClickNextPage of [false, true]) {
+  test(`packaged Avature pipeline chooses the matching upload-later link with autoClickNextPage=${autoClickNextPage}`, async (t) => {
+    const url =
+      "https://intuit.avature.net/en_US/externalCareers/JobApplication?pipelineId=456";
+    const clicks = [];
+    const h = await fixture(t, {
+      url,
+      initialRun: "started",
+      autoClickNextPage,
+      html: `<form id="submitForm" class="form form--login">
+      <input id="username" name="username" autocomplete="off" required>
+      <input id="password" name="password" autocomplete="off" type="password" required>
+      <button type="submit" id="login" name="login">Log in</button></form>
+      <a id="methodButton--file" role="button">My Computer</a>
+      <a role="button" id="methodButton--later" class="uploadResumeTriggerLater" href="Register?pipelineId=456">Without Resume</a>`,
+      setup(w) {
+        w.document.addEventListener("click", (e) => {
+          e.preventDefault();
+          clicks.push(e.target.id);
+        });
+      },
+    });
+    assert(
+      await h.api.JobsDOMWait.until(
+        () =>
+          autoClickNextPage
+            ? clicks.length
+            : h.sent.some((m) => m.phase === "choose-application-method"),
+        { timeout: 4000 },
+      ),
+    );
+    assert.deepEqual(clicks, autoClickNextPage ? ["methodButton--later"] : []);
+    assert.equal(
+      h.sent.filter((m) => m.action === "continue-entry").length,
+      Number(autoClickNextPage),
+    );
+    assert(
+      !h.sent.some((m) =>
+        ["jobs:tab-profile", "jobs:sign-in-memory"].includes(m.type),
+      ),
+    );
+    assert(
+      [...h.w.document.querySelectorAll("input")].every((node) => !node.value),
+    );
+  });
+}
+
+test("packaged Avature chooser reports registration progress without exposing a form or starting a login", async (t) => {
+  const url =
+    "https://jobs.siemens.com/en_US/externaljobs/ApplicationMethods?folderId=123";
+  const backend = memoryFixture();
+  backend.sender.url = url;
+  const clicks = [];
+  const h = await fixture(t, {
+    url,
+    initialRun: "started",
+    autoClickNextPage: true,
+    html: `<form id="submitForm" class="form form--login">
+    <input id="username" autocomplete="username">
+    <input id="password" autocomplete="current-password" type="password">
+    <button type="submit" id="login" name="login">Log in</button></form>
+    <button id="methodButton--file">Upload file</button>
+    <a role="button" id="methodButton--later" class="uploadResumeTriggerLater" href="Register?folderId=123&amp;ste_sid=test">Self-complete</a>`,
+    setup(w) {
+      const send = w.chrome.runtime.sendMessage;
+      w.chrome.runtime.sendMessage = async (message) =>
+        message.type === "jobs:sign-in-memory"
+          ? { data: await backend.act(message.action, message) }
+          : send(message);
+      w.document.addEventListener("click", (event) => {
+        event.preventDefault();
+        clicks.push(event.target.id);
+      });
+    },
+  });
+  const status = () =>
+    h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
+  assert(
+    await h.api.JobsDOMWait.until(
+      () => status()?.phase === "opening-registration",
+      { timeout: 5000 },
+    ),
+  );
+  assert.deepEqual(clicks, ["methodButton--later"]);
+  assert.equal(status().canFill, false);
+  const page = h.inspect();
+  assert.equal(page.phase, "opening-registration");
+  assert.equal(page.fields.length, 0);
+  assert.deepEqual([...page.actions], ["inspect"]);
+});
+
 test("reloaded Workday preserves the current step, follows Review and records the actual final click", async (t) => {
   const posting =
     "https://fixture.wd1.myworkdayjobs.com/en-US/search/job/City/Engineer_R123";
@@ -423,7 +514,7 @@ for (const [fromJobs, autoStart, automatic] of [
         h.sent.some(
           (m) =>
             m.type === "jobs:panel-status" &&
-            m.phase === (automatic ? "entry-opened" : "ready-to-start"),
+            m.phase === (automatic ? "opening-application" : "ready-to-start"),
         ),
       ),
     );
@@ -588,6 +679,58 @@ test("packaged iCIMS iframe can open its entry without the top document holding 
   assert(await h.api.JobsDOMWait.until(() => clicks === 1, { timeout: 3000 }));
   assert.notEqual(h.w, h.w.top);
 });
+
+for (const url of [
+  "https://careers.fixture.test/jobs/123?icims=1&lang=en-us",
+  "https://jobs.fixture.test/careers-home/jobs/123",
+])
+  test(`packaged iCIMS career site entry clicks only the visible Apply for the same requisition at ${url}`, async (t) => {
+    const target = "https://careers-fixture.icims.com/jobs/123/login";
+    const links = `<a id="link-apply" data-copy="lookalike" href="${target.replace(".com", ".com.example.test")}">Apply</a>
+    <a id="link-apply" data-copy="wrong-job" href="${target.replace("123", "456")}">Apply</a>
+    <a id="link-apply" data-copy="hidden" href="${target}" hidden>Apply</a>
+    <a id="link-apply" data-copy="visible" href="${target}">Apply</a>`;
+    const clicked = [];
+    const h = await fixture(t, {
+      url,
+      html: links,
+      fromJobs: true,
+      setup(w) {
+        for (const link of w.document.querySelectorAll("a"))
+          link.addEventListener("click", (event) => {
+            event.preventDefault();
+            clicked.push(link.dataset.copy);
+          });
+      },
+    });
+    assert(
+      await h.api.JobsDOMWait.until(
+        () => h.sent.some((message) => message.phase === "opening-application"),
+        { timeout: 3000 },
+      ),
+    );
+    assert.deepEqual(clicked, ["visible"]);
+    assert.deepEqual(
+      h.sent
+        .filter((message) => message.action === "enter")
+        .map((message) => message.entryTarget),
+      [target],
+    );
+    assert(!h.sent.some((message) => message.type === "jobs:tab-profile"));
+
+    const unrelated = await fixture(t, {
+      url,
+      html: links.replaceAll(`href="${target}"`, 'href="/apply"'),
+      fromJobs: true,
+    });
+    assert.equal(
+      unrelated.api.jobsAdapterRoutes
+        .find((route) => route.id === "icims")
+        .pattern.test(url),
+      false,
+    );
+    assert(!unrelated.sent.some((message) => message.action === "enter"));
+  });
 
 test("packaged iCIMS receipt observes the current posting's visible frame without entering Apply", async (t) => {
   const url =
@@ -804,6 +947,10 @@ test("packaged Lever already-received page reports the prior application without
   assert.equal(messages().at(-1).text, "网站显示已申请过");
   assert.equal(messages().at(-1).canFill, false);
   assert.equal(messages().at(-1).submissionUrl, url);
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:applied-status-observed").length,
+    1,
+  );
   assert(
     !h.sent.some((m) =>
       [
@@ -811,14 +958,13 @@ test("packaged Lever already-received page reports the prior application without
         "jobs:tab-profile",
         "jobs:control-register",
         "saveApplication",
-        "jobs:applied-status-observed",
         "jobs:submitted-notice-observed",
       ].includes(m.type),
     ),
   );
 });
 
-test("packaged Ashby duplicate replaces waiting status without saving a new application", async (t) => {
+test("packaged Ashby duplicate replaces waiting status and sends the same receipt observation", async (t) => {
   const h = await fixture(t, {
     url: "https://jobs.ashbyhq.com/fixture/123/application",
     html: "<main></main>",
@@ -847,13 +993,13 @@ test("packaged Ashby duplicate replaces waiting status without saving a new appl
   assert.equal(statuses().at(-1).text, "网站显示已申请过");
   assert.equal(statuses().at(-1).canFill, false);
   assert(!statuses().some((m) => m.phase === "confirmed"));
+  assert.equal(
+    h.sent.filter((m) => m.type === "jobs:applied-status-observed").length,
+    1,
+  );
   assert(
     !h.sent.some((m) =>
-      [
-        "saveApplication",
-        "jobs:applied-status-observed",
-        "jobs:submitted-notice-observed",
-      ].includes(m.type),
+      ["saveApplication", "jobs:submitted-notice-observed"].includes(m.type),
     ),
   );
 });
@@ -1058,7 +1204,7 @@ test("a closed Microsoft Careers posting reports availability through its receip
   const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
   assert.equal(status?.phase, "job-unavailable");
   assert.equal(status.canFill, false);
-  assert.match(status.text, /待同步移除/);
+  assert.match(status.text, /岗位已失效/);
   assert(
     !h.sent.some((m) =>
       [
@@ -1106,7 +1252,7 @@ test("a JazzHR hiring hold replaces the waiting status with unavailable", async 
   const status = h.sent.filter((m) => m.type === "jobs:panel-status").at(-1);
   assert.equal(status?.phase, "job-unavailable");
   assert.equal(status.canFill, false);
-  assert.ok(status.text.includes(quote));
+  assert.match(status.text, /岗位已失效/);
 });
 
 for (const fromJobs of [false, true]) {
@@ -1312,11 +1458,12 @@ test("packaged SuccessFactors entry uses the employer page's Apply handler exact
   const isStatus = (phase) =>
     h.sent.some((m) => m.type === "jobs:panel-status" && m.phase === phase);
   assert(
-    await h.api.JobsDOMWait.until(() => isStatus("entry-opened"), {
+    await h.api.JobsDOMWait.until(() => isStatus("opening-application"), {
       timeout: 3000,
     }),
   );
-  assert(isStatus("opening-application"));
+  // The page has not answered yet: the click is not reported as unanswered.
+  assert(!isStatus("entry-opened"));
   assert.deepEqual(clicks, ["first"]);
   assert.equal(
     h.sent.filter(
@@ -1326,6 +1473,75 @@ test("packaged SuccessFactors entry uses the employer page's Apply handler exact
   );
   assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
 });
+
+for (const fromJobs of [true, false]) {
+  test(`packaged SuccessFactors menu picks ordinary Apply once, fromJobs=${fromJobs}`, async (t) => {
+    const clicks = [];
+    const h = await fixture(t, {
+      url: "https://careers.fixture.test/job/City-Engineer/123/?ats=successfactors",
+      fromJobs,
+      autoClickNextPage: fromJobs,
+      html: `<form role="search"><input name="search"></form>
+        <div class="jobDisplayShell">
+          <h1 id="job-title">Engineer</h1>
+          <a id="direct" style="display:none" class="dialogApplyBtn" href="/talentcommunity/apply/123/">Apply now</a>
+          <div class="btn-group btn-social-apply">
+            <button id="toggle" class="dropdown-toggle" data-toggle="dropdown" href="/talentcommunity/apply/123/">Apply now</button>
+            <ul class="dropdown-menu" hidden>
+              <li><a class="applyOption" href="#" id="applyOption-top-linkedin">Start applying with LinkedIn</a></li>
+              <li><a class="applyOption" href="#" id="applyOption-top-manual">Apply Now</a></li>
+            </ul>
+            <form class="frmSocialSubscribe" hidden><input type="email"><button id="start">Start</button></form>
+          </div>
+        </div><script src="https://careers.fixture.test/platform/js/j2w/min/j2w.apply.min.js?h=fixture"></script>`,
+      setup(w) {
+        const doc = w.document;
+        doc.addEventListener("click", (event) => {
+          event.preventDefault();
+          clicks.push(event.target.id);
+          if (event.target.id === "toggle")
+            doc.querySelector(".dropdown-menu").hidden = false;
+          if (fromJobs && event.target.id === "applyOption-top-manual")
+            doc.querySelector(".frmSocialSubscribe").hidden = false;
+        });
+      },
+    });
+    const phase = (name) =>
+      h.api.JobsDOMWait.until(
+        () =>
+          h.sent.find(
+            (m) => m.type === "jobs:panel-status" && m.phase === name,
+          ),
+        { timeout: 3000 },
+      );
+    if (!fromJobs) {
+      assert(await phase("ready-to-start"));
+      assert.deepEqual(clicks, []);
+      assert.equal((await h.command("start")).ok, true);
+      assert(await phase("opening-application"));
+      assert.deepEqual(clicks, ["toggle", "applyOption-top-manual"]);
+      h.w.document.querySelector(".frmSocialSubscribe").hidden = false;
+    }
+    const prompt = await phase("application-email");
+    assert(
+      prompt,
+      JSON.stringify({
+        clicks,
+        phases: h.sent.map((m) => m.phase).filter(Boolean),
+      }),
+    );
+    assert.equal(prompt.canFill, false);
+    assert.deepEqual(clicks, ["toggle", "applyOption-top-manual"]);
+    assert.equal(
+      h.sent.filter(
+        (m) => m.type === "jobs:application-run" && m.action === "enter",
+      ).length,
+      1,
+    );
+    assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+    assert.equal(h.w.document.querySelector("input[type=email]").value, "");
+  });
+}
 
 test("Comeet sharing frames never enter the application flow or publish competing progress", async (t) => {
   for (const host of ["www.comeet.co", "www.comeet.com"]) {
@@ -1742,7 +1958,7 @@ test("packaged Intuit career page enters Avature through one visible official Ap
   });
   assert(
     await h.api.JobsDOMWait.until(
-      () => h.sent.some((message) => message.phase === "entry-opened"),
+      () => h.sent.some((message) => message.phase === "opening-application"),
       { timeout: 3000 },
     ),
   );
@@ -1766,4 +1982,138 @@ test("packaged Intuit career page enters Avature through one visible official Ap
     ),
   );
   assert(!manual.sent.some((message) => message.action === "enter"));
+});
+
+test("packaged Avature folder portal opens only the visible matching application method", async (t) => {
+  const site = "https://jobs.siemens.com/en_US/externaljobs/";
+  const target = site + "ApplicationMethods?folderId=123";
+  const directory =
+    process.env.JOBS_ROUTING_PACKAGE_DIR || (await nativePackage()).stage;
+  const manifest = JSON.parse(
+    await fs.readFile(directory + "/manifest.json", "utf8"),
+  );
+  assert(
+    manifest.content_scripts.some(
+      (row) =>
+        row.js?.includes("custom/runtime-bundle.js") &&
+        row.matches.includes("https://jobs.siemens.com/*"),
+    ),
+  );
+  const clicked = [];
+  const h = await fixture(t, {
+    url: site + "JobDetail/123",
+    fromJobs: true,
+    html: `<a href="${target.replace("123", "456")}">Apply</a>
+    <a hidden href="${target}">Apply</a>
+    <a class="button button--hero" id="right" href="${target}">Apply</a>`,
+    setup(w) {
+      for (const a of w.document.links)
+        a.onclick = (e) => {
+          e.preventDefault();
+          clicked.push(a.id);
+        };
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(() => clicked.length, { timeout: 3000 }),
+  );
+  assert.deepEqual(clicked, ["right"]);
+  assert.deepEqual(
+    h.sent.filter((m) => m.action === "enter").map((m) => m.entryTarget),
+    [target],
+  );
+  assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+});
+
+test("packaged Disney posting opens only its matching Radancy link and leaves the Phenom PHFF wizard to the person", async (t) => {
+  const url = "https://www.disneycareers.com/en/job/city/role/391/123";
+  const target =
+    "https://join.disneycareers.com/global/en/apply?jobSeqNo=ABC456&utm_source=RADANCY_FEED";
+  const clicked = [];
+  const anchor = (id, job, href) =>
+    `<a class="button job-apply" data-selector-name="job-apply-link" id="${id}" data-job-id="${job}" data-job-organization-id="391" href="${href}">Apply Now</a>`;
+  const h = await fixture(t, {
+    url,
+    fromJobs: true,
+    html: `<meta name="search-job-apply-url" content="${target}">
+      ${anchor("other", "999", target)}
+      ${anchor("mismatch", "123", target.replace("456", "789"))}
+      ${anchor("top", "123", target)}
+      ${anchor("footer", "123", target)}`,
+    setup(w) {
+      for (const link of w.document.querySelectorAll("a"))
+        link.onclick = (event) => {
+          event.preventDefault();
+          clicked.push(link.id);
+        };
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(() => clicked.length, { timeout: 3000 }),
+  );
+  assert.deepEqual(clicked, ["top"]);
+  assert.deepEqual(
+    h.sent
+      .filter((message) => message.action === "enter")
+      .map((message) => message.entryTarget),
+    [target],
+  );
+  const wizard = await fixture(t, {
+    url: target.replace("/apply?", "/hvhapply?"),
+    initialRun: "started",
+    html: '<form class="phff-form-field-group"><button id="ph-dropzone">Upload</button><button id="phff-next-button">Next</button></form>',
+    setup(w) {
+      w.document.addEventListener("click", (event) => {
+        event.preventDefault();
+        clicked.push(event.target.id);
+      });
+    },
+  });
+  assert(
+    await wizard.api.JobsDOMWait.until(
+      () =>
+        wizard.sent.some((message) => message.phase === "unsupported-fields"),
+      { timeout: 3000 },
+    ),
+  );
+  assert(!wizard.sent.some((message) => message.type === "jobs:tab-profile"));
+  assert.deepEqual(clicked, ["top"]);
+});
+
+test("packaged Epic entry switches to the inline form without another Apply or a Submit", async (t) => {
+  let enters = 0,
+    actions = 0;
+  const h = await fixture(t, {
+    url: "https://www.epicgames.com/site/careers/jobs/123?gh_jid=123",
+    fromJobs: true,
+    autoClickNextPage: true,
+    html: '<span class="ue-onclick-wrap" role="button"><button type="button" class="applyNowButton">申请该职位</button></span>',
+    setup(w) {
+      w.document.querySelector("button").onclick = () => {
+        enters++;
+        w.document.body.innerHTML = `<form><div class="questions">
+          ${["first_name", "last_name", "email"].map((key) => `<div class="field-group"><label for="${key}">${key}*:</label><input name="questions.${key}"></div>`).join("")}
+          </div><span class="ue-onclick-wrap"><button type="button" class="secondary">重置</button></span>
+          <span class="ue-onclick-wrap"><button type="button" class="primary">提交</button></span></form>`;
+        for (const action of w.document.querySelectorAll("button"))
+          action.onclick = () => actions++;
+      };
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.w.document.querySelector('[name="questions.email"]')?.value ===
+        profile.contactData.email,
+      { timeout: 5000 },
+    ),
+  );
+  assert.equal(enters, 1);
+  assert.equal(actions, 0);
+  assert.equal(
+    h.sent.filter(
+      (m) => m.type === "jobs:application-run" && m.action === "enter",
+    ).length,
+    1,
+  );
 });

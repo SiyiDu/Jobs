@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from jobs_radar.company_directions import TARGET_SHARE
 from jobs_radar.job_priority import CROWDED_COMPANY, order, priority, salary
 
 
@@ -12,92 +11,55 @@ def facts(**values):
                        'salary_min': None, 'salary_max': None, 'salary_period': 'unstated', 'salary_quote': '', **values})
 
 
-def direction(choice, **probabilities):
-    return choice, json.dumps(probabilities or {choice: 0.9})
+def rank(title='Software Engineer', family='software', company='fintech_payments', kind='newgrad',
+         kept=0, posting=None, started=0, level='new_grad', development=None):
+    return priority(kind, title, level, family, company, kept, started, posting, development)[:2]
 
 
-# A responding direction chosen with less than the title-level confidence still counts.
-FINTECH = direction('fintech_payments', fintech_payments=0.83, traditional_banking=0.12, other=0.05)
-QUANT = direction('quant_trading', quant_trading=0.97, traditional_banking=0.03)
-CONSUMER = direction('consumer_internet', consumer_internet=0.95, other=0.05)
-AI = direction('ai_products_infrastructure', ai_products_infrastructure=0.9, enterprise_software=0.1)
-ENTERPRISE = direction('enterprise_software', enterprise_software=0.9, fintech_payments=0.1)
-UNKNOWN = direction('unknown', unknown=0.7, other=0.3)
-UNJUDGED = (None, None)
+@pytest.mark.parametrize('direction', ['consumer_internet', 'enterprise_software', 'quant_trading',
+                                       'traditional_banking', 'fintech_payments', 'ai_products_infrastructure'])
+def test_target_campus_development_includes_specialties(direction):
+    assert rank(company=direction, development='specialized')[0] == 1
+    assert rank(company=direction, kind='internship', level=None)[0] == 1
+    assert rank(company=direction, level='intern')[0] == 1
+    assert rank(company=direction, level='junior', development='general')[0] == 2
 
 
-def rank(title='Software Engineer', family='software', company=FINTECH, kind='newgrad', kept=0, posting=None, started=0, level='new_grad'):
-    return priority(kind, title, level, family, *company, kept, started, posting)
+@pytest.mark.parametrize('direction', ['chips_compute', 'autonomy_robotics_aerospace_defense', 'other', 'unknown', None])
+def test_only_general_campus_development_is_first_elsewhere(direction):
+    for title in ('Software Engineer, New Grad', 'General Hire', 'Developer, GPU Services', 'Intern'):
+        for scope in ('specialized', 'unknown', None):
+            assert rank(company=direction, title=title, development=scope)[0] == 2
+        assert rank(company=direction, title=title, development='general')[0] == 1
+        assert rank(company=direction, title=title, level=None, development='general')[0] == 2
 
 
-@pytest.mark.parametrize('level,company,family,kind,title,expected', [
-    ('new_grad', FINTECH, 'software', 'newgrad', 'Software Engineer', 1),
-    ('new_grad', QUANT, 'software', 'newgrad', 'Software Engineer', 1),
-    ('new_grad', CONSUMER, 'software', 'newgrad', 'Software Engineer', 1),
-    ('intern', FINTECH, 'software', 'newgrad', 'Software Engineer', 1),
-    (None, CONSUMER, 'software', 'internship', 'Backend Engineer', 1),
-    ('new_grad', AI, 'software', 'newgrad', 'Software Engineer', 1),
-    ('new_grad', ENTERPRISE, 'software', 'newgrad', 'Software Engineer', 2),
-    ('new_grad', UNKNOWN, 'software', 'newgrad', 'Software Engineer', 2),
-    ('new_grad', UNJUDGED, 'software', 'newgrad', 'Software Engineer', 2),
-    (None, ENTERPRISE, 'software', 'internship', 'Backend Engineer', 2),
-    ('junior', FINTECH, 'software', 'newgrad', 'Software Engineer I', 3),
-    ('junior', UNKNOWN, 'software', 'newgrad', 'Associate Software Engineer', 3),
-    (None, FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
-    ('unspecified', FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
-    ('mid', FINTECH, 'software', 'newgrad', 'Software Engineer', 3),
-    ('new_grad', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer', 3),
-    ('junior', FINTECH, 'ai_ml', 'newgrad', 'Machine Learning Engineer I', 3),
-    (None, FINTECH, 'hardware', 'internship', 'Firmware Intern', 3),
-    ('new_grad', QUANT, 'software', 'newgrad', 'Quantitative Developer', 1),
-    ('new_grad', QUANT, 'quant', 'newgrad', 'Quantitative Developer', 3),
-    ('new_grad', QUANT, 'quant', 'newgrad', 'Quantitative Trader', 3),
-    ('new_grad', FINTECH, 'unknown', 'newgrad', 'Member of Technical Staff', 3),
-])
-def test_three_tiers_from_level_direction_and_work(level, company, family, kind, title, expected):
-    assert rank(title, family, company, kind, level=level)[0] == expected
+@pytest.mark.parametrize('family,expected', [
+    ('software', 1), ('ai_ml', 2), ('data_engineering', 2), ('hardware', 3),
+    ('quant', 3), ('qa_ops_support', 3), ('unknown', 2), (None, 2)])
+def test_work_evidence_when_scope_is_unavailable(family, expected):
+    assert rank(family=family) == (expected, ())
+    assert rank(family=family, development='unknown') == (expected, ())
 
 
-def test_the_target_directions_count_by_their_summed_probability():
-    # Chosen outside the targets, but the targets together are most of it.
-    spread = direction('enterprise_software', enterprise_software=0.4, fintech_payments=0.35, consumer_internet=0.25)
-    assert rank(company=spread)[0] == 1
-    # Leaning toward the targets counts, down to TARGET_SHARE itself.
-    leaning = direction('traditional_banking', traditional_banking=0.55, fintech_payments=0.45)
-    assert rank(company=leaning)[0] == 1
-    assert rank(company=direction('enterprise_software', enterprise_software=0.7, consumer_internet=TARGET_SHARE))[0] == 1
-    # A company with only a small share in the targets is another direction's company.
-    assert rank(company=direction('enterprise_software', enterprise_software=0.8, fintech_payments=0.2))[0] == 2
-    # An owner's direction is stored as certain.
-    assert rank(company=direction('quant_trading', quant_trading=1.0))[0] == 1
+def test_work_evidence_and_scope_are_independent_of_company_and_title_words():
+    assert rank(family='ai_ml', development='specialized')[0] == 1
+    assert rank(family='software', development='adjacent')[0] == 2
+    assert rank(family='software', development='other')[0] == 3
+    assert rank(family='unknown', development='general', company=None)[0] == 1
+    posting = facts(primary_work='software', primary_work_quote='build ML infrastructure', focus='ml_systems')
+    assert rank(family='ai_ml', posting=posting)[0] == 1
+    research = facts(primary_work='ai_ml', primary_work_quote='conduct research', focus='research')
+    assert rank(posting=research, development='general')[0] == 3
 
 
-def test_the_judged_family_and_never_the_title_wording_decides_software_work():
-    for title in ('Software Engineer', 'Quantitative Developer', 'Machine Learning Engineer', 'Sales Associate'):
-        assert rank(title, family='software')[0] == 1
-        for family in ('ai_ml', 'quant', 'qa_ops_support', 'hardware', 'unknown'):
-            assert rank(title, family=family)[0] == 3
-        tier, reasons = rank(title, family='data_engineering')
-        assert tier == 3 and reasons == ({'label': '数据工程岗位', 'quote': title},)
-
-
-def test_ranking_reads_the_judged_level_and_never_the_title_wording():
-    for title in ('Senior Staff Principal Lead Engineer', 'Software Engineer, New Grad',
-                  'Junior Software Engineer', 'Senior Associate, Software Engineer'):
-        assert rank(title, level=None)[0] == 3
-        assert rank(title, level='new_grad')[0] == 1
-        assert rank(title, level='junior')[0] == 3
-        tier, reasons = rank(title, level='senior')
-        assert tier == 3 and reasons == ({'label': '标题是高级岗位', 'quote': title},)
-
-
-def test_posting_evidence_makes_a_role_clearly_early_and_can_change_the_work():
+@pytest.mark.parametrize('level', ['junior', 'unspecified', 'mid', None])
+def test_only_explicit_campus_openings_reach_first(level):
     early = dict(early_career=True, early_career_quote='recent graduates')
-    assert rank(level=None)[0] == 3
-    assert rank(level=None, posting=facts(**early))[0] == 1
-    assert rank(level=None, company=ENTERPRISE, posting=facts(**early))[0] == 2
-    assert rank(level='junior', posting=facts(**early))[0] == 1
-    assert rank(level=None, posting=facts(**early, primary_work='ai_ml', primary_work_quote='train models'))[0] == 3
+    assert rank(title='New Grad', level=level)[0] == 2
+    assert rank(level=level, posting=facts(**early))[0] == 1
+    assert rank(level='mid', posting=facts(**early, min_years=1))[0] == 2
+    assert rank(level=level, posting=facts(**early, primary_work='ai_ml', primary_work_quote='train models'))[0] == 2
     assert rank(level='new_grad', family='unknown', posting=facts(primary_work='software', primary_work_quote='build APIs'))[0] == 1
 
 
@@ -105,8 +67,6 @@ def test_posting_evidence_makes_a_role_clearly_early_and_can_change_the_work():
     (facts(sponsorship='no_sponsorship', sponsorship_quote='We do not sponsor visas'), 'JD 写明不担保'),
     (facts(sponsorship='citizen_or_clearance', sponsorship_quote='Must be a US citizen'), 'JD 要求公民身份或安全许可'),
     (facts(min_years=3, min_years_quote='3+ years of professional experience'), '本科路径要求 3 年全职经验'),
-    (facts(primary_work='data_engineering', primary_work_quote='build ETL pipelines'), '数据工程岗位'),
-    (facts(salary_period='year', salary_min=80000, salary_max=95000, salary_quote='$80,000 - $95,000'), '薪资上限低于 100k'),
 ])
 def test_cited_cautions_rank_in_tier_three_with_their_quote(posting, label):
     tier, reasons = rank(posting=posting)
@@ -121,16 +81,13 @@ def test_a_senior_level_is_a_caution_for_full_time_roles_only():
 def test_owner_keep_removes_every_caution():
     posting = facts(sponsorship='no_sponsorship', sponsorship_quote='We do not sponsor visas')
     assert rank(posting=posting, kept=1) == (1, ())
-    assert rank(level='senior', kept=1) == (3, ())
+    assert rank(level='senior', kept=1) == (2, ())
 
 
-@pytest.mark.parametrize('kind,period,top,expected', [
-    ('newgrad', 'year', 100000, 1), ('newgrad', 'hour', 40, 1), ('internship', 'year', 60000, 1), ('newgrad', 'year', 99999, 3),
-    ('newgrad', 'month', 9000, 1), ('newgrad', 'month', 8000, 3), ('internship', 'month', 4000, 1),
-])
-def test_salary_floor_applies_only_to_full_time_annual_ranges(kind, period, top, expected):
+@pytest.mark.parametrize('period,top', [('year', 99999), ('hour', 40), ('month', 8000)])
+def test_salary_is_for_display_only(period, top):
     posting = facts(salary_period=period, salary_max=top, salary_quote='pay range')
-    assert rank(kind=kind, posting=posting)[0] == expected
+    assert rank(posting=posting) == (1, ())
 
 
 def test_a_started_role_keeps_its_tier_and_still_lists_its_cautions():
@@ -138,14 +95,14 @@ def test_a_started_role_keeps_its_tier_and_still_lists_its_cautions():
     tier, reasons = rank(posting=posting, started=1)
     assert tier == 1 and reasons[0]['label'] == 'JD 写明不担保'
     assert rank(posting=posting, started=1, kept=1) == (1, ())
-    assert rank(level='senior', started=1) == (3, ({'label': '标题是高级岗位', 'quote': 'Software Engineer'},))
+    assert rank(level='senior', started=1) == (2, ({'label': '标题是高级岗位', 'quote': 'Software Engineer'},))
 
 
 def test_facts_from_earlier_extraction_rules_rank_without_their_quotes():
     older = json.dumps({'sponsorship': 'no_sponsorship', 'min_years': 5, 'primary_work': 'data_engineering',
                         'salary_period': 'year', 'salary_max': 50000})
     tier, reasons = rank(posting=older)
-    assert tier == 3 and len(reasons) == 4 and reasons[0]['quote'] == ''
+    assert tier == 3 and len(reasons) == 2 and reasons[0]['quote'] == ''
     assert salary(older) == {'min': None, 'max': 50000, 'period': 'year'}
 
 
@@ -173,7 +130,7 @@ def test_ranking_properties_across_judgments_and_owner_history():
     from itertools import product
     from jobs_radar import title_levels
     for kind, level, family, company in product(('newgrad','internship'), [*title_levels.LEVELS, None],
-            ('software','data_engineering','unknown'), (FINTECH,ENTERPRISE,UNJUDGED)):
+            ('software','data_engineering','unknown'), ('fintech_payments','other',None)):
         clean, _ = rank(kind=kind, level=level, family=family, company=company, kept=1)
         for kept, started in product((False,True), repeat=2):
             options = dict(kind=kind, level=level, family=family, company=company, kept=kept, started=started,
@@ -186,12 +143,12 @@ def test_ranking_properties_across_judgments_and_owner_history():
             assert kept or any(r['quote'] == 'Synthetic restriction' for r in reasons)
 
 
-def test_sort_key_is_order_equivalent_to_tier_then_h1b_then_crowding():
+def test_sort_key_is_order_equivalent_to_tier_then_general_then_h1b_then_crowding():
     from itertools import product
-    cases = list(product((1,2,3), (0, CROWDED_COMPANY-1,CROWDED_COMPANY,CROWDED_COMPANY+1), (False,True)))
+    cases = list(product((1,2,3), (0, CROWDED_COMPANY-1,CROWDED_COMPANY,CROWDED_COMPANY+1), (False,True), (False,True)))
     def specification(case):
-        tier,recent,no_h1b = case
-        return tier,no_h1b,recent >= CROWDED_COMPANY
+        tier,recent,no_h1b,general = case
+        return tier,not general,no_h1b,recent >= CROWDED_COMPANY
     for left,right in product(cases, repeat=2):
         assert (order(*left) < order(*right)) == (specification(left) < specification(right))
         assert (order(*left) == order(*right)) == (specification(left) == specification(right))

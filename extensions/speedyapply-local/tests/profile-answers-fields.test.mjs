@@ -660,7 +660,7 @@ test("typed answers: employment is ordered by dates with positive-only incomplet
     ],
   });
   assert.equal(answer("Most recent employer", p), "Newer");
-  assert.equal(answer("Current employer", p), null);
+  assert.equal(answer("Current employer", p), "N/A");
   assert.equal(
     typedAnswer(api, "Have you completed an internship?", p, { now: "2026-09" })
       .answer,
@@ -683,6 +683,33 @@ test("typed answers: employment is ordered by dates with positive-only incomplet
     typedAnswer(api, "Have you ever worked at Example?", p)?.answer ?? null,
     null,
   );
+});
+
+test("current employment distinguishes a completed history from an incomplete or ambiguous one", () => {
+  const ended = { company: "Former Labs", currentlyWorkHere: false };
+  const active = { company: "Current Labs", currentlyWorkHere: true };
+  const resolve = (jobData) =>
+    typedAnswer(api, "Current employer", profile({ jobData }), {
+      required: true,
+      now: "2026-11-24",
+    });
+  assert.equal(resolve([ended, active]).answer, "Current Labs");
+  assert.equal(resolve([ended]).reason, "no_current_employment");
+  assert.equal(
+    resolve([{ company: "Former Labs", endDate: "2026-11-23" }]).answer,
+    "N/A",
+  );
+  for (const rows of [
+    [],
+    [{ currentlyWorkHere: false }],
+    [ended, { company: "Unspecified" }],
+    [{ company: "Unspecified", endDate: "2026-11" }],
+    [{ company: "Unspecified", endDate: "2026-12" }],
+    [active, { company: "Also current", currentlyWorkHere: true }],
+  ]) {
+    assert.equal(resolve(rows).reason, "current_employment_unknown");
+    assert.equal(resolve(rows).answer, null);
+  }
 });
 
 test("typed answers: one public resolver preserves old sponsorship while explicit new facts stay isolated by Profile", () => {

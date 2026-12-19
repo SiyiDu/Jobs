@@ -80,19 +80,51 @@ export function initializeShadowControls() {
         (node) => isControl(node) && visible(node),
       );
     }
-    function uploadTitle(node) {
+    function uploadSection(node) {
       const section = node.closest(".form-section");
-      if (!section) return "";
+      if (!section) return null;
       const controls = section.querySelectorAll(
         selector +
           ',input,textarea,select,[contenteditable="true"],[role="combobox"]',
       );
-      return controls.length === 1 && controls[0] === node
-        ? text(
-            section.querySelector(':scope > [data-test="section-title"]')
-              ?.textContent,
-          )
-        : "";
+      return controls.length === 1 && controls[0] === node ? section : null;
+    }
+    function uploadTitle(node) {
+      return text(
+        uploadSection(node)?.querySelector(
+          ':scope > [data-test="section-title"]',
+        )?.textContent,
+      );
+    }
+    // SmartRecruiters clears the native picker when it moves the file into
+    // the attachment list. Its delete button can live in a nested SPL shadow.
+    function resumeState(node) {
+      const scope = uploadSection(node) || outerField(node) || node;
+      const names = new Set();
+      const items = [scope];
+      for (const item of items) {
+        items.push(...item.children);
+        if (item.shadowRoot) items.push(...item.shadowRoot.children);
+        if (
+          item.matches('[aria-busy="true"],progress,[role="progressbar"]') &&
+          visible(item)
+        )
+          return "pending";
+        const match = /^delete file\s+(.+)$/i.exec(
+          text(item.getAttribute("aria-label") || item.getAttribute("title")),
+        );
+        if (match && visible(item)) names.add(match[1]);
+      }
+      if (names.size)
+        for (const item of items)
+          for (const child of item.childNodes)
+            if (
+              child.nodeType === 3 &&
+              names.has(text(child.textContent)) &&
+              visible(item)
+            )
+              return "saved";
+      return parts(node)?.input?.files?.length ? "pending" : "";
     }
     function outerField(node) {
       const field = node.closest("spl-form-field");
@@ -210,6 +242,8 @@ export function initializeShadowControls() {
     }
     function value(node) {
       const p = parts(node);
+      if (p?.type === "file" && node.matches('[data-test="resume-upload"]'))
+        return resumeState(node) === "saved" ? "[attached]" : "";
       if (!p?.input) return "";
       if (p.type.startsWith("autocomplete")) return selected(p);
       if (p.type === "radio")
@@ -808,6 +842,7 @@ export function initializeShadowControls() {
     JobsShadowControls = {
       find,
       isControl,
+      resumeState,
       describe,
       value,
       chooseFrom,

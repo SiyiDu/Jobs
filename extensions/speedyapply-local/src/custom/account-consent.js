@@ -3,6 +3,7 @@ import { JobsControlFields } from "./control-fields.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { requestAnswerBatch } from "./request-answers.js";
 import { matchesAnswerRequest } from "./answer-proof.js";
+import { optionalBlank } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
 
 // Only the declared checkbox goes to the ordinary answer service. Account
@@ -21,8 +22,10 @@ export async function fillAccountConsent(node, canProceed) {
   const [question] = JobsControlFields.describeQuestions([row.public], {
     root,
   });
-  if (question.descriptionIncomplete)
+  if (question.descriptionIncomplete) {
+    if (optionalBlank(row.public)) return;
     return { node, reason: "请核对网页上的完整说明" };
+  }
   const field = {
     fieldId: question.id,
     question: question.question,
@@ -44,7 +47,10 @@ export async function fillAccountConsent(node, canProceed) {
     const [answer] = await requestAnswerBatch({
       type: "jobs:account-consents",
       fields: [field],
-    }).catch(() => []);
+    }).catch((error) => {
+      if (error.answerFailure === "context_changed") throw error;
+      return [];
+    });
     if (!live()) return;
     const current = reader.scan().find((item) => item.node === node);
     if (!current || current.public.filled) return;
@@ -67,9 +73,11 @@ export async function fillAccountConsent(node, canProceed) {
       answer.value === false;
     if (
       answer?.kind !== "answer" ||
+      typeof answer.value !== "boolean" ||
       !matchesAnswerRequest(answer, field) ||
       requiredDeclined
-    )
+    ) {
+      if (optionalBlank(current.public)) return;
       return {
         node,
         reason: requiredDeclined
@@ -77,6 +85,7 @@ export async function fillAccountConsent(node, canProceed) {
           : answer?.reasonZh || "请核对这一项并选择",
         questionZh: answer?.questionZh,
       };
+    }
     // The ordinary writer owns the checkbox transaction from here; its click
     // can produce a browser-trusted input event without a person editing.
     node.removeEventListener("input", changed);

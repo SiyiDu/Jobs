@@ -96,28 +96,10 @@ export function initializeJobAvailability() {
       show({
         ...receiptContext(observation),
         state: data.state,
-        ...availabilityView(data, observation.quote),
+        ...availabilityView(),
         onDismiss: () => {
           if (url === location.href) dismissed = true;
           scheduleReceiptRead();
-        },
-        onRestore: async () => {
-          if (url !== location.href || seen !== observation) return;
-          present({ ...data, state: "restoring" }, url);
-          try {
-            const restored = await chrome.runtime.sendMessage({
-              type: "jobs:availability-restore",
-              ...receiptContext(observation),
-              eventId: data.event_id,
-            });
-            if (seen === observation) present(restored, url);
-          } catch {
-            if (seen === observation)
-              present(
-                { error: "恢复尚未确认，请稍后到网站「已删除」查看" },
-                url,
-              );
-          }
         },
       });
     }

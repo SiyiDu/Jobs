@@ -1,5 +1,6 @@
 import { confirmedAnswer, confirmedDraft } from "./helpers/verified-answer.mjs";
 import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
@@ -322,6 +323,12 @@ for (const [label, former, action = "submit"] of [
           h.w.document.querySelector("#jobs-ai-review").shadowRoot.textContent,
           /待你确认/,
         );
+        assert.match(
+          h.w.document
+            .querySelector("#jobs-ai-review")
+            .shadowRoot.querySelector(".input-hint").textContent,
+          /已结束的任职/,
+        );
         await h.w.JobsAIReview.confirm();
         assert.equal(h.clicks(), action === "submit" ? 1 : 0);
         assert.equal(reservations, action === "submit" ? 1 : 0);
@@ -385,6 +392,194 @@ for (const employed of [false, true])
       h.close();
     }
   });
+
+for (const [site, url, fields] of [
+  [
+    "Ashby",
+    "https://jobs.ashbyhq.com/example/role/application",
+    "<label>Current Company<input required></label><label>Current job title<input required></label>",
+  ],
+  [
+    "Lever",
+    "https://jobs.lever.co/example/role/apply",
+    '<input name="org" required>',
+  ],
+  [
+    "Rippling",
+    "https://ats.rippling.com/example/jobs/role/apply",
+    '<input data-input="current_company" required>',
+  ],
+]) {
+  test(
+    site +
+      " resolves required current employment from the same completed history",
+    async () => {
+      const h = setup(
+        fields,
+        async () => assert.fail("Current employment should be decided locally"),
+        { url },
+      );
+      try {
+        h.profile.jobData = [
+          {
+            company: "Example Systems",
+            jobTitle: "Engineering Intern",
+            currentlyWorkHere: false,
+            endDate: "2026-08",
+          },
+          {
+            company: "Former Labs",
+            jobTitle: "Intern",
+            currentlyWorkHere: false,
+            endDate: "2025-09",
+          },
+        ];
+        assert.equal(
+          await h.run({
+            action: "fill",
+            resolveAnswers: installAnswerResolver(h.w),
+          }),
+          true,
+        );
+        for (const input of h.w.document.querySelectorAll("input"))
+          assert.equal(input.value, "N/A");
+        assert.equal(h.calls(), 0);
+        assert.equal(h.w.JobsAIReview.pending(), false);
+      } finally {
+        h.close();
+      }
+    },
+  );
+}
+
+for (const [scenario, jobData, expected] of [
+  [
+    "both jobs ended",
+    [
+      { company: "First", currentlyWorkHere: false },
+      { company: "Second", endDate: "2020-08" },
+    ],
+    "No",
+  ],
+  [
+    "several current jobs",
+    [
+      { company: "First", currentlyWorkHere: true },
+      { jobTitle: "Tutor", currentlyWorkHere: true },
+    ],
+    "Yes",
+  ],
+  ["incomplete history", [{ company: "Unspecified" }], ""],
+  ["no history", [], ""],
+]) {
+  test(
+    "general employment status uses only local work history: " + scenario,
+    async () => {
+      const h = setup(
+        [
+          "<option>Yes</option><option>No</option>",
+          "<option>No</option><option>Yes</option>",
+        ]
+          .map(
+            (options) =>
+              `<label>Are you currently employed?*<select required><option value="">Choose</option>${options}</select></label>`,
+          )
+          .join(""),
+        async () => assert.fail("Only the question type should be requested"),
+      );
+      try {
+        h.w.chrome.runtime.sendMessage = withQuestionTypes(
+          h.w.chrome.runtime.sendMessage,
+        );
+        h.profile.jobData = jobData;
+        await h.run({
+          action: "fill",
+          resolveAnswers: installAnswerResolver(h.w),
+        });
+        assert.equal(h.calls(), 0);
+        for (const select of h.w.document.querySelectorAll("select"))
+          assert.equal(select.value, expected);
+        assert.equal(h.w.JobsAIReview.pending(), !expected);
+      } finally {
+        h.close();
+      }
+    },
+  );
+}
+
+test("a specific employer cannot inherit general employment status", async () => {
+  const h = setup(
+    '<label>Are you currently employed by Example Labs?<select required><option value="">Choose</option><option>Yes</option><option>No</option></select></label>',
+    async ({ fields }) => fields.map((field) => reply(field, "No")),
+  );
+  try {
+    h.w.chrome.runtime.sendMessage = withQuestionTypes(
+      h.w.chrome.runtime.sendMessage,
+    );
+    h.profile.jobData = [
+      { company: "Another Company", currentlyWorkHere: true },
+    ];
+    await h.run({ action: "fill", resolveAnswers: installAnswerResolver(h.w) });
+    assert.equal(h.calls(), 1);
+    assert.equal(h.w.document.querySelector("select").value, "No");
+  } finally {
+    h.close();
+  }
+});
+
+for (const [description, jobData, control, expected, reviewReason] of [
+  [
+    "matching option",
+    [{ company: "Former Labs", currentlyWorkHere: false }],
+    '<select required><option value="">Choose</option><option>Former Labs</option><option>Not currently employed</option></select>',
+    "Not currently employed",
+  ],
+  [
+    "no matching option",
+    [{ company: "Former Labs", currentlyWorkHere: false }],
+    '<select required><option value="">Choose</option><option>Former Labs</option></select>',
+    "",
+    /没有在职岗位/,
+  ],
+  [
+    "unknown status",
+    [{ company: "Unspecified" }],
+    "<input required>",
+    "",
+    /无法确定当前任职/,
+  ],
+]) {
+  test("required current employer with " + description, async () => {
+    const h = setup("<label>Current Company" + control + "</label>", async () =>
+      assert.fail("No current employer should be guessed"),
+    );
+    try {
+      h.profile.jobData = jobData;
+      assert.equal(
+        await h.run({
+          action: "fill",
+          resolveAnswers: installAnswerResolver(h.w),
+        }),
+        !reviewReason,
+      );
+      assert.equal(
+        h.w.document.querySelector("form input, form select").value,
+        expected,
+      );
+      assert.equal(h.calls(), 0);
+      assert.equal(h.w.JobsAIReview.pending(), !!reviewReason);
+      if (reviewReason)
+        assert.match(
+          h.w.document
+            .querySelector("#jobs-ai-review")
+            .shadowRoot.querySelector(".input-hint").textContent,
+          reviewReason,
+        );
+    } finally {
+      h.close();
+    }
+  });
+}
 
 for (const [code, phase] of [
   ["submission_pending", "submission-unconfirmed"],
@@ -805,6 +1000,46 @@ test("durable queue refusal cannot be bypassed by an otherwise ready automatic s
   }
 });
 
+test("a posting receipt cancels a detached form's in-flight answers and prevents a new review", async () => {
+  let entered, release;
+  const ready = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = setup(
+    "<label>Motivation<textarea required></textarea></label>",
+    async ({ fields }) => {
+      entered();
+      await gate;
+      return fields.map((field) => reply(field, "Late answer"));
+    },
+  );
+  try {
+    const task = h.run();
+    await ready;
+    const form = h.w.document.querySelector("form");
+    form.remove();
+    h.w.JobsPageSession = { receiptPhase: () => "already-applied" };
+    h.w.JobsAutomatic.cancelPage();
+    release();
+    assert.equal(await task, false);
+    assert.equal(form.querySelector("textarea").value, "");
+    const phases = [];
+    assert.equal(
+      await h.run({ setMessage: (phase) => phases.push(phase) }),
+      false,
+    );
+    assert.deepEqual(phases, ["already-applied"]);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    release();
+    h.close();
+  }
+});
+
 test("cancelling an active fill rejects a late AI answer without clearing the page or navigating", async () => {
   let entered, release;
   const ready = new Promise((resolve) => (entered = resolve)),
@@ -874,6 +1109,60 @@ test("explicitly restarting autofill can recover a failed AI request without rel
     h.close();
   }
 });
+
+for (const [answerFailure, error, expected, phase] of [
+  [
+    "context_changed",
+    "等待 Luna 时本页 Profile 已改变",
+    "context_changed",
+    "profile-unavailable",
+  ],
+  [
+    "context_changed",
+    "申请文档已变化，请重新开始",
+    "context_changed",
+    "plugin-error",
+  ],
+  ["ai_unavailable", "Provider failed", "ai_unavailable", "plugin-error"],
+  ["transport", "signal timed out", "other", "plugin-error"],
+  ["answer_invalid", "回答与问题不匹配", "answer_invalid", "plugin-error"],
+])
+  test(`failed answers show their actual cause on both required questions: ${error}`, async () => {
+    const h = setup(
+      "<label>First pending<input required></label><label>Second pending<input required></label>",
+      async () => assert.fail("unexpected request"),
+    );
+    try {
+      const original = h.w.chrome.runtime.sendMessage;
+      h.w.chrome.runtime.sendMessage = async (message) =>
+        message.type === "jobs:auto-answers"
+          ? { error, answerFailure }
+          : original(message);
+      const states = [];
+      assert.equal(
+        await h.run({
+          action: "fill",
+          setMessage: (...state) => states.push(state),
+        }),
+        false,
+      );
+      const root = h.w.document.querySelector("form");
+      const book = h.w.JobsFormPipeline.ledgerFor(root);
+      for (const input of root.querySelectorAll("input")) {
+        assert.equal(book.peek(input).reason, expected);
+        assert.equal(input.value, "");
+      }
+      const [last, cause] = states.at(-1);
+      assert.equal(last, phase);
+      assert.equal(
+        cause?.reason === "ai_unavailable",
+        answerFailure === "ai_unavailable",
+      );
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
 
 test("a failed AI batch exposes every required gap even when another review card already exists", async () => {
   const h = setup(
@@ -2084,6 +2373,83 @@ test("a person can clear an optional reviewed answer and confirm without a secon
     h.close();
   }
 });
+
+test("empty optional answers never start a review, write blanks or hold Next", async () => {
+  const h = setup(
+    `<label>Extra details<input></label>
+     <label>Other links<textarea></textarea></label>
+     <label>Comments<input></label>
+     <label>Preferences<select multiple><option>First</option></select></label>
+     <label>Favorite color<select><option value="">Choose</option><option>Red</option></select></label>`,
+    async ({ fields }) =>
+      fields.map((field) =>
+        confirmedAnswer(field, {
+          fieldId: field.fieldId,
+          kind: field.type === "textarea" ? "draft" : "answer",
+          source: "ai",
+          value: {
+            "Extra details": "",
+            "Other links": "   ",
+            Comments: null,
+            Preferences: [],
+            "Favorite color": "",
+          }[field.question],
+          reasonZh: "选填，可留空",
+          needsConfirmation: true,
+        }),
+      ),
+  );
+  try {
+    const form = h.w.document.querySelector("form");
+    let writes = 0;
+    form.addEventListener("input", () => writes++);
+    assert.equal(await h.run({ action: "next" }), true);
+    assert.equal(h.clicks(), 1);
+    assert.equal(writes, 0);
+    assert.equal(h.saved.length, 0);
+    assert.equal(h.w.JobsAIReview.pending(), false);
+    assert.equal(form.querySelector("[data-jobs-ai-review]"), null);
+    assert.equal(
+      h.events.some(([type]) => type === "auto_needs_input"),
+      false,
+    );
+  } finally {
+    h.close();
+  }
+});
+
+for (const order of ["before", "after"])
+  test(`an optional field becomes required ${order} its blank reply is processed`, async () => {
+    const required = [];
+    const contact = '<label>Contact name<input id="contact"></label>';
+    const choice =
+      '<label>Contact requested<select required><option value="">Choose</option><option value="yes">Yes</option></select></label>';
+    const h = setup(
+      order === "before" ? choice + contact : contact + choice,
+      async ({ fields }) =>
+        fields.map((field) => {
+          if (field.question === "Contact name") required.push(field.required);
+          return confirmedAnswer(field, {
+            fieldId: field.fieldId,
+            kind: field.type === "text" ? "unknown" : "answer",
+            value: field.type === "text" ? null : "yes",
+            source: "ai",
+          });
+        }),
+    );
+    try {
+      const input = h.w.document.getElementById("contact");
+      h.w.document.querySelector("select").onchange = () => {
+        input.required = true;
+      };
+      assert.equal(await h.run({ action: "next", autoConfirm: true }), false);
+      assert.deepEqual(required, [false, true]);
+      assert.equal(input.getAttribute("data-jobs-ai-review"), "needs-input");
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
 
 test("optional binding failure does not create a blocking review card", async () => {
   const h = setup(
@@ -3354,8 +3720,8 @@ test("the page refuses a console confirmation whose next step changed, and a key
   }
 });
 
-test("an optional blank can be kept on a submit review; a reviewed control gone from the page hands the step back", async () => {
-  // An optional question the AI left blank can be accepted blank. An answered
+test("a cleared optional answer can be kept blank on a submit review; a removed control hands the step back", async () => {
+  // A person can clear an existing optional answer during review. An answered
   // control that left the page stays on the review as 控件已变化, and
   // confirming returns the step to the person instead of clicking.
   const listeners = [];
@@ -3370,9 +3736,9 @@ test("an optional blank can be kept on a submit review; a reviewed control gone 
             ? "N"
             : /team/.test(field.question)
               ? "Platform"
-              : "",
+              : "An optional answer",
           source: "ai",
-          reasonZh: "选填，可以不写",
+          reasonZh: "请核对",
         }),
       ),
     { listeners },
@@ -3405,6 +3771,10 @@ test("an optional blank can be kept on a submit review; a reviewed control gone 
     await h.run();
     const state = h.w.JobsAIReview.remoteState(form());
     assert.equal(state.action, "submit");
+    const detail = form().querySelector("input");
+    assert.equal(detail.value, "An optional answer");
+    detail.value = "";
+    detail.dispatchEvent(new h.w.Event("change", { bubbles: true }));
     const blank = item(/Anything else/);
     assert.equal(blank.reviewState, "pending");
     assert.equal(blank.canKeepBlank, true);

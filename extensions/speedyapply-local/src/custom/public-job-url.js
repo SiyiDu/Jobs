@@ -1,3 +1,4 @@
+import { avatureFolderPage } from "./avature-site.js";
 import { JobsJobMatch } from "./job-match.js";
 import { brandedOraclePosting } from "./oracle-site.js";
 import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
@@ -58,6 +59,7 @@ export function publicPageUrl(value) {
 export function publicJobUrl(value) {
   const url = new URL(value);
   return (
+    avatureFolderPage(url.href)?.jobUrl ||
     brandedOraclePosting(url) ||
     pinpointBrandedJobUrl(url.href) ||
     cleanJobUrl(url)

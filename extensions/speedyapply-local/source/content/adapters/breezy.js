@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
@@ -54,12 +55,11 @@ async function breezyRunApplication({
         ].filter(reader.visible);
         const action =
           next.length === 1
-            ? autofillSettings.autoClickNextPage
-              ? "next"
-              : "fill"
-            : submit.length === 1 && autofillSettings.autoSubmit
-              ? "submit"
-              : "fill";
+            ? navigationAction(autofillSettings, "next")
+            : navigationAction(
+                autofillSettings,
+                submit.length === 1 ? "submit" : undefined,
+              );
         const target =
           action === "next"
             ? next[0]
@@ -88,7 +88,7 @@ async function breezyRunApplication({
           { root, timeout: 5000 },
         );
         if (!changed) {
-          setMessage("plugin-error");
+          setMessage("plugin-error", { reason: "next_unanswered" });
           return;
         }
       }

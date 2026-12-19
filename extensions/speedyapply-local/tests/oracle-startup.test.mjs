@@ -83,7 +83,7 @@ for (const [name, route, autoNext, response, clicks, phase] of [
   ["ready email step", "email", true, "Yes", 1, "awaiting-transition"],
   ["automatic next disabled", "email", false, "Yes", 0, "ready-next"],
   ["unresolved acknowledgment", "email", true, undefined, 0, "ai-review"],
-  ["application submit", "section/1", true, "Yes", 0, "page-complete"],
+  ["application submit", "section/1", true, "Yes", 0, "ready-submit"],
 ]) {
   test(`Oracle makes one guarded Next decision for ${name}`, async (t) => {
     const h = await startup(t, {

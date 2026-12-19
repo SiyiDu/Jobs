@@ -2,6 +2,11 @@
 // A connection change invalidates pending reads before clearing their storage.
 let epoch = 0;
 let queue = Promise.resolve();
+// Keep the existing storage key so active resume-only bindings remain readable.
+const attachments = [
+  ["resumeData", "resumeBase64", "resumeRef", "简历"],
+  ["transcriptData", "transcriptBase64", "transcriptRef", "成绩单"],
+];
 const RESUMES = "jobsSessionResumesV1";
 const profileKey = (key) => /^profile_\d+$/.test(key);
 const privateKey = (key) =>
@@ -40,29 +45,31 @@ async function prepareProfiles(values, removeKeys) {
   };
   const update = { ...values };
   for (const [key, value] of entries) {
-    const data = value?.profile?.resumeData;
-    if (typeof data?.resumeBase64 !== "string" || !data.resumeBase64) continue;
-    const hash = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(data.resumeBase64),
-    );
-    const ref = Array.from(new Uint8Array(hash), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-    resumes[ref] = data.resumeBase64;
-    const { resumeBase64, ...metadata } = data;
-    update[key] = {
-      ...value,
-      resumeRef: ref,
-      profile: { ...value.profile, resumeData: metadata },
-    };
+    for (const [group, bytes, reference] of attachments) {
+      const data = value?.profile?.[group];
+      if (typeof data?.[bytes] !== "string" || !data[bytes]) continue;
+      const hash = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(data[bytes]),
+      );
+      const ref = Array.from(new Uint8Array(hash), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const { [bytes]: content, ...metadata } = data;
+      resumes[ref] = content;
+      update[key] = {
+        ...update[key],
+        [reference]: ref,
+        profile: { ...update[key].profile, [group]: metadata },
+      };
+    }
   }
   const bindings = { ...saved, ...update };
   for (const key of removeKeys) delete bindings[key];
   const used = new Set(
     Object.entries(bindings)
       .filter(([key]) => profileKey(key))
-      .map(([, value]) => value?.resumeRef),
+      .flatMap(([, value]) => attachments.map(([, , ref]) => value?.[ref])),
   );
   const retained = Object.fromEntries(
     Object.entries(resumes).filter(([ref]) => used.has(ref)),
@@ -84,20 +91,20 @@ async function readTab(id) {
     "jobsTabBinding:" + id,
     RESUMES,
   ]);
-  const value = /** @type {import('./tab-profiles').TabProfile | undefined} */ (
+  let value = /** @type {import('./tab-profiles').TabProfile | undefined} */ (
     saved[key]
   );
-  if (value?.resumeRef) {
-    const resumeBase64 = /** @type {Record<string,string>} */ (
-      saved[RESUMES]
-    )?.[value.resumeRef];
-    if (typeof resumeBase64 !== "string")
-      throw Error("本页简历缓存不可用，请重新开始填写");
-    saved[key] = {
+  for (const [group, bytes, reference, label] of attachments) {
+    const ref = value?.[reference];
+    if (!ref) continue;
+    const content = saved[RESUMES]?.[ref];
+    if (typeof content !== "string")
+      throw Error("本页" + label + "缓存不可用，请重新开始填写");
+    saved[key] = value = {
       ...value,
       profile: {
         ...value.profile,
-        resumeData: { ...value.profile.resumeData, resumeBase64 },
+        [group]: { ...value.profile[group], [bytes]: content },
       },
     };
   }

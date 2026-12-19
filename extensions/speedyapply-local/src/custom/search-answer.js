@@ -54,27 +54,30 @@ export function searchAnswerSpec(answer, field, profile = {}, component = "") {
   const query = answer.value;
   const literal = { tiers: [[query]], query, strict: true };
   const parts = query.split(",").map((part) => part.trim());
-  if (parts.length !== 2 || !parts.every(Boolean)) return literal;
+  if (![2, 3].includes(parts.length) || !parts.every(Boolean)) return literal;
 
-  const place = JobsProfileAnswers.locationSpec(query);
   const home = JobsProfileAnswers.locationSpec(profile.addressData);
+  // A full Profile place already has a search strategy and a unique,
+  // country-qualified match. Do not require autocomplete to understand
+  // the entire display label as a query.
+  if (parts.length === 3) return home?.equals(query) ? home : literal;
+  const place = JobsProfileAnswers.locationSpec(query);
   const matchesHome = home && place.equals(home.answer);
   if (!component.endsWith("-location") && !matchesHome) return literal;
 
   return {
     ...literal,
+    ...(matchesHome ? { queries: place.queries } : {}),
     select(labels) {
       const exact = JobsOptionMatch.pick(labels, literal);
       if (exact || JobsOptionMatch.last.reason === "ambiguous")
         return exact?.label;
+      if (matchesHome) return JobsOptionMatch.pick(labels, home)?.label;
       const places = labels.filter(
         (label) =>
-          place.equals(label) &&
-          (countrySuffix(label.split(",").at(-1)) ||
-            (matchesHome && home.equals(label))),
+          place.equals(label) && countrySuffix(label.split(",").at(-1)),
       );
-      if (places.length !== 1) return null;
-      return !matchesHome || home.equals(places[0]) ? places[0] : null;
+      return places.length === 1 ? places[0] : null;
     },
   };
 }

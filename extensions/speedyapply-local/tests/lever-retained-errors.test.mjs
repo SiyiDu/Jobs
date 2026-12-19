@@ -183,12 +183,10 @@ function pipeline(message, { onCheck, onSubmit } = {}) {
         messages.push(message);
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile } };
-        if (message.type === "jobs:removal-check") {
+        if (message.type === "jobs:submission-prepare") {
           await onCheck?.(f);
-          return { data: { removed: false } };
-        }
-        if (message.type === "jobs:submission-prepare")
           return { data: { id: "fixture-submission" } };
+        }
         if (message.type !== "jobs:auto-answers") return { ok: true };
         return {
           data: {
@@ -385,6 +383,42 @@ for (const obstacle of [
       f.close();
     }
   });
+
+test("a challenge after Lever's submit click returns to waiting for the same attempt", async () => {
+  const f = pipeline("Previous server rejection");
+  try {
+    f.root.id = "application-form";
+    const button = f.doc.querySelector("#submit");
+    button.id = "btn-submit";
+    const selector = f.w.JobsPlatformConfig.structure.lever.submit;
+    await f.run({ selector, stopBefore: "submit" });
+    await f.w.JobsAIReview.confirm();
+    assert.equal(f.phases.at(-1), "submitting");
+    assert.equal(f.clicks(), 1);
+
+    const challenge = f.doc.createElement("iframe");
+    challenge.title = "Verification challenge";
+    f.doc.body.append(challenge);
+    const waitFor = async (phase) => {
+      await f.w.JobsDOMWait.until(() => f.phases.at(-1) === phase, {
+        timeout: 1500,
+      });
+      assert.equal(f.phases.at(-1), phase);
+    };
+    await waitFor("human-verification");
+    challenge.remove();
+    await waitFor("submitting");
+    assert(!f.phases.includes("page-complete"));
+    assert(!f.phases.includes("ready-submit"));
+    assert.equal(f.clicks(), 1);
+    assert.equal(
+      f.messages.filter((m) => m.type === "jobs:submission-attempted").length,
+      1,
+    );
+  } finally {
+    f.close();
+  }
+});
 
 test("a fresh rejection after the one automatic attempt stops without retry", async () => {
   const f = pipeline("Previous server rejection", {

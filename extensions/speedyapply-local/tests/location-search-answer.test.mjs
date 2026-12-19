@@ -11,7 +11,7 @@ import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 initializeOptionMatch();
 initializeProfileAnswers();
 
-function pick(query, labels, component = "lever-location", addressData) {
+function search(query, component = "lever-location", addressData) {
   const field = {
     fieldId: "place",
     question: "Choose a result",
@@ -23,9 +23,39 @@ function pick(query, labels, component = "lever-location", addressData) {
     value: query,
     kind: "answer",
   });
-  const spec = searchAnswerSpec(answer, field, { addressData }, component);
-  return JobsOptionMatch.pick(labels, spec)?.label ?? null;
+  return searchAnswerSpec(answer, field, { addressData }, component);
 }
+function pick(query, labels, component = "lever-location", addressData) {
+  return (
+    JobsOptionMatch.pick(labels, search(query, component, addressData))
+      ?.label ?? null
+  );
+}
+
+test("a verified home address can search by city without accepting a city-only or wrong-country match", () => {
+  const address = {
+    city: "Boston",
+    state: "Massachusetts",
+    country: "United States",
+  };
+  const full = "Boston, Massachusetts, United States";
+  for (const query of ["Boston, Massachusetts", full]) {
+    const spec = search(query, "aria-combobox", address);
+    assert.deepEqual(spec.queries, ["Boston, Massachusetts", "Boston"]);
+    const other = [
+      "Boston",
+      "Boston, Massachusetts, Canada",
+      "Boston, Ontario, Canada",
+    ];
+    assert.equal(JobsOptionMatch.pick(other, spec), null);
+    assert.equal(JobsOptionMatch.pick([...other, full], spec)?.label, full);
+    assert.equal(JobsOptionMatch.pick([full, full], spec), null);
+  }
+  assert.equal(
+    search("Boston, Massachusetts, Canada", "aria-combobox", address).queries,
+    undefined,
+  );
+});
 
 test("a place search matches one whole city and region with only a country added", () => {
   const query = "Example City, Ontario";

@@ -1,4 +1,10 @@
 import {
+  avatureFolderPage,
+  avatureFolderHosts,
+  avatureFolderLink,
+  avaturePipelinePage,
+} from "./avature-site.js";
+import {
   brandedOraclePosting,
   oracleCareersTenantPosting,
   oracleJobRoute,
@@ -43,6 +49,7 @@ function parsed(value) {
 }
 
 export function avatureCareerPosting(value) {
+  if (avatureFolderPage(value)?.step === "detail") return true;
   const url = parsed(value);
   return (
     url?.origin === "https://jobs.intuit.com" &&
@@ -55,18 +62,12 @@ export function avatureCareerPosting(value) {
 // The branded posting ID and the ATS requisition are in different namespaces.
 // Only an observed Apply control can link them.
 export function avatureCareerApplyLink(source, target) {
-  const url = parsed(target);
-  if (
-    !avatureCareerPosting(source) ||
-    url?.origin !== "https://intuit.avature.net" ||
-    !/^\/(?:[a-z]{2}_[a-z]{2}\/)?externalCareers\/JobApplication\/?$/i.test(
-      url.pathname,
-    )
-  )
-    return false;
-  const ids = url.searchParams.getAll("pipelineId");
+  if (avatureFolderPage(source)?.step === "detail")
+    return avatureFolderLink(source, target, "applicationmethods");
   return (
-    ids.length === 1 && /^\d+$/.test(ids[0]) && !url.searchParams.has("jobId")
+    avatureCareerPosting(source) &&
+    parsed(target)?.origin === "https://intuit.avature.net" &&
+    avaturePipelinePage(target)?.step === "jobapplication"
   );
 }
 
@@ -196,6 +197,7 @@ export function receiptSite(value) {
     p = url.pathname;
   if (
     /(^|\.)avature\.net$/.test(h) ||
+    avatureFolderHosts.includes(h) ||
     ["jobs.ea.com", "jobs.intuit.com", "careers.mantech.com"].includes(h)
   )
     return "avature";
@@ -257,6 +259,17 @@ export function receiptPosting(value) {
   let id = "",
     jobUrl = "";
   if (site === "avature") {
+    if (avatureFolderHosts.includes(url.hostname)) {
+      const folder = avatureFolderPage(value);
+      return folder
+        ? {
+            site,
+            id: folder.id,
+            jobUrl: folder.jobUrl,
+            scope: receiptScope(value),
+          }
+        : null;
+    }
     const detail = p.match(/^(.*\/)(?:JobDetail)\/(?:[^/]+\/)?(\d+)\/?$/i);
     const application = p.match(
       /^(.*\/)(?:Application\w*|JobApplication|Register)\/?$/i,

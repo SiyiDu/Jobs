@@ -23,6 +23,14 @@ export function initializeAtsChoiceControls() {
       '.pcty-input-select-full-container[data-automation-id$="-input-base"],[data-automation-id^="public-site-address-"][data-automation-id$="-input-base"]';
     const paylocityAddressSelect =
       '.pcty-input-select-full-container:is([data-automation-id$="-country-input-base"],[data-automation-id$="-us-state-input-base"])';
+    const eightfoldListboxInput =
+      'input[role="combobox"][aria-controls][class*="select-module_select-input__"]';
+    const eightfoldCheckboxGroup =
+      '#EFSmartApplyContainer [role="group"][aria-labelledby][data-test-id][class*="checkbox-module_checkbox-group__"]';
+    const eightfoldListboxId = (node) =>
+      node?.matches(eightfoldListboxInput)
+        ? node.getAttribute("aria-controls")
+        : null;
     const monthNames = [
       "january",
       "february",
@@ -209,6 +217,12 @@ export function initializeAtsChoiceControls() {
           return "eightfold-combobox";
       }
       if (
+        node.matches(eightfoldCheckboxGroup) &&
+        node.querySelectorAll('input[type="checkbox"]').length > 1 &&
+        !node.querySelector('input[type="checkbox"][required]')
+      )
+        return "eightfold-choice";
+      if (
         node.matches('div[class*="checkBoxGroup"],div[role="radiogroup"]') &&
         node.querySelector('input[type="radio"],input[type="checkbox"]') &&
         (node.matches('[class*="checkBoxGroup"]') ||
@@ -244,7 +258,8 @@ export function initializeAtsChoiceControls() {
       const nodes = [
         scope,
         ...scope.querySelectorAll(
-          '.atsx-date-picker-period-month-label,.ud__select__selector,.atsx-select,[data-automation-id$="-input-base"],div[id],input[role="combobox"],[class*="select-module"] input,div[class*="checkBoxGroup"],div[role="radiogroup"]',
+          '.atsx-date-picker-period-month-label,.ud__select__selector,.atsx-select,[data-automation-id$="-input-base"],div[id],input[role="combobox"],[class*="select-module"] input,div[class*="checkBoxGroup"],div[role="radiogroup"],' +
+            eightfoldCheckboxGroup,
         ),
       ];
       for (const node of known) {
@@ -580,6 +595,7 @@ export function initializeAtsChoiceControls() {
               .replace(/-input-base$/, "-dropdown-list-container"),
         ];
       if (kind === "eightfold-question") {
+        if (eightfoldListboxId(node)) return [answer];
         const wrapper = node.closest('[class*="select-module"]');
         let parent = wrapper;
         while (
@@ -635,7 +651,9 @@ export function initializeAtsChoiceControls() {
         return null;
       };
       const allowed = (nodes) =>
-        [...nodes].filter((option) => visible(option) && !disabled(option));
+        [...(nodes ?? [])].filter(
+          (option) => visible(option) && !disabled(option),
+        );
       const pick = (nodes) => {
         const candidates = allowed(nodes),
           labels = candidates.map(optionLabel);
@@ -689,6 +707,36 @@ export function initializeAtsChoiceControls() {
         return chooseOption(pick(nodes), h.dispatch);
       }
       if (kind === "eightfold-question") {
+        const listboxId = eightfoldListboxId(node);
+        if (listboxId) {
+          remember(node);
+          if (node.getAttribute("aria-expanded") !== "true") {
+            if (!current()) return null;
+            mutate(node, () => JobsPageActions.click(node));
+          }
+          const nodes = await h.waitXPath(
+            `//*[@id=${literal(listboxId)} and @role='listbox']//button[@role='option']`,
+          );
+          if (!current() || eightfoldListboxId(node) !== listboxId) return null;
+          const options = allowed(nodes);
+          const selected = options.find(
+            (option) =>
+              option.getAttribute("aria-selected") === "true" &&
+              normal(optionLabel(option)) === normal(node.value),
+          );
+          if (selected) {
+            records.get(node).committed = {
+              label: optionLabel(selected),
+              raw: node.value,
+              url: node.ownerDocument.location.href,
+              question: fieldLabel(node),
+            };
+          }
+          if (intent === "options") return optionsResult(options);
+          const option = pick(options);
+          if (selected && option !== selected && !context.replace) return null;
+          return chooseOption(option);
+        }
         const [, labelXPath] = args;
         const trigger = remember(
           JobsPageActions.when(() =>
@@ -930,7 +978,13 @@ export function initializeAtsChoiceControls() {
         return null;
       const op = lifecycle(node, canProceed);
       if (!op.current()) return null;
-      const run = { node, intent: "choose", current: op.current, pickLabel };
+      const run = {
+        node,
+        intent: "choose",
+        current: op.current,
+        pickLabel,
+        replace,
+      };
       await operate(
         kindOf(node),
         strictArgs(node, query ?? ""),

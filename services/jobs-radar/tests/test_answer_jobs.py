@@ -134,6 +134,42 @@ def test_duplicate_start_and_new_manager_recover_one_persisted_result(tmp_path):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('crash', ['before', 'after', 'empty', 'damaged'])
+def test_restart_either_side_of_database_commit_does_not_replay(tmp_path, crash):
+    async def run():
+        store, provider = Store(tmp_path / 'restart.sqlite'), Provider()
+        provider.release.set()
+        jobs = AnswerJobs(store, provider)
+        payload = {'requestId':str(uuid.uuid4()), 'prompt':'Synthetic question'}
+        # A crash can lose the whole in-memory write queue or only the unlink.
+        if crash != 'after': jobs.behind.add = lambda write: None
+        await asyncio.gather(*(jobs.start_async(payload) for _ in range(8)))
+        await asyncio.gather(*jobs.tasks.values())
+        result = await jobs.status_async(payload['requestId'])
+        assert result['state'] == 'completed'
+        digest = jobs._identify(payload)[2]
+        receipt = jobs.receipts / (payload['requestId']+'.pending')
+        if crash == 'after':
+            assert not list(jobs.receipts.iterdir())
+            receipt.write_text(digest)
+        else:
+            with store.connect(read_only=True) as c:
+                assert not c.execute('SELECT 1 FROM answer_jobs').fetchone()
+            assert receipt.read_text() == digest
+            if crash == 'empty': receipt.write_bytes(b'')
+            if crash == 'damaged': receipt.write_bytes(b'\xff'*100)
+        restarted = AnswerJobs(store, provider)
+        recovered = await restarted.status_async(payload['requestId'])
+        if crash == 'after': assert recovered == result
+        else: assert recovered['state'] == 'failed' and '中断' in recovered['result']['error']
+        assert await restarted.start_async(payload) == restarted.start(payload) == recovered
+        if crash in ('before', 'after'):
+            with pytest.raises(ValueError, match='其他题目'):
+                await restarted.start_async({**payload, 'prompt':'Different'})
+        assert not list(restarted.receipts.iterdir()) and provider.calls == 1
+    asyncio.run(run())
+
+
 def test_interrupted_or_expired_tasks_are_not_silently_replayed(tmp_path):
     async def run():
         store = Store(tmp_path / 'answers.sqlite')
@@ -197,6 +233,9 @@ def test_async_routes_require_profile_auth_version_and_csrf_and_remove_sync_rout
             if result.json()['state'] == 'completed':
                 break
         assert result.json()['result']['text'] == 'Fixture answer'
+        monkeypatch.setattr('jobs_radar.answer_jobs.MAX_PENDING_WRITES', 0)
+        busy = client.post(route, json={**payload, 'requestId':str(uuid.uuid4())}, headers=headers)
+        assert busy.status_code == 503 and busy.json()['retryable'] is True and '重试' in busy.json()['error']
         assert client.post(route, json=payload, headers=headers).json()['state'] == 'completed'
         assert len(calls) == 1
         assert client.post(route, json={**payload, 'prompt': 'Different'}, headers=headers).status_code == 400

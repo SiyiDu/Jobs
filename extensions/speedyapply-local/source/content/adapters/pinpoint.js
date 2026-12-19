@@ -3,7 +3,11 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { pinpointPosting } from "../../../src/custom/pinpoint-site.js";
+import {
+  pinpointPosting,
+  pinpointCvSelector,
+  pinpointAttached,
+} from "../../../src/custom/pinpoint-site.js";
 import {
   jobsReportJobTitle,
   jobsSaveApplicationRecord,
@@ -14,6 +18,7 @@ import {
   jobsUploadResume,
   jobsWaitForXPathNodesWithRetry,
   jobsWatchXPathPresence,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 // The Pinpoint form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
@@ -52,14 +57,56 @@ async function pinpointRunApplication({
         root: form,
         profile,
         setMessage,
-        action: `fill`,
-        fill: (current) => pinpointFillApplication(profile, current),
+        ...jobsFormNavigation("pinpoint", form, autofillSettings),
+        fill: (current) => pinpointFillApplication(profile, current, form),
+        repairOnResume: (current) => pinpointResume(profile, current, form),
       });
     },
     () => setMessage(null),
   );
 }
-async function pinpointFillApplication(profile, canProceed = () => true) {
+async function pinpointResume(profile, canProceed, form) {
+  const find = () => form.querySelector(pinpointCvSelector);
+  const failed = { hold: "resume_upload_unconfirmed", waitForAttachment: true };
+  const loading = () =>
+    form.querySelector(
+      "#application-fieldset-profile .react-suspense-fallback",
+    );
+  if (!find() && loading() && profile.resumeData?.resumeBase64) {
+    await JobsDOMWait.until(() => !canProceed() || find() || !loading(), {
+      root: form,
+      timeout: 5000,
+    });
+    if (loading() && !find()) return failed;
+  }
+  const input = find();
+  if (!input || !canProceed() || pinpointAttached(input)) return;
+  if (!input.files?.length) {
+    if (!profile.resumeData?.resumeBase64) return;
+    const started = await JobsFormPipeline.section(
+      "resume",
+      () => jobsUploadResume(profile.resumeData, find),
+      { canProceed },
+    );
+    if (!started || started.hold) return failed;
+  }
+  const ready = await JobsDOMWait.until(
+    () => {
+      if (!canProceed() || !form.isConnected) return "stopped";
+      const current = find();
+      return current && pinpointAttached(current);
+    },
+    { root: form, timeout: 15000 },
+  );
+  if (ready !== true) return failed;
+}
+async function pinpointFillApplication(
+  profile,
+  canProceed = () => true,
+  form = document,
+) {
+  const pending = await pinpointResume(profile, canProceed, form);
+  if (pending || !canProceed()) return pending;
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const address = profile.addressData,
@@ -88,7 +135,13 @@ async function pinpointFillApplication(profile, canProceed = () => true) {
       },
       {
         name: "country",
-        find: `//label[contains(text(), 'Country')]/following-sibling::div`,
+        find: () =>
+          form
+            .querySelector('[id="application_form[application][country]"]')
+            ?.closest(".react-select__control") ||
+          jobsFindXPath(
+            "//label[contains(text(), 'Country')]/following-sibling::div",
+          ),
         answer: answers.countrySpec(address.country),
       },
       {
@@ -105,7 +158,13 @@ async function pinpointFillApplication(profile, canProceed = () => true) {
       },
       {
         name: "state",
-        find: `//label[contains(text(), 'State')]/following-sibling::div`,
+        find: () =>
+          form
+            .querySelector('[id="application_form[application][town]"]')
+            ?.closest(".react-select__control") ||
+          jobsFindXPath(
+            "//label[contains(text(), 'State')]/following-sibling::div",
+          ),
         answer: answers.regionSpec(address.state, address.country),
       },
       { name: "postal-code", find: `#postcode`, answer: address.postalCode },
@@ -119,14 +178,6 @@ async function pinpointFillApplication(profile, canProceed = () => true) {
   await section(`disclosures`, () =>
     pinpointFillDisclosures(profile.employmentData),
   );
-  await section(`resume`, async () => {
-    const cv = `#application_form\\[application\\]\\[cv\\]`;
-    profile.resumeData?.resumeBase64 &&
-      (await JobsDOMWait.until(() => document.querySelector(cv), {
-        timeout: 5000,
-      })) &&
-      jobsUploadResume(profile.resumeData, cv);
-  });
   await JobsFormPipeline.bind([
     {
       name: "process-information",

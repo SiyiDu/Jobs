@@ -232,8 +232,6 @@ function background(session = {}) {
     alarms: { create() {}, onAlarm: noop },
   };
   const ctx = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     JobsManagementSync: { forProfile: async () => ({ ok: true }) },
     chrome,
     crypto: webcrypto,

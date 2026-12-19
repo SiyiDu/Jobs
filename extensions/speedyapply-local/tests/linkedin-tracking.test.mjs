@@ -2,13 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { functionBlock } from "./helpers/module-source.mjs";
+import { functionBlock, readTestModule } from "./helpers/module-source.mjs";
 const source = functionBlock(
   await readFile(
     new URL("../source/content/shell.js", import.meta.url),
     "utf8",
   ),
   "installLinkedInTracking",
+);
+const runtime = await readTestModule(
+  "source/content/shared/runtime-messages.js",
 );
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -19,8 +22,19 @@ test("LinkedIn observes changed receipts once without rescanning unrelated page 
   });
   t.after(() => dom.window.close());
   const w = dom.window,
-    sent = [];
-  w.send = async (message) => sent.push(message);
+    sent = [],
+    outcomes = [];
+  w.JobsJobMatch = { same: () => false };
+  w.JobsPageSession = { confirmed: (...args) => outcomes.push(args) };
+  w.chrome = {
+    runtime: {
+      sendMessage: async (message) => {
+        sent.push(message);
+        return { ok: true };
+      },
+    },
+  };
+  w.eval(runtime);
   w.extractJob = () => ({ title: "Synthetic role" });
   w.eval(source);
   let invalidate;
@@ -39,6 +53,10 @@ test("LinkedIn observes changed receipts once without rescanning unrelated page 
   w.document.querySelector("h2").firstChild.data = "Application submitted";
   await tick();
   assert.equal(sent.length, 1);
+  assert.deepEqual(outcomes, [
+    ["confirmed", "https://www.linkedin.com/jobs/view/123/"],
+  ]);
+  assert.equal(sent[0].type, "saveApplication");
   assert.equal(sent[0].jobLink, "https://www.linkedin.com/jobs/view/123/");
   w.document.querySelector("h2").textContent = "Your application was sent";
   await tick();

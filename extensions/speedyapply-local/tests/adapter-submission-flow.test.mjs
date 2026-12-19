@@ -65,8 +65,8 @@ async function page(
     verify: async () => ({ id: "fixture", profileName: "Fixture" }),
   };
   w.JobsSync = {
-    removalPending: async () => false,
     resolveJob: async () => ({
+      state: "matched",
       application: { submitted: records.length > 0 },
     }),
     record: async (application, source) => {
@@ -292,6 +292,42 @@ async function oraclePage(t, options = {}) {
   assert.equal(h.records.length, 0);
   return h;
 }
+
+test("Oracle waits on an identity challenge and fills the following application section", async (t) => {
+  const h = await page(t, {
+    site: "oracle",
+    url: "https://fixture.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/123/apply/email",
+    html: '<main id="main"><form class="input-row"><input type="email" name="primary-email"></form></main>',
+  });
+  const advances = [];
+  const released = [];
+  h.w.JobsAutomatic = {
+    release: (root) => released.push(root),
+    advance: async (options) => advances.push(options),
+  };
+  await h.w.oracleRunApplication({
+    getProfile: async () => profile,
+    setMessage() {},
+    autofillSettings: { autoClickNextPage: true },
+  });
+  assert.equal(advances.length, 1);
+  const root = h.doc.querySelector("#main");
+  root.firstElementChild.innerHTML = `<div aria-label="Verification Code">
+    ${Array.from({ length: 6 }, (_, index) => `<input aria-label="Enter verification code digit ${index + 1} of six.">`).join("")}
+    </div><button type="submit">Verify</button>`;
+  assert.equal(advances[0].canProceed(), false);
+  await flush();
+  assert.deepEqual(released, [root]);
+  assert.equal(advances.length, 1);
+  root.innerHTML =
+    '<section class="apply-flow-section" data-section-number="1"><ul class="apply-flow-page-list"><li><input name="firstName"></li></ul></section>';
+  h.w.history.pushState({}, "", "section/1");
+  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
+  await flush();
+  assert.equal(advances.length, 2);
+  assert.equal(advances[1].action, "fill");
+  assert.equal(advances[1].canProceed(), true);
+});
 
 test("ordinary Oracle Submit clicks are recorded as attempts even though the adapter only fills", async (t) => {
   const h = await oraclePage(t);

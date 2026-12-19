@@ -1,4 +1,5 @@
 import { JobsAnswerContext } from "./automatic-background.js";
+import { effectiveAutofillSettings } from "./autofill-settings.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsJobMatch } from "./job-match.js";
 import { updateDraftJournal, approveDraftJournal } from "./draft-journal.js";
@@ -36,6 +37,19 @@ export async function draftRequest(message, sender) {
       } else if (message.action !== "read") throw Error("Invalid draft action");
       await operation.verify();
       await JobsPrivateSession.commit(epoch, { [key]: { scope, state } });
+      // Read the current preference at final review, including drafts from
+      // earlier steps. It is not a permanent user approval in the journal.
+      if (
+        message.action === "read" &&
+        state.items.some((item) => item.openDraft)
+      ) {
+        const { autofillSettings } = effectiveAutofillSettings(
+          await chrome.storage.local.get("settings"),
+        );
+        JobsPrivateSession.assertCurrent(epoch);
+        if (autofillSettings.autoApproveLongDrafts === true)
+          return { ...state, autoApproveLongDrafts: true };
+      }
       return state;
     },
   );

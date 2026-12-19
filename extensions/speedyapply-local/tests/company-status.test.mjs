@@ -32,7 +32,7 @@ test("the current document's receipt releases the next application; submitting a
     "submitting",
     "complete-required",
     "own-credentials",
-    "sign-in-tried",
+    "sign-in-attempted",
     "paused",
   ]) {
     const result = await h.call(

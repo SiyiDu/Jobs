@@ -3,12 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { generateContracts } from "./generate-contracts.mjs";
 import { buildPackage } from "./build.mjs";
 import { publishPackage } from "./publish-package.mjs";
 import { acquireUpdateLock } from "./update-lock.mjs";
 import {
+  fingerprint,
   sourceFingerprint,
   installedFingerprint,
   receiptName,
@@ -71,14 +73,18 @@ export async function snapshotSource(directory) {
       snapshotLinks.some(
         (link) => file === link || file.startsWith(link + "/"),
       );
+    const files = [];
     for (const file of new Set(stdout.split("\0").filter(Boolean))) {
       if (linked(file)) continue;
       const target = path.join(copy, file);
       await fs.mkdir(path.dirname(target), { recursive: true });
       // A tracked file deleted from the working tree stays absent here too.
-      await fs.copyFile(path.join(repo, file), target).catch((error) => {
+      try {
+        await fs.copyFile(path.join(repo, file), target);
+        files.push(file);
+      } catch (error) {
         if (error.code !== "ENOENT") throw error;
-      });
+      }
     }
     for (const link of snapshotLinks) {
       if (!(await fs.lstat(path.join(repo, link)).catch(() => null))) continue;
@@ -92,11 +98,111 @@ export async function snapshotSource(directory) {
       await fs.cp(installed, path.join(copy, relative, "dist"), {
         recursive: true,
       });
-    return { root: path.join(copy, relative), close };
+    return { root: path.join(copy, relative), close, files };
   } catch (error) {
     await close();
     throw error;
   }
+}
+// Tests also read service fixtures outside the build inputs. Compare the
+// complete snapshot and linked input markers, never just HEAD or dist's ID.
+async function verificationKey({ root, files }) {
+  if (!files) return null;
+  const hash = createHash("sha256");
+  hash.update(
+    JSON.stringify([
+      process.version,
+      process.platform,
+      process.arch,
+      process.env.JOBS_TEST_PYTHON,
+      process.env.JOBS_PERF_BASELINE,
+    ]),
+  );
+  hash.update(await fingerprint(path.resolve(root, "../.."), files.sort()));
+  for (const file of [
+    "node_modules/.package-lock.json",
+    "../../services/jobs-radar/web/node_modules/.package-lock.json",
+    "../../services/jobs-radar/.venv/pyvenv.cfg",
+    ".qa/corpus/pages.json",
+  ]) {
+    try {
+      hash.update(await fingerprint(root, [file]));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      if (file === "node_modules/.package-lock.json") return null;
+    }
+  }
+  return hash.digest("hex");
+}
+
+async function installedReceipt(directory, baseHash) {
+  if (!baseHash) return;
+  try {
+    const saved = JSON.parse(
+      await fs.readFile(path.join(directory, "dist", receiptName), "utf8"),
+    );
+    if (
+      saved?.version === 1 &&
+      saved.root === (await fs.realpath(directory)) &&
+      saved.personal === true &&
+      typeof saved.sourceHash === "string" &&
+      saved.buildId === saved.sourceHash.slice(0, 16) &&
+      saved.packageHash === baseHash &&
+      Array.isArray(saved.checks) &&
+      requiredChecks.every((name) => saved.checks.includes(name))
+    )
+      return saved;
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return;
+    throw error;
+  }
+}
+// Local updates always exercise the actual package and critical application
+// boundaries. This is a focused suite, not a transitive dependency analysis.
+const smokeTests = [
+  "source",
+  "tab-profiles",
+  "submission-guard",
+  "receipt-proof",
+  "corpus-private",
+  "update-package",
+  "publish-package",
+].map((name) => `tests/${name}.test.mjs`);
+
+export async function updateTests(root, current, previous) {
+  const selected = new Set(smokeTests);
+  if (!previous) return [...selected];
+  const changed = [
+    ...new Set([...Object.keys(current), ...Object.keys(previous)]),
+  ].filter((file) => current[file] !== previous[file]);
+  const modules = changed.filter(
+    (file) => /\.(js|jsx|mjs)$/.test(file) && !file.endsWith(".test.mjs"),
+  );
+  const names = new Set(modules.map((file) => path.parse(file).name));
+  const adapters = modules
+    .filter((file) => file.startsWith("source/content/adapters/"))
+    .map((file) => path.parse(file).name);
+  for (const file of Object.keys(current)) {
+    if (!/^tests\/[^/]+\.test\.mjs$/.test(file) || selected.has(file)) continue;
+    const name = path.basename(file, ".test.mjs");
+    if (
+      current[file] !== previous[file] ||
+      names.has(name) ||
+      adapters.some((id) => name.startsWith(id + "-"))
+    ) {
+      selected.add(file);
+    } else if (modules.length) {
+      const text = await fs.readFile(path.join(root, file), "utf8");
+      if (
+        modules.some(
+          (module) =>
+            text.includes(module) || text.includes(path.basename(module)),
+        )
+      )
+        selected.add(file);
+    }
+  }
+  return [...selected].sort();
 }
 // A snapshot is built by its own scripts, so generated modules and every
 // module-relative input come from the copy rather than the working tree.
@@ -127,10 +233,11 @@ async function adopt(directory, stage) {
   }
   return target;
 }
-function run(args, cwd = root) {
+function run(args, cwd = root, env = process.env) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, {
       cwd,
+      env,
       stdio: "inherit",
       windowsHide: true,
     });
@@ -146,23 +253,22 @@ function run(args, cwd = root) {
     );
   });
 }
-async function check(name, cwd = root) {
+async function check(name, cwd, candidate, files) {
   console.log(`Checking ${name}...`);
-  if (name === "test") {
-    const files = (await fs.readdir(path.join(cwd, "tests")))
-      .filter((file) => file.endsWith(".test.mjs"))
-      .sort();
-    // Keep Node's default unless local CPU contention requires fewer workers.
-    const concurrency = process.env.JOBS_UPDATE_TEST_CONCURRENCY;
-    if (concurrency && !/^[1-9]\d*$/.test(concurrency))
+  if (name === "smoke" || name === "test") {
+    const concurrency = process.env.JOBS_UPDATE_TEST_CONCURRENCY || "2";
+    if (!/^[1-9]\d*$/.test(concurrency))
       throw Error("JOBS_UPDATE_TEST_CONCURRENCY must be a positive integer");
+    console.log(`${files.length} test files, concurrency ${concurrency}`);
     await run(
       [
         "--test",
-        ...(concurrency ? [`--test-concurrency=${concurrency}`] : []),
-        ...files.map((file) => `tests/${file}`),
+        `--test-concurrency=${concurrency}`,
+        "--test-reporter=dot",
+        ...files,
       ],
       cwd,
+      { ...process.env, JOBS_ROUTING_PACKAGE_DIR: candidate.stage },
     );
   } else if (name === "typecheck")
     await run(
@@ -186,6 +292,14 @@ async function check(name, cwd = root) {
 
 // Injectable operations let tests exercise failures without touching real dist.
 export async function updateInstalled(options = {}) {
+  const timingsMs = {};
+  const started = performance.now();
+  let last = started;
+  function mark(name) {
+    const now = performance.now();
+    timingsMs[name] = Math.round(now - last);
+    last = now;
+  }
   const directory = options.root || root;
   const primary = options.assertPrimary || assertPrimaryCheckout;
   const generate = options.generate || generateContracts;
@@ -199,31 +313,80 @@ export async function updateInstalled(options = {}) {
   let candidate, copy;
   try {
     await generate();
+    mark("prepare");
     copy = await snapshot(directory);
+    mark("snapshot");
     const source = copy.root;
-    const sourceHash = await sourceFingerprint(source);
+    const fileHashes = {};
+    const sourceHash = await sourceFingerprint(source, fs, fileHashes);
     const baseHash = await installedFingerprint(directory);
-    for (const name of requiredChecks) {
-      await runCheck(name, source);
+    const saved = await installedReceipt(directory, baseHash);
+    const key = await verificationKey(copy);
+    mark("fingerprints");
+    if (
+      !options.verifyOnly &&
+      !options.force &&
+      key &&
+      saved?.verificationKey === key &&
+      saved.sourceHash === sourceHash
+    )
+      return {
+        buildId: sourceHash.slice(0, 16),
+        published: false,
+        unchanged: true,
+        timingsMs,
+      };
+    const full = options.verifyOnly;
+    const checks = full
+      ? ["typecheck", "format:check", "test"]
+      : requiredChecks;
+    const files = full
+      ? Object.keys(fileHashes).filter((file) =>
+          /^tests\/[^/]+\.test\.mjs$/.test(file),
+        )
+      : await updateTests(source, fileHashes, saved?.fileHashes);
+    for (const name of checks) {
+      if (name === "smoke" || name === "test") {
+        // Package tests in separate Node processes share this exact build.
+        const built = await build({ personal: true, root: source });
+        candidate = { ...built, stage: await adopt(directory, built.stage) };
+        if (
+          candidate.sourceHash !== sourceHash ||
+          candidate.baseHash !== baseHash
+        )
+          throw Error(
+            "Source or installation changed during update; rerun npm run update",
+          );
+        mark("build");
+      }
+      await runCheck(name, source, candidate, files);
       if ((await sourceFingerprint(source)) !== sourceHash)
         throw Error(
           "Source changed during checks; rerun npm run update after edits settle",
         );
+      mark(name);
     }
-    const built = await build({ personal: true, root: source });
-    candidate = { ...built, stage: await adopt(directory, built.stage) };
-    if (candidate.sourceHash !== sourceHash || candidate.baseHash !== baseHash)
-      throw Error(
-        "Source or installation changed during update; rerun npm run update",
-      );
+    if (options.verifyOnly)
+      return {
+        verified: true,
+        published: false,
+        testFiles: files.length,
+        timingsMs,
+      };
     const receiptPath = path.join(candidate.stage, receiptName);
     const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
     receipt.root = await fs.realpath(directory);
-    receipt.checks = requiredChecks;
+    receipt.checks = checks;
+    receipt.testFiles = files;
+    receipt.fileHashes = fileHashes;
+    receipt.verificationKey = key;
     await fs.writeFile(receiptPath, JSON.stringify(receipt, null, 2) + "\n");
     const result = await publish(directory, candidate.stage, fs, source);
+    mark("publish");
     return {
       ...result,
+      testFiles: files,
+      timingsMs,
       buildId: candidate.buildId,
       published: true,
       browserReloadRequired: true,
@@ -237,6 +400,8 @@ export async function updateInstalled(options = {}) {
       } finally {
         await lock.close();
         await fs.unlink(lockPath);
+        mark("cleanup");
+        timingsMs.total = Math.round(performance.now() - started);
       }
     }
   }
@@ -246,7 +411,27 @@ if (
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 ) {
   try {
-    console.log(JSON.stringify(await updateInstalled()));
+    // Children inherit the lower priority. Some sandboxes deny setpriority.
+    try {
+      os.setPriority(
+        Math.max(os.getPriority(), os.constants.priority.PRIORITY_BELOW_NORMAL),
+      );
+    } catch (error) {
+      if (!["EPERM", "EACCES"].includes(error.info?.code)) throw error;
+    }
+    process.env.GOMAXPROCS ||= "2";
+    console.log(
+      JSON.stringify(
+        await updateInstalled({
+          verifyOnly: process.argv.includes("--verify"),
+          force:
+            process.argv.includes("--force") ||
+            Boolean(
+              process.env.JOBS_TEST_PYTHON || process.env.JOBS_PERF_BASELINE,
+            ),
+        }),
+      ),
+    );
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

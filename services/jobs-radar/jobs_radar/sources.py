@@ -34,22 +34,20 @@ def configured_streams(cohort=None):
     cohort = int(os.environ.get('JOBS_COHORT', config['cohort']) if cohort is None else cohort)
     if not 2000 <= cohort <= 2100:
         raise ValueError('Collection cohort must be a four-digit year between 2000 and 2100')
-    streams = []
-    for kind, template in config['simplify'].items():
-        repo = template.format(cohort=cohort)
-        streams.append(Stream('simplify:' + kind, 'simplify', kind,
-            f'https://raw.githubusercontent.com/{repo}/dev/.github/scripts/listings.json',
-            repository=repo, file='.github/scripts/listings.json', cohort=cohort))
+    def listings(source):
+        file = '.github/scripts/listings.json'
+        for kind, template in config[source].items():
+            repo = template.format(cohort=cohort)
+            yield Stream(f'{source}:{kind}', source, kind, f'https://raw.githubusercontent.com/{repo}/dev/{file}',
+                         repository=repo, file=file, cohort=cohort)
+
+    streams = list(listings('simplify'))
     for topic in ('SWE', 'AI'):
         repo = config['speedyapply'].format(cohort=cohort, topic=topic)
         for kind, file in [('internship', 'README.md'), ('newgrad', 'NEW_GRAD_USA.md')]:
             streams.append(Stream(f'speedyapply:{topic}:{kind}', 'speedyapply', kind,
                 f'https://raw.githubusercontent.com/{repo}/main/{file}', topic, repo, file))
-    for kind, template in config['vanshb03'].items():
-        repo = template.format(cohort=cohort)
-        streams.append(Stream('vanshb03:' + kind, 'vanshb03', kind,
-            f'https://raw.githubusercontent.com/{repo}/dev/.github/scripts/listings.json',
-            repository=repo, file='.github/scripts/listings.json', cohort=cohort))
+    streams.extend(listings('vanshb03'))
     if {stream.id for stream in streams} != set(STREAM_IDS):
         raise ValueError('Configured streams do not match the approved source scope')
     return streams
@@ -75,29 +73,29 @@ def base(s):
             "time_precision": "unknown", "country_scope": "US source stream; not independently verified"}
 
 
+def listing(fields, row):
+    if (not all(isinstance(row.get(k), str) and row[k].strip() for k in ("id", "title", "company_name", "url"))
+            or not isinstance(row.get("locations"), list)
+            or any(not isinstance(location, str) for location in row["locations"])):
+        raise ValueError(f"{fields['source']} required field missing or invalid")
+    return {**fields, "source_id": row["id"], "title": row["title"], "company": row["company_name"],
+            "locations": row["locations"], "active": row["active"], "visible": row["is_visible"],
+            "apply_url": row["url"], "apply_url_status": "source_provided",
+            "posted_at": row.get("date_posted"), "updated_at": row.get("date_updated"), "time_precision": "source_timestamp",
+            "upstream_source": row.get("source"), "sponsorship": row.get("sponsorship"), "raw": row}
+
+
 def simplify_rows(s, data, *, observed_at=None):
     if not isinstance(data, list):
         raise ValueError("Simplify payload is not a list")
     now = time.time() if observed_at is None else observed_at
+    fields = {**base(s), "collection_scope": "json-three-tracks-v2"}
     result = []
     for row in data:
         category = category_in_scope(row, s.kind, s.cohort, now)
-        if category is None:
-            continue
-        if (not all(isinstance(row.get(k), str) and row[k].strip()
-                    for k in ("id", "title", "company_name", "url"))
-                or not isinstance(row.get("locations"), list)
-                or any(not isinstance(location, str) for location in row["locations"])):
-            raise ValueError("Simplify required field missing or invalid")
-        result.append({**base(s), "source_id": row["id"], "title": row["title"], "company": row["company_name"],
-                       "collection_scope": "json-three-tracks-v2",
-                       "locations": row["locations"], "active": row["active"], "visible": row["is_visible"],
-                       "apply_url": row["url"], "apply_url_status": "source_provided",
-                       "posted_at": row.get("date_posted"), "updated_at": row.get("date_updated"),
-                       "time_precision": "source_timestamp", "category": category,
-                       "source_category": row.get("category", ""),
-                       "upstream_source": row.get("source"), "sponsorship": row.get("sponsorship"),
-                       "terms": row.get("terms", []), "degrees": row.get("degrees", []), "raw": row})
+        if category is not None:
+            result.append({**listing(fields, row), "category": category, "source_category": row.get("category", ""),
+                           "terms": row.get("terms", []), "degrees": row.get("degrees", [])})
     return result
 
 
@@ -105,36 +103,14 @@ GO_LINK = re.compile(r"^https://go\.vansh\.nyc/[0-9A-Za-z]{1,6}$")
 
 
 def vansh_rows(s, data, *, observed_at=None, recorded=None):
-    """Scoped rows; go links are resolved separately before ingest.
-
-    vanshb03 publishes no category, so a row has none. `recorded` holds the
-    category an earlier collection stored for a (source_id, title); that row
-    keeps it while its title is unchanged, so its content fingerprint and
-    screening stand.
-    """
+    """Keep an earlier category while the title is unchanged, preserving screening."""
     if not isinstance(data, list):
         raise ValueError("vanshb03 payload is not a list")
     now = time.time() if observed_at is None else observed_at
     recorded = recorded or {}
-    result = []
-    for row in data:
-        if not vansh_scope.in_scope(row, s.kind, s.cohort, now):
-            continue
-        if (not all(isinstance(row.get(k), str) and row[k].strip()
-                    for k in ("id", "title", "company_name", "url"))
-                or not isinstance(row.get("locations"), list)
-                or any(not isinstance(location, str) for location in row["locations"])):
-            raise ValueError("vanshb03 required field missing or invalid")
-        result.append({**base(s), "source_id": row["id"], "title": row["title"], "company": row["company_name"],
-                       "collection_scope": "vanshb03-json-v1", "locations": row["locations"],
-                       "active": row["active"], "visible": row["is_visible"],
-                       "go_url": row["url"], "apply_url": row["url"], "apply_url_status": "source_provided",
-                       "posted_at": row["date_posted"], "updated_at": row.get("date_updated"),
-                       "time_precision": "source_timestamp",
-                       "category": recorded.get((row["id"], row["title"]), ""),
-                       "upstream_source": row.get("source"), "sponsorship": row.get("sponsorship"),
-                       "raw": row})
-    return result
+    fields = {**base(s), "collection_scope": "vanshb03-json-v1"}
+    return [{**listing(fields, row), "go_url": row["url"], "category": recorded.get((row["id"], row["title"]), "")}
+            for row in data if vansh_scope.in_scope(row, s.kind, s.cohort, now)]
 
 
 async def resolve_go_links(client, rows, known):
@@ -148,8 +124,6 @@ async def resolve_go_links(client, rows, known):
     semaphore = asyncio.Semaphore(8)
 
     async def target(url):
-        if url in known:
-            return known[url]
         async with semaphore:
             try:
                 response = await client.head(url)
@@ -165,9 +139,11 @@ async def resolve_go_links(client, rows, known):
         return location
 
     pending = [row for row in rows if GO_LINK.match(row["go_url"])]
-    targets = await asyncio.gather(*(target(row["go_url"]) for row in pending))
+    missing = dict.fromkeys(row['go_url'] for row in pending if row['go_url'] not in known)
+    targets = dict(zip(missing, await asyncio.gather(*(target(url) for url in missing))))
     failed = set()
-    for row, url in zip(pending, targets):
+    for row in pending:
+        url = known.get(row['go_url']) or targets.get(row['go_url'])
         if url is None:
             failed.add(row["source_id"])
         else:
@@ -178,19 +154,17 @@ async def resolve_go_links(client, rows, known):
     return [row for row in rows if row["source_id"] not in failed]
 
 
-def known_go_links(store, stream_id):
-    with store.connect() as c:
-        return {go: url for go, url in c.execute(
-            "SELECT json_extract(payload,'$.go_url'),json_extract(payload,'$.apply_url') FROM observations WHERE stream=?",
-            (stream_id,)) if go and url and go != url}
-
-
-def recorded_categories(store, stream_id):
-    """{(source_id, title): category} stored by earlier vanshb03 collections."""
-    with store.connect() as c:
-        return {(source_id, title): category for source_id, title, category in c.execute(
-            "SELECT source_id,json_extract(payload,'$.title'),json_extract(payload,'$.category') FROM observations WHERE stream=?",
-            (stream_id,)) if title and category}
+def vansh_history(store, stream_id):
+    categories, links = {}, {}
+    with store.connect(read_only=True) as c:
+        for key, title, category, go, url in c.execute("""SELECT source_id,
+            json_extract(payload,'$.title'),json_extract(payload,'$.category'),
+            json_extract(payload,'$.go_url'),json_extract(payload,'$.apply_url') FROM observations WHERE stream=?""", (stream_id,)):
+            if title and category:
+                categories[key, title] = category
+            if go and url and go != url:
+                links[go] = url
+    return categories, links
 
 
 def speedy_rows(s, content, observed_at=None):
@@ -262,8 +236,9 @@ async def fetch_stream(client, stream, store=None):
     if stream.source == "simplify":
         return simplify_rows(stream, response.json())
     if stream.source == "vanshb03":
-        rows = vansh_rows(stream, response.json(), recorded=recorded_categories(store, stream.id) if store else None)
-        return await resolve_go_links(client, rows, known_go_links(store, stream.id) if store else {})
+        categories, links = vansh_history(store, stream.id) if store else ({}, {})
+        rows = vansh_rows(stream, response.json(), recorded=categories)
+        return await resolve_go_links(client, rows, links)
     return speedy_rows(stream, response.text)
 
 
@@ -327,11 +302,10 @@ async def collect(store, selected=None):
                 with store.connect(True) as c:
                     c.execute("UPDATE locks SET expires=? WHERE name='collector' AND owner=?", (time.time() + 3600, run_id))
                 print(json.dumps(results[-1]), flush=True)
-            from .workday_identity import refresh
-            identity_result = await refresh(store, client)
-            print(json.dumps({'workday_identity': identity_result}), flush=True)
-            from .public_posting_identity import refresh as refresh_public
-            print(json.dumps({'public_posting_identity': await refresh_public(store, client)}), flush=True)
+            from .identity import refresh_postings
+            reports = await refresh_postings(store, client)
+            print(json.dumps({'workday_identity': reports['workday']}), flush=True)
+            print(json.dumps({'public_posting_identity': reports['public']}), flush=True)
         store.prune_snapshots()
     finally:
         with store.connect(True) as c:

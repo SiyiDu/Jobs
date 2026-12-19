@@ -40,6 +40,10 @@ function ScreeningBadge({ job }: { job: Job }) {
   );
 }
 const tierNames = { 1: "第一档", 2: "第二档", 3: "第三档" } as const;
+const developmentText = (job: Job) =>
+  job.development_scope === "general" ? "通用开发" : job.development_scope === "specialized" ? "专项开发" : null;
+const hiringText = (job: Job) =>
+  job.hiring_scope === "pooled" ? "统招" : job.hiring_scope === "team" ? "组招" : null;
 const directionText = (job: Job) =>
   job.company_direction
     ? `公司方向：${job.company_direction.label}${job.company_direction.set_by === "owner" ? "（人工指定）" : ""}`
@@ -49,7 +53,7 @@ const recentText = (job: Job) =>
 const h1bText = ({ company_h1b: h1b }: Job) => {
   if (!h1b) return null;
   const years = `FY${h1b.years[0]}–${h1b.years[1]}`;
-  if (!h1b.approvals) return `H-1B：${years} 未找到获批记录，排在本档最后`;
+  if (!h1b.approvals) return `H-1B：${years} 未找到获批记录，同类岗位中靠后`;
   return h1b.new_hires
     ? `H-1B：${years} 新聘获批 ${h1b.new_hires} 份（${h1b.employer}）`
     : `H-1B：${years} 无新聘，续签等获批 ${h1b.approvals} 份（${h1b.employer}）`;
@@ -62,7 +66,8 @@ function TierBadge({ job }: { job: Job }) {
       variant="soft"
       color={job.tier === 1 ? "accent" : "default"}
       className="job-badge"
-      title={[directionText(job), h1bText(job), ...job.tier_reasons.map((r) => r.label)]
+      title={[job.rank_reason, job.analysis, directionText(job), h1bText(job),
+        ...job.tier_reasons.map((r) => r.label).filter(label => label !== job.rank_reason)]
         .filter(Boolean)
         .join("\n")}
     >
@@ -187,7 +192,8 @@ export function JobTable({
           {job.tier_reasons.map((r) => r.label).join("；")}
         </span>
       ) : (
-        salaryText(job.salary) || undefined
+        [salaryText(job.salary), developmentText(job), hiringText(job), job.tier === 3 ? job.rank_reason : null,
+         job.analysis !== "已分析" ? job.analysis : null].filter(Boolean).join(" · ") || undefined
       ),
       onOpen: () => setDetail(job),
       actions: trash ? (
@@ -291,7 +297,10 @@ export function JobTable({
                     <>
                       <dt className="text-muted">档位</dt>
                       <dd>
-                        {tierNames[detail.tier]}
+                        {[tierNames[detail.tier], developmentText(detail), hiringText(detail) ?? "招聘方式待确认"].filter(Boolean).join(" · ")}
+                        <span className="block">{detail.rank_reason} · {detail.analysis}</span>
+                        {detail.work_quote && <q className="block text-muted">{detail.work_quote}</q>}
+                        {detail.retry_after && <span className="block text-muted">可重试时间 {new Date(detail.retry_after * 1000).toLocaleString("zh-CN")}</span>}
                         <span className="block text-muted">{directionText(detail)}</span>
                         {h1bText(detail) && (
                           <span className="block text-muted">{h1bText(detail)}</span>

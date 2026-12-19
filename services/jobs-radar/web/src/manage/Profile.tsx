@@ -11,7 +11,7 @@ import {
 } from "./model";
 import { Choice, Dialog, Field, Menu, Upload, Toggle, download } from "./components";
 import { Tags } from "./ProfileWidgets";
-import { HistoryFields, readResume } from "./ProfileEditors";
+import { HistoryFields, readPdf } from "./ProfileEditors";
 import {
   ProfileAnswerChoices,
   ProfileConditions,
@@ -104,8 +104,6 @@ function ProfileForm({
     structuredClone(record.profile),
   );
   const [base, setBase] = useState(record.profile);
-  const { fileName: savedResumeName, resumeBase64: savedResumeBase64 } =
-    record.profile.resumeData;
   const dirty = !same(p, base);
   useEffect(() => {
     if (!dirty) {
@@ -518,7 +516,7 @@ function ProfileForm({
             </Card>
             <Card id="links">
               <Card.Header>
-                <Card.Title>链接与简历</Card.Title>
+                <Card.Title>链接与附件</Card.Title>
               </Card.Header>
               <Card.Content className="gap-6">
                 {textGroup("websiteData", {
@@ -533,41 +531,61 @@ function ProfileForm({
                     part("websiteData", { ...p.websiteData, websites: v })
                   }
                 />
-                <section className="space-y-2">
-                  <h3 className="font-medium">简历</h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="min-w-0 break-all text-sm text-muted">
-                      {savedResumeName || "未上传"}
-                    </p>
-                    {savedResumeName && savedResumeBase64 && (
-                      <Button
-                        variant="tertiary"
-                        size="sm"
-                        onPress={() => {
-                          try {
-                            const bytes = Uint8Array.from(
-                              atob(savedResumeBase64),
-                              (byte) => byte.charCodeAt(0),
-                            );
-                            download(
-                              savedResumeName,
-                              new Blob([bytes], { type: "application/pdf" }),
-                            );
-                          } catch {
-                            store.report(Error("无法下载已保存的 PDF 简历"));
-                          }
+                {(["resumeData", "transcriptData"] as const).map((key) => {
+                  const resume = key === "resumeData";
+                  const label = resume ? "简历" : "成绩单";
+                  const saved = record.profile[key];
+                  const bytes = resume
+                    ? record.profile.resumeData.resumeBase64
+                    : record.profile.transcriptData?.transcriptBase64;
+                  const changed = !same(p[key], base[key]);
+                  return (
+                    <section key={key} className="space-y-2" aria-label={label}>
+                      <h3 className="font-medium">{label}</h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="min-w-0 break-all text-sm text-muted">
+                          {saved?.fileName || "未上传"}
+                        </p>
+                        {saved?.fileName && bytes && (
+                          <Button
+                            variant="tertiary"
+                            size="sm"
+                            onPress={() => {
+                              try {
+                                const data = Uint8Array.from(atob(bytes), (byte) => byte.charCodeAt(0));
+                                download(saved.fileName!, new Blob([data], { type: "application/pdf" }));
+                              } catch {
+                                store.report(Error("无法下载已保存的 PDF " + label));
+                              }
+                            }}
+                          >
+                            {resume ? "下载 PDF" : "下载成绩单 PDF"}
+                          </Button>
+                        )}
+                        {!resume && p.transcriptData?.fileName && (
+                          <Button variant="ghost" size="sm" onPress={() => part(key, {})}>
+                            移除成绩单
+                          </Button>
+                        )}
+                      </div>
+                      {changed && !p[key]?.fileName && (
+                        <p className="text-sm text-muted">保存更改后将移除{label}</p>
+                      )}
+                      <Upload
+                        key={p[key]?.dateUploaded || "empty"}
+                        label={`上传${label} PDF（最大 1 MB）`}
+                        accept=".pdf"
+                        onFile={async (f) => {
+                          const { data, ...metadata } = await readPdf(f, label);
+                          part(key, { ...metadata, [resume ? "resumeBase64" : "transcriptBase64"]: data });
                         }}
-                      >
-                        下载 PDF
-                      </Button>
-                    )}
-                  </div>
-                  <Upload
-                    label="上传 PDF"
-                    accept=".pdf"
-                    onFile={async (f) => part("resumeData", await readResume(f))}
-                  />
-                </section>
+                      />
+                      {changed && p[key]?.fileName && (
+                        <p className="break-all text-sm text-muted">待保存 · {p[key]?.fileName}</p>
+                      )}
+                    </section>
+                  );
+                })}
               </Card.Content>
             </Card>
             <Card id="disclosure">

@@ -184,7 +184,7 @@ def test_choices_that_always_lead_to_the_same_existing_type_form_one_group():
 
 # The types the extension answers from one general yes-or-no fact of the Profile.
 GENERAL_FACTS = {'currently_student', 'graduated', 'internship_experience', 'weekly_hours', 'relocation', 'onsite', 'travel',
-                 'work_relationships'}
+                 'work_relationships', 'currently_employed'}
 
 
 def test_every_type_answered_from_a_general_fact_has_the_one_condition_detail_that_leads_to_the_answer_service():
@@ -203,6 +203,8 @@ def test_a_field_with_a_condition_a_named_school_or_a_named_place_goes_to_the_an
         'Are you willing to work onsite?': ('onsite', {'condition': 'none'}, 'onsite'),
         'Are you a current student at Example University?': ('currently_student', {'condition': 'condition'}, None),
         'Are you currently enrolled in a degree program?': ('currently_student', {'condition': 'none'}, 'education_attending'),
+        'Are you currently employed?': ('currently_employed', {'condition': 'none'}, 'currently_employed'),
+        'Are you currently employed full time?': ('currently_employed', {'condition': 'condition'}, None),
         'Are you willing to travel up to half of the time?': ('travel', {'condition': 'condition'}, None),
         'Are you willing to travel for this role?': ('travel', {}, 'travel'),
         'Would you relocate at your own cost?': ('relocation', {'asks': 'willing', 'condition': 'condition'}, None),

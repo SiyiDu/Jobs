@@ -168,6 +168,61 @@ test("iCIMS identify fills a committed country and national number before claimi
   assert.equal(p.w.JobsFormPipeline.outcome(country).by, "binding");
 });
 
+for (const startHidden of [true, false]) {
+  test(`iCIMS identify waits for the country menu's animation frame when ${startHidden ? "started in" : "switched to"} a background tab`, async (t) => {
+    const p = await identifyPage(t, {
+      frame: true,
+      html: form("Next", splitPhone),
+      getProfile: () => contactProfile,
+    });
+    attachCountryPicker(p);
+    let hidden = startHidden;
+    const setHidden = (value) => {
+      hidden = value;
+      p.doc.dispatchEvent(new p.w.Event("visibilitychange"));
+    };
+    Object.defineProperty(p.doc, "visibilityState", {
+      get: () => (hidden ? "hidden" : "visible"),
+    });
+    const queued = [];
+    p.w.requestAnimationFrame = (callback) => queued.push(callback);
+    let openerClicks = 0;
+    p.doc.querySelector("#dropdown").addEventListener("click", () => {
+      openerClicks++;
+      if (!startHidden && openerClicks === 1) setHidden(true);
+    });
+    let waiting;
+    const backgroundWait = new Promise((resolve) => (waiting = resolve));
+    const until = p.w.JobsDOMWait.until;
+    const host = p.doc.querySelector("#dropdownOptions").parentElement;
+    p.w.JobsDOMWait.until = (read, options) => {
+      if (options?.root === host && hidden) waiting(options.timeout);
+      return until(read, options);
+    };
+
+    const run = p.run();
+    const timeout = await Promise.race([
+      backgroundWait,
+      run.then(() => assert.fail("the account step stopped in the background")),
+    ]);
+    assert.equal(timeout, null);
+    assert.equal(openerClicks, startHidden ? 0 : 1);
+    assert.equal(p.value("#phoneNumber"), "");
+    assert.equal(p.messages.length, 0);
+
+    setHidden(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(openerClicks, 1);
+    assert.equal(queued.length, 1);
+    queued.shift()();
+    await run;
+    assert.equal(p.value("#selectedCountryCode"), "CN");
+    assert.equal(p.value("#phoneNumber"), "13800138000");
+    assert.equal(p.clicks, 1);
+    assert.equal(p.phases.at(-1), "awaiting-transition");
+  });
+}
+
 for (const scenario of [
   {
     name: "missing number",
@@ -244,26 +299,28 @@ for (const scenario of [
   });
 }
 
-for (const [scenario, savedValue, autoNext, clicks] of [
-  ["authorized consent", true, true, 1],
-  ["unresolved consent", null, true, 0],
-  ["unresolved consent with manual Next", null, false, 0],
-  ["saved negative consent", false, true, 0],
-  ["manual Next", true, false, 0],
+for (const [scenario, savedAnswers, autoNext, phase] of [
+  ["all authorized", [true, true], true, "awaiting-transition"],
+  ["one unresolved", [true, null], true, "ai-review"],
+  ["old negative answer", [false, true], true, "ai-review"],
+  ["old negative answer with manual Next", [false, true], false, "ai-review"],
+  ["manual Next", [true, true], false, "ready-identify"],
 ]) {
-  test(`iCIMS identify with a required privacy checkbox: ${scenario}`, async (t) => {
+  test(`iCIMS identify with two required consent checkboxes: ${scenario}`, async (t) => {
     const p = await identifyPage(t, {
       frame: true,
       html: form(
         "Next",
-        '<label><input type="checkbox" id="accept_privacy" aria-required="true">I accept the Privacy Policy</label>',
+        '<label><input type="checkbox" id="accept_privacy" aria-required="true">I accept the Privacy Policy</label>' +
+          '<div id="gdpr_legal_text">This notice covers how we process applicant data during recruiting.</div>' +
+          '<label><input type="checkbox" id="accept_gdpr" aria-required="true">I acknowledge the applicant notice</label>',
       ),
     });
-    const consent = p.doc.querySelector("#accept_privacy");
+    const consents = [...p.doc.querySelectorAll('input[type="checkbox"]')];
     const button = p.doc.querySelector("#enterEmailSubmitButton");
     button.disabled = true;
-    consent.addEventListener("change", () => {
-      button.disabled = !consent.checked;
+    p.doc.querySelector("form").addEventListener("change", () => {
+      button.disabled = !consents.every((consent) => consent.checked);
     });
     const questions = [];
     p.w.chrome.runtime.sendMessage = async (message) => {
@@ -277,22 +334,40 @@ for (const [scenario, savedValue, autoNext, clicks] of [
       assert(!JSON.stringify(message).includes(account.accountEmail));
       assert(!JSON.stringify(message).includes(account.accountPassword));
       const [field] = message.fields;
+      const value = savedAnswers[questions.length];
+      assert.equal(
+        field.description,
+        questions.length === 0
+          ? "This notice covers how we process applicant data during recruiting."
+          : "",
+      );
       questions.push(field.question);
       const bound = { id: "fixture", lastSync: "v1" };
       const answer = {
         fieldId: field.fieldId,
-        kind: savedValue === null ? "unknown" : "answer",
-        value: savedValue,
+        kind: value === null ? "unknown" : "answer",
+        value,
+        source: "saved",
         binding: { profileId: bound.id, profileVersion: bound.lastSync, field },
       };
       return { data: { answers: [bindAnswerEvidence(answer, field, bound)] } };
     };
     await p.run(autoNext);
-    assert.deepEqual(questions, ["I accept the Privacy Policy"]);
-    assert.equal(consent.checked, savedValue === true);
+    assert.deepEqual(questions, [
+      "I accept the Privacy Policy",
+      "I acknowledge the applicant notice",
+    ]);
+    assert.deepEqual(
+      consents.map((consent) => consent.checked),
+      savedAnswers.map((value) => value === true),
+    );
+    assert.equal(p.phases.at(-1), phase);
+    const clicks = phase === "awaiting-transition" ? 1 : 0;
     assert.equal(p.messages.length, clicks);
     assert.equal(p.clicks, clicks);
-    if (savedValue !== true) {
+    if (savedAnswers.some((value) => value !== true)) {
+      const consent =
+        consents[savedAnswers.findIndex((value) => value !== true)];
       const root = consent.form;
       const state = p.w.JobsAIReview.remoteState(root);
       assert.equal(state.items.length, 1);
@@ -316,7 +391,7 @@ for (const [scenario, savedValue, autoNext, clicks] of [
     if (clicks) {
       await p.run();
       assert.equal(p.clicks, 1);
-      assert.equal(questions.length, 1);
+      assert.equal(questions.length, 2);
     }
   });
 }

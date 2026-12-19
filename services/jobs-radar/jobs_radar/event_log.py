@@ -108,11 +108,12 @@ def event_metrics(event):
     if kind == 'auto_write_timing':
         result['timing'] = numbers(event['timing'], ('ms', 'heldMs', 'scans'))
         return result
-    timing = shape(event['timing'], (), ('ms', 'scans', 'structuralScans', 'writes', 'profileChecks'))
+    fields = ('ms', 'scans', 'structuralScans', 'recognitionMs', 'firstWriteMs', 'entryToFormMs')
+    timing = shape(event['timing'], (), (*fields, 'writes', 'profileChecks'))
     if not timing:
         raise ValueError('Empty diagnostic timing')
     scalar = {key: value for key, value in timing.items() if key not in ('writes', 'profileChecks')}
-    result['timing'] = numbers(scalar, ('ms', 'scans', 'structuralScans')) if scalar else {}
+    result['timing'] = numbers(scalar, fields) if scalar else {}
     for key, fields in (('writes', ('writes', 'ms', 'heldMs', 'scans')),
                         ('profileChecks', ('count', 'fresh', 'ms', 'reused'))):
         if key in timing:
@@ -422,7 +423,7 @@ class Diagnostics:
                 note_device(c, device, now, **({'acceptedAt': now} if items else {}),
                             **({'health': health} if health else {}))
         self.maintain(now)
-        return {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1,
+        return {'historyAccepted': True, 'historyEventMetrics': 1, 'fillTiming': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1,
                 'eventLog': 1, 'historyHealth': 1}
 
     def maintain(self, now=None):
@@ -463,6 +464,11 @@ class Diagnostics:
         return {'id': history_id, 'pinned': case_ref is not None}
 
 
+HISTORY_INDEX = '''SELECT h.*, p.id IS NOT NULL AS pinned
+                   FROM browser_diagnostic_history h LEFT JOIN browser_diagnostic_pins p ON p.id=h.id
+                   ORDER BY h.last_seen DESC, h.id DESC'''
+
+
 def read(c, application_id=None):
     if application_id is not None:
         row = c.execute('SELECT * FROM browser_diagnostic_history WHERE id=?', (application_id,)).fetchone()
@@ -478,12 +484,25 @@ def read(c, application_id=None):
             raise ValueError('Diagnostic run is unknown or its retention period ended')
         return dict(id=row['id'], **redact(event_only(json.loads(row['data'])), redaction_salt(c), row['id']), valuePolicy='synthetic_values_only',
                     coverage='partial', executable=False, **explain(json.loads(row['data'])))
-    stats = {}
-    for row in c.execute('SELECT data FROM browser_diagnostic_history'):
+    stats, applications = {}, []
+    for row in c.execute(HISTORY_INDEX):
         data = json.loads(row['data'])
+        events = event_only(data)['events']
+        retained = data.get('caseRetention')
+        summary = dict(id=row['id'], url=row['url'], firstSeen=row['first_seen'], lastSeen=row['last_seen'],
+                       ats=data['ats'], runId=data.get('runId'), build=data.get('build'),
+                       jobKey=data.get('jobKey'), schemaVersion=data.get('schemaVersion', 1),
+                       pinned=bool(row['pinned'] or (retained or {}).get('unresolvedCaseIds')),
+                       caseRetention=retained, snapshots=0, events=len(events), truncated=data['truncated'])
+        applications.append(summary)
         platform = stats.setdefault(data['ats'], {'runs': 0, 'aiFields': 0, 'manualFields': 0, 'failedFields': 0})
         platform['runs'] += 1
-        fields = {(event.get('document'), event['fieldId']): event['field'] for event in event_only(data)['events'] if 'field' in event}
+        # One entry attempt per archive. Older clients did not report it, so
+        # absence of evidence is neither a success nor a measured zero.
+        if any(event['type'] == 'auto_entry_wait_expired' for event in events):
+            summary['entryTimeout'] = True
+            platform['entryTimeouts'] = platform.get('entryTimeouts', 0) + 1
+        fields = {(event.get('document'), event['fieldId']): event['field'] for event in events if 'field' in event}
         for field in fields.values():
             # A later AI or user write can supersede the local rule decision.
             trace = field.get('trace', {})
@@ -496,13 +515,6 @@ def read(c, application_id=None):
     # so a missing run can be explained without the extension's private viewer.
     devices = [dict(device=hashlib.sha256(r['device'].encode()).hexdigest()[:12], **json.loads(r['data']))
                for r in c.execute('SELECT * FROM browser_diagnostic_devices ORDER BY updated_at DESC')]
-    return {'retentionDays': RETENTION_DAYS, 'capacityRuns': MAX_RUNS, 'platformStats': stats, 'uploadHealth': devices, 'applications': [
-        dict(id=r['id'], url=r['url'], firstSeen=r['first_seen'], lastSeen=r['last_seen'],
-             ats=(d := json.loads(r['data']))['ats'], runId=d.get('runId'), build=d.get('build'),
-             jobKey=d.get('jobKey'), schemaVersion=d.get('schemaVersion', 1),
-             pinned=bool(d.get('caseRetention', {}).get('unresolvedCaseIds') or c.execute('SELECT 1 FROM browser_diagnostic_pins WHERE id=?', (r['id'],)).fetchone()),
-             caseRetention=d.get('caseRetention'),
-             snapshots=0, events=len(event_only(d)['events']),
-             truncated=d['truncated'])
-        for r in c.execute('SELECT * FROM browser_diagnostic_history ORDER BY last_seen DESC, id DESC')],
+    return {'retentionDays': RETENTION_DAYS, 'capacityRuns': MAX_RUNS, 'platformStats': stats,
+        'uploadHealth': devices, 'applications': applications,
         'notice': 'Redacted partial run diagnostics. Unresolved cases may be pinned. Not proof of submission and never executable.'}

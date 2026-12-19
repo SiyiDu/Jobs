@@ -56,16 +56,26 @@ def _has_dynamic(c):
     return c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workday_postings'").fetchone() is not None
 
 
-def canonical_key(key, c=None):
-    from .comeet_identity import legacy_key, source_bindings, source_variant
-    if c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
+def canonical_key(key, c=None, *, mapping=None):
+    from .comeet_identity import legacy_key, source_bindings, source_parts, source_variant
+    if not key:
+        return key
+    if mapping is not None and key in mapping:
+        return mapping[key]
+    if mapping is None and c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         row = c.execute('SELECT canonical_key FROM official_posting_aliases WHERE raw_key=?', (key,)).fetchone()
         if row:
             return row[0]
     if target := oracle_key(key):
         return target
-    original = _CANONICAL.get(key, legacy_key(source_variant(key, source_bindings(c))))
-    if key and _has_dynamic(c):
+    # Only a single-uid source can use a verified Comeet embedding. Never
+    # enumerate the registry while checking unrelated fields or postings.
+    parts = source_parts(key) if '","exact",' in key else None
+    original = source_variant(key, source_bindings(c)) if parts and len(parts[1]) == 1 else key
+    if key.startswith(('["comeet.co",', '["comeet.com",')):
+        original = legacy_key(original)
+    original = _CANONICAL.get(key, original)
+    if mapping is None and '","workday",' in key and _has_dynamic(c):
         row = c.execute('SELECT canonical_key FROM workday_postings WHERE raw_key IN (?,?) ORDER BY raw_key=? DESC LIMIT 1',
                         (key, original, key)).fetchone()
         if row:
@@ -102,12 +112,15 @@ def equivalent_keys(key, c=None):
     canonical = canonical_key(key, c)
     if not canonical:
         return ()
-    keys = {key, canonical, *(old for old in _CANONICAL if canonical_key(old, c) == canonical)}
+    keys = {key, canonical}
+    workday = '","workday",' in canonical
+    if workday:
+        keys.update(old for old in _CANONICAL if canonical_key(old, c) == canonical)
     if canonical.startswith('["comeet.com","comeet",'):
         from .comeet_identity import legacy_map
         keys.update(old for old, target in legacy_map(c).items() if target == canonical)
     if c is not None and c.execute("SELECT 1 FROM sqlite_master WHERE name='official_posting_aliases'").fetchone():
         keys.update(r[0] for r in c.execute('SELECT raw_key FROM official_posting_aliases WHERE canonical_key=?', (canonical,)))
-    if _has_dynamic(c):
+    if workday and _has_dynamic(c):
         keys.update(r[0] for r in c.execute('SELECT raw_key FROM workday_postings WHERE canonical_key=?', (canonical,)))
     return tuple(sorted(keys))

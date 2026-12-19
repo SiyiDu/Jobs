@@ -201,14 +201,14 @@ async function teslaFillDisclosures(profile) {
   ]);
 }
 function teslaReadApplication() {
-  const match = window.location.href.match(
-    /^(https:\/\/www\.tesla\.com\/careers\/search\/job\/)apply\/(\d+)$/,
+  const match = window.location.pathname.match(
+    /^(\/careers\/search\/job\/)apply\/(\d+)\/?$/,
   );
   return {
     jobsSyncProof: "ats_confirmation",
     jobTitle:
       jobsFindXPath(`//p[contains(@class,'JobTitle_')]`)?.textContent || ``,
-    jobLink: match ? `${match[1]}${match[2]}` : ``,
+    jobLink: match ? `${location.origin}${match[1]}${match[2]}` : "",
     companyLink: `https://www.tesla.com/`,
   };
 }

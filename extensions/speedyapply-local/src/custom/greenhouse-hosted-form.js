@@ -3,14 +3,23 @@ const nativeForm =
   'form.job_application_form[action="/bin/greenhouse/submitForm"]';
 const typeaheadForm =
   'form.gh-apply-form:has(input#gh-first_name[name="first_name"]):has(input[name="email"]):has(button[type="submit"])';
-export const greenhouseHostedRoot = `${nativeForm},${typeaheadForm}`;
+// Epic replaces Apply in place. Keep its form out of the URL-independent
+// selector used to discover Greenhouse on other employers' sites.
+export const greenhouseStandaloneRoot = `${nativeForm},${typeaheadForm}`;
+const epicSubmit = '.ue-onclick-wrap > button.primary[type="button"]';
+export const greenhouseEpicForm =
+  'form:has(.questions input[name="questions.first_name"]):has(input[name="questions.last_name"]):has(input[name="questions.email"]):has(' +
+  epicSubmit +
+  ")";
+export const greenhouseHostedRoot = `${greenhouseStandaloneRoot},${greenhouseEpicForm}`;
 export const greenhouseHostedSubmit = [
   `${nativeForm} .submit_button_container button[type="submit"]`,
   `${typeaheadForm} button[type="submit"]`,
+  `${greenhouseEpicForm} ${epicSubmit}`,
 ].join(",");
 
-// A posting hint lets the worker look in the top document. The form's
-// structure, rather than this query parameter, grants the Greenhouse route.
+// A posting hint lets the worker look in the top document. A branded
+// entry or a supported form must still establish the Greenhouse route.
 export function greenhouseCareerPostingHint(url) {
   if (!URL.canParse(url)) return false;
   const page = new URL(url);
@@ -25,7 +34,23 @@ export function greenhouseCareerPostingHint(url) {
   );
 }
 
-export const greenhouseResumeInput = 'input[type="file"][name="resume"]';
+// Epic localizes the button label. Its posting path and Greenhouse ID
+// identify the job independently of the display language.
+export function greenhouseEpicPosting(value) {
+  if (!greenhouseCareerPostingHint(value)) return false;
+  const url = new URL(value);
+  return (
+    ["https://www.epicgames.com", "https://epicgames.com"].includes(
+      url.origin,
+    ) &&
+    url.pathname.match(
+      /^\/(?:site\/)?(?:[a-z]{2}-[A-Z]{2}\/)?careers\/jobs\/(\d+)\/?$/,
+    )?.[1] === url.searchParams.get("gh_jid")
+  );
+}
+
+export const greenhouseResumeInput =
+  'input[type="file"][name="resume"],input[type="file"][name="file.resume"]';
 export function greenhousePastedResume(form) {
   if (!form?.matches(typeaheadForm)) return false;
   const pasted = /** @type {HTMLTextAreaElement | null} */ (
@@ -110,5 +135,51 @@ export const greenhouseHostedFeatures = {
     // This form marks mandatory dropdowns in their own labels. Declaring the
     // label's state lets the shared reader also honor native and ARIA requiredness.
     if (label) return { required: !!label.querySelector(".required") };
+  },
+};
+
+// The phone controls share a field-group but each has its own label. Radio
+// labels name individual options, while label[for] names the question.
+function epicLabel(node) {
+  return node
+    .closest(".phone-country,.phone-number,.field-group")
+    ?.querySelector("label[for]");
+}
+export const greenhouseEpicFeatures = {
+  questionBox: ".phone-country,.phone-number,.field-group",
+  descriptionBox: ".field-group",
+  questionTitle: "label[for]",
+  question(node, grouped, ctx) {
+    const label = epicLabel(node);
+    if (label)
+      return ctx
+        .textOnly(label)
+        .replaceAll("\u2060", "")
+        .replace(/\s*[:：]$/, "")
+        .trim();
+  },
+  fieldState(node) {
+    const label = epicLabel(node);
+    if (label) return { required: label.textContent.includes("*") };
+  },
+  educationIndex(node) {
+    const key = node.name || epicLabel(node)?.htmlFor;
+    const index = key?.match(/^educations\[(\d+)\]\./)?.[1];
+    if (index !== undefined) return Number(index);
+  },
+  fileField(node, ctx) {
+    if (
+      !node.matches('input[type="file"]') ||
+      !node.closest(".custom-file-upload")
+    )
+      return;
+    const label = epicLabel(node);
+    return {
+      visibleUpload:
+        !!label && ctx.visible(label) && ctx.visible(node.parentElement),
+      value: node.files?.length ? "[attached]" : "",
+      readable: true,
+      supported: false,
+    };
   },
 };

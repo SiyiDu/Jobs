@@ -441,3 +441,16 @@ test("a local tick yields to the page once the page shows the same choice", asyn
   await until(() => c.sent("answer").length === 1);
   assert.equal(c.sent("answer")[0].payload.scope, undefined);
 });
+
+test("background activity folds while reviews are waiting and stays reachable", async (t) => {
+  const c = mount(t, [
+    page(1, [textAsk("0")]),
+    working(2),
+    working(3),
+    working(4),
+  ]);
+  const list = () => c.doc.querySelectorAll(".console-list-item");
+  await until(() => list().length === 1);
+  c.doc.querySelector(".console-list [aria-expanded]").click();
+  await until(() => list().length === 4);
+});

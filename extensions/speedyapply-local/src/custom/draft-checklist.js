@@ -35,12 +35,28 @@ export function createDraftChecklist(root, reader, send = request) {
             row.public.type === field.type,
         );
       if (row) item.node = row.node;
-      const current = row && reader.response(row);
+      // The scanner intentionally never returns file content. Only display
+      // the draft while this exact generated file is still selected.
+      if (field.type === "file" && !item.file) continue;
+      const current =
+        field.type === "file"
+          ? {
+              response:
+                row?.node.files?.[0] === item.file
+                  ? item.answer
+                  : row?.node.files?.length
+                    ? "附件已更换，请核对网页上的文件。"
+                    : "",
+            }
+          : row && reader.response(row);
       if (row)
         items.push({
           key,
           question: item.question,
           answer: current?.response || "",
+          ...(item.openDraft && current?.response === item.answer
+            ? { openDraft: true }
+            : {}),
           ...(item.questionZh ? { questionZh: item.questionZh } : {}),
           ...(item.answerZh || item.reasonZh
             ? current?.response === item.answer
@@ -67,10 +83,26 @@ export function createDraftChecklist(root, reader, send = request) {
   return {
     async add(field, row, answer = {}) {
       const key = stableStringify({ ...evidenceField(field), step });
+      const written =
+        field.type === "file" ? null : reader.response(row)?.response;
       tracked.set(key, {
         node: row.node,
         question: field.question,
-        answer: reader.response(row)?.response,
+        // The answer kind identifies open-ended prose. Check the actual
+        // control too, since a generated PDF also starts as a prose draft.
+        openDraft:
+          answer.kind === "draft" &&
+          ["text", "textarea"].includes(field.type) &&
+          ["text", "textarea"].includes(row.public.type) &&
+          !field.options?.length &&
+          !row.public.options?.length &&
+          answer.needsConfirmation !== true &&
+          typeof answer.value === "string" &&
+          !!written &&
+          answer.value.trim() === written,
+        ...(field.type === "file"
+          ? { file: row.node.files?.[0], answer: answer.value }
+          : { answer: written }),
         questionZh: answer.questionZh,
         answerZh: answer.answerZh,
         reasonZh: answer.reasonZh,

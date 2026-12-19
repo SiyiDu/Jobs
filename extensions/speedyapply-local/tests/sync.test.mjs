@@ -1,11 +1,6 @@
-import {
-  functionBlock,
-  readModule,
-  readTestModule,
-} from "./helpers/module-source.mjs";
+import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import vm from "node:vm";
 import { randomUUID, webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
@@ -41,8 +36,8 @@ const sourceInfo = { url: url + "/application", proof: "ats_confirmation" };
 
 test("two observers of one receipt deduplicate even when their captured titles differ", async () => {
   const h = harness();
-  await h.api.record(app, sourceInfo);
-  await h.api.record({ ...app, jobTitle: "" }, sourceInfo);
+  assert.equal(await h.api.record(app, sourceInfo), true);
+  assert.equal(await h.api.record({ ...app, jobTitle: "" }, sourceInfo), true);
   assert.equal(
     (await h.chrome.storage.local.get()).jobsSyncV1.outbox.length,
     1,
@@ -265,8 +260,6 @@ function harness(initial = {}, respond, privateConnection, session = {}) {
     },
   };
   const context = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     chrome,
     crypto: webcrypto,
     TextEncoder,
@@ -1488,7 +1481,7 @@ test("expired token keeps receipt; explicit disconnect stops capture", async () 
   assert(!h.state().token);
   assert.equal(h.state().outbox.length, 1);
   await h.message({ type: "jobs:sync-disconnect" });
-  await h.api.record(app, sourceInfo);
+  assert.equal(await h.api.record(app, sourceInfo), false);
   assert.equal(h.state().outbox.length, 1);
   assert.equal(h.state().disabled, true);
 });
@@ -1514,7 +1507,10 @@ test("retryable receipt responses remain queued and unsupported confirmation sou
   await h.api.flush();
   assert.equal(JSON.parse(h.requests[0].options.body).proof, "tracker_record");
   const other = harness(connected());
-  await other.api.record(app, { ...sourceInfo, url: "https://evil.test" });
+  assert.equal(
+    await other.api.record(app, { ...sourceInfo, url: "https://evil.test" }),
+    false,
+  );
   await other.api.flush();
   assert.equal(
     JSON.parse(other.requests[0].options.body).proof,
@@ -1639,41 +1635,6 @@ test("equivalent application URLs and reordered job identifiers do not duplicate
   assert.equal(h.requests.length, 1);
 });
 
-test("the Ashby success wait records nothing until completion resolves", async () => {
-  const source = await fs.readFile(
-    new URL("../source/content/adapters/ashby.js", import.meta.url),
-    "utf8",
-  );
-  const code = functionBlock(source, "ashbyTrackApplication");
-  const dom = new JSDOM("<h1>Engineer</h1>", { url: url + "/application" });
-  let complete;
-  const records = [];
-  const context = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
-    document: dom.window.document,
-    window: dom.window,
-    location: dom.window.location,
-    jobsFindXPath: () => null,
-    jobsLowercaseXPath: (s) => s,
-    jobsWaitForConfirmation: () =>
-      new Promise((r) => {
-        complete = r;
-      }),
-    jobsReportJobTitle: async () => false,
-    jobsSaveApplicationRecord: (r) => records.push(r),
-  });
-  vm.runInContext(code + ";globalThis.start=ashbyTrackApplication;", context);
-  await context.start(() => {});
-  assert.equal(records.length, 0);
-  complete();
-  await Promise.resolve();
-  assert.equal(records.length, 1);
-  assert.equal(records[0].jobsSyncProof, "ats_confirmation");
-  assert.equal(records[0].jobLink, url);
-  dom.window.close();
-});
-
 test("website bridge connects on load without website-ready and never posts token to page", async () => {
   const code = await readTestModule("src/custom/site-bridge.js");
   const dom = new JSDOM(
@@ -1782,6 +1743,56 @@ test("fresh safety lookups do not share any earlier request, including another s
     const results = await Promise.allSettled(calls);
     assert(results.every((result) => result.status === "fulfilled"));
   }
+});
+
+test("a burst shares one bounded recovery from a transient posting timeout", async () => {
+  let attempts = 0;
+  const h = harness(connected(), async () => {
+    if (!attempts++) throw new DOMException("signal timed out", "TimeoutError");
+    return Response.json({
+      state: "matched",
+      job_id: "c".repeat(24),
+      kinds: ["intern"],
+    });
+  });
+  const results = await Promise.all(
+    Array.from({ length: 24 }, () => h.api.resolveJob(url)),
+  );
+  assert.equal(attempts, 2);
+  assert(results.every((row) => row.job_id === "c".repeat(24)));
+  assert.equal(h.requests[0].options.body, h.requests[1].options.body);
+  assert.notEqual(h.requests[0].options.signal, h.requests[1].options.signal);
+});
+
+test("a temporary gateway failure can recover, but an authorization refusal cannot retry", async () => {
+  for (const status of [503, 401, 403, 400]) {
+    const h = harness(connected(), async () =>
+      h.requests.length === 1
+        ? Response.json({}, { status })
+        : Response.json({ state: "unmatched" }),
+    );
+    if (status === 503) {
+      assert.equal((await h.api.resolveJob(url)).state, "unmatched");
+      assert.equal(h.requests.length, 2);
+    } else {
+      await assert.rejects(h.api.resolveJob(url), /无法核对/);
+      assert.equal(h.requests.length, 1);
+    }
+  }
+});
+
+test("a connection switch during backoff cancels the old read", async () => {
+  const h = harness(connected(), async () =>
+    Response.json({}, { status: 502 }),
+  );
+  const waiting = Promise.withResolvers();
+  h.context.setTimeout = (resume) => waiting.resolve(resume);
+  const result = h.api.resolveJob(url);
+  const resume = await waiting.promise;
+  await h.clearSession();
+  resume();
+  await assert.rejects(result, /连接已改变/);
+  assert.equal(h.requests.length, 1);
 });
 
 for (const submitted of [true, false])
@@ -1904,7 +1915,7 @@ test("Workday keys normalize the entire requisition within its tenant", () => {
   assert(!match.same(shared, shared.replace("acme", "other")));
   assert(!match.same(shared, shared.replace("123-2", "123-3")));
 });
-test("case-normalized Workday postings keep pre-update local submission and removal guards", async () => {
+test("case-normalized Workday postings keep pre-update submission guards independently of removal history", async () => {
   const lower = workdayA.toLowerCase();
   const oldKey = workdayKeys[0].toLowerCase();
   const guards = {
@@ -1925,9 +1936,9 @@ test("case-normalized Workday postings keep pre-update local submission and remo
       },
     },
   });
-  assert.match((await removal.prepare(workdayB)).error || "", /移除/);
+  assert.ok((await removal.prepare(workdayB)).data?.id);
 });
-test("fresh verified alias blocks preparation while another public URL has a pending local removal", async () => {
+test("pending catalogue removal on a verified alias preserves preparation on this page", async () => {
   const h = await submissionAliases({
     jobsSyncV1: {
       ...connected().jobsSyncV1,
@@ -1939,8 +1950,7 @@ test("fresh verified alias blocks preparation while another public URL has a pen
       },
     },
   });
-  assert.match((await h.prepare()).error || "", /移除/);
-  assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
+  assert.ok((await h.prepare()).data?.id);
 });
 test("a prepared alias remains protected before any submission has entered the outbox", async () => {
   const h = await submissionAliases();
@@ -2020,13 +2030,12 @@ for (const page of [
     key = h.context.JobsJobMatch.key(page);
     assert((await h.prepare(page)).data?.id);
   });
-test("final preparation refuses server removal and deletion queued during its JSON read", async () => {
+test("final preparation is independent of server removal and concurrent catalogue deletion", async () => {
   const removed = await submissionAliases({}, () => ({
     state: "matched",
     removal: { removed: true },
   }));
-  assert.match((await removed.prepare()).error || "", /移除/);
-  assert.equal(removed.local().jobsSubmissionGuardsV1, undefined);
+  assert.ok((await removed.prepare()).data?.id);
   const gate = Promise.withResolvers(),
     started = Promise.withResolvers();
   const h = await submissionAliases({}, async () => {
@@ -2045,8 +2054,7 @@ test("final preparation refuses server removal and deletion queued during its JS
     availability: { [workdayKeys[0]]: { payload: { proof: "manual_remove" } } },
   });
   gate.resolve();
-  assert.match((await pending).error || "", /移除/);
-  assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
+  assert.ok((await pending).data?.id);
 });
 test("fresh alias metadata cannot survive a connection change during response JSON", async () => {
   const gate = Promise.withResolvers(),
@@ -2090,30 +2098,37 @@ test("malformed present identity metadata cannot fall back to raw-URL submission
     assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
   }
 });
-test("removalPending keeps raw-URL and unidentified login compatibility unless verified keys are supplied", async () => {
-  const h = await submissionAliases({
-    jobsSyncV1: {
-      ...connected().jobsSyncV1,
-      availability: {
-        [workdayKeys[0]]: { payload: { proof: "manual_remove" } },
-      },
-    },
-  });
-  assert.equal(await h.api.removalPending(workdayA), true);
-  assert.equal(await h.api.removalPending(workdayB), false);
-  assert.equal(await h.api.removalPending(workdayB, workdayKeys), true);
-  const login = "https://snapchat.wd1.myworkdayjobs.com/login";
-  assert.equal(h.context.JobsJobMatch.key(login), null);
-  assert.equal(await h.api.removalPending(login), false);
-  await assert.rejects(h.api.removalPending(login, workdayKeys), /身份校验/);
-  const largest = [
-    workdayKeys[1],
-    ...Array.from({ length: 63 }, (_, i) =>
-      JSON.stringify(["example.test", "workday", String(i)]),
-    ),
-  ];
-  assert.equal(await h.api.removalPending(workdayB, largest), false);
+test("an unknown service response cannot authorize a final click", async () => {
+  const h = await submissionAliases({}, () => ({ state: "offline" }));
+  assert.match((await h.prepare()).error, /无法核对/);
+  assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
 });
+
+for (const recovery of ["offline", "submitted", "clear"])
+  test(`the final posting check after timeout still respects the latest submission state: ${recovery}`, async () => {
+    let attempts = 0;
+    const h = await submissionAliases({}, () => {
+      if (++attempts === 1 || recovery === "offline")
+        throw new DOMException("signal timed out", "TimeoutError");
+      return {
+        state: "matched",
+        application: { submitted: recovery === "submitted", confirmed: true },
+        identity_job_keys: workdayKeys,
+      };
+    });
+    const result = await h.prepare();
+    assert.equal(attempts, 2);
+    if (recovery === "clear") {
+      assert.equal(result.error, undefined);
+      assert.equal(Object.keys(h.local().jobsSubmissionGuardsV1).length, 1);
+    } else {
+      assert.match(
+        result.error,
+        recovery === "offline" ? /岗位匹配超时/ : /已有提交记录/,
+      );
+      assert.equal(h.local().jobsSubmissionGuardsV1, undefined);
+    }
+  });
 
 test("different job hints and changed connection epochs cannot share a lookup", async () => {
   const gate = Promise.withResolvers();

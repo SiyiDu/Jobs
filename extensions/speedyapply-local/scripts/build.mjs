@@ -235,9 +235,6 @@ if (
   } else
     console.log(
       JSON.stringify(
-        await buildPackage({
-          publish: process.argv.includes("--publish"),
-          personal: process.argv.includes("--personal"),
-        }),
+        await buildPackage({ personal: process.argv.includes("--personal") }),
       ),
     );

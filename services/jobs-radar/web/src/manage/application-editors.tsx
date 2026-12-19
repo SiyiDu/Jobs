@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, Tabs } from "@heroui/react";
-import { api, store, useManagement } from "./store";
+import { api, store } from "./store";
 import {
   localDay,
   safeHref,
@@ -8,7 +8,6 @@ import {
   progressLabel,
   nextStages,
   chineseProgress,
-  type Application,
   type AppRow,
   type ProfileSummary,
 } from "./model";

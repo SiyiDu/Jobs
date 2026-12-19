@@ -633,6 +633,9 @@ function timedReport() {
       type: "auto_run_timing",
       detail: JSON.stringify({
         ms: 1234600,
+        recognitionMs: 900,
+        entryToFormMs: 700,
+        firstWriteMs: 18,
         scans: 9,
         structuralScans: 3,
         writes: {
@@ -667,6 +670,8 @@ test("bounded timings and visibility survive archive restart without arbitrary d
   });
   assert.equal(events.at(-3).visibility, "hidden");
   assert.equal(events.at(-1).timing.profileChecks.fresh, 1);
+  assert.equal(events.at(-1).timing.firstWriteMs, 18);
+  assert.equal(events.at(-1).timing.entryToFormMs, 700);
   assert(!JSON.stringify(h.local).includes("PRIVATE_TIMING_TEXT"));
   const invalid = [
     { type: "visibility_changed", detail: "PRIVATE_TIMING_TEXT" },
@@ -700,7 +705,7 @@ test("bounded timings and visibility survive archive restart without arbitrary d
   );
 });
 
-for (const mode of ["old", "new", "rollback"]) {
+for (const mode of ["old", "new", "current", "rollback"]) {
   test(`timing upload negotiates ${mode} service while keeping the local metrics`, async () => {
     const h = connectedHistory(),
       calls = [];
@@ -717,6 +722,7 @@ for (const mode of ["old", "new", "rollback"]) {
         historyAccepted: true,
         eventLog: 1,
         ...(mode !== "old" ? { historyEventMetrics: 1 } : {}),
+        ...(mode === "current" ? { fillTiming: 1 } : {}),
       });
     };
     await h.api.sync();
@@ -724,12 +730,16 @@ for (const mode of ["old", "new", "rollback"]) {
     assert.equal(calls.length, mode === "rollback" ? 3 : 2);
     const delivered = calls.at(-1).history[0].events;
     assert.equal(
+      delivered.at(-1).timing?.recognitionMs,
+      mode === "current" ? 900 : undefined,
+    );
+    assert.equal(
       delivered.some((event) => !!event.timing),
-      mode === "new",
+      mode === "new" || mode === "current",
     );
     assert.equal(
       delivered.some((event) => !!event.visibility),
-      mode === "new",
+      mode === "new" || mode === "current",
     );
     assert.equal((await h.api.pending(300000)).items.length, 0);
     assert(

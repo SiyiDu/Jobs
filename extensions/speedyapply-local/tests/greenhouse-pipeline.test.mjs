@@ -313,8 +313,8 @@ test("an upload that is never confirmed holds the step: rules and AI still run, 
   const f = fixture(t, { resume, uploadConfirms: false });
   await f.run(true);
   await f.until(
-    () => f.phases.includes("plugin-error"),
-    "the step ends for manual handling",
+    () => f.phases.includes("resume-save-unconfirmed"),
+    "the step ends asking the person to check the attachment",
   );
   assert.deepEqual(JSON.parse(JSON.stringify(f.uploads)), ["#resume"]);
   assert.equal(f.value("question_1"), "Yes");

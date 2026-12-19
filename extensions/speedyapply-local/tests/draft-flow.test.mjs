@@ -243,3 +243,121 @@ for (const action of ["submit", "fill"])
     assert.equal(await h.w.JobsAIReview.confirm(), false);
     assert.equal(submitted, action === "submit" ? 1 : 0);
   });
+
+for (const scenario of [
+  "auto",
+  "manual",
+  "unknown",
+  "single edited",
+  "explicit confirmation",
+  "edited",
+  "disabled",
+])
+  test("opt-in open-ended draft review: " + scenario, async (t) => {
+    const extra =
+      scenario === "unknown"
+        ? '<label>Choose a shift<select required><option value="">Select</option><option value="a">Day</option><option value="b">Night</option></select></label>'
+        : "";
+    const { w, doc } = await adapterPage(t, {
+      html:
+        "<form><label>Why this team?<textarea required></textarea></label>" +
+        '<label>Which project interests you? (one sentence)<input type="text"></label>' +
+        extra +
+        '<button id="submit" type="button">Submit</button></form>',
+    });
+    let journal = updateDraftJournal(null, []),
+      clicks = 0,
+      presentation,
+      enabled = true;
+    const send = async (action, data = {}) => {
+      if (action === "read" && scenario === "edited" && journal.items.length)
+        doc.querySelector("textarea").value = "Replaced answer";
+      if (
+        action === "read" &&
+        scenario === "single edited" &&
+        journal.items.length
+      )
+        doc.querySelector("input").value = "My revised preference";
+      if (action === "put") journal = updateDraftJournal(journal, data.items);
+      if (action === "approve")
+        journal = approveDraftJournal(journal, data.revision);
+      return { ...journal, autoApproveLongDrafts: enabled };
+    };
+    w.JobsOperator.update({ mode: "person", epoch: "fixture", since: 1 });
+    w.createDraftReview = (root, reader, surface, guard) =>
+      createDraftReview(
+        root,
+        reader,
+        surface,
+        guard,
+        createDraftChecklist(root, reader, send),
+      );
+    const transport = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type === "jobs:review-present") presentation = message.data;
+      if (message.type === "jobs:auto-answers")
+        return {
+          data: {
+            answers: message.fields.map((field) =>
+              field.type === "select-one"
+                ? confirmedAnswer(field, {
+                    fieldId: field.fieldId,
+                    kind: "unknown",
+                    state: "needs_input",
+                  })
+                : field.type === "textarea"
+                  ? confirmedDraft(
+                      field,
+                      "First paragraph.\n\nSecond paragraph.",
+                    )
+                  : {
+                      ...confirmedDraft(field, "Search infrastructure."),
+                      needsConfirmation: scenario === "explicit confirmation",
+                    },
+            ),
+          },
+        };
+      return transport(message);
+    };
+    const root = doc.querySelector("form");
+    doc.querySelector("#submit").onclick = () => clicks++;
+    if (scenario === "disabled") {
+      await w.JobsAutomatic.advance({ root, profile, action: "fill" });
+      assert.equal(journal.items.length, 2);
+      assert.ok(journal.items.every((item) => item.openDraft));
+      enabled = false;
+      doc.body.innerHTML =
+        '<form><p>Review application</p><button id="submit" type="button">Submit</button></form>';
+      doc.querySelector("#submit").onclick = () => clicks++;
+    }
+    await w.JobsAutomatic.advance({
+      root: doc.querySelector("form"),
+      profile,
+      review: scenario === "disabled",
+      action: scenario === "manual" ? "fill" : "submit",
+      selector: "#submit",
+    });
+    await new Promise(setImmediate);
+    assert.equal(clicks, scenario === "auto" ? 1 : 0);
+    assert.equal(
+      w.JobsAIReview.pending(),
+      !["auto", "manual"].includes(scenario),
+    );
+    assert.equal(journal.items.length, 2);
+    if (scenario === "disabled") {
+      assert.equal(presentation.items.length, 2);
+    } else if (scenario === "auto" || scenario === "manual") {
+      assert.equal(doc.querySelector("input").value, "Search infrastructure.");
+      assert.ok(journal.items.every((item) => item.openDraft));
+    } else {
+      assert.equal(presentation.items.length, 1);
+      assert.match(
+        presentation.items[0].question,
+        scenario === "unknown"
+          ? /shift/
+          : scenario === "edited"
+            ? /Why this team/
+            : /Which project/,
+      );
+    }
+  });

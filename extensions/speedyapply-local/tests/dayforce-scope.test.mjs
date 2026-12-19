@@ -91,6 +91,147 @@ test("Dayforce questionnaire and review stay scoped while ambiguous or missing a
   assert.equal(config.navigation(h.doc, "dayforce", "next"), null);
 });
 
+test("Dayforce reads requiredness from labelled Ant Select fields and compact inputs", async (t) => {
+  const combo = (id, label = "", selection = "") => `
+    <div class="ant-select">
+      <input id="${id}" type="search" role="combobox" aria-controls="${id}-list" ${label ? `aria-label="${label}"` : ""}>
+      ${selection ? `<span class="ant-select-selection-item">${selection}</span>` : ""}
+    </div>`;
+  const row = (id, title, control, required = false) => `
+    <div class="ant-form-item">
+      <div class="ant-form-item-label"><label for="${id}" class="${required ? "ant-form-item-required" : ""}">${title}</label></div>
+      <div class="ant-form-item-control">${control}</div>
+    </div>`;
+  const phone = (id, title, selection) =>
+    row(
+      id,
+      title,
+      `<div class="ant-space-compact">
+      ${combo(`${id}-code`, "Country dialing code", selection)}
+      <input id="${id}">
+    </div>`,
+      !!selection,
+    );
+  const h = await setup(
+    t,
+    `<section test-id="manual-application-dayforce-jobs">
+    ${row("prefix", "Prefix", combo("prefix"))}
+    ${row("suffix", "Suffix", combo("suffix"))}
+    ${phone("other", "Other Phone", "")}
+    ${phone("mobile", "Mobile Phone", "+1")}
+    ${row("unrelated", "Unrelated", `<input id="unrelated" value="filled">${combo("unlabelled", "Other select")}`, true)}
+  </section>`,
+  );
+  const root = h.w.JobsPlatformConfig.root(h.doc, "dayforce");
+  const reader = h.w.JobsControlFields.create(h.doc, () => root);
+  const completion = (id) =>
+    reader.scan().find((field) => field.node.id === id).public.completion;
+  for (const id of ["prefix", "suffix", "other-code"])
+    assert.equal(completion(id), "optional-empty", id);
+  assert.equal(completion("mobile-code"), "filled");
+  assert.equal(completion("unlabelled"), "unknown-requiredness");
+  h.doc.querySelector("#mobile-code + span").remove();
+  assert.equal(completion("mobile-code"), "required-empty");
+});
+
+const privacyModal = `
+  <div role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">Applicant Privacy Policy</h2>
+    <form id="privacy-form">
+      <label><input type="checkbox">I agree to the Privacy Statement</label>
+      <button test-id="client-privacy-policy-modal-save-button" type="submit">Save</button>
+    </form>
+  </div>`;
+
+test("Dayforce identifies a portaled privacy dialog outside the field scan and stops navigation", async (t) => {
+  const h = await setup(
+    t,
+    `<section test-id="manual-application-dayforce-jobs">
+    <label>Email<input type="email" required value="applicant@example.test"></label>
+    <button type="button" test-id="application-next-step">Next</button>
+  </section>${privacyModal}`,
+  );
+  const root = h.w.JobsPlatformConfig.root(h.doc, "dayforce");
+  const reader = h.w.JobsControlFields.create(h.doc, () => root);
+  const next = root.querySelector("button");
+  let clicks = 0;
+  next.onclick = () => clicks++;
+  assert.equal(reader.scan().length, 1);
+  assert.equal(
+    reader.state({ next: true }).dialog.title,
+    "Applicant Privacy Policy",
+  );
+  const advanced = await h.w.JobsAutomatic.advance({
+    root,
+    profile,
+    action: "next",
+    target: next,
+    setMessage: (phase) => h.phases.push(phase),
+  });
+  assert.equal(advanced, false);
+  assert.equal(h.phases.at(-1), "application-dialog");
+  assert.equal(clicks, 0);
+  assert.equal(h.doc.querySelector('[type="checkbox"]').checked, false);
+  h.doc.querySelector('[role="dialog"]').hidden = true;
+  assert.equal(reader.state({ next: true }).ready, true);
+});
+
+test("Dayforce review names a new privacy dialog and lets the person save it while keeping the review", async (t) => {
+  const h = await setup(
+    t,
+    `<section test-id="manual-application-dayforce-jobs">
+    <label>Email<input type="email" required value="applicant@example.test"></label>
+    <button type="button" test-id="application-next-step">Next</button>
+  </section>`,
+  );
+  const root = h.w.JobsPlatformConfig.root(h.doc, "dayforce");
+  const reader = h.w.JobsControlFields.create(h.doc, () => root);
+  const shown = [];
+  const presenter = h.w.JobsReviewPresenter;
+  h.w.JobsReviewPresenter = {
+    ...presenter,
+    show(data, action, allow) {
+      shown.push(data);
+      presenter.show(data, action, allow);
+    },
+  };
+  const review = h.w.JobsAIReview;
+  review.summary(root, reader, []);
+  let confirmations = 0;
+  review.ready(async (_nodes, release) => {
+    confirmations++;
+    release();
+    return true;
+  }, "next");
+  const id = shown.at(-1).id;
+  h.doc.body.insertAdjacentHTML("beforeend", privacyModal);
+  await h.w.JobsDOMWait.until(() => shown.at(-1)?.blockers.length, {
+    timeout: 400,
+  });
+  assert.equal(shown.at(-1).blockers[0].question, "Applicant Privacy Policy");
+  assert.equal(shown.at(-1).blockers[0].reason, "application-dialog");
+  assert.equal(shown.at(-1).canConfirm, false);
+  assert.equal(review.remoteState(root).ready, false);
+  assert.equal(await review.confirm(), false);
+  const dialog = h.doc.querySelector('[role="dialog"]');
+  const save = h.doc.querySelector("#privacy-form button");
+  let saves = 0;
+  h.doc.querySelector("#privacy-form").onsubmit = (event) => {
+    event.preventDefault();
+    saves++;
+    dialog.remove();
+  };
+  dialog.querySelector("input").click();
+  save.click();
+  assert.equal(saves, 1);
+  await h.w.JobsDOMWait.until(() => shown.at(-1)?.canConfirm, { timeout: 400 });
+  assert.equal(shown.at(-1).id, id);
+  assert.equal(shown.at(-1).blockers.length, 0);
+  assert.equal(shown.at(-1).canConfirm, true);
+  assert.equal(await review.confirm(), true);
+  assert.equal(confirmations, 1);
+});
+
 for (const middleName of [undefined, "", "Middle"]) {
   test(`Dayforce begins filling the multi-form page and uses only its actual middle name (${String(middleName)})`, async (t) => {
     const h = await setup(t),

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readCustomModules } from "./helpers/runtime-source.mjs";
 import { readTestModule } from "./helpers/module-source.mjs";
+import { mountReviewPanel } from "./helpers/review-panel.mjs";
 
 const sources = await readCustomModules([
   "control-fields",
@@ -94,6 +95,49 @@ function fixture(t, question = "Location") {
     },
   };
 }
+
+test("review re-reads a closed search after manual selection and retires only the failed choice", async (t) => {
+  const f = fixture(t);
+  const { w, doc, input, reader } = f;
+  const root = doc.querySelector("form");
+  for (const source of await readCustomModules([
+    "review-presenter",
+    "ai-review",
+  ]))
+    w.eval(source);
+  mountReviewPanel(w);
+  f.edit("Group");
+  await reader.verify();
+  w.JobsAIReview.add(root, reader, reader.scan()[0], {
+    needsInput: true,
+    failure: true,
+    intended: ["Group Alpha"],
+    failureLabel: "填写失败",
+  });
+  w.JobsAIReview.ready(() => assert.fail("unexpected confirmation"), "submit");
+  const panel = doc.querySelector("#jobs-ai-review").shadowRoot;
+  const row = () => panel.querySelector(".review-row");
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(row().textContent, /填写失败/);
+  input.setAttribute("aria-expanded", "true");
+  f.edit("Group Beta");
+  await tick();
+  assert.equal(row().closest("[data-group]").dataset.group, "pending");
+  f.edit("Group Beta", "Group Beta");
+  await tick();
+  input.setAttribute("aria-expanded", "false");
+  await tick();
+  assert.match(row().textContent, /Group Beta/);
+  assert.doesNotMatch(row().textContent, /填写失败/);
+  assert.equal(row().closest("[data-group]").dataset.group, "ready");
+  assert.equal(w.JobsAIReview.canAutoConfirm(root), false);
+  f.edit("Group Beta");
+  await tick();
+  assert.equal(row().closest("[data-group]").dataset.group, "pending");
+  assert.equal(reader.response(reader.scan()[0]), null);
+  assert.equal(f.events.includes("click"), false);
+  w.JobsAIReview.release(root);
+});
 
 for (const question of ["Location", "Preferred team", "School"])
   test(`restores ${question} through the common reader without selecting or saving again`, async (t) => {

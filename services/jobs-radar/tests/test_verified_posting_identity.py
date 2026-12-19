@@ -82,7 +82,7 @@ def test_receipts_and_removal_share_the_verified_identity(tmp_path):
     assert sync.receive(device, event) == result
     for url in (SOURCED, SNAP):
         assert not sync.resolve({'url': url})['queue']['allowed']
-        assert sync.receive(device, manual_delete(url))['state'] == 'protected'
+        assert sync.receive(device, manual_delete(url))['state'] in {'removed', 'already_removed'}
     assert len(ApplicationRecords(store).list()['applications']) == 1
 
 
@@ -148,7 +148,7 @@ def test_incomplete_independent_application_records_hold_consolidation(tmp_path,
 
 
 @pytest.mark.parametrize('fact', ['attempted_at', 'confirmed_at'])
-def test_true_submission_facts_protect_both_entries_even_with_legacy_status(tmp_path, fact):
+def test_true_submission_facts_block_reapplication_after_either_listing_is_removed(tmp_path, fact):
     store = Store(tmp_path / 'facts.sqlite')
     ids = legacy_pair(store)
     with store.connect(True) as c:
@@ -158,9 +158,9 @@ def test_true_submission_facts_protect_both_entries_even_with_legacy_status(tmp_
         resolved = sync.resolve({'url': url})
         assert not resolved['queue']['allowed']
         assert resolved['application']['submitted']
-        assert sync.receive(device, manual_delete(url))['state'] == 'protected'
+        assert sync.receive(device, manual_delete(url))['state'] in {'removed', 'already_removed'}
     with store.connect() as c:
-        assert c.execute('SELECT count(*) FROM job_screening').fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM job_screening WHERE state='trash'").fetchone()[0] == len(ids)
 
 
 def test_collection_reconciles_verified_members_and_preserves_old_ids(tmp_path):
@@ -202,7 +202,7 @@ def test_explicit_source_merge_preserves_receipt_and_owner_record(tmp_path):
     for url in (SOURCED, SNAP):
         ingest(store, url)
         assert not sync.resolve({'url': url})['queue']['allowed']
-        assert sync.receive(device, manual_delete(url))['state'] == 'protected'
+        assert sync.receive(device, manual_delete(url))['state'] in {'removed', 'already_removed'}
     assert records.list()['applications'][0]['jobTitle'] == 'Owner title'
 
 

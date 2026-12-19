@@ -94,6 +94,11 @@
        {"id": "form", "question": "In what form the field asks for the GPA.", "choices": [["score", "the score as the applicant has it, entered or chosen among the scores or ranges of scores the options list, including the score for a part of their education the field names, such as undergraduate or graduate", ["score"]], ["score_scale", "the score together with its scale, both given by the applicant", ["score and scale"]], ["scale", "the scale alone", ["scale only"]], ["converted", "the score converted to a scale the field's question or description gives as a number, such as on a 4.0 scale", ["score converted to a named scale"]], ["meets", "whether the score is at or above a score the field names", ["whether at or above a named score"]], ["not_stated", "not stated"]]}
      ],
      "maps": [[{"form": ["score", "score_scale", "not_stated"]}, "gpa"], [{"form": "scale"}, "gpa_scale"], [{"form": "converted"}, "gpa_converted"]]},
+    {"id": "currently_employed", "question": "Whether the applicant is employed now, generally, with no qualification. It asks only whether they have a job.",
+     "details": [
+       {"id": "condition", "question": "Whether the field asks just what the type describes, or narrows it to something particular or adds a condition.", "choices": [["none", "just what the type describes", ["no condition"]], ["condition", "something particular or a condition the type does not describe, for which the general answer may not hold: a school, office, city or other place the field names or refers to, a company, person, degree or field, a date or period, a number of days, a share of time, a cost, or another requirement", ["a condition"]], ["not_stated", "not stated"]]}
+     ],
+     "maps": [[{"condition": "condition"}, null], [{}, "currently_employed"]]},
     {"id": "employment", "question": "The applicant's current or most recent employer or job title.",
      "details": [
        {"id": "item", "question": "Whether the field asks for the employer or the job title.", "choices": [["employer", "the employer, which the field may call the company, organization or employer", ["employer"]], ["title", "job title"], ["not_stated", "not stated"]]},

@@ -1,3 +1,4 @@
+import { avatureFolderPage } from "./avature-site.js";
 import {
   receiptPosting,
   receiptScope,
@@ -42,6 +43,8 @@ export async function receiptContext(tabId, url) {
 export async function linkedReceiptSource(tabId, url) {
   if (!receiptPosting(url)) return "";
   const context = await receiptContext(tabId, url);
+  const folder = avatureFolderPage(url);
+  if (folder) return context?.jobUrl || folder.jobUrl;
   return context?.targetUrl &&
     sameReceiptPosting(context.targetUrl, url) &&
     new URL(url).origin === new URL(context.targetUrl).origin

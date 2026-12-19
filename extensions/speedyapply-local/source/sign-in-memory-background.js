@@ -11,13 +11,7 @@ import { readOperator } from "../src/custom/operator-background.js";
 import { canReadAccount } from "./account-access.js";
 
 let memory;
-const pressActions = [
-  "submitted",
-  "provider",
-  "switch",
-  "edit",
-  "registration-submitted",
-];
+const pressActions = ["submitted", "provider", "switch", "edit", "pressed"];
 export function signInMemory() {
   return (memory ||= createSignInMemory({
     local: chrome.storage.local,

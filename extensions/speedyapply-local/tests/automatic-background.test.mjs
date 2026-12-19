@@ -1,3 +1,4 @@
+import { renderDocumentAnswers } from "../src/custom/document-pdf.js";
 import { canReadAccount } from "../source/account-access.js";
 import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
@@ -849,4 +850,87 @@ test("account consent uses the bound Profile answer path with checkbox metadata 
     ).data,
     undefined,
   );
+});
+
+test("worker sends only document instructions and returns a PDF only for the bound upload", async () => {
+  const url = "https://apply.workable.com/example/j/123/apply/";
+  const profile = {
+    profileName: "Test",
+    transcriptData: { transcriptBase64: "fixture-file-bytes" },
+  };
+  const bound = { id: "intern", lastSync: "v1", profile };
+  const fields = ["attached", "text", "stale"].map((fieldId) => ({
+    fieldId,
+    question: "Describe your work",
+    type: "textarea",
+    options: [],
+    required: true,
+    description: "",
+  }));
+  let listener;
+  const ctx = vm.createContext({
+    chrome: {
+      runtime: {
+        id: "jobs",
+        onMessage: { addListener: (fn) => (listener = fn) },
+      },
+      tabs: {
+        get: async () => ({ id: 1, url }),
+        sendMessage: async () => ({ active: true, url }),
+      },
+      storage: { session: { get: async () => ({}) } },
+    },
+    URL,
+    setTimeout,
+    clearTimeout,
+    renderDocumentAnswers,
+    JobsProfileAnswers: {
+      signature: JSON.stringify,
+      today: () => "2030-05-19",
+    },
+    JobsTabProfiles: { verify: async () => bound },
+    JobsSync: {
+      generateAnswer: async (payload) => {
+        assert.doesNotMatch(
+          JSON.stringify(payload),
+          /documentUploads|profileStamp|fixture-file-bytes/,
+        );
+        return {
+          answers: payload.fields.map((field) => ({
+            fieldId: field.fieldId,
+            kind: "draft",
+            value: "Selected Work\nA course planner.",
+            source: "suggestion",
+            binding: {
+              field,
+              profileId: bound.id,
+              profileVersion: field.fieldId === "stale" ? "v0" : "v1",
+            },
+          })),
+        };
+      },
+    },
+  });
+  vm.runInContext(matchCode + "\n" + source, ctx);
+  const result = await new Promise((resolve) =>
+    listener(
+      {
+        type: "jobs:auto-answers",
+        profileStamp: JSON.stringify(profile),
+        fields,
+        documentUploads: [
+          { fieldId: "stale", title: "" },
+          { fieldId: "attached", title: "" },
+        ],
+      },
+      { id: "jobs", tab: { id: 1, url }, url, frameId: 0, documentId: "doc" },
+      resolve,
+    ),
+  );
+  assert.equal(result.error, undefined);
+  const [attached, text, stale] = result.data.answers;
+  assert.equal(attached.documentPdf.fileName, "Selected Work.pdf");
+  assert.ok(attached.documentPdf.base64.startsWith("JVBER"));
+  assert.equal(text.documentPdf, undefined);
+  assert.equal(stale.documentPdf, undefined);
 });

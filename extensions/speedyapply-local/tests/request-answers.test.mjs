@@ -48,6 +48,32 @@ for (const mode of [
     ]);
   });
 }
+test("a missing optional reply does not discard a required answer in the same batch", async () => {
+  const request = {
+    fields: [...message.fields, { fieldId: "extra", required: false }],
+  };
+  let returned = answers;
+  globalThis.chrome = {
+    runtime: { sendMessage: async () => ({ data: { answers: returned } }) },
+  };
+  const result = await requestAnswerBatch(request);
+  assert.equal(result[0], answers[0]);
+  assert.deepEqual(result[1], {
+    fieldId: "extra",
+    kind: "unknown",
+    value: null,
+    source: "unknown",
+    interruptionReason: "answer_missing",
+  });
+  for (returned of [
+    [{ fieldId: "extra" }],
+    [...answers, ...answers],
+    [...answers, { fieldId: "unrelated" }],
+  ])
+    await assert.rejects(requestAnswerBatch(request), {
+      answerFailure: "answer_invalid",
+    });
+});
 test("telemetry failure does not block a valid answer", async () => {
   globalThis.chrome = {
     runtime: {

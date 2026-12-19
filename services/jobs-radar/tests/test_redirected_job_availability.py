@@ -92,5 +92,6 @@ def test_matched_submitted_record_is_still_protected(redirected):
     with store.connect(True) as c:
         c.execute("UPDATE applications SET status='submitted' WHERE job_id=?", (jid,))
     p = {**payload(), 'job_url': GH_PAGE, 'posting_url': GH_JOB, 'code': 'greenhouse_job_missing', 'quote': GH_QUOTE}
-    assert sync.receive(device, p)['state'] == 'protected'
-    assert Board(store).list(view='trash')['total'] == 0
+    assert sync.receive(device, p)['state'] == 'removed'
+    assert Board(store).list(view='trash')['total'] == 1
+    assert store.get_jobs([jid])[0]['status'] == 'submitted'

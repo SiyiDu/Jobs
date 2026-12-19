@@ -823,9 +823,86 @@
       "kind": "age",
       "theme": "disclosures",
       "additional": true
+    },
+    "please select your gender": {
+      "topic": "demographic",
+      "field": "employmentData.gender",
+      "kind": "text",
+      "personal": true,
+      "theme": "identity",
+      "additional": true
+    },
+    "please select your race": {
+      "topic": "demographic",
+      "field": "employmentData.ethnicity",
+      "kind": "text",
+      "personal": true,
+      "theme": "identity",
+      "additional": true
+    },
+    "race/ethnicity": {
+      "topic": "demographic",
+      "field": "employmentData.ethnicity",
+      "kind": "text",
+      "personal": true,
+      "theme": "identity",
+      "additional": true
+    },
+    "hispanic or latino": {
+      "topic": "hispanic",
+      "field": "employmentData.hispanicOrLatino",
+      "kind": "demographic-boolean",
+      "theme": "disclosures",
+      "additional": true
+    },
+    "are you hispanic or latino": {
+      "topic": "hispanic",
+      "field": "employmentData.hispanicOrLatino",
+      "kind": "demographic-boolean",
+      "theme": "disclosures",
+      "additional": true
+    },
+    "are you hispanic/latino": {
+      "topic": "hispanic",
+      "field": "employmentData.hispanicOrLatino",
+      "kind": "demographic-boolean",
+      "theme": "disclosures",
+      "additional": true
+    },
+    "please select your veteran status": {
+      "topic": "veteran",
+      "field": "employmentData.veteran",
+      "kind": "demographic-boolean",
+      "theme": "disclosures",
+      "additional": true
+    },
+    "protected veteran": {
+      "topic": "protected_veteran",
+      "field": "employmentData.veteran",
+      "kind": "demographic-boolean",
+      "profileOnly": true,
+      "theme": "disclosures",
+      "additional": true
     }
   },
   "optionConcepts": {
+    "employment_status": {
+      "not_employed": [
+        "Not currently employed",
+        "I am not currently employed",
+        "Not employed",
+        "Unemployed",
+        "No current employer",
+        "No current company"
+      ]
+    },
+    "applicability": {
+      "not_applicable": [
+        "N/A",
+        "Not applicable",
+        "None"
+      ]
+    },
     "degree": {
       "associate": [
         "Associate",

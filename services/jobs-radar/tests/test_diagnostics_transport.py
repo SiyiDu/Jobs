@@ -46,7 +46,7 @@ def test_diagnostics_upload_is_independent_of_remote_control(tmp_path, monkeypat
         body = {'protocolVersion': 1, 'history': [data]}
         assert client.post('/api/extension/diagnostics', json=body).status_code == 401
         response = client.post('/api/extension/diagnostics', json=body, headers={'authorization': 'Bearer ' + token})
-        assert response.json() == {'historyAccepted': True, 'historyEventMetrics': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1, 'historyHealth': 1}
+        assert response.json() == {'historyAccepted': True, 'historyEventMetrics': 1, 'fillTiming': 1, 'historyEvidence': 1, 'historyAnswerUsage': 1, 'eventLog': 1, 'historyHealth': 1}
         rejected = client.post('/api/extension/diagnostics', json={'protocolVersion': 1, 'history': [{}] * 11},
                                headers={'authorization': 'Bearer ' + token})
         assert rejected.status_code == 400 and rejected.json() == {'error': 'Invalid browser control list'}

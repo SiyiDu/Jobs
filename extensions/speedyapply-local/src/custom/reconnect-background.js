@@ -1,4 +1,4 @@
-import { greenhouseCareerPostingHint } from "./greenhouse-hosted-form.js";
+import { careerPostingHint } from "../../source/configuration.js";
 
 // Reattach existing ATS documents after a connection reset or extension reload.
 // The current form is preserved while its normal step/receipt observers resume.
@@ -31,7 +31,7 @@ export async function reconnectPages() {
           if (origin && new URL(tab.url).origin === origin) {
             tabs.push(tab);
             known.add(tab.id);
-          } else if (greenhouseCareerPostingHint(tab.url)) {
+          } else if (careerPostingHint(tab.url)) {
             tabs.push(tab);
           }
         } catch {

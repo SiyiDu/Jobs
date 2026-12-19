@@ -8,6 +8,7 @@ import {
   until,
   memoryFixture,
 } from "./helpers/account-flow.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { createSignInMemory } from "../src/custom/sign-in-memory.js";
 
 test("manual registration still remembers the account when auto-next is off", async (t) => {
@@ -22,9 +23,18 @@ test("manual registration still remembers the account when auto-next is off", as
 test("explicit default-login action still works after a registration attempt", async (t) => {
   const p = await accountPage(t, { html: registration });
   p.select("click_filter").onclick = (event) => event.preventDefault();
-  await p.run("create-account");
+  // The page shows nothing after the press: the step waits its whole time.
+  const resetAt = await withFixtureClock(p.w, async () => {
+    await p.run("create-account");
+    return p.w.Date.now();
+  });
+  assert.deepEqual(p.phases.slice(-2), [
+    "registering",
+    "registration-attempted",
+  ]);
   assert.equal((await p.read()).flow.register, true);
-  await p.backend.act("reset");
+  // Use the same clock as the registration press so the reset comes after it.
+  assert.equal((await p.backend.act("reset", { at: resetAt })).ok, true);
   p.controller.abort();
   const resumed = await accountPage(t, {
     html: registration,
@@ -41,7 +51,7 @@ test("explicit default-login action still works after a registration attempt", a
     };
   };
   await resumed.start();
-  await until(() => resumed.phases.at(-1) === "sign-in-attempted");
+  await until(() => resumed.phases.at(-1) === "signing-in");
   assert.equal(logins, 1);
   assert.equal((await resumed.read()).flow.register, true);
 });
@@ -63,7 +73,9 @@ for (const outcome of ["verification", "already-exists"])
     };
     await p.start();
     await until(() =>
-      p.messages.some((m) => m.action === "registration-submitted"),
+      p.messages.some(
+        (m) => m.action === "pressed" && m.automatic === "register",
+      ),
     );
     if (outcome === "verification")
       assert.equal(p.phases.at(-1), "account-verification");
@@ -81,8 +93,17 @@ for (const outcome of ["verification", "already-exists"])
       backend: p.backend,
     });
     reloaded.doc.addEventListener("click", () => clicks++);
-    await reloaded.start();
-    await until(() => reloaded.phases.at(-1) === "registration-attempted");
+    // The reloaded form shows no answer of its own: still registering, and
+    // only after the rest of the wait reported as unanswered.
+    await withFixtureClock(reloaded.w, async () => {
+      await reloaded.start();
+      while (reloaded.phases.at(-1) !== "registration-attempted")
+        await new Promise((resolve) => reloaded.w.setTimeout(resolve, 100));
+    });
+    assert.deepEqual(reloaded.phases.slice(-2), [
+      "registering",
+      "registration-attempted",
+    ]);
     assert.equal(
       clicks,
       1,
@@ -104,7 +125,7 @@ for (const outcome of ["verification", "already-exists"])
       };
     };
     await next.start();
-    await until(() => next.phases.at(-1) === "sign-in-attempted");
+    await until(() => next.phases.at(-1) === "signing-in");
     assert.equal(clicks, 2);
     assert.equal((await next.read()).flow.register, false);
   });
@@ -143,11 +164,13 @@ for (const reason of [
     assert.equal((await p.read()).flow.register, false);
     assert.equal(
       p.phases.at(-1),
-      reason === "auto-next-off"
-        ? "ready-register"
-        : reason === "verification"
-          ? "human-verification"
-          : "create-account",
+      {
+        "auto-next-off": "ready-register",
+        verification: "human-verification",
+        // Their own password is theirs to submit; a registration the plugin
+        // could not complete says so.
+        "own-password": "create-account",
+      }[reason] || "registration-incomplete",
     );
   });
 
@@ -199,7 +222,7 @@ for (const change of [
       "unknown",
       "an unused claim cannot remember an account",
     );
-    assert(!p.messages.some((m) => m.action === "registration-submitted"));
+    assert(!p.messages.some((m) => m.action === "pressed"));
   });
 
 test("registration quota is serialized and survives reload/worker restart; acknowledgment is one-use", async () => {
@@ -230,20 +253,19 @@ test("registration quota is serialized and survives reload/worker restart; ackno
     false,
   );
   const ack = {
+    automatic: "register",
     revision: claim.revision,
     flowRevision: claim.flow.revision,
     email: account.accountEmail,
     version: 0,
   };
-  assert.equal((await f.act("registration-submitted", ack)).ok, false);
+  assert.equal((await f.act("pressed", ack)).ok, false);
   assert.equal(
-    (await f.act("registration-submitted", ack, originalSender)).ok,
-    true,
-  );
-  assert.equal(
-    (await f.act("registration-submitted", ack, originalSender)).ok,
+    (await f.act("pressed", { ...ack, automatic: "login" }, originalSender)).ok,
     false,
   );
+  assert.equal((await f.act("pressed", ack, originalSender)).ok, true);
+  assert.equal((await f.act("pressed", ack, originalSender)).ok, false);
   assert.equal((await f.read()).mode, "default");
 });
 
@@ -263,6 +285,7 @@ for (const changed of [
     const claim =
       changed === "no-claim" ? await f.read() : await f.claim("register");
     const ack = {
+      automatic: "register",
       revision: claim.revision,
       flowRevision: claim.flow.revision,
       email: account.accountEmail,
@@ -277,7 +300,7 @@ for (const changed of [
     if (changed === "other-profile") f.current.profileId = "other";
     if (changed === "scope")
       f.sender.url = f.sender.url.replace("fixture.wd", "other.wd");
-    assert.equal((await f.act("registration-submitted", ack)).ok, false);
+    assert.equal((await f.act("pressed", ack)).ok, false);
     assert.equal(
       (await f.read()).mode,
       changed === "own-choice" ? "own" : "unknown",

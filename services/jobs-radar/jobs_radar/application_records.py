@@ -9,7 +9,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 from datetime import datetime, timezone
-from .job_match import job_key, posting_key, job_index
+from .job_match import job_key, posting_key, job_index, posting_ids
 from .verified_postings import canonical_key, equivalent_keys
 from .profiles import ProfileConflict
 from .application_kind import resolve as application_kind, KINDS
@@ -39,9 +39,14 @@ def submission_state(app):
     """Same submission facts for the website and the extension's current page."""
     submitted = app['attempted_at'] is not None or app['confirmed_at'] is not None or app['status'] in {'submitted', 'submitted_unconfirmed'}
     confirmed = app['confirmed_at'] is not None
+    label = ('提交后报错，待核实' if app['submission_error'] else '已尝试提交') if submitted else '未投递'
+    if confirmed:
+        kinds = {e.get('type') for e in json.loads(app['evidence'] or '[]') if isinstance(e, dict)}
+        label = ('网站已确认' if kinds & {'extension_confirmation', 'official_success'}
+                 else '本人已确认' if 'owner_confirmation' in kinds else '已确认')
     return {'status': app['status'], 'attempted_at': app['attempted_at'], 'confirmed_at': app['confirmed_at'],
             'error': app['submission_error'], 'submitted': submitted, 'confirmed': confirmed,
-            'label': '网站已确认' if confirmed else '提交后报错，待核实' if submitted and app['submission_error'] else '已尝试提交' if submitted else '未投递'}
+            'label': label}
 
 
 def remember_ranking(c, job_id, kind=None):
@@ -81,24 +86,33 @@ def write_state(c, job_id, changes, *, version_step=0, record_step=0, reason, ki
     return after
 
 
-def read(c):
-    applications = c.execute('SELECT * FROM applications WHERE record IS NOT NULL AND deleted=0 ORDER BY updated DESC,job_id').fetchall()
-    aliases = dict(c.execute('SELECT alias_id,canonical_id FROM job_aliases'))
+def read(c, *, application_id=None):
+    from .application_progress import progress_events
+    sql = """SELECT a.*,l.job_id,coalesce(j.canonical_id,l.job_id) AS listing
+             FROM application_ledger a JOIN application_links l USING(entry_id)
+             LEFT JOIN job_aliases j ON j.alias_id=l.job_id
+             WHERE a.record IS NOT NULL AND a.deleted=0"""
+    if application_id: sql += ' AND a.application_id=?'
+    applications = c.execute(sql+' ORDER BY l.updated DESC,l.job_id', (application_id,) if application_id else ()).fetchall()
+    if not applications: return []
+    events = progress_events(c, application_id)
     observations = {}
     kinds = {}
     sources = {}
-    for item in c.execute('''SELECT o.job_id,o.payload FROM observations o
-            WHERE o.job_id IN (SELECT coalesce(j.canonical_id,a.job_id) FROM applications a
-                LEFT JOIN job_aliases j ON j.alias_id=a.job_id WHERE a.record IS NOT NULL AND a.deleted=0)
-            ORDER BY o.present DESC,o.last_seen DESC,o.stream,o.source_id'''):
+    listings = json.dumps(list({r['listing'] for r in applications}))
+    for item in c.execute("""SELECT job_id,payload FROM observations
+            WHERE job_id IN (SELECT value FROM json_each(?))
+            ORDER BY present DESC,last_seen DESC,stream,source_id""",(listings,)):
         data = json.loads(item['payload']); jid = item['job_id']
         observations.setdefault(jid, data)
         kinds.setdefault(jid, set()).add(data.get('kind'))
         if isinstance(data.get('source'), str): sources.setdefault(jid, set()).add(data['source'])
     rows = []
     for app in applications:
-        item = record(app)
-        jid = aliases.get(app['job_id'], app['job_id'])
+        history = events.get(app['application_id'], ())
+        item = record(app, history)
+        if application_id: item['history'] = [json.loads(event['payload']) for event in history]
+        jid = app['listing']
         item['kind'] = application_kind(c, jid, item, observed_kinds=kinds.get(jid, set()))
         data = observations.get(jid)
         item['job'] = {'id':jid, **{key:data.get(key) for key in ('title','company','locations','kind','apply_url','source_url')},
@@ -115,27 +129,30 @@ def counts(store, today, week, kind=None):
         raise ValueError('Invalid application count window')
     if kind is not None and kind not in KINDS:
         raise ValueError('Invalid application kind')
-    with store.connect() as c:
+    with store.connect(read_only=True) as c:
         if kind is not None:
             rows = c.execute('''SELECT job_id,record,unixepoch(json_extract(record,'$.date')) AS applied_at
-                FROM applications WHERE record IS NOT NULL AND deleted=0
+                FROM application_ledger JOIN application_links USING(entry_id) WHERE record IS NOT NULL AND deleted=0
                 AND unixepoch(json_extract(record,'$.date')) BETWEEN ? AND ?''', (week, now)).fetchall()
             selected = [r for r in rows if application_kind(c, r['job_id'], json.loads(r['record'])) == kind]
             return {'today': sum(r['applied_at'] >= today for r in selected), 'week': len(selected)}
         row=c.execute('''SELECT coalesce(sum(unixepoch(json_extract(record,'$.date'))>=?),0),count(*)
-            FROM applications WHERE record IS NOT NULL AND deleted=0
+            FROM application_ledger WHERE record IS NOT NULL AND deleted=0
             AND unixepoch(json_extract(record,'$.date'))>=?
             AND unixepoch(json_extract(record,'$.date'))<=?''',(today,week,now)).fetchone()
     return {'today':row[0],'week':row[1]}
 
 
-def record(app):
+def record(app, events=None):
     row=json.loads(app['record'])
     row.update(id=app['application_id'], job_id=app['job_id'], version=app['record_version'], submission=submission_state(app),
                ranking_snapshot=json.loads(app['ranking_snapshot']) if app['ranking_snapshot'] else None)
     if app['progress']:
-        from .application_progress import public_state
+        from .application_progress import public_state, progress_summary, display_fields
         progress=json.loads(app['progress']);row['status']=progress['stage'];row['progress']=public_state(progress)
+        if events is not None:
+            summary=progress_summary(progress,events)
+            row['progress'].update(summary,**display_fields(progress,summary['ever_advanced']))
     return row
 
 
@@ -246,7 +263,7 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
         if migration:
             ids={r['id'] for r in c.execute('SELECT id FROM jobs WHERE job_key=? AND id NOT IN (SELECT alias_id FROM job_aliases)',(key,))} if key else set()
         else:
-            ids=job_index(c).get(key,set()) if key else set()
+            ids=posting_ids(c,key)
         if len(ids)>1:
             from .job_duplicates import preferred_job
             jid=preferred_job(c,ids)
@@ -301,20 +318,20 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
     return record(c.execute('SELECT * FROM applications WHERE application_id=?',(aid,)).fetchone())
 
 
-def reconcile(c,job_ids=None,*,index=None):
+def reconcile(c,job_ids=None,*,index=None,mapping=None):
     """Attach records and reuse their outcome across verified source identities."""
     changed=0
-    # Reattaching rewrites applications only, so one index of jobs serves every
+    # Reattaching changes the link only, so one index of jobs serves every
     # record; rebuilding it per record held the collector's write lock for minutes.
     if index is None: index=job_index(c)
-    from .dover_identity import official as official_dover
+    selected = set(job_ids) if job_ids is not None else None
     from .greenhouse_identity import official as official_greenhouse
-    for external in c.execute("SELECT * FROM applications WHERE job_id LIKE 'external:%' OR job_id LIKE 'historical:%'").fetchall():
-        key=canonical_key(external['job_key'], c)
+    for external in c.execute("""SELECT job_id,job_key FROM applications
+            WHERE job_id GLOB 'external:*' OR job_id GLOB 'historical:*'""").fetchall():
+        key = canonical_key(external['job_key'], c, mapping=mapping)
         ids=set(index.get(key,()))
-        if job_ids is not None: ids &= set(job_ids)
-        if len(ids)!=1: continue
-        if official_dover(key) and len({r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1:
+        if len(ids)!=1 or (selected is not None and ids.isdisjoint(selected)): continue
+        if not official_greenhouse(key) and len({r['application_id'] for r in matching_applications(c, key) if r['application_id']}) > 1:
             continue
         jid=next(iter(ids));target=c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone()
         if not target or target['record'] or target['status']!='not_started' or target['version']>0:continue
@@ -325,16 +342,17 @@ def reconcile(c,job_ids=None,*,index=None):
             primary = min(records, key=lambda r: (r['confirmed_at'] is None, r['attempted_at'] is None,
                 r['attempted_at'] or r['confirmed_at'] or r['updated'], r['application_id']), default=None)
             if primary is None or primary['job_id'] != external['job_id']: continue
-        c.execute('DELETE FROM applications WHERE job_id=?',(jid,))
-        c.execute('UPDATE applications SET job_id=?,job_key=? WHERE job_id=?',(jid,key,external['job_id']))
-        c.execute('UPDATE application_events SET job_id=? WHERE job_id=?',(jid,external['job_id']))
+        if c.execute('SELECT entry_id FROM application_links WHERE job_id=?',(jid,)).fetchone()[0] is not None:
+            continue
+        c.execute('DELETE FROM application_links WHERE job_id=?',(jid,))
+        c.execute('UPDATE application_links SET job_id=?,job_key=? WHERE job_id=?',(jid,key,external['job_id']))
+        c.execute('UPDATE owner_submission_undo SET job_id=? WHERE job_id=?',(jid,external['job_id']))
         changed+=1
     # A newly verified source can join a posting whose record already belongs
     # to another job row. Moving discovery sources to that owner preserves its
     # receipt/timeline instead of manufacturing another submission. The shared
     # consolidator retains explicit resets, conflicting records and undo holds.
     from .job_duplicates import consolidate
-    selected = set(job_ids) if job_ids is not None else None
     keys = {key for key, ids in index.items() if selected is None or ids & selected}
     consolidate(c, False, keys=keys, index=index)
     return changed
@@ -370,8 +388,9 @@ class ApplicationRecords:
     def __init__(self,store):self.store=store
 
     def list(self):
-        from .application_progress import project_display
-        with self.store.connect() as c:return {'applications':project_display(c,read(c))}
+        with self.store.connect(read_only=True) as c:
+            c.execute('BEGIN')
+            return {'applications':read(c)}
 
     def mutate(self,changes,idempotency_key,*,guard=None):
         if not isinstance(changes,list) or not 1<=len(changes)<=1000:raise ValueError('Provide 1..1000 application changes')

@@ -164,6 +164,10 @@ def endpoint(url):
         return None
 
 
+def official_key(target, req):
+    return json.dumps([target['tenant_host'], 'workday', '@official', target['tenant'], req], separators=(',', ':'))
+
+
 async def fetch(client, target):
     async with client.stream('GET', target['cxs_url'], follow_redirects=False, timeout=10,
                              headers={'Accept': 'application/json'}) as response:
@@ -184,7 +188,7 @@ async def fetch(client, target):
             or not isinstance(title, str) or not 1 <= len(title.strip()) <= 1000):
         raise ValueError('workday_posting_invalid')
     # Separate namespace: an unfetched URL ending in jobReqId is not proof.
-    canonical = json.dumps([target['tenant_host'], 'workday', '@official', target['tenant'], req], separators=(',', ':'))
+    canonical = official_key(target, req)
     return {**target, 'canonical_key': canonical, 'posting_id': posting,
             'title': title, 'response_sha256': hashlib.sha256(data).hexdigest(), 'checked_at': time.time()}
 
@@ -207,7 +211,8 @@ def register(c, evidence):
                                     'posting_id', 'title', 'response_sha256', 'checked_at')))
 
 
-async def refresh(store, client, *, limit=200, urls=None, force=False):
+async def refresh(store, client, known=None, *, limit=200, urls=None, force=False,
+                  budget=120, sleep=asyncio.sleep, ready_boards=None):
     """Bounded incremental reconciliation of all known Workday posting URLs.
 
     Successful reads are cached for seven days; failures retry after six hours.
@@ -220,35 +225,80 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
         raise ValueError('Force requires explicit posting URLs')
     now = time.time()
     with store.connect() as c:
-        from .identity import observed_urls
-        known = observed_urls(c)
+        if known is None:
+            from .identity import posting_urls
+            known = posting_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM workday_posting_checks')}
-    requested = set(urls) if urls is not None else set(known)
-    targets = {t['cxs_url']: {**t, 'first_seen': seen} for url, seen in known.items() if url in requested and (t := endpoint(url))}
+        bound = dict(c.execute('SELECT raw_key,canonical_key FROM workday_postings'))
+    requested = set(urls) if urls is not None else None
+    from .phenom_identity import route
+    targets, groups, boards = {}, {}, {}
+    for url, seen in known.items():
+        if requested is not None and url not in requested:
+            continue
+        if not (target := endpoint(url)):
+            if board := route(url):
+                boards.setdefault((board[0], board[1].upper()), {})[url] = seen
+            continue
+        raw = target['raw_key']
+        # A similar suffix is only a scheduling hint. Each route still has
+        # to independently publish the same tenant and CXS jobReqId.
+        req = re.sub(r'(?<=\d)-[0-9]{1,3}$', '', json.loads(raw)[-1])
+        group = (target['tenant_host'], req)
+        groups.setdefault(group, set()).add(bound.get(raw, raw))
+        targets[target['cxs_url']] = {**target, 'first_seen': seen, 'group': group}
     due = [t for t in targets.values() if force or t['cxs_url'] not in checks or now - checks[t['cxs_url']]['checked_at'] >=
            (7 * 86400 if checks[t['cxs_url']]['result'] == 'verified' else 6 * 3600)]
-    # New postings must not wait behind thousands of failed/expired old reads.
-    due.sort(key=lambda t: (t['cxs_url'] in checks,
-                           checks[t['cxs_url']]['checked_at'] if t['cxs_url'] in checks else -t['first_seen'],
-                           t['cxs_url']))
-    selected = due[:limit]
-    semaphore = asyncio.Semaphore(4)
+    # Spend the scarce CXS budget on uncovered matches first. Within
+    # each class new routes precede retries, then oldest retries go first.
+    def priority(t):
+        prior = checks.get(t['cxs_url'])
+        peer = (len(groups[t['group']]) > 1 or (t['tenant'], t['group'][1]) in boards)
+        return (not (peer and t['raw_key'] not in bound), bool(prior),
+                prior['checked_at'] if prior else -t['first_seen'], t['cxs_url'])
 
-    async def read(target):
-        async with semaphore:
-            try:
-                async with asyncio.timeout(15):
-                    return target, await fetch(client, target), None
-            except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError):
-                return target, None, 'unavailable'
+    due.sort(key=priority)
+    # CXS throttles across tenants. Share the job reader's pacing policy,
+    # and leave rate-limited or unvisited URLs eligible for the next run.
+    # Reads and waits hold no database transaction.
+    from .job_details import LIMITED_WAIT, MAX_LIMITED, WORKDAY_PACE, wait_seconds
+    # A scheduled collection has other work after identity checks. An
+    # explicit administrative backfill can wait for its whole selected set.
+    deadline = time.monotonic() + budget if budget is not None and urls is None else None
+    results, delay, pace, limited = [], 0, WORKDAY_PACE, 0
+    for target in due[:limit]:
+        if deadline is not None and time.monotonic() + delay >= deadline:
+            break
+        if delay:
+            await sleep(delay)
+        delay = pace
+        try:
+            async with asyncio.timeout(15):
+                evidence = await fetch(client, target)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 429:
+                limited += 1
+                if limited >= MAX_LIMITED:
+                    break
+                # One successful request after a pause does not mean the
+                # shared quota has recovered for another burst.
+                delay = max(pace, wait_seconds(error.response.headers.get('Retry-After')))
+                pace = max(pace, min(LIMITED_WAIT, delay))
+                continue
+            evidence = None
+        except (TimeoutError, httpx.HTTPError, ValueError, TypeError, AttributeError):
+            evidence = None
+        results.append((target, evidence, None if evidence else 'unavailable'))
 
-    results = await asyncio.gather(*(read(t) for t in selected))
     verified = failed = conflicts = 0
     with store.connect(True) as c:
         for target, evidence, error in results:
             if evidence:
                 try:
                     register(c, evidence)
+                    if ready_boards is not None and target['raw_key'] not in bound:
+                        official = json.loads(evidence['canonical_key'])
+                        ready_boards.update(boards.get((target['tenant'], official[-1].upper()), {}))
                     verified += 1
                 except ValueError:
                     error = 'identity_conflict'
@@ -257,8 +307,8 @@ async def refresh(store, client, *, limit=200, urls=None, force=False):
                 failed += 1
             c.execute('INSERT OR REPLACE INTO workday_posting_checks VALUES(?,?,?)',
                       (target['cxs_url'], now, error or 'verified'))
-        from .job_duplicates import consolidate
+        from .job_duplicates import reconcile_postings
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM workday_postings')}
-        merged = consolidate(c, False, keys=keys)
-    return dict(checked=len(selected), verified=verified, unavailable=failed, conflicts=conflicts,
-                remaining=max(0, len(due) - len(selected)), merged=merged['mergeable'], held=merged['held'])
+        merged = reconcile_postings(c, keys)
+    return dict(checked=len(results) + limited, verified=verified, unavailable=failed, conflicts=conflicts,
+                limited=limited, remaining=len(due) - len(results), merged=merged['mergeable'], held=merged['held'])

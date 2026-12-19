@@ -79,14 +79,14 @@ def test_ranking_uses_a_confident_level_and_any_early_career_level(tmp_path):
               'February 2027 - Undergrad Software Engineer': ('new_grad', 0.26)}
     store = seed(tmp_path, list(titles) + ['Not Yet Judged Engineer'])
     judge_families(store)
-    assert tiers(store) == {title: (3, []) for title in [*titles, 'Not Yet Judged Engineer']}
+    assert tiers(store) == {title: (2, []) for title in [*titles, 'Not Yet Judged Engineer']}
     with provider({**titles, 'Not Yet Judged Engineer': {'type': 'refusal'}}) as client:
         title_levels.read(store, client, max_batches=5)
-    # No company has a direction yet, so a new-grad title ranks in tier 2; a junior one in tier 3.
-    assert tiers(store) == {'Software Engineer I, Backend': (3, []), 'Software Engineer, New Grad': (2, []),
+    # Without an industry or general development judgment, only confirmed seniors drop to tier 3.
+    assert tiers(store) == {'Software Engineer I, Backend': (2, []), 'Software Engineer, New Grad': (2, []),
                             'February 2027 - Undergrad Software Engineer': (2, []),
-                            'Staff Software Engineer': (3, []), 'Software Engineer': (3, []),
-                            'Junior Developer': (3, []), 'Not Yet Judged Engineer': (3, []),
+                            'Staff Software Engineer': (2, []), 'Software Engineer': (2, []),
+                            'Junior Developer': (2, []), 'Not Yet Judged Engineer': (2, []),
                             'Senior Software Engineer, Internal Tools': (3, ['标题是高级岗位']),
                             'Senior Associate, Software Engineer': (3, ['标题是高级岗位'])}
 
@@ -104,7 +104,7 @@ def test_an_unusable_answer_leaves_the_title_without_a_level_and_is_not_asked_ag
         assert title_levels.read(store, client, max_batches=5) == 0
     assert len(calls) == 1
     assert stored(store) == {'Senior Software Engineer': (None, None), 'Software Engineer': ('unspecified', 0.99)}
-    assert tiers(store)['Senior Software Engineer'] == (3, [])
+    assert tiers(store)['Senior Software Engineer'] == (2, [])
 
 
 def failing(reply):
@@ -133,7 +133,7 @@ def test_a_changed_judgment_asks_every_title_again_and_drops_the_old_answers(tmp
     with store.connect(True) as c:
         decisions.remember(c, title_levels.JUDGMENT, 'older-policy', {'Senior Software Engineer': ('entry', 0.99)})
         decisions.remember(c, 'another_judgment', 'its-policy', {'Senior Software Engineer': ('kept', 0.99)})
-    assert tiers(store)['Senior Software Engineer'] == (3, [])
+    assert tiers(store)['Senior Software Engineer'] == (2, [])
     with provider({'Senior Software Engineer': ('senior', 0.95)}) as client:
         assert title_levels.read(store, client, max_batches=5) == 1
     with store.connect() as c:

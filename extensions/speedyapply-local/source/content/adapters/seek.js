@@ -1,3 +1,5 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
@@ -36,13 +38,13 @@ async function seekRunApplication({
         setMessage,
         ...(last
           ? {
-              action: autofillSettings.autoSubmit ? `submit` : `fill`,
+              action: navigationAction(autofillSettings, "submit"),
               stopBefore: `submit`,
               selector: JobsPlatformConfig.structure.seek.submit,
               review: true,
             }
           : {
-              action: autofillSettings.autoClickNextPage ? `next` : `fill`,
+              action: navigationAction(autofillSettings, "next"),
               stopBefore: `next`,
               selector: JobsPlatformConfig.structure.seek.next,
             }),
@@ -228,7 +230,7 @@ async function seekFillEducationHistory(
   ) {
     const entry = educationEntries[index],
       row = `(//div[@data-automation='education-section']//ul//li//div[@data-automation='read-qualification'])[${index + 1}]`;
-    const attending = entry.currentlyAttending === true;
+    const { graduated, end } = educationHistory(entry);
     await seekEditInDrawer(
       jobsFindXPath(row)
         ? [`${row}//button`, true]
@@ -249,19 +251,21 @@ async function seekFillEducationHistory(
         {
           name: "completed",
           find: `input#completed`,
-          checked: attending ? undefined : true,
+          checked: graduated,
         },
         {
           name: "completion-month",
           find: `select#completionDate-month`,
-          answer: attending && entry.endDate && date(entry.endDate, "month"),
+          answer: graduated === false && end ? date(end, "month") : undefined,
         },
         {
           name: "completion-year",
-          find: attending
-            ? `select#completionDate-year`
-            : `select#completionDate`,
-          answer: entry.endDate && date(entry.endDate, "year"),
+          find:
+            graduated === false
+              ? `select#completionDate-year`
+              : `select#completionDate`,
+          answer:
+            graduated !== undefined && end ? date(end, "year") : undefined,
         },
       ],
     );

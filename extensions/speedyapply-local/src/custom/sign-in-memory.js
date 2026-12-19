@@ -5,6 +5,7 @@ import {
   accountRunPrefix,
   emptyAccountRun,
   changeAccountRun,
+  canRegisterAccount,
 } from "./account-run.js";
 
 const prefix = "jobsSignInMemory:";
@@ -125,7 +126,7 @@ export function createSignInMemory({ local, session, context }) {
       }
       return read();
     }
-    if (![...humanActions, "claim", "registration-submitted"].includes(action))
+    if (![...humanActions, "claim", "pressed"].includes(action))
       throw Error("Unknown sign-in action");
     if (!runKey || !current.active) return { ok: false };
     if (
@@ -137,9 +138,10 @@ export function createSignInMemory({ local, session, context }) {
       return { ok: false };
     const usesDefault =
       action === "reset" ||
-      action === "registration-submitted" ||
+      action === "pressed" ||
       (action === "claim" &&
-        ["login", "register"].includes(options.automatic)) ||
+        (["login", "signup", "register"].includes(options.automatic) ||
+          (options.automatic === "entry" && !saved.provider))) ||
       (action === "submitted" && options.mode === "default");
     if (
       usesDefault &&
@@ -153,42 +155,52 @@ export function createSignInMemory({ local, session, context }) {
       options.email !== current.email
     )
       return { ok: false };
-    if (action === "claim" || action === "registration-submitted") {
+    if (action === "claim" || action === "pressed") {
       if (
         options.revision !== (saved.revision || 0) ||
         options.flowRevision !== flow.revision
       )
         return { ok: false };
       if (
-        action === "registration-submitted" &&
-        (!flow.register ||
+        action === "pressed" &&
+        (!flow.pendingPress ||
+          flow.pendingPress.automatic !== options.automatic ||
           flow.overridden ||
-          mode !== "unknown" ||
           !key ||
-          flow.registration?.profileId !== current.profileId ||
-          flow.registration?.email !== current.email ||
-          flow.registration?.version !== version ||
-          flow.registration?.documentId !== sender.documentId)
+          flow.pendingPress.profileId !== current.profileId ||
+          flow.pendingPress.email !== current.email ||
+          flow.pendingPress.version !== version ||
+          flow.pendingPress.documentId !== sender.documentId)
       )
         return { ok: false };
     }
     if (action === "claim") {
       const allowed =
         options.automatic === "entry"
-          ? saved.provider === "email"
+          ? saved.provider === "email" ||
+            (!saved.provider && !!key && !!current.email && mode !== "own")
           : options.automatic === "switch"
             ? mode !== "unknown"
-            : options.automatic === "register"
-              ? !!key && mode === "unknown"
-              : mode === "default" ||
-                (options.automatic === "login" && identifiedLogin);
+            : options.automatic === "signup"
+              ? !!key &&
+                !flow.register &&
+                (mode === "default"
+                  ? flow.loginPressedAt > 0
+                  : mode === "unknown" &&
+                    !flow.login &&
+                    (!saved.provider || saved.provider === "email"))
+              : options.automatic === "register"
+                ? !!key && canRegisterAccount(mode, flow)
+                : mode === "default" ||
+                  (options.automatic === "login" && identifiedLogin);
       if (!allowed) return { ok: false };
     }
     const at = Number(options.at) || Date.now();
     const change = changeAccountRun(flow, action, { ...options, at });
     if (!change.ok) return { ok: false };
-    if (action === "claim" && options.automatic === "register")
-      change.next.registration = {
+    if (action === "claim" && ["login", "register"].includes(options.automatic))
+      change.next.pendingPress = {
+        automatic: options.automatic,
         profileId: current.profileId,
         email: current.email,
         version,
@@ -196,7 +208,13 @@ export function createSignInMemory({ local, session, context }) {
       };
     const next = { ...saved, mode: saved.mode || "unknown" };
     let remember = false;
-    if (["submitted", "reset", "registration-submitted"].includes(action)) {
+    if (
+      action === "submitted" ||
+      action === "reset" ||
+      (action === "pressed" &&
+        options.automatic === "register" &&
+        mode === "unknown")
+    ) {
       if (
         !key ||
         (action === "submitted" && !["default", "own"].includes(options.mode))

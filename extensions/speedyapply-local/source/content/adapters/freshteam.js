@@ -1,3 +1,5 @@
+import { educationHistory } from "../../../src/custom/education-history.js";
+import { awaitUpload } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -14,10 +16,10 @@ import {
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 import {
   jobsFormatHistoryDate,
-  jobsIsProfileMonthInPast,
   jobsProfileWebsiteEntries,
 } from "../shared/profile-format.js";
 // The Freshteam form runs as one page pipeline: the resume first (its
@@ -32,16 +34,6 @@ async function freshteamRunApplication({
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.freshteam.rootXPath).then(
     async ([form]) => {
       const profile = await getProfile();
-      if (profile.resumeData?.resumeBase64) {
-        jobsUploadResume(profile.resumeData, `input#uploadFile`);
-        await JobsDOMWait.until(
-          () =>
-            document
-              .querySelector(`label#uploadValue`)
-              ?.textContent.includes(profile.resumeData.fileName),
-          { timeout: 30000 },
-        );
-      }
       await jobsMountManualAnswerControls(context, [
         [
           `//div[contains(@class, 'form-group')]//textarea`,
@@ -52,14 +44,38 @@ async function freshteamRunApplication({
         setMessage,
         Boolean(autofillSettings.saveApplications),
       );
+      const root =
+        form.querySelector(JobsPlatformConfig.structure.freshteam.form) || form;
       await JobsAutomatic.advance({
-        root:
-          form.querySelector(JobsPlatformConfig.structure.freshteam.form) ||
-          form,
+        root,
         profile,
         setMessage,
-        action: `fill`,
-        fill: (current) => freshteamFillApplication(profile, current),
+        ...jobsFormNavigation("freshteam", root, autofillSettings),
+        fill: async (canProceed, captureResumePrefill) => {
+          const file = profile.resumeData;
+          if (file?.resumeBase64) {
+            const input = form.querySelector("input#uploadFile");
+            const success = () =>
+              form.querySelector("label#uploadValue")?.textContent.trim() ===
+              file.fileName;
+            const uploaded =
+              input &&
+              (await captureResumePrefill(() =>
+                awaitUpload(
+                  input,
+                  () => jobsUploadResume(file, () => input),
+                  { success },
+                  { canProceed },
+                ),
+              ));
+            if (!uploaded || uploaded.hold)
+              return {
+                hold: "resume_upload_unconfirmed",
+                waitForAttachment: true,
+              };
+          }
+          return freshteamFillApplication(profile, canProceed);
+        },
       });
     },
   );
@@ -133,10 +149,9 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
           {
             name: "end-date",
             find: field(`input`, `end_date`),
-            answer: jobsFormatHistoryDate(
-              entry.graduationDate || entry.endDate,
-              `MMMM dd, yyyy`,
-            ),
+            answer: entry.currentlyWorkHere
+              ? undefined
+              : jobsFormatHistoryDate(entry.endDate, `MMMM dd, yyyy`),
           },
           {
             name: "current",
@@ -154,6 +169,7 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
       `education-group`,
       profile.educationData,
       (entry, group) => {
+        const { attending, attendanceEnd } = educationHistory(entry);
         const field = (name) =>
           `${group}//input[@name='applicant[lead_attributes][qualifications_attributes][][${name}]']`;
         return [
@@ -174,17 +190,12 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
           {
             name: "end-date",
             find: field(`end_date`),
-            answer: entry.currentlyWorkHere
-              ? undefined
-              : jobsFormatHistoryDate(entry.endDate, `MMMM dd, yyyy`),
+            answer: jobsFormatHistoryDate(attendanceEnd, `MMMM dd, yyyy`),
           },
           {
             name: "current",
             find: field(`is_current`),
-            checked:
-              entry.endDate && !jobsIsProfileMonthInPast(entry.endDate)
-                ? true
-                : undefined,
+            checked: attending,
           },
           { name: "grade", find: field(`grade`), answer: entry.gpa },
         ];

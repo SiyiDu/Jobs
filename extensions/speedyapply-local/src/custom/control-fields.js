@@ -7,12 +7,16 @@ import {
 } from "./completion-issues.js";
 import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
-import { readEmailVerification } from "./email-verification.js";
+import {
+  emailVerificationSelector,
+  readEmailVerification,
+} from "./email-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { MAX_FIELD_OPTIONS } from "./option-catalog.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldSemantics } from "./field-input-type.js";
 import { activateChoice } from "./choice-activation.js";
+import { letterLabel } from "./application-documents.js";
 import { fileField } from "./file-field.js";
 import { JobsSelectState } from "./select-state.js";
 import { JobsWorkdayControls } from "./workday-controls.js";
@@ -264,8 +268,14 @@ export function initializeControlFields() {
     }
     // Some ATSs mark a required question only with a class on its title
     // (Ashby `_required_…`), without aria-required on the control itself.
-    function markedRequired(node, platform, label, caption) {
-      if (/\*\s*$/.test(label) || /\*\s*$/.test(caption)) return true;
+    function markedRequired(node, siteTitle, label, caption) {
+      const star = /\*\s*$/;
+      if (
+        star.test(label) ||
+        star.test(caption) ||
+        star.test(siteTitle?.textContent)
+      )
+        return true;
       const doc = node.ownerDocument;
       const titles = [
         ...(node.labels || []),
@@ -273,7 +283,7 @@ export function initializeControlFields() {
           .split(/\s+/)
           .filter(Boolean)
           .map((id) => doc.getElementById(id)),
-        platform.requiredTitle?.(node),
+        siteTitle,
       ].filter(Boolean);
       return titles.some((title) => {
         const names = String(title.className || "");
@@ -636,13 +646,15 @@ export function initializeControlFields() {
           const details = owner?.api.describe?.(node);
           const facts = details
             ? null
-            : owner?.api.facts?.(node, ctx) || fileField(node, ctx);
+            : owner?.api.facts?.(node, ctx) ||
+              platform.fileField?.(node, ctx) ||
+              fileField(node, ctx);
           if (details?.disabled)
             for (const member of details.group || [])
               if (!canonical.has(member) || member === node) seen.add(member);
           if (
             seen.has(node) ||
-            !visible(node) ||
+            (!visible(node) && !facts?.visibleUpload) ||
             node.disabled ||
             details?.disabled ||
             (node.readOnly && !details && !facts?.readonly) ||
@@ -656,6 +668,7 @@ export function initializeControlFields() {
             details?.group?.some((member) =>
               member.matches?.('input[type="password"]'),
             ) ||
+            node.closest(emailVerificationSelector) ||
             platform.skip?.(node, ctx)
           )
             continue;
@@ -920,6 +933,9 @@ export function initializeControlFields() {
             : supported;
           if (!label) supported = false;
           const siteState = platform.fieldState?.(node, ctx);
+          // Ashby marks mandatory questions on their own titles. An unmarked
+          // title also settles optionality for widgets without aria-required.
+          const siteTitle = platform.requiredTitle?.(node);
           const required =
             siteState?.requiredKnown === true
               ? siteState.required
@@ -937,7 +953,11 @@ export function initializeControlFields() {
                         other.required ||
                         other.getAttribute("aria-required") === "true",
                     ) ||
-                    markedRequired(node, platform, label, labelled(node)) ||
+                    (["file", "text", "textarea"].includes(kind) &&
+                      /(?:\brequired\b|必填)/i.test(label) &&
+                      !/(?:not required|非必填)/i.test(label) &&
+                      (letterLabel(label) || kind === "file")) ||
+                    markedRequired(node, siteTitle, label, labelled(node)) ||
                     !!platform.required?.(node, ctx));
           const conflictingYesNo =
             choice?.singleYesNo &&
@@ -953,10 +973,14 @@ export function initializeControlFields() {
                 facts?.invalid === true ||
                 !!conflictingYesNo ||
                 !!(parts && value && !calendarDate(value)) ||
-                node.closest('[aria-invalid="true"]') != null ||
+                (siteState?.ignoreOwnAriaInvalid
+                  ? node.parentElement
+                  : node
+                )?.closest('[aria-invalid="true"]') != null ||
                 group.some(
                   (other) =>
-                    other.getAttribute("aria-invalid") === "true" ||
+                    (siteState?.ignoreOwnAriaInvalid !== true &&
+                      other.getAttribute("aria-invalid") === "true") ||
                     nativeValidationError(
                       other,
                       empty(value) ||
@@ -969,6 +993,7 @@ export function initializeControlFields() {
           // them, but they never trigger supplemental AI.
           const skipSupplement =
             (platform.optionalSupplement === false ||
+              siteState?.optionalSupplement === false ||
               facts?.optionalSupplement === false) &&
             !required &&
             !invalid;
@@ -1011,7 +1036,7 @@ export function initializeControlFields() {
               required ||
               typeof siteState?.required === "boolean" ||
               (details
-                ? details.requiredKnown === true
+                ? details.requiredKnown === true || !!siteTitle
                 : readable ||
                   node.matches("input,textarea,select") ||
                   node.hasAttribute("aria-required")),
@@ -1313,8 +1338,20 @@ export function initializeControlFields() {
             throw Error("Text answer is empty");
           // Workday swaps the input for a new element right after the write; the
           // field is then the one row with the same question and type.
+          const phone =
+            platform.phoneInput && node.matches(platform.phoneInput);
           if (
-            !(await writeText(node, value, { canProceed })) &&
+            !(await writeText(node, value, {
+              canProceed,
+              // A phone mask can add punctuation, never change the dialled number.
+              matchesValue: phone
+                ? (actual, expected) =>
+                    actual === expected ||
+                    (/\d/.test(expected) &&
+                      actual.replace(/[\s().-]/g, "") ===
+                        expected.replace(/[\s().-]/g, ""))
+                : undefined,
+            })) &&
             replacement(row)?.node.value !== value
           )
             throw Error("Input value was not committed");
@@ -1399,7 +1436,7 @@ export function initializeControlFields() {
       const inline = "span,abbr,sup,strong,b,em,i,small";
       const excluded = (node) =>
         !!node.closest(
-          '[data-jobs-diagnostics],[id^="jobs-"],[class^="jobs-"]',
+          `[data-jobs-diagnostics],[id^="jobs-"],[class^="jobs-"],${emailVerificationSelector}`,
         );
       // Uploads belong to the adapter's resume step; after a file is attached
       // the widget may no longer contain its input.
@@ -1584,6 +1621,7 @@ export function initializeControlFields() {
         const scope = root(),
           rows = scan();
         const failure = pageFailure(),
+          dialog = JobsPlatformConfig.applicationDialog?.(scope),
           verification = humanVerification(scope),
           emailVerification = !!readEmailVerification(scope);
         const errors = readFormErrors(
@@ -1615,6 +1653,7 @@ export function initializeControlFields() {
           !!scope &&
           (rows.length > 0 || review) &&
           !failure &&
+          !dialog &&
           !busy &&
           !errors.length &&
           !invalid.length &&
@@ -1626,6 +1665,7 @@ export function initializeControlFields() {
           busy,
           pageBusy: loading.some(pageLoader),
           failure,
+          dialog,
           verification,
           blockers,
           readyExceptVerification,
@@ -1639,7 +1679,9 @@ export function initializeControlFields() {
               ? "email-verification"
               : verification.pending
                 ? "human-verification"
-                : completionPhase(invalid, errors, unsupported),
+                : dialog
+                  ? "application-dialog"
+                  : completionPhase(invalid, errors, unsupported),
         };
       }
       async function settle(
@@ -1745,13 +1787,15 @@ export function initializeControlFields() {
           const buttons = buttonsNow();
           const fingerprint = fingerprintOf(current.rows);
           if (
+            current.dialog ||
             current.verification.pending ||
             current.phase === "email-verification"
           ) {
             // Field discovery is complete. Let the run show any answer or
             // draft review before waiting for verification at final submit.
             if (pending) return { state: current, pending: false };
-            if (current.phase === "email-verification") return null;
+            if (current.dialog || current.phase === "email-verification")
+              return null;
             if (!current.readyExceptVerification || !(await onVerification?.()))
               return null;
             previous = "";

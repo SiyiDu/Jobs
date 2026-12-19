@@ -1,3 +1,9 @@
+import {
+  pinpointFeatures,
+  pinpointForm,
+  pinpointHostedDomain,
+  pinpointBrandedJobUrl,
+} from "./pinpoint-site.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
@@ -13,12 +19,15 @@ import {
   greenhouseHostedRoot,
   greenhouseHostedSubmit,
   greenhouseHostedFeatures,
+  greenhouseEpicFeatures,
+  greenhouseEpicForm,
+  greenhouseEpicPosting,
+  greenhouseStandaloneRoot,
 } from "./greenhouse-hosted-form.js";
-import { emailVerificationSelector } from "./email-verification.js";
 export var JobsPlatformConfig;
+let initialized = false;
 export const icimsProfileLogin = '[id="PersonProfileFields.Login"]';
 
-let initialized = false;
 export function initializePlatformConfig() {
   if (initialized) return;
   initialized = true;
@@ -27,15 +36,37 @@ export function initializePlatformConfig() {
       String(value ?? "")
         .replace(/\s+/g, " ")
         .trim();
+    const formButtons =
+      'button,input[type="submit"],input[type="button"],[role="button"]';
+    const applicationSteps = {
+      controls: formButtons,
+      next: /^(?:next(?: step)?|continue|save and continue|review(?: application)?)$/i,
+      submit:
+        /^(?:submit(?: (?:my |your )?application)?|send (?:my |your )?application|apply(?: now)?)$/i,
+    };
     const workdayListbox =
       'button[aria-haspopup="listbox"],button[data-jobs-component="workday-listbox"]';
     const greenhouseGroup = '[id^="question_"][id$="[]"]';
     const paylocityRecord = (node) =>
-      node.closest(".work-history-group,.education-history-group");
+      node.closest(
+        ".work-history-group,.education-history-group,.reference-group",
+      );
     const paylocityScreener = ".editable-screener .form-group";
     const paylocityChoices = paylocityScreener + ".multi-question";
+    const workAddress =
+      '.work-history-group [data-automation-id^="public-candidate-work-history-address-"]';
+    const paylocityAddress = [
+      '[data-automation-id="public-site-address"]',
+      '[data-automation-id="public-site-reference"]',
+      workAddress,
+    ].join(",");
     const workAddressDetails =
-      '.work-history-group [data-automation-id^="public-candidate-work-history-address-"]:is([data-automation-id$="-address-1"],[data-automation-id$="-address-1-input-base"],[data-automation-id$="-county"],[data-automation-id$="-zip"],[data-automation-id$="-postal-code"])';
+      workAddress +
+      ':is([data-automation-id$="-address-1"],[data-automation-id$="-address-1-input-base"],[data-automation-id$="-county"],[data-automation-id$="-zip"],[data-automation-id$="-postal-code"])';
+    const paylocityCaption = (node) =>
+      node
+        .closest("label")
+        ?.querySelector(':scope > [data-automation-id$="-label-span"]');
     const paylocity = {
       fieldScope: paylocityRecord,
       requiredOnlyAutofill: workAddressDetails,
@@ -54,10 +85,13 @@ export function initializePlatformConfig() {
       section(node) {
         const record = paylocityRecord(node);
         if (record) {
+          const title = text(
+            record.querySelector(".section-heading")?.textContent,
+          );
+          if (record.matches(".reference-group")) return title || "References";
           const work = record.matches(".work-history-group");
           const heading =
-            text(record.querySelector(".section-heading")?.textContent) ||
-            (work ? "Work History" : "Education History");
+            title || (work ? "Work History" : "Education History");
           const subject = record.querySelector(
             work
               ? 'input[data-automation-id^="workHistoryCompanyName"]'
@@ -68,6 +102,7 @@ export function initializePlatformConfig() {
             .join(" — ")
             .slice(0, 300);
         }
+        if (node.closest("#pcty-wr-apply-references")) return "References";
         if (node.closest('[data-automation-id="public-site-address"]'))
           return "Applicant address";
       },
@@ -79,9 +114,7 @@ export function initializePlatformConfig() {
         const control = grouped
           ? node.closest('[role="radiogroup"]') || node
           : node;
-        const caption = control
-          .closest("label")
-          ?.querySelector(':scope > [data-automation-id$="-label-span"]');
+        const caption = paylocityCaption(control);
         const groupLabel = node
           .closest(".form-group")
           ?.querySelector(":scope > label");
@@ -106,10 +139,17 @@ export function initializePlatformConfig() {
           !!text(error.textContent);
         // Citrus sets native required on the address parts regardless of the
         // posting's policy. Use the application's own marker or rejection.
-        if (node.matches(workAddressDetails)) {
+        if (node.closest(paylocityAddress)) {
           const input = node.matches("input")
             ? node
             : node.querySelector("input");
+          // A per-part marker can be rendered by the posting as ::after.
+          const caption = paylocityCaption(node);
+          const view = ctx.doc.defaultView;
+          const suffix =
+            caption && view.CSS?.supports?.("selector(::after)")
+              ? view.getComputedStyle(caption, "::after").content
+              : "";
           const rejected =
             invalid ||
             input?.matches('[aria-invalid="true"]') ||
@@ -120,7 +160,8 @@ export function initializePlatformConfig() {
             !!group?.classList.contains("form-required") ||
             node.matches('[aria-required="true"]') ||
             !!input?.matches('[aria-required="true"]') ||
-            /(?:\(required\)|\*)\s*$/i.test(ctx.labelled(input || node));
+            /(?:\(required\)|\*)\s*$/i.test(ctx.labelled(input || node)) ||
+            /(?:\(required\)|\*)\s*["']?$/i.test(suffix);
           return { required, requiredKnown: true, invalid: !!rejected };
         }
         if (!group) return;
@@ -354,6 +395,14 @@ export function initializePlatformConfig() {
       skip: (node) => node.matches(icimsProfileLogin),
       descriptionBox:
         ".customFieldContainer,td:not(:has(input[type=radio])),p:not(:has(input[type=radio]))",
+      relatedDescription(node) {
+        // The built-in privacy checkbox and its notice are separate blocks in
+        // the identification form. Employer-added checkboxes have their own prompts.
+        if (!node.matches('input[type="checkbox"]#accept_privacy')) return null;
+        return node
+          .closest("form#enterEmailForm")
+          ?.querySelector("#gdpr_legal_text");
+      },
       // IForm captions sit in the local prefix or a separate table row.
       // aria-label often contains only an internal key (e.g. FirstName).
       question(node, grouped, ctx) {
@@ -607,7 +656,6 @@ export function initializePlatformConfig() {
         )
           return help;
       },
-      skip: (node) => !!node.closest(emailVerificationSelector),
       choiceGroup(node) {
         if (
           !node.matches(greenhouseGroup) ||
@@ -758,12 +806,17 @@ export function initializePlatformConfig() {
         label.replace(/^Education History\s*—\s*(Still Student\?)$/i, "$1"),
       selectors: ashbyFieldset + ",.ashby-application-form-input-yesno",
       discover: (scope) => (scope.matches?.(ashbyFieldset) ? [scope] : []),
-      choiceGroup: (node) =>
-        node.matches(ashbyFieldset)
-          ? { multiple: true }
-          : node.matches(".ashby-application-form-input-yesno")
-            ? { yesno: true }
-            : null,
+      choiceGroup(node, ctx) {
+        if (node.matches(ashbyFieldset)) {
+          const boxes = node.querySelectorAll('input[type="checkbox"]');
+          // A lone box without an option caption answers the fieldset title.
+          if (boxes.length === 1 && !ctx.labelled(boxes[0])) return null;
+          return { multiple: true };
+        }
+        return node.matches(".ashby-application-form-input-yesno")
+          ? { yesno: true }
+          : null;
+      },
       question(node, grouped, ctx) {
         const consent = node.closest(ashbyConsent);
         if (consent) {
@@ -918,6 +971,35 @@ export function initializePlatformConfig() {
     };
     const tesla = {
       teslaCalendar: true,
+      phoneInput: "input[name='personal.phone']",
+      questionContext(row) {
+        if (!row || row.description || row.sharedDescription) return;
+        const { node, public: field } = row;
+        // The notice dropdown accepts availability too. A notice-only field
+        // must never use the applicant's earliest start date.
+        if (
+          node.name === "legal.legalNoticePeriod" &&
+          field.type === "select-one" &&
+          field.question.toLowerCase().includes("availability or notice period")
+        )
+          return { questionType: "start_date" };
+        if (
+          node.name === "legal.legalUniversityStudent" &&
+          field.type === "radio"
+        )
+          return {
+            questionType: "education_attending",
+            throughInternship: true,
+          };
+      },
+      // The visible follow-up omits the employer. The control's field key
+      // supplies its scope to both recognition and saved-answer matching.
+      section(node) {
+        if (node.name === "legal.legalFormerTeslaInternOrContractor")
+          return node.name
+            .slice("legal.legal".length)
+            .replace(/([a-z])([A-Z])/g, "$1 $2");
+      },
       radioQuestion: (node, label) =>
         text(
           node
@@ -929,9 +1011,14 @@ export function initializePlatformConfig() {
     // to these declarations; field-specific bindings remain in their adapter.
     const structure = {
       avature: {
+        steps: {
+          controls: formButtons,
+          submit: /^(?:submit|send) (?:my |your )?application$/i,
+          submitPage: /\/(?:application\w*|jobapplication)\/?$/i,
+        },
         root: "form.tpt_wizard",
         nextXPath:
-          "//form[contains(concat(' ',normalize-space(@class),' '),' tpt_wizard ')]//button[(@name='next' and normalize-space(.)='Continue') or (@type='submit' and contains(concat(' ',normalize-space(@class),' '),' nextButton ') and normalize-space(.)='Next')]",
+          "//form[contains(concat(' ',normalize-space(@class),' '),' tpt_wizard ')]//button[(@name='next' and normalize-space(.)='Continue') or (@type='submit' and contains(concat(' ',normalize-space(@class),' '),' nextButton ') and normalize-space(.)='Next') or (@name='save' and @type='submit' and contains(concat(' ',normalize-space(@class),' '),' saveButton ') and normalize-space(.)='Continue >')]",
         records: ".datasetField",
         row: ".datasetField__row:not(.datasetField__row--sample)",
         add: ".action--add",
@@ -969,6 +1056,8 @@ export function initializePlatformConfig() {
         confirmation: "//div[@test-id='success-dayforce-jobs']",
         // Candidate Info has sibling forms; its footer is also outside #jobPostingApplication.
         root: '[test-id="manual-application-dayforce-jobs"]',
+        applicationDialog:
+          '[role="dialog"][aria-modal="true"]:has([test-id="client-privacy-policy-modal-save-button"])',
         next: "button[test-id='application-next-step']:not([disabled])",
         submit: "button[test-id='application-submit']:not([disabled])",
         reviewXPath: "//button[@test-id='application-submit']",
@@ -987,6 +1076,7 @@ export function initializePlatformConfig() {
         formSubmit: "[data-test-id='submitApplicationButton']:not([disabled])",
       },
       freshteam: {
+        steps: applicationSteps,
         confirmation: "#applicant-success:not(.hide)",
         rootXPath:
           "//div[@id='applicant-form' and contains(@style, 'display: block;')]",
@@ -1032,7 +1122,12 @@ export function initializePlatformConfig() {
       indeed: {
         root: "form",
         main: "main",
-        nextXPath: "(//main//button[@type='button'])[last()]",
+        steps: {
+          ...applicationSteps,
+          submit: /^(?:submit|send) (?:my |your )?application$/i,
+          nextPage: /\/form\/(?:questions|demographic-questions)\//,
+          submitPage: /\/form\/review\/?$/,
+        },
       },
       jazzhr: {
         submit: "#resumator-submit-resume",
@@ -1057,6 +1152,11 @@ export function initializePlatformConfig() {
         submit: "#btn-submit",
       },
       oracle: {
+        steps: {
+          controls: ".apply-flow-pagination__buttons > button",
+          submit: /^(?:submit|submit application)$/i,
+          submitPage: /\/job\/\d+\/apply(?:\/|$)(?!email(?:\/|$))/i,
+        },
         root: "#main",
         ready: "#main .input-row",
         emailNext:
@@ -1085,6 +1185,7 @@ export function initializePlatformConfig() {
         submit: "button.btn-submit",
       },
       pinpoint: {
+        steps: applicationSteps,
         confirmation:
           "//p[contains(text(), 'Your application was received successfully.')]",
         rootXPath: "//form[@id='application-form']",
@@ -1131,7 +1232,7 @@ export function initializePlatformConfig() {
         legalRoot: "#step--legal",
         eeoRoot: "#step--eeo",
         next: "button[name='next']",
-        submit: "button[type='submit']",
+        submit: "button[type='submit']:not([name='previous'],[name='next'])",
       },
       tiktok: {
         rootXPath:
@@ -1292,7 +1393,17 @@ export function initializePlatformConfig() {
       ],
       ["greenhouse", /(^|\.)greenhouse\.io$/, greenhouse],
       ["ashby", /^jobs\.ashbyhq\.com$/, ashby],
-      ["rippling", /^ats\.rippling\.com$/, { label: ripplingFieldLabel }],
+      [
+        "rippling",
+        /^ats\.rippling\.com$/,
+        {
+          label: ripplingFieldLabel,
+          fallbackLabel: (node) =>
+            node.matches("input[data-input='current_company']")
+              ? "Current company"
+              : undefined,
+        },
+      ],
       [
         "dover",
         /^(?:jobs\.dover\.com|app\.dover\.(?:com|io))$/,
@@ -1363,6 +1474,11 @@ export function initializePlatformConfig() {
       Object.freeze({ id, host, features: Object.freeze({ id, ...features }) }),
     );
     const generic = Object.freeze({ id: "generic" });
+    const epicGreenhouse = Object.freeze({
+      id: "greenhouse",
+      ...greenhouse,
+      ...greenhouseEpicFeatures,
+    });
     const hostedGreenhouse = Object.freeze({
       id: "greenhouse",
       ...greenhouse,
@@ -1412,6 +1528,24 @@ export function initializePlatformConfig() {
     const oracle = Object.freeze({
       id: "oracle",
       selectors: oracleCheckGroup,
+      errorSelector: ".input-row__validation",
+      // Oracle renders extra-information rates as plain text until blur.
+      // Only infer a single pay rate, leaving ranges and prose to the form.
+      inputType(node, question) {
+        if (
+          node.type !== "text" ||
+          !node.matches(
+            '.apply-flow-block--extra-information .input-row--text input.input-row__control:not([role="combobox"])',
+          )
+        )
+          return;
+        if (
+          /^(?:what is |(?:please )?(?:enter|provide) )?(?:your )?(?:(?:expected|desired|requested|minimum|maximum) )?hourly (?:pay rate|rate|wage|pay)\s*[?:*]*$/i.test(
+            text(question),
+          )
+        )
+          return "number";
+      },
       // This skeleton replaces one picker while its initial value loads.
       loadingField(node) {
         const picker = node.closest(".cx-select-container");
@@ -1449,15 +1583,27 @@ export function initializePlatformConfig() {
     function detect(doc) {
       if (doc?.querySelector("form.tpt_wizard .WizardFieldInput"))
         return avature;
-      if (doc?.querySelector(greenhouseHostedRoot)) return hostedGreenhouse;
+      if (
+        greenhouseEpicPosting(doc?.URL) &&
+        doc.querySelector(greenhouseEpicForm)
+      )
+        return epicGreenhouse;
+      if (doc?.querySelector(greenhouseStandaloneRoot)) return hostedGreenhouse;
       const hostname = doc?.location?.hostname || "";
       if (oracleHost(hostname)) return oracle;
+      if (
+        pinpointHostedDomain(hostname) ||
+        pinpointBrandedJobUrl(doc?.URL) ||
+        pinpointForm(doc)
+      )
+        return pinpointFeatures;
       return (
         entries.find((entry) => entry.host.test(hostname))?.features || generic
       );
     }
     const fallbackRoots = 'form,[role="form"]';
     const rootKeys = {
+      indeed: ["root", "main"],
       greenhouse: ["hostedRoot", "root", "olderForm", "olderRoot"],
       eightfold: ["rootXPath", "formXPath"],
       paylocity: ["root", "container"],
@@ -1599,11 +1745,68 @@ export function initializePlatformConfig() {
         return owned;
       return matches.length === 1 ? matches[0] : null;
     }
+    function applicationDialogSelector(scope) {
+      const config = structure[detect(scope?.ownerDocument).id];
+      return config?.applicationDialog && scope?.closest?.(config.root)
+        ? config.applicationDialog
+        : null;
+    }
+    function applicationDialog(scope) {
+      const node = find(
+        scope?.ownerDocument,
+        applicationDialogSelector(scope),
+      ).find(visible);
+      if (!node) return null;
+      const heading = node.ownerDocument.getElementById(
+        node.getAttribute("aria-labelledby") || "",
+      );
+      return {
+        node,
+        title: text(node.contains(heading) ? heading.textContent : ""),
+      };
+    }
+    function watchApplicationDialog(scope, changed) {
+      if (!applicationDialogSelector(scope)) return () => {};
+      let previous = applicationDialog(scope);
+      const observer = new scope.ownerDocument.defaultView.MutationObserver(
+        () => {
+          const current = applicationDialog(scope);
+          if (
+            previous?.node === current?.node &&
+            previous?.title === current?.title
+          )
+            return;
+          previous = current;
+          changed();
+        },
+      );
+      observer.observe(scope.ownerDocument.documentElement, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [
+          "class",
+          "style",
+          "aria-hidden",
+          "aria-modal",
+          "hidden",
+          "inert",
+        ],
+      });
+      return () => observer.disconnect();
+    }
     // Re-read at use time: conditional steps replace buttons and change disabled
     // state. A page with two equally valid buttons is ambiguous, not first-match.
-    function navigation(doc, platform, action) {
+    function navigationCandidates(
+      doc,
+      platform,
+      action,
+      owned = null,
+      includeDisabled = false,
+    ) {
       const config = structure[platform];
-      if (!config || !["next", "submit"].includes(action)) return null;
+      if (!config || !["next", "submit"].includes(action)) return [];
       let selectors =
         action === "next"
           ? [config.next, config.nextXPath, config.questionsNext]
@@ -1624,23 +1827,65 @@ export function initializePlatformConfig() {
         nodes = find(doc, config.submitHost).flatMap((host) => [
           ...(host.shadowRoot?.querySelectorAll(config.submitInner) || []),
         ]);
-      const owner = root(doc, platform);
+      const owner = root(doc, platform, owned);
+      const steps = config.steps;
+      if (
+        owner &&
+        steps?.[action] &&
+        (!steps[action + "Page"] ||
+          steps[action + "Page"].test(doc.location.pathname))
+      ) {
+        const caption = (node) =>
+          text(
+            node.getAttribute("aria-label") ||
+              (node.tagName === "INPUT" ? node.value : node.textContent),
+          );
+        nodes.push(
+          ...[...owner.querySelectorAll(steps.controls)].filter(
+            (node) =>
+              !node.closest(
+                '[role="dialog"],dialog,[data-jobs-ui],[data-jobs-owner]',
+              ) &&
+              (!node.form ||
+                owner.contains(node.form) ||
+                node.form === owner ||
+                node.form.contains(owner)) &&
+              steps[action].test(caption(node)),
+          ),
+        );
+      }
       const candidates = [...new Set(nodes)].filter(
         (node) =>
           owner &&
           (owner.contains(node) || owner.contains(node.getRootNode()?.host)) &&
           visible(node) &&
-          !node.disabled &&
-          node.getAttribute("aria-disabled") !== "true",
+          (includeDisabled ||
+            (!node.disabled && node.getAttribute("aria-disabled") !== "true")),
       );
+      return candidates;
+    }
+    function navigation(doc, platform, action, owned = null) {
+      const candidates = navigationCandidates(doc, platform, action, owned);
       return candidates.length === 1 ? candidates[0] : null;
+    }
+
+    function formStep(doc, platform, owned) {
+      const next = navigationCandidates(doc, platform, "next", owned, true);
+      const submit = navigationCandidates(doc, platform, "submit", owned, true);
+      if (next.length + submit.length !== 1) return null;
+      return next.length
+        ? { step: "next", target: next[0] }
+        : { step: "submit", target: submit[0] };
     }
     JobsPlatformConfig = Object.freeze({
       detect,
       structure,
       root,
       roots,
+      applicationDialog,
+      watchApplicationDialog,
       navigation,
+      formStep,
       confirmation,
       appliedStatus,
       submittedNotice,

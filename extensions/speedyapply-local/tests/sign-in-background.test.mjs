@@ -153,19 +153,17 @@ for (const replaced of [false, true])
     });
     assert.equal(claim.ok, true);
     const ack = {
+      automatic: "register",
       revision: claim.revision,
       flowRevision: claim.flow.revision,
       version: 0,
       email: "account@example.test",
     };
     live = { url: url.replace("fixture.wd", "other.wd"), active: true };
-    await assert.rejects(
-      act("registration-submitted", ack),
-      /document changed/,
-    );
+    await assert.rejects(act("pressed", ack), /document changed/);
     live = { url: url.replace("/login", "/verify"), active: true };
     removed = replaced;
-    assert.equal((await act("registration-submitted", ack)).ok, true);
+    assert.equal((await act("pressed", ack)).ok, true);
     assert.equal(
       Object.values(local.values).find((value) => value.mode)?.mode,
       "default",

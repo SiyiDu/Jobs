@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -316,7 +317,7 @@ async function eightfoldRunApplication({
       await JobsAutomatic.advance({
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.eightfold.submit,
         fill: () => eightfoldFillApplication(profile),
@@ -326,21 +327,32 @@ async function eightfoldRunApplication({
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.eightfold.formXPath).then(
     async ([form]) => {
       const profile = await getProfile();
-      if (profile.resumeData?.resumeBase64) {
-        jobsUploadResume(
-          profile.resumeData,
-          `//span[contains(@class, 'upload-resume-dropzone')]//input`,
-          true,
+      const resume = form.querySelector(
+        'span[class*="upload-resume-dropzone"] input[type="file"]',
+      );
+      const upload =
+        resume?.closest(".upload-resume-focus-target") || resume?.parentElement;
+      const attached = () =>
+        upload?.querySelector(
+          '[class*="upload-module_upload-list-item-name__"]',
         );
-        // The resume is parsed while its progress bar shows.
-        const progress = `//span[contains(@class, 'upload-resume-dropzone')]//div[contains(@class, 'upload-module_upload-list-item-progress')]`;
-        await JobsDOMWait.until(() => jobsFindXPath(progress), {
+      const progress = () =>
+        upload?.querySelector(
+          '[class*="upload-module_upload-list-item-progress"]',
+        );
+      if (
+        resume &&
+        profile.resumeData?.resumeBase64 &&
+        !attached() &&
+        !progress()
+      ) {
+        jobsUploadResume(profile.resumeData, () => resume);
+        await JobsDOMWait.until(() => progress() || attached(), {
           timeout: 10000,
         });
-        await JobsDOMWait.until(() => !jobsFindXPath(progress), {
-          timeout: 60000,
-        });
       }
+      if (progress())
+        await JobsDOMWait.until(() => !progress(), { timeout: 60000 });
       await JobsFormPipeline.settled(form);
       await eightfoldTrackAlternateApplication(
         setMessage,
@@ -350,7 +362,7 @@ async function eightfoldRunApplication({
         root: form,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.eightfold.formSubmit,
         fill: () => eightfoldFillAlternateApplication(profile),

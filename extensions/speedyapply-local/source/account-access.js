@@ -1,3 +1,4 @@
+import { sameAvatureAccountPage } from "../src/custom/avature-site.js";
 import {
   ultiproHostedOrigin,
   ultiproHostedStep,
@@ -42,10 +43,14 @@ export function canReadAccount(sender, hostedSource = "") {
             page.href === tab.href &&
             (!sender.documentLifecycle ||
               sender.documentLifecycle === "active"))) &&
-        domains.some(
-          (domain) =>
-            page.hostname === domain || page.hostname.endsWith("." + domain),
-        )) === true
+        ((sender.frameId === 0 &&
+          (!sender.documentLifecycle ||
+            sender.documentLifecycle === "active") &&
+          sameAvatureAccountPage(page.href, tab.href)) ||
+          domains.some(
+            (domain) =>
+              page.hostname === domain || page.hostname.endsWith("." + domain),
+          ))) === true
     );
   } catch {
     return false;

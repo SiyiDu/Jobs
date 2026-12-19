@@ -36,6 +36,7 @@ export const stoppedPhases = new Set([
   ...submissionStopPhases,
   "human-verification",
   "email-verification",
+  "application-dialog",
   ...validationPhases,
   "complete-manually",
   "review-unconfirmed",
@@ -66,6 +67,7 @@ export function failurePhase(root, error = null, review = false) {
   if (error?.code === "submission_pending") return "submission-unconfirmed";
   if (error?.code === "submission_confirmed") return "previously-confirmed";
   if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
+  if (error?.answerRequestFailed === true) return "plugin-error";
   if (review) return "ai-review";
   const { phase } = JobsControlFields.create(document, () => root).state();
   return [
@@ -73,10 +75,87 @@ export function failurePhase(root, error = null, review = false) {
     ...validationPhases,
     "human-verification",
     "email-verification",
+    "application-dialog",
     "unsupported-fields",
   ].includes(phase)
     ? phase
     : "plugin-error";
+}
+
+// Which Profile refusal an error reports. The worker's refusals cross the
+// message boundary as their sentence; a test pins each sentence to its code.
+/** @type {Array<[string, RegExp]>} */
+const profileFailures = [
+  ["lookup", /岗位匹配暂不可用/],
+  ["unreachable", /无法获取最新 Profile/],
+  ["deleted", /Profile 已删除/],
+  ["unmatched", /未找到岗位对应的 Profile|请选择本页 Profile|多个资料身份/],
+  ["disconnected", /个人资料连接|连接个人资料/],
+  [
+    "changed",
+    /Profile 已更新|Profile 已改变|Profile 版本不可用|资料尚未核对最新版本/,
+  ],
+];
+
+// Why a failed step stopped, for the status that names it: a reason code of
+// the status catalog, or (an error outside its list) the error's own sentence.
+export function failureCause(phase, error) {
+  const message = String(error?.message || error || "");
+  if (phase === "profile-unavailable") {
+    const reason = profileFailures.find(([, pattern]) =>
+      pattern.test(message),
+    )?.[0];
+    return reason ? { reason } : undefined;
+  }
+  if (error?.answerRequestFailed === true) {
+    if (error.answerFailure === "transport")
+      return { detail: "回答请求连接中断，点「准备本页回答」重试" };
+    if (["context_changed", "answer_invalid"].includes(error.answerFailure))
+      return { detail: message };
+    return { reason: "ai_unavailable" };
+  }
+  if (phase !== "plugin-error") return undefined;
+  return error?.reason
+    ? { reason: error.reason }
+    : message
+      ? { detail: message }
+      : undefined;
+}
+
+// Why a platform step stopped itself. A step names its stop in its own words;
+// the status shows which kind it is. An attachment the page has not shown is
+// one status on every platform.
+/** @type {Array<[RegExp, {phase?: string, reason?: string}]>} */
+const holdKinds = [
+  [
+    /^resume_upload_unconfirmed$|upload not confirmed|upload interrupted|save not confirmed/i,
+    { phase: "resume-save-unconfirmed" },
+  ],
+  [
+    /upload failed/i,
+    { phase: "resume-save-unconfirmed", reason: "upload_failed" },
+  ],
+  [/^Review the resume attachment/i, { reason: "resume_review" }],
+  [/^Review .*history/i, { reason: "history_review" }],
+  [
+    /history_pending$|entry was not saved|entry is still being edited/i,
+    { reason: "history_pending" },
+  ],
+  [
+    /filling stopped|editor did not open|entry could not be added/i,
+    { reason: "section_stopped" },
+  ],
+];
+export function holdStatus(filled) {
+  const kind =
+    holdKinds.find(([pattern]) => pattern.test(String(filled.hold)))?.[1] || {};
+  return {
+    phase:
+      filled.phase ||
+      kind.phase ||
+      (filled.manualReview ? "complete-manually" : "plugin-error"),
+    cause: kind.reason ? { reason: kind.reason } : undefined,
+  };
 }
 
 // A complete page whose click the person's settings left to them names that
@@ -110,6 +189,8 @@ export function reviewFailure(code) {
     answer_missing: "AI 没有返回这道题的有效回答，请重试。",
     answer_invalid: "AI 返回的答案无法用于这道题，请重试。",
     ai_unavailable: "AI 服务暂时不可用，请稍后重试。",
+    context_changed:
+      "页面或 Profile 未通过核对，已停止使用这次回答，请重新准备。",
     ai_rate_limited: "AI 调用额度暂时用完，请稍后重试。",
     unrecognized_question: "尚未获得可用回答，请补充或重试。",
     draft_unavailable: "文字草稿未生成，请重试。",
@@ -151,9 +232,13 @@ export function reviewShape(row) {
   return stableStringify(identity(row));
 }
 
-// Pending automatic answers still expire when their instructions change.
+// A pending answer can become stale when another choice makes the field required.
 export function shape(row) {
-  return stableStringify([...identity(row), ...requirementParts(row)]);
+  return stableStringify([
+    ...identity(row),
+    row.public.required,
+    ...requirementParts(row),
+  ]);
 }
 
 export function automaticFillPolicy(root, reader, book = null) {

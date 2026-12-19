@@ -7,50 +7,32 @@ let initialized = false;
 export function initializeAnswerResolver() {
   if (initialized) return;
   initialized = true;
+  const noAnswer = (reason, status = "unmatched") => ({
+    status,
+    answer: null,
+    source: "none",
+    field: null,
+    reason,
+  });
   // Adapters, canonical labels and supported questions share one Profile resolver.
   // Only missing facts, unsupported claims and unmatched options need the server.
   function decide(question, profile, context = {}) {
     if (question.descriptionIncomplete)
-      return {
-        status: "unmatched",
-        answer: null,
-        source: "none",
-        field: null,
-        reason: "field_description_incomplete",
-      };
+      return noAnswer("field_description_incomplete");
     if (question.conditional?.active === false)
-      return {
-        status: "omit",
-        answer: null,
-        source: "none",
-        field: null,
-        reason: "conditional_not_applicable",
-      };
+      return noAnswer("conditional_not_applicable", "omit");
     const personal = JobsProfileAnswers;
     const value = personal.resolve(question.question, profile, context);
-    // A short caption in a history editor describes that record, not the
-    // applicant's home/contact identity. Let the full record context answer it.
+    // A short caption such as "Email Address" can belong to a reference
+    // or a history record. Let the full record context answer it.
     if (
       value?.personal &&
-      /\b(?:education|academic|employment|experience|work history)\b/i.test(
+      /\b(?:education|academic|employment|experience|work history|references?)\b/i.test(
         question.section || "",
       )
     )
-      return {
-        status: "unmatched",
-        answer: null,
-        source: "none",
-        field: null,
-        reason: "record_context_required",
-      };
-    if (!value)
-      return {
-        status: "unmatched",
-        answer: null,
-        source: "none",
-        field: null,
-        reason: "server_decision_required",
-      };
+      return noAnswer("record_context_required");
+    if (!value) return noAnswer("server_decision_required");
     if (
       question.required === false &&
       ((value.profileOnly && value.answer === "") ||
@@ -80,7 +62,12 @@ export function initializeAnswerResolver() {
       answer: answer || null,
       source: value.fillingDefault ? "default" : value.source || "profile",
       field: value.field || null,
-      reason: answer ? "profile" : "server_decision_required",
+      reason:
+        value.currentOnly && value.reason !== "profile"
+          ? value.reason
+          : answer
+            ? "profile"
+            : "server_decision_required",
       profileAnswer: value,
     };
   }
@@ -135,8 +122,12 @@ export function initializeAnswerResolver() {
     }
     return types;
   }
-  /** @param {Array<any>} questions @param {object} profile @param {{onDecision?:(decision:any)=>void,root?:Document|Element|ShadowRoot}} [options] */
-  async function resolve(questions, profile, { onDecision, root } = {}) {
+  /** @param {Array<any>} questions @param {object} profile @param {{onDecision?:(decision:any)=>void,onPending?:(request:Promise<unknown>)=>Promise<void>,root?:Document|Element|ShadowRoot}} [options] */
+  async function resolve(
+    questions,
+    profile,
+    { onDecision, onPending, root } = {},
+  ) {
     questions =
       JobsControlFields?.describeQuestions?.(questions, { root }) || questions;
     const country = JobsProfileAnswers.scope(questions);
@@ -151,17 +142,44 @@ export function initializeAnswerResolver() {
       index,
       ...decide(question, profile, contextOf(question)),
     }));
-    // Only a field no exact label or reader placed is named by the service.
-    const asked = decisions
-      .filter(
-        (decision) =>
-          decision.reason === "server_decision_required" &&
-          !decision.profileAnswer &&
-          String(questions[decision.index].question || "").trim(),
+    // Preserve the original field indexes when recording each batch before
+    // its writes. The writer snapshots this decision when the control changes.
+    function report(batch) {
+      if (!batch.length) return;
+      const fields = [],
+        answers = [];
+      for (const decision of batch) {
+        fields[decision.index] = questions[decision.index];
+        if (decision.status === "answered") {
+          decision.optionSpec = JobsProfileAnswers.answerSpec(
+            decision.profileAnswer,
+          );
+          answers.push(decision);
+        }
+        onDecision?.(decision);
+      }
+      JobsDiagnostics?.answers?.(fields, answers, batch);
+    }
+    // One snapshot and index space. The writer drains local decisions while
+    // types are in flight; callers without a writer keep page order.
+    const asked = [],
+      local = [];
+    for (const decision of decisions) {
+      const { index } = decision,
+        question = questions[index];
+      if (
+        decision.reason === "server_decision_required" &&
+        !decision.profileAnswer &&
+        String(question.question || "").trim()
       )
-      .map(({ index }) => ({ index, question: questions[index] }));
-    const types = await questionTypes(asked);
-    for (const [index, kinds] of types) {
+        asked.push({ index, question });
+      else local.push(decision);
+    }
+    const split = asked.length && onPending;
+    if (split) report(local);
+    const pending = questionTypes(asked);
+    if (split) await onPending(pending);
+    for (const [index, kinds] of await pending) {
       const tried = kinds.map(({ type, factChoice }) => ({
         index,
         questionType: type,
@@ -183,18 +201,8 @@ export function initializeAnswerResolver() {
       )
         decisions[index] = tried[0];
     }
-    for (const decision of decisions) {
-      if (decision.status === "answered")
-        decision.optionSpec = JobsProfileAnswers.answerSpec(
-          decision.profileAnswer,
-        );
-      onDecision?.(decision);
-    }
-    const results = decisions.filter(
-      (decision) => decision.status === "answered",
-    );
-    JobsDiagnostics?.answers?.(questions, results, decisions);
-    return results;
+    report(split ? asked.map(({ index }) => decisions[index]) : decisions);
+    return decisions.filter((decision) => decision.status === "answered");
   }
   JobsAnswerResolver = Object.freeze({ resolve, decide });
 }

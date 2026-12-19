@@ -126,6 +126,49 @@ test("a segmented email code stays out of application fields and blocks automati
   assert.equal(reader.state().ready, true);
 });
 
+test("Oracle's numbered identity fields are a numeric email challenge, outside the answer pipeline", async (t) => {
+  const h = page(
+    `<main id="main"><h2>Confirm Your Identity</h2>
+    <div aria-label="Verification Code">
+    ${Array.from({ length: 6 }, (_, index) => `<div><input aria-label="Enter verification code digit ${index + 1} of six." required></div>`).join("")}
+    </div><button type="submit">Verify</button></main>`,
+    "https://fixture.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/123/apply/email",
+  );
+  t.after(() => h.close());
+  const reader = h.reader();
+  const read = () => h.w.readEmailVerification(h.doc);
+  const challenge = read();
+  assert.equal(challenge?.length, 6);
+  assert.equal(challenge.numeric, true);
+  assert.equal(reader.state().phase, "email-verification");
+  assert.equal(reader.state({ review: true }).ready, false);
+  assert.equal(reader.scan().length, 0);
+  assert.equal(reader.unrecognized().length, 0);
+
+  let submits = 0;
+  h.doc.querySelector("form").addEventListener("submit", () => submits++);
+  const fill = (code) =>
+    h.w.fillEmailVerification(
+      h.doc,
+      challenge.id,
+      code,
+      h.w.JobsControlFields.writeText,
+      () => true,
+    );
+  assert.match((await fill("ABC123")).error, /6 位数字/);
+  assert(challenge.fields.every((field) => field.value === ""));
+  assert.equal((await fill("012345")).ok, true);
+  assert.equal(challenge.fields.map((field) => field.value).join(""), "012345");
+  assert.equal(submits, 0);
+
+  const first = challenge.fields[0];
+  first.replaceWith(first.cloneNode());
+  assert.notEqual(read().id, challenge.id);
+  assert.match((await fill("654321")).error, /页面已变化/);
+  challenge.group.hidden = true;
+  assert.equal(read(), null);
+});
+
 test('JazzHR "No answer" (value 0) is an empty required answer, not a completed one', async () => {
   const h = page(
     `<label for="resumator-education-value">What's your highest level of education completed? *</label>

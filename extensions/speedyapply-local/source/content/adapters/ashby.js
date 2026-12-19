@@ -1,20 +1,15 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsAshbyControls } from "../../../src/custom/ashby-controls.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { rememberAshbyForm } from "../../../src/custom/receipt-evidence.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsWaitForConfirmation,
-  jobsFindXPath,
-  jobsUploadResume,
-} from "../shared/dom-controls.js";
+import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 async function ashbyRunApplication({
   setMessage: setMessage,
   getProfile: getProfile,
@@ -52,17 +47,13 @@ async function ashbyRunApplication({
           `preceding-sibling::label`,
         ],
       ]);
-      await ashbyTrackApplication(
-        setMessage,
-        jobsLife,
-        Boolean(autofillSettings.saveApplications),
-      );
+      ashbyTrackApplication();
       await JobsAutomatic.advance({
         root: jobsLife.root,
         profile,
         canProceed: () => jobsLife.current(),
         setMessage: setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.ashby.submit,
         fill: (current) => ashbyFillApplication(profile, current),
@@ -155,42 +146,10 @@ async function ashbyFillDisclosures(profile, canProceed = () => true) {
     { canProceed },
   );
 }
-async function ashbyTrackApplication(setMessage, lifecycle, record = true) {
-  const jobsUrl = location.href;
-  const jobTitle = document.querySelector(`h1`)?.textContent || ``;
-  const logo = /** @type {HTMLImageElement} */ (
-    document.querySelector(`a img`)
-  );
-  const companyName =
-    logo?.alt || document.title.split(` @ `).pop()?.trim() || ``;
-  const jobLink =
-    jobsUrl.match(/^(https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[a-f0-9-]+)/)?.[1] ??
-    ``;
-  void jobsReportJobTitle(jobTitle, jobsUrl);
-  if (!record) return;
-  const companyLink =
-    /** @type {HTMLAnchorElement} */ (
-      jobsFindXPath(`//a[contains(@class, 'navLogoLink')]`)
-    )?.href ||
-    (jobsUrl.match(/^(https:\/\/jobs\.ashbyhq\.com\/[^/]+)/)?.[1] ?? ``);
-  jobsWaitForConfirmation("ashby", { signal: lifecycle?.signal }).then(
-    (found) => {
-      if (
-        location.href !== jobsUrl ||
-        (lifecycle && (!found || !lifecycle.canConfirm()))
-      )
-        return;
-      setMessage(null);
-      jobsSaveApplicationRecord({
-        jobsSyncProof: "ats_confirmation",
-        jobTitle,
-        jobLink,
-        companyLink,
-        companyName,
-      });
-    },
-  );
+function ashbyTrackApplication() {
+  void jobsReportJobTitle(rememberAshbyForm(document));
 }
+
 export {
   ashbyRunApplication,
   ashbyFillApplication,

@@ -70,22 +70,25 @@ def test_legacy_source_aliases_delete_and_restore_together(tmp_path):
     assert len(store.search()['jobs'])==2
 
 
-def test_alias_removal_rolls_back_entire_group_if_any_alias_is_protected(tmp_path):
+def test_alias_removal_keeps_existing_personal_submission(tmp_path):
     from test_job_duplicates import legacy_pair, URL as SOURCE
     store=Store(tmp_path/'aliases.db');first,second=legacy_pair(store)
     sync=ExtensionSync(store);device=str(uuid.uuid4());sync.pair(device,EXTENSION_ID)
     with store.connect(True) as c:c.execute("UPDATE applications SET status='submitted' WHERE job_id=?",(second,))
     p={**manual(),'job_url':SOURCE,'website_job_id':first}
-    assert sync.receive(device,p)['state']=='protected'
-    with store.connect() as c:assert c.execute('SELECT count(*) FROM job_screening').fetchone()[0]==0
+    assert sync.receive(device,p)['state']=='removed'
+    with store.connect() as c:
+        assert c.execute('SELECT status FROM applications WHERE job_id=?',(second,)).fetchone()[0]=='submitted'
+        assert c.execute("SELECT count(*) FROM job_screening WHERE state='trash'").fetchone()[0]==2
 
 
 @pytest.mark.parametrize('protection',['submitted','submitted_unconfirmed'])
 def test_manual_delete_preserves_applications_and_active_claims(setup,protection):
     store,sync,device,jid=setup
     with store.connect(True) as c:c.execute("UPDATE applications SET status=?,version=1 WHERE job_id=?",(protection,jid))
-    assert sync.receive(device,manual())['state']=='protected'
-    assert Board(store).list(view='trash')['total']==0
+    assert sync.receive(device,manual())['state']=='removed'
+    assert Board(store).list(view='trash')['total']==1
+    assert store.get_jobs([jid])[0]['status']==protection
 
 
 @pytest.mark.parametrize('status',['in_progress','needs_input','retryable_failure','skipped'])
@@ -95,7 +98,6 @@ def test_owner_can_remove_draft_preserving_history_and_restore_without_resuming(
         c.execute("UPDATE applications SET status=?,version=3,detail='draft history' WHERE job_id=?",(status,jid))
         before=dict(c.execute('SELECT * FROM applications WHERE job_id=?',(jid,)).fetchone())
     assert sync.resolve({'url':URL})['removal']=={'allowed':True,'removed':False}
-    assert sync.receive(device,payload())['state']=='protected'
     p={**manual(),'detail':'Not a suitable role'}
     result=sync.receive(device,p)
     assert result['state']=='removed'
@@ -113,13 +115,16 @@ def test_draft_status_cannot_hide_submission_evidence(setup,column,value):
     store,sync,device,jid=setup
     with store.connect(True) as c:
         c.execute(f"UPDATE applications SET status='in_progress',{column}=? WHERE job_id=?",(value,jid))
-    assert not sync.resolve({'url':URL})['removal']['allowed']
-    assert sync.receive(device,manual())['state']=='protected'
+    assert sync.resolve({'url':URL})['removal']['allowed']
+    assert sync.receive(device,manual())['state']=='removed'
+    with store.connect() as c:
+        assert c.execute(f'SELECT {column} FROM applications WHERE job_id=?',(jid,)).fetchone()[0]==value
 
 
-def test_late_submission_receipt_preserves_manual_removal_and_real_evidence(setup):
+@pytest.mark.parametrize('remove', [manual, payload], ids=['owner-removed', 'automatically-closed'])
+def test_late_submission_receipt_preserves_catalog_removal_and_real_evidence(setup, remove):
     store,sync,device,jid=setup
-    p=manual()
+    p=remove()
     assert sync.receive(device,p)['state']=='removed'
     receipt={k:v for k,v in payload().items() if k not in {'code','quote'}}
     receipt.update(proof='ats_confirmation',job_title='Engineer',company='Acme')
@@ -243,8 +248,9 @@ def test_existing_protections(setup,protection):
     else:
         with store.connect(True) as c:
             c.execute("UPDATE applications SET status=?,version=1 WHERE job_id=?",('submitted' if protection=='submitted' else 'not_started',jid))
-    assert sync.receive(device,payload())['state']=='protected'
-    assert Board(store).list(view='trash')['total']==0
+    kept = protection=='manual'
+    assert sync.receive(device,payload())['state']==('protected' if kept else 'removed')
+    assert Board(store).list(view='trash')['total']==(0 if kept else 1)
 
 
 def test_undo_expiry_device_fencing_and_receipt_integrity(setup):
@@ -283,3 +289,15 @@ def test_existing_http_receipt_endpoint_accepts_remove_and_restore_without_expan
         assert r.status_code==200 and r.json()['state']=='removed'
         assert client.post('/api/extension/events',json=undo(p['event_id']),headers=headers).json()['state']=='restored'
         assert client.get('/api/jobs',headers=headers).status_code==401
+
+
+def test_missing_application_subpage_does_not_close_working_listing(setup):
+    _, sync, device, jid = setup
+    event = {**payload(), 'job_url': URL + '/apply', 'website_job_id': jid}
+    result = sync.receive(device, event)
+    assert result['state'] == 'reported'
+    assert sync.receive(device, event) == result
+    assert not sync.resolve({'url': URL})['removal']['removed']
+    closed = {**event, 'event_id': str(uuid.uuid4()), 'code':'applications_closed',
+              'quote':'This position is no longer accepting applications.'}
+    assert sync.receive(device, closed)['state'] == 'removed'

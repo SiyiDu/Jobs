@@ -65,6 +65,12 @@ export type Profile = {
   "fileSize"?: number;
   [key: string]: any;
 };
+  "transcriptData"?: {
+  "transcriptBase64"?: string;
+  "fileName"?: string;
+  "dateUploaded"?: string;
+  "fileSize"?: number;
+};
   "websiteData": {
   "websites"?: Array<string>;
   "linkedin"?: string;

@@ -323,6 +323,362 @@ test("split and combined ethnicity questions use only their confirmed identity f
   );
 });
 
+test("how a site presents an option does not change which option the Profile fact chooses", () => {
+  const asian = { ethnicity: "Asian", hispanicOrLatino: false };
+  // A list number before the option.
+  assert.equal(
+    pick("gender", { gender: "Male" }, [
+      "1. Woman",
+      "2. Man",
+      "3. Non-Binary",
+      "4. Do Not Wish to Disclose (Candidate ONLY)",
+    ]),
+    "2. Man",
+  );
+  const numbered = [
+    "0 - White (not Hispanic or Latino) (United States of America)",
+    "2 - Asian (Not Hispanic or Latino) (United States of America)",
+    "4 - Hispanic or Latino (United States of America)",
+  ];
+  assert.equal(pick("race", asian, numbered), numbered[1]);
+  assert.equal(
+    pick("race", { ethnicity: "White", hispanicOrLatino: true }, numbered),
+    numbered[2],
+  );
+  // The category's definition printed after it, with or without a separator.
+  const origins =
+    "A person having origins in any of the original peoples of the Far East, Southeast Asia, or the Indian Subcontinent.";
+  for (const labels of [
+    [
+      "White (Not Hispanic or Latino)A person having origins in any of the original peoples of Europe, the Middle East, or North Africa.",
+      "Asian (Not Hispanic or Latino)" + origins,
+      "Two or More Races (Not Hispanic or Latino)All persons who identify with more than one of the above five races.",
+    ],
+    [
+      "White - A person having origins in any of the original peoples of Europe, North Africa, or the Middle East.",
+      "Asian - " + origins,
+      "Hispanic or Latino - A person of Cuban, Mexican, Puerto Rican, South or Central American, or other Spanish culture or origin regardless of race.",
+    ],
+    [
+      "White (Not Hispanic or Latino)(A person having origins in any of the original peoples of Europe, the Middle East, or North Africa.) (United States of America)",
+      "Asian (Not Hispanic or Latino) (" +
+        origins +
+        ") (United States of America)",
+      "I prefer not to disclose. (United States of America)",
+    ],
+  ]) {
+    assert.equal(pick("race", asian, labels), labels[1], labels[1]);
+    assert.equal(
+      pick("race", { ethnicity: "I choose not to disclose" }, labels),
+      /disclose/.test(labels[2]) ? labels[2] : null,
+    );
+  }
+  // The non-Hispanic qualifier in the spellings sites use. It still states a
+  // second identity, so the race alone does not choose it.
+  for (const label of [
+    "Asian (Not Hispanic or Latinx) (United States of America)",
+    "Asian (Not Latinx or Hispanic) (United States of America)",
+    "Asian (Not Hispanic/Latino)",
+    "Asian/No Hispanic Origin (United States of America)",
+  ]) {
+    assert.equal(pick("race", asian, ["White", label]), label, label);
+    assert.equal(
+      pick("race", { ethnicity: "Asian" }, ["White", label]),
+      null,
+      label,
+    );
+  }
+  for (const label of [
+    "Hispanic or Latinx",
+    "Hispanic / Latinx",
+    "Hispanic or Latine",
+    "Hispanic, Latinx, or Spanish origin",
+  ])
+    assert.equal(
+      pick("race", { ethnicity: "White", hispanicOrLatino: true }, [
+        "White",
+        label,
+      ]),
+      label,
+      label,
+    );
+  // A full statement with or without its opening "Yes," / "No,".
+  const disability = [
+    "I have a disability, or have had one in the past",
+    "I do not have a disability and have not had one in the past",
+    "I do not want to answer",
+  ];
+  assert.equal(
+    pick("disability", { disability: true }, disability),
+    disability[0],
+  );
+  assert.equal(
+    pick("disability", { disability: false }, disability),
+    disability[1],
+  );
+  assert.equal(
+    pick("disability", { disability: "undisclosed" }, disability),
+    disability[2],
+  );
+  for (const labels of [
+    [
+      "Yes, I identify as one or more of the classifications of a protected veteran",
+      "No, I am not a protected veteran",
+      "I don't wish to answer",
+    ],
+    ["Yes, I am a veteran", "No, I am not a veteran", "I don't wish to answer"],
+  ]) {
+    assert.equal(pick("veteran", { veteran: false }, labels), labels[1]);
+    assert.equal(
+      pick("veteran", { veteran: "undisclosed" }, labels),
+      labels[2],
+    );
+  }
+  const known = match.pick(
+    ["Yes, I am a veteran", "No, I am not a veteran"],
+    rules.eeoSpec("veteran", { veteran: true }, { knownQuestion: true }),
+  );
+  assert.equal(known?.label, "Yes, I am a veteran");
+  const answer = typedAnswer(rules, "Veteran Status:*", {
+    employmentData: { veteran: false },
+  });
+  assert.equal(
+    rules.select(answer, [
+      "Yes, I am a veteran",
+      "No, I am not a veteran",
+      "I don't wish to answer",
+    ]),
+    "No, I am not a veteran",
+  );
+});
+
+test("presentation never widens an EEO fact", () => {
+  // Military service is a different question from veteran status.
+  for (const labels of [
+    [
+      "Yes, I am either currently serving or have served, in the Armed Forces of the United States of America",
+      "No, I have never served in the U.S. Armed Forces, reserves or national guard",
+    ],
+    ["Protected Veteran", "Veteran (Non-Protected)", "No military service"],
+    [
+      "Yes, I am a veteran, active member or reservist",
+      "No, I am not a veteran, active member or reservist",
+    ],
+  ])
+    assert.equal(pick("veteran", { veteran: false }, labels), null, labels[1]);
+  const asian = { ethnicity: "Asian", hispanicOrLatino: false };
+  for (const labels of [
+    ["Asian - Chinese (United States of America)", "Asian - Other"],
+    ["2 - East Asian", "3 - South Asian"],
+    ["Asian (East, South, and Southeast)", "White"],
+    ["Asian – Not Listed (Not Latinx or Hispanic)", "East Asian"],
+  ])
+    assert.equal(pick("race", asian, labels), null, labels[0]);
+  assert.equal(
+    pick("gender", { gender: "Male" }, ["1. Woman", "2. Transgender Man"]),
+    null,
+  );
+  assert.equal(
+    pick("disability", { disability: false }, [
+      "Yes, I have a disability",
+      "No, I do not wish to say",
+    ]),
+    null,
+  );
+  assert.equal(
+    pick("hispanic", { hispanicOrLatino: false }, [
+      "Yes, Hispanic or Latino",
+      "No, not Hispanic or Latino",
+    ]),
+    "No, not Hispanic or Latino",
+  );
+});
+
+test("a refusal to state the fact is the same choice however the site words it", () => {
+  const undisclosed = { gender: "I choose not to disclose" };
+  for (const refusal of [
+    "I prefer not to say",
+    "Choose not to disclose",
+    "Do Not Wish to Disclose",
+    "Do Not Wish to Provide",
+    "Do not wish to identify (United States of America)",
+    "I elect not to self-identify.",
+    "I do not wish to provide this information",
+    "I choose not to disclose this information (United States of America)",
+    "Declined to State (United States of America)",
+    "Declined to Answer (United States of America)",
+    "Decline to Declare",
+    "I do not wish to respond (United States of America)",
+    "Prefer not to respond",
+    "I prefer not to specify",
+    "I do not wish to share",
+    "Don't Wish To Answer (United States of America)",
+    "Prefer not to self-identify (United States of America)",
+    "I do not wish to disclose my status",
+    "Wish to not disclose",
+    "I do not wish to answer. (United States of America)",
+    "Undeclared",
+    "Unspecified",
+    "Undisclosed",
+  ])
+    assert.equal(
+      pick("gender", undisclosed, ["Female", "Male", refusal]),
+      refusal,
+      refusal,
+    );
+  for (const refusal of [
+    "I decline to self-identify for protected veteran status",
+    "I CHOOSE NOT TO SELF-IDENTIFY MY PROTECTED VETERAN STATUS",
+  ])
+    assert.equal(
+      pick("veteran", { veteran: "undisclosed" }, [
+        "I am not a protected veteran",
+        refusal,
+      ]),
+      refusal,
+    );
+  // Two different refusals in one list stay two options: the usual one wins.
+  assert.equal(
+    pick("gender", undisclosed, [
+      "Male",
+      "I don't wish to answer",
+      "Decline to self-identify",
+    ]),
+    "Decline to self-identify",
+  );
+  // What is declined must be the answer itself.
+  for (const other of [
+    "I prefer to self-describe",
+    "I do not wish to be contacted",
+    "I prefer not to answer by phone",
+    "I wish to answer",
+    "Not listed",
+  ])
+    assert.equal(pick("gender", undisclosed, ["Male", other]), null, other);
+  // A refusal is chosen only for a Profile that declines.
+  assert.equal(
+    pick("gender", {}, ["Male", "Female", "I prefer not to say"]),
+    null,
+  );
+  assert.equal(
+    pick("gender", { gender: "Male" }, ["Female", "I prefer not to say"]),
+    null,
+  );
+});
+
+test("common exact identity labels answer the same way as the type the answer service names", () => {
+  const employmentData = {
+    veteran: false,
+    gender: "Male",
+    ethnicity: "Asian",
+    hispanicOrLatino: false,
+  };
+  const veteran = [
+    "I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF PROTECTED VETERAN LISTED ABOVE",
+    "I IDENTIFY AS A VETERAN, JUST NOT A PROTECTED VETERAN",
+    "I AM NOT A VETERAN",
+    "I DO NOT WISH TO SELF-IDENTIFY",
+  ];
+  const cases = [
+    [
+      "Please select your gender*",
+      "gender",
+      ["Female", "Male", "Not declared"],
+      "Male",
+    ],
+    [
+      "Please select your race",
+      "ethnicity",
+      [
+        "Asian (Not Hispanic or Latino) (United States of America)",
+        "Hispanic or Latino (United States of America)",
+        "White (Not Hispanic or Latino) (United States of America)",
+      ],
+      "Asian (Not Hispanic or Latino) (United States of America)",
+    ],
+    [
+      "Race/Ethnicity",
+      "ethnicity",
+      [
+        "Decline to answer",
+        "Hispanic or Latino",
+        "White, not Hispanic or Latino",
+        "Asian, not Hispanic or Latino",
+      ],
+      "Asian, not Hispanic or Latino",
+    ],
+    ["Hispanic or Latino?", "hispanic", ["Yes", "No"], "No"],
+    ["Are you Hispanic or Latino?", "hispanic", ["Yes", "No"], "No"],
+    [
+      "Are you Hispanic/Latino?",
+      "hispanic",
+      ["Yes", "No", "Decline To Self Identify"],
+      "No",
+    ],
+    [
+      "Please select your veteran status.",
+      "veteran",
+      veteran,
+      "I AM NOT A VETERAN",
+    ],
+    ["Protected Veteran", "protected_veteran", veteran, "I AM NOT A VETERAN"],
+  ];
+  for (const [question, questionType, options, expected] of cases) {
+    const context = { options, inputType: "select-one" };
+    const byLabel = rules.resolve(question, { employmentData }, context),
+      byType = rules.resolve(
+        question,
+        { employmentData },
+        { ...context, questionType },
+      );
+    assert.equal(rules.select(byLabel, options), expected, question);
+    assert.equal(rules.select(byType, options), expected, question);
+    assert.equal(byLabel.field, byType.field, question);
+    assert.equal(byLabel.topic, byType.topic, question);
+    // A sentence beside the label can change what is asked; the answer
+    // service reads it and names the question.
+    assert.equal(
+      rules.classify(question, {
+        ...context,
+        description: "Answer for the country where you will work.",
+      }),
+      null,
+      question,
+    );
+  }
+  // A protected-veteran classification stays the person's own choice.
+  assert.equal(
+    rules.select(
+      rules.resolve(
+        "Protected Veteran",
+        { employmentData: { veteran: true } },
+        { options: veteran },
+      ),
+      veteran,
+    ),
+    null,
+  );
+  assert.equal(
+    rules.select(
+      rules.resolve(
+        "Please select your veteran status",
+        { employmentData: { veteran: "undisclosed" } },
+        { options: veteran },
+      ),
+      veteran,
+    ),
+    "I DO NOT WISH TO SELF-IDENTIFY",
+  );
+  // Only the exact label: more words make another question.
+  for (const question of [
+    "Please select your spouse's veteran status",
+    "Please select your gender pronouns",
+    "Protected veteran category",
+    "Hispanic or Latino community involvement",
+  ])
+    assert.equal(rules.classify(question), null, question);
+});
+
 test("the shared entrance chooses a radio option by its label (Ashby, Lever)", async () => {
   const dom = new JSDOM(
     `<form>

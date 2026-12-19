@@ -66,8 +66,7 @@ recent graduates (new grad, new college grad, recent graduate, university or
 campus hire, early career, entry-level, a graduating class or year); junior is a
 title naming junior, Jr., associate or level I or 1. The stored answer keeps the
 model's confidence. An early-career level (intern, new_grad) counts at any
-confidence: a wrong one only lifts a role the owner still reviews, while a
-missed one sinks a good role to tier 3. Every other level counts only at or
+confidence. Every other level counts only at or
 above `title_levels.THRESHOLD`, so a less confident senior answer gives no
 caution. A title not yet judged or refused has no level. Ranking never reads
 title wording. Changing the judgment's
@@ -82,15 +81,12 @@ data_engineering, qa_ops_support, hardware, unknown), each described by the work
 it covers. Software engineers and developers at trading or quantitative firms are
 software; quantitative researchers and traders are quant. The answers are stored
 in `decisions` (judgment `role_family`); the board index keeps each role's
-distinct source titles in `board_source_titles`. The board query makes a role
-software when any of its source titles is judged most likely software, at any
-confidence: a wrong software reading only lifts a role the owner still reviews,
-while a missed one sinks to tier 3. Otherwise the role has the family its
-confident source titles name: those judged with at least
-`title_families.THRESHOLD` (0.7) confidence into a family other than unknown.
-Titles not yet judged, refused or judged unknown abstain. Confident titles that
-name different families, or no confident title, leave the role unknown. A deep review's duties (`job_role_family`) come first,
-then this judgment; ranking puts the posting's stated primary work before both.
+distinct source titles in `board_source_titles`. A software judgment counts at
+any confidence. Otherwise a single family reaching `title_families.THRESHOLD`
+(0.7) wins. Conflicting confident titles stay unknown. When no family clears
+the threshold, a leading ML judgment still counts. Unjudged titles, refusals
+and unknown answers abstain. A deep review's duties override the title family.
+Quoted posting facts refine the work. Software infrastructure supporting ML can qualify as development.
 No code reads title wording to decide the work. Changing the judgment's wording
 asks every title again. `deploy/verify_role_families.py --live` compares it with
 `deploy/fixtures/role-families.json`.
@@ -175,7 +171,7 @@ employer, or unknown, is looked up again when another year is loaded; a changed
 judgment asks the model's companies again. Nothing is asked while no year is
 loaded.
 
-Last, it confirms stated sponsorship requirements (`posting_requirements.py`).
+Next it confirms stated sponsorship requirements (`posting_requirements.py`).
 Each stored no_sponsorship or citizen_or_clearance quote is asked once, on its
 own, whether it states a hiring requirement that rules out a candidate who needs
 visa sponsorship: no sponsorship now or in the future, authorization required now
@@ -208,51 +204,43 @@ is removed and the rule's earlier removals are reopened for screening.
 removal would delete now: each role's job ID, kind, company, title, posting URL,
 reason, quote, confirmation and confidence, with `would_remove` and the counts.
 
-`job_priority.py` assigns three tiers with the same rules for full-time roles and
-internships. Clearly early-career means an internship, a title judged intern or
-new_grad, or a quoted early-career posting statement. Software work is the
-posting's primary work when stated, otherwise the role family above. A target
-company is one whose fintech_payments, consumer_internet, quant_trading and
-ai_products_infrastructure probabilities add up to at least
-`company_directions.TARGET_SHARE` (0.3), so a company leaning toward those
-directions counts: past replies cannot tell the few companies between that share
-and one half apart from the targets. The title-level threshold does not apply.
-The board shows the chosen category.
+Finally, `role_scope.py` asks Decisions two independent questions per distinct title
+and current public posting. A title-only judgment is replaced when a JD arrives.
+The cache uses the title and posting digest, without copying posting text. No
+applicant information or historical outcomes are sent. The two questions cover
 
-- Tier 1: clearly early-career software work at a target company.
-- Tier 2: clearly early-career software work at any other company, including
-  unknown or unjudged ones.
-- Tier 3: every other role kept on the board, including a title judged junior
-  (no junior, associate or level I title answered a past application) and a role
-  with a caution:
-  a quoted no-sponsorship, citizenship or clearance requirement not confirmed
-  for deletion; 3 or more
-  full-time years on the bachelor's path; a full-time title judged senior; data
-  engineering; or a full-time maximum, stated per year or per month, below
-  `SALARY_FLOOR` a year. Each caution is shown with its quote.
+- Development requirements. General development accepts normal CS knowledge and
+  programming projects. Specialized development requires prior expertise. Named
+  tools, a team name and preferences alone do not imply specialization.
+  Cited research as the main duty overrides a conflicting development label
+  in both the ranking and the displayed classification.
+- Hiring scope. A shared intake or later team match is pooled. A specific hiring
+  team is team-specific. Unclear scope stays unknown. This never affects rank.
 
-Within a tier, roles at a company whose H-1B lookup found no approved petition in
-the `h1b_records.WINDOW` (3) most recent loaded fiscal years, or no filed
-employer at all, come after the others. The 14 past applications that reached an
-assessment or interview went to 13 companies, all with approved petitions; no
-application to a company without one replied (11/2026: 0 of about 300, once
-Headlands and Expedia, filed as Headlands Tech Organization and Expedia Inc,
-count as sponsors). The order never changes a tier, so a legal name the lookup
-misses costs a role only its place within the tier. A company not looked up yet
-or unknown keeps its place. Within each part, roles at a company with
-`CROWDED_COMPANY` (3) or more application records dated in the last
-`RECENT_DAYS` (30) come after the others; then newest first. An application
-counts for the company named on its record and for its board job's company, both
-by the normalized company key. Every pending row shows
-that count when it is above zero.
+`job_priority.py` orders one waiting list. Ranking never removes a role.
 
-Ranking itself never deletes. The owner's one-click keep sets `manual_keep`, and the role
-then ranks without cautions. Roles already started or applied to are not moved:
-they keep the tier they have without cautions, and their detail still lists them.
+1. Campus software development in consumer internet, enterprise software, AI
+   products and infrastructure, banking, fintech/payments or quantitative trading,
+   plus general campus development across all industries. Use the company's
+   selected category. Campus evidence comes from the internship feed, an intern
+   or new_grad title judgment, or a stated early-career opening. Junior alone is
+   insufficient, as is early-career wording on a mid-level role requiring experience.
+2. Other development roles, ML and data engineering, or unclear work. Missing
+   scope uses the available duty or title-family evidence without a general bonus.
+3. Research, unrelated work and roles with eligibility cautions. These cover
+   sponsorship, citizenship or clearance restrictions, senior titles and more
+   than two years of full-time experience on the bachelor's path for full-time
+   roles. Manual keeps ignore cautions. Started roles retain their uncautioned
+   rank. Salary is display-only.
 
-When an application first starts or its record is first created, the role's
-tier, reasons, company direction and H-1B record as ranked for the waiting list
-are stored once on the application (`applications.ranking_snapshot`) and never rewritten.
-Records from before this change and records for postings not on the board keep
-it empty. The website's application records and `list_application_states` return
-it as `ranking_snapshot`.
+General development comes first within each tier. Then come sponsorship history, recent applications,
+optional web location preference, discovery time (newest first) and job ID.
+The native schedule uses the same default order and pages by that key.
+The `added_since` filter uses discovery time.
+
+`view=week` and the first native page with `weekly=true` summarize seven rolling
+days by kind, before personal filters. Each board ID has one destination.
+Analysis status and source combinations describe only waiting jobs. The first
+application snapshot keeps its original tier and policy. The 14/30-day rates
+use recorded tiers for applications with a full observation window and timed
+advancement if any. Automatic assessments do not count.

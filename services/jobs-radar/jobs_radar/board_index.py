@@ -80,8 +80,6 @@ def refresh(c):
     ids = [r[0] for r in c.execute('SELECT job_id FROM board_refresh WHERE due<=?', (now,))]
     if not ids:
         return
-    c.execute('''INSERT OR IGNORE INTO stream_starts
-        SELECT stream,MIN(first_seen) FROM observations GROUP BY stream''')
     starts = dict(c.execute('SELECT stream,first_seen FROM stream_starts').fetchall())
     for offset in range(0, len(ids), 250):
         batch = ids[offset:offset + 250]
@@ -93,6 +91,14 @@ def refresh(c):
                 FROM observations o LEFT JOIN search_index s USING(stream,source_id)
                 WHERE o.job_id IN ({marks}) ORDER BY o.stream,o.source_id''', batch):
             grouped[row['job_id']].append(dict(row))
+            # First discovery is immutable. Only the first affected job of a
+            # new stream needs the minimum across that stream's full snapshot.
+            # A title edit must not read every observation under the write lock.
+            stream = row['stream']
+            if stream not in starts:
+                starts[stream] = c.execute('SELECT MIN(first_seen) FROM observations WHERE stream=?',
+                                          (stream,)).fetchone()[0]
+                c.execute('INSERT INTO stream_starts VALUES(?,?)', (stream, starts[stream]))
         for jid, observations in grouped.items():
             c.execute('DELETE FROM board_jobs WHERE job_id=?', (jid,))
             c.execute('DELETE FROM board_source_companies WHERE job_id=?', (jid,))

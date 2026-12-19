@@ -266,6 +266,9 @@ def test_prune_retired_simplify_preserves_history_and_shared_jobs(tmp_path, scop
     assert {j['id'] for j in reopened.search(active_only=False)['jobs']} == {
         stable_id(identity('https://example.com/keep')), stable_id(identity('https://example.com/shared'))}
     assert reopened.progress()['counts']['needs_input'] == before['counts']['needs_input']
+    # A returning, unchanged source still needs its pruned index entry.
+    reopened.ingest('simplify:newgrad', records, 'reappeared')
+    assert len(reopened.search(sources=['simplify'])['jobs']) == len(records)
 
 
 def vansh_row(now, key='a', **change):
@@ -301,7 +304,8 @@ def test_vansh_go_links_resolve_once_and_dedupe_with_simplify(tmp_path):
     stream = next(s for s in configured_streams(2027) if s.id == 'vanshb03:internship')
     ats = 'https://jobs.lever.co/acme/11111111-2222-3333-4444-555555555555'
     rows = sources.vansh_rows(stream, [vansh_row(now, 'a'), vansh_row(now, 'b'),
-                                       vansh_row(now, 'c', url='https://jobs.ashbyhq.com/acme/12345678-aaaa-bbbb-cccc-1234567890ab')])
+                                       vansh_row(now, 'c', url='https://jobs.ashbyhq.com/acme/12345678-aaaa-bbbb-cccc-1234567890ab'),
+                                       vansh_row(now, 'd', url='https://go.vansh.nyc/a')])
     asked = []
     def handler(request):
         asked.append(str(request.url))
@@ -314,7 +318,7 @@ def test_vansh_go_links_resolve_once_and_dedupe_with_simplify(tmp_path):
             return await sources.resolve_go_links(client, [dict(r) for r in rows], known)
     resolved = asyncio.run(run({}))
     # An unresolved link waits for the next run; direct ATS links need no request.
-    assert [r['source_id'] for r in resolved] == ['a', 'c'] and resolved[0]['apply_url'] == ats
+    assert [r['source_id'] for r in resolved] == ['a', 'c', 'd'] and resolved[0]['apply_url'] == resolved[-1]['apply_url'] == ats
     assert sorted(asked) == ['https://go.vansh.nyc/a', 'https://go.vansh.nyc/b']
     store = Store(tmp_path / 'jobs.sqlite')
     store.ingest('simplify:internship', [{**observation(url=ats), 'kind': 'internship'}], 'simplify', scoped_only=True)
@@ -325,7 +329,8 @@ def test_vansh_go_links_resolve_once_and_dedupe_with_simplify(tmp_path):
     assert jobs[(stream.id, 'a')] == jobs[('simplify:internship', 'source1')]
     assert len(set(jobs.values())) == 2
     asked.clear()
-    assert [r['source_id'] for r in asyncio.run(run(sources.known_go_links(store, stream.id)))] == ['a', 'c']
+    _, links = sources.vansh_history(store, stream.id)
+    assert [r['source_id'] for r in asyncio.run(run(links))] == ['a', 'c', 'd']
     assert asked == ['https://go.vansh.nyc/b']
 
 
@@ -416,12 +421,10 @@ def test_failed_parallel_feed_keeps_its_old_snapshot_and_other_feeds_advance(mon
         if stream == streams[failure_index]:
             raise ValueError('synthetic unavailable feed')
         return rows(stream, 'new')
-    async def offline(*args):
-        return []
+    async def offline(*args, **kwargs):
+        pytest.fail('synthetic feeds have no public posting endpoints')
     monkeypatch.setattr(sources, 'fetch_stream', fetch)
-    monkeypatch.setattr('jobs_radar.cross_platform_identity.check_redirects', offline)
-    monkeypatch.setattr('jobs_radar.workday_identity.refresh', offline)
-    monkeypatch.setattr('jobs_radar.public_posting_identity.refresh', offline)
+    monkeypatch.setattr(httpx.AsyncClient, 'send', offline)
     commits = []
     ingest = store.ingest
     def save(stream, *args, **kwargs):

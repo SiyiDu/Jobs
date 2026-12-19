@@ -107,10 +107,15 @@ async def check_redirects(store, client, rows):
     by_scope = {}
     url_scopes = {}
     with store.connect(read_only=True) as c:
-        prior = c.execute('''SELECT DISTINCT b.kind,b.company_key,json_extract(o.payload,'$.apply_url')
-            FROM board_jobs b JOIN observations o ON o.job_id=b.job_id
+        # Restrict the indexed lookup before reading observation JSON. The
+        # same employer may have many roles but only one incoming scope.
+        prior = c.execute('''SELECT b.kind,b.company_key,json_extract(o.payload,'$.apply_url')
+            FROM json_each(?) i CROSS JOIN board_jobs b
+            ON b.kind=json_extract(i.value,'$[0]') AND b.company_key=json_extract(i.value,'$[1]')
+            JOIN observations o ON o.job_id=b.job_id
             JOIN applications a ON a.job_id=b.job_id
-            WHERE (o.present=1 AND b.active=1) OR a.attempted_at IS NOT NULL OR a.confirmed_at IS NOT NULL''')
+            WHERE (o.present=1 AND b.active=1) OR a.attempted_at IS NOT NULL OR a.confirmed_at IS NOT NULL''',
+            (json.dumps(list(scopes)),))
         candidates = set(incoming)
         for kind, company, url in prior:
             if (kind, company) in scopes and (t := endpoint(url)):

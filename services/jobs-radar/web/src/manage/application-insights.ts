@@ -2,6 +2,9 @@ import type { Application } from "./model";
 const day = 86400000;
 export function applicationInsights(rows: Application[], now = Date.now()) {
   const waiting = [0, 0, 0, 0];
+  const windows = [14,30].map(days => ({ days, rates: [1,2,3].map(() => ({
+    count: 0, advanced: 0,
+  })) }));
   const sources = new Map<
     string,
     { source: string; count: number; advanced: number; waiting: number }
@@ -27,6 +30,19 @@ export function applicationInsights(rows: Application[], now = Date.now()) {
     const applied = +new Date(row.date);
     if (Number.isFinite(applied) && applied <= now) {
       dated++;
+      // Keep the tier recorded at application time. Untimed outcomes stay unknown.
+      const score = row.ranking_snapshot;
+      const first = (p?.first_advanced_at ?? NaN) * 1000;
+      if (score?.tier && (!progressed || (first >= applied && first <= now))) {
+        for (const { days, rates } of windows) {
+          const end = applied + days * day;
+          if (end > now) continue;
+          const bucket = rates[score.tier - 1];
+          if (!bucket) continue;
+          bucket.count++;
+          if (progressed && first <= end) bucket.advanced++;
+        }
+      }
       earliest = Math.min(earliest, applied);
       latest = Math.max(latest, applied);
       if (awaiting) {
@@ -53,6 +69,7 @@ export function applicationInsights(rows: Application[], now = Date.now()) {
   }
   return {
     count: rows.length,
+    windows,
     advanced,
     waiting,
     dated,

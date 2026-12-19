@@ -2,18 +2,11 @@
 // and original writer with hidden/focus-unavailable scheduling; no real ATS.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readWithDependencies } from "../tests/helpers/runtime-source.mjs";
+import { readCustomModules } from "../tests/helpers/runtime-source.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.argv[2] || "playwright-core");
 const source = (
-  await Promise.all(
-    ["control-fields", "workday-controls", "ai-review"].map((name) =>
-      readWithDependencies(
-        new URL(`../src/custom/${name}.js`, import.meta.url),
-        "utf8",
-      ),
-    ),
-  )
+  await readCustomModules(["control-fields", "workday-controls", "ai-review"])
 ).join("\n");
 const browser = await chromium.launch({
   executablePath: process.argv[3],

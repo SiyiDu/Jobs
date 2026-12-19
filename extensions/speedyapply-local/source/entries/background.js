@@ -24,7 +24,6 @@ import { initializeEventLogBackground } from "../../src/custom/event-log-backgro
 import { initializeCorpusBackground } from "../../src/custom/corpus-background.js";
 import { initializeControlBackground } from "../../src/custom/control-background.js";
 import { initializeDiagnosticsBackground } from "../../src/custom/diagnostics-background.js";
-import { initializeRemovalBackground } from "../../src/custom/removal-background.js";
 import { initializeSubmissionBackground } from "../../src/custom/submission-background.js";
 import { initializeConsoleBackground } from "../../src/custom/console-background.js";
 import "../../source/background-api.js";
@@ -56,7 +55,6 @@ initializeCorpusBackground();
 initializeControlBackground();
 import "../../src/custom/reconnect-background.js";
 initializeDiagnosticsBackground();
-initializeRemovalBackground();
 initializeSubmissionBackground();
 initializeAutoCloseBackground();
 initializeConsoleBackground();

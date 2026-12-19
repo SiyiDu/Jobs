@@ -1,8 +1,80 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { legacySelectFixture as fixture } from "./helpers/legacy-select-fixtures.mjs";
 const plain = (value) => JSON.parse(JSON.stringify(value));
+test("an exact highlighted suggestion is still a draft until the combobox commits it", async (t) => {
+  const label = "Boston, Massachusetts, United States";
+  const f = fixture("ashby", { options: [label], committed: false });
+  t.after(() => f.close());
+  f.input.addEventListener("input", () => {
+    const option = f.doc.querySelector('[role="option"]');
+    option.setAttribute("aria-selected", "true");
+  });
+  const result = await withFixtureClock(f.window, () =>
+    chooseAnswer(f.input, label),
+  );
+  assert.equal(result === null, true, "the click did not close the list");
+  assert.equal(f.reader.scan()[0].public.filled, false);
+  f.doc.getElementById("location-options").remove();
+  f.input.setAttribute("aria-expanded", "false");
+  assert.equal(f.reader.scan()[0].public.filled, false);
+});
+
+test("a late exact match in a background tab is clicked even when already highlighted", async (t) => {
+  const label = "Boston, Massachusetts, United States";
+  const f = fixture("ashby", { options: [] });
+  t.after(() => f.close());
+  let clicks = 0;
+  f.input.addEventListener("input", () => {
+    f.window.setTimeout(() => {
+      const list = f.doc.getElementById("location-options");
+      const option = f.doc.createElement("div");
+      option.textContent = label;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "true");
+      option.onclick = () => {
+        clicks++;
+        f.input.setAttribute("aria-expanded", "false");
+        list.remove();
+      };
+      list.append(option);
+      assert.equal(f.reader.scan()[0].public.filled, false);
+    }, 4200);
+  });
+  const result = await withFixtureClock(f.window, () =>
+    chooseAnswer(f.input, label),
+  );
+  assert.equal(result === f.input, true);
+  assert.equal(clicks, 1);
+  assert.equal(f.controls.value(f.input), label);
+});
+
+test("a background search waits for actionable ARIA options past the initial loading row", async (t) => {
+  const f = fixture("ashby", { options: [] });
+  t.after(() => f.close());
+  let clicks = 0;
+  f.input.addEventListener("input", () => {
+    const list = f.doc.getElementById("location-options");
+    list.innerHTML = '<div role="option" aria-disabled="true">Loading</div>';
+    f.window.setTimeout(() => {
+      list.innerHTML = '<li role="option">California</li>';
+      list.firstChild.onclick = () => {
+        clicks++;
+        f.input.value = "California";
+        f.input.setAttribute("aria-expanded", "false");
+        list.remove();
+      };
+    }, 4200);
+  });
+  const result = await withFixtureClock(f.window, () =>
+    chooseAnswer(f.input, "California"),
+  );
+  assert.equal(result, f.input);
+  assert.equal(clicks, 1);
+  assert.equal(f.controls.value(f.input), "California");
+});
 // Every widget kind the legacy-select component reads.
 const kinds = [
   "pinpoint",

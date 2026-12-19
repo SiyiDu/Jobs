@@ -633,3 +633,114 @@ test("Avature reads a description-only radio prompt and holds for a visible step
   error.hidden = true;
   assert.equal(f.reader.state().ready, true);
 });
+
+test("Avature's final application step uses autoSubmit independently of autoNext", async (t) => {
+  const f = fixture(t, '<button type="submit">Submit application</button>');
+  f.w.history.replaceState({}, "", "/en_US/careers/JobApplication?jobId=67115");
+  const actions = [];
+  f.w.jobsWaitForCssNodes = async () => [f.root];
+  f.w.jobsReportJobTitle = () => {};
+  f.w.JobsAutomatic = {
+    advance: async (options) => actions.push(options.action),
+  };
+  for (const autoSubmit of [false, true]) {
+    await f.w.avatureRunApplication({
+      getProfile: async () => ({}),
+      setMessage() {},
+      autofillSettings: { autoClickNextPage: !autoSubmit, autoSubmit },
+    });
+  }
+  assert.deepEqual(actions, ["fill", "submit"]);
+});
+
+test("Avature folder forms keep the posting and bind distinct employment and current study fields", async (t) => {
+  const site = "https://jobs.siemens.com/en_US/externaljobs/";
+  const form = site + "Register?folderId=123";
+  assert.equal(receiptPosting(form).jobUrl, site + "JobDetail/123");
+  assert.equal(receiptPosting(form + "&folderId=456"), null);
+  assert.equal(receiptPosting(site + "SearchJobs?folderId=123"), null);
+  const yesNo = (label) =>
+    field(
+      label,
+      '<select class="WizardFieldInput"><option value="">Select an option</option><option>Yes</option><option>No</option></select>',
+    );
+  const dataset = (contents) =>
+    `<div class="fieldSpec datasetField"><label class="WizardFieldLabel"></label><fieldset class="datasetField__row">${contents}</fieldset></div>`;
+  const { w, root, doc } = fixture(
+    t,
+    field(
+      "Country / Region of residence",
+      '<select class="WizardFieldInput"><option value="">Select</option><option>United States</option></select>',
+    ) +
+      native("State / Province / County") +
+      dataset(
+        native("Job Title") +
+          native("Company") +
+          field("Description", "<textarea></textarea>") +
+          native("Location") +
+          native("Start Date", "month") +
+          native("End Date", "month") +
+          yesNo("Is current position?"),
+      ) +
+      dataset(
+        native("School") +
+          native("Degree") +
+          native("Major") +
+          native("Start Date", "date") +
+          native("End Date", "date") +
+          yesNo("Is current study?"),
+      ) +
+      '<button class="saveButton WizardButtonPrimary" name="save" type="submit">Continue &gt;</button>',
+  );
+  const profile = {
+    addressData: { country: "US", state: "California" },
+    jobData: [
+      {
+        jobTitle: "Researcher",
+        company: "Fixture",
+        description: "Example work",
+        location: "Boston",
+        startDate: "2024-02",
+        endDate: "2024-05",
+        currentlyWorkHere: false,
+      },
+    ],
+    educationData: [
+      {
+        school: "Example University",
+        degree: "Master of Science",
+        fieldOfStudy: "Physics",
+        startDate: "2025-08-21",
+        currentlyAttending: true,
+        graduationDate: "2099-05",
+      },
+    ],
+  };
+  const book = w.JobsFormPipeline.ledger(root);
+  const result = await w.JobsFormPipeline.within({ root, ledger: book }, () =>
+    w.avatureFillApplication(profile, root),
+  );
+  assert(!result?.hold);
+  const [work, study] = root.querySelectorAll("fieldset");
+  for (const [group, name, expected] of [
+    [root, "Country / Region of residence", "United States"],
+    [root, "State / Province / County", "California"],
+    [work, "Job Title", "Researcher"],
+    [work, "Company", "Fixture"],
+    [work, "Location", "Boston"],
+    [work, "Description", "Example work"],
+    [work, "End Date", "2024-05"],
+    [work, "Is current position?", "No"],
+    [study, "School", "Example University"],
+    [study, "Degree", "Master of Science"],
+    [study, "Major", "Physics"],
+    [study, "Start Date", "2025-08-21"],
+    [study, "End Date", ""],
+    [study, "Is current study?", "Yes"],
+  ])
+    assert.equal(w.avatureField(group, name).value, expected, name);
+  assert.equal(
+    w.JobsPlatformConfig.navigation(doc, "avature", "next"),
+    root.querySelector("button"),
+  );
+});

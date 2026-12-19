@@ -1,7 +1,6 @@
 import { readModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import vm from "node:vm";
 const scripts = await Promise.all(
   [
@@ -85,8 +84,6 @@ function harness(initial = {}, remote = {}, profileById = {}) {
     },
   };
   const c = vm.createContext({
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     chrome: {
       storage: {
         local,
@@ -174,6 +171,7 @@ function harness(initial = {}, remote = {}, profileById = {}) {
       ),
     profiles: c.JobsManagementSync.profiles,
     forProfile: c.JobsManagementSync.forProfile,
+    localArea: local,
     sessionArea: session,
     prune: c.JobsDocumentStore.pruneResponses,
     commit: c.JobsDocumentStore.commit,
@@ -218,27 +216,18 @@ test("profile synchronization prefetches identity metadata without downloading f
 test("a late Profile list or saved-answer sync cannot restore session facts after connection reset", async () => {
   for (const source of ["profiles", "answers"]) {
     const h = harness();
-    let release, started;
-    const held = new Promise((resolve) => {
-      release = resolve;
-    });
-    const called = new Promise((resolve) => {
-      started = resolve;
-    });
-    if (source === "profiles")
-      h.transport.profileRequest = async () => {
-        started();
-        return held;
-      };
-    else
-      h.transport.managementRequest = async () => {
-        started();
-        return held;
-      };
+    const held = Promise.withResolvers(),
+      called = Promise.withResolvers();
+    h.transport[
+      source === "profiles" ? "profileRequest" : "managementRequest"
+    ] = () => {
+      called.resolve();
+      return held.promise;
+    };
     const pending = source === "profiles" ? h.profiles() : h.sync();
-    await called;
+    await called.promise;
     await h.privateSession.clear();
-    release(
+    held.resolve(
       source === "profiles"
         ? [{ id, profileName: "Old connection" }]
         : {
@@ -266,7 +255,13 @@ test("confirmed answers and their baselines are retained only while a Profile ha
       [other]: { value: [saved("Second", "Private second")], revision: 1 },
     },
   );
-  await h.sync();
+  h.session.jobsSessionResumesV1 = { ref: "PRIVATE" };
+  const get = h.sessionArea.get;
+  h.sessionArea.get = (keys) => {
+    assert(keys && !keys.includes("jobsSessionResumesV1"));
+    return get(keys);
+  };
+  assert.equal((await h.sync()).ok, true);
   assert(h.session[key] && h.session[other]);
   delete h.session.profile_1;
   await h.prune();
@@ -340,69 +335,104 @@ test("idle synchronization does not materialize personal answers for inactive Pr
   assert.equal(await h.pending(), false);
 });
 
-test("a tab binding created after an in-flight sync selected its scopes obtains saved answers before filling", async () => {
-  const key = "jobsResponses:" + id;
-  const h = harness(
-    {},
-    {
-      [key]: {
-        value: [saved("question", "Confirmed private answer")],
-        revision: 1,
-      },
-    },
-  );
-  delete h.session.profile_1;
-  delete h.session.profile_2;
-  const originalSet = h.sessionArea.set;
-  let release, reached;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  const barrier = new Promise((resolve) => {
-    reached = resolve;
-  });
-  let first = true;
-  h.sessionArea.set = async (values) => {
-    if (first && values.jobsManagementBaseV1) {
-      first = false;
-      reached();
-      await held;
+async function holdSync(h, method, storage = h.sessionArea) {
+  const target = method === "set" ? storage : h.transport;
+  const original = target[method];
+  const held = Promise.withResolvers(),
+    started = Promise.withResolvers();
+  target[method] = async (...args) => {
+    if (
+      args[0] === "GET" ||
+      args[0].jobsManagementBaseV1 ||
+      args[0].jobsManagementStatus
+    ) {
+      target[method] = original;
+      started.resolve();
+      await held.promise;
     }
-    return originalSet(values);
+    return original(...args);
   };
   const existing = h.sync();
-  await barrier;
-  h.session.profile_4 = { id, profile: {} };
-  const binding = h.forProfile(id);
-  release();
-  await existing;
-  assert.equal((await binding).ok, true);
-  assert.equal(h.session[key][0].response, "Confirmed private answer");
-  assert.equal(h.requests.filter((row) => row.method === "GET").length, 2);
-});
+  await started.promise;
+  return { existing, release: held.resolve };
+}
+
+for (const method of ["managementRequest", "set"])
+  test(`a tab rebound during ${method} obtains only its new Profile's saved answers`, async () => {
+    const key = "jobsResponses:" + id,
+      prior = "jobsResponses:" + intern;
+    const h = harness(
+      {},
+      {
+        [key]: { value: [saved("question", "Current")], revision: 1 },
+        [prior]: { value: [saved("question", "Previous")], revision: 1 },
+      },
+    );
+    delete h.session.profile_1;
+    const { existing, release } = await holdSync(h, method);
+    const stale = h.forProfile(intern);
+    h.session.profile_2 = { id, profile: {} };
+    const binding = h.forProfile(id);
+    release();
+    assert.equal((await existing).hydratedProfiles.length, 0);
+    assert.equal((await stale).ok, false);
+    assert.equal((await binding).ok, true);
+    assert.equal(h.session[key][0].response, "Current");
+    assert.equal(h.session[prior], undefined);
+    assert.equal(h.session.jobsManagementBaseV1[prior], undefined);
+    assert.deepEqual(
+      h.requests
+        .filter((r) => r.method === "GET")
+        .map((r) =>
+          r.selection.keys.filter((k) => k.startsWith("jobsResponses:")),
+        ),
+      [[prior], [key]],
+    );
+  });
+for (const edit of ["reopen", "after commit", "learn", "clear"])
+  test(`during a sync, pruning a Profile is distinct from deleting its answers: ${edit}`, async () => {
+    const key = "jobsResponses:" + id;
+    const original = saved("question", "Existing");
+    const learned = saved("second", "New");
+    const h = harness({}, { [key]: { value: [original], revision: 1 } });
+    await h.sync();
+    const { existing, release } =
+      edit === "after commit"
+        ? await holdSync(h, "set", h.localArea)
+        : await holdSync(h, "managementRequest");
+    if (edit === "clear") {
+      await h.area.set({ [key]: [] });
+    } else {
+      delete h.session.profile_1;
+      await h.prune();
+      assert.equal(h.session[key], undefined);
+      h.session.profile_3 = { id, profile: {} };
+      if (edit === "learn") await h.area.set({ [key]: [learned] });
+    }
+    const joined = h.forProfile(id);
+    release();
+    await existing;
+    assert.equal((await joined).ok, true);
+    const expected =
+      edit === "clear"
+        ? []
+        : edit === "learn"
+          ? [original, learned]
+          : [original];
+    assert.deepEqual(h.session[key], expected);
+    assert.equal((await h.sync()).ok, true);
+    assert.deepEqual(h.server[key].value, expected);
+    assert.equal(
+      h.server[key].revision,
+      edit === "clear" || edit === "learn" ? 2 : 1,
+    );
+  });
+
 // The website saves a setting while a periodic run has already read the server.
 async function websiteSaveDuringSync(message) {
   const h = harness({ settings: { autofillSettings: { autoStart: true } } });
   await h.sync();
-  const originalSet = h.sessionArea.set;
-  let release, reached;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  const barrier = new Promise((resolve) => {
-    reached = resolve;
-  });
-  let first = true;
-  h.sessionArea.set = async (values) => {
-    if (first && values.jobsManagementBaseV1) {
-      first = false;
-      reached();
-      await held;
-    }
-    return originalSet(values);
-  };
-  const existing = h.sync();
-  await barrier;
+  const { existing, release } = await holdSync(h, "set");
   h.server.settings = {
     value: { autofillSettings: { autoStart: false } },
     revision: h.server.settings.revision + 1,

@@ -1,14 +1,32 @@
+import {
+  avatureFolderPage,
+  avaturePipelinePage,
+  avaturePipelineRegisterLink,
+  avatureLoginForm,
+} from "../../src/custom/avature-site.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
 import { jobsBindLifecycle } from "./shared/dom-controls.js";
 import {
   jobsEntryStage,
   jobsOpenApplication,
+  jobsStepControl,
 } from "./shared/application-steps.js";
-import { greenhouseHostedRoot } from "../../src/custom/greenhouse-hosted-form.js";
+import {
+  greenhouseEpicPosting,
+  greenhouseStandaloneRoot,
+  greenhouseHostedRoot,
+} from "../../src/custom/greenhouse-hosted-form.js";
 import {
   avatureCareerApplyLink,
   avatureCareerPosting,
 } from "../../src/custom/receipt-sites.js";
+import { icimsCareerApplyLink } from "../../src/custom/icims-entry.js";
+import {
+  successFactorsApply,
+  successFactorsEmail,
+  successFactorsMenu,
+  successFactorsPosting,
+} from "../../src/custom/successfactors-entry.js";
 import { ultiproPosting } from "../../src/custom/ultipro-account.js";
 import { avatureRunApplication } from "./adapters/avature.js";
 import { adpRunApplication } from "./adapters/adp.js";
@@ -34,10 +52,15 @@ import { leverRunApplication } from "./adapters/lever.js";
 import { oracleRunApplication } from "./adapters/oracle.js";
 import { oracleJobRoute } from "../../src/custom/oracle-site.js";
 import { paylocityRunApplication } from "./adapters/paylocity.js";
+import {
+  radancyPosting,
+  phenomApplication,
+} from "../../src/custom/phenom-entry.js";
 import { phenomRunApplication } from "./adapters/phenom.js";
 import { pinpointRunApplication } from "./adapters/pinpoint.js";
 import {
   pinpointApplyLink,
+  pinpointFormSelector,
   pinpointPosting,
 } from "../../src/custom/pinpoint-site.js";
 import { polymerRunApplication } from "./adapters/polymer.js";
@@ -50,13 +73,36 @@ import { tiktokRunApplication } from "./adapters/tiktok.js";
 import { ultiproRunApplication } from "./adapters/ultipro.js";
 import { workableRunApplication } from "./adapters/workable.js";
 import { workdayRunApplication } from "./adapters/workday.js";
+
+const avaturePipelineChooser = {
+  test: (url) =>
+    avaturePipelinePage(url)?.step === "jobapplication" &&
+    !!document.querySelector(avatureLoginForm),
+};
+
+const icimsCareerApply = {
+  find: "a#link-apply[href]",
+  match: (anchor) => icimsCareerApplyLink(location.href, anchor.href),
+};
+const icimsCareerPage = {
+  test: (url) =>
+    Array.from(document.querySelectorAll(icimsCareerApply.find)).some(
+      (anchor) =>
+        icimsCareerApplyLink(
+          url,
+          /** @type {HTMLAnchorElement} */ (anchor).href,
+        ),
+    ),
+};
+
 function jobsRunAdapter({ id, script, entry = undefined }, options) {
   // Waits and watchers the adapter starts end with its page session, so a
   // paused or restarted application leaves nothing behind that writes later.
   jobsBindLifecycle(options.ctx?.signal);
   if (options.entering) {
     const stage = options.entryStage || jobsEntryStage(entry);
-    if (stage) return jobsOpenApplication(stage, options);
+    if (stage)
+      return jobsOpenApplication(stage, { ...options, jobsAdapterId: id });
     return;
   }
   // The route owns its protocol identity; JavaScript names are only for debugging.
@@ -73,12 +119,43 @@ var jobsAdapterRoutes = [
       followLink: true,
       steps: [
         {
-          find: "a.job-apply[href]",
+          find: 'a.job-apply[href],a[href*="/ApplicationMethods?" i]',
           match: (anchor) => avatureCareerApplyLink(location.href, anchor.href),
         },
       ],
+      continuation: {
+        page: avaturePipelineChooser,
+        form: "form.tpt_wizard",
+        action: "continue-entry",
+        manualPhase: "choose-application-method",
+        steps: [
+          {
+            find: "a#methodButton--later.uploadResumeTriggerLater[href]",
+            match: (link) => {
+              const login = document.querySelector(avatureLoginForm);
+              return (
+                !!login &&
+                !Array.from(login.querySelectorAll("input")).some(
+                  (input) =>
+                    ["text", "email", "password"].includes(input.type) &&
+                    input.value,
+                ) &&
+                !jobsStepControl(
+                  "#manualRegisterMethodsForm #uploadFileResume,#manualRegisterMethodsForm #uploadPasteResume",
+                ) &&
+                avaturePipelineRegisterLink(location.href, link.href)
+              );
+            },
+          },
+        ],
+      },
     },
-    pattern: { test: avatureCareerPosting },
+    pattern: {
+      test: (url) =>
+        avatureCareerPosting(url) ||
+        avaturePipelineChooser.test(url) ||
+        avatureFolderPage(url)?.step === "applicationmethods",
+    },
   },
   {
     id: "workday",
@@ -96,12 +173,22 @@ var jobsAdapterRoutes = [
   {
     id: "greenhouse",
     script: greenhouseRunApplication,
-    selector: greenhouseHostedRoot,
+    selector: greenhouseStandaloneRoot,
     receipt: greenhouseConfirmationJobUrl,
     observeReceipt: greenhouseObserveConfirmation,
-    pattern: RegExp(
-      `^https?://(job-boards|boards)\\.(eu\\.)?greenhouse\\.io/.*`,
-    ),
+    entry: {
+      page: { test: greenhouseEpicPosting },
+      form: greenhouseHostedRoot,
+      frame: 'iframe[src*=".greenhouse.io/embed/job_app"]',
+      steps: [
+        'span.ue-onclick-wrap[role="button"] > button.applyNowButton[type="button"]',
+      ],
+    },
+    pattern: {
+      test: (url) =>
+        /^https?:\/\/(job-boards|boards)\.(eu\.)?greenhouse\.io\//.test(url) ||
+        greenhouseEpicPosting(url),
+    },
   },
   {
     id: "lever",
@@ -120,12 +207,29 @@ var jobsAdapterRoutes = [
     // Career Site Builder can use an employer domain. Click the site's
     // Apply control so its JavaScript can start the candidate workflow.
     selector:
-      'html:has(.jobDisplayShell #job-title) script[src^="/platform/js/j2w/min/j2w.apply.min.js"]',
+      'html:has(.jobDisplayShell #job-title) script[src*="/platform/js/j2w/min/j2w.apply.min.js"]',
     entry: {
-      page: /^https?:\/\/[^/?#]+\/job\/[^/?#]+\/\d+\/?(?:[?#].*)?$/,
+      page: successFactorsPosting,
       steps: [
-        '.jobDisplayShell a.dialogApplyBtn[href^="/talentcommunity/apply/"]',
+        {
+          find: successFactorsMenu.find,
+          // Skip expansion when either copy already offers ordinary Apply.
+          match: (button) =>
+            successFactorsMenu.match(button) &&
+            !jobsStepControl(successFactorsApply),
+        },
+        successFactorsApply,
       ],
+      // Some sites ask to join the talent community before redirecting.
+      // Keep that decision on the posting, outside the account/form pipeline.
+      continuation: {
+        page: {
+          test: (url) =>
+            successFactorsPosting.test(url) &&
+            !!jobsStepControl(successFactorsEmail),
+        },
+        manualPhase: "application-email",
+      },
     },
     pattern: RegExp(
       `^https?://(?:[^/?#]*\\.)?(?:successfactors|sapsf)\\.(?:com|eu)/.*`,
@@ -142,6 +246,11 @@ var jobsAdapterRoutes = [
       steps: [
         "//a[contains(concat(@href,'&'),'?mode=apply&') or contains(concat(@href,'&'),'&mode=apply&') or normalize-space(.)='Apply for this job online']",
       ],
+      alternate: {
+        page: icimsCareerPage,
+        steps: [icimsCareerApply],
+        followLink: true,
+      },
       continuation: {
         page: /^https:\/\/login\.icims\.com\/u\/mfa-webauthn-platform-enrollment\/?(?:[?#].*)?$/,
         action: "continue-entry",
@@ -151,7 +260,11 @@ var jobsAdapterRoutes = [
         ],
       },
     },
-    pattern: RegExp(`^https?://[^/?#]+\\.icims\\.(com|eu)/.*`),
+    pattern: {
+      test: (url) =>
+        /^https?:\/\/[^/?#]+\.icims\.(?:com|eu)\//.test(url) ||
+        icimsCareerPage.test(url),
+    },
   },
   {
     id: "workable",
@@ -254,6 +367,8 @@ var jobsAdapterRoutes = [
       ],
     },
     selector:
+      pinpointFormSelector +
+      "," +
       'a[href*="/postings/"][href$="/applications/new"],a[href^="https://app.pinpointhq.com/auth/"]',
     pattern: {
       test: (url) => {
@@ -336,13 +451,27 @@ var jobsAdapterRoutes = [
   {
     id: "tesla",
     script: teslaRunApplication,
-    // Apply opens the form in a new tab, which continues this application.
     entry: {
       page: /^https:\/\/www\.tesla\.com\/careers\/search\/job\/(?!apply\/)[^/?#]+\/?(?:[?#].*)?$/,
-      steps: ['a[href*="/careers/search/job/apply/"]'],
+      steps: [
+        {
+          find: 'a[href*="/careers/search/job/apply/"]',
+          match(anchor) {
+            const id = location.pathname.match(/(?:\/|-)(\d+)\/?$/)?.[1];
+            return (
+              !!id &&
+              anchor.origin === location.origin &&
+              !anchor.username &&
+              !anchor.password &&
+              anchor.pathname.replace(/\/$/, "") ===
+                "/careers/search/job/apply/" + id
+            );
+          },
+        },
+      ],
     },
     pattern:
-      /^https:\/\/www\.tesla\.com\/careers\/search\/job\/(?:apply\/\d+|(?!apply\/)[^/?#]+\/?(?:[?#].*)?)$/,
+      /^https:\/\/www\.tesla\.com\/careers\/search\/job\/(?:apply\/\d+|(?!apply\/)[^/?#]+)\/?(?:[?#].*)?$/,
   },
   {
     id: "tiktok",
@@ -365,7 +494,9 @@ var jobsAdapterRoutes = [
     entry: {
       page: /^https:\/\/[^/?#]+\/careers\/job\/\d+\/?(?:[?#].*)?$/,
       form: "#apply-form-container form",
-      steps: ['a[href*="/careers/apply?pid="]'],
+      steps: [
+        'a[href*="/careers/apply?pid="],#EFSmartApplyContainer button[data-test-id="apply-button"]',
+      ],
     },
     pattern: RegExp(
       `^https://[a-zA-Z0-9-]+\\.eightfold\\.ai/careers(?:/(?:job/\\d+|apply))?/?(\\?.*)?(#.*)?$`,
@@ -391,9 +522,41 @@ var jobsAdapterRoutes = [
     id: "phenom",
     script: phenomRunApplication,
     selector: `head[data-ph-id]`,
+    pattern: {
+      test: (url) =>
+        !!radancyPosting(url) || phenomApplication(url)?.step === "hvhapply",
+    },
     entry: {
       page: /^https:\/\/[^/?#]+\/[^?#]*\/job\/[^?#]+(?:[?#].*)?$/,
       steps: ['a[data-ph-at-id="apply-link"]'],
+      continuation: {
+        page: { test: (url) => !!radancyPosting(url) },
+        followLink: true,
+        steps: [
+          {
+            find: 'a.job-apply[data-selector-name="job-apply-link"][href]',
+            match(anchor) {
+              const posting = radancyPosting(location.href);
+              return (
+                !!posting &&
+                anchor.dataset.jobId === posting.job &&
+                anchor.dataset.jobOrganizationId === posting.org &&
+                anchor.href ===
+                  document
+                    .querySelector('meta[name="search-job-apply-url"]')
+                    ?.getAttribute("content") &&
+                phenomApplication(anchor.href)?.step === "apply"
+              );
+            },
+          },
+        ],
+      },
+      // The redirected PHFF wizard does not expose the standard Phenom fields.
+      alternate: {
+        page: { test: (url) => phenomApplication(url)?.step === "hvhapply" },
+        manualPhase: "unsupported-fields",
+        steps: [],
+      },
     },
   },
   {

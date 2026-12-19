@@ -25,17 +25,23 @@ export const flowSwitches: SettingSwitch[] = [
     defaultOn: false,
   },
   {
+    key: "autoApproveLongDrafts",
+    label: "AI 开放题免审",
+    description:
+      "单行和多行开放题的 AI 草稿均可免审。内容有改动或明确需要确认时仍会提示。选择题和附件不受影响。",
+    defaultOn: false,
+  },
+  {
     key: "autoSubmit",
     label: "自动提交",
-    description:
-      "表单全部完成后自动提交；未完成的题目和开放题草稿仍要你先处理。",
+    description: "所有必填项和待确认项处理完后自动提交。",
     defaultOn: false,
   },
   {
     key: "autoCloseFinishedPages",
     label: "自动关闭已结束页面",
     description:
-      "从 Jobs 打开的申请确认已投递、或岗位失效处理完成后，提示 5 秒再关闭该标签页；可点「保留此页」。",
+      "从 Jobs 打开的页面，确认投递成功、已投过或岗位失效后立即关闭。新记录先保存在本机，再由后台同步。",
     defaultOn: true,
   },
 ];

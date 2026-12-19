@@ -3,7 +3,7 @@ import { humanVerification } from "./human-verification.js";
 import { readEmailVerification } from "./email-verification.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import { JobsPageActions } from "./page-actions.js";
-import { JobsJobMatch } from "./job-match.js";
+import { JobsAvailability } from "./job-availability.js";
 export var JobsSubmissionGuard;
 let initialized = false;
 export function initializeSubmissionGuard() {
@@ -11,27 +11,35 @@ export function initializeSubmissionGuard() {
   initialized = true;
   let bridge = {},
     disposed = false,
-    removed = false;
-  const lifetime = new AbortController();
-  const allowed = () => !lifetime.signal.aborted;
+    unavailableUrl = "";
+  let lifetime = new AbortController();
+  const allowed = () => {
+    if (!disposed && unavailableUrl && unavailableUrl !== location.href) {
+      unavailableUrl = "";
+      lifetime = new AbortController();
+    }
+    return !lifetime.signal.aborted;
+  };
   const stop = () => {
-    removed = true;
-    lifetime.abort(Error("岗位已移除，操作已停止"));
+    if (unavailableUrl === location.href) return;
+    unavailableUrl = location.href;
+    lifetime.abort(Error("岗位已失效，操作已停止"));
     bridge.cancel?.();
   };
   const guard = (check) => {
+    allowed();
     const signal = lifetime.signal;
     return diagnosticGuard(
       [
         ["page_left", () => !disposed],
-        ["removed", () => !removed],
+        ["removed", () => unavailableUrl !== location.href],
         ["caller_invalid", () => !signal.aborted && (!check || check())],
       ],
       (value) => JobsDiagnostics?.evidence?.(null, value),
     );
   };
   function verify() {
-    if (!allowed()) throw Error("岗位已移除或页面已关闭");
+    if (!allowed()) throw Error("岗位已失效或页面已关闭");
   }
   const visible = (node) => {
     if (
@@ -77,23 +85,15 @@ export function initializeSubmissionGuard() {
     clickValidation = false,
     manualSubmit = false;
   async function beforeNavigate(action, root, target) {
-    const signal = lifetime.signal;
     verify();
+    const signal = lifetime.signal;
     // Returning to a newly mounted step may create a new run in this document.
     // That permits filling/Next, never a second automatic final submission.
     if (action === "submit" && submissionAttempted)
       throw Object.assign(Error("此前提交结果待核实，不能重复自动提交"), {
         code: "submission_pending",
       });
-    const result = await chrome.runtime.sendMessage({
-      type: "jobs:removal-check",
-      url: location.href,
-      final: action === "submit",
-    });
-    if (result?.error) throw Error(result.error);
-    if (typeof result?.data?.removed !== "boolean")
-      throw Error("无法核对岗位移除状态");
-    if (result?.data?.removed) stop();
+    if (JobsAvailability?.unavailable()) stop();
     signal.throwIfAborted();
     if (action === "submit" && !submissionGuard) {
       const reply = await chrome.runtime.sendMessage({
@@ -126,7 +126,8 @@ export function initializeSubmissionGuard() {
     }
   }
   function clickNavigate(action, target) {
-    if (!JobsPageActions.allowed()) return false;
+    if (JobsAvailability?.unavailable()) stop();
+    if (!allowed() || !JobsPageActions.allowed()) return false;
     if (action === "submit" && submissionAttempted) return false;
     clickingSubmit = action === "submit";
     clickValidation = false;
@@ -215,22 +216,6 @@ export function initializeSubmissionGuard() {
     );
   }
 
-  chrome.runtime.onMessage.addListener((message, sender, reply) => {
-    if (
-      message?.type !== "jobs:job-removed" ||
-      sender.id !== chrome.runtime.id ||
-      sender.tab
-    )
-      return;
-    const key = JobsJobMatch.key(location.href);
-    if (
-      message.topMatches ||
-      message.identityKeys?.includes(key) ||
-      JobsJobMatch.same(message.url, location.href)
-    )
-      stop();
-    reply({ ok: true });
-  });
   window.addEventListener(
     "pagehide",
     () => {
@@ -242,6 +227,7 @@ export function initializeSubmissionGuard() {
   );
   JobsSubmissionGuard = Object.freeze({
     allowed,
+    stopUnavailable: stop,
     guard,
     verify,
     beforeNavigate,

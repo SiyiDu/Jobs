@@ -25,6 +25,9 @@ export function updateDraftJournal(current, changes) {
       key: row.key,
       question: row.question,
       answer: row.answer,
+      ...(row.openDraft === true && row.answer.trim()
+        ? { openDraft: true }
+        : {}),
       ...translations,
     });
   }

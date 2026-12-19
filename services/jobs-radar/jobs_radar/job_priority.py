@@ -1,51 +1,36 @@
-"""Rank open roles in three tiers from the title's judged level, the company's
-judged direction and cited posting facts. Full-time and internship roles share
-the rules.
-
-Software work is the posting's stated primary work, else the role's judged
-family; ranking never reads title wording.
-
-- Tier 1: a clearly early-career software role at a company in, or leaning toward,
-  a target direction.
-- Tier 2: a clearly early-career software role at any other company.
-- Tier 3: every other role kept on the board, junior titles among them: no
-  junior, associate or level I title answered a past application.
-
-A caution moves a role to tier 3 and is shown with its quote. Ranking never
-deletes. A role the owner kept is ranked without any caution. A role already
-started keeps its place and still lists its cautions. Within a tier, roles at a
-company without an approved H-1B petition in recent years come last, and within
-each part roles at a company with CROWDED_COMPANY or more applications in the
-last RECENT_DAYS come last.
-"""
+"""One waiting list. Priority affects order only, never membership."""
 import json
 from functools import lru_cache
+from typing import NamedTuple
 
 from . import company_directions
 from .intern_companies import normalize_company
 from .title_levels import EARLY as EARLY_LEVELS, SENIOR as SENIOR_LEVEL
 
-# Annual US dollars. Applies to full-time roles whose posting states a range.
-SALARY_FLOOR = 100_000
 # Full-time experience a bachelor's candidate can be asked for and still apply.
 MAX_YEARS = 2
-ANNUAL = {'year': 1, 'month': 12}
 RECENT_DAYS = 30
 CROWDED_COMPANY = 3
+TIER_WIDTH = 8  # Three binary tie-breaks.
 
 # Posting sponsorship facts that are cautions, with their labels.
 SPONSORSHIP_CAUTIONS = {'no_sponsorship': 'JD 写明不担保', 'citizen_or_clearance': 'JD 要求公民身份或安全许可'}
 
 
+@lru_cache(maxsize=256)
 def parse(facts_text):
     return json.loads(facts_text) if facts_text else {}
 
 
-def early_title(kind, level):
-    return kind == 'internship' or level in EARLY_LEVELS
+def campus(kind, level, facts):
+    if kind == 'internship' or level in EARLY_LEVELS:
+        return True
+    if level == 'mid' and facts.get('min_years'):
+        return False
+    return facts.get('early_career', False)
 
 
-def cautions(kind, title, level, family, facts):
+def cautions(kind, title, level, facts):
     found = []
     # Facts stored under earlier extraction rules may lack a field.
     def add(label, quote): found.append({'label': label, 'quote': quote or ''})
@@ -55,35 +40,67 @@ def cautions(kind, title, level, family, facts):
     if kind == 'newgrad' and years is not None and years > MAX_YEARS:
         add(f'本科路径要求 {years} 年全职经验', facts.get('min_years_quote'))
     if level == SENIOR_LEVEL and kind != 'internship': add('标题是高级岗位', title)
-    if family == 'data_engineering': add('数据工程岗位', facts.get('primary_work_quote') or title)
-    top, periods = facts.get('salary_max'), ANNUAL.get(facts.get('salary_period'))
-    if kind == 'newgrad' and periods and top is not None and top * periods < SALARY_FLOOR:
-        add(f'薪资上限低于 {SALARY_FLOOR // 1000}k', facts.get('salary_quote'))
     return found
 
 
+class Priority(NamedTuple):
+    tier: int
+    reasons: tuple
+    reason: str
+    family: str
+    development: str
+
+    @property
+    def general(self):
+        return self.development == 'general'
+
+
 @lru_cache(maxsize=20000)
-def priority(kind, title, level, role_family, direction, direction_probabilities, kept, started, facts_text):
-    """Return (tier, reasons). `level` is the title's judged level as the board
-    query reads it (title_levels.COLUMN), or None; `role_family` is the role's work from
-    a deep review's duties or its judged titles, or unknown; `direction` and its
-    probabilities are the company's stored judgment, or None. The posting's
-    stated primary work comes first. `title` is only quoted as a reason."""
+def priority(kind, title, level, role_family, direction, kept, started, facts_text, development=None):
     facts = parse(facts_text)
     work = facts.get('primary_work')
     family = work if work and work != 'unknown' else role_family
-    found = () if kept else tuple(cautions(kind, title, level, family, facts))
-    if found and not started: return 3, found
-    if family != 'software': return 3, found
-    if early_title(kind, level) or facts.get('early_career'):
-        return (1 if company_directions.is_target(direction_probabilities) else 2), found
-    return 3, found
+    research = facts.get('primary_work_quote') and facts.get('focus') == 'research'
+    if research:
+        development = 'other'
+    elif development in ('general', 'specialized'):
+        family = 'software'
+    track = development if development in ('adjacent', 'other') else family
+    found = () if kept else tuple(cautions(kind, title, level, facts))
+
+    def result(tier, reason):
+        return Priority(tier, found, reason, family, development or 'unknown')
+
+    if found and not started:
+        return result(3, found[0]['label'])
+    if research:
+        return result(3, '研究为主')
+    if track in ('ai_ml', 'data_engineering', 'adjacent'):
+        return result(2, '机器学习或数据工程')
+    if not track or track == 'unknown':
+        return result(2, '岗位方向待确认')
+    if track != 'software':
+        return result(3, '其他工作方向')
+    if not campus(kind, level, facts):
+        return result(2, '尚无应届或实习依据')
+    if development == 'general':
+        return result(1, '校招通用开发')
+    if direction in company_directions.TARGETS:
+        return result(1, '重点行业校招开发')
+    return result(2, '其他软件开发')
 
 
-def order(tier, recent, no_h1b=False):
-    """Sort key: tier, then roles at a company without an approved H-1B petition
-    (h1b_records) last, and within each, roles at a crowded company last."""
-    return tier * 4 + (2 if no_h1b else 0) + (1 if recent >= CROWDED_COMPANY else 0)
+def ranking(row, started):
+    rank = priority(row['kind'], row['title'], row['title_level'], row['role_family'],
+                    row['company_direction'], row['manual_keep'], started, row['job_facts'], row['development_scope'])
+    return dict(tier=rank.tier, tier_reasons=list(rank.reasons), rank_reason=rank.reason,
+                primary_work=rank.family, general_hire=rank.general, analysis=row['analysis'],
+                development_scope=rank.development, hiring_scope=row['hiring_scope'] or 'unknown')
+
+
+def order(tier, recent, no_h1b=False, general=False):
+    """Lexicographic order for SQLite: tier, general development, H-1B history, crowding."""
+    return tier * TIER_WIDTH + 4 * (not general) + 2 * no_h1b + (recent >= CROWDED_COMPANY)
 
 
 def recent_by_company(c, now):

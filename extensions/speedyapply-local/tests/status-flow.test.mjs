@@ -708,20 +708,29 @@ test("a real ATS validation error after navigation exits the pending phase witho
   }
 });
 
-test("a required upload group blocks automatic submission and manual attachment only updates readiness", async () => {
+test("an unresolved required upload blocks automatic submission and manual attachment only updates readiness", async () => {
   const h = setup(
     '<div role="group" aria-labelledby="document-title"><div id="document-title">Supporting document *</div><label>Attach<input type="file"></label></div>',
   );
   try {
     await h.wrapped.getProfile();
-    await h.run({ action: "submit" });
+    const pending = h.run({ action: "submit" });
+    await until(() => h.requests.length === 1);
+    const [field] = h.requests[0].message.fields;
+    assert.equal(field.type, "textarea");
+    assert.match(field.question, /Supporting document/);
+    h.reply(0, (field) =>
+      confirmedAnswer(field, {
+        fieldId: field.fieldId,
+        kind: "unknown",
+        value: null,
+        reasonZh: "缺少具体文件要求",
+      }),
+    );
+    await pending;
     assert.equal(h.phases.at(-1), "complete-required");
     assert.equal(h.clicks(), 0);
-    assert.equal(
-      h.requests.length,
-      0,
-      "file bytes are not an AI answer request",
-    );
+    assert.equal(h.requests.length, 1);
     const file = h.w.document.querySelector('input[type="file"]');
     Object.defineProperty(file, "files", {
       value: [new h.w.File(["fixture"], "document.pdf")],
@@ -843,26 +852,39 @@ test("synchronous adapter completion can close the submission status", async () 
   }
 });
 
-test("a delayed parent-form callback after AI failure does not retry the same questions", async () => {
-  const h = setup();
-  try {
-    await h.wrapped.getProfile();
-    const task = h.run();
-    await until(() => h.requests.length === 1);
-    h.requests[0].resolve({ error: "Provider unavailable" });
-    await task;
-    assert.equal(h.phases.at(-1), "ai-review");
-    assert.equal(h.w.JobsAIReview.pending(), true);
-    assert(h.w.document.querySelector('[data-jobs-ai-review="needs-input"]'));
-    h.wrapped.setMessage("complete-manually");
-    await delay(30);
-    assert.equal(h.requests.length, 1);
-    assert.equal(h.phases.at(-1), "ai-review");
-    assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
+for (const [response, phase, reason] of [
+  [{ error: "Provider unavailable" }, "plugin-error", "ai_unavailable"],
+  [
+    {
+      error: "等待 Luna 时本页 Profile 已改变",
+      answerFailure: "context_changed",
+    },
+    "profile-unavailable",
+    "changed",
+  ],
+])
+  test(`a delayed parent-form callback preserves ${reason} without retrying or claiming there is an answer to confirm`, async () => {
+    const h = setup();
+    try {
+      await h.wrapped.getProfile();
+      const task = h.run();
+      await until(() => h.requests.length === 1);
+      h.requests[0].resolve(response);
+      await task;
+      assert.equal(h.phases.at(-1), phase);
+      assert.equal(h.metadata.at(-1)?.reason, reason);
+      assert.equal(h.w.JobsAIReview.pending(), true);
+      assert(h.w.document.querySelector('[data-jobs-ai-review="needs-input"]'));
+      h.wrapped.setMessage("complete-manually");
+      await delay(30);
+      assert.equal(h.requests.length, 1);
+      assert.equal(h.phases.at(-1), phase);
+      assert.equal(h.metadata.at(-1)?.reason, reason);
+      assert.equal(h.clicks(), 0);
+    } finally {
+      h.close();
+    }
+  });
 
 test("human verification completion and expiration refresh status without continuing or submitting", async () => {
   const h = setup(

@@ -2,25 +2,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { buildPackage } from "./build.mjs";
-import { discardCandidate } from "./package-state.mjs";
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.argv[2] || "playwright-core");
-const root = path.resolve(import.meta.dirname, "..");
-const output = path.resolve(root, "../../work/ui-side-panel");
-await fs.mkdir(output, { recursive: true });
-const stage = await buildPackage();
-const browser = await chromium.launch({
-  executablePath: process.argv[3],
-  headless: true,
-});
-const errors = [];
-try {
-  const page = await browser.newPage({ viewport: { width: 380, height: 900 } });
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.route(/^https?:/, (route) => route.abort());
+import { verifyBrowser } from "./verify-browser.mjs";
+
+await verifyBrowser("ui-side-panel", { width: 380, height: 900 }, verifyPanel);
+
+async function verifyPanel({ page, stage, buildId, output, errors }) {
   await page.addInitScript(() => {
     const listeners = new Set();
     const tabs = new Set();
@@ -206,10 +193,12 @@ try {
       return null;
     };
   });
-  await page.goto(pathToFileURL(path.join(stage.stage, "popup.html")).href);
+  await page.goto(pathToFileURL(path.join(stage, "popup.html")).href);
   await page.getByRole("textbox", { name: "你希望参与哪类项目？" }).waitFor();
   assert.equal(await page.locator(".evidence").count(), 0);
   await page.getByRole("button", { name: "改为全职" }).click();
+  await page.getByRole("button", { name: "改为实习" }).press("Space");
+  await page.getByRole("button", { name: "改为全职" }).waitFor();
   await page
     .getByRole("textbox", { name: "你希望参与哪类项目？" })
     .fill("I would like to work on developer tools.");
@@ -256,7 +245,7 @@ try {
         .getByRole("menuitem", { name: "页面流程" })
         .locator('[data-slot="description"]')
         .textContent(),
-      "自动开始开 · 自动下一页关 · 自动提交关 · 自动关闭开",
+      "自动开始开 · 自动下一页关 · 开放题免审关 · 自动提交关 · 自动关闭开",
     );
     await page.waitForFunction(
       () => !document.querySelector(".popup-menu[data-entering]"),
@@ -300,11 +289,12 @@ try {
     path.join(output, "verification.json"),
     JSON.stringify(
       {
-        buildId: stage.buildId,
+        buildId,
         widths: [320, 380, 520],
         style,
         checks: [
           "HeroUI packaged surface",
+          "Profile switching by pointer and keyboard",
           "draft flushed before confirm",
           "tab switch clears review",
           "responsive no horizontal overflow",
@@ -318,7 +308,4 @@ try {
     ),
   );
   console.log(JSON.stringify({ output, style, errors }));
-} finally {
-  await browser.close();
-  await discardCandidate(root, stage.stage);
 }

@@ -23,6 +23,40 @@ const modules = Object.fromEntries(
     ]),
   ),
 );
+test("an unanswered entry records only the timeout before any form or Profile exists", async (t) => {
+  const page = harness();
+  t.after(page.close);
+  const runtime = page.w.chrome.runtime;
+  const send = runtime.sendMessage;
+  runtime.sendMessage = async (message) => {
+    const reply = await send(message);
+    return message.type === "jobs:event-log" ? { data: { ok: true } } : reply;
+  };
+  const startedAt = page.w.Date.now() - 10000;
+  page.w.JobsDiagnostics.entryTimeout("ashby", startedAt);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    page.sent.map((m) => m.type),
+    ["jobs:event-log"],
+  );
+  const { report } = page.sent[0];
+  assert.equal(report.eventOnly, true);
+  assert.equal(report.startedAt, startedAt);
+  assert.equal(report.ats, "ashby");
+  assert.equal(report.valuePolicy, "values_omitted");
+  assert.equal(report.fields.length, 0);
+  assert.equal(report.events.length, 1);
+  assert.equal(report.events[0].type, "auto_entry_wait_expired");
+  assert.doesNotMatch(JSON.stringify(report), /token|secret|profileName/);
+  await page.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  const form = page.sent.find(
+    (m) => m.type === "jobs:event-log" && m.report.runId !== report.runId,
+  );
+  assert.ok(form, "a later form has an independent run");
+  assert.equal(form.report.events[0].sequence, 1);
+});
+
 function harness(
   html = "<label>Summary<input required></label>",
   {

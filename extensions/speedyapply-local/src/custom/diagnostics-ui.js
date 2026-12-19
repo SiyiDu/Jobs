@@ -129,25 +129,30 @@ function render(row) {
   $("events").replaceChildren(
     ...report.events.map((event) => {
       const li = document.createElement("li");
-      const usage =
-        event.answerUsage ||
-        historyEventMetrics(event.type, event.detail).answerUsage;
-      const detail = usage
-        ? usage.unavailable
-          ? "回答批次计数不可用"
-          : `缓存命中 ${usage.cacheHits} 题 / 送模型 ${usage.modelFields} 题 / 模型请求 ${usage.modelCalls} 次（含核验）`
-        : event.detail ||
-          event.phase ||
-          (event.field
-            ? JSON.stringify({
-                question: event.field.question,
-                decision: event.field.decision,
-                trace: event.field.trace,
-                status: event.field.status,
-              })
-            : event.trace
-              ? JSON.stringify(event.trace)
-              : "");
+      const metrics = historyEventMetrics(event.type, event.detail);
+      const usage = event.answerUsage || metrics.answerUsage;
+      const timing = event.timing || metrics.timing;
+      const elapsed = (key) =>
+        timing?.[key] == null ? "未观测" : timing[key] + " ms";
+      const detail =
+        event.type === "auto_run_timing"
+          ? `入口到表单 ${elapsed("entryToFormMs")} · 首写 ${elapsed("firstWriteMs")} · 认题 ${elapsed("recognitionMs")} · 总计 ${elapsed("ms")}`
+          : usage
+            ? usage.unavailable
+              ? "回答批次计数不可用"
+              : `缓存命中 ${usage.cacheHits} 题 / 送模型 ${usage.modelFields} 题 / 模型请求 ${usage.modelCalls} 次（含核验）`
+            : event.detail ||
+              event.phase ||
+              (event.field
+                ? JSON.stringify({
+                    question: event.field.question,
+                    decision: event.field.decision,
+                    trace: event.field.trace,
+                    status: event.field.status,
+                  })
+                : event.trace
+                  ? JSON.stringify(event.trace)
+                  : "");
       li.textContent = `${new Date(event.at).toLocaleTimeString()} · ${event.sequence ? "#" + event.sequence + " · " : ""}${event.type}${event.fieldId ? " · " + event.fieldId : ""}${detail ? " · " + detail : ""}${event.evidence ? " · " + JSON.stringify(event.evidence) : ""}`;
       return li;
     }),

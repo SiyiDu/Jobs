@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
+import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 import { readModule } from "./helpers/module-source.mjs";
 
 const sources = await Promise.all(
@@ -126,7 +127,7 @@ test("an already unavailable posting never claims or clicks Apply, even while sy
   sync.reject(Error("offline"));
   await tick();
   await p.present("entry-unavailable");
-  assert.match(p.status().text, /岗位已失效.*未确认移除/s);
+  assert.match(p.status().text, /岗位已失效/);
 });
 
 test("an unavailable notice arriving during the Apply wait stops it before a late control can be clicked", async (t) => {
@@ -168,12 +169,12 @@ test("restore and dismiss remain explicit actions; neither restarts Apply on the
     expires_at: 86400,
   }));
   await p.stable();
-  assert.equal(p.status().canRestore, true);
+  assert.equal(p.status().canRestore, false);
   const act = (action) =>
     p.message({ type: "jobs:status-command", id: p.status().id, action });
-  await act("restore");
+  assert((await act("restore")).error);
   await p.present("entry-unavailable");
-  assert.match(p.status().text, /岗位已恢复/);
+  assert.match(p.status().text, /岗位已失效/);
   await act("dismiss");
   await tick();
   assert.equal(p.status().phase, "idle");
@@ -188,11 +189,11 @@ test("refreshing terminal status reconciles the saved receipt instead of repeati
     expires_at: 86400,
   }));
   await p.stable();
-  assert.match(p.status().text, /待同步移除/);
+  assert.match(p.status().text, /岗位已失效/);
   await p.message({ type: "jobs:status-refresh" });
   await tick();
-  assert.match(p.status().text, /已从列表移除/);
-  assert.equal(p.status().canRestore, true);
+  assert.match(p.status().text, /岗位已失效/);
+  assert.equal(p.status().canRestore, false);
   assert.equal(
     p.sent.filter((m) => m.type === "jobs:availability-observe").length,
     1,
@@ -218,7 +219,7 @@ test("navigation releases the old terminal status and rejects a delayed sync res
     data: { state: "removed" },
   });
   assert.equal(p.status().phase, "preparing");
-  await p.open();
+  await withFixtureClock(p.w, p.open);
   await tick();
   assert.deepEqual(p.counts(), { clicks: 1, restarts: 0, claims: 1 });
   assert.equal(p.status().phase, "entry-opened");
@@ -226,7 +227,7 @@ test("navigation releases the old terminal status and rejects a delayed sync res
 
 test("hidden terminal text does not stop an available posting's Apply", async (t) => {
   const p = await fixture(t, terminal.replace("<h2>", "<h2 hidden>") + apply);
-  await p.open();
+  await withFixtureClock(p.w, p.open);
   await tick();
   assert.deepEqual(p.counts(), { clicks: 1, restarts: 0, claims: 1 });
   assert.equal(p.status().phase, "entry-opened");

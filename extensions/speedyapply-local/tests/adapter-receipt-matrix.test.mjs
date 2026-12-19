@@ -36,12 +36,6 @@ const domReceipts = [
     "https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=fixture&jobId=123",
   ],
   [
-    "ashby",
-    "<h2>Success! Your application was received.</h2>",
-    "https://jobs.ashbyhq.com/fixture/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa/application",
-    "track",
-  ],
-  [
     "bamboohr",
     "<p>Your application has been submitted.</p>",
     "https://fixture.bamboohr.com/careers/123",
@@ -492,3 +486,26 @@ for (const [site, receipt, url, mode = "run", gate = ""] of domReceipts) {
     );
   });
 }
+
+test("Oracle uses the scoped final application button with autoSubmit, independently of Next", async (t) => {
+  for (const autoSubmit of [false, true]) {
+    const h = page(
+      t,
+      "oracle",
+      "https://fixture.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/123/apply",
+      '<main id="main"><div class="input-row"></div><footer class="apply-flow-pagination__buttons"><button type="submit">Submit application</button></footer></main>',
+    );
+    await h.w.oracleRunApplication({
+      ...h.input,
+      autofillSettings: { autoClickNextPage: !autoSubmit, autoSubmit },
+    });
+    await flush();
+    assert.equal(h.advances.length, 1);
+    assert.equal(h.advances[0].action, autoSubmit ? "submit" : "fill");
+    assert.equal(
+      h.advances[0].target,
+      h.w.document.querySelector("footer button"),
+    );
+    assert.equal(h.records.length, 0);
+  }
+});

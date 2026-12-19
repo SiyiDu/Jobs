@@ -8,6 +8,7 @@ from .job_match import job_key
 
 HOST = 'jobs.dover.com'
 LEGACY = 'app.dover.io'
+APP = 'app.dover.com'
 ENDPOINT = 'https://app.dover.com/api/v1/inbound/application-portal-job/'
 UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 LABEL = r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?'
@@ -23,10 +24,10 @@ def neutral(number):
 
 
 def route(url):
-    """Return only one of the three supported public routes, never a redirect target."""
+    """Accept only public application routes, never a redirect parameter."""
     try:
         page = urlsplit(url or '')
-        if page.scheme != 'https' or page.netloc.lower() not in {HOST, LEGACY} or page.fragment:
+        if page.scheme != 'https' or page.netloc.lower() not in {HOST, LEGACY, APP} or page.fragment:
             return None
         raw = job_key(url)
         if page.hostname == LEGACY:
@@ -34,8 +35,9 @@ def route(url):
             if match and raw == encoded(LEGACY, 'exact', f'/apply/job/{match[1]}', '', ''):
                 return raw, match[1]
         else:
-            match = re.fullmatch(rf'/({BRAND})/({UUID})/?', page.path)
-            if match and raw == encoded(HOST, 'path', f'/{match[1]}/{match[2]}'):
+            prefix = '/apply' if page.hostname == APP else ''
+            match = re.fullmatch(rf'{prefix}/({BRAND})/({UUID})/?', page.path)
+            if match and raw == encoded(page.hostname, 'path', f'{prefix}/{match[1]}/{match[2]}'):
                 return raw, match[2]
     except (TypeError, ValueError, AttributeError):
         pass
@@ -61,6 +63,7 @@ def evidence(body, number):
         if len(labels) == 2:
             brands.add(labels[0])
         keys.update(encoded(HOST, 'path', f'/{brand}/{number}') for brand in brands)
+        keys.update(encoded(APP, 'path', f'/apply/{brand}/{number}') for brand in brands)
     return encoded(HOST, 'dover', '@official', job['client_id'], number), keys
 
 
@@ -74,7 +77,7 @@ def number_from_key(raw):
         suffix = parts[4] if official(raw) and len(parts) == 5 else parts[2].rsplit('/', 1)[-1]
         if re.fullmatch(UUID, suffix):
             if official(raw) or (
-                parts[0] in {HOST, LEGACY} and route('https://' + parts[0] + parts[2]) == (raw, suffix)
+                parts[0] in {HOST, LEGACY, APP} and route('https://' + parts[0] + parts[2]) == (raw, suffix)
             ):
                 return suffix
     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
@@ -82,7 +85,8 @@ def number_from_key(raw):
     return None
 
 
-_KEY_FILTER = '''(job_key LIKE '["jobs.dover.com",%' OR job_key LIKE '["app.dover.io","exact","/apply/job/%')'''
+_KEY_FILTER = '''(job_key LIKE '["jobs.dover.com",%' OR job_key LIKE '["app.dover.io","exact","/apply/job/%'
+                 OR job_key LIKE '["app.dover.com","path","/apply/%')'''
 
 
 def attempted(c):

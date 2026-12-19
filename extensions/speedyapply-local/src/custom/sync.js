@@ -6,11 +6,11 @@ import { applicationStorage } from "./application-storage.js";
 import {
   retainedAvailabilityPosting,
   validAvailabilityPosting,
+  workdayLoginPosting,
 } from "./availability-context.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsAvailabilityRules } from "./availability-rules.js";
 import { JobsManagementSync } from "./management-sync.js";
-import { JobsRemovalBackground } from "./removal-background.js";
 import {
   rememberSubmitAttempt,
   readSubmitAttempt,
@@ -107,10 +107,10 @@ export function initializeSync() {
     async function record(application, source) {
       const epoch = JobsPrivateSession.epoch;
       try {
-        if (!source?.url || application.status !== "applied") return;
+        if (!source?.url || application.status !== "applied") return false;
         const page = new URL(source.url),
           url = submissionUrl(application.jobLink);
-        if (!["https:", "http:"].includes(page.protocol)) return;
+        if (!["https:", "http:"].includes(page.protocol)) return false;
         const target = new URL(url);
         const receiptUrl = receiptJobUrl(source.url),
           knownReceipt = !!receiptUrl || !!receiptSite(source.url);
@@ -209,11 +209,11 @@ export function initializeSync() {
           /^[a-f0-9]{64}$/.test(source.resumeSha256 || "")
         )
           payload.resume_sha256 = source.resumeSha256;
-        await serial(async () => {
+        const stored = await serial(async () => {
           JobsPrivateSession.assertCurrent(epoch);
           const state = await read();
           JobsPrivateSession.assertCurrent(epoch);
-          if (state.disabled) return;
+          if (state.disabled) return false;
           const parsedDate = new Date(application.date || Date.now());
           const day = Number.isNaN(parsedDate.valueOf())
             ? new Date().toISOString().slice(0, 10)
@@ -221,7 +221,7 @@ export function initializeSync() {
           const identity = jobKey(url);
           const dedupe = JSON.stringify([identity, day, proof]);
           state.seen ||= {};
-          if (state.seen[dedupe]) return;
+          if (state.seen[dedupe]) return true;
           // Older packages included the heading. A receipt and its click
           // observer often see different headings for the same posting.
           if (
@@ -239,7 +239,7 @@ export function initializeSync() {
               }
             })
           )
-            return;
+            return true;
           if (Number.isInteger(source.tabId)) {
             const binding = /** @type {import('./tab-profiles').TabBinding} */ (
               (
@@ -257,6 +257,7 @@ export function initializeSync() {
             if (Date.now() - at > 90 * 86400000) delete state.seen[key];
           JobsPrivateSession.assertCurrent(epoch);
           await write(state);
+          return true;
         });
         // The receipt's tab attribution is secondary; the saved event stands.
         if (proof === "submit_attempt" && Number.isInteger(source.tabId))
@@ -266,11 +267,13 @@ export function initializeSync() {
             payload.event_id,
           ).catch(() => {});
         void flush();
+        // A downgraded tracker event does not acknowledge a site receipt.
+        return stored && proof === "ats_confirmation";
       } catch (error) {
         throw Error("申请事件未保存：" + String(error.message || error));
       }
     }
-    async function availability(msg, sender) {
+    async function availability(msg, sender, loginPosting = "") {
       await ready;
       if (
         sender.id !== chrome.runtime.id ||
@@ -292,13 +295,14 @@ export function initializeSync() {
         const tab = await chrome.tabs.get(sender.tab.id);
         if (tab.url !== msg.url) throw Error("Invalid page");
       }
-      const url = publicPageUrl(msg.url);
+      const url = loginPosting || publicPageUrl(msg.url);
       if (!url || new URL(url).origin === ORIGIN)
         throw Error("Invalid job URL");
       const applicationKey = "jobsApplicationRun:" + sender.tab.id;
-      const application = (await applicationStorage.get(applicationKey))[
-        applicationKey
-      ];
+      const application =
+        /** @type {import('./application-run').ApplicationRecord | undefined} */ (
+          (await applicationStorage.get(applicationKey))[applicationKey]
+        );
       const postingUrl =
         msg.postingUrl || retainedAvailabilityPosting(url, application);
       const observing = msg.type === "jobs:availability-observe";
@@ -310,6 +314,8 @@ export function initializeSync() {
       )
         throw Error("Invalid terminal posting identity");
       const pageKey = JobsJobMatch.key(url);
+      if (loginPosting && application?.job && application.job !== pageKey)
+        throw Error("登录页与当前申请的岗位不一致");
       const key =
         pageKey ||
         (postingUrl && JobsJobMatch.key(postingUrl)) ||
@@ -331,6 +337,7 @@ export function initializeSync() {
             if (matches.length === 1) row = matches[0];
           }
           return {
+            code: row?.payload.code,
             quote: row?.payload.quote,
             removal_detail: row?.payload.detail || row?.result?.removal_detail,
             ...(row?.undo && row.result?.state === "removed"
@@ -379,12 +386,21 @@ export function initializeSync() {
           (JobsAvailabilityRules?.code(msg.quote) !== msg.code || !msg.code)
         )
           throw Error("Invalid terminal message");
+        // A missing URL and an employer closing the entire posting carry
+        // different evidence, even when they share a normalized posting key.
+        if (
+          !manual &&
+          row?.payload.code === "page_missing" &&
+          msg.code !== "page_missing"
+        )
+          row = null;
         // Explicit owner deletion may follow an undo. In-flight removals keep their ID.
         if (
           manual &&
           row?.result &&
           [
             "restored",
+            "reported",
             "expired",
             "unmatched",
             "protected",
@@ -446,57 +462,8 @@ export function initializeSync() {
         );
       });
       if (msg.type === "jobs:availability-status") return result;
-      if (msg.type === "jobs:availability-delete")
-        await JobsRemovalBackground?.remove?.(url);
       void flush();
       return result;
-    }
-    /** @param {string} url @param {unknown} [identityJobKeys]
-     * identityJobKeys may only come from a fresh authenticated resolve response. */
-    async function removalPending(url, identityJobKeys) {
-      const current = JobsJobMatch.key(url);
-      // Standalone sign-in/root pages have no posting identity yet.
-      if (!current && identityJobKeys === undefined) return false;
-      const keys = identityJobKeys === undefined ? [current] : identityJobKeys;
-      if (
-        !current ||
-        !Array.isArray(keys) ||
-        !keys.length ||
-        keys.length > 64 ||
-        !keys.includes(current) ||
-        new Set(keys).size !== keys.length ||
-        !keys.every((key) => {
-          if (typeof key !== "string" || !key.length || key.length > 4096)
-            return false;
-          try {
-            const parts = JSON.parse(key);
-            return (
-              Array.isArray(parts) &&
-              parts.length >= 3 &&
-              parts.every((part) => typeof part === "string") &&
-              /^[a-z][a-z0-9_]*$/.test(parts[1]) &&
-              new URL("https://" + parts[0]).hostname === parts[0] &&
-              JSON.stringify(parts) === key
-            );
-          } catch {
-            return false;
-          }
-        })
-      )
-        throw Error("岗位身份校验失败，暂不继续");
-      await ready;
-      const state = await serial(read);
-      return JobsJobMatch.storedKeys(state.availability || {}, keys).some(
-        (key) => {
-          const row = state.availability?.[key];
-          return (
-            !!row &&
-            (["removed", "already_removed"].includes(row.result?.state) ||
-              (row.payload.proof === "manual_remove" &&
-                (!row.result || row.result.state === "protected")))
-          );
-        },
-      );
     }
     async function jobAction(msg, sender) {
       if (
@@ -511,7 +478,8 @@ export function initializeSync() {
       if (!tab || tab.url !== msg.url)
         throw Error("页面已变化，请重新打开插件");
       if (!tab.active) throw Error("页面已切换，请重新打开插件");
-      const url = cleanUrl(tab.url);
+      const loginPosting = workdayLoginPosting(tab.url);
+      const url = cleanUrl(loginPosting || tab.url);
       if (new URL(url).origin === ORIGIN || !JobsJobMatch.key(url))
         throw Error("当前页面无法识别岗位");
       const result = await availability(
@@ -524,12 +492,18 @@ export function initializeSync() {
           }[msg.action],
         },
         { id: chrome.runtime.id, tab, frameId: 0, url: tab.url },
+        loginPosting ? url : "",
       );
-      // A rejection cached by an older service is not a permanent UI lock.
-      if (msg.action === "status" && result.state === "protected") {
-        const current = await resolveJob(url);
-        if (current?.removal?.allowed && !current.removal.removed)
-          return { ...result, state: "ready" };
+      if (
+        msg.action === "status" &&
+        ["ready", "protected", "unmatched", "reported"].includes(result.state)
+      ) {
+        const current = await resolveJob(url).catch(() => null);
+        if (current?.state === "unmatched")
+          return { ...result, state: "unmatched" };
+        if (current?.removal?.removed)
+          return { ...result, state: "already_removed" };
+        if (current?.removal?.allowed) return { ...result, state: "ready" };
       }
       return result;
     }
@@ -601,6 +575,7 @@ export function initializeSync() {
             entry.availabilityKey &&
             result?.event_id === entry.payload.event_id &&
             [
+              "reported",
               "removed",
               "already_removed",
               "protected",
@@ -612,7 +587,11 @@ export function initializeSync() {
             ].includes(result.state)
           ) {
             const row = state.availability?.[entry.availabilityKey];
-            if (row) {
+            if (
+              row &&
+              (row.payload.event_id === entry.payload.event_id ||
+                row.undo?.event_id === entry.payload.event_id)
+            ) {
               row.result = result;
               acknowledgedAvailability = row;
             }
@@ -836,8 +815,38 @@ export function initializeSync() {
         throw Error(result?.error || fallback);
       return result;
     }
-    // Profile facts and saved answers must both arrive before a tab can fill.
-    // Retry only reads, within the same connection, on transient failures.
+    // Both Profile GETs and the posting lookup (a POST with a private URL in
+    // the body) are reads. Never retry an action or cross a connection change.
+    async function readJson(path, options, epoch, timeout, retries, decode) {
+      for (let attempt = 0; ; attempt++) {
+        JobsPrivateSession.assertCurrent(epoch);
+        const signal = AbortSignal.timeout(timeout);
+        let response;
+        try {
+          response = await fetch(ORIGIN + path, { ...options, signal });
+          JobsPrivateSession.assertCurrent(epoch);
+          const result = await decode(response);
+          JobsPrivateSession.assertCurrent(epoch);
+          return result;
+        } catch (error) {
+          const transient =
+            response?.ok || !response
+              ? signal.aborted ||
+                ["TimeoutError", "TypeError"].includes(error.name)
+              : [408, 500, 502, 503, 504].includes(response.status);
+          if (
+            attempt >= retries ||
+            !transient ||
+            error.code === "recovery_application_pause"
+          )
+            throw error;
+          JobsPrivateSession.assertCurrent(epoch);
+          await new Promise((resolve) =>
+            setTimeout(resolve, 500 * (attempt + 1) + Math.random() * 250),
+          );
+        }
+      }
+    }
     async function profileJson(path, method, body, token, fallback, epoch) {
       const options = {
         method,
@@ -849,34 +858,14 @@ export function initializeSync() {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
       };
-      for (let attempt = 0; ; attempt++) {
-        JobsPrivateSession.assertCurrent(epoch);
-        const signal = AbortSignal.timeout(20000);
-        let response;
-        try {
-          response = await fetch(ORIGIN + path, { ...options, signal });
-          const result = await profileResult(response, token, fallback, epoch);
-          JobsPrivateSession.assertCurrent(epoch);
-          return result;
-        } catch (error) {
-          const transient =
-            response?.ok || !response
-              ? signal.aborted ||
-                ["TimeoutError", "TypeError"].includes(error.name)
-              : [408, 500, 502, 503, 504].includes(response.status);
-          if (
-            method !== "GET" ||
-            attempt >= 2 ||
-            !transient ||
-            error.code === "recovery_application_pause"
-          )
-            throw error;
-          JobsPrivateSession.assertCurrent(epoch);
-          await new Promise((resolve) =>
-            setTimeout(resolve, 500 * (attempt + 1)),
-          );
-        }
-      }
+      return readJson(
+        path,
+        options,
+        epoch,
+        20000,
+        method === "GET" ? 2 : 0,
+        (response) => profileResult(response, token, fallback, epoch),
+      );
     }
     async function profileRequest(payload) {
       const epoch = JobsPrivateSession.epoch;
@@ -991,10 +980,12 @@ export function initializeSync() {
       );
     }
     async function generateAnswer(payload, retryStoredFailure = true) {
+      const epoch = JobsPrivateSession.epoch;
       await ready;
       const state = await serial(read);
+      JobsPrivateSession.assertCurrent(epoch);
       if (!state.profileToken || state.disabled)
-        throw Error("Luna 未连接 jobs 服务器");
+        throw Error("个人资料连接不可用，请打开 jobs 网站恢复连接");
       const {
         profile: unusedProfile,
         responseContext: unusedLegacyContext,
@@ -1025,6 +1016,7 @@ export function initializeSync() {
         b.toString(16).padStart(2, "0"),
       ).join("");
       const task = await serial(async () => {
+        JobsPrivateSession.assertCurrent(epoch);
         const tasks =
           /** @type {Record<string,import('./sync-types').AnswerTask>} */ (
             (await chrome.storage.session.get("jobsAnswerTasksV1"))
@@ -1040,8 +1032,8 @@ export function initializeSync() {
       });
       const request = async (method) => {
         for (let attempt = 0; ; attempt++) {
-          const epoch = JobsPrivateSession.epoch;
           const active = await serial(read);
+          JobsPrivateSession.assertCurrent(epoch);
           if (active.disabled || active.profileToken !== state.profileToken)
             throw Error("个人资料连接已改变，请重新开始");
           let response;
@@ -1077,6 +1069,7 @@ export function initializeSync() {
           } catch (error) {
             if (attempt >= 2) throw error;
           }
+          JobsPrivateSession.assertCurrent(epoch);
           if (response?.status === 503)
             await checkRecoveryPause(response, epoch);
           // Older servers reject newer request fields before creating an
@@ -1135,6 +1128,7 @@ export function initializeSync() {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         result = await request("GET");
       }
+      JobsPrivateSession.assertCurrent(epoch);
       const interrupted = result.result?.answers?.some(
         (answer) => answer.interruptionReason === "ai_unavailable",
       );
@@ -1203,22 +1197,36 @@ export function initializeSync() {
       return task;
     }
     async function resolveJobRequest(body, token, epoch) {
-      const response = await fetch(ORIGIN + "/api/extension/resolve", {
+      const options = {
         method: "POST",
-        credentials: "omit",
+        credentials: /** @type {const} */ ("omit"),
         headers: {
           "X-Jobs-Protocol": "2",
           "Content-Type": "application/json",
           Authorization: "Bearer " + token,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
-      });
-      JobsPrivateSession.assertCurrent(epoch);
-      await checkRecoveryPause(response, epoch);
-      const result = response.ok ? await response.json() : null;
-      JobsPrivateSession.assertCurrent(epoch);
-      return result;
+      };
+      try {
+        return await readJson(
+          "/api/extension/resolve",
+          options,
+          epoch,
+          8000,
+          1,
+          async (response) => {
+            await checkRecoveryPause(response, epoch);
+            if (!response.ok) throw Error("无法核对岗位和投递记录，请稍后重试");
+            return response.json();
+          },
+        );
+      } catch (error) {
+        if (error.code === "recovery_application_pause") throw error;
+        JobsPrivateSession.assertCurrent(epoch);
+        if (error.name === "TimeoutError")
+          throw Error("岗位匹配超时，暂时无法核对投递记录，请稍后重试");
+        throw error;
+      }
     }
     /** @param {string} url @param {string} title @param {string=} hint
      * @param {(()=>Promise<string|undefined>)=} verify */
@@ -1281,7 +1289,6 @@ export function initializeSync() {
       translateQuestions,
       resolveJob,
       reportJobTitle,
-      removalPending,
       ready,
     };
     chrome.runtime.onMessage.addListener((msg, sender, reply) => {

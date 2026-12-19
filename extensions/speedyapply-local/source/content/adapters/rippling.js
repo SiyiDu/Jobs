@@ -1,3 +1,4 @@
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -39,7 +40,7 @@ async function ripplingRunApplication({
         root: form,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.rippling.submit,
         fill: (current) => ripplingLegacyFillApplication(profile, current),
@@ -104,7 +105,7 @@ async function ripplingRunApplication({
         root: form,
         profile,
         setMessage,
-        action: autofillSettings.autoSubmit ? `submit` : `fill`,
+        action: navigationAction(autofillSettings, "submit"),
         stopBefore: `submit`,
         selector: JobsPlatformConfig.structure.rippling.formSubmit,
         fill: (current) => ripplingFillApplication(profile, current),
@@ -131,11 +132,6 @@ async function ripplingFillApplication(profile, canProceed = () => true) {
         name: "email",
         find: `input[data-input='email']`,
         answer: profile.contactData.email,
-      },
-      {
-        name: "current-company",
-        find: `input[data-input='current_company']`,
-        answer: profile.jobData[0]?.company,
       },
       {
         name: "phone",

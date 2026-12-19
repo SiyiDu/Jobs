@@ -43,6 +43,17 @@ def test_the_catalog_is_one_closed_choice_whose_rules_the_extension_can_read():
             assert reader in {'number', 'date'}, item['id']
 
 
+def test_general_employment_is_local_but_a_qualified_question_cannot_supply_that_fact(tmp_path):
+    store = Store(tmp_path / 'employment.sqlite')
+    questions = ['Do you have a job now?', 'Are you employed by this organization?']
+    fields = [field(str(i), question, 'select-one', options=['Yes', 'No']) for i, question in enumerate(questions)]
+    with provider({questions[0]: ('currently_employed', 0.99), questions[1]: ('employment_condition', 0.98)}) as client:
+        results = question_types.recognize(store, fields, client)
+    assert results['0']['type'] == 'currently_employed' and results['0']['type'] in question_types.RULES
+    assert results['1']['type'] == 'employment_condition' and results['1']['type'] not in question_types.RULES
+    assert question_types.candidates({'currently_employed': 0.7, 'employment_condition': 0.3}) is None
+
+
 def test_each_field_text_is_judged_once_and_shared_by_every_later_page(tmp_path):
     store = Store(tmp_path / 'types.sqlite')
     calls = []

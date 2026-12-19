@@ -48,6 +48,9 @@ def test_the_ranking_is_recorded_when_an_application_first_starts_and_never_rewr
     # Both readers of application records return it.
     record = next(row for row in ApplicationRecords(store).list()['applications'] if row['job_id'] == job['id'])
     assert record['ranking_snapshot'] == saved
+    assert saved['development_scope'] == saved['hiring_scope'] == 'unknown'
+    assert not saved['general_hire'] and saved['policy'] == 'priority-v3' and 'fit_tier' not in saved
+    assert record['submission']['label'] == '本人已确认'
     listed = ApplicationProgress(store).list()['applications']
     assert [row['ranking_snapshot'] for row in listed] == [saved]
 

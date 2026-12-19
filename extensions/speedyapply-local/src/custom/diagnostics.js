@@ -227,27 +227,17 @@ export function initializeDiagnostics() {
         state(node).writeDecisionEvent = state(node).decisionEvent;
         state(node).writeDecision = state(node).decision;
       }
+      const measured = detail && historyEventMetrics(type, detail);
+      const summary = measured?.answerUsage
+        ? JSON.stringify({ ...measured.answerUsage, timing: measured.timing })
+        : ["auto_run_timing", "auto_write_timing"].includes(type)
+          ? JSON.stringify(measured?.timing || {})
+          : clean(detail);
       const event = {
         at: Date.now(),
         type,
         ...(node ? { fieldId: fieldId(node) } : {}),
-        ...(detail
-          ? {
-              detail:
-                type === "auto_answer_batch"
-                  ? JSON.stringify({
-                      ...historyEventMetrics(type, detail).answerUsage,
-                      ...(historyEventMetrics(type, detail).timing
-                        ? { timing: historyEventMetrics(type, detail).timing }
-                        : {}),
-                    })
-                  : ["auto_run_timing", "auto_write_timing"].includes(type)
-                    ? JSON.stringify(
-                        historyEventMetrics(type, detail).timing || {},
-                      )
-                    : clean(detail),
-            }
-          : {}),
+        ...(summary ? { detail: summary } : {}),
         ...extra,
       };
       events.push(journal?.append(event) || event);
@@ -285,6 +275,27 @@ export function initializeDiagnostics() {
         defer: (fn, ms) => view.setTimeout(fn, ms),
         cancel: (id) => view.clearTimeout(id),
       });
+    }
+    // A posting has no form session. Keep its timeout separate even if a
+    // same-document form opens while the worker is acknowledging this event.
+    function entryTimeout(ats, startedAt) {
+      const pageUrl = safeUrl();
+      if (!ats || !pageUrl) return;
+      makeJournal();
+      journal.append(
+        { at: Date.now(), type: "auto_entry_wait_expired" },
+        {
+          schemaVersion: 2,
+          sessionId: crypto.randomUUID(),
+          runId: crypto.randomUUID(),
+          startedAt,
+          build: JobsBuildInfo?.id || "unbuilt",
+          ats,
+          pageUrl,
+          valuePolicy: "values_omitted",
+          verdict: "observation_only",
+        },
+      );
     }
     function evidence(node, value) {
       add("causal_evidence", node, "", {
@@ -1065,6 +1076,7 @@ export function initializeDiagnostics() {
     }
     JobsDiagnostics = Object.freeze({
       start,
+      entryTimeout: (ats, since) => quiet(() => entryTimeout(ats, since)),
       beginRun,
       finishRun: publish,
       phase: (value) => quiet(() => add("phase", null, value)),

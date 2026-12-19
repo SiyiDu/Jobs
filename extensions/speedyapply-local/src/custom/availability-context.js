@@ -1,6 +1,39 @@
 export const greenhouseMissingQuote =
   "Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200.";
 
+// Only the popup's manual actions follow Workday's return path. A login
+// page itself is neither a posting nor evidence that a job has closed.
+export function workdayLoginPosting(value) {
+  const page = new URL(value);
+  if (
+    page.protocol !== "https:" ||
+    page.username ||
+    page.password ||
+    !/(^|\.)myworkday(?:jobs|site)\.com$/.test(page.hostname) ||
+    !/\/login\/?$/i.test(page.pathname)
+  )
+    return "";
+  const redirects = page.searchParams.getAll("redirect");
+  if (redirects.length !== 1 || !redirects[0]) return "";
+  const target = new URL(redirects[0], page.origin);
+  if (
+    target.origin !== page.origin ||
+    target.username ||
+    target.password ||
+    /%2f|%5c/i.test(target.pathname)
+  )
+    return "";
+  // The same host can serve multiple recruiting tenants and career sites.
+  const withoutLocale = (path) =>
+    path.replace(/^\/[a-z]{2}-[a-z]{2}(?=\/)/i, "");
+  const prefix = withoutLocale(page.pathname).replace(/\/login\/?$/i, "");
+  const posting = target.pathname.replace(/\/apply(?:\/[^/]+)?\/?$/i, "");
+  const match = withoutLocale(posting).match(
+    /^(\/(?:recruiting\/[^/]+\/)?[^/]+)\/job\/(?:[^/]+\/)?[^/]+_[a-z0-9-]+\/?$/i,
+  );
+  return match?.[1] === prefix ? target.origin + posting : "";
+}
+
 function isIcimsMissingPage(page) {
   return (
     page.protocol === "https:" &&

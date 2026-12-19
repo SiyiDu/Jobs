@@ -27,46 +27,50 @@ def screen_titles(connection, job_ids=None, now=None):
     """Uses the caller's transaction; preserves applications and permanent tags."""
     now = time.time() if now is None else now
     scope, values = discovery_scope(now)
-    # Only our automatic country exclusions may become pending when fresh
-    # sources add US or unresolved locations. Owner deletions remain permanent.
-    prior_locations = connection.execute("""SELECT q.* FROM job_screening q
-        JOIN applications a ON a.job_id=q.job_id
-        WHERE q.state='trash' AND q.reason IN ('non_us_only','no_sponsorship','citizenship','phd') AND q.manual_keep=0
-        AND a.status='not_started' AND a.version=0
-        AND (SELECT actor FROM audit WHERE job_id=q.job_id AND event='screening'
-             AND json_extract(payload,'$[1]')=q.kind ORDER BY id DESC LIMIT 1)
-            IN ('sync-location-rule','sync-sponsorship-rule','sync-degree-rule','sync-title-rule')""").fetchall()
-    for prior in prior_locations:
-        if job_ids is not None and prior['job_id'] not in job_ids: continue
-        current = [json.loads(r[0]) for r in connection.execute(f'''SELECT o.payload FROM observations o
-            JOIN search_index s USING(stream,source_id) WHERE o.job_id=? AND s.kind=?
-            AND {scope} AND o.present=1 AND s.active=1 AND s.visible=1''',
-            (prior['job_id'],prior['kind'],*values))]
-        if not current or supported(prior['reason'], current): continue
-        # A removal no structured field supports, including one an earlier title
-        # rule made, stays while its sources are unchanged.
-        token=fingerprint(current)
-        if token==prior['fingerprint']: continue
-        detail='当前来源的自动排除依据已变化，重新初筛。'
-        connection.execute("""UPDATE job_screening SET state='pending',reason='',detail=?,evidence='[]',
-            fingerprint=?,reviewed_at=?,expires_at=NULL,version=version+1 WHERE job_id=? AND kind=?""",
-            (detail,token,now,prior['job_id'],prior['kind']))
-        payload=[prior['job_id'],prior['kind'],'pending','',detail,[],token,prior['version'],'sync-location-rule']
-        connection.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','sync-location-rule',?,?)",
-                           (prior['job_id'],now,json.dumps(payload)))
-    rows = connection.execute(f'''SELECT o.job_id,s.kind,o.payload FROM observations o
-        JOIN search_index s USING(stream,source_id) JOIN applications a ON a.job_id=o.job_id
+    # Read all sources for each selected posting, including the other
+    # streams. Start from the supplied IDs so a small update never scans
+    # every active listing. A full rescreen uses the ordinary active index.
+    tables = 'observations o JOIN search_index s USING(stream,source_id)'
+    if job_ids is not None:
+        tables = ('json_each(?) batch CROSS JOIN observations o ON o.job_id=batch.value '
+                  'CROSS JOIN search_index s USING(stream,source_id)')
+        values = [json.dumps(sorted(set(job_ids))), *values]
+    rows = connection.execute(f"""
+        SELECT o.job_id,s.kind,o.payload,q.state,q.reason,q.fingerprint,q.version
+        FROM {tables} JOIN applications a ON a.job_id=o.job_id
+        LEFT JOIN job_screening q ON q.job_id=o.job_id AND q.kind=s.kind
         WHERE {scope} AND o.present=1 AND s.active=1 AND s.visible=1
-        AND a.status='not_started' AND a.version=0
-        AND NOT EXISTS (SELECT 1 FROM job_screening q WHERE q.job_id=o.job_id AND q.kind=s.kind
-                        AND (q.state='trash' OR q.manual_keep=1))''', values)
+        AND a.status='not_started' AND a.version=0 AND q.manual_keep IS NOT 1
+        AND (q.state IS NOT 'trash' OR (
+            q.manual_keep=0 AND q.reason IN ('non_us_only','no_sponsorship','citizenship','phd')
+            AND (SELECT actor FROM audit WHERE job_id=o.job_id AND event='screening'
+                 AND json_extract(payload,'$[1]')=s.kind ORDER BY id DESC LIMIT 1)
+                IN ('sync-location-rule','sync-sponsorship-rule','sync-degree-rule','sync-title-rule')))
+        ORDER BY s.posted_at,s.rowid""", values)
     grouped = {}
     for row in rows:
-        if job_ids is None or row['job_id'] in job_ids:
-            grouped.setdefault((row['job_id'],row['kind']),[]).append(json.loads(row['payload']))
+        group = grouped.setdefault((row['job_id'],row['kind']), (row, []))
+        group[1].append(json.loads(row['payload']))
     counts = {'newgrad':0,'internship':0}
     observed_at = time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(now))
-    for (jid,kind), sources in grouped.items():
+    for (jid,kind), (prior, sources) in grouped.items():
+        old_version = prior['version'] or 0
+        if prior['state'] == 'trash':
+            # An automatic exclusion can reopen only if its evidence
+            # disappeared and the actual sources have changed.
+            if supported(prior['reason'], sources):
+                continue
+            token = fingerprint(sources)
+            if token == prior['fingerprint']:
+                continue
+            detail = '当前来源的自动排除依据已变化，重新初筛。'
+            connection.execute("""UPDATE job_screening SET state='pending',reason='',detail=?,evidence='[]',
+                fingerprint=?,reviewed_at=?,expires_at=NULL,version=version+1 WHERE job_id=? AND kind=?""",
+                (detail,token,now,jid,kind))
+            payload = [jid,kind,'pending','',detail,[],token,old_version,'sync-location-rule']
+            connection.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'screening','sync-location-rule',?,?)",
+                               (jid,now,json.dumps(payload)))
+            old_version += 1
         education = education_restriction(sources)
         match = education[0] if education and safe_url(education[0].get('source_url')) else None
         location_match = not match and non_us_only(screening_locations(sources))
@@ -86,8 +90,6 @@ def screen_titles(connection, job_ids=None, now=None):
         else:
             detail = '来源明确标注不提供 sponsorship。' if reason=='no_sponsorship' else '来源明确要求美国公民身份。'
         token = fingerprint(sources)
-        prior = connection.execute('SELECT version FROM job_screening WHERE job_id=? AND kind=?',(jid,kind)).fetchone()
-        old_version = prior['version'] if prior else 0
         connection.execute('''INSERT INTO job_screening VALUES(?,?,?,?,?,?,?,?,?,?,0)
             ON CONFLICT(job_id,kind) DO UPDATE SET state=excluded.state,reason=excluded.reason,
             detail=excluded.detail,evidence=excluded.evidence,fingerprint=excluded.fingerprint,

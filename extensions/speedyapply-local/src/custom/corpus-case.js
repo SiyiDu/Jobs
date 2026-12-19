@@ -42,8 +42,10 @@ export function corpusRedactor(profile = {}, rows = []) {
   // not identifying strings to erase from every question and option.
   for (const key of ["line1", "line2", "postalCode"])
     add(profile.addressData?.[key]);
-  for (const key of ["fileName", "filename", "name", "resumeName"])
+  for (const key of ["fileName", "filename", "name", "resumeName"]) {
     add(profile.resumeData?.[key]);
+    add(profile.transcriptData?.[key]);
+  }
   for (const row of rows) {
     for (const file of row.node?.files || []) add(file.name);
   }

@@ -1,3 +1,7 @@
+import {
+  greenhouseEpicForm,
+  greenhouseEpicPosting,
+} from "./greenhouse-hosted-form.js";
 import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsControlFields } from "./control-fields.js";
@@ -19,17 +23,60 @@ export function initializeGreenhouseControls() {
         .toLowerCase()
         .replace(/[,\s\-–—]+/g, " ")
         .trim();
+    // Older React Select renders its menu inside the control, without
+    // aria-controls, listbox roles or a classNamePrefix.
+    const inline = (node) => node?.closest(".dropdown-autocomplete");
+    const container = (node) => node.closest(".select") || inline(node);
+    const popupFor = (input) => {
+      const box = inline(input);
+      if (box) return box.querySelector('[class$="-menu"]');
+      const popup = input.ownerDocument.getElementById(
+        input.getAttribute("aria-controls"),
+      );
+      return popup?.getAttribute("role") === "listbox" ? popup : null;
+    };
+    const expanded = (input) =>
+      input.getAttribute("aria-expanded") === "true" ||
+      (!!inline(input) && !!popupFor(input));
+    function optionsIn(input, popup, reader) {
+      const selector = inline(input)
+        ? '[id^="react-select-"][id*="-option-"][class$="-option"]'
+        : '[role="option"]';
+      return [...popup.querySelectorAll(selector)].filter(
+        (node) =>
+          reader.visible(node) && node.getAttribute("aria-disabled") !== "true",
+      );
+    }
+    function optionLabel(node) {
+      if (!node) return "";
+      const text = node.textContent.trim();
+      // A flag's SVG title repeats the country. Keep one name and present
+      // the calling code in the shared phone picker's format.
+      const flag = node
+        .querySelector(".phone-country-flag title")
+        ?.textContent?.trim();
+      const code = text.match(/\+(\d{1,4})$/)?.[1];
+      return flag && code ? `(+${code}) ${flag}` : text;
+    }
     function isControl(node) {
       return (
-        !!node?.matches('input.select__input[role="combobox"]') &&
-        !!node.closest(".select")
+        (!!node?.matches('input.select__input[role="combobox"]') &&
+          !!node.closest(".select")) ||
+        (!!node?.matches('input[aria-autocomplete="list"]') &&
+          !!inline(node) &&
+          greenhouseEpicPosting(node.ownerDocument.URL) &&
+          !!node.closest(greenhouseEpicForm))
       );
     }
     // Location and education school lists are remote searches: they list
     // nothing until a term is typed. Other lists are read whole first.
     const searchable = (node) =>
       isControl(node) &&
-      (node.id === "candidate-location" || /^school--\d+$/.test(node.id));
+      (node.id === "candidate-location" ||
+        /^school--\d+$/.test(node.id) ||
+        !!inline(node)
+          ?.closest(".field-group")
+          ?.querySelector('label[for$=".school_name_id"]'));
     // The education entry a school--N field belongs to (page structure).
     const educationIndex = (node) => {
       const index = node.id.match(/^school--(\d+)$/)?.[1];
@@ -47,7 +94,9 @@ export function initializeGreenhouseControls() {
         (name) => /^iti__[a-z]{2}$/.test(name),
       );
     const selection = (node) =>
-      node?.closest(".select")?.querySelector(".select__single-value");
+      container(node)?.querySelector(
+        '.select__single-value,[class$="-singleValue"]',
+      );
     function rememberSelection(node, label) {
       committedLabels.set(node, {
         label,
@@ -68,15 +117,11 @@ export function initializeGreenhouseControls() {
     const supported = isControl;
     const multiple = (node) =>
       isControl(node) &&
-      !!node
-        .closest(".select")
-        .querySelector(".select__value-container--is-multi");
-    const selected = (node) => selection(node)?.textContent?.trim() || "";
+      !!container(node).querySelector(".select__value-container--is-multi");
+    const selected = (node) => optionLabel(selection(node));
     const value = (node) => {
       const pills = [
-        ...node
-          .closest(".select")
-          .querySelectorAll(".select__multi-value__label"),
+        ...container(node).querySelectorAll(".select__multi-value__label"),
       ]
         .map((item) => item.textContent.trim())
         .filter(Boolean);
@@ -92,7 +137,9 @@ export function initializeGreenhouseControls() {
         : shown;
     };
     const title = (node) =>
-      node.closest(".select")?.querySelector("label")?.textContent || "";
+      node
+        .closest(".select,.field-group,.phone-country")
+        ?.querySelector("label")?.textContent || "";
     const cachedOptions = (node) =>
       cache.get(node)?.title === title(node)
         ? cache.get(node).options
@@ -116,7 +163,7 @@ export function initializeGreenhouseControls() {
       input.focus();
       // Preserve the original adapter's complete mouse sequence. The controlled
       // Greenhouse wrapper additionally requires keyup.code (below).
-      if (input.getAttribute("aria-expanded") !== "true")
+      if (!expanded(input))
         for (const type of ["mouseover", "mousedown", "mouseup", "click"])
           JobsPageActions.dispatch(
             input,
@@ -126,12 +173,10 @@ export function initializeGreenhouseControls() {
               view: input.ownerDocument.defaultView,
             }),
           );
-      if (input.getAttribute("aria-expanded") !== "true")
-        press(input, "ArrowDown");
+      if (!expanded(input)) press(input, "ArrowDown");
     };
     const close = (input) => {
-      if (input.getAttribute("aria-expanded") === "true")
-        press(input, "Escape");
+      if (expanded(input)) press(input, "Escape");
     };
     async function candidates(input, query, current, previous = "") {
       const doc = input.ownerDocument,
@@ -155,7 +200,7 @@ export function initializeGreenhouseControls() {
             selected(input) !== previous
           )
             return [];
-          const box = input.closest(".select");
+          const box = container(input);
           // A "No options" notice that stays (not the instant a menu opens before
           // its search starts) is a final empty result for this query, not a
           // reason to wait out the timeout.
@@ -167,30 +212,19 @@ export function initializeGreenhouseControls() {
             return Date.now() - empty >= 150 ? [] : null;
           }
           empty = 0;
-          const popup = doc.getElementById(input.getAttribute("aria-controls"));
-          if (
-            !popup ||
-            popup.getAttribute("role") !== "listbox" ||
-            !reader.visible(popup)
-          )
-            return null;
+          const popup = popupFor(input);
+          if (!popup || !reader.visible(popup)) return null;
           if (
             (popup.getAttribute("aria-multiselectable") === "true") !==
             multiple(input)
           )
             return [];
           if (
-            input
-              .closest(".select")
-              .querySelector(".select__menu-notice--loading") ||
+            box.querySelector(".select__menu-notice--loading") ||
             popup.getAttribute("aria-busy") === "true"
           )
             return null;
-          const options = [...popup.querySelectorAll('[role="option"]')].filter(
-            (node) =>
-              reader.visible(node) &&
-              node.getAttribute("aria-disabled") !== "true",
-          );
+          const options = optionsIn(input, popup, reader);
           return options.length ? options : null;
         },
         { root: doc, timeout: 2500, interval: 100 },
@@ -199,10 +233,8 @@ export function initializeGreenhouseControls() {
         "auto_dropdown_observed",
         input,
         JSON.stringify({
-          expanded: input.getAttribute("aria-expanded") === "true",
-          linkedPopup: !!doc.getElementById(
-            input.getAttribute("aria-controls"),
-          ),
+          expanded: expanded(input),
+          linkedPopup: !!popupFor(input),
           options: result?.length || 0,
           cancelled: !current(),
         }),
@@ -245,9 +277,7 @@ export function initializeGreenhouseControls() {
       try {
         for (query of plan(input, requested)) {
           const nodes = await candidates(input, query, current);
-          const labels = nodes
-            .map((node) => node.textContent.trim())
-            .filter(Boolean);
+          const labels = nodes.map(optionLabel).filter(Boolean);
           if (multiple(input))
             for (const label of value(input))
               if (!labels.includes(label)) labels.push(label);
@@ -310,10 +340,10 @@ export function initializeGreenhouseControls() {
       )
         return null;
       const pick = (options) => {
-        const labels = options.map((option) => option.textContent.trim()),
+        const labels = options.map(optionLabel),
           label = labels.length ? pickFrom(labels) : null;
         const matches = label
-          ? options.filter((option) => option.textContent.trim() === label)
+          ? options.filter((option) => optionLabel(option) === label)
           : [];
         return matches.length === 1 ? matches[0] : null;
       };
@@ -323,7 +353,7 @@ export function initializeGreenhouseControls() {
       if (previous && !replace) return input;
       const doc = input.ownerDocument,
         url = doc.location.href;
-      const scope = input.closest(".select");
+      const scope = container(input);
       const reader = JobsControlFields.create(doc);
       let edited = false;
       const userEdit = (event) => {
@@ -338,11 +368,8 @@ export function initializeGreenhouseControls() {
         !input.readOnly;
       let query = "";
       const list = () => {
-        const popup = doc.getElementById(input.getAttribute("aria-controls"));
-        return popup?.getAttribute("role") === "listbox" &&
-          reader.visible(popup)
-          ? popup
-          : null;
+        const popup = popupFor(input);
+        return popup && reader.visible(popup) ? popup : null;
       };
       const find = () => {
         const popup = list();
@@ -353,11 +380,7 @@ export function initializeGreenhouseControls() {
           popup.getAttribute("aria-busy") === "true"
         )
           return null;
-        const options = [...popup.querySelectorAll('[role="option"]')].filter(
-          (option) =>
-            reader.visible(option) &&
-            option.getAttribute("aria-disabled") !== "true",
-        );
+        const options = optionsIn(input, popup, reader);
         return pick(options);
       };
       const note = (detail) =>
@@ -380,7 +403,7 @@ export function initializeGreenhouseControls() {
           note("Matching result unavailable");
           return null;
         }
-        const label = option.textContent.trim(),
+        const label = optionLabel(option),
           flag = flagCode(option);
         JobsPageActions.click(option);
         const committed = await JobsDOMWait.until(
@@ -392,7 +415,7 @@ export function initializeGreenhouseControls() {
             // A compact display shows only the option's trailing part (a phone
             // country picker shows "+1" for "United States +1").
             const display = selection(input);
-            const shown = normalize(display?.textContent || "");
+            const shown = normalize(optionLabel(display));
             const shownFlag = flagCode(display);
             return (
               (shown === normalize(label) ||
@@ -403,7 +426,7 @@ export function initializeGreenhouseControls() {
                     ? shownFlag === flag
                     : shown !== normalize(previous)) &&
                   normalize(label).endsWith(" " + shown))) &&
-              input.getAttribute("aria-expanded") !== "true" &&
+              !expanded(input) &&
               input.getAttribute("aria-invalid") !== "true" &&
               !(error && reader.visible(error) && error.textContent.trim())
             );
@@ -508,10 +531,7 @@ export function initializeGreenhouseControls() {
           return null;
         const accepted = async () =>
           !!(await JobsDOMWait.until(
-            () =>
-              current() &&
-              same(value(input), expected) &&
-              input.getAttribute("aria-expanded") !== "true",
+            () => current() && same(value(input), expected) && !expanded(input),
             { root: doc, timeout: 1500 },
           ));
         for (const label of expected.filter(

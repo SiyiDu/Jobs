@@ -1,3 +1,4 @@
+import { avatureAccountPage } from "./avature-site.js";
 import { JobsJobMatch } from "./job-match.js";
 import { ultiproHostedOrigin, ultiproTenant } from "./ultipro-account.js";
 
@@ -5,6 +6,7 @@ export const icimsPasswordPage =
   /^https:\/\/login\.icims\.com\/u\/login\/password\/?(?:[?#].*)?$/;
 
 export function signInPlatform(url) {
+  if (avatureAccountPage(url)) return "avature";
   const host = new URL(url).hostname;
   if (/(^|\.)myworkday(?:jobs|site)\.com$/.test(host)) return "workday";
   if (/(^|\.)(?:successfactors|sapsf)\.(?:com|eu)$/.test(host))

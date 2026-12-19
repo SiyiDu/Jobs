@@ -56,8 +56,9 @@ export async function jobsReportJobTitle(title, url = location.href) {
 export async function jobsSaveApplicationRecord(application) {
   if (JobsJobMatch?.same(application.jobLink, location.href))
     void jobsReportJobTitle(application.jobTitle);
+  let acknowledge;
   if (application.jobsSyncProof === "ats_confirmation")
-    JobsPageSession?.confirmed("confirmed", application.jobLink);
+    acknowledge = JobsPageSession?.confirmed("confirmed", application.jobLink);
   else if (application.jobsSyncProof === "submit_attempt")
     JobsPageSession?.attempted?.();
   const response = await chrome.runtime.sendMessage({
@@ -65,5 +66,6 @@ export async function jobsSaveApplicationRecord(application) {
     ...application,
   });
   if (response?.error) throw Error(response.error);
+  if (response?.data?.receiptSaved === true) acknowledge?.();
   return response;
 }

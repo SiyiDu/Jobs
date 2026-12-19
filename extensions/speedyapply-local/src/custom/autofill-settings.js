@@ -7,6 +7,7 @@ export function effectiveAutofillSettings(data) {
       // person chose to start each one from the side panel.
       autoStart: true,
       autoClickNextPage: false,
+      autoApproveLongDrafts: false,
       autoSubmit: false,
       autoCloseFinishedPages: true,
       ...data.settings?.autofillSettings,
@@ -14,4 +15,10 @@ export function effectiveAutofillSettings(data) {
       saveResponses: true,
     },
   };
+}
+
+export function navigationAction(settings, step) {
+  if (step === "next" && settings?.autoClickNextPage === true) return "next";
+  if (step === "submit" && settings?.autoSubmit === true) return "submit";
+  return "fill";
 }

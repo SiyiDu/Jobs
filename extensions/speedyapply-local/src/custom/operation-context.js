@@ -15,10 +15,17 @@ export function initializeOperationContext() {
   (() => {
     const signature = (value) =>
       (JobsProfileAnswers?.signature || JSON.stringify)(value);
-    const withoutResume = (profile) => {
-      if (!profile?.resumeData) return profile;
-      const { resumeBase64, ...metadata } = profile.resumeData;
-      return { ...profile, resumeData: metadata };
+    const withoutAttachments = (profile) => {
+      const copy = { ...profile };
+      if (copy.resumeData?.resumeBase64) {
+        const { resumeBase64, ...metadata } = copy.resumeData;
+        copy.resumeData = metadata;
+      }
+      if (copy.transcriptData?.transcriptBase64) {
+        const { transcriptBase64, ...metadata } = copy.transcriptData;
+        copy.transcriptData = metadata;
+      }
+      return copy;
     };
     function create({
       root,
@@ -40,6 +47,7 @@ export function initializeOperationContext() {
       let boundId = profileId,
         boundTabId,
         boundResumeRef,
+        boundTranscriptRef,
         watching = false,
         writing = 0,
         failure = "";
@@ -166,9 +174,11 @@ export function initializeOperationContext() {
         if (
           !record?.profile ||
           record.id !== boundId ||
-          (record.resumeRef
+          (record.resumeRef || record.transcriptRef
             ? record.resumeRef !== boundResumeRef ||
-              signature(record.profile) !== signature(withoutResume(profile))
+              record.transcriptRef !== boundTranscriptRef ||
+              signature(record.profile) !==
+                signature(withoutAttachments(profile))
             : signature(record.profile) !== stamp)
         )
           cancel("本页 Profile 已改变", "profile_changed");
@@ -226,6 +236,7 @@ export function initializeOperationContext() {
         }
         boundId = state.data.id;
         boundResumeRef = state.data.resumeRef;
+        boundTranscriptRef = state.data.transcriptRef;
         if (Number.isInteger(state.data.tabId)) boundTabId = state.data.tabId;
         assertCurrent();
         return state.data;
@@ -250,7 +261,8 @@ export function initializeOperationContext() {
         assertCurrent,
         verify,
         stamp,
-        reviewScope: () => signature([stamp, boundId, verified?.lastSync]),
+        reviewScope: () =>
+          signature([stamp, boundId, verified?.revision ?? verified?.lastSync]),
         cancel,
         release,
         write,

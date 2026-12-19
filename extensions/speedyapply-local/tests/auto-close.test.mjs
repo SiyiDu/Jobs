@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
+import { panelWorker, dispatch, event } from "./helpers/panel-worker.mjs";
 import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
 import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
@@ -13,9 +14,8 @@ import {
 initializeJobMatchRules();
 initializeJobMatch();
 const sources = await Promise.all(
-  ["auto-close-background.js", "auto-close-view.js", "auto-close.js"].map(
-    (name) =>
-      readModule(new URL("../src/custom/" + name, import.meta.url), "utf8"),
+  ["auto-close-background.js", "auto-close.js"].map((name) =>
+    readModule(new URL("../src/custom/" + name, import.meta.url), "utf8"),
   ),
 );
 const runtimeMessages = await readTestModule(
@@ -59,18 +59,11 @@ function fixture(t, reason = "submitted") {
     documentId: "document-1",
     url,
   };
-  let now = 100000,
-    verified = true,
-    availability = "removed",
+  let availability = "removed",
     panelStatus,
     frameUrl,
     pending;
-  let w, timers, listeners;
-  const DateClock = class extends Date {
-    static now() {
-      return now;
-    }
-  };
+  let w, listeners;
   const checks = [];
   const chrome = {
     runtime: { id: "extension", onMessage: { addListener() {} } },
@@ -92,6 +85,7 @@ function fixture(t, reason = "submitted") {
           fn(msg, { id: "extension" }, (reply) => {
             value = reply;
           });
+        if (pending) await pending;
         return value;
       },
       remove: async (id) => removed.push(id),
@@ -99,7 +93,7 @@ function fixture(t, reason = "submitted") {
   };
   const context = vm.createContext({
     URL,
-    Date: DateClock,
+
     crypto,
     chrome,
     JobsJobMatch,
@@ -113,69 +107,52 @@ function fixture(t, reason = "submitted") {
     },
     applicationRun: async () => ({ ...app }),
     JobsSync: {
-      resolveJob: async (...args) => {
-        checks.push(args);
-        if (pending) await pending;
-        return { application: { confirmed: verified } };
-      },
-      availabilityStatus: async () => ({ state: availability }),
+      availabilityStatus: async () =>
+        typeof availability === "string"
+          ? { state: availability }
+          : availability,
     },
   });
   vm.runInContext(sources[0], context);
-  function mount() {
-    if (w) {
-      w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
-      w.close();
+  w = new JSDOM("<main>Application</main>", {
+    url: tab.url,
+    runScripts: "outside-only",
+  }).window;
+
+  listeners = [];
+  const addEventListener = w.addEventListener.bind(w);
+  w.addEventListener = (type, ...args) => {
+    if (type === "unload") {
+      policyViolations.push(type);
+      return;
     }
-    w = new JSDOM("<main>Application</main>", {
-      url: tab.url,
-      runScripts: "outside-only",
-    }).window;
-    timers = new Map();
-    listeners = [];
-    const addEventListener = w.addEventListener.bind(w);
-    w.addEventListener = (type, ...args) => {
-      if (type === "unload") {
-        policyViolations.push(type);
-        return;
-      }
-      return addEventListener(type, ...args);
-    };
-    let sequence = 0;
-    w.Date.now = () => now;
-    w.setTimeout = (fn, ms) => {
-      const id = ++sequence;
-      timers.set(id, { fn, at: now + ms });
-      return id;
-    };
-    w.clearTimeout = (id) => timers.delete(id);
-    w.chrome = {
-      runtime: {
-        id: "extension",
-        onMessage: { addListener: (fn) => listeners.push(fn) },
-        sendMessage: async (msg) => {
-          messages.push(msg);
-          try {
-            return { data: await context.handleAutoClose(msg, sender) };
-          } catch {
-            return { error: "kept" };
-          }
+    return addEventListener(type, ...args);
+  };
+  w.chrome = {
+    runtime: {
+      id: "extension",
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      sendMessage: async (msg) => {
+        messages.push(msg);
+        try {
+          return { data: await context.handleAutoClose(msg, sender) };
+        } catch {
+          return { error: "kept" };
+        }
+      },
+    },
+    storage: {
+      onChanged: {
+        addListener: (fn) => changes.push(fn),
+        removeListener: (fn) => {
+          const index = changes.indexOf(fn);
+          if (index !== -1) changes.splice(index, 1);
         },
       },
-      storage: {
-        onChanged: {
-          addListener: (fn) => changes.push(fn),
-          removeListener: (fn) => {
-            const index = changes.indexOf(fn);
-            if (index !== -1) changes.splice(index, 1);
-          },
-        },
-      },
-    };
-    w.eval(sources[1]);
-    w.eval(sources[2]);
-  }
-  mount();
+    },
+  };
+  w.eval(sources[1]);
+
   t.after(() => {
     w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
     w.close();
@@ -185,7 +162,10 @@ function fixture(t, reason = "submitted") {
     jobUrl,
     frame = false,
   } = {}) {
-    const closeReason = autoCloseReason(phase, availability);
+    const closeReason = autoCloseReason(
+      phase,
+      availability?.state ?? availability,
+    );
     panelStatus = {
       url: tab.url,
       documentId: frame ? "frame-1" : sender.documentId,
@@ -212,9 +192,7 @@ function fixture(t, reason = "submitted") {
   const notice = () =>
     w.document.querySelector('[data-jobs-owner="auto-close"]')?.shadowRoot;
   return {
-    get w() {
-      return w;
-    },
+    w,
     context,
     local,
     session,
@@ -231,19 +209,11 @@ function fixture(t, reason = "submitted") {
     frameUrl: (v) => {
       frameUrl = v;
     },
-    verified: (v) => {
-      verified = v;
-    },
     status: (v) => {
       availability = v;
     },
     change: (key = "jobsSyncV1") =>
       changes.forEach((fn) => fn({ [key]: {} }, "local")),
-    reload: () => {
-      sender.documentId = "document-2";
-      mount();
-      offer();
-    },
     hold: () => {
       let resolve;
       pending = new Promise((r) => {
@@ -254,96 +224,52 @@ function fixture(t, reason = "submitted") {
         resolve();
       };
     },
-    advance: async (ms) => {
-      now += ms;
-      for (const [id, timer] of [...timers])
-        if (timer.at <= now) {
-          timers.delete(id);
-          timer.fn();
-        }
-      await tick();
-    },
   };
 }
 
-test("saved receipt shows five full seconds, then closes only its Jobs tab", async (t) => {
-  const h = fixture(t);
-  h.offer();
-  await tick();
-  assert.match(h.notice().textContent, /该岗位已投递/);
-  assert.match(h.notice().textContent, /5 秒后关闭/);
-  await h.advance(4999);
-  assert.deepEqual(h.removed, []);
-  await h.advance(1);
-  assert.deepEqual(h.removed, [7]);
-  assert(h.checks.some((item) => item.documentId === "document-1"));
-  assert(h.checks.some((item) => Array.isArray(item) && item[2]?.fresh));
+test("saved current and historical receipts close immediately, with no countdown or server lookup", async (t) => {
+  for (const phase of [
+    "confirmed",
+    "previously-confirmed",
+    "already-applied",
+    "applied-synced",
+    "applied-recorded",
+  ]) {
+    const h = fixture(t);
+    h.offer({ phase });
+    await tick();
+    assert.deepEqual(h.removed, [7], phase);
+    assert.equal(h.notice(), undefined);
+    assert.deepEqual(h.policyViolations, []);
+    assert.equal(h.messages.length, 1);
+    assert(h.checks.some((item) => item.documentId === "document-1"));
+  }
 });
 
-test("auto-close works with unload forbidden by document policy without violations", async (t) => {
+test("a submission attempt, ready button, user action or failed write never closes", async (t) => {
   const h = fixture(t);
-  assert.deepEqual(h.policyViolations, []);
-  h.offer();
-  await tick();
-  assert(h.notice());
-  await h.advance(5000);
-  assert.deepEqual(h.removed, [7]);
+  for (const phase of [
+    "receipt-unsaved",
+    "applied-sync-failed",
+    "submitting",
+    "submission-unconfirmed",
+    "submission-error",
+    "ready-next",
+    "ready-submit",
+    "autofill-complete",
+    "page-complete",
+    "ai-review",
+    "human-verification",
+    "site-error",
+    "ready-sign-in",
+  ]) {
+    h.offer({ phase });
+    await tick();
+    assert.deepEqual(h.removed, [], phase);
+  }
 });
 
-test("permanent pagehide disposes listeners and rejects late status or prepare replies", async (t) => {
-  const h = fixture(t);
-  const release = h.hold();
-  h.offer();
-  await tick();
-  h.w.dispatchEvent(new h.w.PageTransitionEvent("pagehide"));
-  assert.equal(h.changes.length, 0);
-  release();
-  await tick();
-  h.offer();
-  h.change();
-  await h.advance(6000);
-  assert.equal(h.notice(), undefined);
-  assert.deepEqual(h.removed, []);
-});
-
-test("cached pagehide clears the countdown and restored pages can handle fresh status", async (t) => {
-  const h = fixture(t);
-  h.offer();
-  await tick();
-  h.w.dispatchEvent(
-    new h.w.PageTransitionEvent("pagehide", { persisted: true }),
-  );
-  assert.equal(h.notice(), undefined);
-  assert.equal(h.changes.length, 1);
-  await h.advance(6000);
-  assert.deepEqual(h.removed, []);
-  h.w.dispatchEvent(
-    new h.w.PageTransitionEvent("pageshow", { persisted: true }),
-  );
-  h.offer();
-  await tick();
-  assert.match(h.notice().textContent, /5 秒后关闭/);
-  await h.advance(4999);
-  assert.deepEqual(h.removed, []);
-  await h.advance(1);
-  assert.deepEqual(h.removed, [7]);
-});
-
-test("submit attempts, pending sync and failed delivery never start a countdown", async (t) => {
-  const h = fixture(t);
-  h.verified(false);
-  h.offer();
-  await tick();
-  assert.equal(h.notice(), undefined);
-  await h.advance(6000);
-  assert.deepEqual(h.removed, []);
-  h.verified(true);
-  h.change();
-  await tick();
-  assert.match(h.notice().textContent, /5 秒后关闭/);
-});
-
-test("manual tabs and disabled settings are ineligible without server reads", async (t) => {
+test("only Jobs tabs with the setting enabled close, including after settings change", async (t) => {
   for (const kind of ["manual", "disabled", "extension-disabled"]) {
     const h = fixture(t);
     if (kind === "manual") h.app.fromJobs = false;
@@ -354,54 +280,33 @@ test("manual tabs and disabled settings are ineligible without server reads", as
     else h.local.values.autofillEnabled = false;
     h.offer();
     await tick();
-    await h.advance(10000);
-    assert.equal(h.notice(), undefined);
     assert.deepEqual(h.removed, []);
-    assert(!h.checks.some(Array.isArray));
+    h.local.values.settings = {};
+    h.local.values.autofillEnabled = true;
+    h.change("settings");
+    await tick();
+    assert.deepEqual(h.removed, kind === "manual" ? [] : [7]);
   }
 });
 
-test("keep cancels closing and remains kept after rerender, worker re-evaluation and page reload", async (t) => {
-  const h = fixture(t);
-  h.offer();
-  await tick();
-  h.notice().querySelector("button").click();
-  await tick();
-  h.offer();
-  h.change();
-  await h.advance(6000);
-  assert.deepEqual(h.removed, []);
-  assert.equal(h.notice(), undefined);
-  h.reload();
-  await tick();
-  await h.advance(6000);
-  assert.equal(h.notice(), undefined);
-  assert.deepEqual(h.removed, []);
-});
-
-test("a new application does not inherit keep from an older application", async (t) => {
-  const h = fixture(t);
-  h.offer();
-  await tick();
-  h.notice().querySelector("button").click();
-  await tick();
-  h.app.id = "app-2";
-  h.reload();
-  await tick();
-  assert(h.notice());
-});
-
-test("navigation to another posting or a replacement status retains the tab", async (t) => {
+test("replacement, manual steps and navigation cancel an in-flight close", async (t) => {
   for (const kind of [
     "navigation",
     "status",
     "pending-url",
     "application",
     "document",
+    "pagehide",
+    "disable",
+    "frame",
+    "session",
   ]) {
     const h = fixture(t);
-    h.offer();
+    h.frameUrl(url + "/apply");
+    const release = h.hold();
+    h.offer({ frame: kind === "frame" });
     await tick();
+    assert(h.checks.length > 0);
     if (kind === "navigation") {
       h.tab.url = url.replace("R1", "R2");
       h.w.history.replaceState({}, "", h.tab.url);
@@ -410,188 +315,267 @@ test("navigation to another posting or a replacement status retains the tab", as
     if (kind === "pending-url") h.tab.pendingUrl = url.replace("R1", "R2");
     if (kind === "application") h.app.id = "app-2";
     if (kind === "document") h.sender.documentId = "replacement";
-    await h.advance(5000);
+    if (kind === "disable") h.local.values.autofillEnabled = false;
+    if (kind === "session") h.context.JobsPrivateSession.epoch++;
+    if (kind === "frame") h.frameUrl(url + "/another-step");
+    if (kind === "pagehide") {
+      h.w.dispatchEvent(new h.w.PageTransitionEvent("pagehide"));
+      assert.equal(h.changes.length, 0);
+    }
+    release();
+    await tick();
     assert.deepEqual(h.removed, [], kind);
   }
 });
 
-test("disabling the feature during countdown immediately removes the notice", async (t) => {
+test("a live application frame can close its current top tab only once", async (t) => {
   const h = fixture(t);
-  h.offer();
+  h.frameUrl(url + "/apply");
+  h.offer({ frame: true });
+  h.offer({ frame: true });
   await tick();
-  h.local.values.settings = {
-    autofillSettings: { autoCloseFinishedPages: false },
-  };
-  h.change("settings");
-  await tick();
-  assert.equal(h.notice(), undefined);
-  await h.advance(5000);
-  assert.deepEqual(h.removed, []);
+  assert.deepEqual(h.removed, [7]);
 });
 
-test("keeping the page during a slow final verification wins over the in-flight close", async (t) => {
-  const h = fixture(t);
-  h.offer();
-  await tick();
-  const release = h.hold();
-  await h.advance(5000);
-  h.notice().querySelector("button").click();
-  await tick();
-  release();
-  await tick();
-  assert.deepEqual(h.removed, []);
-});
-
-test("navigation while preparing cannot show an old page's countdown", async (t) => {
+test("cached documents need fresh status after restoration", async (t) => {
   const h = fixture(t);
   const release = h.hold();
   h.offer();
   await tick();
-  h.tab.url = url.replace("R1", "R2");
-  h.w.history.replaceState({}, "", h.tab.url);
+  h.w.dispatchEvent(
+    new h.w.PageTransitionEvent("pagehide", { persisted: true }),
+  );
   release();
   await tick();
-  assert.equal(h.notice(), undefined);
   assert.deepEqual(h.removed, []);
+  h.w.dispatchEvent(
+    new h.w.PageTransitionEvent("pageshow", { persisted: true }),
+  );
+  h.offer();
+  await tick();
+  assert.deepEqual(h.removed, [7]);
 });
 
-test("only acknowledged terminal records close; undo cancels a pending close", async (t) => {
-  for (const status of [
+test("a durable unavailability report closes without waiting for the server, even when only this entry URL is dead", async (t) => {
+  for (const state of [
     "pending",
     "ready",
-    "unmatched",
     "expired",
     "restoring",
     "restored",
     "error",
+    "reported",
     "removed",
     "already_removed",
     "protected",
+    "unmatched",
   ]) {
     const h = fixture(t, "unavailable");
-    h.status(status);
+    h.status(state);
     h.offer();
     await tick();
-    const accepted = ["removed", "already_removed", "protected"].includes(
-      status,
-    );
-    assert.equal(!!h.notice(), accepted, status);
-    await h.advance(5000);
-    assert.deepEqual(h.removed, accepted ? [7] : [], status);
+    const accepted = [
+      "reported",
+      "removed",
+      "already_removed",
+      "protected",
+      "unmatched",
+    ].includes(state);
+    assert.deepEqual(h.removed, accepted ? [7] : [], state);
   }
-  const h = fixture(t, "unavailable");
-  h.offer();
-  await tick();
-  h.status("restoring");
-  await h.advance(5000);
-  assert.deepEqual(h.removed, []);
+  for (const code of ["page_missing", "applications_closed"]) {
+    const h = fixture(t, "unavailable");
+    h.status("pending");
+    h.offer();
+    await tick();
+    assert.deepEqual(h.removed, []);
+    h.status({ state: "pending", event_id: "durable-event", code });
+    h.offer();
+    await tick();
+    assert.deepEqual(h.removed, [7]);
+  }
 });
 
-test("foreign senders, frames, premature finish and forged claims cannot close", async (t) => {
-  const h = fixture(t);
+test("a durable report arriving during the first check is not lost", async (t) => {
+  const h = fixture(t, "unavailable");
+  h.status("pending");
+  const release = h.hold();
   h.offer();
   await tick();
-  const token = h.session.values["jobsAutoClose:7"].token;
+  h.status({ state: "pending", event_id: "saved" });
+  h.offer();
+  release();
+  await tick();
+  assert.deepEqual(h.removed, [7]);
+});
+
+test("foreign senders, frames, stale countdown messages and forged sources cannot close", async (t) => {
+  const h = fixture(t);
   const message = {
-    type: "jobs:auto-close-finish",
+    type: "jobs:auto-close",
     reason: "submitted",
     sourceDocumentId: h.sender.documentId,
     url,
-    token,
   };
   for (const change of [{ id: "foreign" }, { frameId: 1 }, { documentId: "" }])
     await assert.rejects(
       h.context.handleAutoClose(message, { ...h.sender, ...change }),
     );
+  await assert.rejects(
+    h.context.handleAutoClose(
+      { ...message, type: "jobs:auto-close-finish" },
+      h.sender,
+    ),
+  );
   assert.equal(
     (await h.context.handleAutoClose(message, h.sender)).state,
     "ineligible",
   );
-  await h.context.handleAutoClose({ ...message, token: "forged" }, h.sender);
   assert.deepEqual(h.removed, []);
 });
 
-test("removing the notice or leaving the document never silently closes", async (t) => {
-  for (const kind of ["notice", "pagehide"]) {
+test("only a positive local receipt acknowledgement for this page permits immediate closure", async (t) => {
+  const control = await readTestModule("src/custom/control-content.js");
+  const config = await readTestModule("src/custom/platform-config.js");
+  for (const kind of ["saved", "failed", "navigation", "weak", "attempt"]) {
     const h = fixture(t);
-    h.offer();
+    const send = h.w.chrome.runtime.sendMessage;
+    let acknowledge;
+    h.w.chrome.runtime.sendMessage = async (msg) =>
+      msg.type === "saveApplication"
+        ? new Promise((resolve) => {
+            acknowledge = resolve;
+          })
+        : send(msg);
+    const jobLink = url.replace("R1", "Original_R1");
+    h.w.JobsControlFields = { create: () => ({}) };
+    h.w.eval(config);
+    h.w.eval(control);
+    h.w.JobsPageSession.attachStatus((phase, metadata) => {
+      if (!metadata?.receiptSaved) return;
+      assert.equal(metadata.jobUrl, jobLink);
+      h.offer({ phase, jobUrl: metadata.jobUrl });
+    });
+    h.w.JobsJobMatch = JobsJobMatch;
+    h.w.eval(runtimeMessages);
+    const operation = h.w.jobsSaveApplicationRecord({
+      jobsSyncProof: kind === "attempt" ? "submit_attempt" : "ats_confirmation",
+      jobLink,
+    });
     await tick();
-    if (kind === "notice") h.notice().host.remove();
-    else h.w.dispatchEvent(new h.w.Event("pagehide"));
-    await h.advance(5000);
     assert.deepEqual(h.removed, []);
+    if (kind === "navigation")
+      h.w.history.replaceState({}, "", url.replace("R1", "R2"));
+    acknowledge(
+      kind === "failed"
+        ? { error: "write failed" }
+        : { ok: true, data: { ok: true, receiptSaved: kind !== "weak" } },
+    );
+    if (kind === "failed") await assert.rejects(operation, /write failed/);
+    else await operation;
+    await tick();
+    assert.deepEqual(h.removed, kind === "saved" ? [7] : [], kind);
   }
 });
 
-test("receipts and attempts publish their result to the shared status path with the original posting", async (t) => {
-  const h = fixture(t);
-  const saved = h.w.chrome.runtime.sendMessage;
-  h.w.chrome.runtime.sendMessage = async (msg) =>
-    msg.type === "saveApplication" ? { ok: true } : saved(msg);
-  h.w.JobsPageSession = {
-    confirmed: (phase, jobUrl) => h.offer({ phase, jobUrl }),
-    attempted: () => h.offer({ phase: "submitting" }),
-  };
-  h.w.JobsJobMatch = JobsJobMatch;
-  h.w.eval(runtimeMessages);
-  const jobLink = url.replace("R1", "Original_R1");
-  await h.w.jobsSaveApplicationRecord({
-    jobsSyncProof: "submit_attempt",
-    jobLink,
-  });
-  await tick();
-  assert.equal(h.notice(), undefined);
-  await h.w.jobsSaveApplicationRecord({
-    jobsSyncProof: "ats_confirmation",
-    jobLink,
-  });
-  await tick();
-  assert(h.notice());
-  assert(h.checks.some((item) => Array.isArray(item) && item[0] === jobLink));
-  await h.advance(5000);
-  assert.deepEqual(h.removed, [7]);
-});
-
-test("previous submissions and a site's explicit already-applied outcome use the same countdown", async (t) => {
-  for (const phase of [
-    "previously-confirmed",
-    "already-applied",
-    "applied-unmatched",
-    "applied-synced",
-    "applied-recorded",
+test("a Workable receipt survives a same-document URL change on either side of the save", async (t) => {
+  const modules = await Promise.all(
+    [
+      "src/custom/platform-config.js",
+      "src/custom/dom-wait.js",
+      "src/custom/control-content.js",
+      "source/content/shared/dom-controls.js",
+      "source/content/adapters/workable.js",
+      "source/content/shell.js",
+    ].map(readTestModule),
+  );
+  for (const scenario of [
+    "during",
+    "after",
+    "hidden",
+    "form",
+    "other",
+    "replaced",
+    "superseded",
+    "weak",
   ]) {
-    const h = fixture(t);
-    if (["already-applied", "applied-unmatched"].includes(phase))
-      h.verified(false);
-    h.offer({ phase });
+    const start = "https://apply.workable.com/fixture/j/ABC123/apply/";
+    const w = new JSDOM("<body></body>", {
+      url: start,
+      runScripts: "outside-only",
+    }).window;
+    t.after(() => w.close());
+    const listeners = [],
+      requests = [];
+    const h = panelWorker({
+      send: async (_, message) => dispatch(listeners, message, { id: "jobs" }),
+    });
+    const tab = h.tabs.get(1);
+    tab.url = start;
+    let acknowledge;
+    w.chrome = {
+      runtime: {
+        id: "jobs",
+        onMessage: { addListener: (fn) => listeners.push(fn) },
+        sendMessage: async (message) => {
+          if (message.type === "saveApplication")
+            return new Promise((resolve) => {
+              acknowledge = resolve;
+            });
+          if (message.type === "jobs:panel-status")
+            return h.call(message, { ...h.page, url: start });
+          if (message.type === "jobs:auto-close") requests.push(message.url);
+          return {};
+        },
+      },
+      storage: { onChanged: event() },
+    };
+    w.JobsJobMatch = JobsJobMatch;
+    w.JobsControlFields = { create: () => ({}) };
+    for (const code of [...modules, runtimeMessages, sources[1]]) w.eval(code);
+    w.JobsPageSession.attachStatus(w.statusPresenter({ onInvalidated() {} }));
+    await w.JobsPageSession.run(() => w.workableTrackApplication(), {
+      jobsAdapterId: "workable",
+    });
+    w.document.body.innerHTML =
+      '<div data-ui="successful-submit">Application sent</div>';
     await tick();
-    assert.match(h.notice().textContent, /5 秒后关闭/, phase);
-    await h.advance(5000);
-    assert.deepEqual(h.removed, [7], phase);
-  }
-  const h = fixture(t);
-  for (const phase of [
-    "receipt-unsaved",
-    "applied-sync-failed",
-    "submission-unconfirmed",
-    "site-error",
-    "ready-sign-in",
-  ]) {
-    h.offer({ phase });
+    assert.deepEqual(requests, []);
+    const save = () =>
+      acknowledge({ data: { receiptSaved: scenario !== "weak" } });
+    if (scenario === "after") {
+      save();
+      await tick();
+      assert.deepEqual(requests, [start]);
+      requests.length = 0;
+    }
+    if (scenario === "form") w.document.body.innerHTML = "<form></form>";
+    if (scenario === "hidden") w.document.body.firstChild.hidden = true;
+    if (scenario === "replaced")
+      w.document.body.replaceChildren(
+        w.document.body.firstChild.cloneNode(true),
+      );
+    if (scenario === "superseded")
+      w.JobsPageSession.confirmed("confirmed", start.replace("apply/", ""));
+    tab.url =
+      (scenario === "other" ? start.replace("ABC123", "DEF456") : start) +
+      "?success";
+    w.history.replaceState({}, "", tab.url);
+    w.dispatchEvent(new w.Event("jobs:locationchange"));
     await tick();
-    assert.equal(h.notice(), undefined, phase);
-  }
-});
-
-test("the top countdown closes for a live application frame and retains a replacement frame", async (t) => {
-  for (const replaced of [false, true]) {
-    const h = fixture(t);
-    h.frameUrl(url + "/apply");
-    h.offer({ frame: true });
+    if (scenario !== "after") save();
     await tick();
-    assert(h.notice());
-    if (replaced) h.frameUrl(url + "/another-step");
-    await h.advance(5000);
-    assert.deepEqual(h.removed, replaced ? [] : [7]);
+    const eligible = ["during", "after"].includes(scenario);
+    assert.deepEqual(requests, eligible ? [tab.url] : [], scenario);
+    if (eligible) assert.equal(w.JobsPageSession.receiptPhase(), "confirmed");
+    if (scenario === "after") {
+      requests.length = 0;
+      w.document.body.innerHTML = "<form></form>";
+      tab.url = start;
+      w.history.replaceState({}, "", start);
+      w.dispatchEvent(new w.Event("jobs:locationchange"));
+      await tick();
+      assert.deepEqual(requests, [], "back to the form after saving");
+    }
   }
 });

@@ -20,35 +20,45 @@ class SavedAnswers:
         self.profile_time = timestamp(since)
         self.revision, self.rows = self.read()
 
-    def read(self):
+    def read(self, previous=None):
         with self.store.connect(read_only=True) as c:
             if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='management_documents'").fetchone(): return 0, []
-            row = c.execute('SELECT value,revision FROM management_documents WHERE key=?', (self.key,)).fetchone()
-        return (row['revision'], json.loads(row['value'])) if row else (0, [])
+            row = c.execute('SELECT revision, CASE WHEN revision IS NOT ? THEN value END FROM management_documents WHERE key=?',
+                            (previous, self.key)).fetchone()
+        return (row[0], json.loads(row[1]) if row[1] is not None else []) if row else (0, [])
 
-    def fingerprint(self, field):
-        # The model sees related saved answers, but only applicable content and
-        # the exact match can decide this field. Saves for other jobs or companies,
-        # reordering and re-confirmation keep both in-flight batches and the cache.
-        exact = self.exact(field, with_capture=True)
-        if exact and not exact['stale']:
-            exact.pop('capturedAt')
-        return digest([applicable_content(context_records(self.rows, self.key, self.context, self.since)), exact])
+    @staticmethod
+    def _questions(rows):
+        questions = {}
+        for row in rows:
+            if isinstance(row, dict) and row.get('origin') == 'person' and isinstance(row.get('question'), str):
+                questions.setdefault(normalized(row['question']), []).append(row)
+        return questions
 
-    def current(self, field):
-        return not self.outdated([field])
+    def matches(self, fields, rows=None):
+        questions = self._questions(self.rows if rows is None else rows)
+        return {f['fieldId']: self.exact(f, with_capture=True, questions=questions) for f in fields}
 
-    def outdated(self, fields):
-        """The fields whose applicable saved answers changed since this was read, from one read."""
-        revision, rows = self.read()
+    def fingerprints(self, matches, rows=None):
+        """Only a cache lookup or an intervening edit needs the applicable content."""
+        rows = self.rows if rows is None else rows
+        content = applicable_content(context_records(rows, self.key, self.context, self.since))
+        unmatched = digest([content, None])
+        fingerprints = {}
+        for fid, match in matches.items():
+            # Re-confirming a current answer leaves its cache and in-flight batch valid.
+            if match and not match['stale']:
+                match = {k:v for k,v in match.items() if k != 'capturedAt'}
+            fingerprints[fid] = digest([content, match]) if match else unmatched
+        return fingerprints
+
+    def outdated(self, fields, exact, before):
+        """Recheck a changed document without replacing the batch's original snapshot."""
+        revision, rows = self.read(self.revision)
         if revision == self.revision: return []
-        snapshot = self.rows
-        before = {field['fieldId']: self.fingerprint(field) for field in fields}
-        try:
-            self.rows = rows
-            return [field['fieldId'] for field in fields if self.fingerprint(field) != before[field['fieldId']]]
-        finally:
-            self.rows = snapshot
+        before = before or self.fingerprints(exact)
+        after = self.fingerprints(self.matches(fields, rows), rows)
+        return [fid for fid in before if after[fid] != before[fid]]
 
     def candidates(self, fields=None, kinds=None):
         """Only applicable history may reach either model. Company, question
@@ -69,14 +79,14 @@ class SavedAnswers:
         records = context_records(rows, self.key, self.context, self.since)
         return [{**row, 'answer': row['response']} for row in records if row['applicable']]
 
-    def exact(self, field, *, with_capture=False):
+    def exact(self, field, *, with_capture=False, questions=None):
         """The most specific, then newest, applicable person answer to this exact question.
         `stale` marks one confirmed before the Profile's answer content last changed."""
+        if questions is None: questions = self._questions(self.rows)
         matches = []
-        for row in self.rows:
-            if not isinstance(row, dict) or row.get('origin') != 'person': continue
-            if not isinstance(row.get('question'), str) or normalized(row['question']) != normalized(field['question']): continue
-            if question_qualifiers(row) != question_qualifiers(field): continue
+        qualifiers = question_qualifiers(field)
+        for row in questions.get(normalized(field['question']), ()):
+            if question_qualifiers(row) != qualifiers: continue
             captured = captured_time(row)
             if captured is None or not applies(row, self.context): continue
             options = field['options']; value = row.get('response')

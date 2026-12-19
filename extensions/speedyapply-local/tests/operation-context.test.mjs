@@ -214,6 +214,30 @@ async function setup(entry, { complete = false } = {}) {
   };
 }
 
+test("review recovery uses the revision returned by the tab Profile even when facts match", async (t) => {
+  const h = await setup("automatic");
+  t.after(h.close);
+  let revision = "r1";
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    const reply = await send(message);
+    if (message.type === "jobs:tab-profile") reply.data.revision = revision;
+    return reply;
+  };
+  const operation = h.w.JobsOperationContext.create({
+    root: h.root,
+    profile: h.profile,
+  });
+  t.after(operation.release);
+  await operation.verify();
+  const initial = operation.reviewScope();
+  await operation.verify();
+  assert.equal(operation.reviewScope(), initial);
+  revision = "r2";
+  await operation.verify();
+  assert.notEqual(operation.reviewScope(), initial);
+});
+
 test("the first hardware cancellation remains typed after profile and page changes", async () => {
   const h = await setup("automatic"),
     evidence = [];

@@ -4,7 +4,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { spawn, execFileSync } from "node:child_process";
-import { updateInstalled, snapshotSource } from "../scripts/update-package.mjs";
+import {
+  updateInstalled,
+  snapshotSource,
+  updateTests,
+} from "../scripts/update-package.mjs";
+import { verifyBrowser } from "../scripts/verify-browser.mjs";
 import {
   requiredChecks,
   receiptName,
@@ -25,6 +30,35 @@ function options(f, extra = {}) {
     ...extra,
   };
 }
+
+test("browser checks clean only their own package even when launch or close fails", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const chromium = {
+    launch() {
+      throw Error("failed launch");
+    },
+  };
+  const check = (stage) =>
+    verifyBrowser("fixture", {}, ({ page }) => assert(page), {
+      root: f.root,
+      build: f.build,
+      chromium,
+      stage,
+    });
+  await assert.rejects(check(), /failed launch/);
+  assert(!(await fs.readdir(f.root)).includes(".build-update"));
+  chromium.launch = () => ({
+    newPage: () => ({ on() {}, route() {} }),
+    close() {
+      throw Error("failed close");
+    },
+  });
+  await assert.rejects(check(), /failed close/);
+  assert(!(await fs.readdir(f.root)).includes(".build-update"));
+  await assert.rejects(check(f.staging), /failed close/);
+  assert.equal(await f.code(".build-next"), "new");
+});
 
 test("a completed process's stale lock is recovered, while unknown locks are retained", async () => {
   const f = await packageFixture();
@@ -70,7 +104,126 @@ test("one update checks the combined source then installs and reports reload req
     await f.close();
   }
 });
-test("a failed check never builds or changes the installation", async () => {
+test("reuse requires a matching snapshot, linked inputs and intact verified installation", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const write = async (file, value) => {
+    const target = path.resolve(f.root, file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, value);
+  };
+  await write("node_modules/.package-lock.json", "locked");
+  const fixture = "../../services/jobs-radar/tests/case.json";
+  await write(fixture, "first");
+  const opts = options(f, {
+    snapshot: async (root) => ({
+      root,
+      close: async () => {},
+      files: ["services/jobs-radar/tests/case.json"],
+    }),
+  });
+  const first = await updateInstalled(opts);
+  assert.equal(first.published, true);
+  assert(first.timingsMs.total >= 0);
+  const repeat = await updateInstalled({
+    ...opts,
+    check: () => assert.fail("already checked"),
+    build: () => assert.fail("already built"),
+  });
+  assert.equal(repeat.unchanged, true);
+  assert.equal(repeat.published, false);
+  assert.equal(await f.code("artifacts/previous-dist"), "old");
+  for (const [file, value] of [
+    [fixture, "second"],
+    [".qa/corpus/pages.json", "updated"],
+    ["node_modules/.package-lock.json", "new dependencies"],
+    ["src/fixture.js", "edit"],
+    ["dist/code.js", "damaged"],
+    [`dist/${receiptName}`, "{}"],
+  ]) {
+    await write(file, value);
+    assert.equal((await updateInstalled(opts)).published, true, file);
+  }
+  assert.equal(
+    (await updateInstalled({ ...opts, force: true })).published,
+    true,
+  );
+});
+
+test("local updates add changed tests, adapter suites and direct readers without unrelated suites", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const inputs = {
+    "source/content/adapters/example.js": "original",
+    "src/custom/picker.js": "original",
+    "tests/example-controls.test.mjs": "same",
+    "tests/picker.test.mjs": "same",
+    "tests/edited.test.mjs": "original",
+    "tests/indirect-name.test.mjs": "same",
+    "tests/unrelated.test.mjs": "same",
+  };
+  await fs.writeFile(
+    path.join(f.root, "tests/indirect-name.test.mjs"),
+    'readModule("src/custom/picker.js")',
+  );
+  await fs.writeFile(path.join(f.root, "tests/unrelated.test.mjs"), "");
+  const files = await updateTests(
+    f.root,
+    {
+      ...inputs,
+      "source/content/adapters/example.js": "changed",
+      "src/custom/picker.js": "changed",
+      "tests/edited.test.mjs": "changed",
+      "tests/new.test.mjs": "new",
+    },
+    inputs,
+  );
+  for (const name of [
+    "source",
+    "submission-guard",
+    "receipt-proof",
+    "example-controls",
+    "picker",
+    "indirect-name",
+    "edited",
+    "new",
+  ])
+    assert(files.includes(`tests/${name}.test.mjs`), name);
+  assert(!files.includes("tests/unrelated.test.mjs"));
+});
+
+test("verification and failed package tests leave dist untouched and clean the tested candidate", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const checks = [];
+  const opts = options(f, {
+    check: async (name, root, candidate, files) => {
+      checks.push(name);
+      if (name === "test") {
+        assert.equal(candidate.stage, path.join(root, ".build-update"));
+        assert.deepEqual(files, ["tests/extra.test.mjs"]);
+      }
+    },
+  });
+  await fs.writeFile(path.join(f.root, "tests/extra.test.mjs"), "");
+  const verified = await updateInstalled({ ...opts, verifyOnly: true });
+  assert.equal(verified.verified, true);
+  assert.deepEqual(checks, ["typecheck", "format:check", "test"]);
+  assert.equal(await f.code("dist"), "old");
+  await assert.rejects(
+    updateInstalled({
+      ...opts,
+      check: async (name) => {
+        if (name === "smoke") throw Error("package regression");
+      },
+    }),
+    /package regression/,
+  );
+  assert.equal(await f.code("dist"), "old");
+  assert(!(await fs.readdir(f.root)).includes(".build-update"));
+});
+
+test("a failed preliminary check never builds or changes the installation", async () => {
   const f = await packageFixture();
   try {
     await assert.rejects(

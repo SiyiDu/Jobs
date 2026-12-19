@@ -272,8 +272,6 @@ test("full question identity preserves reversed-direction answers", async () => 
     data = { [responseKey]: [] };
   const c = vm.createContext({
     readOperator: async () => ({ mode: "person", epoch: "fixture" }),
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     structuredClone,
     chrome: {
       runtime: { id: "audit" },
@@ -365,8 +363,6 @@ test("a save arriving during final sync commit queues behind it and cannot be lo
   };
   const c = vm.createContext({
     readOperator: async () => ({ mode: "person", epoch: "fixture" }),
-    // This suite isolates its contract; storage-upgrade.test covers the actual gate.
-    JobsStorageUpgrade: { assertReady: async () => {}, peek: () => null },
     chrome: {
       storage: { local: area, session: area, onChanged: { addListener() {} } },
       runtime: { id: "audit", onMessage: { addListener() {} } },

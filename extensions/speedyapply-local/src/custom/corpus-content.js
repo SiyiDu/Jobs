@@ -8,7 +8,8 @@ let context;
 let listening = false;
 function profileStamp(profile) {
   const { resumeBase64, ...resumeData } = profile?.resumeData || {};
-  return JobsProfileAnswers.signature({ ...profile, resumeData });
+  const { transcriptData, ...facts } = profile || {};
+  return JobsProfileAnswers.signature({ ...facts, resumeData });
 }
 export function bindCorpusPage(root, profile, reader, isReview) {
   const doc = root.ownerDocument || root;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readModule } from "./helpers/module-source.mjs";
-import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
+import { careerPostingHint } from "../source/configuration.js";
 const source = await readModule(
   new URL("../src/custom/reconnect-background.js", import.meta.url),
   "utf8",
@@ -83,7 +83,7 @@ function harness({
   const context = vm.createContext({
     chrome,
     URL,
-    greenhouseCareerPostingHint,
+    careerPostingHint,
   });
   vm.runInContext(source, context);
   return { calls, reads, run: () => context.reconnectPages() };
@@ -115,26 +115,43 @@ test("healthy frames and disconnected installations never restart filling", asyn
   assert.equal(disabled.calls.length, 0);
 });
 
-test("reconnect checks branded Greenhouse postings in their top frame", async () => {
+test("reconnect checks branded ATS postings in their top frames", async () => {
   const h = harness({
     extraTabs: [
       {
         id: 3,
-        url: "https://work.fixture.test/opening?gh_jid=456",
+        url: "https://careers.fixture.test/jobs/123?icims=1",
         status: "complete",
       },
       {
         id: 4,
-        url: "https://work.fixture.test/opening?gh_jid=invalid",
+        url: "https://careers.fixture.test/jobs/123?icims=0",
+        status: "complete",
+      },
+      {
+        id: 5,
+        url: "https://work.fixture.test/opening?gh_jid=456",
+        status: "complete",
+      },
+      {
+        id: 6,
+        url: "https://careers.fixture.test/job/City-Engineer/123/?ats=successfactors",
+        status: "complete",
+      },
+      {
+        id: 7,
+        url: "https://careers.fixture.test/search/?ats=successfactors",
         status: "complete",
       },
     ],
   });
   await h.run();
-  const posting = h.calls.filter((call) => call.target.tabId === 3);
-  assert.equal(posting.length, 3);
-  assert.equal(posting[0].target.allFrames, false);
-  assert.deepEqual(Array.from(posting[2].target.frameIds), [0]);
-  assert.equal(posting[2].files[0], "custom/runtime-bundle.js");
-  assert(!h.calls.some((call) => call.target.tabId === 4));
+  for (const id of [3, 5, 6]) {
+    const posting = h.calls.filter((call) => call.target.tabId === id);
+    assert.equal(posting.length, 3);
+    assert.equal(posting[0].target.allFrames, false);
+    assert.deepEqual(Array.from(posting[2].target.frameIds), [0]);
+    assert.equal(posting[2].files[0], "custom/runtime-bundle.js");
+  }
+  assert(!h.calls.some((call) => [4, 7].includes(call.target.tabId)));
 });

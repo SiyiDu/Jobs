@@ -8,7 +8,7 @@ import secrets
 import time
 from pathlib import Path
 from functools import wraps
-from .async_work import WriteBehind, run_outside, run_read, run_sync, worker
+from .async_work import WriteBehind, run_lookup, run_outside, run_read, run_sync, worker
 
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from .board import Board
@@ -95,8 +95,10 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     from .application_progress import ApplicationProgress
     application_progress = application_progress if application_progress is not None else ApplicationProgress(store)
     answers = Answers(store)
-    from .answer_jobs import AnswerJobs
+    from .answer_jobs import AnswerJobs, AnswerQueueFull
     answer_jobs = AnswerJobs(store, answers)
+    # Optional judgments share the SQLite writer, never the answer backlog.
+    judgments = WriteBehind()
     api = RouteAPI(server)
     from .event_log import Diagnostics, rejection
     diagnostics = Diagnostics(store)
@@ -196,7 +198,7 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
         fields = question_types.fields_input(payload.model_dump())
         types = await run_read(question_tree.known_active, store, fields)
         if types is None:
-            types = await replying(answer_jobs.behind, question_tree.recognize_active, store, fields)
+            types = await replying(judgments, question_tree.recognize_active, store, fields)
         return {'types': types}
 
     # Optional display text cannot occupy an answer slot or hold up a write.
@@ -225,10 +227,13 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     async def management_answer_jobs(request, payload, principal):
         if request.method == 'GET':
             return await answer_jobs.status_async(request.query_params.get('id', ''))
-        wait = 4 if request.headers.get('prefer') == 'wait=4' else 0
-        on_demand = payload.answerProtocol == 4 and request.headers.get('x-jobs-translations') == 'on-demand'
-        result = await answer_jobs.start_async(payload.model_dump(exclude_none=True), wait=wait, translate_on_review=on_demand)
-        return json_response(result, 200 if wait and result['state'] != 'pending' else 202)
+        try:
+            wait = 4 if request.headers.get('prefer') == 'wait=4' else 0
+            on_demand = payload.answerProtocol == 4 and request.headers.get('x-jobs-translations') == 'on-demand'
+            result = await answer_jobs.start_async(payload.model_dump(exclude_none=True), wait=wait, translate_on_review=on_demand)
+            return json_response(result, 200 if wait and result['state'] != 'pending' else 202)
+        except AnswerQueueFull as error:
+            return json_response({'error':str(error), 'code':'answer_queue_full', 'retryable':True}, 503)
 
     def state_worker(request):
         if request.method == 'GET' and request.query_params.get('applications') == '0':
@@ -291,13 +296,13 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     # Which job a page belongs to is read. A posting the service has to look
     # up outside, or a page with something new to record, takes its own turn.
     @api.route('/api/extension/resolve', ['POST'], receipt_access, ResolveRequest, max_bytes=4000,
-               worker_for=lambda _: run_read)
+               worker_for=lambda _: run_lookup)
     async def extension_resolve(request, payload, device):
         from .smartrecruiters_identity import ensure, target
         if target(payload.url):
             await run_outside(ensure, store, payload.url)
         body = payload.model_dump(exclude_none=True)
-        found = await run_read(extension.resolve, body, reading=True)
+        found = await run_lookup(extension.resolve, body, reading=True)
         return found if found is not None else await run_sync(extension.resolve, body)
 
     @api.route('/api/extension/disconnect', ['POST'], owner_write, DeviceRequest, max_bytes=1000)

@@ -63,7 +63,14 @@ export function historyEventMetrics(type, detail) {
     value,
     type === "auto_write_timing"
       ? ["ms", "heldMs", "scans"]
-      : ["ms", "scans", "structuralScans"],
+      : [
+          "ms",
+          "scans",
+          "structuralScans",
+          "recognitionMs",
+          "firstWriteMs",
+          "entryToFormMs",
+        ],
   );
   if (type === "auto_run_timing") {
     for (const [key, fields] of Object.entries({

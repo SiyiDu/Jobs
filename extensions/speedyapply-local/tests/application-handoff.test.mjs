@@ -68,6 +68,62 @@ function fixture() {
   return { values, tabs, messages, read, start, child, close };
 }
 
+test("entry timing follows only a confirmed, timely application into its first form", async () => {
+  const form = (tab, url = posting()) =>
+    applicationRun(tab, url, "read", undefined, undefined, true);
+  for (const mode of [
+    "same",
+    "child",
+    "other",
+    "expired",
+    "replaced",
+    "login",
+    "paused",
+    "unconfirmed",
+  ]) {
+    const f = fixture();
+    await f.start(1);
+    assert.equal((await form(1)).entryAt, undefined);
+    const verified = mode !== "unconfirmed";
+    const claim = await applicationRun(
+      1,
+      posting(),
+      "enter",
+      undefined,
+      undefined,
+      verified,
+    );
+    assert(claim.ok);
+    const row = f.values["jobsApplicationRun:1"];
+    if (!verified) {
+      assert.equal(row.entry, undefined);
+      assert.equal((await form(1)).entryAt, undefined);
+      continue;
+    }
+    assert.deepEqual(Object.keys(row.entry).sort(), ["at", "id"]);
+    assert.equal(row.entry.id, row.id);
+    if (mode === "expired") row.entry.at -= 10000;
+    if (mode === "replaced") row.entry.id = "other";
+    if (mode === "paused") await applicationRun(1, posting(), "pause");
+    const next =
+      mode === "other"
+        ? posting("2")
+        : mode === "login"
+          ? activation
+          : posting();
+    const child = mode === "child" || mode === "other";
+    if (child) await f.child(2, 1, next);
+    const tab = child ? 2 : 1;
+    const result = await form(tab, next);
+    assert.equal(
+      result.entryAt,
+      ["same", "child"].includes(mode) ? row.entry.at : undefined,
+      mode,
+    );
+    assert.equal((await form(tab, next)).entryAt, undefined);
+  }
+});
+
 test("an account or verification tab the application opens acts for it until closed, then the original continues", async () => {
   for (const url of [
     activation,
@@ -82,6 +138,15 @@ test("an account or verification tab the application opens acts for it until clo
     assert.equal(child.id, original.id);
     assert.equal((await f.read(1)).state, "handed-off");
     assert.equal((await f.read(2)).state, "queued");
+    // The opener hears that its click opened the application elsewhere; a
+    // tab opened from a page without an application tells nobody.
+    const told = () =>
+      f.messages
+        .filter((message) => message.type === "jobs:application-tab-opened")
+        .map((message) => message.id);
+    assert.deepEqual(told(), [1]);
+    await f.child(9, 50, url);
+    assert.deepEqual(told(), [1]);
     f.messages.length = 0;
     await f.close(3);
     assert.equal((await f.read(1)).state, "started");

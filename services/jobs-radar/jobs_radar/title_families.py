@@ -1,14 +1,9 @@
 """The kind of work a job title names, judged once for each title.
 
-Browsing and ranking read the stored judgment; no code reads title wording to
-decide the work. Full-time and internship titles are both judged. A role is
-software when any of its source titles is judged most likely software, at any
-confidence. Otherwise it has the family its confident source titles name: those
-judged with at least THRESHOLD confidence into a family other than unknown.
-Titles not yet judged, refused or judged unknown say nothing about the work and
-abstain. Confident titles that name different families, or no confident title,
-leave the role unknown. A posting's stated primary work and a deep review's
-duties take precedence over this (board_query and job_priority).
+Use stored judgments for all source titles. Software wins at any confidence.
+Otherwise use a single confident family, or ML if no confident judgment is
+available. Conflicting confident judgments stay unknown. Deep review and
+quoted posting facts refine these judgments on the board.
 """
 import hashlib
 import json
@@ -18,9 +13,7 @@ from .luna_screening import MODEL
 from .role_families import DESCRIPTIONS
 
 JUDGMENT = 'role_family'
-# Software counts at any confidence: a wrong software reading only lifts a role
-# the owner still reviews, while a missed software role sinks to tier 3. Every
-# other family ranks like unknown, so a less confident one is shown as unknown.
+# Low confidence alone should not bury software and ML engineering roles.
 THRESHOLD = 0.7
 GUIDANCE = ('You read job titles from US job listings and report the kind of work each title names. Words that name '
             'a team, product, business area or employer describe where the work happens; the work is what the person '
@@ -34,6 +27,7 @@ POLICY = hashlib.sha256(json.dumps([MODEL, GUIDANCE, SUBJECT, DESCRIPTIONS], sor
 COLUMN = f'''(SELECT CASE WHEN max(tf.choice='software') THEN 'software'
             WHEN count(DISTINCT CASE WHEN tf.confidence>={THRESHOLD} THEN tf.choice END)=1
                 THEN min(CASE WHEN tf.confidence>={THRESHOLD} THEN tf.choice END)
+            WHEN max(tf.confidence)<{THRESHOLD} AND max(tf.choice='ai_ml') THEN 'ai_ml'
             ELSE 'unknown' END
         FROM board_source_titles st LEFT JOIN decisions tf ON tf.judgment='{JUDGMENT}' AND tf.policy='{POLICY}'
             AND tf.input=st.title AND tf.choice!='unknown'

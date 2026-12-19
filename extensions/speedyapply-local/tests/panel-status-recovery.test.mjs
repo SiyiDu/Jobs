@@ -104,7 +104,7 @@ test("a saved removal refreshes the sidebar and console without a recruiting-pag
   const page = { ...h.page, url: pageUrl };
   const pending = {
     url: pageUrl,
-    message: "岗位已失效，待同步移除…",
+    message: "岗位已失效",
     state: "pending",
   };
   await h.present.availability(pending);
@@ -144,11 +144,15 @@ test("a saved removal refreshes the sidebar and console without a recruiting-pag
     page,
   );
   await until(() => acknowledge);
-  assert.match(panel.text, /待同步移除/);
+  assert.match(panel.text, /岗位已失效/);
   const notifications = h.notifications.length;
   acknowledge();
 
-  await until(() => /已从列表移除/.test(panel.text));
+  await until(
+    () =>
+      h.notifications.length > notifications &&
+      !h.local.jobsSyncV1.outbox.length,
+  );
   assert.equal(h.notifications.length, notifications + 1);
   assert.deepEqual(
     { ...h.notifications.at(-1) },
@@ -165,15 +169,14 @@ test("a saved removal refreshes the sidebar and console without a recruiting-pag
     ),
   );
   const status = panel.status;
-  assert.match(status.text, /已从列表移除/);
-  assert.match(status.text, /doesn't exist/);
-  assert.equal(status.canRestore, true);
+  assert.equal(status.text, "岗位已失效");
+  assert.equal(status.canRestore, false);
   const console = await h.call({ type: "jobs:console-read" });
   assert.equal(console.data.tabs[0].status.text, status.text);
   assert.equal(
     h.storage["jobsPanel:1:status"].closeReason,
-    "",
-    "only the page can start closing",
+    "unavailable",
+    "the worker checks the durable receipt before closing",
   );
 
   // A late pending publication and a worker restart both leave the saved outcome visible.
@@ -181,49 +184,7 @@ test("a saved removal refreshes the sidebar and console without a recruiting-pag
   h.restart();
   assert.equal((await h.read()).status.text, status.text);
 
-  // The same sidebar can execute Undo even though its document missed the push.
-  let restored = false;
-  h.w.JobsAvailability = {
-    refresh: () =>
-      h.present.availability({
-        ...pending,
-        state: "removed",
-        canRestore: true,
-        onRestore: () => {
-          restored = true;
-        },
-      }),
-  };
-  const restore = () =>
-    h.call({
-      type: "jobs:panel-status-action",
-      tabId: 1,
-      id: status.id,
-      action: "restore",
-    });
-  assert.equal((await restore()).ok, true);
-  assert.equal(restored, true);
-
-  // A navigation during receipt readback must not send Undo to the next job.
-  await h.present.availability(pending);
-  let restoredOther = false;
-  h.w.JobsAvailability.refresh = async () => {
-    const nextUrl = pageUrl.replace("R123", "R345");
-    h.w.history.replaceState({}, "", nextUrl);
-    h.tabs.get(1).url = nextUrl;
-    await h.present.availability({
-      url: nextUrl,
-      message: "新岗位的状态",
-      state: "removed",
-      canRestore: true,
-      onRestore: () => {
-        restoredOther = true;
-      },
-    });
-  };
-  assert.match((await restore()).error, /当前操作不可用/);
-  assert.equal(restoredOther, false);
-  assert.equal((await h.read()).status.text, "新岗位的状态");
+  assert.equal((await h.read()).status.canRestore, false);
 });
 
 test("login choice is attention in the console and sidebar without an answer card or fill action", async (t) => {
@@ -231,7 +192,7 @@ test("login choice is attention in the console and sidebar without an answer car
   h.present.run("started", async () => {});
   await h.present("choose-sign-in");
   const row = await h.read();
-  assert.equal(row.status.text, "请在网页选择登录方式并完成登录");
+  assert.equal(row.status.text, "在网页选登录方式");
   assert.equal(row.status.canFill, false);
   assert.equal(row.status.canRetrySignIn, false);
   assert.equal(row.review, null);
@@ -276,7 +237,7 @@ test("login retry requires a own-credential login, and disappears after another 
       ? Promise.resolve({ data: { ownCredentials } })
       : send(message);
   h.present.run("started", async () => {});
-  await h.present("sign-in-tried");
+  await h.present("sign-in-attempted");
   assert.equal(
     (await h.read()).status.canRetrySignIn,
     false,
@@ -653,6 +614,46 @@ test("a late Greenhouse email challenge replaces pending submission and routes o
   assert([...form.querySelectorAll("input")].every((node) => !node.value));
   form.replaceChildren();
   await until(async () => (await h.read()).status.phase === "submitting");
+});
+
+test("Oracle's inline challenge replaces the answer controls and accepts six digits", async (t) => {
+  const h = fixture(t);
+  h.w.JobsControlFields = {
+    writeText: async (node, value) => {
+      node.value = value;
+      return node;
+    },
+  };
+  h.present.run("started", async () => {});
+  await h.present("unsupported-fields");
+  const main = h.w.document.createElement("main");
+  main.id = "main";
+  h.w.document.body.append(main);
+  main.innerHTML = `<form><h2>Confirm Your Identity</h2><div>
+    ${Array.from({ length: 6 }, (_, index) => `<input aria-label="Enter verification code digit ${index + 1} of six.">`).join("")}
+    </div><button type="submit">Verify</button></form>`;
+  await until(
+    async () => (await h.read()).status.phase === "email-verification",
+  );
+  const { status } = await h.read();
+  assert.equal(status.canFill, false);
+  assert.equal(status.verification.length, 6);
+  assert.equal(status.verification.numeric, true);
+  const fill = (code) =>
+    h.call({
+      type: "jobs:panel-status-action",
+      action: "fill-verification",
+      tabId: 1,
+      id: status.id,
+      verificationId: status.verification.id,
+      code,
+    });
+  const inputs = [...main.querySelectorAll("input")];
+  assert((await fill("ABC123")).error);
+  assert(inputs.every((input) => !input.value));
+  assert.equal((await fill("012345")).ok, true);
+  assert.equal(inputs.map((input) => input.value).join(""), "012345");
+  assert(!JSON.stringify(h.storage).includes("012345"));
 });
 
 test("the panel carries the application's run state and sends start, pause and continue to its page", async (t) => {

@@ -1,21 +1,21 @@
 import { stableStringify } from "./stable-value.js";
-import { JobsJobMatch } from "./job-match.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageSession } from "./control-content.js";
-import { JobsAutomatic } from "./automatic-fill.js";
-import { detectApplicationReceipt } from "./application-receipts.js";
 import {
-  detectDuplicateApplication,
+  detectApplicationReceipt,
+  priorApplicationJobUrl,
+} from "./application-receipts.js";
+import {
+  ashbySubmissionReceipt,
   detectReceiptEvidence,
   greenhouseHostedReceipt,
   icimsReceiptFrame,
-  oracleReceivedRow,
+  oracleProfileReceipt,
   workdayReceipt,
 } from "./receipt-evidence.js";
 import {
   isOracleProfileReceipt,
-  receiptJobUrl,
   receiptRequiresAttempt,
 } from "./receipt-sites.js";
 import { observeReceiptAttempts } from "./receipt-observation.js";
@@ -27,10 +27,16 @@ export function detectAppliedStatus(doc = document) {
   if (receiptRequiresAttempt(doc.location.href)) return null;
   const receipt = detectApplicationReceipt(doc);
   if (receipt) return receipt;
-  const key = JobsJobMatch.key(doc.location.href);
-  if (!key || JSON.parse(key)[1] !== "workday") return null;
-  const found = JobsPlatformConfig.appliedStatus(doc, "workday");
-  return found ? { url: doc.location.href, quote: found.quote } : null;
+  const accepted = ashbySubmissionReceipt(doc);
+  if (accepted) {
+    const { node, ...receipt } = accepted;
+    return { ...receipt, previouslyApplied: false };
+  }
+  if (!priorApplicationJobUrl(doc.location.href)) return null;
+  const found = JobsPlatformConfig.appliedStatus(doc);
+  return found
+    ? { url: doc.location.href, quote: found.quote, previouslyApplied: true }
+    : null;
 }
 
 // A platform's post-submit receipt (Workday: "Application Submitted"). The
@@ -42,7 +48,7 @@ export function detectSubmittedNotice(
 ) {
   if (!doc?.location) return null;
   if (isOracleProfileReceipt(doc.location.href))
-    return oracleReceivedRow(doc, jobUrl, attemptedAt);
+    return oracleProfileReceipt(doc, jobUrl, attemptedAt);
   if (receiptRequiresAttempt(doc.location.href)) {
     const receipt = detectApplicationReceipt(doc) || detectReceiptEvidence(doc);
     if (receipt) return { url: receipt.url, quote: receipt.quote };
@@ -73,10 +79,12 @@ export function initializeAppliedStatus() {
     noticePending = false,
     noticeRetryPending = false;
   let receiptFrame;
-  function present(value) {
+  let receiptSaved = false;
+  function present(value, saved = false) {
+    receiptSaved = saved;
     message = value;
     messageUrl = location.href;
-    show?.(value);
+    show?.(value, { receiptSaved });
   }
   async function scanNotice() {
     if (stopped || noticePending) return;
@@ -92,8 +100,17 @@ export function initializeAppliedStatus() {
       const data = reply?.data;
       if (reply?.error || !data?.ok) throw Error("not_acknowledged");
       // Dashboards may show older, unrelated applications with this status.
-      if ("candidateRow" in found && data.state === "unattributed") return;
-      if (stopped || stableStringify(detectSubmittedNotice()) !== identity)
+      const toast = "oracleToast" in found;
+      if (("candidateRow" in found || toast) && data.state === "unattributed")
+        return;
+      // The worker has already rechecked the live toast before writing. It may
+      // disappear during persistence without leaving this profile document.
+      if (
+        stopped ||
+        (toast
+          ? location.href !== found.url
+          : stableStringify(detectSubmittedNotice()) !== identity)
+      )
         return;
       // A fast SPA receipt can precede the asynchronous attempt persistence.
       // Only an attributed receipt is final; focus/storage changes retry others.
@@ -105,7 +122,7 @@ export function initializeAppliedStatus() {
         );
       else {
         JobsPageSession?.confirmed();
-        present("confirmed");
+        present("confirmed", true);
       }
     } catch {
       // Retried on the next page change, focus or reconnect.
@@ -119,33 +136,22 @@ export function initializeAppliedStatus() {
   }
   async function scan() {
     void scanNotice();
-    if (stopped || pending) return;
-    const duplicate = detectDuplicateApplication(document);
-    if (duplicate) {
-      // This posting rejected a duplicate. Its earlier application may be
-      // tracked under a different posting URL.
-      if (message !== "already-applied" || messageUrl !== location.href) {
-        JobsDiagnostics?.note(
-          "already_applied_observed",
-          null,
-          duplicate.quote,
-        );
-        JobsAutomatic?.cancel?.(JobsPageSession?.root());
-        JobsPageSession?.confirmed("already-applied");
-        present("already-applied");
-      }
-      return;
-    }
+    if (stopped) return;
     const found = detectAppliedStatus();
     if (!found) return;
-    const explicitReceipt =
-      found.icimsConfirmation !== false && !!receiptJobUrl(found.url);
+    const explicitReceipt = !found.previouslyApplied;
     const identity = stableStringify(found);
-    if (completed === identity) return;
     if (seen !== identity) {
       seen = identity;
       JobsDiagnostics?.note("already_applied_observed", null, found.quote);
-      JobsAutomatic?.cancel?.(JobsPageSession?.root());
+      const phase = explicitReceipt ? "confirmed" : "already-applied";
+      JobsPageSession?.confirmed(phase);
+      present(phase);
+    }
+    if (completed === identity) return;
+    if (pending) {
+      retryPending ||= identity !== lastRequest;
+      return;
     }
     pending = true;
     lastRequest = identity;
@@ -164,25 +170,21 @@ export function initializeAppliedStatus() {
       } else if (data.state === "unmatched") {
         present("applied-unmatched");
       } else {
-        JobsPageSession?.confirmed();
         present(
           explicitReceipt
             ? "confirmed"
             : data.state === "confirmed"
               ? "applied-synced"
               : "applied-recorded",
+          data.state === "pending" || data.state === "confirmed",
         );
         JobsDiagnostics?.note("already_applied_recorded", null, data.state);
-        if (data.state === "confirmed") completed = identity;
+        if (data.state === "confirmed" || data.durable) completed = identity;
       }
     } catch {
       if (stopped || stableStringify(detectAppliedStatus()) !== identity)
         return;
-      present(
-        found.icimsConfirmation === true
-          ? "receipt-unsaved"
-          : "applied-sync-failed",
-      );
+      present(explicitReceipt ? "receipt-unsaved" : "applied-sync-failed");
       JobsDiagnostics?.note(
         "already_applied_sync_failed",
         null,
@@ -202,11 +204,9 @@ export function initializeAppliedStatus() {
     if (scheduled) return;
     // Attempt persistence can finish while an unattributed reply is in flight.
     // Remember that wakeup instead of waiting for another page/focus event.
-    if (noticePending && force) noticeRetryPending = true;
-    if (pending) {
-      if (force) retryPending = true;
-      return;
-    }
+    if (noticePending && (force || isOracleProfileReceipt(location.href)))
+      noticeRetryPending = true;
+    if (pending && force) retryPending = true;
     if (
       !force &&
       lastRequest &&
@@ -223,7 +223,8 @@ export function initializeAppliedStatus() {
   JobsAppliedStatus = {
     attach(presenter) {
       show = presenter;
-      if (message && messageUrl === location.href) show(message);
+      if (message && messageUrl === location.href)
+        show(message, { receiptSaved });
     },
   };
   const observer = new MutationObserver((records) => {

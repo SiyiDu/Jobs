@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { effectiveAutofillSettings } from "../src/custom/autofill-settings.js";
 import { readTestModule } from "./helpers/module-source.mjs";
 import {
   updateDraftJournal,
@@ -17,6 +18,7 @@ function fixture() {
     verifyDelay = async (_sender) => {};
   const sender = { id: "jobs", tab: { id: 1 }, documentId: "document-1", url };
   const ctx = vm.createContext({
+    effectiveAutofillSettings,
     updateDraftJournal,
     approveDraftJournal,
     JobsJobMatch: { key: (value) => value },
@@ -58,6 +60,7 @@ function fixture() {
         },
       },
       storage: {
+        local: { get: async () => ({ settings: data.settings }) },
         session: {
           get: async (key) => {
             await delay();
@@ -217,4 +220,16 @@ test("a slow draft verification blocks only its own tab and preserves same-tab o
     h.data["jobsDrafts:2"].state.items.map((row) => row.key),
     ["independent"],
   );
+});
+
+test("open-ended draft preference follows current settings and never grants permanent approval", async () => {
+  const h = fixture();
+  await h.call({ action: "put", items: [{ ...item, openDraft: true }] });
+  for (const flag of [undefined, "false", true, false]) {
+    h.data.settings = { autofillSettings: { autoApproveLongDrafts: flag } };
+    const state = await h.call({ action: "read" });
+    assert.equal(state.autoApproveLongDrafts === true, flag === true);
+    assert.equal(state.approved, -1);
+    assert.equal(state.items[0].openDraft, true);
+  }
 });

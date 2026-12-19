@@ -15,8 +15,9 @@ function upload(doc, container, question = "", required = false) {
   return { section, field, host, input };
 }
 
-async function fixture(t) {
+async function fixture(t, site = undefined) {
   const h = await adapterPage(t, {
+    site,
     html: '<form><label>Name<input required value="Example"></label><button id="next" type="button">Next</button></form>',
     url: "https://jobs.smartrecruiters.com/fixture",
   });
@@ -24,6 +25,84 @@ async function fixture(t) {
   const reader = h.w.JobsControlFields.create(h.doc, () => root);
   return { ...h, root, reader };
 }
+
+function showAttachment(section) {
+  const list = section.ownerDocument.createElement("ul");
+  list.innerHTML =
+    "<li><span>Example.pdf</span><spl-icon-button></spl-icon-button></li>";
+  const action = list
+    .querySelector("spl-icon-button")
+    .attachShadow({ mode: "open" });
+  action.innerHTML =
+    '<button type="button" aria-label="Delete file Example.pdf"></button>';
+  section.append(list);
+  return list;
+}
+
+test("SmartRecruiters reads the saved resume after the picker clears and rechecks deletion and errors", async (t) => {
+  const h = await fixture(t);
+  const resume = upload(h.doc, h.root, "Resume", true);
+  resume.host.dataset.test = "resume-upload";
+  const other = upload(h.doc, h.root, "Other document");
+  showAttachment(other.section);
+  const state = () => h.reader.state({ next: true }).ready;
+  assert.equal(state(), false, "a different attachment cannot satisfy Resume");
+  const files = [new h.w.File(["fixture"], "Example.pdf")];
+  Object.defineProperty(resume.input, "files", { value: files });
+  assert.equal(state(), false, "selecting a file is not upload confirmation");
+  files.length = 0;
+  const list = showAttachment(resume.section);
+  assert.equal(resume.input.files.length, 0);
+  assert.equal(state(), true);
+  const filename = list.querySelector("span");
+  filename.hidden = true;
+  assert.equal(state(), false);
+  filename.hidden = false;
+  list.hidden = true;
+  assert.equal(state(), false);
+  list.hidden = false;
+  list.setAttribute("aria-busy", "true");
+  assert.equal(state(), false);
+  list.removeAttribute("aria-busy");
+  resume.field.setAttribute("errorstate", "");
+  assert.equal(state(), false);
+  resume.field.removeAttribute("errorstate");
+  assert.equal(state(), true);
+  list.remove();
+  assert.equal(state(), false);
+});
+
+test("SmartRecruiters waits for the attachment list and preserves an existing resume", async (t) => {
+  const h = await fixture(t, "smartrecruiters");
+  h.root.insertAdjacentHTML(
+    "afterbegin",
+    "<oc-personal-information></oc-personal-information>",
+  );
+  const resume = upload(h.doc, h.root, "Resume", true);
+  resume.host.dataset.test = "resume-upload";
+  const applicant = {
+    ...profile,
+    jobData: [],
+    educationData: [],
+    resumeData: { resumeBase64: "YQ==", fileName: "Example.pdf" },
+  };
+  let uploads = 0;
+  h.w.jobsUploadResume = () => {
+    uploads++;
+    h.w.setTimeout(() => showAttachment(resume.section), 30);
+    return resume.input;
+  };
+  const run = () => h.w.smartrecruitersFillApplication(applicant);
+  assert.equal(await run(), undefined);
+  assert.equal(h.reader.state().ready, true);
+  assert.equal(await run(), undefined);
+  assert.equal(uploads, 1);
+  resume.section.querySelector("ul").remove();
+  h.w.jobsUploadResume = () => resume.input;
+  assert.equal((await run())?.hold, "Resume upload not confirmed");
+  h.w.jobsUploadResume = () => resume.field.setAttribute("errorstate", "");
+  assert.equal((await run())?.hold, "Resume upload failed");
+});
 
 test("SPL uploads read their own section title and required marker, including before Next", async (t) => {
   const h = await fixture(t);

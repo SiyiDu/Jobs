@@ -34,9 +34,10 @@ const oracleRow = ({
   id = "123",
   date = new Date().toLocaleDateString("en-US"),
   status = "Under Consideration",
+  separator = "<span>:</span>",
   attributes = "",
 } = {}) => `<div ${attributes}><a href="${oracleSite.replace("CX_1", "jobsearch")}/job/${id}">Example Engineer</a>
-  <button aria-haspopup="true"><span>Status</span><span>:</span><span>${status}</span><i aria-hidden="true">&#xE21C;</i></button>
+  <button aria-haspopup="true"><span class="cs-job-status__label">Status</span>${separator}<span class="cs-job-status__value">${status}</span><i aria-hidden="true">&#xE21C;</i></button>
   <div><span>Example</span><span>${id}</span><span>Applied on ${date}</span></div></div>`;
 
 test("a new receipt document restores this tab's pending outcome without a posting URL", async () => {
@@ -85,9 +86,9 @@ test("a new receipt document restores this tab's pending outcome without a posti
   assert.equal((await status(home)).applied, false);
 });
 
-function presenter(t) {
+function presenter(t, url = posting) {
   const w = new JSDOM("<body/>", {
-    url: posting,
+    url,
     runScripts: "outside-only",
   }).window;
   t.after(() => w.close());
@@ -122,6 +123,94 @@ function presenter(t) {
   };
 }
 
+function submissionTimer(t, w) {
+  const realSetTimeout = w.setTimeout.bind(w);
+  const realClearTimeout = w.clearTimeout.bind(w);
+  const timers = new Map();
+  let started = 0;
+  t.mock.method(w, "setTimeout", (callback, delay, ...args) => {
+    if (delay !== 30_000) return realSetTimeout(callback, delay, ...args);
+    const id = 50_000 + ++started;
+    timers.set(id, callback);
+    return id;
+  });
+  t.mock.method(w, "clearTimeout", (id) => {
+    if (!timers.delete(id)) realClearTimeout(id);
+  });
+  return {
+    get started() {
+      return started;
+    },
+    get pending() {
+      return timers.size;
+    },
+    expire() {
+      for (const [id, callback] of timers) {
+        timers.delete(id);
+        callback();
+      }
+    },
+  };
+}
+
+test("a Greenhouse form left open after submit reports uncertainty and can still show a late receipt", async (t) => {
+  const job = "https://job-boards.greenhouse.io/fixture/jobs/123";
+  const h = presenter(t, job);
+  const timer = submissionTimer(t, h.w);
+  h.w.JobsPageSession = {};
+  h.w.document.body.innerHTML = `<form id="application-form"><button type="submit">Submit application</button></form>`;
+  let submits = 0;
+  h.w.document.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submits++;
+  });
+  h.present.run("started", () => {});
+  await h.present("submitting");
+  await h.present(null);
+  h.refresh();
+  await tick();
+  assert.equal(h.statuses().at(-1).phase, "submitting");
+  assert.equal(timer.started, 1, "status refresh does not extend the wait");
+
+  timer.expire();
+  await h.present("idle");
+  assert.equal(h.statuses().at(-1).phase, "submission-unconfirmed");
+  assert.equal(h.statuses().at(-1).canFill, false);
+  assert.match(h.statuses().at(-1).text, /上次提交没确认/);
+  assert.equal(submits, 0);
+  assert.equal(h.w.location.href, job);
+  assert.equal(h.w.document.querySelector("button").disabled, false);
+
+  await h.present("confirmed", { jobUrl: job });
+  assert.equal(h.statuses().at(-1).phase, "confirmed");
+  assert.equal(timer.pending, 0);
+});
+
+test("the receipt timeout resumes after verification and still accepts a late receipt", async (t) => {
+  const h = presenter(t, "https://jobs.lever.co/fixture/role/apply");
+  const timer = submissionTimer(t, h.w);
+  await h.present("submitting");
+  await h.present("human-verification");
+  assert.equal(timer.pending, 0);
+  await h.present("submitting");
+  assert.equal(timer.pending, 1);
+  timer.expire();
+  await tick();
+  assert.equal(h.statuses().at(-1).phase, "submission-unconfirmed");
+  await h.present("confirmed");
+  assert.equal(h.statuses().at(-1).phase, "confirmed");
+});
+
+test("a site validation error ends the submission status wait", async (t) => {
+  const h = presenter(t);
+  const timer = submissionTimer(t, h.w);
+  await h.present("submitting");
+  await h.present("submission-error");
+  assert.equal(timer.pending, 0);
+  timer.expire();
+  assert.equal(h.statuses().at(-1).phase, "submission-error");
+});
+
 test("a worker refresh cannot carry the previous posting's result to a new SPA posting", async (t) => {
   const h = presenter(t);
   h.w.JobsJobMatch = JobsJobMatch;
@@ -130,6 +219,34 @@ test("a worker refresh cannot carry the previous posting's result to a new SPA p
   h.refresh();
   await tick();
   assert.notEqual(h.statuses().at(-1).phase, "confirmed");
+});
+
+test("the shared success phase distinguishes a pending or failed write from a durable receipt across refreshes", async (t) => {
+  for (const [phase, failed] of [
+    ["confirmed", "receipt-unsaved"],
+    ["already-applied", "applied-sync-failed"],
+  ]) {
+    const h = presenter(t);
+    await h.present(phase);
+    assert.equal(h.statuses().at(-1).receiptSaved, false);
+    await h.present(failed);
+    h.refresh();
+    await tick();
+    assert.equal(h.statuses().at(-1).receiptSaved, false);
+    await h.present(phase, { receiptSaved: true });
+    h.refresh();
+    await tick();
+    assert.equal(h.statuses().at(-1).receiptSaved, true);
+    h.w.JobsJobMatch = JobsJobMatch;
+    h.w.history.replaceState({}, "", posting.replace("R123", "R456"));
+    await h.present(phase);
+    assert.equal(h.statuses().at(-1).receiptSaved, false);
+  }
+  const prior = presenter(t);
+  await prior.present("previously-confirmed", { receiptSaved: false });
+  assert.equal(prior.statuses().at(-1).receiptSaved, false);
+  await prior.present("previously-confirmed");
+  assert.equal(prior.statuses().at(-1).receiptSaved, true);
 });
 
 test("a submitted page keeps its outcome when the adapter closes its status", async (t) => {
@@ -195,9 +312,9 @@ test("an unsubmitted page reports idle and labels every adapter phase", async (t
   assert.deepEqual(
     statuses().map((message) => [message.text, message.phase]),
     [
-      ["等待申请表单出现", "idle"],
-      ["请检查后点「提交」（未开自动提交）", "ready-submit"],
-      ["已停下：检测到你在网页操作", "stopped-user_input"],
+      ["等待申请表出现", "idle"],
+      ["点「提交」", "ready-submit"],
+      ["已停下：你在网页操作了", "stopped-user_input"],
       ["自定义提示", "message"],
     ],
   );
@@ -230,7 +347,7 @@ test("an unconfirmed click does not mask returned-step filling, review or valida
     assert.equal(statuses().at(-1).phase, phase);
   }
   await present("submission-unconfirmed");
-  assert.match(statuses().at(-1).text, /上次提交未确认/);
+  assert.match(statuses().at(-1).text, /上次提交没确认/);
   await present("in-progress");
   assert.equal(statuses().at(-1).phase, "in-progress");
 });
@@ -250,7 +367,7 @@ test("historical confirmation stays advisory beside current errors and never inv
   present.run("started", () => {});
   await present("previously-confirmed");
   assert.equal(statuses().at(-1).phase, "previously-confirmed");
-  assert.match(statuses().at(-1).text, /此前已投递成功/);
+  assert.match(statuses().at(-1).text, /之前已投递成功/);
   assert.equal(statuses().at(-1).canFill, false);
   for (const phase of [
     "in-progress",
@@ -260,7 +377,7 @@ test("historical confirmation stays advisory beside current errors and never inv
   ]) {
     await present(phase);
     assert.equal(statuses().at(-1).phase, phase);
-    assert.match(statuses().at(-1).text, /此前已投递成功；当前页面：/);
+    assert.match(statuses().at(-1).text, /之前已投递成功；当前页面：/);
   }
   assert.equal(statuses().at(-1).blockers[0].fieldId, "upload");
   // A delayed lookup must not hide an error that was already visible.
@@ -269,7 +386,8 @@ test("historical confirmation stays advisory beside current errors and never inv
   for (const phase of [null, "page-complete", "ready-next", "ready-submit"]) {
     await present(phase);
     assert.equal(statuses().at(-1).phase, "previously-confirmed");
-    assert.match(statuses().at(-1).text, /请勿重复提交/);
+    // The earlier success is all it says: no button to press again.
+    assert.equal(statuses().at(-1).text, "之前已投递成功");
   }
   w.history.replaceState({}, "", posting.replace("R123", "R456"));
   await present("in-progress");
@@ -440,8 +558,8 @@ function background({
   return {
     writes,
     session,
-    run: (change = {}) =>
-      context.recordSubmittedNotice(observed, { ...sender, ...change }),
+    run: (change = {}, notice = observed) =>
+      context.recordSubmittedNotice(notice, { ...sender, ...change }),
   };
 }
 
@@ -547,6 +665,216 @@ test("Oracle's post-submit profile confirms the requisition in this tab after th
   assert.equal(worker.writes.length, 1);
 });
 
+const oracleTile = (
+  id = "123",
+  status = "Under Consideration",
+  date = new Date().toLocaleDateString("en-US"),
+) =>
+  `<li class="cs-application-tile">
+    <span class="cs-job-info__title cs-button--link">Example Engineer</span>
+    <button aria-haspopup="true"><span>Status</span><span>${status}</span></button>
+    <div class="cs-job-info__metadata"><span>Example</span><span>${id}</span><i18n><span>Applied on ${date}</span></i18n></div>
+  </li>`;
+const oracleThanks = "Thank you for your job application.";
+const oracleToast = `<div class="notifications" role="alert" aria-live="assertive">
+  <div><span>${oracleThanks}</span><button>Close</button></div></div>`;
+
+test("Oracle matches a linkless tile by its own visible requisition and recent date", async (t) => {
+  const h = receiptPage(t, "<ul></ul>", () => {}, oracleProfile);
+  const doc = h.w.document;
+  const list = doc.querySelector("ul");
+  const read = () => h.w.detectSubmittedNotice(doc, oraclePosting, Date.now());
+  list.innerHTML = oracleTile("456") + oracleTile("123", "To Be Reviewed");
+  assert.equal(read()?.quote, "To Be Reviewed");
+  for (const row of [
+    oracleTile("1234"),
+    oracleTile("123", "Unconfirmed"),
+    oracleTile("123", "Under Consideration", "1/2/2020"),
+    oracleTile().replace("<span>123", "<span hidden>123"),
+    oracleTile()
+      .replace("Example</span>", "123</span>")
+      .replace("<span>123</span><i18n>", "<span>456</span><i18n>"),
+    oracleTile().replace("<i18n>", "<span>456</span><i18n>"),
+    oracleTile().replace("cs-job-info__metadata", "description"),
+    oracleTile().replace(
+      "Example Engineer",
+      `<a href="${oracleSite}/job/456">Example Engineer</a>`,
+    ),
+    oracleTile() + oracleTile(),
+    oracleTile() + `<li>${oracleRow()}</li>`,
+  ]) {
+    list.innerHTML = row;
+    assert.equal(read(), null, row);
+  }
+});
+
+test("Oracle confirms once from a linkless card or a verified transient success notification", async (t) => {
+  for (const html of [`<ul>${oracleTile()}</ul>`, oracleToast]) {
+    const h = receiptPage(
+      t,
+      "<main></main>",
+      async (message) => {
+        if (message.type !== "jobs:submitted-notice-observed") return;
+        return { data: await worker.run({ url: oraclePosting }, message) };
+      },
+      oraclePosting,
+    );
+    const doc = h.w.document;
+    h.w.history.replaceState({}, "", oracleProfile);
+    doc.querySelector("main").innerHTML = html;
+    assert.equal(
+      h.w.detectSubmittedNotice(doc)?.quote,
+      html === oracleToast ? oracleThanks : "Under Consideration",
+    );
+    const worker = background({
+      attempt: { jobUrl: oraclePosting, at: Date.now(), id: "attempt" },
+      live: ({ jobUrl, attemptedAt }) =>
+        h.w.detectSubmittedNotice(doc, jobUrl, attemptedAt),
+      onRecord: async () => doc.querySelector(".notifications")?.remove(),
+    });
+    await until(() => h.messages.at(-1) === "confirmed");
+    doc.querySelector("main").innerHTML =
+      oracleToast + `<ul>${oracleTile()}</ul>`;
+    await tick();
+    assert.equal(worker.writes.length, 1);
+    assert.equal(worker.writes[0][0].jobLink, oraclePosting);
+    assert.equal(worker.writes[0][1].eventId, "attempt-receipt");
+  }
+});
+
+test("Oracle retries the card if the toast disappears before the worker rechecks it", async (t) => {
+  const h = receiptPage(
+    t,
+    "<main></main>",
+    async (message) => {
+      if (message.type !== "jobs:submitted-notice-observed") return;
+      if (message.oracleToast) {
+        doc.querySelector("main").innerHTML = `<ul>${oracleTile()}</ul>`;
+        await tick();
+      }
+      return { data: await worker.run({ url: oraclePosting }, message) };
+    },
+    oraclePosting,
+  );
+  const doc = h.w.document;
+  const worker = background({
+    attempt: { jobUrl: oraclePosting, at: Date.now() },
+    live: ({ jobUrl, attemptedAt }) =>
+      h.w.detectSubmittedNotice(doc, jobUrl, attemptedAt),
+  });
+  h.w.history.replaceState({}, "", oracleProfile);
+  doc.querySelector("main").innerHTML = oracleToast;
+  await until(() => h.confirmations() === 1);
+  assert.deepEqual(
+    h.sent
+      .filter((message) => message.type === "jobs:submitted-notice-observed")
+      .map((message) => message.quote),
+    [oracleThanks, "Under Consideration"],
+  );
+  assert.equal(worker.writes.length, 1);
+});
+
+test("Oracle ignores unrelated notifications, conflicting rows and unbound or expired attempts", async (t) => {
+  const h = receiptPage(t, "<main></main>", () => {}, oracleProfile);
+  const doc = h.w.document;
+  const main = doc.querySelector("main");
+  for (const html of [
+    oracleToast.replace("notifications", "description"),
+    oracleToast.replace('role="alert"', 'hidden role="alert"'),
+    oracleToast.replace(oracleThanks, "Thank you for your interest."),
+    oracleToast.replace(oracleThanks, oracleThanks + " Confirmation required."),
+    oracleToast + `<ul>${oracleTile("123", "Unconfirmed")}</ul>`,
+    oracleToast + `<ul>${oracleTile("456")}</ul>`,
+  ]) {
+    main.innerHTML = html;
+    assert.equal(
+      h.w.detectSubmittedNotice(doc, oraclePosting, Date.now()),
+      null,
+      html,
+    );
+  }
+  main.innerHTML = oracleToast;
+  const observed = h.w.detectSubmittedNotice(doc);
+  assert.equal(observed?.quote, oracleThanks);
+  for (const attempt of [
+    undefined,
+    { jobUrl: oraclePosting, at: Date.now() - 31 * 60 * 1000 },
+    { jobUrl: oraclePosting.replace("CX_1", "CX_2"), at: Date.now() },
+  ]) {
+    const worker = background({
+      attempt,
+      observed,
+      live: () => assert.fail("unbound toast"),
+    });
+    assert.equal((await worker.run()).state, "unattributed");
+    assert.equal(worker.writes.length, 0);
+  }
+});
+
+test("Oracle profile recognizes a status colon rendered only by CSS", async (t) => {
+  const h = receiptPage(
+    t,
+    `<style>.cs-job-status__label::after { content: ":" }</style>
+     <ul role="list"><li>${oracleRow({ separator: "" })}</li>
+     <li>${oracleRow({ id: "456", date: "1/2/2020" })}</li></ul>`,
+    async () => ({ data: { ok: true, state: "unattributed" } }),
+    oracleProfile,
+  );
+  const doc = h.w.document;
+  const found = h.w.detectSubmittedNotice(doc);
+  assert.equal(found?.quote, "Under Consideration");
+  assert.equal(found.candidateRow, true);
+  const worker = background({
+    attempt: { jobUrl: oraclePosting, at: Date.now() },
+    observed: found,
+    live: ({ jobUrl, attemptedAt }) =>
+      h.w.detectSubmittedNotice(doc, jobUrl, attemptedAt),
+  });
+  assert.equal((await worker.run()).state, "pending");
+  assert.equal(worker.writes.length, 1);
+  assert.equal(worker.writes[0][0].jobLink, oraclePosting);
+  assert.equal(worker.writes[0][1].proof, "ats_confirmation");
+});
+
+test("Oracle confirms To Be Reviewed only for its own attempt beside an Unconfirmed application", async (t) => {
+  const h = receiptPage(
+    t,
+    "<main></main>",
+    async (message) => {
+      if (message.type !== "jobs:submitted-notice-observed") return;
+      return { data: await worker.run({ url: oraclePosting }) };
+    },
+    oraclePosting,
+  );
+  const doc = h.w.document;
+  h.w.history.replaceState({}, "", oracleProfile);
+  doc.querySelector("main").innerHTML = `
+    <ul>
+      <li>${oracleRow({ id: "456", status: "Unconfirmed", separator: "" })}<button>Confirm</button></li>
+      <li>${oracleRow({ status: "To Be Reviewed", separator: "" })}</li>
+    </ul>`;
+  const observed = h.w.detectSubmittedNotice(doc);
+  assert.equal(observed?.quote, "To Be Reviewed");
+  const live = ({ jobUrl, attemptedAt }) =>
+    h.w.detectSubmittedNotice(doc, jobUrl, attemptedAt);
+  const worker = background({
+    attempt: { jobUrl: oraclePosting, at: Date.now() },
+    observed,
+    live,
+  });
+  const other = background({
+    attempt: { jobUrl: oraclePosting.replace("123", "456"), at: Date.now() },
+    observed,
+    live,
+  });
+  assert.equal((await other.run()).state, "unattributed");
+  assert.equal(other.writes.length, 0);
+  await until(() => h.messages.at(-1) === "confirmed");
+  assert.equal(worker.writes.length, 1);
+  assert.equal(worker.writes[0][0].jobLink, oraclePosting);
+  assert.equal(worker.writes[0][1].proof, "ats_confirmation");
+});
+
 test("Oracle profile rejects old, unrelated, hidden and ambiguous application rows", async (t) => {
   const h = receiptPage(
     t,
@@ -569,6 +897,13 @@ test("Oracle profile rejects old, unrelated, hidden and ambiguous application ro
     oracleRow({ id: "456" }),
     oracleRow({ date: "1/2/2020" }) + oracleRow({ id: "456" }),
     oracleRow({ status: "Not Retained" }) + oracleRow({ id: "456" }),
+    oracleRow({ separator: "", status: "Not Under Consideration" }),
+    oracleRow({ separator: "", status: "Under Consideration (draft)" }),
+    oracleRow({
+      separator: "",
+      status: "<span hidden>Under Consideration</span>",
+    }),
+    oracleRow({ separator: "", id: "456" }) + oracleRow({ date: "1/2/2020" }),
     oracleRow({ attributes: "hidden" }) + oracleRow({ id: "456" }),
     oracleRow().replace("fixture.fa.us2", "different.fa.us2") +
       oracleRow({ id: "456" }),

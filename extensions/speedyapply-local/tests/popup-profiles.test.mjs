@@ -109,6 +109,7 @@ test("the popup names the four page flow switches the page runs with", async () 
               autofillSettings: {
                 autoStart: false,
                 autoClickNextPage: true,
+                autoApproveLongDrafts: true,
                 autoSubmit: false,
               },
             },
@@ -122,7 +123,7 @@ test("the popup names the four page flow switches the page runs with", async () 
     await until(
       () =>
         flow()?.querySelector('[data-slot="description"]')?.textContent ===
-        "自动开始关 · 自动下一页开 · 自动提交关 · 自动关闭开",
+        "自动开始关 · 自动下一页开 · 开放题免审开 · 自动提交关 · 自动关闭开",
     );
     assert.notEqual(flow().getAttribute("aria-disabled"), "true");
     assert.deepEqual(h.errors, []);
