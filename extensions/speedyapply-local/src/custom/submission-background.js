@@ -1,6 +1,7 @@
 import { JobsJobMatch } from "./job-match.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { JobsSync } from "./sync.js";
+import { JobsRequests } from "./sync-requests.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { applicationSender } from "./application-sender.js";
 let initialized = false;
@@ -103,7 +104,7 @@ export function initializeSubmissionBackground() {
           throw Error("Application document changed");
         const match = observed
           ? null
-          : await JobsSync.resolveJob(live.url, undefined, { fresh: true });
+          : await JobsRequests.resolveJob(live.url, undefined, { fresh: true });
         if (!observed && !["matched", "unmatched"].includes(match?.state))
           throw Error("无法核对既有投递记录，暂不提交");
         const bound = await JobsTabProfiles.verify(sender);

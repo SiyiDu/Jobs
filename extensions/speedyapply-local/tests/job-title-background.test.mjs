@@ -42,7 +42,7 @@ function fixture(options = {}) {
         },
       },
     },
-    JobsSync: {
+    JobsRequests: {
       reportJobTitle: async (url, title, hint, verify) => {
         options.beforeSend?.();
         if (verify) hint = await verify();

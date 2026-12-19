@@ -46,12 +46,15 @@ const fixtureImports = [
     null,
   ],
   [
-    "field-ledger workday-date platform-navigation field-commit unrecognized-fields form-readiness sync-requests profile-facts review-model review-actions fill-rules fill-supplement page-commands status-messages answer-text profile-degree profile-disclosure resume-employment fill-observer management-documents stable-json client-headers step-control control-writes control-visibility education-history history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case corpus-content field-outcome field-outcome-vocabulary tab-submissions application-storage",
+    "workday-date platform-navigation field-commit unrecognized-fields form-readiness profile-facts review-model review-actions fill-rules fill-supplement page-commands status-messages answer-text profile-degree profile-disclosure resume-employment fill-observer management-documents stable-json client-headers step-control control-writes control-visibility education-history history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case field-outcome field-outcome-vocabulary tab-submissions application-storage",
     null,
   ],
   ["review-recovery", null],
   ["graduation-window", null],
   ["recovery-pause", "checkRecoveryPause"],
+  ["corpus-content", "bindCorpusPage"],
+  ["field-ledger", "createLedger"],
+  ["sync-state", "syncState"],
   ["private-session", "JobsPrivateSession"],
   ["brand", null],
 ].map(([names, guard]) => [new Set(names.split(" ")), guard]);
@@ -103,6 +106,8 @@ export async function readModule(file, encoding) {
     const dependency = await readModule(url, "utf8");
     pure.push(guard ? `if (!globalThis.${guard}) {${dependency}}` : dependency);
   };
+  if (fileURL.pathname.endsWith("/sync.js"))
+    await include(new URL("./sync-requests.js", fileURL), "JobsRequests");
   for (const [names, guard] of fixtureImports)
     for (const spec of imports)
       if (names.has(path.posix.basename(spec, ".js")) && spec.endsWith(".js"))

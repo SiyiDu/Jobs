@@ -140,8 +140,7 @@ test("diagnostic recovery pause stops the page but keeps the unacknowledged diag
     { jobsSyncV1: { profileToken: "x".repeat(64) } },
     { profile_1: { profile: "Synthetic" } },
   );
-  h.context.JobsSync = { ready: Promise.resolve() };
-  h.context.JobsManagementSync = { pendingSnapshot: async () => ({}) };
+  h.context.JobsDocumentStore = { pendingSnapshot: async () => ({}) };
   h.context.AbortSignal = AbortSignal;
   h.context.fetch = async () =>
     Response.json({ code: "recovery_application_pause" }, { status: 503 });
@@ -369,7 +368,6 @@ test("an old connection acknowledgement leaves synthetic history pending for the
   await h.api.capture(report());
   const started = Promise.withResolvers(),
     late = Promise.withResolvers();
-  h.context.JobsSync = { ready: Promise.resolve() };
   h.context.JobsBrand = { origin: "https://synthetic.example" };
   h.context.AbortSignal = AbortSignal;
   h.context.fetch = async () => {
@@ -506,7 +504,6 @@ test("an interrupted payload cleanup is retried and missing live data never beco
 
 function connectedHistory() {
   const h = setup({ jobsSyncV1: { profileToken: "synthetic-old-grant" } });
-  h.context.JobsSync = { ready: Promise.resolve() };
   h.context.JobsBrand = { origin: "https://synthetic.example" };
   h.context.AbortSignal = AbortSignal;
   h.context.fetch = async () => ({

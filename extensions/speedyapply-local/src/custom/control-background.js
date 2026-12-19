@@ -6,7 +6,6 @@ import { checkRecoveryPause } from "./recovery-pause.js";
 import { JobsDiagnosticsBackground } from "./diagnostics-background.js";
 import { JobsBrand } from "./brand.js";
 import { JobsControlConfig } from "./control-config.js";
-import { JobsSync } from "./sync.js";
 export var JobsBrowserControl;
 let initialized = false;
 export function initializeControlBackground() {
@@ -465,7 +464,6 @@ export function initializeControlBackground() {
     }
     async function run(inventoryOnly = false) {
       const epoch = JobsPrivateSession.epoch;
-      await JobsSync.ready;
       const connection =
         /** @type {import('./worker-types.js').PrivateConnectionState|undefined} */ (
           (await chrome.storage.local.get("jobsSyncV1")).jobsSyncV1

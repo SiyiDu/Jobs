@@ -210,11 +210,13 @@ test("direct Workday, Ashby and Lever pages reconcile the same personal outcome 
           chrome: {
             tabs: { sendMessage: async () => h.w.detectAppliedStatus() },
           },
-          JobsSync: {
+          JobsRequests: {
             resolveJob: async (link) => {
               lookups.push(link);
               return { state, application };
             },
+          },
+          JobsSync: {
             record: async (record, source) => {
               writes.push([record.jobLink, source.proof]);
               application = { confirmed: true };
@@ -279,7 +281,7 @@ test("Oracle's already-applied step confirms the existing tenant posting after t
         },
       },
     },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async (url) => {
         lookups.push(url);
         return {
@@ -287,8 +289,8 @@ test("Oracle's already-applied step confirms the existing tenant posting after t
           application: { confirmed: writes.length > 0 },
         };
       },
-      record: async (...args) => writes.push(args),
     },
+    JobsSync: { record: async (...args) => writes.push(args) },
   });
   vm.runInContext(worker, context);
   const h = page(
@@ -406,13 +408,13 @@ test("Breezy records the exact posting after direct or same-document navigation"
     JobsJobMatch,
     publicJobUrl,
     chrome: { tabs: { sendMessage: async () => live } },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async (url) => {
         assert.equal(url, breezyJob);
         return { state: "matched" };
       },
-      record: async (...args) => writes.push(args),
     },
+    JobsSync: { record: async (...args) => writes.push(args) },
   });
   vm.runInContext(worker, context);
   const sender = {
@@ -497,13 +499,13 @@ test("SmartRecruiters success attribution rechecks the current receipt and recor
     JobsJobMatch,
     publicJobUrl,
     chrome: { tabs: { sendMessage: async () => live } },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async () => ({
         state: "matched",
         application: { confirmed: false },
       }),
-      record: async (...args) => writes.push(args),
     },
+    JobsSync: { record: async (...args) => writes.push(args) },
   });
   vm.runInContext(worker, context);
   const sender = {
@@ -581,13 +583,13 @@ test("Dayforce direct success-page visit records the public posting and rechecks
       JobsJobMatch,
       publicJobUrl,
       chrome: { tabs: { sendMessage: async () => live } },
-      JobsSync: {
+      JobsRequests: {
         resolveJob: async (url) => {
           assert.equal(url, href.split("/apply/")[0]);
           return { state: "unmatched" };
         },
-        record: async (...args) => writes.push(args),
       },
+      JobsSync: { record: async (...args) => writes.push(args) },
     });
     vm.runInContext(worker, context);
     const sender = {
@@ -696,13 +698,13 @@ test("Amazon receipt uses public posting identity and live metadata even outside
         },
       },
     },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async (url) => {
         assert.equal(url, "https://amazon.jobs/en/jobs/12345678");
         return { state: "unmatched" };
       },
-      record: async (...args) => writes.push(args),
     },
+    JobsSync: { record: async (...args) => writes.push(args) },
   });
   vm.runInContext(worker, context);
   const sender = {
@@ -792,11 +794,13 @@ test("dated receipt passes live-document verification and reaches the ATS receip
         },
       },
     },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async () => ({
         state: "matched",
         application: { confirmed },
       }),
+    },
+    JobsSync: {
       record: async (...args) => {
         writes.push(args);
         confirmed = true;
@@ -981,10 +985,8 @@ function background({
         },
       },
     },
-    JobsSync: {
-      resolveJob: async () => resolved,
-      record: async (...args) => writes.push(args),
-    },
+    JobsRequests: { resolveJob: async () => resolved },
+    JobsSync: { record: async (...args) => writes.push(args) },
   });
   vm.runInContext(worker, context);
   const sender = { documentId: "doc", frameId: 0, tab: { id: 1 }, url };
@@ -1166,11 +1168,13 @@ test("fresh Ashby receipt preserves the original posting and bound profile and s
         lastSync: 17,
       }),
     },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async () => ({
         state: "unmatched",
         application: { confirmed },
       }),
+    },
+    JobsSync: {
       record: async (record, source) => {
         writes.push([record, source]);
         confirmed = true;

@@ -1,4 +1,6 @@
-import { syncRequests } from "./sync-requests.js";
+import { JobsRequests } from "./sync-requests.js";
+import { syncState, submissionUrl } from "./sync-state.js";
+import { JobsDocumentStore } from "./document-store.js";
 import { CLIENT_PROTOCOL_HEADERS } from "../../../../services/jobs-radar/contracts/client-headers.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { checkRecoveryPause } from "./recovery-pause.js";
@@ -27,7 +29,6 @@ import {
   receiptMatchesAttempt,
 } from "./receipt-sites.js";
 import { receiptContext } from "./receipt-context.js";
-import { oracleCareersTenantPosting } from "./oracle-site.js";
 import { notifyPanel } from "./panel-state.js";
 export var JobsSync;
 let initialized = false;
@@ -42,29 +43,8 @@ export function initializeSync() {
       "resume_name",
       "resume_sha256",
     ];
-    const KEY = "jobsSyncV1";
-    let queue = Promise.resolve(),
-      flushing;
-    /** @template T @param {()=>T|Promise<T>} fn @returns {Promise<T>} */
-    const serial = (fn) => {
-      const task = queue.then(fn);
-      queue = task.then(
-        () => {},
-        () => {},
-      );
-      return task;
-    };
-    const read = async () =>
-      /** @type {import('./sync-types').SyncState} */ (
-        (await chrome.storage.local.get(KEY))[KEY] || {
-          deviceId: crypto.randomUUID(),
-          outbox: [],
-          connected: false,
-        }
-      );
-    const write = (state) => chrome.storage.local.set({ [KEY]: state });
-    // Connections survive updates in browser storage; packages carry no credentials.
-    const ready = Promise.resolve();
+    const { serial, read, write } = syncState;
+    let flushing;
     const siteSender = (sender) => {
       try {
         return !!sender.tab && new URL(sender.url).origin === ORIGIN;
@@ -73,10 +53,6 @@ export function initializeSync() {
       }
     };
     const cleanUrl = publicJobUrl;
-    const submissionUrl = (value) => {
-      const url = publicJobUrl(value);
-      return url ? oracleCareersTenantPosting(new URL(url)) || url : url;
-    };
     const jobKey = (value) => {
       const key = JobsJobMatch.key(value);
       if (!key) throw Error("Job identity unavailable");
@@ -274,7 +250,6 @@ export function initializeSync() {
       }
     }
     async function availability(msg, sender, loginPosting = "") {
-      await ready;
       if (
         sender.id !== chrome.runtime.id ||
         !sender.tab ||
@@ -498,7 +473,7 @@ export function initializeSync() {
         msg.action === "status" &&
         ["ready", "protected", "unmatched", "reported"].includes(result.state)
       ) {
-        const current = await resolveJob(url).catch(() => null);
+        const current = await JobsRequests.resolveJob(url).catch(() => null);
         if (current?.state === "unmatched")
           return { ...result, state: "unmatched" };
         if (current?.removal?.removed)
@@ -668,7 +643,7 @@ export function initializeSync() {
       const fail = (message) => {
         throw Object.assign(Error(message), { connectionMessage: message });
       };
-      const pending = (await JobsManagementSync?.pendingSnapshot?.()) || {};
+      const pending = (await JobsDocumentStore?.pendingSnapshot?.()) || {};
       const ids = Object.keys(pending)
         .filter((key) => key.startsWith("jobsResponses:"))
         .map((key) => key.slice("jobsResponses:".length));
@@ -692,7 +667,7 @@ export function initializeSync() {
         allowed = new Set(list.map((row) => row.id));
       }
       return async () => {
-        const current = (await JobsManagementSync?.pendingSnapshot?.()) || {};
+        const current = (await JobsDocumentStore?.pendingSnapshot?.()) || {};
         if (
           Object.keys(current).some(
             (key) =>
@@ -747,7 +722,7 @@ export function initializeSync() {
           if (changed) {
             await JobsPrivateSession.clear(
               checkPending,
-              JobsManagementSync?.pendingSnapshot,
+              JobsDocumentStore?.pendingSnapshot,
             );
             delete state.profileToken;
           }
@@ -782,24 +757,6 @@ export function initializeSync() {
       }
       throw Error("Unknown message");
     }
-    const {
-      resolveJob,
-      profileRequest,
-      corpusRequest,
-      managementRequest,
-      generateAnswer,
-      recognizeQuestions,
-      translateQuestions,
-      reportJobTitle,
-    } = syncRequests({
-      serial,
-      read,
-      write,
-      ORIGIN,
-      ready,
-      submissionUrl,
-      cleanUrl,
-    });
     JobsSync = {
       record,
       /** @param {{postingUrl?: string, code?: string}} [posting] */
@@ -814,15 +771,6 @@ export function initializeSync() {
           sender,
         ),
       flush,
-      profileRequest,
-      corpusRequest,
-      managementRequest,
-      generateAnswer,
-      recognizeQuestions,
-      translateQuestions,
-      resolveJob,
-      reportJobTitle,
-      ready,
     };
     chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (msg?.type === "jobs:job-action") {

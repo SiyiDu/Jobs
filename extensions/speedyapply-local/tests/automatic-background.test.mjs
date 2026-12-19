@@ -40,7 +40,7 @@ test("review translations use the document's Profile and discard results after a
     JobsTabProfiles: {
       verify: async () => ({ id: "intern", lastSync: version, profile: {} }),
     },
-    JobsSync: {
+    JobsRequests: {
       translateQuestions: async (selection) => {
         calls.push(JSON.parse(JSON.stringify(selection)));
         if (calls.length === 2) version = "v2";
@@ -125,7 +125,7 @@ for (const timing of ["before", "during", "provider-failure"])
         today: () => "2030-05-19",
       },
       JobsTabProfiles: { verify: async () => bound },
-      JobsSync: {
+      JobsRequests: {
         generateAnswer: async (payload) => {
           assert.equal(payload.jobCountry, "CA");
           assert.equal(payload.formContext, undefined);
@@ -228,7 +228,7 @@ for (const change of ["url", "document"])
         today: () => "2030-05-19",
       },
       JobsTabProfiles: { verify: async () => bound },
-      JobsSync: {
+      JobsRequests: {
         generateAnswer: async () => {
           if (change === "url") currentUrl = url.replace("/role/", "/another/");
           else documentId = "after";
@@ -289,7 +289,7 @@ test("a replacement document can ask while the old answer is pending, without lo
       today: () => "2030-05-19",
     },
     JobsTabProfiles: { verify: async () => ({ id: "intern", profile }) },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: () => (++calls === 1 ? first.promise : next.promise),
     },
   });
@@ -352,7 +352,7 @@ test("reusing a tab for a new job cannot send the previous employer context to A
       today: () => "2030-05-19",
     },
     JobsTabProfiles: { verify: async () => bound },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: async (data) => {
         payload = data;
         return { answers: [] };
@@ -431,7 +431,7 @@ test("Oracle sends the current requisition's qualifications from a direct applic
       today: () => "2030-05-19",
     },
     JobsTabProfiles: { verify: async () => ({ id: "test", profile }) },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: async (data) => {
         payload = data;
         return { answers: [] };
@@ -509,7 +509,7 @@ test("Luna accepts an active ATS iframe without observation registration and rej
       today: () => "2030-05-19",
     },
     JobsTabProfiles: { verify: async () => bound },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: async (payload) => {
         calls++;
         assert.equal(payload.profileId, bound.id);
@@ -611,7 +611,7 @@ test("a stale matching registration cannot authorize an inactive document", asyn
       today: () => "2030-05-19",
     },
     JobsTabProfiles: { verify: async () => ({ id: "ng", profile }) },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: async () => {
         calls++;
         return { answers: [] };
@@ -670,7 +670,7 @@ for (const when of ["before", "during"])
           return bound;
         },
       },
-      JobsSync: {
+      JobsRequests: {
         generateAnswer: async () => {
           calls++;
           return { answers: [{ value: "Old answer" }] };
@@ -732,7 +732,7 @@ test("a single-page ATS that moved from Overview to Application keeps its docume
         today: () => "2030-05-19",
       },
       JobsTabProfiles: { verify: async () => ({ id: "intern", profile }) },
-      JobsSync: {
+      JobsRequests: {
         generateAnswer: async () => {
           calls++;
           return { answers: [] };
@@ -794,7 +794,7 @@ test("account consent uses the bound Profile answer path with checkbox metadata 
     canReadAccount,
     JobsProfileAnswers: { today: () => "2030-05-19" },
     JobsTabProfiles: { verify: async () => bound },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: async (data) => {
         payload = data;
         return {
@@ -889,7 +889,7 @@ test("worker sends only document instructions and returns a PDF only for the bou
       today: () => "2030-05-19",
     },
     JobsTabProfiles: { verify: async () => bound },
-    JobsSync: {
+    JobsRequests: {
       generateAnswer: async (payload) => {
         assert.doesNotMatch(
           JSON.stringify(payload),

@@ -286,7 +286,7 @@ test("background probes before upload, deduplicates known pages, and rejects ext
         },
       },
     };
-    w.JobsSync = {
+    w.JobsRequests = {
       corpusRequest: async (_method, body) => {
         requests.push(body);
         return body.action === "probe" ? { known } : { stored: true };

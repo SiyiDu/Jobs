@@ -1,10 +1,11 @@
+import { JobsRequests } from "./sync-requests.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsManagementModel } from "./management-model.js";
 import { JobsResponseContract } from "./response-contract.js";
 import { JobsDocumentStore } from "./document-store.js";
 export var JobsManagementSync;
 let initialized = false;
-export function initializeManagementSync(transport) {
+export function initializeManagementSync() {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -60,7 +61,7 @@ export function initializeManagementSync(transport) {
     const state = async (value) =>
       chrome.storage.local.set({ [STATUS]: { ...value, at: Date.now() } });
     async function loadProfiles(epoch) {
-      const list = await transport.JobsSync.profileRequest({
+      const list = await JobsRequests.profileRequest({
         path: "/api/extension/profiles",
         method: "GET",
       });
@@ -85,7 +86,6 @@ export function initializeManagementSync(transport) {
     }
     async function run() {
       const epoch = JobsPrivateSession.epoch;
-      await transport.JobsSync.ready;
       await profiles();
       // Resolving a question from Profile is not proof that an existing response
       // is redundant or safe to delete. Keep routine synchronization lossless;
@@ -106,16 +106,12 @@ export function initializeManagementSync(transport) {
           keys.includes(key),
         ),
       );
-      const changed = await transport.JobsSync.managementRequest(
-        "GET",
-        undefined,
-        {
-          keys,
-          since: Object.fromEntries(
-            Object.entries(previous).map(([key, doc]) => [key, doc.revision]),
-          ),
-        },
-      );
+      const changed = await JobsRequests.managementRequest("GET", undefined, {
+        keys,
+        since: Object.fromEntries(
+          Object.entries(previous).map(([key, doc]) => [key, doc.revision]),
+        ),
+      });
       // Omitted revisions are unchanged, not empty remote documents. Keep the
       // raw acknowledged values, including damaged rows retained for recovery.
       const rawRemote = { ...previous, ...changed };
@@ -161,7 +157,7 @@ export function initializeManagementSync(transport) {
           });
       }
       const rawAck = changes.length
-        ? await transport.JobsSync.managementRequest("POST", { changes })
+        ? await JobsRequests.managementRequest("POST", { changes })
         : rawRemote;
       JobsPrivateSession.assertCurrent(epoch);
       const ack = usableDocuments(rawAck);
@@ -334,7 +330,6 @@ export function initializeManagementSync(transport) {
       release,
       prepareConnectionChange,
       assertNoPendingResponses,
-      pendingSnapshot: JobsDocumentStore.pendingSnapshot,
     };
   })();
 }

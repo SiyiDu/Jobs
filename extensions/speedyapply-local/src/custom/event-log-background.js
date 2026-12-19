@@ -12,7 +12,6 @@ import { checkRecoveryPause } from "./recovery-pause.js";
 import { publicJobUrl } from "./public-job-url.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsBuildInfo } from "./build-info.js";
-import { JobsSync } from "./sync.js";
 import { JobsBrand } from "./brand.js";
 import { createEventLogStore } from "./event-log-store.js";
 import { historyEventMetrics } from "./history-event-metrics.js";
@@ -539,7 +538,6 @@ export function initializeEventLogBackground() {
     const HEALTH_REPORT_MS = 300000;
     async function upload() {
       const epoch = JobsPrivateSession.epoch;
-      await JobsSync.ready;
       const connection = /** @type {import('./sync-types').SyncState} */ (
         (await chrome.storage.local.get("jobsSyncV1")).jobsSyncV1
       );

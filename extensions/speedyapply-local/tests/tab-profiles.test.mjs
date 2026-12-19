@@ -195,7 +195,7 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
     crypto: webcrypto,
     TextEncoder,
     JobsManagementSync: refresh,
-    JobsSync: sync,
+    JobsRequests: sync,
     JobsMatchRules: matchRules,
   });
   scripts.forEach((s) => vm.runInContext(s, c));
@@ -1412,7 +1412,7 @@ for (const change of [
       },
       JobsTabProfiles: h.scope,
       JobsPrivateSession: h.privateSession,
-      JobsSync: h.sync,
+      JobsRequests: h.sync,
     });
     vm.runInContext(answerWorker, context);
     const reply = await new Promise((resolve) =>

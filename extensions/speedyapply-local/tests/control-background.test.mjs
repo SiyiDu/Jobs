@@ -31,7 +31,7 @@ test("control heartbeat recovery pause stops pages before dispatch and retains p
   const pending = {
     [pendingKey]: [{ question: "Synthetic", response: "Pending" }],
   };
-  h.context.JobsManagementSync = {
+  h.context.JobsDocumentStore = {
     pendingSnapshot: async () => structuredClone(pending),
   };
   h.context.chrome.tabs.query = async () => [{ id: 1 }];
@@ -77,7 +77,7 @@ for (const boundary of ["response", "pause JSON"])
         };
       },
     });
-    h.context.JobsManagementSync = { pendingSnapshot: async () => ({}) };
+    h.context.JobsDocumentStore = { pendingSnapshot: async () => ({}) };
     await h.ready();
     const operation = h.tick();
     await started.promise;
@@ -206,7 +206,6 @@ function harness({
     crypto: webcrypto,
     TextEncoder,
     structuredClone,
-    JobsSync: { ready: Promise.resolve() },
     JobsTabProfiles: undefined,
     JobsDiagnosticsBackground: undefined,
     JobsMatchRules: matchRules,

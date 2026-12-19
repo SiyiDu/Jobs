@@ -11,6 +11,7 @@ import { saveResponses, reconfirmResponses } from "./saved-responses.js";
 import { JobsTabProfiles } from "../src/custom/tab-profiles.js";
 import { JobsPrivateSession } from "../src/custom/private-session.js";
 import { JobsSync } from "../src/custom/sync.js";
+import { JobsRequests } from "../src/custom/sync-requests.js";
 import { JobsJobMatch } from "../src/custom/job-match.js";
 import { JobsAnswerContext } from "../src/custom/automatic-background.js";
 import { reportJobTitle } from "./job-title-background.js";
@@ -299,7 +300,7 @@ export async function handle(message, sender) {
         unknown: !localAttempt,
       };
     const epoch = JobsPrivateSession.epoch;
-    const result = await JobsSync.resolveJob(jobUrl);
+    const result = await JobsRequests.resolveJob(jobUrl);
     await JobsTabProfiles.rememberResolution?.(jobUrl, result, epoch);
     if (result?.application?.submitted) {
       if (result.application.confirmed && !isWorkdayReceipt(message.url))
@@ -363,7 +364,7 @@ async function restoreReceiptJob(tabId, url, attempt) {
   const usable = (job) =>
     job?.title && JobsJobMatch.same(job.appUrl, attempt.jobUrl);
   if (usable(await read())) return;
-  const resolved = await JobsSync.resolveJob(attempt.jobUrl);
+  const resolved = await JobsRequests.resolveJob(attempt.jobUrl);
   if (resolved?.state !== "matched" || !resolved.title) return;
   const current = await readSubmitAttempt(tabId);
   if (
@@ -433,7 +434,7 @@ chrome.runtime.onConnect.addListener((port) => {
           postingDetails: true,
         }),
         { bound, job } = operation;
-      const result = await JobsSync.generateAnswer({
+      const result = await JobsRequests.generateAnswer({
         answerProtocol: ANSWER_PROTOCOL,
         jobUrl: job?.appUrl || operation.url || "",
         profileId: bound.id,

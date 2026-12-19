@@ -36,7 +36,7 @@ const context=vm.createContext({URL,TextEncoder,Uint8Array,AbortSignal,crypto:we
 for(const name of ['brand','job-match-rules','job-match','public-job-url','sync'])vm.runInContext(await readModule(new URL(name+'.js',custom),'utf8'),context);
 if(input.title_only){
  scenario='job-title';
- await context.JobsSync.reportJobTitle(input.job_url,input.title,input.website_job_id);
+ await context.JobsRequests.reportJobTitle(input.job_url,input.title,input.website_job_id);
  process.stdout.write(JSON.stringify(requests));
  process.exit(0);
 }
@@ -49,7 +49,7 @@ for(const proof of ['submit_attempt','submit_validation_error','ats_confirmation
  await context.JobsSync.flush();
 }
 scenario='answer-text';
-await context.JobsSync.generateAnswer({answerProtocol:4,profileId:input.profile_id,profileVersion:input.profile_version,prompt:'Why this team?',additionalContext:'Synthetic test only',jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
+await context.JobsRequests.generateAnswer({answerProtocol:4,profileId:input.profile_id,profileVersion:input.profile_version,prompt:'Why this team?',additionalContext:'Synthetic test only',jobTitle:'Fixture Engineer',jobDescription:'Fixture role'});
 // Capture the runtime caller too: transport-only fixtures cannot detect a new
 // envelope field added by automatic-background but omitted by the HTTP schema.
 context.JobsTabProfiles={verify:async()=>({id:input.profile_id,lastSync:input.profile_version,profile:{profileName:'Fixture'}})};

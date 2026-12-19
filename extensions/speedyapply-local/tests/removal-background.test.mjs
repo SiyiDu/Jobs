@@ -67,7 +67,6 @@ async function integration(
     },
   });
   vm.runInContext(integrationSource, context);
-  await context.JobsSync.ready;
 
   return {
     io,

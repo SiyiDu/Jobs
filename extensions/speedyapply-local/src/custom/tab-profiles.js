@@ -6,7 +6,7 @@ import { JobsBrand } from "./brand.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsManagementModel } from "./management-model.js";
 import { JobsManagementSync } from "./management-sync.js";
-import { JobsSync } from "./sync.js";
+import { JobsRequests } from "./sync-requests.js";
 import { linkedReceiptSource } from "./receipt-context.js";
 /** @typedef {import('../../../../services/jobs-radar/web/src/manage/profile-types').Profile} Profile */
 /** @typedef {{id:string, profile:Profile, last_sync?:string}} ProfileRecord */
@@ -230,7 +230,7 @@ export function initializeTabProfiles() {
     async function remoteJob(url, hint, operation, sourceUrl = undefined) {
       const epoch = JobsPrivateSession.epoch;
       const digest = await jobDigest(url);
-      if (!digest || !JobsSync?.resolveJob) return null;
+      if (!digest || !JobsRequests?.resolveJob) return null;
       const key =
         digest + (hint || "") + (sourceUrl ? await urlKey(sourceUrl) : "");
       const cached = resolved.get(key);
@@ -245,7 +245,7 @@ export function initializeTabProfiles() {
       }
       let reply;
       try {
-        reply = await JobsSync.resolveJob(url, hint, { sourceUrl });
+        reply = await JobsRequests.resolveJob(url, hint, { sourceUrl });
       } catch (error) {
         if (error.code === "recovery_application_pause") throw error;
       }
@@ -649,7 +649,7 @@ export function initializeTabProfiles() {
       // checks the server again, and a replacement connection never joins it.
       const key = epoch + ":" + id;
       if (!pendingProfileReads.has(key)) {
-        const request = JobsSync.profileRequest({
+        const request = JobsRequests.profileRequest({
           path: "/api/extension/profiles/" + encodeURIComponent(id),
           method: "GET",
         }).finally(() => pendingProfileReads.delete(key));

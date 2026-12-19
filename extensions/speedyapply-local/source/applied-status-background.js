@@ -3,6 +3,7 @@ import { JobsJobMatch } from "../src/custom/job-match.js";
 import { priorApplicationJobUrl } from "../src/custom/application-receipts.js";
 import { publicJobUrl } from "../src/custom/public-job-url.js";
 import { JobsSync } from "../src/custom/sync.js";
+import { JobsRequests } from "../src/custom/sync-requests.js";
 import {
   ashbyReceiptPosting,
   receiptJobUrl,
@@ -109,7 +110,7 @@ export async function recordAppliedStatus(
   // endpoint deduplicates already-confirmed applications transactionally.
   let confirmed = false;
   if (!queueOnly) {
-    const resolved = await JobsSync.resolveJob(url);
+    const resolved = await JobsRequests.resolveJob(url);
     if (!resolved) throw Error("Application status unavailable");
     if (!["matched", "unmatched"].includes(resolved.state))
       throw Error("Application status unresolved");

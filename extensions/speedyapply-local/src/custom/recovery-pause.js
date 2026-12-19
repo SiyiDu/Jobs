@@ -1,5 +1,5 @@
 import { JobsPrivateSession } from "./private-session.js";
-import { JobsManagementSync } from "./management-sync.js";
+import { JobsDocumentStore } from "./document-store.js";
 
 let stopping;
 // A normal gateway failure is retryable. Only the authenticated recovery
@@ -26,7 +26,7 @@ export async function checkRecoveryPause(response, expectedEpoch = undefined) {
   if (!stopping)
     stopping = JobsPrivateSession.clear(
       undefined,
-      JobsManagementSync.pendingSnapshot,
+      JobsDocumentStore.pendingSnapshot,
       "recovery_pause",
     ).finally(() => {
       stopping = undefined;

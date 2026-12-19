@@ -48,7 +48,7 @@ test("a new receipt document restores this tab's pending outcome without a posti
     Date,
     JobsJobMatch,
     JobsTabProfiles: {},
-    JobsSync: { resolveJob: async () => null },
+    JobsRequests: { resolveJob: async () => null },
     JobsPrivateSession: { epoch: 1 },
     chrome: {
       runtime: {

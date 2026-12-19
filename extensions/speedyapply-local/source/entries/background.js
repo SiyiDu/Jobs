@@ -46,7 +46,7 @@ initializeSync();
 
 initializeResponseScope();
 initializeManagementModel();
-initializeManagementSync({ JobsSync });
+initializeManagementSync();
 initializeTabProfiles();
 initializeAutomaticBackground();
 initializeControlConfig();
@@ -58,6 +58,5 @@ initializeDiagnosticsBackground();
 initializeSubmissionBackground();
 initializeAutoCloseBackground();
 initializeConsoleBackground();
-import { JobsSync } from "../../src/custom/sync.js";
 import { JobsManagementSync } from "../../src/custom/management-sync.js";
-void JobsSync.ready.then(() => JobsManagementSync.sync());
+void JobsManagementSync.sync();

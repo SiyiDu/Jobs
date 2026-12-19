@@ -293,7 +293,7 @@ function harness(initial = {}, respond, privateConnection, session = {}) {
   return {
     context,
     chrome,
-    api: context.JobsSync,
+    api: { ...context.JobsSync, ...context.JobsRequests },
     clearSession: () => context.JobsPrivateSession.clear(),
     clock: (stamp) => {
       context.Date = class extends Date {
@@ -307,6 +307,9 @@ function harness(initial = {}, respond, privateConnection, session = {}) {
     },
     installManagement: (management) => {
       context.JobsManagementSync = management;
+      context.JobsDocumentStore = {
+        pendingSnapshot: management.pendingSnapshot,
+      };
     },
     message,
     requests,
@@ -331,7 +334,6 @@ test("title observations use the existing authorized job identity without changi
   initial.jobsSubmissionGuardsV1 = { held: { state: "unknown" } };
   initial.jobsSyncV1.outbox = [{ payload: { event_id: "pending" } }];
   const h = harness(initial, () => Response.json({ ok: true, changed: true }));
-  await h.api.ready;
   const before = h.local();
   assert.equal(
     (
@@ -384,7 +386,6 @@ test("disconnected, rejected and private-identity title observations never enter
 
 test("title dispatch checks the live document after queue waits and uses the original observation time", async () => {
   const h = harness(connected(), () => Response.json({ ok: true }));
-  await h.api.ready;
   h.clock("2026-09-26T12:00:00.000Z");
   let verified = false;
   await h.api.reportJobTitle(url, "Engineer", undefined, async () => {
@@ -410,7 +411,6 @@ test("title dispatch checks the live document after queue waits and uses the ori
 
 test("a connection change during title validation prevents dispatch", async () => {
   const h = harness(connected(), () => Response.json({ ok: true }));
-  await h.api.ready;
   await assert.rejects(
     h.api.reportJobTitle(url, "Engineer", undefined, async () => {
       await h.clearSession();
@@ -424,7 +424,6 @@ test("a connection change during title validation prevents dispatch", async () =
 for (const phase of ["state read", "tab binding"])
   test(`an attempt cannot enter a replacement connection during its ${phase}`, async () => {
     const h = harness(connected());
-    await h.api.ready;
     const entered = Promise.withResolvers(),
       release = Promise.withResolvers(),
       area =
@@ -468,7 +467,6 @@ test("offline title reports do not create submission work or hold the sync queue
     release = reject;
   });
   const h = harness(connected(), () => network);
-  await h.api.ready;
   const before = h.local();
   const task = h.api.reportJobTitle(url, "Engineer");
   const rejected = assert.rejects(task, /Offline/);
@@ -805,7 +803,6 @@ test("disconnect and changed grants clear private session facts while retaining 
       undefined,
       session,
     );
-    await h.api.ready;
     const pending = h.api.profileRequest({
       path: "/api/extension/profiles",
       method: "GET",
@@ -870,7 +867,6 @@ test("expired Profile grants release page facts while preserving pending edits a
       pendingSnapshot: async () => structuredClone(pending),
       profiles: async () => [],
     });
-    await h.api.ready;
     await assert.rejects(
       h.api.profileRequest({ path: "/api/extension/profiles" }),
       /已过期/,
@@ -1200,7 +1196,6 @@ test("updates retain browser pairing, queued receipts and an explicit disconnect
   initial.jobsSyncV1.profileToken = "q".repeat(64);
   initial.jobsSyncV1.outbox = [{ id: "existing", attempts: 4, next: 123 }];
   const h = harness(initial, () => ({ ok: true, json: async () => [] }));
-  await h.api.ready;
   assert.deepEqual(h.state(), initial.jobsSyncV1);
   await h.api.profileRequest({
     path: "/api/extension/profiles",
@@ -1711,7 +1706,6 @@ test("only overlapping identical job lookups share a request; later status reads
       return { ok: true, json: async () => ({ state: "matched" }) };
     },
   );
-  await h.api.ready;
   const a = h.api.resolveJob(url),
     b = h.api.resolveJob(url);
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1728,7 +1722,6 @@ test("fresh safety lookups do not share any earlier request, including another s
     await gate.promise;
     return { ok: true, json: async () => ({ state: "matched" }) };
   });
-  await h.api.ready;
   const calls = [
     h.api.resolveJob(url),
     h.api.resolveJob(url),
@@ -1814,7 +1807,6 @@ for (const submitted of [true, false])
         }),
       };
     });
-    await h.api.ready;
     const oldIdentity = h.api.resolveJob(url);
     await started.promise;
     serverSubmitted = submitted;
@@ -1874,7 +1866,6 @@ async function submissionAliases(initial = {}, response) {
             identity_job_keys: workdayKeys,
           },
   }));
-  await h.api.ready;
   h.chrome.tabs.sendMessage = async () => ({ active: true, url: liveUrl });
   h.context.JobsTabProfiles = { verify: async () => ({ id: "synthetic" }) };
   vm.runInContext(submissionSource, h.context);
@@ -2136,7 +2127,6 @@ test("different job hints and changed connection epochs cannot share a lookup", 
     await gate.promise;
     return { ok: true, json: async () => ({ state: "matched" }) };
   });
-  await h.api.ready;
   const calls = [
     h.api.resolveJob(url, "a".repeat(24)),
     h.api.resolveJob(url, "b".repeat(24)),

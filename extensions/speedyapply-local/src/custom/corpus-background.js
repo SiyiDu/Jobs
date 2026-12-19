@@ -1,4 +1,4 @@
-import { JobsSync } from "./sync.js";
+import { JobsRequests } from "./sync-requests.js";
 import { validateCorpus } from "./corpus-case.js";
 import { publicJobUrl, icimsFormJobUrl } from "./public-job-url.js";
 import { applicationSender } from "./application-sender.js";
@@ -55,7 +55,7 @@ async function updateRetry(update) {
   return Object.fromEntries(kept);
 }
 async function captureOutcome({ fingerprint, page, failure }) {
-  const captured = await JobsSync.corpusRequest("POST", {
+  const captured = await JobsRequests.corpusRequest("POST", {
     action: "capture",
     fingerprint,
     page,
@@ -103,7 +103,7 @@ export function initializeCorpusBackground() {
         return;
       }
       const action = message.type.slice("jobs:corpus-".length);
-      void JobsSync.corpusRequest("POST", {
+      void JobsRequests.corpusRequest("POST", {
         action,
         id: message.id,
         resolved: message.resolved,
@@ -127,7 +127,7 @@ export function initializeCorpusBackground() {
       const fingerprint = await corpusFingerprint(page);
       const known = message.failure
         ? { known: false }
-        : await JobsSync.corpusRequest("POST", {
+        : await JobsRequests.corpusRequest("POST", {
             action: "probe",
             fingerprint,
             platform: message.value.platform,
@@ -157,7 +157,7 @@ export function initializeCorpusBackground() {
         });
         void retryOutcomes();
       } else if (!known.known)
-        captured = await JobsSync.corpusRequest("POST", {
+        captured = await JobsRequests.corpusRequest("POST", {
           action: "capture",
           fingerprint,
           page,
@@ -169,7 +169,7 @@ export function initializeCorpusBackground() {
         message.correction &&
         message.value.fields.some((field) => field.id === message.correction)
       )
-        await JobsSync.corpusRequest("POST", {
+        await JobsRequests.corpusRequest("POST", {
           action: "correction",
           fingerprint,
           fieldId: message.correction,

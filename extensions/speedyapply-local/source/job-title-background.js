@@ -1,5 +1,5 @@
 import { JobsJobMatch } from "../src/custom/job-match.js";
-import { JobsSync } from "../src/custom/sync.js";
+import { JobsRequests } from "../src/custom/sync-requests.js";
 
 // Only an existing adapter's title for its current document reaches the board.
 // This does not read a Profile or write an application/submission record.
@@ -56,7 +56,7 @@ export async function reportJobTitle(message, sender) {
       throw Error("Application tab changed");
     return binding?.websiteJobId;
   }
-  return JobsSync.reportJobTitle(
+  return JobsRequests.reportJobTitle(
     message.url,
     title,
     undefined,

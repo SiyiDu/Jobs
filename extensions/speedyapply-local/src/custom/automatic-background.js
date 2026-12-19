@@ -14,7 +14,7 @@ import { JobsTabProfiles } from "./tab-profiles.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsJobMatch } from "./job-match.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
-import { JobsSync } from "./sync.js";
+import { JobsRequests } from "./sync-requests.js";
 export var JobsAnswerContext;
 let initialized = false;
 export function initializeAutomaticBackground() {
@@ -138,7 +138,7 @@ export function initializeAutomaticBackground() {
           )
             throw Error("Review selection required");
           const operation = await context(sender);
-          const result = await JobsSync.translateQuestions({
+          const result = await JobsRequests.translateQuestions({
             requestId,
             fieldIds,
             profileId: operation.bound.id,
@@ -155,7 +155,7 @@ export function initializeAutomaticBackground() {
           message.fields.length > 100
         )
           throw Error("Question fields required");
-        const result = await JobsSync.recognizeQuestions(
+        const result = await JobsRequests.recognizeQuestions(
           message.fields.map(
             ({ fieldId, question, description, section, type, options }) => ({
               fieldId,
@@ -267,7 +267,7 @@ export function initializeAutomaticBackground() {
             : message.fields;
           const { formDocument, formContext } = accountConsent ? {} : message;
           failure = "ai_unavailable";
-          const result = await JobsSync.generateAnswer({
+          const result = await JobsRequests.generateAnswer({
             answerProtocol: accountConsent
               ? UNREVIEWED_ANSWER_PROTOCOL
               : ANSWER_PROTOCOL,

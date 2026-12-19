@@ -103,7 +103,7 @@ function harness(initial = {}, remote = {}, profileById = {}) {
     setTimeout: () => 0,
     clearTimeout() {},
     JobsResponseScope: { ready: Promise.resolve() },
-    JobsSync: {
+    JobsRequests: {
       ready: Promise.resolve(),
       profileRequest: async ({ path }) =>
         path === "/api/extension/profiles"
@@ -178,7 +178,7 @@ function harness(initial = {}, remote = {}, profileById = {}) {
     pending: c.JobsDocumentStore.hasPendingResponses,
     prepareConnectionChange: c.JobsManagementSync.prepareConnectionChange,
     privateSession: c.JobsPrivateSession,
-    transport: c.JobsSync,
+    transport: c.JobsRequests,
     offline: (v) => {
       offline = v;
     },
