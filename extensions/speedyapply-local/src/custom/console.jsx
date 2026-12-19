@@ -1,4 +1,8 @@
-import { pendingReviewItem } from "./completion-issues.js";
+import {
+  pendingReviewItem,
+  confirmLabels,
+  reviewAnswer,
+} from "./completion-issues.js";
 import React, {
   useEffect,
   useLayoutEffect,
@@ -53,11 +57,6 @@ const sourceColors = {
   "AI 补答": "accent",
   待你确认: "warning",
   提交前核对的草稿: "warning",
-};
-const confirmLabels = {
-  fill: "确认答案",
-  next: "确认并进入下一页",
-  submit: "确认并提交",
 };
 // A confirmation that submits answers only a pointer click on its button.
 const pointerOnly = "提交只能用鼠标点击「确认并提交」。";
@@ -589,17 +588,17 @@ function PageCard({
     const key = itemKey(row, item);
     if (loading || answering.current.has(key) || item.editor.disabled)
       return false;
-    const keepBlank =
-      item.canKeepBlank &&
-      (accept || value === "" || (Array.isArray(value) && !value.length));
     answering.current.add(key);
     patch(key, { pending: true, error: "", choice: value });
-    const result = await controller.act(row, "answer", item.id, {
-      value,
-      version: keepBlank ? item.editor.version : version,
-      ...(accept || keepBlank ? { acceptCurrent: true } : {}),
-      ...(!keepBlank && chosenGlobal(item) ? { scope: "global" } : {}),
-    });
+    const result = await controller.act(
+      row,
+      "answer",
+      item.id,
+      reviewAnswer(item, value, version, {
+        acceptCurrent: accept,
+        globalScope: chosenGlobal(item),
+      }),
+    );
     answering.current.delete(key);
     if (result?.ok) {
       patch(key, { pending: false, error: "" });

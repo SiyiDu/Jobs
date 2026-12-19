@@ -21,7 +21,6 @@ import {
   jobsFormatFullName,
   jobsFormatToday,
 } from "../shared/profile-format.js";
-var leverQuestionFieldXPath = `//div[@data-qa='additional-cards']//div[contains(@class,'application-field')]`;
 // The Lever form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the additional
 // questions), AI for remaining required answers, review and navigation.
@@ -248,7 +247,6 @@ async function leverRecordApplication() {
 }
 
 export {
-  leverQuestionFieldXPath,
   leverRunApplication,
   leverFillApplication,
   leverFillContact,

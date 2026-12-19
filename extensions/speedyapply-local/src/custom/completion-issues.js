@@ -170,3 +170,29 @@ export function outsideIssues(blockers, items = []) {
       ),
   );
 }
+
+export const confirmLabels = Object.freeze({
+  fill: "确认答案",
+  next: "确认并进入下一页",
+  submit: "确认并提交",
+});
+
+// Every surface sends the version of the editor the person actually saw.
+export function reviewAnswer(
+  item,
+  value,
+  version,
+  { acceptCurrent = false, scopeOnly = false, globalScope = false } = {},
+) {
+  const keepBlank =
+    !scopeOnly &&
+    item.canKeepBlank &&
+    (acceptCurrent || value === "" || (Array.isArray(value) && !value.length));
+  return {
+    value,
+    version: keepBlank ? item.editor.version : version,
+    ...(acceptCurrent || keepBlank ? { acceptCurrent: true } : {}),
+    ...(scopeOnly ? { scopeOnly: true } : {}),
+    ...(!keepBlank && globalScope ? { scope: "global" } : {}),
+  };
+}

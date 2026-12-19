@@ -1,4 +1,8 @@
-import { pendingReviewItem } from "./completion-issues.js";
+import {
+  pendingReviewItem,
+  confirmLabels,
+  reviewAnswer,
+} from "./completion-issues.js";
 import {
   createReviewControl,
   releaseReviewControls,
@@ -16,11 +20,6 @@ const sourceTones = {
   "AI 补答": "ai",
   待你确认: "confirm",
   提交前核对的草稿: "confirm",
-};
-const confirmLabels = {
-  fill: "确认答案",
-  next: "确认并进入下一页",
-  submit: "确认并提交",
 };
 // Shared by the side panel and the in-page AI surface. The editor keeps the existing
 // versioned write/confirm contract around the shared HeroUI React controls.
@@ -159,12 +158,6 @@ export function createReviewView({
       return (item.writing = (async () => {
         if (!view || item.reviewRow.editor?.disabled)
           return { error: "当前不能修改，请稍候。" };
-        const keepBlank =
-          !scopeOnly &&
-          item.reviewRow.canKeepBlank &&
-          (acceptCurrent ||
-            value === "" ||
-            (Array.isArray(value) && !value.length));
         const owner = view,
           control = box.querySelector("input,textarea,select"),
           revision = control?.draftRevision;
@@ -183,13 +176,15 @@ export function createReviewView({
           .querySelectorAll("button,input,select,textarea")
           .forEach((node) => (node.disabled = true));
         try {
-          const result = await owner.act("answer", row.id, {
-            value,
-            version: keepBlank ? item.reviewRow.editor.version : version,
-            ...(acceptCurrent || keepBlank ? { acceptCurrent: true } : {}),
-            ...(scopeOnly ? { scopeOnly: true } : {}),
-            ...(!keepBlank && item.globalScope ? { scope: "global" } : {}),
-          });
+          const result = await owner.act(
+            "answer",
+            row.id,
+            reviewAnswer(item.reviewRow, value, version, {
+              acceptCurrent,
+              scopeOnly,
+              globalScope: item.globalScope,
+            }),
+          );
           if (
             control &&
             control.draftRevision === revision &&

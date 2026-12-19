@@ -312,19 +312,6 @@ function jobsClickValue(selector, useXPath = false, root = document) {
     : root.querySelector(selector);
   return element && JobsPageActions.click(element) ? element : null;
 }
-async function jobsClickAllXPath(xpath) {
-  const snapshot = document.evaluate(
-    xpath,
-    document,
-    null,
-    XPathResult.UNORDERED_NODE_SNAPSHOT_TYPE,
-    null,
-  );
-  for (let index = 0; index < snapshot.snapshotLength; index++) {
-    const node = snapshot.snapshotItem(index);
-    if (node && !JobsPageActions.click(node)) return null;
-  }
-}
 function jobsWaitAndClick(selector, useXPath = false) {
   const run = () => jobsWaitAndClickValue(selector, useXPath);
   return JobsDiagnostics
@@ -410,7 +397,6 @@ export {
   jobsWatchXPathPresence,
   jobsClick,
   jobsClickValue,
-  jobsClickAllXPath,
   jobsWaitAndClick,
   jobsWaitAndClickValue,
   jobsPdfFileFromBase64,

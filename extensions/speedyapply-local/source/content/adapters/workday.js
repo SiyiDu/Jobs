@@ -862,9 +862,6 @@ async function workdayFillQuestionnaire(pageXPath, context) {
     ["//textarea", "ancestor::fieldset[1]//legend"],
   ]);
 }
-async function workdayReadUnresolvedResponses(pageXPath, answered) {
-  return JobsFormPipeline.unresolved(jobsFindXPath(pageXPath), answered);
-}
 // A failed step names its cause: the site, the Profile, or the plugin itself,
 // with the reason the status shows.
 function workdayFailure(error) {
@@ -1125,7 +1122,6 @@ export {
   workdayFillAddress,
   workdayFillContact,
   workdayFillQuestionnaire,
-  workdayReadUnresolvedResponses,
   workdayHandleReviewPage,
   workdayTrackReviewSubmitClick,
   workdayFillSelfIdentification,

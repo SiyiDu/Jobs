@@ -637,14 +637,6 @@ async function greenhouseLegacyTrackApplication(record = true) {
     { jobTitle, jobLink, companyLink, record },
   );
 }
-async function greenhouseLegacyReadUnresolvedResponses(answered) {
-  return JobsFormPipeline.unresolved(
-    /** @type {Element} */ (
-      jobsFindXPath(greenhouseLegacyQuestionLabelXPath)
-    )?.closest(`#custom_fields`),
-    answered,
-  );
-}
 async function greenhouseLegacyFillApplication(
   profile,
   canProceed = () => true,
@@ -883,7 +875,6 @@ export {
   greenhouseLegacyFillDemographicQuestions,
   greenhouseLegacyFillStandardDisclosures,
   greenhouseLegacyTrackApplication,
-  greenhouseLegacyReadUnresolvedResponses,
   greenhouseLegacyFillApplication,
   greenhouseRunApplication,
   greenhouseConfirmationJobUrl,

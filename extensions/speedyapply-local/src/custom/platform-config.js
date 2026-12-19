@@ -1,3 +1,4 @@
+import { workdayDateParts } from "./workday-date.js";
 import { platformNavigation } from "./platform-navigation.js";
 import {
   pinpointFeatures,
@@ -349,18 +350,7 @@ export function initializePlatformConfig(runtime) {
           ? { exclusive: true, question: subject + " — " + heading, group }
           : { multiple: true, question: heading };
       },
-      dateParts(node) {
-        if (!node.matches('[data-automation-id="dateInputWrapper"]'))
-          return null;
-        const parts = ["Month", "Day", "Year"].map((part) => [
-          ...node.querySelectorAll(
-            `input[data-automation-id="dateSection${part}-input"]`,
-          ),
-        ]);
-        return parts.every((part) => part.length === 1)
-          ? parts.map((part) => part[0])
-          : null;
-      },
+      dateParts: workdayDateParts,
     };
     function icimsDateColumnCaption(wrapper, ctx) {
       const cell = /** @type {HTMLTableCellElement?} */ (wrapper.closest("td"));

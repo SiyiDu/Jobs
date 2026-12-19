@@ -715,8 +715,7 @@ export function initializeControlBackground() {
       ).then(reply, (error) => reply({ error: error.message }));
       return true;
     });
-    chrome.tabs.onRemoved.addListener((tabId) => {
-      void chrome.storage.local.remove("jobsReconnectTab:" + tabId);
+    function retireTabDocuments(tabId) {
       void serial(async () => {
         const state = await read();
         for (const [key, frame] of Object.entries(state.frames))
@@ -730,22 +729,14 @@ export function initializeControlBackground() {
         retireCommands(state, { tabId });
         await write(state);
       }).catch(() => {});
+    }
+    chrome.tabs.onRemoved.addListener((tabId) => {
+      void chrome.storage.local.remove("jobsReconnectTab:" + tabId);
+      retireTabDocuments(tabId);
     });
     chrome.tabs.onUpdated.addListener((tabId, change) => {
       if (change.status !== "loading") return;
-      void serial(async () => {
-        const state = await read();
-        for (const [key, frame] of Object.entries(state.frames))
-          if (frame.tabId === tabId) {
-            delete state.frames[key];
-            await JobsDiagnosticsBackground?.releasePage?.(
-              tabId,
-              frame.browserDocumentId,
-            );
-          }
-        retireCommands(state, { tabId });
-        await write(state);
-      }).catch(() => {});
+      retireTabDocuments(tabId);
     });
     chrome.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === "jobs-control") void tick();
