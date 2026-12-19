@@ -15,7 +15,7 @@ const labels = (field) =>
 // Replace ONLY the dynamic option transport/retention boundary, using recordings.
 // Discovery, question descriptions, local decisions, option matching, request
 // preparation, the writer ledger and formDocument all run in JobsAutomatic.
-function recordedControls(w, bindings, gaps) {
+function recordedControls(w, bindings, gaps, choices) {
   const selected = new WeakMap(),
     visibleOptions = new WeakMap();
   const recorded = new Map(
@@ -50,15 +50,9 @@ function recordedControls(w, bindings, gaps) {
       ? value || []
       : value?.[0] || "";
   };
-  const owners = new Set(
-    [...recorded.keys()].map((node) => w.JobsControlFields.component(node).api),
-  );
-  for (const name of Object.keys(w).filter((key) =>
-    /^Jobs.*Controls$/.test(key),
-  )) {
-    const api = w[name];
-    if (!owners.has(api)) continue;
-    w[name] = {
+  for (const target of recorded.keys()) {
+    const { api } = w.JobsControlFields.component(target);
+    choices.set(target, {
       ...api,
       value: (node) =>
         recorded.has(node) ? valueFor(node) : api.value?.(node),
@@ -106,7 +100,7 @@ function recordedControls(w, bindings, gaps) {
         node.dispatchEvent(new w.Event("change", { bubbles: true }));
         return node;
       },
-    };
+    });
   }
   return recorded;
 }
@@ -135,7 +129,9 @@ export async function replayCorpusFlow({
       requests: [],
       gaps: [],
     };
+  const recordedChoices = new WeakMap();
   const h = await adapterPage(null, {
+    recordedChoices,
     html: "",
     url:
       page.jobIdentity ||
@@ -212,7 +208,7 @@ export async function replayCorpusFlow({
         requests,
         gaps,
       };
-    const recorded = recordedControls(w, bindings, gaps);
+    const recorded = recordedControls(w, bindings, gaps, recordedChoices);
     w.chrome.runtime.sendMessage = async (message) => {
       if (message.type === "jobs:tab-profile")
         return { data: { ...bound, profile } };

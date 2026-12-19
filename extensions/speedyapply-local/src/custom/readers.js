@@ -29,7 +29,7 @@ import { initializeTeslaControls } from "./tesla-controls.js";
 import { initializeTextDateControls } from "./text-date-controls.js";
 
 export { JobsControlFields, JobsPlatformConfig };
-export function initializeReaders(page) {
+export function initializeReaders(page, recordedChoices = undefined) {
   initializeAshbyControls();
   initializeAshbySavedControls();
   initializeOracleControls();
@@ -41,7 +41,7 @@ export function initializeReaders(page) {
       return JobsWorkdayControls;
     },
   });
-  initializeControlFields(page);
+  initializeControlFields(page, recordedChoices);
   initializeGreenhouseControls();
   initializeWorkdayControls();
   initializeIcimsControls();

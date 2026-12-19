@@ -63,7 +63,7 @@ const readers = new Script(
       initializeDomWait();
       initializeOptionMatch();
       initializeProfileAnswers();
-      initializeReaders(globalThis);
+      initializeReaders(globalThis, globalThis.recordedChoices);
       Object.assign(globalThis, {JobsControlFields, JobsPlatformConfig, JobsDOMWait,
         JobsPageActions, JobsOptionMatch, JobsProfileAnswers, JobsWorkdayControls,
         JobsAshbyControls, JobsGreenhouseControls, JobsIcimsControls, JobsShadowControls, JobsMenuControls});
@@ -136,6 +136,7 @@ export async function adapterPage(
     saved = [],
     ai,
     replies = [],
+    recordedChoices,
     waitCap = 400,
   } = {},
 ) {
@@ -201,7 +202,7 @@ export async function adapterPage(
     trace: (node, entry) => traces.push({ node, ...entry }),
     perform: (operation, target, run) => run(),
   };
-  Object.assign(w, { format, parse });
+  Object.assign(w, { format, parse, recordedChoices });
   for (const code of [...custom, ...shared]) w.eval(code);
   readers.runInContext(dom.getInternalVMContext());
   w.jobsBindLifecycle(lifecycle.signal);

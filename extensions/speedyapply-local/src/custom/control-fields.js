@@ -50,7 +50,7 @@ import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsControlConfig } from "./control-config.js";
 export var JobsControlFields;
 let initialized = false;
-export function initializeControlFields(page) {
+export function initializeControlFields(page, recordedChoices = undefined) {
   if (initialized) return;
   initialized = true;
   if (typeof document !== "undefined") JobsSelectState.observe(document);
@@ -251,7 +251,12 @@ export function initializeControlFields(page) {
           JSON.stringify({ owner: owner.name, also: others }),
         );
       }
-      return owner || fallback;
+      // Replay may supply recorded options for a node only after the normal
+      // registry has identified its owner. It cannot add or claim controls.
+      const control = owner || fallback;
+      if (control && recordedChoices?.has(node))
+        control.api = recordedChoices.get(node);
+      return control;
     }
     // A select's "nothing chosen" entry that uses a sentinel value instead of an
     // empty one (JazzHR "No answer" = 0, "-- Select --" = -1). Only the first
