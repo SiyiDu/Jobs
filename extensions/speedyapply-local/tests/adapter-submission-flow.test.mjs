@@ -64,11 +64,13 @@ async function page(
   w.JobsTabProfiles = {
     verify: async () => ({ id: "fixture", profileName: "Fixture" }),
   };
-  w.JobsSync = {
+  w.JobsRequests = {
     resolveJob: async () => ({
       state: "matched",
       application: { submitted: records.length > 0 },
     }),
+  };
+  w.JobsSync = {
     record: async (application, source) => {
       records.push(structuredClone({ application, source }));
     },
@@ -148,7 +150,7 @@ test("a prepare failure stops the real automatic DOM click", async (t) => {
   const h = await page(t);
   let clicks = 0;
   h.doc.querySelector("#submit").addEventListener("click", () => clicks++);
-  h.w.JobsSync.resolveJob = async () => null;
+  h.w.JobsRequests.resolveJob = async () => null;
   await h.run();
   await flush();
   assert.equal(clicks, 0);
@@ -509,7 +511,7 @@ test("a child manual attempt survives lost ACK and worker restart with one valid
 
 test("an observed manual click records only an attempt even when the service already reports a submission", async (t) => {
   const h = await oraclePage(t);
-  h.w.JobsSync.resolveJob = async () => ({
+  h.w.JobsRequests.resolveJob = async () => ({
     application: { submitted: true, confirmed: true },
   });
   h.doc.querySelector("#submit").click();

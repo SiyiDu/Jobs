@@ -129,7 +129,7 @@ test("AI selects its still-visible observed candidate without a second search or
     f.window.corpusOptions(f.input).some((entry) => entry.query === original),
     false,
   );
-  assert.equal(f.window.JobsFormPipeline.outcome(f.input).by, "ai");
+  assert.equal(f.window.fieldDecision(f.input).by, "ai");
   assert.equal(f.reader.state().ready, true);
 });
 
@@ -159,7 +159,7 @@ test("AI reselects from changed live candidates without rerunning the original s
   );
   assert.equal(f.controls.value(f.input), localized[2]);
   assert.equal(f.doc.getElementById("other").value, "Example response");
-  assert.equal(f.window.JobsFormPipeline.outcome(f.input).by, "ai");
+  assert.equal(f.window.fieldDecision(f.input).by, "ai");
   assert.equal(f.reader.state().ready, true);
   assert.equal(f.clicks(), 1);
 });

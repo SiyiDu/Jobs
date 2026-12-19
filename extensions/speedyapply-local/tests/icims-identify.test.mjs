@@ -165,7 +165,7 @@ test("iCIMS identify fills a committed country and national number before claimi
   assert.equal(p.clicks, 1);
   assert.equal(p.requests.length, 0);
   assert.equal(p.phases.at(-1), "awaiting-transition");
-  assert.equal(p.w.JobsFormPipeline.outcome(country).by, "binding");
+  assert.equal(p.w.fieldDecision(country).by, "binding");
 });
 
 for (const startHidden of [true, false]) {

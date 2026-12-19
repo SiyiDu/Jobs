@@ -20,6 +20,12 @@
 
 [页面入口](entries/content.js) 注入本轮的授权、会话和诊断依赖。[控件初始化](../src/custom/readers.js) 同时供线上与回放使用。离线只启用读取所需组件，不启动投递。
 
+## State ownership
+
+- [Field ledgers](../src/custom/field-ledger.js) own decisions and takeover. The pipeline owns writes. Review and [diagnostic inventory](../src/custom/diagnostic-fields.js) read the same ledger. The inventory owns scan roots, grouped controls and element replacement tracking.
+- The live page, adapter fixtures and offline replay initialize [the same readers](../src/custom/readers.js). Adapter fixtures supply synthetic diagnostics and cap waiting time.
+- [Connection state](../src/custom/sync-state.js) serializes outbox and credential changes. [Requests](../src/custom/sync-requests.js) handle transport and expiry. [Document storage](../src/custom/document-store.js) owns unacknowledged answers. Neither requests nor recovery call the sync scheduler.
+
 ## Application and document lifetime
 
 - [Application state](../src/custom/application-run.js) follows one application across entry, account, form, review and receipt. The person's `autoStart`, `autoClickNextPage` and `autoSubmit` choices are independent. Entry controls are declared in [routing](content/routing.js) and claimed once before a click. The [entry step](content/shared/application-steps.js) does not run a form pipeline.
@@ -30,7 +36,7 @@
 ## Reading and writing fields
 
 - An adapter calls `JobsAutomatic.advance({fill})` once per step. Describe the form root, field bindings, section structure, validation, navigation and success evidence in the adapter or component. The common scanner reads fields. Reuse stable structure, re-read values and validation, invalidate changed structure and release caches on exit.
-- [The field ledger](../src/custom/form-pipeline.js) records one state, decider, [outcome reason](../src/custom/field-outcome.js) and readback per field. Preserve website values and person edits. Route answers through `JobsFormPipeline.write` and browser effects through [JobsPageActions](../src/custom/page-actions.js). Honor dependencies such as `whenEmpty`. Select once through `chooseSpec` and `chooseFrom`, then check the committed value.
+- [The field ledger](../src/custom/field-ledger.js) in the [pipeline](../src/custom/form-pipeline.js) records one state, decider, [outcome reason](../src/custom/field-outcome.js) and readback per field. Preserve website values and person edits. Route answers through `JobsFormPipeline.write` and browser effects through [JobsPageActions](../src/custom/page-actions.js). Honor dependencies such as `whenEmpty`. Select once through `chooseSpec` and `chooseFrom`, then check the committed value.
 - Use visible, enabled candidates first. A failed commit ends the transaction. If a search reveals different options and leaves the field empty, a bounded follow-up may use the observed labels once. Never loop on the same candidate set. Keep the requested value, candidates, choice and readback together in the trace.
 - Declared optional fields with uncertain readback stay diagnostic and cannot teach answers. Required gaps, unknown requiredness, pending saves and real site errors still matter. [Retained errors](../src/custom/retained-form-errors.js) may retire only a previously captured, unchanged banner after a committed correction. Replaced and newly emitted errors remain active.
 - Verify upload and parser completion before writing fields that parsing may replace. File selection alone is insufficient. Unconfirmed uploads hold navigation. Use observable conditions and bounded waits.

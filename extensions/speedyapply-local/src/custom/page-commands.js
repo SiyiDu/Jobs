@@ -1,3 +1,4 @@
+import { ledgerFor, fieldDecision } from "./field-ledger.js";
 import { stableStringify } from "./stable-value.js";
 import { avatureMethodChooser } from "./avature-site.js";
 import { publicPageUrl } from "./public-job-url.js";
@@ -171,7 +172,7 @@ export function pageCommands({
             ...field,
             ...(row.public.type === "file" ? {} : { value: row.raw }),
             // Who decided this field and why it was left, from the run's ledger.
-            outcome: JobsFormPipeline.outcome(row.node),
+            outcome: fieldDecision(row.node),
           };
         })
         .slice(0, 150),
@@ -364,9 +365,7 @@ export function pageCommands({
             )
               throw Error("Field changed or answer expired");
             const scope = root();
-            const ledger =
-              JobsFormPipeline.ledgerFor(scope) ||
-              JobsFormPipeline.ledger(scope);
+            const ledger = ledgerFor(scope) || JobsFormPipeline.ledger(scope);
             const written = await operation.write(() =>
               JobsFormPipeline.write(
                 row.node,

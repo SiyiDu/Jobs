@@ -378,7 +378,7 @@ test("a save arriving during final sync commit queues behind it and cannot be lo
       storageKey: async () => key,
       scopeFor: () => ({}),
     },
-    JobsSync: {
+    JobsRequests: {
       ready: Promise.resolve(),
       profileRequest: async () => [],
       managementRequest: async () => structuredClone(remote),

@@ -304,13 +304,13 @@ function background() {
       storage: { session, local },
       tabs: { sendMessage: async () => live },
     },
-    JobsSync: {
+    JobsRequests: {
       resolveJob: async () => {
         duringResolve();
         return { state: "matched", application: { confirmed: false } };
       },
-      record: async (...args) => records.push(args),
     },
+    JobsSync: { record: async (...args) => records.push(args) },
   });
   vm.runInContext(worker + "\n" + contextWorker, ctx);
   return {

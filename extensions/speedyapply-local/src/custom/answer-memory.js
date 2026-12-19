@@ -1,5 +1,5 @@
+import { answered } from "./field-ledger.js";
 import { answerContextForRow } from "./field-description.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsJobMatch } from "./job-match.js";
@@ -194,10 +194,7 @@ export function initializeAnswerMemory(page) {
         // An automatic answer is not the person's own, except when the person
         // chose 以后所有公司都这样答 for it: that explicit choice (only from
         // remember(), after their confirmation) saves the page's answer.
-        if (
-          record.scope !== "global" &&
-          JobsFormPipeline?.answered(scopeRoot)?.has(node)
-        ) {
+        if (record.scope !== "global" && answered(scopeRoot)?.has(node)) {
           pending.delete(key(record));
           return false;
         }

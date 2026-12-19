@@ -1,3 +1,4 @@
+import { ledgerFor } from "./field-ledger.js";
 import { requirementParts } from "./field-description.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
@@ -58,7 +59,7 @@ export function reviewActions({
       via: "review",
     };
     const reviewed = (currentRow) => {
-      const card = JobsFormPipeline.ledgerFor(own.root)?.peek(node)?.card;
+      const card = ledgerFor(own.root)?.peek(node)?.card;
       if (card) card.shape = reviewShape(currentRow);
       item.question = currentRow.public.question;
       item.requirement = stableStringify(requirementParts(currentRow));
@@ -149,7 +150,7 @@ export function reviewActions({
         row.node,
         { value: payload.value },
         {
-          ledger: JobsFormPipeline.ledgerFor(own.root),
+          ledger: ledgerFor(own.root),
           root: own.root,
           decider: origin === "person" ? "user" : origin,
           source: "review-card",

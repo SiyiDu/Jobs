@@ -516,7 +516,7 @@ test("Dayforce leaves optional home country empty and verifies the bound mobile 
   assert.equal(h.doc.getElementById("home-countries").hidden, true);
   const mobile = h.doc.getElementById("mobile-country");
   assert.equal(h.w.JobsMenuControls.value(mobile), labels[1]);
-  const outcome = h.w.JobsFormPipeline.outcome(mobile);
+  const outcome = h.w.fieldDecision(mobile);
   assert.equal(outcome.state, "decided");
   assert.equal(outcome.by, "binding");
   assert(

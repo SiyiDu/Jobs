@@ -112,7 +112,7 @@ test("background archives the sender posting identity without session tokens or 
         },
       },
     };
-    w.JobsSync = {
+    w.JobsRequests = {
       corpusRequest: async (_method, body) => {
         requests.push(body);
         return body.action === "probe" ? { known: false } : { stored: true };
@@ -193,7 +193,7 @@ test("failure pages require a server failure acknowledgement and private UI acce
         },
       },
     };
-    w.JobsSync = {
+    w.JobsRequests = {
       corpusRequest: async (_method, body) => {
         requests.push(body);
         return accepted
@@ -271,7 +271,7 @@ test("an unacknowledged page outcome is kept per page, retried, and replaced by 
         onAlarm: { addListener: (fn) => (alarm = fn) },
       },
     };
-    w.JobsSync = {
+    w.JobsRequests = {
       corpusRequest: async (_method, body) => {
         requests.push(body);
         if (!accepted) throw Error("offline");

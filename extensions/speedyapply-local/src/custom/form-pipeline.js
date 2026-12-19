@@ -4,7 +4,7 @@ import { JobsPageActions } from "./page-actions.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageCommit } from "./page-commit.js";
-import { createFieldLedgers } from "./field-ledger.js";
+import { createLedger, fieldKey, inScope, holds } from "./field-ledger.js";
 export var JobsFormPipeline;
 let initialized = false;
 // About one timer period of a hidden tab under intensive throttling, plus margin.
@@ -19,21 +19,12 @@ export function initializeFormPipeline() {
     let diagnosticOperation = 0;
     let active = null,
       fillTail = Promise.resolve(undefined);
-    const {
-      ledger,
-      ledgerFor,
-      outcome,
-      answered,
-      inScope,
-      fieldKey,
-      holds,
-      release,
-    } = createFieldLedgers(note, (node, detail) =>
-      JobsDiagnostics?.trace?.(node, detail),
-    );
+    const ledger = (root) =>
+      createLedger(root, note, (node, detail) =>
+        JobsDiagnostics?.trace?.(node, detail),
+      );
     const follow = (rows, node, key) =>
       JobsControlFields.follow(rows, node, key);
-    JobsDiagnostics?.observeOutcomes?.(outcome);
     // Inside a fill every page action belongs to its run: a cancelled or
     // superseded run takes no further action (JobsPageActions asks here).
     // Outside a fill there is no run to ask.
@@ -630,10 +621,6 @@ export function initializeFormPipeline() {
       within,
       live,
       ledger,
-      ledgerFor,
-      outcome,
-      release,
-      answered,
     });
   })();
 }

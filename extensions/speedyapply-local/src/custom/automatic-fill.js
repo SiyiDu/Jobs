@@ -1,4 +1,4 @@
-import { reviewSelection } from "./automatic-flow.js";
+import { releaseLedger } from "./field-ledger.js";
 import { fillRules } from "./fill-rules.js";
 import { fillSupplement } from "./fill-supplement.js";
 import { observeFill } from "./fill-observer.js";
@@ -18,7 +18,12 @@ import {
 import { bindCorpusPage, captureCorpusPage } from "./corpus-content.js";
 import { createDraftReview } from "./draft-review.js";
 import { createRunState } from "./run-state.js";
-import { createFlow, adoptNavigation } from "./automatic-flow.js";
+import {
+  createFlow,
+  adoptNavigation,
+  reviewSelection,
+  reviewDisposition,
+} from "./automatic-flow.js";
 import { touchPage } from "./site-error-reload.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import { canReportProfileFailure, reportRunStop } from "./run-stop.js";
@@ -728,7 +733,7 @@ export function initializeAutomaticFill(runtime) {
           if (!canProceed()) throw Error("补答命令已过期或页面已变化");
           await binding();
           if (!canProceed()) throw Error("补答命令已过期或页面已变化");
-          const { rows, accepted, incomplete } = reviewSelection(
+          const { rows, accepted, incomplete, renewals } = reviewSelection(
             nodes,
             reader,
             book,
@@ -737,26 +742,25 @@ export function initializeAutomaticFill(runtime) {
           onReviewCheck(incomplete);
           // Resolve newly revealed fields without retiring the existing review.
           await JobsFormPipeline.settled(root, { canProceed: current });
-          const state = reader.state();
-          if (state.dialog) {
-            flow.move("review");
-            setMessage("ai-review");
-            return false;
-          }
-          const discovered = state.rows.some(
-            (row) => row.public.required && pending(row),
+          const decision = reviewDisposition(
+            reader.state(),
+            pending,
+            !!resumeFields,
+            incomplete,
+            automatic,
           );
-          if (discovered && resumeFields) {
+          if (decision === "resume") {
             flow.move("checking");
             return await resumeFields();
           }
-          if (incomplete() || state.blockers.length || state.errors.length) {
-            if (automatic) {
-              flow.move("review");
+          if (decision === "dialog" || decision === "hold") {
+            flow.move("review");
+            if (decision === "hold")
               note("auto_blocked", null, "补答尚未完成，请检查当前页面");
-              setMessage("ai-review");
-              return false;
-            }
+            setMessage("ai-review");
+            return false;
+          }
+          if (decision === "handoff") {
             // Release stale review without accepting drafts or navigating.
             release();
             onReviewCheck(() => incomplete(false));
@@ -791,18 +795,7 @@ export function initializeAutomaticFill(runtime) {
             }
             JobsAnswerMemory?.confirmReview(accepted);
             // A stale saved answer the person confirmed unchanged is renewed.
-            JobsAnswerMemory?.reconfirm?.(
-              accepted.flatMap((node) => {
-                const record = book.peek(node);
-                // The automatic preselection, or the same card recovered after
-                // a restart; never a field an operator changed.
-                return record?.card?.reconfirm &&
-                  (record.decider === "ai" || record.card.recovered) &&
-                  !record.taken
-                  ? [{ node, ...record.card.reconfirm }]
-                  : [];
-              }),
-            );
+            JobsAnswerMemory?.reconfirm?.(renewals());
           }
           await drafts?.confirm();
           // Publish progress before retiring the separately delivered card.
@@ -1090,11 +1083,11 @@ export function initializeAutomaticFill(runtime) {
         for (const record of pendingRuns) {
           if (record.root === root || root?.contains(record.root)) {
             runs.delete(record.root);
-            JobsFormPipeline.release?.(record.root);
+            releaseLedger(record.root);
           }
         }
         runs.delete(root);
-        JobsFormPipeline.release?.(root);
+        releaseLedger(root);
         if (latest?.root === root || root?.contains(latest?.root))
           latest = null;
       },

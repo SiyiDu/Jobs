@@ -141,7 +141,7 @@ test("unmatched city searches fall back to the actual region options for AI", as
   assert.ok(h.queries.includes("Fixtureville"));
   assert.ok(h.queries.includes(""));
   assert.equal(h.w.JobsShadowControls.value(h.host), "Northern Region");
-  assert.equal(h.w.JobsFormPipeline.outcome(h.host).by, "ai");
+  assert.equal(h.w.fieldDecision(h.host).by, "ai");
   assert.equal(h.reader.state().ready, true);
   assert.equal(h.clicks(), 1);
 });

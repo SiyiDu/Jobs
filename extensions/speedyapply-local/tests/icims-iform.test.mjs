@@ -759,7 +759,7 @@ test("IForm takes a segmented date's caption from the same column and fills toda
   await f.run();
   assert.equal(dateRow().raw, f.w.JobsProfileAnswers.today());
   assert.equal(dateRow().public.invalid, false);
-  assert.equal(f.w.JobsFormPipeline.outcome(dateRow().node).by, "rule");
+  assert.equal(f.w.fieldDecision(dateRow().node).by, "rule");
   assert.equal(f.submits(), 0);
 });
 

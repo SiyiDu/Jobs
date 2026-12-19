@@ -1,3 +1,4 @@
+import { fieldDecision } from "./field-ledger.js";
 import {
   applicationDialogIssues,
   completionIssues,
@@ -13,7 +14,6 @@ import { retainRunStop } from "./run-stop.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAIReview } from "./ai-review.js";
 import { JobsPlatformConfig } from "./platform-config.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import {
   validationPhases,
   stoppedPhases,
@@ -239,7 +239,7 @@ export function observeFill(options, { runtime, owners, note, needsReview }) {
         ...completionIssues(
           state.rows,
           JobsControlFields.blocksCompletion,
-          JobsFormPipeline.outcome,
+          fieldDecision,
         ),
       ]);
       if (next !== page.phase || nextKey !== completionKey) {

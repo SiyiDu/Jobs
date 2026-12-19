@@ -293,7 +293,7 @@ test("Luna worker sends the initiating tab Profile reference and version without
         };
       },
     };
-    w.JobsSync = {
+    w.JobsRequests = {
       generateAnswer: async (payload) => {
         payloads.push(payload);
         return { text: "Answer", source: "profile" };

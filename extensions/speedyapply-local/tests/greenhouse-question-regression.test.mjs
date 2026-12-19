@@ -314,7 +314,7 @@ test("active internship Other cannot reuse generic/source memory; exact contextu
   await f.fill();
   assert.equal(f.doc.getElementById(id.other).value, "Confirmed Firm");
   const captured = await f.w.greenhouseReadUnresolvedResponses(
-    f.w.JobsFormPipeline.answered(f.root),
+    f.w.answered(f.root),
   );
   assert(
     !captured.some(

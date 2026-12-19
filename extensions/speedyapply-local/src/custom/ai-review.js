@@ -1,3 +1,4 @@
+import { ledgerFor } from "./field-ledger.js";
 import { reviewModel } from "./review-model.js";
 import { reviewActions } from "./review-actions.js";
 import { requirementParts } from "./field-description.js";
@@ -11,7 +12,6 @@ import { stableStringify } from "./stable-value.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsReviewPresenter } from "./review-presenter.js";
 import { JobsControlFields } from "./control-fields.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsOperator } from "./operator-state.js";
 import { JobsPlatformConfig } from "./platform-config.js";
@@ -129,7 +129,7 @@ export function initializeAiReview() {
       "已改为只用于本公司；之前保存的通用回答请到网站「答过的题」删除";
     // At most 12, read from the run's ledger and the page's current answers.
     function keyAnswers(own, rows, items) {
-      const book = JobsFormPipeline.ledgerFor?.(own.root);
+      const book = ledgerFor(own.root);
       if (!book) return [];
       const list = [];
       for (const row of rows) {
@@ -328,7 +328,7 @@ export function initializeAiReview() {
       own.rows = () => {
         const rows = reader.scan();
         if (!root.isConnected || location.href !== own.url) return rows;
-        const book = JobsFormPipeline.ledgerFor?.(root);
+        const book = ledgerFor(root);
         for (const [node, item] of [...own.items]) {
           if (node.isConnected) continue;
           const row = JobsControlFields.follow(rows, node, item.fieldKey);
@@ -402,7 +402,7 @@ export function initializeAiReview() {
           fieldKey: JobsControlFields.fieldKey(row),
           fieldShape: fieldShape(row),
           requirement: stableStringify(requirementParts(row)),
-          record: JobsFormPipeline.ledgerFor?.(root)?.entry(row),
+          record: ledgerFor(root)?.entry(row),
           question: row.public.question,
           questionZh,
           answerZh,
@@ -853,7 +853,7 @@ export function initializeAiReview() {
         // Items were recorded right after each write, before the site's own
         // re-render settled. Take each automatic answer's baseline once, now
         // that the run is quiet, unless an operator has touched that field.
-        const book = JobsFormPipeline.ledgerFor?.(active.root);
+        const book = ledgerFor(active.root);
         const rows = active.reader.scan();
         for (const [node, item] of active.items) {
           if (item.settled || item.answerOrigin || book?.taken(node)) continue;

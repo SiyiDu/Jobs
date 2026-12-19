@@ -141,7 +141,7 @@ test("an optional checkbox can be answered false and continue", async (t) => {
   const f = await fixture(t, { required: false });
   assert.equal(f.result, true);
   assert.equal(f.clicks(), 1);
-  assert.equal(f.w.JobsFormPipeline.outcome(f.node).by, "binding");
+  assert.equal(f.w.fieldDecision(f.node).by, "binding");
   assert.equal(f.node.checked, false);
 });
 

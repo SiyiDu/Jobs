@@ -188,7 +188,7 @@ test(
       setMessage(phase) {
         if (phase !== "recognizing") return;
         before = [first.value, school.value, ...reported];
-        h.w.JobsFormPipeline.ledgerFor(first.form).take(taken, "user");
+        h.w.ledgerFor(first.form).take(taken, "user");
         taken.value = "Manual";
         const type = { type: "current_school" };
         reply.resolve({ data: { types: { 0: type, 2: type, 3: type } } });

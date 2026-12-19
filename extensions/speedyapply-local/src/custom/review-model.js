@@ -1,7 +1,7 @@
+import { ledgerFor, fieldDecision } from "./field-ledger.js";
 import { requirementParts } from "./field-description.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsControlFields } from "./control-fields.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import {
   applicationDialogIssues,
@@ -99,7 +99,7 @@ export function reviewModel(
         row &&
         !row.public.invalid &&
         !item.userAnswered &&
-        !JobsFormPipeline.ledgerFor?.(root)?.taken(node) &&
+        !ledgerFor(root)?.taken(node) &&
         sameAnswer(record.response, item.intended)
       ) {
         item.failure = false;
@@ -328,7 +328,7 @@ export function reviewModel(
             !row.public.invalid &&
             completionIssueLabel({
               reason: row.public.completion,
-              why: JobsFormPipeline.outcome?.(row.node)?.reason,
+              why: fieldDecision(row.node)?.reason,
             })) ||
           "",
       });
@@ -388,7 +388,7 @@ export function reviewModel(
         ...completionIssues(
           rows,
           JobsControlFields.blocksCompletion,
-          JobsFormPipeline.outcome,
+          fieldDecision,
         ),
       ],
       items,

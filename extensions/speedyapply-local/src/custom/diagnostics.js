@@ -9,7 +9,10 @@ import { handedOver } from "./field-outcome.js";
 import { emailVerificationSelector } from "./email-verification.js";
 export var JobsDiagnostics;
 let initialized = false;
-export function initializeDiagnostics(inspection) {
+export function initializeDiagnostics({
+  diagnosticInventory,
+  captureCorpusFailure,
+}) {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -34,7 +37,8 @@ export function initializeDiagnostics(inspection) {
         .replace(/(?:\+?\d[\s().-]*){7,}/g, "[number]")
         .replace(/[A-Za-z0-9_+/=-]{40,}/g, "[token]")
         .slice(0, 300);
-    let readOutcome;
+    const inventoryFields = diagnosticInventory(doc, () => session?.ats);
+    const { visible, fieldId, canonical } = inventoryFields;
     let session = null,
       stopped = false,
       timer,
@@ -44,21 +48,15 @@ export function initializeDiagnostics(inspection) {
       lastPush = "",
       lastPushAt = 0,
       lastUrl = "";
-    let reader,
-      fallbackReader,
-      history = new WeakMap(),
+    let history = new WeakMap(),
       questionStates = new Map(),
       events = [],
       disposers = [];
-    let owners = new WeakMap(),
-      rowByNode = new WeakMap(),
-      observed = new Map(),
+    let observed = new Map(),
       priorFields = new Map(),
       probes = new Map(),
-      lastFields = [],
-      scanRoots = [];
-    let lastRows = [],
-      lastUnrecognized = [],
+      lastFields = [];
+    let lastUnrecognized = [],
       lastCaseSignature = "",
       lastCaseAttempt = null,
       // The page outcome this document already reported in this run. It keeps
@@ -83,10 +81,6 @@ export function initializeDiagnostics(inspection) {
           /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/g,
           "[phone]",
         );
-    function visible(node) {
-      fallbackReader ||= inspection.diagnosticReader(doc);
-      return !!node && fallbackReader.visible(node);
-    }
     function textOnly(node) {
       if (!node) return "";
       const clone = node.cloneNode(true);
@@ -102,40 +96,13 @@ export function initializeDiagnostics(inspection) {
         node.matches('input[type="password"]') ||
         !!node.closest(emailVerificationSelector) ||
         secret.test(
-          (rowByNode.get(node)?.row.public.question || "") +
+          (inventoryFields.row(node)?.public.question || "") +
             " " +
             node.getAttribute("name") +
             " " +
             node.getAttribute("autocomplete"),
         )
       );
-    }
-    function fieldId(node) {
-      return (
-        rowByNode.get(node)?.row.public.id ||
-        (
-          reader || (fallbackReader ||= inspection.diagnosticReader(doc))
-        ).identify(node)
-      );
-    }
-    function canonical(node) {
-      if (!node?.matches) return null;
-      const known = () => {
-        for (
-          let current = node;
-          current;
-          current = current.parentElement || current.getRootNode()?.host
-        ) {
-          if (owners.has(current)) return owners.get(current);
-        }
-        return null;
-      };
-      const found = known();
-      if (found || !scanRoots.some((root) => root.contains(node))) return found;
-      // A newly mounted field can emit input before the DOM observer fires.
-      // Existing fields use their cached ownership; only a new node refreshes it.
-      readRows();
-      return known();
     }
     function state(node) {
       if (!history.has(node))
@@ -147,7 +114,7 @@ export function initializeDiagnostics(inspection) {
       return history.get(node);
     }
     function controlState(node) {
-      const row = rowByNode.get(node)?.row;
+      const row = inventoryFields.row(node);
       const choice =
         row &&
         [
@@ -209,7 +176,7 @@ export function initializeDiagnostics(inspection) {
         pending.timer = view.setTimeout(() => {
           probes.delete(delay);
           quiet(() => {
-            readRows();
+            inventoryFields.scan();
             for (const [target, source] of pending.nodes)
               observeState(target, source + "+" + delay);
           });
@@ -361,26 +328,8 @@ export function initializeDiagnostics(inspection) {
       profileEvent = journal?.append(profileEvent) || profileEvent;
       schedule();
     }
-    function readRows() {
-      const selected = inspection.diagnosticScope(doc, session?.ats, visible);
-      scanRoots = selected.nodes;
-      const readers = reader
-        ? [reader]
-        : selected.nodes.map((root) => inspection.diagnosticReader(doc, root));
-      const rows = readers.flatMap((item) =>
-        item.scan().map((row) => {
-          rowByNode.set(row.node, { row, reader: item });
-          owners.set(row.node, row.node);
-          for (const child of row.group || []) owners.set(child, row.node);
-          return row;
-        }),
-      );
-      const unique = [...new Map(rows.map((row) => [row.node, row])).values()];
-      lastRows = unique;
-      return { selected, readers, unique };
-    }
     function inventory() {
-      const { selected, readers, unique } = readRows();
+      const { selected, unrecognized, unique } = inventoryFields.scan();
       const nextFields = new Map();
       for (const row of unique.slice(0, MAX_FIELDS)) {
         const identity =
@@ -437,14 +386,14 @@ export function initializeDiagnostics(inspection) {
           required: item.required,
           component: item.component,
           capabilities: item.capabilities,
-          completion: inspection.diagnosticCompletion(item),
+          completion: inventoryFields.completion(item),
           hasValue: item.filled,
           invalid: item.invalid,
           status,
           attempts: record.attempts,
           answer,
           // The run's own record of this field: who decided it, why it was left.
-          outcome: readOutcome?.(node) || {
+          outcome: inventoryFields.outcome(node) || {
             state: "open",
           },
           ...(record.decision ? { decision: record.decision } : {}),
@@ -457,9 +406,7 @@ export function initializeDiagnostics(inspection) {
           ...(item.filled && !sensitive(node)
             ? {
                 value: maskContact(
-                  quiet(
-                    () => rowByNode.get(node).reader.response(row)?.response,
-                  ) || "",
+                  quiet(() => inventoryFields.response(row)) || "",
                 ).slice(0, 160),
               }
             : {}),
@@ -486,11 +433,8 @@ export function initializeDiagnostics(inspection) {
         };
       });
       lastFields = fields;
-      lastRows = unique;
       // Questions no reader turned into a field: structure only, never values.
-      lastUnrecognized = readers
-        .flatMap((item) => quiet(() => item.unrecognized?.(unique)) || [])
-        .slice(0, 20);
+      lastUnrecognized = unrecognized().slice(0, 20);
       const unansweredContainers = lastUnrecognized.map((item) => ({
         question: clean(item.question),
         reason: item.reason,
@@ -631,16 +575,14 @@ export function initializeDiagnostics(inspection) {
       journal = null;
       stop();
       session = null;
-      reader = fallbackReader = null;
-      history = owners = rowByNode = new WeakMap();
+      inventoryFields.reset(true);
+      history = new WeakMap();
       questionStates = new Map();
       observed = new Map();
       priorFields = new Map();
       events = [];
       lastFields = [];
-      lastRows = [];
       lastUnrecognized = [];
-      scanRoots = [];
       profileEvent = null;
       lastSignature = lastPush = lastCaseSignature = lastUrl = "";
     }
@@ -655,15 +597,12 @@ export function initializeDiagnostics(inspection) {
       truncatedEvents = 0;
       lastSignature = lastPush = "";
       lastUrl = location.href;
-      owners = new WeakMap();
-      rowByNode = new WeakMap();
+      inventoryFields.reset();
       observed = new Map();
       priorFields = new Map();
       lastFields = [];
-      lastRows = [];
       lastUnrecognized = [];
       lastCaseSignature = "";
-      scanRoots = [];
       const page = options.pageSession || {
         documentId: crypto.randomUUID(),
         runId: crypto.randomUUID(),
@@ -739,25 +678,7 @@ export function initializeDiagnostics(inspection) {
       observer = new view.MutationObserver((records) => {
         // Scope work to form/control changes; unrelated page animation is not a
         // reason to rescan all answers. Child insertion still discovers new fields.
-        const roots = scanRoots;
-        const intersects = (node) =>
-          roots.some(
-            (root) =>
-              root === node || root.contains(node) || node.contains(root),
-          );
-        const changed = records.filter(
-          (record) =>
-            roots.some(
-              (root) => root === record.target || root.contains(record.target),
-            ) ||
-            (record.type === "attributes" && intersects(record.target)) ||
-            [...record.addedNodes, ...record.removedNodes].some(
-              (node) =>
-                intersects(node) ||
-                inspection.diagnosticRootAdded(node, session?.ats),
-            ),
-        );
-        if (!changed.length) return;
+        if (!inventoryFields.changed(records, session?.ats)) return;
         // Mutation delivery runs before the browser can paint. Keep it cheap:
         // the scheduled inventory reads changed/new fields once for the burst.
         // Detachment is readable without a scan; write/input reset probes retain
@@ -858,7 +779,7 @@ export function initializeDiagnostics(inspection) {
     function answers(questions, results, decisions) {
       if (!session || stopped) return;
       const answered = new Set((results || []).map((result) => result.index));
-      const rows = readRows().unique;
+      const rows = inventoryFields.scan().unique;
       const byId = new Map(rows.map((row) => [row.public.id, row.node]));
       (questions || []).forEach((item, index) => {
         const raw = normalized(item.question);
@@ -927,7 +848,7 @@ export function initializeDiagnostics(inspection) {
           f.status === "attempted_still_empty" ||
           handedOver(f.outcome),
       );
-      const result = await inspection.captureCorpusFailure({
+      const result = await captureCorpusFailure({
         runId: report.runId,
         documentId: report.sessionId,
         fieldIds: failed.map((f) => f.id),
@@ -1014,14 +935,14 @@ export function initializeDiagnostics(inspection) {
         /^(answer_decision$|auto_|field_(?:state_changed|value_lost|detached|replaced)$|phase$|adapter_|action_failed$|navigation_observed$|visibility_changed$)/.test(
           event.type,
         );
-      const rows = lastRows;
+      const nodes = inventoryFields.nodes();
       const provenance = [
         ...new Set(
-          rows
+          nodes
             .map(
-              (row) =>
-                history.get(row.node)?.writeDecisionEvent ||
-                history.get(row.node)?.decisionEvent,
+              (node) =>
+                history.get(node)?.writeDecisionEvent ||
+                history.get(node)?.decisionEvent,
             )
             .filter(Boolean),
         ),
@@ -1061,9 +982,6 @@ export function initializeDiagnostics(inspection) {
       );
     }
     JobsDiagnostics = Object.freeze({
-      observeOutcomes(read) {
-        readOutcome = read;
-      },
       start,
       entryTimeout: (ats, since) => quiet(() => entryTimeout(ats, since)),
       beginRun,
@@ -1078,9 +996,7 @@ export function initializeDiagnostics(inspection) {
       evidence: (node, value) => quiet(() => evidence(node, value)),
       note: (type, node, detail) => quiet(() => add(type, node, detail)),
       trace: (node, entry) => quiet(() => trace(node, entry)),
-      useReader: (value) => {
-        reader = value;
-      },
+      useReader: inventoryFields.useReader,
       recentEvents,
     });
   })();

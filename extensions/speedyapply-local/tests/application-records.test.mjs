@@ -53,13 +53,15 @@ function guardFixture(local = {}, options = {}) {
         return options.profile || { id: "profile-id", profileName: "Profile" };
       },
     },
-    JobsSync: {
+    JobsRequests: {
       resolveJob:
         options.resolveJob ??
         (async () =>
           options.prior === undefined
             ? { state: "unmatched", application: null }
             : options.prior),
+    },
+    JobsSync: {
       record: async (app, source) => {
         if (recordFails) throw Error("Event outbox unavailable");
         events.push({ app, source });

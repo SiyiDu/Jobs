@@ -273,7 +273,7 @@ test("Ashby location captions use their descriptions before choosing a Profile a
       .filter((field) => field.question === title);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].description, description);
-    assert.equal(f.w.JobsFormPipeline.outcome(input).by, "ai");
+    assert.equal(f.w.fieldDecision(input).by, "ai");
     assert.equal(f.submits(), 0);
     f.answerers.check(f.doc.querySelector("form"));
   }
@@ -285,7 +285,7 @@ test("Ashby explicit city location still uses the shared Profile rule without an
   await f.run(false);
   await f.until(() => f.phases.includes("ready-submit"), "form completes");
   assert.deepEqual(selected, ["Boston, Massachusetts, United States"]);
-  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "rule");
+  assert.equal(f.w.fieldDecision(input).by, "rule");
   assert(
     !f.requests.some((request) =>
       request.fields.some((field) => field.question === "Location (City)"),
@@ -311,7 +311,7 @@ test("an AI city and state query commits the country-qualified search result", a
     ),
   );
   assert.deepEqual(selected, [query + ", United States"]);
-  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "ai");
+  assert.equal(f.w.fieldDecision(input).by, "ai");
   assert.equal(f.submits(), 0);
 });
 
@@ -366,7 +366,7 @@ test("an uncertain type can use an AI answer and still search and verify the Pro
   assert.deepEqual(queries, ["Boston, Massachusetts", "Boston"]);
   assert.deepEqual(selected, [place]);
   assert.equal(classified, true);
-  assert.equal(f.w.JobsFormPipeline.outcome(input).by, "ai");
+  assert.equal(f.w.fieldDecision(input).by, "ai");
   assert.deepEqual(
     f.requests
       .flatMap((request) => request.fields)

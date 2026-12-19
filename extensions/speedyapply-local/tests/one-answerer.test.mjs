@@ -136,7 +136,7 @@ test("bindings precede one resolver visit, including newly revealed questions; o
       1,
       id,
     );
-  assert.equal(f.w.JobsFormPipeline.answered(f.root).size, 3);
+  assert.equal(f.w.answered(f.root).size, 3);
 });
 test("a second deciding binding is refused without overwriting or blocking the run", async (t) => {
   const f = fixture(t, '<label>Name<input id="name" required></label>');

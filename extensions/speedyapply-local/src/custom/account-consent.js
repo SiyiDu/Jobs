@@ -1,3 +1,4 @@
+import { ledgerFor } from "./field-ledger.js";
 import { JobsAIReview } from "./ai-review.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
@@ -94,8 +95,7 @@ export async function fillAccountConsent(node, canProceed) {
       { value: answer.value },
       {
         root,
-        ledger:
-          JobsFormPipeline.ledgerFor(root) || JobsFormPipeline.ledger(root),
+        ledger: ledgerFor(root) || JobsFormPipeline.ledger(root),
         decider: "ai",
         source: "ai:" + answer.source,
         reason: "account_consent",

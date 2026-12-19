@@ -189,7 +189,7 @@ for (const [scenario, expected] of [
               h.w.setTimeout(() => (input.value = "Former Labs"), 60);
             else input.value = "Former Labs";
             if (scenario === "operator")
-              h.w.JobsFormPipeline.ledgerFor(input.form).take(input, "user");
+              h.w.ledgerFor(input.form).take(input, "user");
             return scenario === "unconfirmed upload" ? null : input;
           }),
       });
@@ -1147,7 +1147,7 @@ for (const [answerFailure, error, expected, phase] of [
         false,
       );
       const root = h.w.document.querySelector("form");
-      const book = h.w.JobsFormPipeline.ledgerFor(root);
+      const book = h.w.ledgerFor(root);
       for (const input of root.querySelectorAll("input")) {
         assert.equal(book.peek(input).reason, expected);
         assert.equal(input.value, "");
@@ -3101,7 +3101,7 @@ function operatorInput(h) {
 }
 // Ledger outcomes come from the page realm; compare their values.
 const outcomeOf = (h, node) =>
-  JSON.parse(JSON.stringify(h.w.JobsFormPipeline.outcome(node)));
+  JSON.parse(JSON.stringify(h.w.fieldDecision(node)));
 const choice = (name) =>
   `<label>${name}*<select required><option value="">Select</option><option value="x">X</option><option value="y">Y</option></select></label>`;
 const profileAnswers = (message) =>
@@ -3345,9 +3345,7 @@ function pageMemory(h) {
       { value: text },
       {
         root,
-        ledger:
-          h.w.JobsFormPipeline.ledgerFor(root) ||
-          h.w.JobsFormPipeline.ledger(root),
+        ledger: h.w.ledgerFor(root) || h.w.JobsFormPipeline.ledger(root),
         decider: "user",
         source: "suggestion",
         reason: "manual_generation",
@@ -3930,7 +3928,7 @@ test("an empty source follow-up leaves review while the site hides or removes it
             ]),
         });
         assert.equal(
-          h.w.JobsFormPipeline.ledgerFor(form).peek(source).decider,
+          h.w.ledgerFor(form).peek(source).decider,
           "binding:source",
         );
         const review = () => h.w.JobsAIReview.remoteState(form);

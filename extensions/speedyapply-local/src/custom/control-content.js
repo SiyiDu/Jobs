@@ -1,3 +1,4 @@
+import { fieldDecision } from "./field-ledger.js";
 import { pageCommands } from "./page-commands.js";
 import {
   applicationDialogFieldId,
@@ -11,7 +12,6 @@ import { JobsControlFields } from "./control-fields.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsAIReview } from "./ai-review.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsPlatformConfig } from "./platform-config.js";
@@ -454,7 +454,7 @@ export function initializeControlContent() {
         ...completionIssues(
           fields.scan(),
           JobsControlFields.blocksCompletion,
-          JobsFormPipeline.outcome,
+          fieldDecision,
         ),
       ],
       locate: (fieldId) =>

@@ -67,6 +67,15 @@ test("extension source has no static import or re-export cycles", async () => {
   }
   // A one-way import can reintroduce a caller dependency without forming a cycle.
   const layers = new Map([
+    ["sync-requests.js", ["sync.js", "management-sync.js", "tab-profiles.js"]],
+    ["sync-state.js", ["sync.js", "management-sync.js", "sync-requests.js"]],
+    ["management-sync.js", ["sync.js", "tab-profiles.js"]],
+    ["recovery-pause.js", ["management-sync.js", "sync.js"]],
+    ["review-model.js", ["form-pipeline.js", "automatic-fill.js"]],
+    [
+      "diagnostic-fields.js",
+      ["form-pipeline.js", "automatic-fill.js", "control-content.js"],
+    ],
     [
       "diagnostics.js",
       [

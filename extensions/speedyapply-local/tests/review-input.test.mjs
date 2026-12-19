@@ -763,7 +763,7 @@ test("a populated replacement keeps its review and ledger, rejects the old revis
       ).ok,
     );
     const old = root.querySelector("input"),
-      book = h.w.JobsFormPipeline.ledgerFor(root),
+      book = h.w.ledgerFor(root),
       record = book.peek(old),
       revision = h.w.JobsAIReview.remoteState(root).items[0].version,
       fresh = old.cloneNode(true);
@@ -787,7 +787,7 @@ test("a populated replacement keeps its review and ledger, rejects the old revis
     assert.equal(book.peek(fresh), record, "one field keeps one ledger record");
     assert.equal(book.carded().length, 1);
     assert.equal(record.decider, "agent");
-    assert(h.w.JobsFormPipeline.answered(root).has(record.node));
+    assert(h.w.answered(root).has(record.node));
     assert(
       (
         await h.w.JobsAIReview.remoteAnswer(

@@ -172,6 +172,8 @@ export async function readWithDependencies(path, encoding, ancestors = []) {
   const name = String(path)
     .replaceAll("\\", "/")
     .match(/\/(?:src\/custom|source\/content\/shared)\/([^/]+)$/)?.[1];
+  if (name === "corpus-content.js")
+    return "if (!globalThis.bindCorpusPage) {" + value + "}";
   if (name === "operator-state.js")
     return "if (!globalThis.JobsOperator) {" + value + "}";
   if (!name || name === "page-actions.js") return value;

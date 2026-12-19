@@ -1,10 +1,10 @@
+import { ledgerFor } from "./field-ledger.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { diagnosticGuard } from "./diagnostic-evidence.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsOperator } from "./operator-state.js";
 import { operatorDecider } from "./field-outcome.js";
 export var JobsOperationContext;
@@ -111,7 +111,7 @@ export function initializeOperationContext() {
             'input,textarea,select,button,[contenteditable="true"],[role="combobox"],[role="radio"],[role="checkbox"]',
           ) || (JobsControlFields?.component(target) ? target : null);
         if (!control) return;
-        const book = JobsFormPipeline?.ledgerFor(root);
+        const book = ledgerFor(root);
         if (book?.take(control, operatorDecider(JobsOperator?.read().mode)))
           return;
         // No listed field holds it: a button press acts on the page; another

@@ -387,7 +387,7 @@ test("Workday account startup survives standalone login while posting status che
         { script: async () => {}, pattern: /\.myworkdayjobs\.com\// },
       ];
       h.w.JobsJobMatch = JobsJobMatch;
-      h.w.JobsSync = {
+      h.w.JobsRequests = {
         resolveJob: async (url) => {
           lookups++;
           publicJobUrl(url); // Real identity guard which originally blocked login.

@@ -1,3 +1,4 @@
+import { ledgerFor } from "./field-ledger.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsDiagnostics } from "./diagnostics.js";
@@ -150,7 +151,7 @@ export function initializeManualAnswer() {
         if (stableStringify(context(node, prompt)) === dependencyKey)
           return false;
         invalidating = true;
-        const book = JobsFormPipeline.ledgerFor(scope);
+        const book = ledgerFor(scope);
         if (node.value === expected && book?.peek(node)?.decider === "user")
           book.abstain(node, "user", "manual_generation_context_changed");
         restore();
@@ -257,9 +258,7 @@ export function initializeManualAnswer() {
               { value: expected },
               {
                 root: scope,
-                ledger:
-                  JobsFormPipeline.ledgerFor(scope) ||
-                  JobsFormPipeline.ledger(scope),
+                ledger: ledgerFor(scope) || JobsFormPipeline.ledger(scope),
                 decider: "user",
                 source: message.source || "unknown",
                 reason: "manual_generation",

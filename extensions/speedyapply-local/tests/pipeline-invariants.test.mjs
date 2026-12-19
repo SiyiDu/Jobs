@@ -115,10 +115,9 @@ test("a field the page replaces keeps its record: one decider, excluded from sav
   assert.equal(fresh.value, "Ada");
   assert.equal(book.peek(fresh)?.decider, "binding:first-name");
   assert.equal(book.peek(fresh).state, "decided");
-  assert(w.JobsFormPipeline.answered(root).has(fresh));
+  assert(w.answered(root).has(fresh));
   assert.equal(
-    w.JobsFormPipeline.unresolved(root, w.JobsFormPipeline.answered(root))
-      .length,
+    w.JobsFormPipeline.unresolved(root, w.answered(root)).length,
     0,
     "the binding answer is not the person's own",
   );

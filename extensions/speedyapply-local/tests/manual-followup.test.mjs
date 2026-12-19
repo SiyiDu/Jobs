@@ -588,10 +588,7 @@ test("a parent change after completion withdraws only generated text and permits
   h.select("A protected individual");
   assert.equal(h.node.value, "");
   assert.equal(h.node.hasAttribute("data-jobs-answer-source"), false);
-  assert.equal(
-    h.w.JobsFormPipeline.ledgerFor(h.node.form).peek(h.node).state,
-    "abstained",
-  );
+  assert.equal(h.w.ledgerFor(h.node.form).peek(h.node).state, "abstained");
   assert.match(h.status.textContent, /关联答案已变化/);
   h.button.click();
   assert.equal(h.ports.length, 2);

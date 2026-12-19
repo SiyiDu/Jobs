@@ -111,5 +111,36 @@ export function reviewSelection(nodes, reader, book, reviewShape) {
     });
   };
 
-  return { rows, accepted, incomplete };
+  // Re-read ownership after asynchronous checks. Taking over the field revokes
+  // permission to renew the previously saved answer, even for the same label.
+  function renewals() {
+    return accepted.flatMap((node) => {
+      const record = book.peek(node);
+      return record?.card?.reconfirm &&
+        (record.decider === "ai" || record.card.recovered) &&
+        !record.taken
+        ? [{ node, ...record.card.reconfirm }]
+        : [];
+    });
+  }
+  return { rows, accepted, incomplete, renewals };
+}
+
+// Decide whether this review can be retired. Only the coordinator may navigate.
+export function reviewDisposition(
+  state,
+  pending,
+  canResume,
+  incomplete,
+  automatic,
+) {
+  if (state.dialog) return "dialog";
+  if (
+    canResume &&
+    state.rows.some((row) => row.public.required && pending(row))
+  )
+    return "resume";
+  if (incomplete() || state.blockers.length || state.errors.length)
+    return automatic ? "hold" : "handoff";
+  return "accept";
 }

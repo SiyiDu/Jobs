@@ -65,10 +65,8 @@ function fixture(t, route) {
       commit: async (_epoch, data) => h.chrome.storage.session.set(data),
     },
     JobsTabProfiles: {},
-    JobsSync: {
-      resolveJob: async () => null,
-      record: async (...args) => writes.push(args),
-    },
+    JobsRequests: { resolveJob: async () => null },
+    JobsSync: { record: async (...args) => writes.push(args) },
     chrome: h.chrome,
   });
   vm.runInContext(receiptWorker, context);
@@ -295,7 +293,7 @@ test("an older build's erased title recovers only from the retained posting and 
   h.storage.job_1 = { appUrl: h.url, title: "", company: "" };
   let resolve;
   const queried = [];
-  h.context.JobsSync.resolveJob = (url) => {
+  h.context.JobsRequests.resolveJob = (url) => {
     queried.push(url);
     return new Promise((done) => {
       resolve = done;
@@ -321,7 +319,7 @@ test("a delayed title lookup cannot restore metadata after the tab or attempt ch
     const h = fixture(t, routes[1]);
     h.attempt();
     let resolve;
-    h.context.JobsSync.resolveJob = () =>
+    h.context.JobsRequests.resolveJob = () =>
       new Promise((done) => {
         resolve = done;
       });

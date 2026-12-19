@@ -1513,7 +1513,7 @@ test("recovery pause releases a bound page while an answer is pending and preven
       query: async () => [{ id: 1 }],
       sendMessage: async (_id, message) => h.send(message),
     };
-    h.w.JobsManagementSync = { pendingSnapshot: async () => ({}) };
+    h.w.JobsDocumentStore = { pendingSnapshot: async () => ({}) };
     h.w.eval(await readTestModule("src/custom/recovery-pause.js"));
     let clicks = 0;
     h.doc.querySelector("button").addEventListener("click", () => clicks++);
