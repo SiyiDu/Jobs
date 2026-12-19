@@ -83,7 +83,7 @@ test("only local employer evidence stops this form; a catalogue removal leaves t
   const h = fixture();
   try {
     assert.equal(h.messages.length, 0);
-    const guard = h.api.guard(() => true);
+    const guard = h.w.JobsPageActions.guard(() => true);
     h.remove();
     assert.equal(guard(), true);
     await h.api.beforeNavigate(
@@ -96,6 +96,26 @@ test("only local employer evidence stops this form; a catalogue removal leaves t
     assert.equal(guard(), false);
     assert.equal(h.api.clickNavigate("next", h.button), false);
     assert.throws(() => h.api.verify());
+  } finally {
+    h.w.close();
+  }
+});
+
+test("a new job can start after removal without reactivating the old operation", () => {
+  const h = fixture();
+  try {
+    const actions = h.w.JobsPageActions;
+    const old = actions.guard(() => true);
+    h.api.stopUnavailable();
+    assert.equal(actions.allowed(), false);
+    h.w.history.replaceState(null, "", "/other/application");
+    assert.equal(actions.allowed(), true);
+    const current = actions.guard(() => true);
+    assert.equal(current(), true);
+    assert.equal(old(), false);
+    h.w.dispatchEvent(new h.w.Event("pagehide"));
+    assert.equal(current(), false);
+    assert.equal(actions.allowed(), false);
   } finally {
     h.w.close();
   }

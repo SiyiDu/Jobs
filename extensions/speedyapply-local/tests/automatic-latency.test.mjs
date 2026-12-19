@@ -177,13 +177,11 @@ for (const change of [
   test(`slow navigation authorization preserves the DOM budget: ${change}`, async (t) => {
     const h = fixture(t, { count: 1, filled: true });
     let authorization = 0,
-      offset = 0,
-      allowed = true;
+      offset = 0;
+    h.w.pageLifetime.start();
     const now = h.w.Date.now.bind(h.w.Date);
     h.w.Date.now = () => now() + offset;
     h.w.JobsSubmissionGuard = {
-      guard: (fn) => () => allowed && fn(),
-      allowed: () => allowed,
       verify: async () => {},
       beforeNavigate: async () => {
         authorization++;
@@ -191,7 +189,7 @@ for (const change of [
         offset += 4000;
         if (change === "late-error")
           h.root.querySelector("input").setAttribute("aria-invalid", "true");
-        if (change === "cancelled") allowed = false;
+        if (change === "cancelled") h.w.pageLifetime.stop();
         if (change === "replaced-button" && authorization === 1) {
           const button = h.w.document.querySelector("button");
           button.replaceWith(button.cloneNode(true));

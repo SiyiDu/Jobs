@@ -1,8 +1,5 @@
 import { initializeReaders } from "../../src/custom/readers.js";
-import {
-  JobsSubmissionGuard,
-  initializeSubmissionGuard,
-} from "../../src/custom/submission-guard.js";
+import { initializeSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { initializeAutoClose } from "../../src/custom/auto-close.js";
 import { initializePageActions } from "../../src/custom/page-actions.js";
 import { initializeJobMatchRules } from "../../src/custom/job-match-rules.js";
@@ -19,10 +16,7 @@ import { initializeDomWait } from "../../src/custom/dom-wait.js";
 import { initializeDiagnostics } from "../../src/custom/diagnostics.js";
 import { initializeAnswerMemory } from "../../src/custom/answer-memory.js";
 import { initializeManualAnswer } from "../../src/custom/manual-answer.js";
-import {
-  JobsFormPipeline,
-  initializeFormPipeline,
-} from "../../src/custom/form-pipeline.js";
+import { initializeFormPipeline } from "../../src/custom/form-pipeline.js";
 import { initializeOperationContext } from "../../src/custom/operation-context.js";
 import {
   JobsPageSession,
@@ -43,14 +37,7 @@ if (!globalThis.__jobsNativePage) {
       return JobsPageSession;
     },
   };
-  initializePageActions({
-    get JobsSubmissionGuard() {
-      return JobsSubmissionGuard;
-    },
-    get JobsFormPipeline() {
-      return JobsFormPipeline;
-    },
-  });
+  initializePageActions();
   initializeJobMatchRules();
   initializeJobMatch();
   initializeAvailabilityRules();

@@ -29,6 +29,7 @@
 
 ## Application and document lifetime
 
+- [Page lifetime](../src/custom/page-lifetime.js) owns document cancellation and checks the active fill before a page action. Navigation approval and submission attempts belong to the submission guard. A new URL cannot revive an old operation.
 - [Application state](../src/custom/application-run.js) follows one application across entry, account, form, review and receipt. The person's `autoStart`, `autoClickNextPage` and `autoSubmit` choices are independent. Entry controls are declared in [routing](content/routing.js) and claimed once before a click. The [entry step](content/shared/application-steps.js) does not run a form pipeline.
 - [Company scheduling](../src/custom/company-applications.js) admits one application per employer before entry, account actions or filling. Use the declared tenant scope or resolved company. Other companies can progress independently. Persist the queue across worker restarts. The latest linked tab acts for an application. Confirmation, departure or closure can release the slot. Pauses, attention requests and pending submissions keep it.
 - The server supplies the default Profile per kind. A tab binds one Profile, revision and attachment snapshot. Preserve it across document changes, including a temporary absence of registered frames. Unrelated jobs cannot inherit it. A local choice stays with the application. Retire only the old document's observations and commands.

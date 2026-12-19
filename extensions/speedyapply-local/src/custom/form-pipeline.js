@@ -1,3 +1,4 @@
+import { pageLifetime } from "./page-lifetime.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageActions } from "./page-actions.js";
@@ -25,19 +26,6 @@ export function initializeFormPipeline() {
       );
     const follow = (rows, node, key) =>
       JobsControlFields.follow(rows, node, key);
-    // Inside a fill every page action belongs to its run: a cancelled or
-    // superseded run takes no further action (JobsPageActions asks here).
-    // Outside a fill there is no run to ask.
-    let asking = false;
-    function live() {
-      if (!active || asking) return true;
-      asking = true;
-      try {
-        return active.canProceed?.() !== false;
-      } finally {
-        asking = false;
-      }
-    }
     // One fill at a time owns the binding context, so a binding always reaches
     // the run whose fill declared it.
     async function within(context, fill) {
@@ -48,9 +36,11 @@ export function initializeFormPipeline() {
       });
       await before;
       active = context;
+      const unbind = pageLifetime.bindFill(() => context.canProceed?.());
       try {
         return await fill();
       } finally {
+        unbind();
         active = null;
         release();
       }
@@ -619,7 +609,6 @@ export function initializeFormPipeline() {
       quiet,
       section,
       within,
-      live,
       ledger,
     });
   })();

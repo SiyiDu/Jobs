@@ -9,7 +9,7 @@ import { initializeDomWait } from "./dom-wait.js";
 import { initializeOptionMatch } from "./option-match.js";
 import { JobsProfileAnswers,initializeProfileAnswers } from "./profile-answers.js";
 import { JobsControlFields, JobsPlatformConfig, initializeReaders } from "./readers.js";
-initializePageActions({});
+initializePageActions();
 initializeDomWait();
 initializeOptionMatch();
 initializeProfileAnswers();

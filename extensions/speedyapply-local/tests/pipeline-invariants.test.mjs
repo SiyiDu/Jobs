@@ -207,7 +207,7 @@ for (const [name, queue, run] of [
     );
     let removals = 0;
     w.document.querySelector("button").onclick = () => removals++;
-    w.JobsSubmissionGuard = { allowed: () => queue, guard: (check) => check };
+    if (!queue) w.pageLifetime.stop();
     Object.assign(w, {
       jobsFormatFullName: () => "Ada",
       jobsProfileWebsiteEntries: () => [],

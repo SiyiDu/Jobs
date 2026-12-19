@@ -993,6 +993,7 @@ export function initializeDiagnostics() {
       note: JobsDiagnostics.note,
       trace: JobsDiagnostics.trace,
       begin: beginAction,
+      evidence: JobsDiagnostics.evidence,
     });
   })();
 }

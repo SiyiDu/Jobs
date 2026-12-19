@@ -61,12 +61,13 @@ const readers = new Script(
       import { JobsMenuControls } from "./menu-controls.js";
       import { observeControls } from "./control-observations.js";
       observeControls(globalThis.JobsDiagnostics);
-      initializePageActions(globalThis);
+      import { pageLifetime } from "./page-lifetime.js";
+      initializePageActions();
       initializeDomWait();
       initializeOptionMatch();
       initializeProfileAnswers();
       initializeReaders(globalThis, globalThis.recordedChoices);
-      Object.assign(globalThis, {JobsControlFields, JobsPlatformConfig, JobsDOMWait,
+      Object.assign(globalThis, {pageLifetime, JobsControlFields, JobsPlatformConfig, JobsDOMWait,
         JobsPageActions, JobsOptionMatch, JobsProfileAnswers, JobsWorkdayControls,
         JobsAshbyControls, JobsGreenhouseControls, JobsIcimsControls, JobsShadowControls, JobsMenuControls});
     `,

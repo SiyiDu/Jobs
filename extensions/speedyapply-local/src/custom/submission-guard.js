@@ -1,7 +1,8 @@
-import { JobsDiagnostics } from "./diagnostics.js";
+import { pageLifetime } from "./page-lifetime.js";
+
 import { humanVerification } from "./human-verification.js";
 import { readEmailVerification } from "./email-verification.js";
-import { diagnosticGuard } from "./diagnostic-evidence.js";
+
 import { JobsPageActions } from "./page-actions.js";
 import { JobsAvailability } from "./job-availability.js";
 export var JobsSubmissionGuard;
@@ -9,37 +10,13 @@ let initialized = false;
 export function initializeSubmissionGuard() {
   if (initialized || location.protocol !== "https:") return;
   initialized = true;
-  let bridge = {},
-    disposed = false,
-    unavailableUrl = "";
-  let lifetime = new AbortController();
-  const allowed = () => {
-    if (!disposed && unavailableUrl && unavailableUrl !== location.href) {
-      unavailableUrl = "";
-      lifetime = new AbortController();
-    }
-    return !lifetime.signal.aborted;
-  };
+  let bridge = {};
+  pageLifetime.start();
   const stop = () => {
-    if (unavailableUrl === location.href) return;
-    unavailableUrl = location.href;
-    lifetime.abort(Error("岗位已失效，操作已停止"));
-    bridge.cancel?.();
-  };
-  const guard = (check) => {
-    allowed();
-    const signal = lifetime.signal;
-    return diagnosticGuard(
-      [
-        ["page_left", () => !disposed],
-        ["removed", () => unavailableUrl !== location.href],
-        ["caller_invalid", () => !signal.aborted && (!check || check())],
-      ],
-      (value) => JobsDiagnostics?.evidence?.(null, value),
-    );
+    if (pageLifetime.stop()) bridge.cancel?.();
   };
   function verify() {
-    if (!allowed()) throw Error("岗位已失效或页面已关闭");
+    if (!pageLifetime.available()) throw Error("岗位已失效或页面已关闭");
   }
   const visible = (node) => {
     if (
@@ -86,7 +63,7 @@ export function initializeSubmissionGuard() {
     manualSubmit = false;
   async function beforeNavigate(action, root, target) {
     verify();
-    const signal = lifetime.signal;
+    const signal = pageLifetime.signal;
     // Returning to a newly mounted step may create a new run in this document.
     // That permits filling/Next, never a second automatic final submission.
     if (action === "submit" && submissionAttempted)
@@ -127,7 +104,7 @@ export function initializeSubmissionGuard() {
   }
   function clickNavigate(action, target) {
     if (JobsAvailability?.unavailable()) stop();
-    if (!allowed() || !JobsPageActions.allowed()) return false;
+    if (!JobsPageActions.allowed()) return false;
     if (action === "submit" && submissionAttempted) return false;
     clickingSubmit = action === "submit";
     clickValidation = false;
@@ -180,7 +157,7 @@ export function initializeSubmissionGuard() {
     root.addEventListener(
       "click",
       (event) => {
-        if (clickingSubmit || disposed) return;
+        if (clickingSubmit || pageLifetime.disposed) return;
         const target = event
           .composedPath()
           .find(
@@ -219,16 +196,13 @@ export function initializeSubmissionGuard() {
   window.addEventListener(
     "pagehide",
     () => {
-      disposed = true;
-      lifetime.abort();
+      pageLifetime.dispose();
       bridge.cancel?.();
     },
     { once: true },
   );
   JobsSubmissionGuard = Object.freeze({
-    allowed,
     stopUnavailable: stop,
-    guard,
     verify,
     beforeNavigate,
     afterNavigate,

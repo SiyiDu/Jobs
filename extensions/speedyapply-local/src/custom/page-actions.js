@@ -1,16 +1,11 @@
+import { pageLifetime } from "./page-lifetime.js";
 export var JobsPageActions;
 let initialized = false;
-export function initializePageActions(operation) {
+export function initializePageActions() {
   if (initialized) return;
   initialized = true;
   (() => {
-    const allowed = () =>
-      operation.JobsSubmissionGuard?.allowed() !== false &&
-      operation.JobsFormPipeline?.live?.() !== false;
-    // Bind a caller's liveness check to the queue operation current at entry,
-    // so a pause followed by resume never revives an older asynchronous write.
-    const guard = (check) =>
-      operation.JobsSubmissionGuard?.guard(check) || check;
+    const { allowed, guard } = pageLifetime;
     const live = (check) => allowed() && check();
     const when = (action) => allowed() && action();
     const actionable = (node) =>

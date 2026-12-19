@@ -76,6 +76,15 @@ test("extension source has no static import or re-export cycles", async () => {
         "form-pipeline.js",
       ],
     ],
+    [
+      "page-lifetime.js",
+      [
+        "control-content.js",
+        "submission-guard.js",
+        "form-pipeline.js",
+        "page-actions.js",
+      ],
+    ],
     ["workday-controls.js", ["platform-config.js", "control-fields.js"]],
     ["platform-config.js", ["control-fields.js", "form-pipeline.js"]],
     ["sync-requests.js", ["sync.js", "management-sync.js", "tab-profiles.js"]],
@@ -116,7 +125,12 @@ test("extension source has no static import or re-export cycles", async () => {
     ],
     [
       "page-actions.js",
-      ["control-content.js", "automatic-fill.js", "form-pipeline.js"],
+      [
+        "control-content.js",
+        "automatic-fill.js",
+        "form-pipeline.js",
+        "submission-guard.js",
+      ],
     ],
     [
       "automatic-flow.js",

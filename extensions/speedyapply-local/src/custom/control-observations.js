@@ -11,6 +11,12 @@ export function controlNote(type, node, detail) {
   } catch {}
 }
 
+export function controlEvidence(value) {
+  try {
+    observer?.evidence?.(null, value);
+  } catch {}
+}
+
 export function controlTrace(node, entry) {
   try {
     observer?.trace?.(node, entry);

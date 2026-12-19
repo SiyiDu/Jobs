@@ -55,6 +55,7 @@ const fixtureImports = [
   ["corpus-content", "bindCorpusPage"],
   ["field-ledger", "createLedger"],
   ["control-observations", "observeControls"],
+  ["page-lifetime", "pageLifetime"],
   ["sync-state", "syncState"],
   ["private-session", "JobsPrivateSession"],
   ["brand", null],
