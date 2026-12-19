@@ -1,7 +1,9 @@
 import { catalogOptions } from "./option-catalog.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsPlatformConfig } from "./platform-config.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
+import { calendarDate } from "./calendar-date.js";
+import { controlVisibility } from "./control-visibility.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsOptionMatch } from "./option-match.js";
@@ -26,7 +28,7 @@ export function initializeWorkdayControls() {
       languageDropdowns = new WeakSet(),
       checkboxGroups = new Set();
     const visible = (node) =>
-      !!node && JobsControlFields.create(node.ownerDocument).visible(node);
+      !!node && controlVisibility(node.ownerDocument).visible(node);
     const field = (node) => node.closest('[data-automation-id^="formField-"]');
     const resumeUpload = '[data-automation-id="attachments-FileUpload"]';
     const uploadInput =
@@ -431,7 +433,7 @@ export function initializeWorkdayControls() {
       if (!popupHosts(node).length) JobsPageActions.click(node);
       // The search is a native input write without key events or blur, then one
       // explicit Enter after the list is ready.
-      const written = await JobsControlFields.writeText(node, answer, {
+      const written = await writeText(node, answer, {
         blur: false,
         waitForRender: false,
         canProceed: current,
@@ -450,7 +452,7 @@ export function initializeWorkdayControls() {
           "Search value reset while the active list mounted",
         );
         if (
-          !(await JobsControlFields.writeText(node, answer, {
+          !(await writeText(node, answer, {
             blur: false,
             waitForRender: false,
             canProceed: current,
@@ -590,7 +592,7 @@ export function initializeWorkdayControls() {
         if (current()) {
           close(node);
           if (query && node.value === query)
-            await JobsControlFields.writeText(node, "", {
+            await writeText(node, "", {
               blur: false,
               waitForRender: false,
               canProceed: current,
@@ -760,7 +762,7 @@ export function initializeWorkdayControls() {
         if (current()) {
           close(node);
           if (prompt && typed && node.value === typed)
-            await JobsControlFields.writeText(node, "", {
+            await writeText(node, "", {
               blur: false,
               waitForRender: false,
               canProceed: current,
@@ -1148,7 +1150,7 @@ export function initializeWorkdayControls() {
           let pending;
           writing = true;
           try {
-            pending = JobsControlFields.writeText(group[index], values[index], {
+            pending = writeText(group[index], values[index], {
               canProceed: live,
               click: true,
               blur: false,
@@ -1359,7 +1361,7 @@ export function initializeWorkdayControls() {
       const view = node.ownerDocument.defaultView;
       // Retain paste notification, but await the shared input/focusout commit.
       // Synthetic blur alone misses React onBlur when focus is redirected.
-      return JobsControlFields.writeText(node, answer, {
+      return writeText(node, answer, {
         blur: blurAfterWrite,
         click: true,
         canProceed,
@@ -1385,9 +1387,6 @@ export function initializeWorkdayControls() {
       return parts.every((part) => part.length === 1)
         ? parts.map((part) => part[0])
         : null;
-    }
-    function calendarDate(input) {
-      return JobsControlFields.calendarDate(input);
     }
     async function chooseDate(
       node,

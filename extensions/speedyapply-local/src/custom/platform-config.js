@@ -4,8 +4,6 @@ import {
   pinpointHostedDomain,
   pinpointBrandedJobUrl,
 } from "./pinpoint-site.js";
-import { JobsControlFields } from "./control-fields.js";
-import { JobsWorkdayControls } from "./workday-controls.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { workdayReceiptPath } from "./receipt-sites.js";
@@ -29,7 +27,7 @@ export var JobsPlatformConfig;
 let initialized = false;
 export const icimsProfileLogin = '[id="PersonProfileFields.Login"]';
 
-export function initializePlatformConfig() {
+export function initializePlatformConfig(runtime) {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -221,7 +219,7 @@ export function initializePlatformConfig() {
     const workday = {
       descriptionBox: '[data-automation-id^="formField-"]',
       upload: (node, run, options) =>
-        JobsWorkdayControls.upload(node, run, options),
+        runtime.JobsWorkdayControls.upload(node, run, options),
       // Keep each rating tied to its own language in supplemental questions.
       section(node) {
         const row = node.closest(
@@ -242,7 +240,7 @@ export function initializePlatformConfig() {
         const selected =
           language &&
           language !== node &&
-          JobsControlFields.component(language)?.api.value?.(language);
+          runtime.JobsControlFields.component(language)?.api.value?.(language);
         return [`Language ${number}`, selected]
           .filter(Boolean)
           .join(" — ")
@@ -713,7 +711,7 @@ export function initializePlatformConfig() {
           if (!match) continue;
           const choice =
             parent &&
-            JobsControlFields.choiceTypes.includes(parent.public.type);
+            runtime.JobsControlFields.choiceTypes.includes(parent.public.type);
           const parentAnswer = choice ? ctx.response(parent)?.response : null;
           let active = null;
           if (parent?.public.conditional?.active === false) active = false;
@@ -1509,7 +1507,7 @@ export function initializePlatformConfig() {
         const banner =
           scope &&
           find(
-            scope.ownerDocument,
+            scope.ownerDocument || scope,
             "//*[self::p or self::span or self::div or @role='alert'][starts-with(normalize-space(.), 'There are some errors, please correct them.')]",
           ).findLast(ctx.visible);
         return { nodes: banner ? [banner] : [], titles: [] };

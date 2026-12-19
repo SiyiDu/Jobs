@@ -16,7 +16,7 @@ import {
   untilAnswered,
   watchPageLeaving,
 } from "../../../src/custom/page-answer.js";
-import { jobsStepControl } from "./application-steps.js";
+import { jobsStepControl } from "./step-control.js";
 
 const LOGIN_PRESS_AFTER_MS = 1200;
 // How long a pressed login or registration may show nothing before the person

@@ -4,7 +4,8 @@ import {
 } from "./greenhouse-hosted-form.js";
 import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
+import { controlVisibility } from "./control-visibility.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
@@ -180,11 +181,11 @@ export function initializeGreenhouseControls() {
     };
     async function candidates(input, query, current, previous = "") {
       const doc = input.ownerDocument,
-        reader = JobsControlFields.create(doc);
+        reader = controlVisibility(doc);
       if (!current()) return [];
       if (
         query &&
-        !(await JobsControlFields.writeText(input, query, {
+        !(await writeText(input, query, {
           blur: false,
           canProceed: current,
         }))
@@ -258,7 +259,7 @@ export function initializeGreenhouseControls() {
         input.readOnly
       )
         return [];
-      const reader = JobsControlFields.create(input.ownerDocument),
+      const reader = controlVisibility(input.ownerDocument),
         url = input.ownerDocument.location.href;
       const current = () =>
         JobsPageActions.live(canProceed) &&
@@ -314,7 +315,7 @@ export function initializeGreenhouseControls() {
         if (current()) {
           close(input);
           if (query && input.value === query && !selected(input))
-            await JobsControlFields.writeText(input, "", {
+            await writeText(input, "", {
               blur: false,
               canProceed: current,
             });
@@ -354,7 +355,7 @@ export function initializeGreenhouseControls() {
       const doc = input.ownerDocument,
         url = doc.location.href;
       const scope = container(input);
-      const reader = JobsControlFields.create(doc);
+      const reader = controlVisibility(doc);
       let edited = false;
       const userEdit = (event) => {
         if (event.isTrusted) edited = true;
@@ -446,7 +447,7 @@ export function initializeGreenhouseControls() {
         if (current()) {
           close(input);
           if (!selected(input) && input.value === query)
-            await JobsControlFields.writeText(input, "", {
+            await writeText(input, "", {
               blur: false,
               canProceed: current,
             });
@@ -496,7 +497,7 @@ export function initializeGreenhouseControls() {
         return null;
       const doc = input.ownerDocument,
         url = doc.location.href,
-        reader = JobsControlFields.create(doc);
+        reader = controlVisibility(doc);
       let edited = false;
       const touched = (event) => {
         if (event.isTrusted) edited = true;

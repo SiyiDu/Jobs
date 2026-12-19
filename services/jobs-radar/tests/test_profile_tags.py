@@ -341,9 +341,11 @@ def test_management_document_allowlists_match_across_service_website_and_extensi
         return set(re.findall(r'"([A-Za-z]+)"', match.group(1)))
 
     web = ROOT / 'web' / 'src' / 'manage'
-    assert listed(web / 'model.ts', r'export const allowed = .*?\[(.*?)\]') == keys
+    shared = ROOT / 'contracts' / 'management-documents.js'
+    assert listed(shared, r'const keys = new Set\(\[(.*?)\]') == keys
+    for consumer in (web / 'model.ts', EXTENSION / 'management-model.js'):
+        assert 'contracts/management-documents.js' in consumer.read_text()
     assert listed(web / 'store.ts', r'const keys = \[\s*\.\.\.new Set\(\[(.*?)\.\.\.') == keys
-    assert listed(EXTENSION / 'management-model.js', r'const keys = new Set\(\[(.*?)\]') == keys
     assert listed(EXTENSION / 'document-store.js', r'const durableKeys = \[(.*?)\]') == keys
     assert listed(EXTENSION / 'management-sync.js', r'(?:const|let) keys = \[\s*\.\.\.new Set\(\[(.*?)\.\.\.') == keys
 

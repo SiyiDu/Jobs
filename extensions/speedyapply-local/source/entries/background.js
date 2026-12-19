@@ -46,7 +46,7 @@ initializeSync();
 
 initializeResponseScope();
 initializeManagementModel();
-initializeManagementSync();
+initializeManagementSync({ JobsSync });
 initializeTabProfiles();
 initializeAutomaticBackground();
 initializeControlConfig();

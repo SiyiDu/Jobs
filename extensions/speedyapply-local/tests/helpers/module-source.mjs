@@ -46,7 +46,7 @@ const fixtureImports = [
     null,
   ],
   [
-    "education-history history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case corpus-content field-outcome field-outcome-vocabulary tab-submissions application-storage",
+    "answer-text profile-degree profile-disclosure resume-employment fill-observer management-documents stable-json client-headers step-control control-writes control-visibility education-history history-rows availability-context posting-evidence account-observation sign-in-scope sign-in-credit embedded-posting human-verification email-verification receipt-sites receipt-evidence receipt-observation receipt-context receipt-context-background history-date calendar-date application-receipts continuation autofill-settings stable-value answer-policy answer-vocabulary answer-proof run-state run-stop status-catalog automatic-flow field-description field-input-type file-field choice-activation form-context profile-extra profile-question-types question-type-vocabulary profile-contract signature-answer migration-maintenance migration-context-fields storage-migration-policy diagnostic-evidence corpus-observations corpus-case corpus-content field-outcome field-outcome-vocabulary tab-submissions application-storage",
     null,
   ],
   ["review-recovery", null],
@@ -123,7 +123,7 @@ export async function readModule(file, encoding) {
     "\n(()=>{const module={exports:{}};const exports=module.exports;" +
     "const require=()=>new Proxy({}, {get:(_target,key)=>globalThis[key]});\n" +
     code +
-    "\nfor(const [name,value] of Object.entries(module.exports)) if(name.startsWith('initialize')&&typeof value==='function') value();" +
+    "\nfor(const [name,value] of Object.entries(module.exports)) if(name.startsWith('initialize')&&typeof value==='function') value(globalThis);" +
     "\nObject.assign(globalThis,module.exports);})();"
   );
 }

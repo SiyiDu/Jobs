@@ -1,4 +1,4 @@
-import { JobsControlFields } from "./control-fields.js";
+import { writeChoice, writeText } from "./control-writes.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDiagnostics } from "./diagnostics.js";
@@ -204,7 +204,7 @@ export function initializeAshbySavedControls() {
         (button) => button.textContent.trim() === selected,
       );
       if (matches.length !== 1) return false;
-      written = await JobsControlFields.writeChoice(matches[0], {
+      written = await writeChoice(matches[0], {
         canProceed,
         attribute: "aria-pressed",
       });
@@ -220,7 +220,7 @@ export function initializeAshbySavedControls() {
           answer = `${month}/${day}/${year}`;
         }
       }
-      written = await JobsControlFields.writeText(node, answer, {
+      written = await writeText(node, answer, {
         canProceed,
         beforeBlur: () => verify(node, { canProceed, phase: "draft" }),
       });

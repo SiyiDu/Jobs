@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { CLIENT_PROTOCOL_HEADERS } from "../client-protocol";
+import { managementRequest } from "../client-protocol";
 import {
   allowed,
   assertProfile,
@@ -25,16 +25,7 @@ type State = {
   notice: string;
 };
 export async function api(path: string, body?: unknown) {
-  const response = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
-    credentials: "same-origin",
-    headers: { ...CLIENT_PROTOCOL_HEADERS, "Content-Type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(30000),
-  });
-  const value = await response.json();
-  if (!response.ok) throw Error(value.error || "Request failed");
-  return value;
+  return managementRequest(path, body === undefined ? "GET" : "POST", body);
 }
 export class ManagementStore {
   state: State = {
@@ -214,20 +205,7 @@ export class ManagementStore {
     }
   }
   async profileAPI(suffix = "", method = "GET", body?: unknown) {
-    const response = await fetch("/api/manage/profiles" + suffix, {
-      method,
-      credentials: "same-origin",
-      headers: {
-        ...CLIENT_PROTOCOL_HEADERS,
-        "Content-Type": "application/json",
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(30000),
-      cache: "no-store",
-    });
-    const value = await response.json();
-    if (!response.ok) throw Error(value.error || "Profile request failed");
-    return value;
+    return managementRequest("/api/manage/profiles" + suffix, method, body, true);
   }
   async selectProfile(id?: string) {
     if (this.state.pending) throw Error("请等待当前保存完成");

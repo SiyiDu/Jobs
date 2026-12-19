@@ -1,4 +1,4 @@
-import { CLIENT_PROTOCOL_HEADERS } from "./client-protocol";
+import { requestJSON } from "./client-protocol";
 export type Evidence = { url: string; quote: string; observed_at: string };
 export type Job = {
   progress?: {
@@ -146,26 +146,7 @@ export const date = (ts: number | null) =>
       }).format(ts * 1000)
     : "—";
 export async function api(path: string, options: RequestInit = {}) {
-  const headers = new Headers(options.headers);
-  for (const [name, value] of Object.entries(CLIENT_PROTOCOL_HEADERS))
-    headers.set(name, value);
-  const r = await fetch(path, {
-    credentials: "same-origin",
-    ...options,
-    headers,
-  });
-  let v;
-  try {
-    v = await r.json();
-  } catch {
-    throw new Error("暂时无法连接，请刷新重试");
-  }
-  if (!r.ok)
-    throw new Error(
-      r.status === 401
-        ? "登录已过期，请刷新页面重新连接"
-        : v.error || "操作失败",
-    );
+  const v = await requestJSON(path, options);
   if (path === "/api/actions" && options.method === "POST")
     window.dispatchEvent(new Event("jobs:applications-changed"));
   return v;

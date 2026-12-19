@@ -2,7 +2,7 @@ import { catalogOptions } from "./option-catalog.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { nativeValidationError } from "./completion-issues.js";
 
@@ -498,7 +498,7 @@ export function initializeMenuControls() {
         query != null
       )
         await perform(() =>
-          JobsControlFields.writeText(node, String(query), {
+          writeText(node, String(query), {
             blur: false,
             keyboard: true,
             click: true,

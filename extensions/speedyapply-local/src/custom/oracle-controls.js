@@ -1,6 +1,6 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { oracleHost } from "./oracle-site.js";
 
 export var JobsOracleControls;
@@ -326,7 +326,7 @@ export function initializeOracleControls() {
       });
       try {
         if (
-          !(await JobsControlFields.writeText(node, text(term), {
+          !(await writeText(node, text(term), {
             canProceed,
             blur: false,
           }))
@@ -391,7 +391,7 @@ export function initializeOracleControls() {
               node.value &&
               !record(node).committedValue
             )
-              await JobsControlFields.writeText(node, "", {
+              await writeText(node, "", {
                 canProceed,
                 blur: false,
               });
@@ -456,7 +456,7 @@ export function initializeOracleControls() {
       if (node.matches(".cx-select-input--auto-suggest")) {
         const label = pickLabel([text(query)]);
         if (!label) return null;
-        const result = await JobsControlFields.writeText(node, label, {
+        const result = await writeText(node, label, {
           canProceed,
         });
         // Some tenants apply the row's filled state after the focusout task.
@@ -507,7 +507,7 @@ export function initializeOracleControls() {
               node.value &&
               !record(node).committedValue
             )
-              await JobsControlFields.writeText(node, "", {
+              await writeText(node, "", {
                 canProceed,
                 blur: false,
               });
@@ -569,7 +569,7 @@ export function initializeOracleControls() {
       const prefix = phonePrefix(row);
       if (!prefix || !ready()) return null;
       const comparable = (value) => value.replace(/[\s()-]/g, "");
-      return JobsControlFields.writeText(node, answer, {
+      return writeText(node, answer, {
         canProceed: () => current() && phonePrefix(row) === prefix,
         // Oracle can add parentheses, spaces and a hyphen as it commits a number.
         matchesValue: (actual, expected) =>

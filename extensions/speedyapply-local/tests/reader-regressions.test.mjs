@@ -91,3 +91,12 @@ test("Greenhouse search text in a react-select input is not a committed answer",
     },
   );
 });
+
+test("Avature scans a whole document before a form root has been selected", () => {
+  const row = read(
+    "https://example.avature.net/careers",
+    '<form class="tpt_wizard"><label>Role<input class="WizardFieldInput" required data-target></label></form>',
+  );
+  assert.equal(row.required, true);
+  assert.equal(row.hasValue, false);
+});

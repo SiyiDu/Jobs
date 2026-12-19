@@ -246,7 +246,7 @@ function TextEditor({ item, state, draft, onDraft, onAnswer, inputRef }) {
   };
   const common = {
     ref: inputRef,
-    variant: "secondary",
+    variant: /** @type {const} */ ("secondary"),
     fullWidth: true,
     "aria-label": item.originalQuestion || item.question,
     value,
@@ -885,7 +885,11 @@ function PageCard({
             <summary
               onClick={(event) => {
                 if (
-                  !event.currentTarget.parentElement.open &&
+                  !(
+                    /** @type {HTMLDetailsElement} */ (
+                      event.currentTarget.parentElement
+                    ).open
+                  ) &&
                   settled.some((item) => item.canTranslate)
                 )
                   void controller.act(row, "translate").catch(() => {});

@@ -179,67 +179,7 @@ export const defaultSettings = {
     saveResponses: true,
   },
 };
-const stable = (v: any): any =>
-  Array.isArray(v)
-    ? v.map(stable)
-    : v && typeof v === "object"
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, stable(v[k])]),
-        )
-      : v;
-export const same = (a: any, b: any) =>
-  JSON.stringify(stable(a)) === JSON.stringify(stable(b));
-export const allowed = (key: string) =>
-  ["settings", "jobsKindProfiles"].includes(key) ||
-  /^jobsResponses:[a-f0-9-]{36}$/i.test(key);
-function indexed(list: any[], key: string) {
-  const seen = new Map<string, number>();
-  return new Map(
-    (list || []).map((row) => {
-      const id =
-        key === "appliedList"
-          ? row.id ||
-            JSON.stringify([
-              row.jobLink,
-              row.jobTitle,
-              row.companyName,
-              row.date,
-            ])
-          : (row?.key ?? "invalid:" + JSON.stringify(stable(row)));
-      const n = seen.get(id) || 0;
-      seen.set(id, n + 1);
-      return [id + "#" + n, row];
-    }),
-  );
-}
-export function merge(key: string, base: any, local: any, remote: any): any {
-  if (same(local, base)) return remote;
-  if (same(remote, base) || same(local, remote)) return local;
-  if (remote === undefined) return local;
-  if (local === undefined) return remote;
-  if (key.startsWith("jobsResponses:")) {
-    const a = indexed(base, key),
-      b = indexed(local, key),
-      c = indexed(remote, key),
-      out = [];
-    for (const id of new Set([...c.keys(), ...b.keys()])) {
-      const before = a.get(id),
-        left = b.get(id),
-        right = c.get(id);
-      if (same(left, before)) {
-        if (right !== undefined) out.push(right);
-      } else if (same(right, before) || same(left, right)) {
-        if (left !== undefined) out.push(left);
-      } else
-        throw Error("同一条记录在两处修改；本地内容已保留，请核对后重试。");
-    }
-    return out;
-  }
-  if (base === undefined) return remote;
-  throw Error("另一台设备已修改这项设置；本地内容已保留。");
-}
+export { same, allowed, merge } from "../../../contracts/management-documents.js";
 export function appRows(rows: Application[]): AppRow[] {
   const seen = new Map<string, number>();
   return rows.map((row) => {

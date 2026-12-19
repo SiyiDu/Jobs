@@ -1,5 +1,5 @@
 import { calendarDate } from "./calendar-date.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 export var JobsTextDateControls;
 let initialized = false;
@@ -89,7 +89,7 @@ export function initializeTextDateControls() {
       const shown = format.startsWith("Y")
         ? `${year}/${number}`
         : `${number}/${year}`;
-      return JobsControlFields.writeText(node, shown, {
+      return writeText(node, shown, {
         ...options,
         matchesValue: (actual) => month(actual, node) === selected,
       });
@@ -100,7 +100,7 @@ export function initializeTextDateControls() {
       declared.format === "MM/DD/YYYY"
         ? `${String(date.month).padStart(2, "0")}/${String(date.day).padStart(2, "0")}/${String(date.year).padStart(4, "0")}`
         : date.iso;
-    return JobsControlFields.writeText(node, shown, options);
+    return writeText(node, shown, options);
   }
   JobsTextDateControls = Object.freeze({
     isControl: (node) => !!config(node),

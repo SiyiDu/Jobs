@@ -1,6 +1,6 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDiagnostics } from "./diagnostics.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
 export var JobsTagControls;
@@ -240,7 +240,7 @@ export function initializeTagControls() {
     function write(input, answer, entry, current, blur = true) {
       entry.writing++;
       const run = () =>
-        JobsControlFields.writeText(input, answer, {
+        writeText(input, answer, {
           keyboard: true,
           click: true,
           // A box that turns text into a tag on blur clears it there; Enter commits instead.

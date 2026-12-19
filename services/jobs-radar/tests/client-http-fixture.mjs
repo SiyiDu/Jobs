@@ -16,7 +16,7 @@ let scenario='',docs={};
 const fetch=async(url,options={})=>{
   const body=options.body?JSON.parse(options.body):undefined;
   const path=new URL(url,'https://jobs.siyidu.com').pathname;
-  if(body)requests.push({scenario,path,method:options.method,headers:options.headers,body});
+  if(body)requests.push({scenario,path,method:options.method,headers:options.headers instanceof Headers ? Object.fromEntries(options.headers) : options.headers,body});
   let value={};
   if(path.endsWith('/events'))value={event_id:body.event_id,state:'submitted',retryable:false};
   if(path.endsWith('/answer/jobs'))value={state:'completed',result:{text:'Fixture answer'}};
@@ -69,7 +69,7 @@ const translated=await new Promise(resolve=>listeners.at(-1)(
 if(translated.error)throw Error(translated.error);
 
 const bundle=(await build({entryPoints:[fileURLToPath(new URL('../web/src/manage/store.ts',import.meta.url))],bundle:true,write:false,format:'iife',globalName:'WebsiteStore',platform:'browser',define:{'process.env.NODE_ENV':'"production"'},logLevel:'silent'})).outputFiles[0].text;
-const web=vm.createContext({fetch,URLSearchParams,AbortSignal,crypto:webcrypto,structuredClone,setTimeout,clearTimeout,setInterval,clearInterval,console});
+const web=vm.createContext({fetch,Headers,URLSearchParams,AbortSignal,crypto:webcrypto,structuredClone,setTimeout,clearTimeout,setInterval,clearInterval,console});
 vm.runInContext(bundle,web);
 const store=new web.WebsiteStore.ManagementStore();
 scenario='state-settings';

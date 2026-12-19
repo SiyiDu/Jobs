@@ -1,4 +1,4 @@
-import { JobsControlFields } from "./control-fields.js";
+import { controlVisibility } from "./control-visibility.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageActions } from "./page-actions.js";
 
@@ -16,7 +16,7 @@ export async function awaitUpload(
   const doc = node.ownerDocument,
     scope = node.closest("form") || doc,
     url = doc.location.href,
-    reader = JobsControlFields.create(doc, () => scope);
+    reader = controlVisibility(doc);
   const live = () =>
     scope.isConnected &&
     doc.location.href === url &&

@@ -1,4 +1,13 @@
-import { initializeSubmissionGuard } from "../../src/custom/submission-guard.js";
+import {
+  JobsControlFields,
+  JobsPlatformConfig,
+  initializeReaders,
+} from "../../src/custom/readers.js";
+import { captureCorpusFailure } from "../../src/custom/corpus-content.js";
+import {
+  JobsSubmissionGuard,
+  initializeSubmissionGuard,
+} from "../../src/custom/submission-guard.js";
 import { initializeAutoClose } from "../../src/custom/auto-close.js";
 import { initializePageActions } from "../../src/custom/page-actions.js";
 import { initializeJobMatchRules } from "../../src/custom/job-match-rules.js";
@@ -14,30 +23,16 @@ import { initializeControlConfig } from "../../src/custom/control-config.js";
 import { initializeDomWait } from "../../src/custom/dom-wait.js";
 import { initializeDiagnostics } from "../../src/custom/diagnostics.js";
 import { initializeAnswerMemory } from "../../src/custom/answer-memory.js";
-import { initializeAshbyControls } from "../../src/custom/ashby-controls.js";
-import { initializeOracleControls } from "../../src/custom/oracle-controls.js";
-import { initializePlatformConfig } from "../../src/custom/platform-config.js";
-import { initializeControlFields } from "../../src/custom/control-fields.js";
-import { initializeAshbySavedControls } from "../../src/custom/ashby-saved-controls.js";
 import { initializeManualAnswer } from "../../src/custom/manual-answer.js";
-import { initializeGreenhouseControls } from "../../src/custom/greenhouse-controls.js";
-import { initializeWorkdayControls } from "../../src/custom/workday-controls.js";
-import { initializeIcimsControls } from "../../src/custom/icims-controls.js";
-import { initializeSuccessfactorsControls } from "../../src/custom/successfactors-controls.js";
-import { initializeRichTextControls } from "../../src/custom/rich-text-controls.js";
-import { initializeSelect2MultipleControls } from "../../src/custom/select2-multiple-controls.js";
-import { initializeMenuControls } from "../../src/custom/menu-controls.js";
-import { initializeLegacySelectControls } from "../../src/custom/legacy-select-controls.js";
-import { initializeAtsChoiceControls } from "../../src/custom/ats-choice-controls.js";
-import { initializeShadowControls } from "../../src/custom/shadow-controls.js";
-import { initializeTagControls } from "../../src/custom/tag-controls.js";
-import { initializeDisclosureControls } from "../../src/custom/disclosure-controls.js";
-import { initializeAriaControls } from "../../src/custom/aria-controls.js";
-import { initializeTeslaControls } from "../../src/custom/tesla-controls.js";
-import { initializeTextDateControls } from "../../src/custom/text-date-controls.js";
-import { initializeFormPipeline } from "../../src/custom/form-pipeline.js";
+import {
+  JobsFormPipeline,
+  initializeFormPipeline,
+} from "../../src/custom/form-pipeline.js";
 import { initializeOperationContext } from "../../src/custom/operation-context.js";
-import { initializeControlContent } from "../../src/custom/control-content.js";
+import {
+  JobsPageSession,
+  initializeControlContent,
+} from "../../src/custom/control-content.js";
 import { initializeReviewPresenter } from "../../src/custom/review-presenter.js";
 import { initializeAiReview } from "../../src/custom/ai-review.js";
 import { initializeAutomaticFill } from "../../src/custom/automatic-fill.js";
@@ -47,7 +42,20 @@ if (!globalThis.__jobsNativePage) {
   globalThis.__jobsNativePage = true;
   void connectOperator();
   initializeSubmissionGuard();
-  initializePageActions();
+  // Readers and actions may consult the active operation, never start one.
+  const page = {
+    get JobsPageSession() {
+      return JobsPageSession;
+    },
+  };
+  initializePageActions({
+    get JobsSubmissionGuard() {
+      return JobsSubmissionGuard;
+    },
+    get JobsFormPipeline() {
+      return JobsFormPipeline;
+    },
+  });
   initializeJobMatchRules();
   initializeJobMatch();
   initializeAvailabilityRules();
@@ -58,35 +66,27 @@ if (!globalThis.__jobsNativePage) {
   initializeAnswerResolver();
   initializeControlConfig();
   initializeDomWait();
-  initializeDiagnostics();
-  initializeAnswerMemory();
-  initializeAshbyControls();
-  initializeAshbySavedControls();
-  initializeOracleControls();
-  initializePlatformConfig();
-  initializeControlFields();
+  initializeDiagnostics({
+    get JobsControlFields() {
+      return JobsControlFields;
+    },
+    get JobsPlatformConfig() {
+      return JobsPlatformConfig;
+    },
+    get JobsFormPipeline() {
+      return JobsFormPipeline;
+    },
+    captureCorpusFailure,
+  });
+  initializeAnswerMemory(page);
+  initializeReaders(page);
   initializeManualAnswer();
-  initializeGreenhouseControls();
-  initializeWorkdayControls();
-  initializeIcimsControls();
-  initializeSuccessfactorsControls();
-  initializeRichTextControls();
-  initializeSelect2MultipleControls();
-  initializeMenuControls();
-  initializeLegacySelectControls();
-  initializeAtsChoiceControls();
-  initializeShadowControls();
-  initializeTagControls();
-  initializeDisclosureControls();
-  initializeAriaControls();
-  initializeTeslaControls();
-  initializeTextDateControls();
   initializeFormPipeline();
   initializeOperationContext();
   initializeControlContent();
   initializeReviewPresenter();
   initializeAiReview();
-  initializeAutomaticFill();
+  initializeAutomaticFill(page);
   initializeAutoClose();
   initializeAppliedStatus();
   watchPage();

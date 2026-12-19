@@ -1,3 +1,4 @@
+import { CLIENT_PROTOCOL_HEADERS } from "../../../../services/jobs-radar/contracts/client-headers.js";
 import { stableStringify } from "./stable-value.js";
 import { applicationSender } from "./application-sender.js";
 import { JobsPrivateSession } from "./private-session.js";
@@ -531,7 +532,7 @@ export function initializeControlBackground() {
           credentials: "omit",
           headers: {
             "Content-Type": "application/json",
-            "X-Jobs-Protocol": "2",
+            ...CLIENT_PROTOCOL_HEADERS,
             Authorization: "Bearer " + connection.profileToken,
           },
           body: JSON.stringify(payload),

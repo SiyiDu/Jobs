@@ -2,7 +2,7 @@ import { catalogOptions } from "./option-catalog.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsPageActions } from "./page-actions.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeValue } from "./control-writes.js";
 
 export var JobsAshbyControls;
 let initialized = false;
@@ -157,7 +157,7 @@ export function initializeAshbyControls() {
           draft = String(query);
           // A query is a draft, not a text-field commit. Wait for the actual
           // options below, without writeText's timer-based blur settling.
-          const typed = JobsControlFields.writeValue(input, draft);
+          const typed = writeValue(input, draft);
           if (!typed) return false;
         }
         option ||= await waitFor(read, query ? 3000 : 1200);
@@ -182,8 +182,7 @@ export function initializeAshbyControls() {
       } finally {
         if (current()) {
           // Clear only our own uncommitted query, never a person's later edit.
-          if (!committed && draft && ownsDraft())
-            JobsControlFields.writeValue(input, "");
+          if (!committed && draft && ownsDraft()) writeValue(input, "");
           if (current() && input.getAttribute("aria-expanded") === "true")
             JobsPageActions.click(toggle);
           if (current()) input.blur();

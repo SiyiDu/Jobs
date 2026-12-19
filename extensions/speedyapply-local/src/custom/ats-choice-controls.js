@@ -1,7 +1,7 @@
 import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { nativeValidationError } from "./completion-issues.js";
 
 export var JobsATSChoiceControls;
@@ -542,7 +542,7 @@ export function initializeAtsChoiceControls() {
           if (!input) return null;
           entry.writing = true;
           try {
-            return await JobsControlFields.writeText(input, answer, {
+            return await writeText(input, answer, {
               canProceed: current,
               blur: false,
               waitForRender: false,
@@ -932,7 +932,7 @@ export function initializeAtsChoiceControls() {
       ) {
         op.entry.writing = true;
         try {
-          await JobsControlFields.writeText(searchInput(node), before ?? "", {
+          await writeText(searchInput(node), before ?? "", {
             canProceed: op.current,
           });
         } finally {

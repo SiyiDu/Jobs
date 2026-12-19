@@ -2,18 +2,14 @@ import { stableStringify } from "./stable-value.js";
 import { diagnosticEvidence } from "./diagnostic-evidence.js";
 import { createEventStream } from "./event-stream.js";
 import { publicJobUrl } from "./public-job-url.js";
-import { JobsControlFields } from "./control-fields.js";
 import { JobsBuildInfo } from "./build-info.js";
-import { captureCorpusFailure } from "./corpus-content.js";
 import { JobsControlConfig } from "./control-config.js";
-import { JobsPlatformConfig } from "./platform-config.js";
 import { historyEventMetrics } from "./history-event-metrics.js";
-import { JobsFormPipeline } from "./form-pipeline.js";
 import { handedOver } from "./field-outcome.js";
 import { emailVerificationSelector } from "./email-verification.js";
 export var JobsDiagnostics;
 let initialized = false;
-export function initializeDiagnostics() {
+export function initializeDiagnostics(inspection) {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -87,7 +83,7 @@ export function initializeDiagnostics() {
           "[phone]",
         );
     function visible(node) {
-      fallbackReader ||= JobsControlFields.create(doc);
+      fallbackReader ||= inspection.JobsControlFields.create(doc);
       return !!node && fallbackReader.visible(node);
     }
     function textOnly(node) {
@@ -116,9 +112,10 @@ export function initializeDiagnostics() {
     function fieldId(node) {
       return (
         rowByNode.get(node)?.row.public.id ||
-        (reader || (fallbackReader ||= JobsControlFields.create(doc))).identify(
-          node,
-        )
+        (
+          reader ||
+          (fallbackReader ||= inspection.JobsControlFields.create(doc))
+        ).identify(node)
       );
     }
     function canonical(node) {
@@ -365,7 +362,7 @@ export function initializeDiagnostics() {
       schedule();
     }
     function scope() {
-      const matches = JobsPlatformConfig.roots(doc, session?.ats);
+      const matches = inspection.JobsPlatformConfig.roots(doc, session?.ats);
       if (matches.length === 1) return { nodes: matches, kind: "adapter_form" };
       const forms = [...doc.querySelectorAll("form")].filter(visible);
       return forms.length
@@ -381,7 +378,7 @@ export function initializeDiagnostics() {
       const readers = reader
         ? [reader]
         : selected.nodes.map((root) =>
-            JobsControlFields.create(doc, () => root),
+            inspection.JobsControlFields.create(doc, () => root),
           );
       const rows = readers.flatMap((item) =>
         item.scan().map((row) => {
@@ -453,14 +450,16 @@ export function initializeDiagnostics() {
           required: item.required,
           component: item.component,
           capabilities: item.capabilities,
-          completion: JobsControlFields.completion(item),
+          completion: inspection.JobsControlFields.completion(item),
           hasValue: item.filled,
           invalid: item.invalid,
           status,
           attempts: record.attempts,
           answer,
           // The run's own record of this field: who decided it, why it was left.
-          outcome: JobsFormPipeline?.outcome?.(node) || { state: "open" },
+          outcome: inspection.JobsFormPipeline?.outcome?.(node) || {
+            state: "open",
+          },
           ...(record.decision ? { decision: record.decision } : {}),
           ...(record.writeDecision
             ? { writeDecision: record.writeDecision }
@@ -768,7 +767,7 @@ export function initializeDiagnostics() {
             [...record.addedNodes, ...record.removedNodes].some(
               (node) =>
                 intersects(node) ||
-                JobsPlatformConfig.containsRoot(node, session?.ats),
+                inspection.JobsPlatformConfig.containsRoot(node, session?.ats),
             ),
         );
         if (!changed.length) return;
@@ -941,7 +940,7 @@ export function initializeDiagnostics() {
           f.status === "attempted_still_empty" ||
           handedOver(f.outcome),
       );
-      const result = await captureCorpusFailure({
+      const result = await inspection.captureCorpusFailure({
         runId: report.runId,
         documentId: report.sessionId,
         fieldIds: failed.map((f) => f.id),

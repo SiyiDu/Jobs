@@ -1,5 +1,6 @@
 import { catalogOptions } from "./option-catalog.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeSelect, writeText } from "./control-writes.js";
+import { calendarDate } from "./calendar-date.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsDiagnostics } from "./diagnostics.js";
@@ -155,7 +156,7 @@ export function initializeIcimsControls() {
       );
       if (values.every((value) => !value)) return "";
       return (
-        JobsControlFields.calendarDate(values.join("/"))?.iso ||
+        calendarDate(values.join("/"))?.iso ||
         values.map((value) => value || "__").join("/")
       );
     }
@@ -169,7 +170,7 @@ export function initializeIcimsControls() {
     ) {
       canProceed = JobsPageActions.guard(canProceed);
       const parts = dateParts(node),
-        date = JobsControlFields.calendarDate(answer);
+        date = calendarDate(answer);
       if (!parts || !date || (value(node) && !replace)) return null;
       const url = node.ownerDocument.location.href,
         label = dateQuestion(node);
@@ -193,14 +194,11 @@ export function initializeIcimsControls() {
       if (!current() || chosen.some((options) => options.length !== 1))
         return null;
       for (let index = 0; index < 2; index++) {
-        if (
-          !current() ||
-          !JobsControlFields.writeSelect(parts[index], [chosen[index][0].value])
-        )
+        if (!current() || !writeSelect(parts[index], [chosen[index][0].value]))
           return null;
       }
       if (
-        !(await JobsControlFields.writeText(parts[2], String(date.year), {
+        !(await writeText(parts[2], String(date.year), {
           canProceed: current,
           blur: true,
         }))
@@ -321,7 +319,7 @@ export function initializeIcimsControls() {
           requiredKnown: true,
           readable: true,
           invalid:
-            !!(answer && !JobsControlFields.calendarDate(answer)) ||
+            !!(answer && !calendarDate(answer)) ||
             !!row?.classList.contains("iCIMS_HasError") ||
             date.some((part) => part.getAttribute("aria-invalid") === "true"),
           supported:
@@ -440,7 +438,7 @@ export function initializeIcimsControls() {
       return current() && result !== cancelled ? result : null;
     }
     const writeSearch = (control, answer, current) =>
-      JobsControlFields.writeText(control.input, answer, {
+      writeText(control.input, answer, {
         blur: true,
         keyboard: true,
         click: true,

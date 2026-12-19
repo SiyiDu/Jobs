@@ -3,13 +3,12 @@ import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsDiagnostics } from "./diagnostics.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsJobMatch } from "./job-match.js";
-import { JobsPageSession } from "./control-content.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsOperator } from "./operator-state.js";
 import { sameValue } from "./stable-value.js";
 export var JobsAnswerMemory;
 let initialized = false;
-export function initializeAnswerMemory() {
+export function initializeAnswerMemory(page) {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -108,7 +107,7 @@ export function initializeAnswerMemory() {
             JobsOperator?.canLearn(item.record.operatorEpoch),
         );
         if (!entries.length) return;
-        const profile = JobsPageSession?.profile?.();
+        const profile = page.JobsPageSession?.profile?.();
         if (profile && JobsProfileAnswers) {
           const country = JobsProfileAnswers.scope(
             reader.scan().map((row) => row.public),
@@ -645,7 +644,7 @@ export function initializeAnswerMemory() {
     }
     function configure(enabled, ctx) {
       const own = start(document, enabled, send, () => {
-        if (JobsPageSession) return JobsPageSession.root();
+        if (page.JobsPageSession) return page.JobsPageSession.root();
         const forms = Array.from(document.querySelectorAll("form")).filter(
           (node) => !node.closest('[hidden],[aria-hidden="true"]'),
         );

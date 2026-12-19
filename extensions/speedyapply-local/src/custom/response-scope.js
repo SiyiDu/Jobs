@@ -22,7 +22,6 @@ export function initializeResponseScope() {
   const read = async (storageKey) =>
     (await chrome.storage.session.get(storageKey))[storageKey] ?? [];
   JobsResponseScope = {
-    ready: Promise.resolve(),
     key,
     scopeFor,
     // Exact personal answers need the server's existing scope and freshness

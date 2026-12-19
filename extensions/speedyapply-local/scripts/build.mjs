@@ -44,10 +44,6 @@ export async function buildPackage({
   try {
     const buildId = sourceHash.slice(0, 16);
     const generated = {
-      "brand.js":
-        "export const JobsBrand=" +
-        JSON.stringify({ ...brand, origin: new URL(brand.website).origin }) +
-        ";",
       "build-info.js":
         "export const JobsBuildInfo=" + JSON.stringify({ id: buildId }) + ";",
     };
@@ -56,7 +52,7 @@ export async function buildPackage({
       setup(builder) {
         builder.onLoad(
           {
-            filter: /[\\/]src[\\/]custom[\\/](?:brand|build-info)\.js$/,
+            filter: /[\\/]src[\\/]custom[\\/]build-info\.js$/,
           },
           (args) => ({
             contents: generated[path.basename(args.path)],

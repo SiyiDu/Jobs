@@ -1,3 +1,4 @@
+import { CLIENT_PROTOCOL_HEADERS } from "../../../../services/jobs-radar/contracts/client-headers.js";
 import { stableStringify } from "./stable-value.js";
 import { diagnosticEvidence } from "./diagnostic-evidence.js";
 import { boundEventLog, serviceRecord } from "./event-log-limits.js";
@@ -561,7 +562,7 @@ export function initializeEventLogBackground() {
           method: "POST",
           credentials: "omit",
           headers: {
-            "X-Jobs-Protocol": "2",
+            ...CLIENT_PROTOCOL_HEADERS,
             "Content-Type": "application/json",
             Authorization: "Bearer " + connection.profileToken,
           },

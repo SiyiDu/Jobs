@@ -1,5 +1,5 @@
 import { JobsPageActions } from "./page-actions.js";
-import { JobsControlFields } from "./control-fields.js";
+import { calendarDate } from "./calendar-date.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDOMWait } from "./dom-wait.js";
 export var JobsTeslaControls;
@@ -29,7 +29,6 @@ export function initializeTeslaControls() {
       "December",
     ];
     const act = () => JobsPageActions;
-    const calendarDate = (value) => JobsControlFields.calendarDate(value);
     function box(node) {
       return JobsPlatformConfig.detect(node.ownerDocument).teslaCalendar &&
         node.matches?.("input.tds-form-input-date[readonly]")

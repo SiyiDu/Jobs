@@ -16,7 +16,10 @@ export const sourceInputs = [
   "../../services/jobs-radar/config/brand.json",
   "../../services/jobs-radar/scripts/build-profile-contract.mjs",
   "../../services/jobs-radar/scripts/write-generated.mjs",
-  "../../services/jobs-radar/web/scripts/build-response-contract.mjs",
+  "../../services/jobs-radar/scripts/build-response-contract.mjs",
+  "../../services/jobs-radar/contracts/management-documents.js",
+  "../../services/jobs-radar/contracts/stable-json.js",
+  "../../services/jobs-radar/contracts/client-headers.js",
   "../../services/jobs-radar/contracts/profile-runtime.js",
   "../../services/jobs-radar/contracts/response-contract.js",
   ...[
@@ -26,6 +29,7 @@ export const sourceInputs = [
     "question-types",
     "saved_response_contract",
     "job_match_rules",
+    "field_outcome",
   ].map((name) => `../../services/jobs-radar/jobs_radar/${name}.json`),
 ];
 

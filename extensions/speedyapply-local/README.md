@@ -40,4 +40,4 @@ Manifest V3 扩展。各 ATS 适配器共用页面流程、控件和答案规则
 
 浏览器脚本使用合成资料和独立实例，结束时清理自己生成的候选包。合成速度和本地检查不能替代雇主页面验收。
 
-按任务查看[代码入口](source/content/README.md)、[运行契约](source/ARCHITECTURE.md)、[回放与复现](source/REPRODUCTION.md)、[服务端答题](../../services/jobs-radar/ANSWER-DECISIONS.md)和[项目排障约定](../../AGENTS.md#investigating-and-fixing-bugs)。
+按任务查看[代码入口与运行契约](source/ARCHITECTURE.md)、[回放与复现](source/REPRODUCTION.md)、[服务端答题](../../services/jobs-radar/ANSWER-DECISIONS.md)和[项目排障约定](../../AGENTS.md#investigating-and-fixing-bugs)。

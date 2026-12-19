@@ -1,7 +1,7 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsDiagnostics } from "./diagnostics.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText, writeValue } from "./control-writes.js";
 import { JobsAshbyControls } from "./ashby-controls.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
 import {
@@ -527,7 +527,7 @@ export function initializeLegacySelectControls() {
           if (ashby) {
             if (node.value && node.value === op.entry.query) {
               if (node.value === answer) return node;
-              await JobsControlFields.writeText(node, "", {
+              await writeText(node, "", {
                 blur: false,
                 change: false,
                 canProceed: op.current,
@@ -541,11 +541,11 @@ export function initializeLegacySelectControls() {
               text(node.value)
             )
               return null;
-            if (!JobsControlFields.writeValue(node, answer)) return null;
+            if (!writeValue(node, answer)) return null;
             if (node.getAttribute("role") !== "combobox") node.blur();
             return node;
           }
-          return JobsControlFields.writeText(node, answer, {
+          return writeText(node, answer, {
             blur,
             keyboard: !minimal,
             click: !minimal,

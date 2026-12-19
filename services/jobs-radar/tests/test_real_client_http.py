@@ -50,7 +50,7 @@ def request(client, row, token=None, *, protocol=True):
     if token:
         headers['Authorization'] = 'Bearer ' + token
     if not protocol:
-        headers.pop('X-Jobs-Protocol', None)
+        headers = {k: v for k, v in headers.items() if k.lower() != 'x-jobs-protocol'}
     return client.request(row['method'], row['path'], headers=headers, json=row['body'])
 
 

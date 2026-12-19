@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { sourceInputs } from "../scripts/package-state.mjs";
 import { nativePackage } from "./helpers/native-package.mjs";
 test("native package preserves the installed public identity and contains only maintained code plus npm modules", async () => {
   const result = await nativePackage(),
@@ -46,6 +47,8 @@ test("native package preserves the installed public identity and contains only m
     )) {
       assert(
         /^(source\/|src\/custom\/)/.test(input) ||
+          (input.startsWith("../../services/jobs-radar/contracts/") &&
+            sourceInputs.includes(input)) ||
           (
             await fs.realpath(
               path.resolve(

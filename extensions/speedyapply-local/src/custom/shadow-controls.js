@@ -1,6 +1,7 @@
 import { catalogOptions } from "./option-catalog.js";
 import { stableStringify } from "./stable-value.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeChecked, writeText } from "./control-writes.js";
+import { calendarDate } from "./calendar-date.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
@@ -184,9 +185,8 @@ export function initializeShadowControls() {
     const monthMode = (p) =>
       p.type === "date" && p.node.getAttribute("type") === "month-year";
     function dateValue(p, raw) {
-      if (!monthMode(p))
-        return JobsControlFields.calendarDate(raw)?.iso || null;
-      const full = JobsControlFields.calendarDate(raw);
+      if (!monthMode(p)) return calendarDate(raw)?.iso || null;
+      const full = calendarDate(raw);
       if (full) return full.iso.slice(0, 7);
       const iso = text(raw).match(/^(\d{4})-(0[1-9]|1[0-2])$/),
         display = text(raw).match(/^(0?[1-9]|1[0-2])\/(\d{4})$/);
@@ -600,7 +600,7 @@ export function initializeShadowControls() {
         } else if (p.type === "checkbox") {
           sending = true;
           try {
-            return await JobsControlFields.writeChecked(p.input, answer, {
+            return await writeChecked(p.input, answer, {
               canProceed: current,
             });
           } finally {
@@ -619,11 +619,7 @@ export function initializeShadowControls() {
                 }
               : {}),
           };
-          const written = await JobsControlFields.writeText(
-            p.input,
-            answer,
-            options,
-          );
+          const written = await writeText(p.input, answer, options);
           // SPL's validator names the characters it refuses; drop exactly those
           // and write once more. Anything else stays for the person to read.
           const refused = refusedCharacters(p);
@@ -641,7 +637,7 @@ export function initializeShadowControls() {
             .replace(/ +([,.!?])/g, "$1")
             .trim();
           return cleaned && cleaned !== answer
-            ? JobsControlFields.writeText(p.input, cleaned, options)
+            ? writeText(p.input, cleaned, options)
             : written;
         }
         const expected = dateValue(p, answer);
@@ -704,7 +700,7 @@ export function initializeShadowControls() {
       )
         return null;
       if (p.type === "ui5-date") {
-        const date = JobsControlFields.calendarDate(answer);
+        const date = calendarDate(answer);
         answer = `${String(date.month).padStart(2, "0")}/${String(date.day).padStart(2, "0")}/${date.year}`;
       } else if (monthMode(p)) {
         const [year, month] = dateValue(p, answer).split("-");

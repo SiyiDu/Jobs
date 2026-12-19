@@ -1,3 +1,4 @@
+import { CLIENT_PROTOCOL_HEADERS } from "../../../../services/jobs-radar/contracts/client-headers.js";
 import { JobsBrand } from "./brand.js";
 // Isolated content-script world: credentials never go through window messages.
 (() => {
@@ -134,7 +135,7 @@ import { JobsBrand } from "./brand.js";
           method: "POST",
           credentials: "same-origin",
           headers: {
-            "X-Jobs-Protocol": "2",
+            ...CLIENT_PROTOCOL_HEADERS,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -207,7 +208,7 @@ import { JobsBrand } from "./brand.js";
           method: "POST",
           credentials: "same-origin",
           headers: {
-            "X-Jobs-Protocol": "2",
+            ...CLIENT_PROTOCOL_HEADERS,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ device_id: info.deviceId }),

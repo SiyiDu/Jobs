@@ -14,3 +14,49 @@
 服务端 `deploy/corpus_flow_replay.py` 连接该回放进程；`deploy/corpus_answer_replay.py` 用它重演题库页面并与本人后来的回答对照。回放工具使用明确授权的数据库只读副本和私有输出，调用真实模型需要对应费用授权；普通测试使用合成 Profile 与固定响应，不调用真实模型。回放代码指纹覆盖 `source`、`src/custom`、测试装载器和 corpus 脚本。
 
 题目、说明或选项已被旧版脱敏破坏的快照排除出验收，不能猜测恢复。模型录制是输入，不是正确答案标签。回放覆盖快照中观察到的控件和共享流水线，不证明真实站点接受、附件上传、导航或提交。
+
+## Private question corpus
+
+The authenticated `/api/extension/corpus` endpoint accepts bounded inert form
+trees, probes existing fingerprints, and exports compressed stored pages as JSON.
+Search terms are private owner data. No corpus export, database or report
+belongs in Git or ordinary diagnostics.
+
+The collector only records pages; answering behavior is measured by replaying
+them. Reading server data and running real applications follow the task's
+separate authorization boundaries.
+
+After an authorized export, run from the service directory:
+
+```sh
+python -m deploy.question_corpus export --database <existing-database> --output .qa/corpus/pages.json
+python -m deploy.question_corpus baseline --input .qa/corpus/pages.json --output .qa/corpus/service-before.json
+```
+
+The baseline uses only fictional identities. It makes no provider request by
+default; `--live` explicitly enables the existing provider on the server.
+`--limit` bounds distinct questions (default 30). A live run also saves
+`service-before.corpus.json` with the model's answers for subsequent offline
+replay. Unknown job countries stay unknown. Provider failures are reported
+separately from unanswered questions. Draft wording/entities still need
+independent review. A review-card correction records only a question reference
+and count.
+
+`deploy/corpus_answer_replay.py` replays stored pages through the extension's
+scanner, local rules and writer and then the answer service, and scores the
+result against the person's own later answers; `deploy/render_answer_replay.py`
+renders that report for review. Both need an authorized readonly database copy
+and private output, and real model calls need the matching spending
+authorization.
+
+Copy an authorized export to the extension's `.qa/corpus/pages.json`, then run
+`npm run corpus:test`. `node scripts/corpus.mjs test .qa/corpus/pages.json
+.qa/corpus/after.json .qa/corpus/before.json` also compares answers/readings.
+`npm run corpus:seed` generates explicitly synthetic bootstrap pages; those are
+implementation checks, not a real-page baseline. `npm test` and `npm run update`
+include the available local corpus. Reports distinguish missing controls,
+unrecognized questions, truncated captures, unrecorded searches, invariant
+failures and independent mapping accuracy (unavailable without labels).
+
+After a week of authorized collection, inspect compressed table size and search
+novelty before changing retention. The collector does not prune existing data.

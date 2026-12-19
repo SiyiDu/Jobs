@@ -35,3 +35,34 @@ test("packaged services use explicit ES imports and exports without a global ser
   assert.equal(config.compilerOptions.checkJs, true);
   assert.equal(config.compilerOptions.noEmit, true);
 });
+
+test("extension source has no static import or re-export cycles", async () => {
+  const edges = new Map();
+  for (const root of ["source", "src/custom"]) {
+    for (const name of await fs.readdir(root, { recursive: true })) {
+      if (!/\.jsx?$/.test(name)) continue;
+      const file = path.join(root, name);
+      const { program } = parse(await fs.readFile(file, "utf8"), {
+        sourceType: "module",
+        plugins: ["jsx"],
+      });
+      edges.set(
+        file,
+        program.body
+          .filter((node) => node.source?.value?.startsWith("."))
+          .map((node) => path.join(path.dirname(file), node.source.value)),
+      );
+    }
+  }
+  const done = new Set(),
+    active = new Set();
+  function visit(file) {
+    if (done.has(file)) return;
+    assert(!active.has(file), [...active, file].join(" -> "));
+    active.add(file);
+    for (const next of edges.get(file) || []) visit(next);
+    active.delete(file);
+    done.add(file);
+  }
+  for (const file of edges.keys()) visit(file);
+});

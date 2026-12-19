@@ -1,3 +1,4 @@
+import { CLIENT_PROTOCOL_HEADERS } from "../../../../services/jobs-radar/contracts/client-headers.js";
 import { JobsPrivateSession } from "./private-session.js";
 import { checkRecoveryPause } from "./recovery-pause.js";
 import { JobsBrand } from "./brand.js";
@@ -522,7 +523,7 @@ export function initializeSync() {
             method: "POST",
             credentials: "omit",
             headers: {
-              "X-Jobs-Protocol": "2",
+              ...CLIENT_PROTOCOL_HEADERS,
               "Content-Type": "application/json",
               Authorization: "Bearer " + snapshot.token,
             },
@@ -680,7 +681,7 @@ export function initializeSync() {
           method: "GET",
           credentials: "omit",
           headers: {
-            "X-Jobs-Protocol": "2",
+            ...CLIENT_PROTOCOL_HEADERS,
             Authorization: "Bearer " + profileToken,
           },
           signal: AbortSignal.timeout(20000),
@@ -852,7 +853,7 @@ export function initializeSync() {
         method,
         credentials: /** @type {const} */ ("omit"),
         headers: {
-          "X-Jobs-Protocol": "2",
+          ...CLIENT_PROTOCOL_HEADERS,
           "Content-Type": "application/json",
           Authorization: "Bearer " + token,
         },
@@ -896,7 +897,7 @@ export function initializeSync() {
         method,
         credentials: "omit",
         headers: {
-          "X-Jobs-Protocol": "2",
+          ...CLIENT_PROTOCOL_HEADERS,
           "Content-Type": "application/json",
           Authorization: "Bearer " + state.profileToken,
         },
@@ -947,7 +948,7 @@ export function initializeSync() {
         method: "POST",
         credentials: "omit",
         headers: {
-          "X-Jobs-Protocol": "2",
+          ...CLIENT_PROTOCOL_HEADERS,
           "Content-Type": "application/json",
           Authorization: "Bearer " + state.profileToken,
         },
@@ -1046,7 +1047,7 @@ export function initializeSync() {
                 method,
                 credentials: "omit",
                 headers: {
-                  "X-Jobs-Protocol": "2",
+                  ...CLIENT_PROTOCOL_HEADERS,
                   "Content-Type": "application/json",
                   Authorization: "Bearer " + state.profileToken,
                   // Old servers ignore these preferences. Resumes need the
@@ -1201,7 +1202,7 @@ export function initializeSync() {
         method: "POST",
         credentials: /** @type {const} */ ("omit"),
         headers: {
-          "X-Jobs-Protocol": "2",
+          ...CLIENT_PROTOCOL_HEADERS,
           "Content-Type": "application/json",
           Authorization: "Bearer " + token,
         },
@@ -1254,7 +1255,7 @@ export function initializeSync() {
         method: "POST",
         credentials: "omit",
         headers: {
-          "X-Jobs-Protocol": "2",
+          ...CLIENT_PROTOCOL_HEADERS,
           "Content-Type": "application/json",
           Authorization: "Bearer " + state.token,
         },

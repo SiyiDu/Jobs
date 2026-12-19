@@ -1,12 +1,10 @@
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsManagementModel } from "./management-model.js";
 import { JobsResponseContract } from "./response-contract.js";
-import { JobsSync } from "./sync.js";
 import { JobsDocumentStore } from "./document-store.js";
-import { JobsResponseScope } from "./response-scope.js";
 export var JobsManagementSync;
 let initialized = false;
-export function initializeManagementSync() {
+export function initializeManagementSync(transport) {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -62,7 +60,7 @@ export function initializeManagementSync() {
     const state = async (value) =>
       chrome.storage.local.set({ [STATUS]: { ...value, at: Date.now() } });
     async function loadProfiles(epoch) {
-      const list = await JobsSync.profileRequest({
+      const list = await transport.JobsSync.profileRequest({
         path: "/api/extension/profiles",
         method: "GET",
       });
@@ -87,8 +85,7 @@ export function initializeManagementSync() {
     }
     async function run() {
       const epoch = JobsPrivateSession.epoch;
-      await JobsSync.ready;
-      await JobsResponseScope.ready;
+      await transport.JobsSync.ready;
       await profiles();
       // Resolving a question from Profile is not proof that an existing response
       // is redundant or safe to delete. Keep routine synchronization lossless;
@@ -109,12 +106,16 @@ export function initializeManagementSync() {
           keys.includes(key),
         ),
       );
-      const changed = await JobsSync.managementRequest("GET", undefined, {
-        keys,
-        since: Object.fromEntries(
-          Object.entries(previous).map(([key, doc]) => [key, doc.revision]),
-        ),
-      });
+      const changed = await transport.JobsSync.managementRequest(
+        "GET",
+        undefined,
+        {
+          keys,
+          since: Object.fromEntries(
+            Object.entries(previous).map(([key, doc]) => [key, doc.revision]),
+          ),
+        },
+      );
       // Omitted revisions are unchanged, not empty remote documents. Keep the
       // raw acknowledged values, including damaged rows retained for recovery.
       const rawRemote = { ...previous, ...changed };
@@ -160,7 +161,7 @@ export function initializeManagementSync() {
           });
       }
       const rawAck = changes.length
-        ? await JobsSync.managementRequest("POST", { changes })
+        ? await transport.JobsSync.managementRequest("POST", { changes })
         : rawRemote;
       JobsPrivateSession.assertCurrent(epoch);
       const ack = usableDocuments(rawAck);

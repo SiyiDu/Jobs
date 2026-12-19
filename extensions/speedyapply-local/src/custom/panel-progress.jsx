@@ -88,6 +88,23 @@ function VerificationInput({ length, numeric, fill }) {
   );
 }
 
+/**
+ * @typedef {object} PanelState
+ * @property {string} text
+ * @property {{data?: {items: any[], blockers?: any[]}}} [review]
+ * @property {{canFill?: boolean, canRetrySignIn?: boolean, dismissible?: boolean,
+ *   canRestore?: boolean, verification?: {id: string, length: number, numeric?: boolean},
+ *   phase?: string, blockers?: any[], run?: string}} [status]
+ * @property {{mode:string}} [operator]
+ * @property {{title?:string, company?:string}} [job]
+ * @property {string} [title]
+ * @property {string} [url]
+ * @property {number} [tabId]
+ * @property {(action:string,fieldId?:string)=>Promise<unknown>} [statusAction]
+ * @property {(...args:any[])=>Promise<unknown>} [fillVerification]
+ * @property {(mode:string)=>Promise<unknown>} [setOperator]
+ */
+
 // One task card: what is happening, what is left, and the next action.
 // A live review owns its questions and the page's remaining items.
 export function PanelProgress({
@@ -95,7 +112,10 @@ export function PanelProgress({
   settings = undefined,
   children = undefined,
 }) {
-  const [state, setState] = useState({ text: "正在读取投递状态…" });
+  const [state, setState] = useState(
+    /** @type {PanelState} */
+    ({ text: "正在读取投递状态…" }),
+  );
   const [error, setError] = useState("");
   const container = useRef(null);
   const review = state.review?.data;

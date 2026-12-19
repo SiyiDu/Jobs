@@ -1,6 +1,23 @@
 # Autofill runtime contracts
 
-Find the owning module in the [source map](content/README.md). Use the relevant section below for cross-module behavior. [Reproduction](REPRODUCTION.md) covers synthetic diagnostics and corpus replay.
+[Reproduction](REPRODUCTION.md) covers synthetic diagnostics and corpus replay.
+
+## 填表源码入口
+
+[构建脚本](../scripts/build.mjs)从 [content.js](entries/content.js) 和 [background.js](entries/background.js) 打包。构建输出的两个模块清单可用来核对实际依赖。
+
+| 要追踪的行为                 | 入口                                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 页面启动、ATS 识别和平台结构 | [shell](content/shell.js)、[routing](content/routing.js)、[adapters 目录](content/adapters)、[platform-config](../src/custom/platform-config.js)        |
+| 账号与同公司排队             | [account-step](content/shared/account-step.js)、[application-run](../src/custom/application-run.js)                                                     |
+| 页面阶段、Profile 版本与文档 | [JobsPageSession](../src/custom/control-content.js)                                                                                                     |
+| 一轮填写、字段决定和写入     | [JobsAutomatic.advance](../src/custom/automatic-fill.js)、[JobsFormPipeline](../src/custom/form-pipeline.js)                                            |
+| 问题识别、回答来源、选项匹配 | [profile-answers](../src/custom/profile-answers.js)、[answer-resolver](../src/custom/answer-resolver.js)、[option-match](../src/custom/option-match.js) |
+| 控件发现、校验与读回         | [control-fields](../src/custom/control-fields.js) 、[写入](../src/custom/control-writes.js) 和 `*-controls.js`                                          |
+| 草稿、审核和本人回答学习     | [ai-review](../src/custom/ai-review.js)、[answer-memory](../src/custom/answer-memory.js)                                                                |
+| 提交尝试、回执和同步         | [response-capture](content/shared/response-capture.js)、[submission-background](../src/custom/submission-background.js)、[sync](../src/custom/sync.js)  |
+
+[页面入口](entries/content.js) 注入本轮的授权、会话和诊断依赖。[控件初始化](../src/custom/readers.js) 同时供线上与回放使用。离线只启用读取所需组件，不启动投递。
 
 ## Application and document lifetime
 

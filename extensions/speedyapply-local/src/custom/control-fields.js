@@ -1,3 +1,11 @@
+import {
+  writeValue,
+  writeSelect,
+  writeChecked,
+  writeChoice,
+  writeText,
+} from "./control-writes.js";
+import { controlVisibility } from "./control-visibility.js";
 import { answerDescription } from "./field-description.js";
 import { continuation } from "./continuation.js";
 import {
@@ -15,7 +23,6 @@ import { stableStringify } from "./stable-value.js";
 import { MAX_FIELD_OPTIONS } from "./option-catalog.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldSemantics } from "./field-input-type.js";
-import { activateChoice } from "./choice-activation.js";
 import { letterLabel } from "./application-documents.js";
 import { fileField } from "./file-field.js";
 import { JobsSelectState } from "./select-state.js";
@@ -48,10 +55,9 @@ import { JobsOptionMatch } from "./option-match.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsControlConfig } from "./control-config.js";
-import { JobsPageSession } from "./control-content.js";
 export var JobsControlFields;
 let initialized = false;
-export function initializeControlFields() {
+export function initializeControlFields(page) {
   if (initialized) return;
   initialized = true;
   if (typeof document !== "undefined") JobsSelectState.observe(document);
@@ -350,39 +356,7 @@ export function initializeControlFields() {
           identity.ids.set(node, "field-" + ++identity.counter);
         return identity.ids.get(node);
       };
-      const visible = (node) =>
-        rendered(node, '[hidden],[inert],[aria-hidden="true"]');
-      function rendered(node, excluded = "[hidden],[inert]") {
-        if (!node.isConnected || node.closest(excluded)) return false;
-        for (
-          let current = node;
-          current?.nodeType === 1;
-          current = current.parentElement || current.getRootNode?.().host
-        ) {
-          if (current.matches(excluded)) return false;
-          // Native visibility checks handle CSS ancestors in one operation;
-          // still inspect attributes across shadow hosts. display:contents
-          // groups intentionally have no box and use the compatible fallback.
-          if (
-            node.checkVisibility &&
-            doc.defaultView.getComputedStyle(node).display !== "contents"
-          ) {
-            if (!node.checkVisibility({ visibilityProperty: true }))
-              return false;
-            for (
-              let host = current.getRootNode?.().host;
-              host;
-              host = host.getRootNode?.().host
-            )
-              if (host.closest(excluded)) return false;
-            return true;
-          }
-          const style = doc.defaultView.getComputedStyle(current);
-          if (style.display === "none" || style.visibility === "hidden")
-            return false;
-        }
-        return true;
-      }
+      const { visible, rendered } = controlVisibility(doc);
       function textOnly(node) {
         if (!node) return "";
         const copy = node.cloneNode(true);
@@ -2508,241 +2482,6 @@ export function initializeControlFields() {
         ...(timeout == null ? {} : { timeout }),
       });
     }
-    // All text entrances commit through the same native setter and focus cycle.
-    // Allow the framework's input handler to render before blur validates it.
-    function writeValue(
-      node,
-      value,
-      {
-        change = true,
-        keyboard = false,
-        click = false,
-        onWritten = () => {},
-      } = {},
-    ) {
-      if (!JobsPageActions.allowed()) return null;
-      if (!node?.isConnected || node.disabled || node.readOnly || value == null)
-        return null;
-      const view = node.ownerDocument.defaultView;
-      const prototype =
-        node.tagName === "TEXTAREA"
-          ? view.HTMLTextAreaElement.prototype
-          : view.HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-      if (!setter) return null;
-      if (click) JobsPageActions.click(node);
-      node.focus();
-      const keys = () => {
-        if (keyboard)
-          for (const type of ["keydown", "keypress", "keyup"])
-            JobsPageActions.dispatch(
-              node,
-              new view.KeyboardEvent(type, {
-                bubbles: true,
-                cancelable: false,
-              }),
-            );
-      };
-      keys();
-      if (node.value === String(value)) node.value = "";
-      setter.call(node, String(value));
-      onWritten();
-      keys();
-      JobsPageActions.dispatch(
-        node,
-        new view.InputEvent("input", {
-          bubbles: true,
-          composed: true,
-          cancelable: true,
-          inputType: "insertText",
-          data: String(value),
-        }),
-      );
-      if (change)
-        JobsPageActions.dispatch(
-          node,
-          new view.Event("change", { bubbles: true }),
-        );
-      return node;
-    }
-    function writeSelect(node, values, { input = true } = {}) {
-      if (!JobsPageActions.allowed()) return null;
-      if (!node?.isConnected || node.disabled || !node.matches("select"))
-        return null;
-      if (
-        !Array.isArray(values) ||
-        values.some(
-          (value) =>
-            ![...node.options].some(
-              (option) => !option.disabled && option.value === value,
-            ),
-        )
-      )
-        return null;
-      for (const option of node.options)
-        option.selected = values.includes(option.value);
-      const view = node.ownerDocument.defaultView;
-      if (input)
-        JobsPageActions.dispatch(
-          node,
-          new view.Event("input", { bubbles: true }),
-        );
-      JobsPageActions.dispatch(
-        node,
-        new view.Event("change", { bubbles: true }),
-      );
-      const actual = [...node.selectedOptions].map((option) => option.value);
-      return actual.length === values.length &&
-        actual.every((value) => values.includes(value))
-        ? node
-        : null;
-    }
-    async function writeChecked(
-      node,
-      value,
-      { canProceed = /** @type {() => boolean} */ (() => true) } = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !JobsPageActions.live(canProceed) ||
-        !node?.isConnected ||
-        node.disabled ||
-        node.getAttribute("aria-disabled") === "true"
-      )
-        return null;
-      const checked = () =>
-        node.matches("input")
-          ? node.checked
-          : node.getAttribute("aria-checked") === "true";
-      if (checked() !== value) JobsPageActions.click(node);
-      const accepted = () =>
-        JobsPageActions.live(canProceed) &&
-        node.isConnected &&
-        checked() === value;
-      return accepted() ||
-        (await JobsDOMWait.until(accepted, {
-          root: node.ownerDocument,
-          timeout: 1200,
-        }))
-        ? node
-        : null;
-    }
-    async function writeChoice(
-      node,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        attribute = null,
-      } = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !JobsPageActions.live(canProceed) ||
-        !node?.isConnected ||
-        node.disabled ||
-        node.getAttribute("aria-disabled") === "true"
-      )
-        return null;
-      const accepted = () =>
-        JobsPageActions.live(canProceed) &&
-        node.isConnected &&
-        (attribute ? node.getAttribute(attribute) === "true" : node.checked);
-      if (!accepted() && !activateChoice(node)) return null;
-      return accepted() ||
-        (await JobsDOMWait.until(accepted, {
-          root: node.ownerDocument,
-          timeout: 1200,
-        }))
-        ? node
-        : null;
-    }
-    async function writeText(
-      node,
-      value,
-      {
-        blur = true,
-        canProceed = /** @type {() => boolean} */ (() => true),
-        change = true,
-        keyboard = false,
-        click = false,
-        onWritten = /** @type {(node:Element)=>void} */ (() => {}),
-        waitForRender = true,
-        matchesValue = (actual, expected) => actual === expected,
-        beforeBlur = null,
-      } = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !node?.isConnected ||
-        node.disabled ||
-        node.readOnly ||
-        value == null ||
-        !JobsPageActions.live(canProceed)
-      )
-        return null;
-      const view = node.ownerDocument.defaultView;
-      // Focus can be unavailable or redirected by a closing popup. Workday's
-      // textarea saves only on React onBlur (native focusout), not input/change.
-      // Observe only events after the final value was written; an earlier blur
-      // could only have committed the old value.
-      let exited = false;
-      const onExit = () => {
-        exited = true;
-      };
-      node.addEventListener("focusout", onExit);
-      try {
-        if (
-          !writeValue(node, value, {
-            change,
-            keyboard,
-            click,
-            onWritten: () => {
-              onWritten(node);
-              exited = false;
-            },
-          })
-        )
-          return null;
-        // Input-only widgets observe their own response/commit below. A timer
-        // here adds a background-throttled task without confirming any state.
-        if (waitForRender || blur || beforeBlur) await JobsDOMWait.task(view);
-        else await Promise.resolve();
-        if (!node.isConnected || !JobsPageActions.live(canProceed)) return null;
-        if (beforeBlur && !(await beforeBlur())) return null;
-        if (blur) {
-          if (node.ownerDocument.activeElement === node) node.blur();
-          if (!exited && node.isConnected && JobsPageActions.live(canProceed)) {
-            const relatedTarget = node.ownerDocument.activeElement;
-            JobsPageActions.dispatch(
-              node,
-              new view.FocusEvent("blur", { composed: true, relatedTarget }),
-            );
-            JobsPageActions.dispatch(
-              node,
-              new view.FocusEvent("focusout", {
-                bubbles: true,
-                composed: true,
-                relatedTarget,
-              }),
-            );
-            JobsDiagnostics?.note(
-              "auto_text_commit_fallback",
-              node,
-              "Native focusout absent after write",
-            );
-          }
-        }
-        if (waitForRender || blur) await JobsDOMWait.task(view);
-        if (
-          !node.isConnected ||
-          !JobsPageActions.live(canProceed) ||
-          !matchesValue(node.value, String(value))
-        )
-          return null;
-        return node;
-      } finally {
-        node.removeEventListener("focusout", onExit);
-      }
-    }
     // Reading a committed complex control and knowing how to write it are
     // separate capabilities. All navigation checks share this distinction.
     function completion(field) {
@@ -2786,7 +2525,10 @@ export function initializeControlFields() {
         (typeof document === "object" ? document : null);
       const anchor = questions.find((item) => item.node)?.node;
       const scope =
-        root || anchor?.closest?.("form") || JobsPageSession?.root?.() || doc;
+        root ||
+        anchor?.closest?.("form") ||
+        page.JobsPageSession?.root?.() ||
+        doc;
       const rows = doc && scope ? create(doc, () => scope).scan() : [];
       const platform = doc ? JobsPlatformConfig.detect(doc) : {};
       const normalize = (value) =>

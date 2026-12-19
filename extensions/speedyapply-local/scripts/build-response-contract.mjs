@@ -1,6 +1,6 @@
 import { writeGenerated } from "../../../services/jobs-radar/scripts/write-generated.mjs";
 import { pathToFileURL } from "node:url";
-import { responseContractSource } from "../../../services/jobs-radar/web/scripts/build-response-contract.mjs";
+import { responseContractSource } from "../../../services/jobs-radar/scripts/build-response-contract.mjs";
 const root = new URL("../", import.meta.url);
 export async function writeResponseContract() {
   const source = await responseContractSource();

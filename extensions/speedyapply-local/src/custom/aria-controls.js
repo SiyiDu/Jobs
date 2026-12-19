@@ -1,7 +1,7 @@
 import { catalogOptions } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
 
 export var JobsAriaControls;
@@ -314,7 +314,7 @@ export function initializeAriaControls() {
       ) {
         const initialLabels = labels(found);
         typed = !!(await life.perform(() =>
-          JobsControlFields.writeText(input, String(query), {
+          writeText(input, String(query), {
             blur: false,
             canProceed: life.current,
           }),
@@ -340,8 +340,7 @@ export function initializeAriaControls() {
       if (expanded(node)) press(textbox(node) || node, "Escape");
       // A search query left in the textbox would read as an answer.
       const input = textbox(node);
-      if (typed && input?.value)
-        await JobsControlFields.writeText(input, "", { blur: false });
+      if (typed && input?.value) await writeText(input, "", { blur: false });
     }
     async function readOptions(
       node,

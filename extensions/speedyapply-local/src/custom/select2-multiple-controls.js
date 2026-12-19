@@ -1,6 +1,6 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsControlFields } from "./control-fields.js";
+import { writeText } from "./control-writes.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 export var JobsSelect2MultipleControls;
 let initialized = false;
@@ -127,7 +127,7 @@ export function initializeSelect2MultipleControls() {
     if (node.getAttribute("aria-expanded") !== "true") key(node, "Enter");
     const input = node.querySelector("input.select2-search__field");
     if (input && query != null && input.value !== String(query))
-      await JobsControlFields.writeText(input, String(query), {
+      await writeText(input, String(query), {
         blur: false,
         canProceed: current,
       });

@@ -1,7 +1,7 @@
 import { stableStringify } from "./stable-value.js";
 // Transient observations only. Personal search terms never enter diagnostics or
 // browser storage; they accompany the private corpus upload for this page.
-let observations = new WeakMap();
+const observations = new WeakMap();
 export function recordCorpusOptions(node, labels, query = "") {
   if (!node || !Array.isArray(labels)) return;
   const entry = observations.get(node) || [];
@@ -14,6 +14,3 @@ export function recordCorpusOptions(node, labels, query = "") {
   observations.set(node, entry.slice(-20));
 }
 export const corpusOptions = (node) => observations.get(node) || [];
-export function resetCorpusOptions() {
-  observations = new WeakMap();
-}
