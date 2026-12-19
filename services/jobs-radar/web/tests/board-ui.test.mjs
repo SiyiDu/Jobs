@@ -358,12 +358,17 @@ test('jobs always requests unsubmitted across kind changes while trash remains u
   assert.equal(lastJobs(h).get('text'),'');
   assert(!h.w.document.body.textContent.includes('仅看未投递'));
   const button=label=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute('aria-label')===label);
+  const batch=()=>h.w.document.querySelector('.list-toolbar button[data-jobs-batch]');
+  assert.equal(batch()?.textContent,'打开 10 个');
+  assert(button('选择打开数量'));
   button('实习').click();await until(()=>lastJobs(h).get('kind')==='internship');
   assert.equal(lastJobs(h).get('status'),'unsubmitted');
   assert.equal(lastJobs(h).get('exclude_companies'),'Preserved');
   assert(!('status' in JSON.parse(h.w.localStorage.getItem('radar-filters-shared-v9'))));
+  assert.equal(batch()?.textContent,'打开 10 个');
   button('已删除').click();await until(()=>lastJobs(h).get('view')==='trash');
   assert.equal(lastJobs(h).get('status'),'');
+  assert.equal(batch(),null);
   const jobsRequests=h.requests.filter(p=>p.startsWith('/api/jobs?')).map(p=>new URL(p,'https://fixture.test').searchParams).filter(p=>p.get('view')==='jobs');
   assert(jobsRequests.every(p=>p.get('status')==='unsubmitted'));
   assert.deepEqual(h.errors,[]);
