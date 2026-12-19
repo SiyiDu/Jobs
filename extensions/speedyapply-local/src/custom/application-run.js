@@ -399,6 +399,25 @@ async function changeApplication(
   return queue(action !== "pause");
 }
 
+const jobsLaunch = () => ({
+  state: "",
+  company: "",
+  host: "",
+  fromJobs: true,
+  at: Date.now(),
+});
+
+// Batch launches are already verified by the website bridge. Use the same
+// transaction as the first run read, even if the page loads before create
+// returns. Chrome need not report an opener for extension-created tabs.
+export function openJobsTab(windowId, url) {
+  return serialize("applications", async () => {
+    const tab = await chrome.tabs.create({ windowId, active: false, url });
+    if (tab.id === undefined) throw Error("未能打开岗位");
+    await applicationStorage.set({ [storageKey(tab.id)]: jobsLaunch() });
+  });
+}
+
 // A tab opened from the Jobs website is an application Jobs started; a tab an
 // application opens (its Apply, an account page) joins that application.
 async function opened(tab) {
@@ -420,7 +439,7 @@ async function opened(tab) {
     }
   })();
   const record = website
-    ? { state: "", company: "", host: "", fromJobs: true, at: Date.now() }
+    ? jobsLaunch()
     : parent?.state && parent.state !== "finished"
       ? { ...parent, at: Date.now() }
       : null;

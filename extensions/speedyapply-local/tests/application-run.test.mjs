@@ -10,6 +10,7 @@ import {
   applicationRun as realApplicationRun,
   finishApplication,
   initializeApplicationRuns,
+  openJobsTab,
   signInAttempt as runSignInAttempt,
 } from "../src/custom/application-run.js";
 import { JobsBrand } from "../src/custom/brand.js";
@@ -76,6 +77,24 @@ function sessionStorage() {
     close: (tabId) => removed(tabId),
   };
 }
+
+test("a fast batch page reads the Jobs launch before deciding whether to start", async () => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  let firstRead;
+  chrome.tabs.create = async ({ url }) => {
+    store.opened({ id: 2, pendingUrl: url });
+    firstRead = applicationRun(2, url, "read");
+    return { id: 2 };
+  };
+  await openJobsTab(7, posting);
+  assert.deepEqual(await firstRead, {
+    state: "",
+    fromJobs: true,
+    entered: false,
+  });
+  assert.equal((await applicationRun(3, posting, "read")).fromJobs, false);
+});
 
 test("Jobs opener is remembered before the first read; Apply children inherit started and paused applications", async () => {
   const store = sessionStorage();

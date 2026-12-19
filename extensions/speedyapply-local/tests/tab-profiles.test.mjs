@@ -224,6 +224,7 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
     cloud,
     reads,
     sync,
+    context: c,
     scope: c.JobsTabProfiles,
     privateSession: c.JobsPrivateSession,
     updates,
@@ -1681,8 +1682,13 @@ test("resume and transcript have separate session identities and are released to
   assert(!JSON.stringify(h.session).includes("synthetic-grades"));
 });
 
-test("batch opens ordered background tabs with website Profile hints, leaving failures retryable", async () => {
+test("batch binds Jobs launches and Profile hints only to newly opened tabs", async () => {
   const h = setup();
+  for (const name of ["company-applications", "application-run"])
+    vm.runInContext(
+      await readTestModule("src/custom/" + name + ".js"),
+      h.context,
+    );
   const links = ["a", "b", "c", "d"].map((key) => ({
     jobId: key.repeat(24),
     kind: "intern",
@@ -1717,6 +1723,17 @@ test("batch opens ordered background tabs with website Profile hints, leaving fa
   assert.deepEqual([...data.opened], [links[0].jobId, links[3].jobId]);
   assert.deepEqual([...data.skipped], [links[1].jobId]);
   assert.deepEqual(calls, [links[0].url, links[2].url, links[3].url]);
+  assert.deepEqual(
+    Object.keys(h.data)
+      .filter((key) => key.startsWith("jobsApplicationRun:"))
+      .sort(),
+    ["jobsApplicationRun:2", "jobsApplicationRun:4"],
+  );
+  for (const id of [2, 4]) {
+    const run = h.data["jobsApplicationRun:" + id];
+    assert.equal(run.fromJobs, true);
+    assert.equal(run.state, "");
+  }
   assert.equal((await h.scope.ensure({ tab: h.tabs.get(2) })).id, "intern");
   assert.equal(h.session["jobsTabBinding:2"].websiteJobId, links[0].jobId);
 });

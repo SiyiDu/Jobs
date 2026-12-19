@@ -1,3 +1,4 @@
+import { openJobsTab } from "./application-run.js";
 import { embeddedPosting } from "./embedded-posting.js";
 import { effectiveAutofillSettings } from "./autofill-settings.js";
 import { JobsPrivateSession } from "./private-session.js";
@@ -615,7 +616,7 @@ export function initializeTabProfiles() {
           continue;
         }
         try {
-          await chrome.tabs.create({ windowId, active: false, url });
+          await openJobsTab(windowId, url);
           opened.push(jobId);
           urls.add(url);
         } catch {
