@@ -3,7 +3,7 @@ import hashlib
 import json
 
 from . import decisions
-from .luna_screening import MODEL
+from .luna_provider import MODEL
 
 DEVELOPMENT = {
     'general': 'Software development open to a general programmer. CS fundamentals, ordinary programming, '

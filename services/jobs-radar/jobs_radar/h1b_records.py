@@ -27,7 +27,7 @@ import time
 import unicodedata
 
 from . import company_directions, decisions
-from .luna_screening import MODEL, ScreeningError, request_output
+from .luna_provider import MODEL, ScreeningError, request_output
 
 SOURCE = 'https://bigdataanalyticspub-sb.uscis.dhs.gov/views/H1BEmployerDataHub-Final/H1BPublic.csv'
 # The hub's column names; the year's name carries three trailing spaces.

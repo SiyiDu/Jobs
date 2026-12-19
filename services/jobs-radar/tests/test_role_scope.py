@@ -5,7 +5,7 @@ import pytest
 
 from jobs_radar import board_query, job_details, role_scope, title_levels
 from jobs_radar.board import Board
-from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.luna_provider import ScreeningError
 from judged import judge_families
 from test_job_details import GH, api, client_for, model_for, run, seed
 

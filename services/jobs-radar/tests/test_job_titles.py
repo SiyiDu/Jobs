@@ -9,7 +9,7 @@ import uuid
 import pytest
 from starlette.testclient import TestClient
 
-from jobs_radar.application_records import seed_progress
+from jobs_radar.application_state import seed_progress
 from jobs_radar.board import Board
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.identity import stable_id

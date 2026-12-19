@@ -3,7 +3,8 @@ import time
 
 from jobs_radar import title_levels
 from jobs_radar.application_progress import ApplicationProgress
-from jobs_radar.application_records import ApplicationRecords, write_state
+from jobs_radar.application_records import ApplicationRecords
+from jobs_radar.application_state import write_state
 from jobs_radar.board import Board
 from jobs_radar.company_directions import set_direction
 from jobs_radar.store import Store

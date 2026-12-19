@@ -10,7 +10,8 @@ from starlette.testclient import TestClient
 
 from jobs_radar.board import Board
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
-from jobs_radar.luna_screening import MODEL, run
+from jobs_radar.luna_provider import MODEL
+from jobs_radar.luna_screening import run
 from jobs_radar.screening import reopen_automatic_reviews
 from jobs_radar.screening_progress import ScreeningProgress
 from jobs_radar.server import create_server

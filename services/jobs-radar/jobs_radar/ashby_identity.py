@@ -87,7 +87,7 @@ def plan(c, raw, *, incoming=(), inventory=None):
     if any(equivalent_keys(key, c) != (key,) for key in pending):
         return None
     if external_keys and pending:
-        from .application_records import matching_applications
+        from .application_state import matching_applications
         identities = {r['application_id'] for key in keys for r in matching_applications(c, key) if r['application_id']}
         if len(identities) > 1:
             return None

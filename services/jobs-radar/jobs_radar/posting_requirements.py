@@ -23,9 +23,9 @@ import os
 import time
 
 from . import decisions
-from .board import fingerprint
+from .posting_fields import fingerprint
 from .job_priority import SPONSORSHIP_CAUTIONS
-from .luna_screening import MODEL
+from .luna_provider import MODEL
 from .scope import discovery_scope
 
 SWITCH = 'JOBS_POSTING_REMOVAL_ENABLED'

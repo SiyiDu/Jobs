@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 
 from . import application_records as records
+from .application_state import write_state
 from .application_timeline import (STAGES, TERMINAL, ASSESSMENT_TYPES, RANK, LABELS, pending_reviews, public_state, stage_label)
 from .job_match import posting_key, job_index
 from .profiles import ProfileConflict
@@ -31,7 +32,7 @@ def identity(row):
 def put(c, value):
     row=c.execute('SELECT job_id FROM applications WHERE application_id=?',(value['application_id'],)).fetchone()
     if not row:raise ValueError('Progress must belong to an existing application')
-    records.write_state(c,row['job_id'],{'progress':json.dumps(value,ensure_ascii=False)},reason='progress')
+    write_state(c,row['job_id'],{'progress':json.dumps(value,ensure_ascii=False)},reason='progress')
 
 
 def apply_event(c, application_id, previous, *, stage, observed_at, source, reference, summary,

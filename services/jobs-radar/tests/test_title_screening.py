@@ -6,7 +6,8 @@ import pytest
 
 from jobs_radar.board import Board
 from jobs_radar.identity import identity, stable_id
-from jobs_radar.luna_screening import MODEL, run
+from jobs_radar.luna_provider import MODEL
+from jobs_radar.luna_screening import run
 from jobs_radar.screening_progress import ScreeningProgress
 from jobs_radar.store import Store
 from test_store import observation

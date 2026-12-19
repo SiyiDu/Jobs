@@ -7,7 +7,7 @@ import pytest
 
 from jobs_radar import decisions, title_levels
 from jobs_radar.board import Board
-from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.luna_provider import ScreeningError
 from jobs_radar.store import Store
 from judged import judge_families
 from test_store import observation

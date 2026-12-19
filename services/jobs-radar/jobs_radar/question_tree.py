@@ -35,7 +35,7 @@ import httpx
 
 from . import decisions, question_types
 from .answer_timing import after_reply
-from .luna_screening import MODEL, ScreeningError, api_key
+from .luna_provider import MODEL, ScreeningError, api_key
 
 SWITCH = 'question_tree'
 TYPE_JUDGMENT = 'question_tree'

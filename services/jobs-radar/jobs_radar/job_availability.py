@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 from urllib.parse import urlsplit, parse_qs
 
-from .board import fingerprint, safe_url
+from .posting_fields import fingerprint, safe_url
 from .job_match import resolve
 from .public_job_url import public_job_url
 

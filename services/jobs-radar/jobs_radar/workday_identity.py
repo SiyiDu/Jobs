@@ -47,7 +47,7 @@ def migrate_shared_keys(c):
 
 
 def migrate_requisition_case(c):
-    from .application_records import reconcile
+    from .application_links import reconcile
     from .job_duplicates import consolidate
     from .job_match import job_index
     from .verified_postings import canonical_key
@@ -237,7 +237,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 failed += 1
             c.execute('INSERT OR REPLACE INTO workday_posting_checks VALUES(?,?,?)',
                       (target['cxs_url'], now, error or 'verified'))
-        from .application_records import reconcile_postings
+        from .application_links import reconcile_postings
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM workday_postings')}
         merged = reconcile_postings(c, keys)
     return dict(checked=len(results) + limited, verified=verified, unavailable=failed, conflicts=conflicts,

@@ -9,7 +9,7 @@ import hashlib
 import json
 
 from . import decisions
-from .luna_screening import MODEL
+from .luna_provider import MODEL
 from .role_families import DESCRIPTIONS
 
 JUDGMENT = 'role_family'

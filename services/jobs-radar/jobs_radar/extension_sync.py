@@ -97,7 +97,8 @@ class ExtensionSync:
             from .job_availability import JobAvailability
             return JobAvailability(self.store).receive(device_id, payload)
         self.validate(payload)
-        from .application_records import upsert, write_state, receipt_application, matching_applications, replace_assumed
+        from .application_records import upsert, replace_assumed
+        from .application_state import write_state, receipt_application, matching_applications
         from . import dover_identity
         from .submission_events import observed_timestamp
         observed=observed_timestamp(payload.get('observed_at'))
@@ -121,7 +122,7 @@ class ExtensionSync:
                 raise ValueError('Device authorization expired')
             c.execute('UPDATE extension_devices SET last_seen=? WHERE device_id=?',(now,device_id))
             if payload.get('embedded_source_url'):
-                from .comeet_identity import observe
+                from .comeet_binding import observe
                 observe(c, payload['job_url'], payload['embedded_source_url'])
             from .ashby_identity import link
             link(c, payload['job_url'])
@@ -254,7 +255,8 @@ class ExtensionSync:
             raise ValueError('Invalid resolve request')
         identity(url)
         from .job_match import resolve, posting_key, identity_job_keys
-        from .application_records import submission_state, matching_applications
+        from .application_records import submission_state
+        from .application_state import matching_applications
         from . import dover_identity
         def application_state(rows):
             held = sorted(rows, key=lambda row: (row['confirmed_at'] is not None,
@@ -265,7 +267,7 @@ class ExtensionSync:
         if payload.get('embedded_source_url'):
             if not isinstance(payload['embedded_source_url'], str) or len(payload['embedded_source_url']) > 2000:
                 raise ValueError('Invalid embedded source URL')
-            from .comeet_identity import observe
+            from .comeet_binding import observe
             with learning() as c:
                 observe(c, url, payload['embedded_source_url'])
         from .comeet_identity import source_parts, remember_source_variant

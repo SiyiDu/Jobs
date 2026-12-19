@@ -10,7 +10,7 @@ import hashlib
 import json
 
 from . import decisions
-from .luna_screening import MODEL
+from .luna_provider import MODEL
 
 JUDGMENT = 'title_level'
 # Below this confidence a title other than an early-career one is ranked as having no level.

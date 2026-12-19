@@ -19,7 +19,7 @@ import httpx
 
 from . import decisions
 from .answer_timing import after_reply
-from .luna_screening import MODEL, ScreeningError, api_key
+from .luna_provider import MODEL, ScreeningError, api_key
 
 JUDGMENT = 'question_type'
 # The types an unsure judgment was torn between, remembered beside it.

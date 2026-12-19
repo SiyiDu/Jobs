@@ -17,7 +17,7 @@ def register_answer_routes(api, store, management_access):
     # answers. Only employer questions travel; the judgment is shared by all Profiles.
     # The server switch selects single-round or two-round recognition per request.
     from . import question_tree, question_types
-    from .luna_screening import ScreeningError
+    from .luna_provider import ScreeningError
 
     def question_types_failed(error):
         if isinstance(error, ScreeningError):

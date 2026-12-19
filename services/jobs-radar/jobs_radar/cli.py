@@ -68,7 +68,7 @@ def main():
     if args.command == 'question-tree-replay':
         import sys
         import httpx
-        from .luna_screening import api_key
+        from .luna_provider import api_key
         from .question_tree_replay import compare, replay
         items = json.load(sys.stdin)
         with httpx.Client(timeout=120, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()}) as client:
@@ -100,7 +100,8 @@ def main():
         from .sources import collect
         rows = asyncio.run(collect(store, args.stream))
         if os.environ.get('JOBS_SCREENING_ENABLED')=='1':
-            from .luna_screening import run, failure_summary
+            from .luna_provider import failure_summary
+            from .luna_screening import run
             try:
                 print(json.dumps(run(store)),flush=True)
             except Exception as exc:
@@ -114,7 +115,8 @@ def main():
                 print(json.dumps(details_failure(exc)),flush=True)
         raise SystemExit(0 if all(r["ok"] for r in rows) else 1)
     elif args.command == 'screen':
-        from .luna_screening import run, failure_summary
+        from .luna_provider import failure_summary
+        from .luna_screening import run
         try:
             print(json.dumps(run(store,max_batches=args.max_batches,backfill_company=args.backfill_company)),flush=True)
         except Exception as exc:

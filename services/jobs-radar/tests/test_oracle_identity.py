@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from jobs_radar import oracle_identity, verified_postings
+from jobs_radar import posting_migrations, verified_postings
 from jobs_radar.application_records import ApplicationRecords
 from jobs_radar.board import Board
 from jobs_radar.extension_sync import EXTENSION_ID, ExtensionSync
@@ -22,7 +22,7 @@ SPEEDY_ROW = observation('speedyapply', company='Oracle', url=LEGACY)
 def test_deployed_oracle_alias_consolidates_the_pending_source_without_changing_the_receipt(tmp_path, monkeypatch):
     path = tmp_path / 'jobs.sqlite'
     with monkeypatch.context() as old:
-        old.setattr(oracle_identity, 'migrate', lambda c: None)
+        old.setattr(posting_migrations, 'migrate_oracle', lambda c: None)
         old.setattr(verified_postings, 'oracle_key', lambda key: None)
         store = Store(path)
         store.ingest('simplify:newgrad', [observation(company='Oracle', url=CLOUD)], 'simplify')

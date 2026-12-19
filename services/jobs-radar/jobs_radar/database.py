@@ -88,10 +88,10 @@ def initialize(store):
         initialize_public_postings(c)
     from .application_schema import initialize as initialize_applications
     initialize_applications(store)
-    from .comeet_identity import migrate_source_variants
+    from .posting_migrations import migrate_source_variants
     from .cross_platform_identity import initialize as initialize_cross_platform
     from .job_duplicates import migrate_verified_sources
-    from .oracle_identity import migrate as migrate_oracle
+    from .posting_migrations import migrate_oracle
     from .workday_identity import migrate_requisition_case, migrate_shared_keys
     with store.connect(True) as c:
         migrate_shared_keys(c)

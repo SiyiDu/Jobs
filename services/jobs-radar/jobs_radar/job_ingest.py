@@ -150,7 +150,7 @@ def ingest(connect, stream, observations, run_id, *, scoped_only=False, redirect
                 WHERE job_id GLOB 'external:*' OR job_id GLOB 'historical:*' """):
             affected.update(matches.get(canonical_key(row[0], c, mapping=mapping), ()))
         if affected:
-            from .application_records import reconcile
+            from .application_links import reconcile
             reconcile(c, affected, index=matches, mapping=mapping)
         c.execute("INSERT INTO source_health VALUES(?,?,?,?,?,?) ON CONFLICT(stream) DO UPDATE SET last_attempt=excluded.last_attempt,last_success=excluded.last_success,count=excluded.count,error=NULL,run_id=excluded.run_id", (stream, now, now, accepted, None, run_id))
     return accepted

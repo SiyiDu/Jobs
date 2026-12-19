@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .sources import source_health
+from .scope import source_health
 from .database import encoded, fill_search_index, initialize
 from .scope import STREAM_IDS
 from . import job_search

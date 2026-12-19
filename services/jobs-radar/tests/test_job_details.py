@@ -10,7 +10,7 @@ from jobs_radar import job_details
 from jobs_radar.board import Board
 from jobs_radar.job_details import (POLICY, PROMPT, READERS, checked_facts, failure, plain_text,
                                     posting_request, public_addresses, public_client, run, wait_seconds)
-from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.luna_provider import ScreeningError
 from jobs_radar.role_families import DESCRIPTIONS
 from jobs_radar.store import Store
 from test_store import observation

@@ -10,7 +10,7 @@ import math
 import time
 
 from .decision_answers import ENDPOINT
-from .luna_screening import MODEL, ScreeningError, provider_json
+from .luna_provider import MODEL, ScreeningError, provider_json
 
 MAX_QUESTIONS = 400
 

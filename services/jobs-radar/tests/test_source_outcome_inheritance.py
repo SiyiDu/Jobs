@@ -108,7 +108,7 @@ def test_upgrade_repairs_already_verified_sources_once_without_changing_ledger(t
     _, alias = collect_variant(store)
     # Recreate the old release: identity binding succeeded, sources stayed split.
     with monkeypatch.context() as patch:
-        patch.setattr('jobs_radar.job_duplicates.consolidate', lambda *a, **k: None)
+        patch.setattr('jobs_radar.application_links.consolidate', lambda *a, **k: None)
         sync.resolve({'url': FORM, 'embedded_source_url': VARIANT})
     before = ledger(store)
     with store.connect(True) as c:

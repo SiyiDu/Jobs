@@ -221,7 +221,8 @@ def test_removal_and_restore_apply_to_the_other_official_entry(tmp_path):
 
 
 def test_binding_is_public_official_evidence_and_does_not_change_raw_url_keys():
-    from jobs_radar.verified_postings import SNAP_EVIDENCE
+    from jobs_radar.posting_evidence import VERIFIED_POSTINGS
+    SNAP_EVIDENCE = next(row for row in VERIFIED_POSTINGS if row['jobReqId'] == 'R0046951')
     from jobs_radar.job_match import posting_key
     assert job_key(SOURCED) != job_key(SNAP)
     assert posting_key(SOURCED) == posting_key(SNAP)

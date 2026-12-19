@@ -13,7 +13,7 @@ from .answer_cache import AnswerCache, digest, form_evidence
 from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
-from .luna_screening import MODEL, api_key
+from .luna_provider import MODEL, api_key
 from .answer_defaults import POLICY, declarations
 from .profile_text import render_profile
 from .profiles import Profiles

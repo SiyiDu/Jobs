@@ -5,7 +5,7 @@ import json
 from .answer_cache import digest
 from .answer_timing import database, bookkeeping
 from .answer_transport import AnswerProviderError, record_failure, request_json
-from .luna_screening import MODEL
+from .luna_provider import MODEL
 from .profile_contract import SCHEMA
 from .question_translation import CHINESE
 

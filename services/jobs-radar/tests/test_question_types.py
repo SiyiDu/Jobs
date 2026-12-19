@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 from jobs_radar import question_types
 from jobs_radar.extension_sync import EXTENSION_ID, ExtensionSync
-from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.luna_provider import ScreeningError
 from jobs_radar.profiles import Profiles
 from jobs_radar.server import create_server
 from jobs_radar.store import Store

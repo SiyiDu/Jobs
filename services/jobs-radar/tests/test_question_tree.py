@@ -422,7 +422,7 @@ def test_an_expected_final_type_a_left_out_detail_decides_is_undetermined():
 
 
 def test_the_replay_command_reads_stdin_and_opens_no_database(tmp_path, monkeypatch):
-    import jobs_radar.luna_screening as screening
+    import jobs_radar.luna_provider as screening
     calls = []
     real = httpx.Client
     monkeypatch.setattr(screening, 'api_key', lambda: 'test-key')

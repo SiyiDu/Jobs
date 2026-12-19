@@ -150,7 +150,7 @@ def queue(store, kind, limit, cursor):
 
 def week(c, kind, now):
     """Seven rolling days by discovery, before personal board filters. Each job has one destination."""
-    from .sources import source_health
+    from .scope import source_health
     since = now - 7 * 86400
     scope_sql, params = discovery_scope(now)
     rows = c.execute(BASE + f'''

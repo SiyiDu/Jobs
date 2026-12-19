@@ -10,7 +10,7 @@ from jobs_radar import board_query, h1b_records, title_levels
 from jobs_radar.board import Board
 from jobs_radar.company_directions import set_direction
 from jobs_radar.job_priority import CROWDED_COMPANY, order
-from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.luna_provider import ScreeningError
 from jobs_radar.store import Store
 from judged import judge_families
 from test_store import observation

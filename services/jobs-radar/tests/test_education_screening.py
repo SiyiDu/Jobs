@@ -6,7 +6,8 @@ import pytest
 
 from jobs_radar.board import Board
 from jobs_radar.education import restriction
-from jobs_radar.luna_screening import classify, ScreeningError
+from jobs_radar.luna_provider import ScreeningError
+from jobs_radar.luna_screening import classify
 from jobs_radar.store import Store
 from test_store import observation
 

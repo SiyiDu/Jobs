@@ -496,7 +496,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 error = 'identity_conflict'
             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
                       (endpoint, now, error or ('verified' if evidence else 'unavailable')))
-        from .application_records import reconcile_postings
+        from .application_links import reconcile_postings
         roots = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')}
         keys = changed | {key for key in roots
                 if dover_identity.official(key) or greenhouse_identity.official(key)

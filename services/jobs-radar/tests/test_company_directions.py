@@ -11,7 +11,7 @@ from jobs_radar.application_records import ApplicationRecords
 from jobs_radar.board import Board
 from jobs_radar.company_directions import list_directions, set_direction
 from jobs_radar.job_priority import CROWDED_COMPANY, RECENT_DAYS
-from jobs_radar.luna_screening import ScreeningError
+from jobs_radar.luna_provider import ScreeningError
 from jobs_radar.store import Store
 from judged import judge_families
 from test_store import observation

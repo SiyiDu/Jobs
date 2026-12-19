@@ -169,14 +169,14 @@ def test_a_link_to_a_company_job_board_keeps_the_rest_of_its_snapshot(tmp_path):
 
 
 def test_repeat_collection_only_rescreens_affected_jobs(tmp_path, monkeypatch):
-    from jobs_radar import screening, application_records
+    from jobs_radar import screening, application_links
     from jobs_radar.screening_policy import POLICY
     s = Store(tmp_path / "scoped.sqlite")
     stream = "simplify:newgrad"
     a = observation()
     b = dict(observation(url="https://example.org/other"), source_id="second")
     calls = []
-    for module, name in [(screening, "screen_titles"), (application_records, "reconcile")]:
+    for module, name in [(screening, "screen_titles"), (application_links, "reconcile")]:
         original = getattr(module, name)
         def spy(connection, selected, *args, fn=original, **kwargs):
             calls.append((fn.__name__, len(selected)))

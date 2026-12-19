@@ -306,7 +306,7 @@ def test_independent_applications_keep_their_ids_and_share_one_discovery_job(tmp
         resolved=ExtensionSync(store).resolve({'url':u})
         assert resolved['job_id']==canonical and not resolved['queue']['allowed']
     with store.connect() as c:
-        from jobs_radar.application_records import receipt_application
+        from jobs_radar.application_state import receipt_application
         with pytest.raises(ValueError, match='Multiple applications'):
             receipt_application(c,canonical,posting_key(a,c))
     # Editing either record remains independent, including the archived job ID.

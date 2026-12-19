@@ -5,7 +5,8 @@ import pytest
 
 from jobs_radar.board import Board
 from jobs_radar.geography import non_us_only
-from jobs_radar.luna_screening import ScreeningError, classify, public_input
+from jobs_radar.luna_provider import ScreeningError
+from jobs_radar.luna_screening import classify, public_input
 from jobs_radar.luna_screening import evidence_choices
 
 

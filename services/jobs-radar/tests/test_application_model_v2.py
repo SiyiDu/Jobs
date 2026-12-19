@@ -265,8 +265,8 @@ def test_domain_dependencies_include_delayed_imports():
         tree = ast.parse(path.read_text())
         edges[path.stem] = {node.module or alias.name for node in ast.walk(tree)
                             if isinstance(node, ast.ImportFrom) and node.level for alias in node.names}
+    from graphlib import TopologicalSorter
+    tuple(TopologicalSorter(edges).static_order())
     for name, imports in edges.items():
-        for target in imports:
-            assert name not in edges.get(target, ()), (name, target)
         if name.startswith(("application_", "job_", "screening", "board")) and not name.endswith("_tools"):
             assert not imports & {"server", "web", "browser_tools", "application_tools"}, name

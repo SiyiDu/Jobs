@@ -15,7 +15,7 @@ from . import decision_answers
 from .answer_cache import digest
 from .answer_timing import database
 from .answer_transport import record_failure, request_json
-from .luna_screening import MODEL, api_key
+from .luna_provider import MODEL, api_key
 
 VERSION = 'translate-1'
 MAX_OPTIONS = 60

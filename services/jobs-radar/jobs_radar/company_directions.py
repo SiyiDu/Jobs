@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import decisions
 from .intern_companies import normalize_company
-from .luna_screening import MODEL
+from .luna_provider import MODEL
 
 JUDGMENT = 'company_direction'
 _POLICY = json.loads(Path(__file__).with_name('company-directions.json').read_text())

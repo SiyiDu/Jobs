@@ -6,7 +6,8 @@ import pytest
 from jobs_radar.store import Store
 from jobs_radar.management import Management
 from jobs_radar.board import Board
-from jobs_radar.application_records import read,reconcile,ApplicationRecords
+from jobs_radar.application_records import read, ApplicationRecords
+from jobs_radar.application_links import reconcile
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.job_match import job_key
 from jobs_radar.profiles import ProfileConflict
@@ -48,7 +49,7 @@ def test_external_record_then_later_ingestion_and_duplicate_preserves_progress(t
 
 
 def test_ingest_builds_one_job_index_for_all_external_records(tmp_path, monkeypatch):
-    import jobs_radar.application_records as records
+    import jobs_radar.application_links as records
     import jobs_radar.job_match as matching
     s=Store(tmp_path/'r.db')
     others=[record(ALIAS.replace('hpe.wd5',f'other{n}.wd5')) for n in range(3)]

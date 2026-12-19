@@ -3,7 +3,7 @@ import json
 import time
 
 from .scope import discovery_scope
-from .sources import source_health
+from .scope import source_health
 
 STATES = {"not_started", "in_progress", "needs_input", "submitted_unconfirmed", "submitted", "retryable_failure", "skipped"}
 

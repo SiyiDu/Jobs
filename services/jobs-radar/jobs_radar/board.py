@@ -212,7 +212,7 @@ class Board:
             if not app or app['version']!=version or app['status']=='submitted': raise ValueError('Application state changed; reload')
             c.execute('INSERT OR REPLACE INTO owner_submission_undo VALUES(?,?,?,?,?)',(job_id,version+1,time.time()+86400,json.dumps(dict(app)),'[]'))
             evidence=[{'type':'official_success' if reference.strip() else 'owner_confirmation','reference':reference.strip() or 'Owner clicked 已投递 to confirm their completed application','observed_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'reported_by':'owner'}]
-            from .application_records import write_state
+            from .application_state import write_state
             write_state(c,job_id,dict(status='submitted',updated=time.time(),detail='Owner confirmed submission on the board',
                 evidence=json.dumps(evidence),attempted_at=app['attempted_at'] or time.time(),confirmed_at=time.time()),version_step=1,reason='owner_confirmation',kind=kind)
             c.execute("INSERT INTO audit(job_id,event,actor,created,payload) VALUES(?,'owner_submission','web-owner',?,?)",(job_id,time.time(),json.dumps(evidence)))
@@ -234,7 +234,7 @@ class Board:
                 raise ValueError('投递记录已更新，请刷新；不能撤销其他操作')
             before=json.loads(snapshot['application'])
             restored=('status','detail','evidence','owner_run_id','record','progress','attempted_at','confirmed_at','submission_error','deleted')
-            from .application_records import write_state
+            from .application_state import write_state
             write_state(c,job_id,{**{key:before.get(key,0 if key=='deleted' else None) for key in restored},'updated':time.time()},
                 version_step=1,record_step=1,reason='owner_undo')
             c.execute('DELETE FROM owner_submission_undo WHERE job_id=?',(job_id,))

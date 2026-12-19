@@ -89,7 +89,8 @@ def check_bound_attempt(c, app, source, old_url, source_url, observed):
 
 def confirm(c, app, value):
     from .application_state import write_state
-    from .comeet_identity import bind, posting as comeet_posting
+    from .comeet_binding import bind
+    from .comeet_identity import posting as comeet_posting
     from .posting_keys import job_key
     from .submission_events import observed_timestamp
     if not isinstance(value, dict) or set(value) != {
