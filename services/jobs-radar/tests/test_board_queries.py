@@ -282,6 +282,9 @@ def test_index_version_tracks_derivation_not_presentation(tmp_path):
     version = board_index.index_version(tmp_path)
     assert version == board_index.VERSION
     (tmp_path / 'board.py').write_text('presentation = 2')
+    index = tmp_path / 'board_index.py'
+    index.write_text(index.read_text() + '\ndef unused_display(): return None\n')
+    assert board_index.index_version(tmp_path) == version
     rules = tmp_path / 'posting_fields.py'
     rules.write_text(rules.read_text() + '\n# Documentation update\n')
     schema = tmp_path / 'profile.schema.json'

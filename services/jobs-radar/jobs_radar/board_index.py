@@ -24,9 +24,31 @@ BACKLOG_RECENT_SECONDS = 7 * 86400
 def index_version(directory):
     """Only derivation, schema and trigger changes invalidate materialized fields."""
     digest = hashlib.sha256()
-    for name in ('board_index', 'posting_fields', 'geography', 'intern_companies'):
+    # Include helpers reachable from the schema or materializer. A presentation
+    # helper in the same file should never invalidate every stored row.
+    for name, roots in (
+        ('board_index', {'initialize', 'refresh'}),
+        ('posting_fields', {'fingerprint', 'safe_url'}),
+        ('geography', {'non_us_only', 'screening_locations'}),
+        ('intern_companies', {'normalize_company'}),
+    ):
         module = ast.parse((directory / (name + '.py')).read_bytes())
-        digest.update(ast.dump(module, include_attributes=False).encode())
+        functions = {node.name: node for node in module.body if isinstance(node, ast.FunctionDef)}
+        needed = roots.copy()
+        # Keep imports, constants and any module-level effects conservatively.
+        pending = [node for node in module.body if not isinstance(node, ast.FunctionDef)]
+        pending.extend(functions[key] for key in roots)
+        while pending:
+            for ref in ast.walk(pending.pop()):
+                if isinstance(ref, ast.Name) and ref.id in functions and ref.id not in needed:
+                    pending.append(functions[ref.id])
+                    needed.add(ref.id)
+        for node in module.body:
+            if isinstance(node, ast.FunctionDef) and node.name not in needed and not node.decorator_list:
+                continue
+            if isinstance(node, ast.FunctionDef) and ast.get_docstring(node):
+                node.body = node.body[1:]
+            digest.update(ast.dump(node, include_attributes=False).encode())
     countries = json.loads((directory / 'profile.schema.json').read_bytes())['x-uiOptions']['countries']
     digest.update(json.dumps([STREAM_IDS, countries], ensure_ascii=False).encode())
     return 'board-index-v2:' + digest.hexdigest()
