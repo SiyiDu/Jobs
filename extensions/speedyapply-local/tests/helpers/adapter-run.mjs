@@ -59,6 +59,8 @@ const readers = new Script(
       import { JobsIcimsControls } from "./icims-controls.js";
       import { JobsShadowControls } from "./shadow-controls.js";
       import { JobsMenuControls } from "./menu-controls.js";
+      import { observeControls } from "./control-observations.js";
+      observeControls(globalThis.JobsDiagnostics);
       initializePageActions(globalThis);
       initializeDomWait();
       initializeOptionMatch();
@@ -73,17 +75,6 @@ const readers = new Script(
       format: "iife",
       bundle: true,
       write: false,
-      plugins: [
-        {
-          name: "fixture-diagnostics",
-          setup(build) {
-            build.onLoad({ filter: /[\\/]diagnostics\.js$/ }, () => ({
-              contents:
-                "export const JobsDiagnostics = globalThis.JobsDiagnostics;",
-            }));
-          },
-        },
-      ],
     })
   ).outputFiles[0].text,
 );

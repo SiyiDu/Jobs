@@ -1,3 +1,5 @@
+import { isChoiceType } from "./field-input-type.js";
+import { JobsWorkdayControls } from "./workday-controls.js";
 import { workdayDateParts } from "./workday-date.js";
 import { platformNavigation } from "./platform-navigation.js";
 import {
@@ -25,7 +27,7 @@ export var JobsPlatformConfig;
 let initialized = false;
 export const icimsProfileLogin = '[id="PersonProfileFields.Login"]';
 
-export function initializePlatformConfig(runtime) {
+export function initializePlatformConfig() {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -217,7 +219,7 @@ export function initializePlatformConfig(runtime) {
     const workday = {
       descriptionBox: '[data-automation-id^="formField-"]',
       upload: (node, run, options) =>
-        runtime.JobsWorkdayControls.upload(node, run, options),
+        JobsWorkdayControls.upload(node, run, options),
       // Keep each rating tied to its own language in supplemental questions.
       section(node) {
         const row = node.closest(
@@ -235,14 +237,10 @@ export function initializePlatformConfig(runtime) {
         const language = row.querySelector(
           'button[name="language"],button[data-automation-id="language"]',
         );
-        const selected =
-          language &&
-          language !== node &&
-          runtime.JobsControlFields.component(language)?.api.value?.(language);
-        return [`Language ${number}`, selected]
-          .filter(Boolean)
-          .join(" — ")
-          .slice(0, 300);
+        const label = `Language ${number}`;
+        return language && language !== node
+          ? { label, control: language }
+          : label;
       },
       // Calypso questionnaires render integer questions as standalone text
       // inputs whose onChange strips non-digits; prose questions use textarea.
@@ -696,9 +694,7 @@ export function initializePlatformConfig(runtime) {
           if (!/^question_/.test(row.node.id)) continue;
           const match = prompt.match(/^if\s+(yes|no|other)\b\s*[,.:;-]?\s*/i);
           if (!match) continue;
-          const choice =
-            parent &&
-            runtime.JobsControlFields.choiceTypes.includes(parent.public.type);
+          const choice = parent && isChoiceType(parent.public.type);
           const parentAnswer = choice ? ctx.response(parent)?.response : null;
           let active = null;
           if (parent?.public.conditional?.active === false) active = false;
@@ -1282,8 +1278,6 @@ export function initializePlatformConfig(runtime) {
           postingHeading:
             '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"]',
         },
-        modernFlow: (doc) =>
-          !!doc.querySelector('[data-automation-id="ApplyFlowPage"]'),
         root: '[data-automation-id="ApplyFlowPage"],[data-automation-id="applyFlowPage"]',
         reviewRoot:
           "[data-automation-id='reviewJobApplicationPage'],[data-automation-id='applyFlowReviewPage']",

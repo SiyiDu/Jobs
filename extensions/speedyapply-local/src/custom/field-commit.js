@@ -5,7 +5,7 @@ import {
   writeText,
 } from "./control-writes.js";
 import { JobsWorkdayControls } from "./workday-controls.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
@@ -53,7 +53,7 @@ export function fieldCommit({
       throw Error("网址栏只接受一个完整 URL。");
     if (row.integer && !/^-?\d+$/.test(value))
       throw Error("This field accepts a whole number only");
-    JobsDiagnostics?.note(
+    controlNote(
       "auto_control_write",
       node,
       JSON.stringify({
@@ -190,7 +190,7 @@ export function fieldCommit({
     }
     const after = read(row) || replacement(row);
     if (after?.public.invalid) throw Error("Field still fails validation");
-    JobsDiagnostics?.note(
+    controlNote(
       "auto_control_result",
       node,
       JSON.stringify({

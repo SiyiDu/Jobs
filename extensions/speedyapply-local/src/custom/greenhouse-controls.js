@@ -7,7 +7,7 @@ import { JobsPageActions } from "./page-actions.js";
 import { writeText } from "./control-writes.js";
 import { controlVisibility } from "./control-visibility.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsOptionMatch } from "./option-match.js";
 export var JobsGreenhouseControls;
@@ -230,7 +230,7 @@ export function initializeGreenhouseControls() {
         },
         { root: doc, timeout: 2500, interval: 100 },
       );
-      JobsDiagnostics?.note(
+      controlNote(
         "auto_dropdown_observed",
         input,
         JSON.stringify({
@@ -274,7 +274,7 @@ export function initializeGreenhouseControls() {
       if (searchable(input) && !requested) return [];
       let query = "",
         listed = false;
-      JobsDiagnostics?.note("auto_options_wait", input, "Greenhouse");
+      controlNote("auto_options_wait", input, "Greenhouse");
       try {
         for (query of plan(input, requested)) {
           const nodes = await candidates(input, query, current);
@@ -295,17 +295,13 @@ export function initializeGreenhouseControls() {
           const options = catalogOptions(relevant);
           if (options.length && (browse || !search || options.length === 1)) {
             cache.set(input, { title: title(input), options });
-            JobsDiagnostics?.note(
-              "auto_options_ready",
-              input,
-              String(options.length),
-            );
+            controlNote("auto_options_ready", input, String(options.length));
             return options;
           }
           if (!current()) return [];
         }
         cache.delete(input);
-        JobsDiagnostics?.note(
+        controlNote(
           "auto_options_unavailable",
           input,
           "No unambiguous matching candidates",
@@ -384,8 +380,7 @@ export function initializeGreenhouseControls() {
         const options = optionsIn(input, popup, reader);
         return pick(options);
       };
-      const note = (detail) =>
-        JobsDiagnostics?.note("auto_search_select", input, detail);
+      const note = (detail) => controlNote("auto_search_select", input, detail);
       input.addEventListener("input", userEdit);
       try {
         let option;

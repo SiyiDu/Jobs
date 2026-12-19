@@ -41,7 +41,7 @@ import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { JobsTeslaControls } from "./tesla-controls.js";
 import { JobsTextDateControls } from "./text-date-controls.js";
 import { JobsAriaControls } from "./aria-controls.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote, controlTrace } from "./control-observations.js";
 import { recordCorpusOptions } from "./corpus-observations.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsPageActions } from "./page-actions.js";
@@ -185,16 +185,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       const same = rows.filter((row) => fieldKey(row) === key);
       return same.length === 1 ? same[0] : null;
     }
-    const choiceTypes = Object.freeze([
-      "radio",
-      "yesno",
-      "custom-radio",
-      "select-one",
-      "select-multiple",
-      "combobox",
-      "search-choice",
-    ]);
-    // Accept explicit calendar dates only. Never add a day to a month/year answer.
     // One component registry for the scanner and every writing entrance, in
     // priority order. Every entry has the same contract: isControl, and either a
     // full describe (the component owns the field description) or partial facts
@@ -245,7 +235,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       }
       if (others.length && conflicts.get(node) !== others.join()) {
         conflicts.set(node, others.join());
-        JobsDiagnostics?.note(
+        controlNote(
           "component_conflict",
           node,
           JSON.stringify({ owner: owner.name, also: others }),
@@ -481,11 +471,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
               fresh.public.question === row.public.question,
           );
         if (!current()) return [];
-        JobsDiagnostics?.note(
-          "auto_options_wait",
-          row.node,
-          row.public.question,
-        );
+        controlNote("auto_options_wait", row.node, row.public.question);
         // The caller passes the field's one decision (its spec, answer and
         // several answers); reading options never decides an answer. Each search
         // term in turn: use results the rule can pick from, otherwise restore
@@ -523,7 +509,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
           }
         if (!options.length) options = row.public.options || [];
         if (!current()) return [];
-        JobsDiagnostics?.note(
+        controlNote(
           options.length ? "auto_options_ready" : "auto_options_unavailable",
           row.node,
           options.length ? String(options.length) : row.public.question,
@@ -1024,6 +1010,18 @@ export function initializeControlFields(page, recordedChoices = undefined) {
             details?.educationIndex ??
             facts?.educationIndex ??
             platform.educationIndex?.(node);
+          // The platform locates a section. Only the scanner knows which
+          // registered control owns the section's displayed value.
+          const section = platform.section?.(node);
+          const sectionLabel = section?.control
+            ? [
+                section.label,
+                component(section.control)?.api.value?.(section.control),
+              ]
+                .filter(Boolean)
+                .join(" — ")
+                .slice(0, 300)
+            : section;
           const description = fieldSemantics(
             node,
             kind,
@@ -1033,6 +1031,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
             platform,
             visible,
             rendered,
+            sectionLabel,
           );
           const descriptor = {
             id: id(node),
@@ -1552,7 +1551,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         const readback = current
           ? observer.response(current)?.response
           : undefined;
-        JobsDiagnostics?.trace?.(node, {
+        controlTrace(node, {
           ...(readback !== undefined ? { readback } : {}),
           source,
           decider,
@@ -2030,7 +2029,6 @@ export function initializeControlFields(page, recordedChoices = undefined) {
       component,
       chooseSpec,
       literalSpec,
-      choiceTypes,
       scans: () => scanned,
       structuralScans: () => structuralScans,
       fieldKey,

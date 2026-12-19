@@ -1,5 +1,5 @@
 import { catalogOptions } from "./option-catalog.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { writeText } from "./control-writes.js";
@@ -365,8 +365,7 @@ export function initializeMenuControls() {
                 : "unknown",
       };
     }
-    const note = (type, node, detail) =>
-      JobsDiagnostics?.note(type, node, detail);
+    const note = (type, node, detail) => controlNote(type, node, detail);
     function mouse(node) {
       const view = node.ownerDocument.defaultView;
       for (const type of ["mouseover", "mousedown", "mouseup", "click"])

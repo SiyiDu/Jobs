@@ -1,3 +1,9 @@
+import {
+  observeControls,
+  performControlAction,
+  controlTrace,
+  controlNote,
+} from "../src/custom/control-observations.js";
 import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -1015,4 +1021,41 @@ test("a page outcome carries each field's ledger outcome and keeps updating unti
   } finally {
     h.close();
   }
+});
+
+test("a broken control observer cannot skip, repeat or replace a write", async (t) => {
+  t.after(() => observeControls(undefined));
+  const fail = () => {
+    throw Error("observer failed");
+  };
+  const original = Error("write rejected");
+  let writes = 0;
+  for (const begin of [fail, () => fail]) {
+    observeControls({ note: fail, trace: fail, begin });
+    controlNote("fixture", null, "");
+    controlTrace(null, {});
+    const target = () => null;
+    assert.equal(
+      performControlAction("text", target, () => ++writes),
+      writes,
+    );
+    assert.throws(
+      () =>
+        performControlAction("text", target, () => {
+          writes++;
+          throw original;
+        }),
+      (error) => error === original,
+    );
+    const result = Promise.reject(original);
+    assert.equal(
+      performControlAction("text", target, () => {
+        writes++;
+        return result;
+      }),
+      result,
+    );
+    await assert.rejects(result, (error) => error === original);
+  }
+  assert.equal(writes, 6);
 });

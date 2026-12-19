@@ -1,7 +1,7 @@
 import { writeChoice, writeText } from "./control-writes.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { JobsPageActions } from "./page-actions.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { calendarDate } from "./calendar-date.js";
 export var JobsAshbySavedControls;
 let initialized = false;
@@ -107,7 +107,7 @@ export function initializeAshbySavedControls() {
     const ok = result?.state === "confirmed" && current();
     if (phase === "saved" || !ok)
       states.set(node, { value: before, ok, status: result?.state });
-    JobsDiagnostics?.note(
+    controlNote(
       "auto_saved_value_check",
       node,
       JSON.stringify({

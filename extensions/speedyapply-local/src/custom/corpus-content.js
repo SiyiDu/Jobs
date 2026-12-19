@@ -2,7 +2,7 @@ import { captureCorpus } from "./corpus-case.js";
 import { JobsBuildInfo } from "./build-info.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsControlFields } from "./control-fields.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsProfileAnswers } from "./profile-answers.js";
 let context;
 let listening = false;
@@ -159,7 +159,7 @@ export function captureCorpusFailure(failure) {
 }
 // Never log page text, search terms, server payloads or Profile values.
 function failed() {
-  JobsDiagnostics?.note(
+  controlNote(
     "corpus_capture_failed",
     null,
     "Private corpus sync unavailable; page action unaffected",

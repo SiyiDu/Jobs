@@ -1,3 +1,9 @@
+import { diagnosticInventory } from "./diagnostic-fields.js";
+import { captureCorpusFailure } from "./corpus-content.js";
+import {
+  observeControls,
+  performControlAction,
+} from "./control-observations.js";
 import { stableStringify } from "./stable-value.js";
 import { diagnosticEvidence } from "./diagnostic-evidence.js";
 import { createEventStream } from "./event-stream.js";
@@ -9,10 +15,7 @@ import { handedOver } from "./field-outcome.js";
 import { emailVerificationSelector } from "./email-verification.js";
 export var JobsDiagnostics;
 let initialized = false;
-export function initializeDiagnostics({
-  diagnosticInventory,
-  captureCorpusFailure,
-}) {
+export function initializeDiagnostics() {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -731,8 +734,8 @@ export function initializeDiagnostics({
       lastCaseSignature = "";
       add("visibility_changed", null, doc.visibilityState);
     }
-    function perform(operation, target, run) {
-      if (!session || stopped) return run();
+    function beginAction(operation, target) {
+      if (!session || stopped) return;
       const owner = session;
       let node;
       try {
@@ -749,7 +752,7 @@ export function initializeDiagnostics({
       } catch {
         /* Observation never prevents the original operation. */
       }
-      const finish = (failed) => {
+      return (failed) => {
         if (session !== owner) return;
         let current = node;
         try {
@@ -762,19 +765,6 @@ export function initializeDiagnostics({
         // A successful helper return does not establish browser/framework acceptance.
         schedule();
       };
-      try {
-        const result = run();
-        if (result?.then)
-          void result.then(
-            () => finish(false),
-            () => finish(true),
-          );
-        else finish(false);
-        return result;
-      } catch (error) {
-        finish(true);
-        throw error;
-      }
     }
     function answers(questions, results, decisions) {
       if (!session || stopped) return;
@@ -987,7 +977,7 @@ export function initializeDiagnostics({
       beginRun,
       finishRun: publish,
       phase: (value) => quiet(() => add("phase", null, value)),
-      perform,
+      perform: performControlAction,
       profile: (value) => quiet(() => profile(value)),
       answers: (...args) => quiet(() => answers(...args)),
       snapshot,
@@ -998,6 +988,11 @@ export function initializeDiagnostics({
       trace: (node, entry) => quiet(() => trace(node, entry)),
       useReader: inventoryFields.useReader,
       recentEvents,
+    });
+    observeControls({
+      note: JobsDiagnostics.note,
+      trace: JobsDiagnostics.trace,
+      begin: beginAction,
     });
   })();
 }

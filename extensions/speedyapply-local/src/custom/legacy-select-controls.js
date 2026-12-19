@@ -1,6 +1,6 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { performControlAction } from "./control-observations.js";
 import { writeText, writeValue } from "./control-writes.js";
 import { JobsAshbyControls } from "./ashby-controls.js";
 import { ripplingFieldLabel } from "./rippling-fields.js";
@@ -487,9 +487,7 @@ export function initializeLegacySelectControls() {
       return op.current() && !found?.cancelled ? found : null;
     }
     function action(kind, node, run) {
-      return JobsDiagnostics?.perform
-        ? JobsDiagnostics.perform(kind, () => node, run)
-        : run();
+      return performControlAction(kind, () => node, run);
     }
     function mouse(node) {
       return action("click", node, () => {

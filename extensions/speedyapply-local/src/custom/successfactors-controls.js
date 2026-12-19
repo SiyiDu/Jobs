@@ -1,6 +1,6 @@
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote, performControlAction } from "./control-observations.js";
 
 export var JobsSuccessFactorsControls;
 let initialized = false;
@@ -236,9 +236,7 @@ export function initializeSuccessfactorsControls() {
         JobsPageActions.click(node);
         return node;
       };
-      return JobsDiagnostics?.perform
-        ? JobsDiagnostics.perform("click", () => node, run)
-        : run();
+      return performControlAction("click", () => node, run);
     }
     // The list loads 100 options per page as it scrolls; each page is read after
     // scrolling to its end.
@@ -280,7 +278,7 @@ export function initializeSuccessfactorsControls() {
         );
         if (!list) return { complete: false };
         count = list.childElementCount;
-        JobsDiagnostics?.note(
+        controlNote(
           "auto_options_page",
           input,
           JSON.stringify({ component: "successfactors-paged", page, count }),

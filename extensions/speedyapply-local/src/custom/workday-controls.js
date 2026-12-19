@@ -1,14 +1,13 @@
 import { workdayDateParts as dateParts } from "./workday-date.js";
 import { catalogOptions } from "./option-catalog.js";
 import { stableStringify } from "./stable-value.js";
-import { JobsPlatformConfig } from "./platform-config.js";
 import { writeText } from "./control-writes.js";
 import { calendarDate } from "./calendar-date.js";
 import { controlVisibility } from "./control-visibility.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsOptionMatch } from "./option-match.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 export var JobsWorkdayControls;
 let initialized = false;
 export function initializeWorkdayControls() {
@@ -254,7 +253,7 @@ export function initializeWorkdayControls() {
       if (result || !current()) return result;
       if (!doc.hidden)
         return wasHidden ? wait(readCurrent, node, timeout) : result;
-      JobsDiagnostics?.note(
+      controlNote(
         "auto_prompt_background_wait",
         node,
         "Pending response while hidden",
@@ -380,7 +379,7 @@ export function initializeWorkdayControls() {
           list,
           new node.ownerDocument.defaultView.Event("scroll", { bubbles: true }),
         );
-        JobsDiagnostics?.note(
+        controlNote(
           "auto_prompt_scroll",
           node,
           rewind
@@ -414,7 +413,7 @@ export function initializeWorkdayControls() {
           current,
         );
         if (!next) {
-          JobsDiagnostics?.note(
+          controlNote(
             "auto_prompt_failed",
             node,
             "Virtual result window unavailable before deadline",
@@ -430,7 +429,7 @@ export function initializeWorkdayControls() {
     async function search(node, answer, current, policy = {}) {
       if (!current()) return [];
       cache.delete(node);
-      const note = (type, detail) => JobsDiagnostics?.note(type, node, detail);
+      const note = (type, detail) => controlNote(type, node, detail);
       if (!popupHosts(node).length) JobsPageActions.click(node);
       // The search is a native input write without key events or blur, then one
       // explicit Enter after the list is ready.
@@ -747,7 +746,7 @@ export function initializeWorkdayControls() {
             url: node.ownerDocument.location.href,
           });
         if (prompt)
-          JobsDiagnostics?.note(
+          controlNote(
             accepted === true ? "auto_prompt_committed" : "auto_prompt_failed",
             node,
             accepted === true
@@ -1256,7 +1255,7 @@ export function initializeWorkdayControls() {
       );
     }
     function clickCheckbox(item, doc) {
-      JobsPlatformConfig.structure.workday.modernFlow(doc)
+      doc.querySelector('[data-automation-id="ApplyFlowPage"]')
         ? item.labelNode?.click()
         : JobsPageActions.click(item.input);
     }

@@ -18,11 +18,12 @@
 | 平台与状态                   | [平台声明](../src/custom/platform-config.js)、[导航判断](../src/custom/platform-navigation.js)、[状态文案](content/status-messages.js)                                            |
 | 提交尝试、回执和同步         | [回执](content/shared/response-capture.js)、[提交](../src/custom/submission-background.js)、[同步](../src/custom/sync.js)、[请求](../src/custom/sync-requests.js)                 |
 
-[页面入口](entries/content.js) 注入本轮的授权、会话和诊断依赖。[控件初始化](../src/custom/readers.js) 同时供线上与回放使用。离线只启用读取所需组件，不启动投递。
+[页面入口](entries/content.js) 初始化授权、会话和诊断。[控件初始化](../src/custom/readers.js) 同时供线上与回放使用。离线只启用读取所需组件，不启动投递。
 
 ## State ownership
 
 - [Field ledgers](../src/custom/field-ledger.js) own decisions and takeover. The pipeline owns writes. Review and [diagnostic inventory](../src/custom/diagnostic-fields.js) read the same ledger. The inventory owns scan roots, grouped controls and element replacement tracking.
+- [Controls](../src/custom/control-fields.js) select owners and execute writes. [Control observations](../src/custom/control-observations.js) expose only evidence and action boundaries to diagnostics. Only the writer receives the operation. The platform declares a section's related control and the scanner reads its value.
 - The live page, adapter fixtures and offline replay initialize [the same readers](../src/custom/readers.js). Adapter fixtures supply synthetic diagnostics and cap waiting time.
 - [Connection state](../src/custom/sync-state.js) serializes outbox and credential changes. [Requests](../src/custom/sync-requests.js) handle transport and expiry. [Document storage](../src/custom/document-store.js) owns unacknowledged answers. Neither requests nor recovery call the sync scheduler.
 

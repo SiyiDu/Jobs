@@ -243,15 +243,14 @@ test("shared operation keeps click diagnostics and adds page counts without chan
     actions = [],
     pages = [];
   try {
-    f.window.JobsDiagnostics = {
-      perform(name, target, run) {
+    f.window.observeControls({
+      begin(name, target) {
         actions.push([name, target().tagName]);
-        return run();
       },
       note(name, target, detail) {
         if (name === "auto_options_page") pages.push(JSON.parse(detail));
       },
-    };
+    });
     await chooseAnswer(f.input, "California");
     assert.deepEqual(actions, [
       ["click", "INPUT"],

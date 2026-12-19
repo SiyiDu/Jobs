@@ -1,6 +1,4 @@
-import { diagnosticInventory } from "../../src/custom/diagnostic-fields.js";
 import { initializeReaders } from "../../src/custom/readers.js";
-import { captureCorpusFailure } from "../../src/custom/corpus-content.js";
 import {
   JobsSubmissionGuard,
   initializeSubmissionGuard,
@@ -63,7 +61,7 @@ if (!globalThis.__jobsNativePage) {
   initializeAnswerResolver();
   initializeControlConfig();
   initializeDomWait();
-  initializeDiagnostics({ diagnosticInventory, captureCorpusFailure });
+  initializeDiagnostics();
   initializeAnswerMemory(page);
   initializeReaders(page);
   initializeManualAnswer();

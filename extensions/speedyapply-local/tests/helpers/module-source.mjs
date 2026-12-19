@@ -54,6 +54,7 @@ const fixtureImports = [
   ["recovery-pause", "checkRecoveryPause"],
   ["corpus-content", "bindCorpusPage"],
   ["field-ledger", "createLedger"],
+  ["control-observations", "observeControls"],
   ["sync-state", "syncState"],
   ["private-session", "JobsPrivateSession"],
   ["brand", null],
@@ -103,7 +104,10 @@ export async function readModule(file, encoding) {
   const { code, imports } = await compile(source);
   const pure = [];
   const include = async (url, guard = null) => {
-    const dependency = await readModule(url, "utf8");
+    let dependency = await readModule(url, "utf8");
+    if (guard === "observeControls")
+      dependency +=
+        "\nglobalThis.observeControls({note: (...args) => globalThis.JobsDiagnostics?.note?.(...args), trace: (...args) => globalThis.JobsDiagnostics?.trace?.(...args)});";
     pure.push(guard ? `if (!globalThis.${guard}) {${dependency}}` : dependency);
   };
   if (fileURL.pathname.endsWith("/sync.js"))

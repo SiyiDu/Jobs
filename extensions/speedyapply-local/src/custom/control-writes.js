@@ -1,4 +1,4 @@
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { activateChoice } from "./choice-activation.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -203,7 +203,7 @@ export async function writeText(
             relatedTarget,
           }),
         );
-        JobsDiagnostics?.note(
+        controlNote(
           "auto_text_commit_fallback",
           node,
           "Native focusout absent after write",

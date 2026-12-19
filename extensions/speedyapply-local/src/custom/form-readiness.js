@@ -3,7 +3,7 @@ import { readFormErrors } from "./retained-form-errors.js";
 import { humanVerification } from "./human-verification.js";
 import { readEmailVerification } from "./email-verification.js";
 import { stableStringify } from "./stable-value.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
@@ -267,7 +267,7 @@ export function formReadiness({
             verifiedButtons.length !== buttons.length ||
             verifiedButtons[0] !== buttons[0]
           ) {
-            JobsDiagnostics?.note(
+            controlNote(
               "auto_readiness_changed",
               null,
               JSON.stringify({
@@ -292,7 +292,7 @@ export function formReadiness({
     }
     if (JobsPageActions.live(canProceed) && root() && visible(root())) {
       const blocked = state({ review, next });
-      JobsDiagnostics?.note(
+      controlNote(
         "auto_readiness_timeout",
         null,
         JSON.stringify({
@@ -305,7 +305,7 @@ export function formReadiness({
       for (const row of blocked.rows.filter((row) =>
         blocksCompletion(row.public),
       ))
-        JobsDiagnostics?.note(
+        controlNote(
           "auto_readiness_field",
           row.node,
           JSON.stringify({

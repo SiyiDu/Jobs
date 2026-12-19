@@ -3,7 +3,7 @@ import { writeSelect, writeText } from "./control-writes.js";
 import { calendarDate } from "./calendar-date.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsOptionMatch } from "./option-match.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 export var JobsIcimsControls;
@@ -500,7 +500,7 @@ export function initializeIcimsControls() {
         return chooseDate(node, answer, { canProceed, replace });
       const control = parts(node),
         wanted = normalize(answer);
-      const note = (type, detail) => JobsDiagnostics?.note(type, node, detail);
+      const note = (type, detail) => controlNote(type, node, detail);
       note("option_requested", answer);
       if (
         !control?.backing ||
@@ -654,7 +654,7 @@ export function initializeIcimsControls() {
             )
           : null;
       const fail = () => {
-        JobsDiagnostics?.note("option_failed", node, "exact_match_not_ready");
+        controlNote("option_failed", node, "exact_match_not_ready");
         return null;
       };
       if (!current() || (previous && !replace)) return null;

@@ -10,10 +10,7 @@ import {
 } from "./control-fields.js";
 import { initializeAshbySavedControls } from "./ashby-saved-controls.js";
 import { initializeGreenhouseControls } from "./greenhouse-controls.js";
-import {
-  JobsWorkdayControls,
-  initializeWorkdayControls,
-} from "./workday-controls.js";
+import { initializeWorkdayControls } from "./workday-controls.js";
 import { initializeIcimsControls } from "./icims-controls.js";
 import { initializeSuccessfactorsControls } from "./successfactors-controls.js";
 import { initializeRichTextControls } from "./rich-text-controls.js";
@@ -33,14 +30,7 @@ export function initializeReaders(page, recordedChoices = undefined) {
   initializeAshbyControls();
   initializeAshbySavedControls();
   initializeOracleControls();
-  initializePlatformConfig({
-    get JobsControlFields() {
-      return JobsControlFields;
-    },
-    get JobsWorkdayControls() {
-      return JobsWorkdayControls;
-    },
-  });
+  initializePlatformConfig();
   initializeControlFields(page, recordedChoices);
   initializeGreenhouseControls();
   initializeWorkdayControls();

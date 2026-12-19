@@ -1,5 +1,5 @@
 import { JobsPageActions } from "./page-actions.js";
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote, performControlAction } from "./control-observations.js";
 import { writeText } from "./control-writes.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
@@ -214,9 +214,7 @@ export function initializeTagControls() {
         JobsPageActions.click(node);
         return node;
       };
-      return JobsDiagnostics?.perform
-        ? JobsDiagnostics.perform("click", () => node, run)
-        : run();
+      return performControlAction("click", () => node, run);
     }
     function press(input, key) {
       const run = () => {
@@ -233,9 +231,7 @@ export function initializeTagControls() {
           );
         return input;
       };
-      return JobsDiagnostics?.perform
-        ? JobsDiagnostics.perform("key", () => input, run)
-        : run();
+      return performControlAction("key", () => input, run);
     }
     function write(input, answer, entry, current, blur = true) {
       entry.writing++;
@@ -247,9 +243,7 @@ export function initializeTagControls() {
           blur,
           canProceed: current,
         });
-      const result = JobsDiagnostics?.perform
-        ? JobsDiagnostics.perform("text", () => input, run)
-        : run();
+      const result = performControlAction("text", () => input, run);
       entry.query = input?.value;
       return Promise.resolve(result).finally(() => {
         entry.writing--;
@@ -309,7 +303,7 @@ export function initializeTagControls() {
         { root: doc, timeout },
       );
       if (!accepted || accepted.cancelled || !current()) return null;
-      JobsDiagnostics?.note("auto_tag_committed", node, details.kind);
+      controlNote("auto_tag_committed", node, details.kind);
       return { added: true, node };
     }
     async function chooseUntraced(

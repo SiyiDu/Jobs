@@ -1,4 +1,4 @@
-import { JobsDiagnostics } from "./diagnostics.js";
+import { controlNote } from "./control-observations.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
@@ -185,7 +185,7 @@ export function initializeDisclosureControls() {
     function activate(list, option, click) {
       const label = text(option.textContent),
         previous = list ? value(list) : "";
-      JobsDiagnostics?.note("option_clicked", list || option, label);
+      controlNote("option_clicked", list || option, label);
       if (click) click();
       else JobsPageActions.click(option);
       if (list) {
@@ -195,14 +195,14 @@ export function initializeDisclosureControls() {
           normalize(evidence.value) === normalize(label)
         ) {
           pending.delete(list);
-          JobsDiagnostics?.note("option_verified", list, label);
+          controlNote("option_verified", list, label);
         } else {
           pending.set(list, {
             question: question(list),
             answer: label,
             previous,
           });
-          JobsDiagnostics?.note("option_unconfirmed", list, label);
+          controlNote("option_unconfirmed", list, label);
         }
       }
       return option;
