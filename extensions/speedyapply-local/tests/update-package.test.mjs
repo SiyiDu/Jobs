@@ -510,7 +510,30 @@ test("full update checks one candidate once and test edits never change its vers
   assert.deepEqual(checks, ["typecheck", "format:check", "test"]);
   assert.deepEqual(first.testFiles, ["tests/sample.test.mjs"]);
   await fs.writeFile(testFile, "second");
+  await fs.writeFile(
+    path.join(f.root, "source/ARCHITECTURE.md"),
+    "documentation",
+  );
   assert.equal(await runtimeBuildId(f.root), first.buildId);
   await fs.writeFile(path.join(f.root, "src/fixture.js"), "change");
   assert.notEqual(await runtimeBuildId(f.root), first.buildId);
+});
+
+test("an upgrade keeps the installed test baseline across a build ID change", async (t) => {
+  const f = await packageFixture();
+  t.after(f.close);
+  const name = "tests/reader.test.mjs";
+  await fs.writeFile(path.join(f.root, name), 'import "../src/fixture.js";');
+  const old = await updateInstalled(options(f));
+  const oldReceipt = await f.receipt(path.join(f.root, "dist"));
+  await fs.writeFile(path.join(f.root, "src/fixture.js"), "new logic");
+  const current = {};
+  await sourceFingerprint(f.root, fs, current);
+  const updated = await updateInstalled(options(f));
+  assert.notEqual(updated.buildId, old.buildId);
+  assert(updated.testFiles.includes(name));
+  assert.deepEqual(
+    updated.testFiles,
+    await updateTests(f.root, current, oldReceipt.fileHashes),
+  );
 });

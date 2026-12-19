@@ -70,7 +70,12 @@ export const sourceFingerprint = (root, io = fs, fileHashes) =>
 // does not ship them. Keep only runtime and build inputs in version_name.
 export async function runtimeBuildId(root, io = fs) {
   return (
-    await fingerprint(root, sourceInputs, io, ["tests", "jsconfig.json"])
+    await fingerprint(root, sourceInputs, io, [
+      "tests",
+      "jsconfig.json",
+      "source/ARCHITECTURE.md",
+      "source/REPRODUCTION.md",
+    ])
   ).slice(0, 16);
 }
 export const packageFingerprint = (directory, io = fs) =>

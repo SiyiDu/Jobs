@@ -147,7 +147,16 @@ async function installedReceipt(directory, baseHash) {
       saved.root === (await fs.realpath(directory)) &&
       saved.personal === true &&
       typeof saved.sourceHash === "string" &&
-      saved.buildId === (await runtimeBuildId(directory)) &&
+      // This receipt describes the installed package, not the proposed source.
+      // Its file hashes remain the selection baseline when business code changes.
+      /^[a-f0-9]{16}$/.test(saved.buildId) &&
+      saved.buildId ===
+        JSON.parse(
+          await fs.readFile(
+            path.join(directory, "dist", "manifest.json"),
+            "utf8",
+          ),
+        ).version_name &&
       saved.packageHash === baseHash &&
       Array.isArray(saved.checks) &&
       requiredChecks.every((name) => saved.checks.includes(name))
@@ -331,7 +340,8 @@ export async function updateInstalled(options = {}) {
       !options.force &&
       key &&
       saved?.verificationKey === key &&
-      saved.sourceHash === sourceHash
+      saved.sourceHash === sourceHash &&
+      saved.buildId === (await runtimeBuildId(source))
     )
       return {
         buildId: saved.buildId,
