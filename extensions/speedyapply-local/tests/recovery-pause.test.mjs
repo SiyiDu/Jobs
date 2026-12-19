@@ -10,7 +10,7 @@ const pause = () =>
 function setup(retain = async () => ({})) {
   const session = { profile_1: { profile: "old synthetic profile" } };
   const context = vm.createContext({
-    JobsManagementSync: { pendingSnapshot: retain },
+    JobsDocumentStore: { pendingSnapshot: retain },
     chrome: {
       storage: {
         session: {
