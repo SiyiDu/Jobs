@@ -31,20 +31,6 @@ def preferred_job(c, ids):
         r['attempted_at'] is None, rank.get(r['status'], 9), r['first_seen'], r['id']))['id']
 
 
-def reconcile_postings(c, keys):
-    """Move sources, then attach eligible outside receipts to unique owners."""
-    from .application_records import reconcile
-    from .verified_postings import canonical_map
-    mapping = canonical_map(c) if keys else {}
-    index = job_index(c, keys=keys, mapping=mapping)
-    report = consolidate(c, False, index=index)
-    archived = {alias for row in report['details'] if not row['reason'] for alias in row['aliases']}
-    unique = {key: current for key, ids in index.items() if len(current := ids - archived) == 1}
-    if unique:
-        reconcile(c, index=unique, mapping=mapping)
-    return report
-
-
 def consolidate(c, dry_run=True, *, keys=None, index=None):
     # A caller that already built the job index in this transaction passes it;
     # only jobs rows define it, so record reattachment does not invalidate it.
@@ -136,3 +122,30 @@ def consolidate(c, dry_run=True, *, keys=None, index=None):
                   (canonical, now, json.dumps({**group, 'before': before})))
     return {'groups': len(groups), 'mergeable': sum(not g['reason'] for g in groups),
             'held': sum(bool(g['reason']) for g in groups), 'dry_run': dry_run, 'details': groups}
+
+
+def link_legacy_avature_keys(c):
+    """Retain exact URL identities already used by the board and submit guards."""
+    import hashlib
+    import time
+    from urllib.parse import urlunsplit
+    from .job_match import job_key
+    migration = 'mantech-avature-urls-v1'
+    if c.execute('SELECT 1 FROM schema_migrations WHERE name=?',(migration,)).fetchone():
+        return
+    prefix = '["careers.mantech.com","exact",%'
+    keys = c.execute('SELECT job_key FROM jobs WHERE job_key LIKE ? UNION SELECT job_key FROM applications WHERE job_key LIKE ?', (prefix,prefix)).fetchall()
+    changed = set()
+    for raw, in keys:
+        parts = json.loads(raw)
+        if len(parts) != 5: continue
+        host, _, path, query, fragment = parts
+        url = urlunsplit(('https', host, path, query, fragment))
+        key = job_key(url)
+        if not key or json.loads(key)[1] != 'avature': continue
+        digest = hashlib.sha256((raw + key).encode()).hexdigest()
+        c.execute('INSERT OR IGNORE INTO official_posting_aliases VALUES(?,?,?,?,?)',(raw,key,url,digest,time.time()))
+        changed.add(key)
+    if changed:
+        consolidate(c,False,keys=changed)
+    c.execute('INSERT INTO schema_migrations VALUES(?,?,?)',(migration,time.time(),json.dumps({'postings':len(changed)})))

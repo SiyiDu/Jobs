@@ -8,33 +8,15 @@ import hashlib
 import json
 import re
 import time
-from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
-
-SHARED_HOST = re.compile(r'wd[0-9]+\.myworkdaysite\.com')
-SHARED_SITE = re.compile(
-    r'^/(?:[a-z]{2}-[A-Z]{2}/)?recruiting/([a-z0-9][a-z0-9-]*)/([A-Za-z0-9_-]+)/job/'
-)
-
-
-def requisition_key(parts):
-    """The URL's requisition is case-insensitive within its Workday tenant."""
-    return json.dumps([*parts[:-1], parts[-1].upper()], separators=(',', ':'))
-
-
-def legacy_shared_key(key):
-    """Recover the key used before shared Workday hosts carried a tenant."""
-    parts = json.loads(key) if key else []
-    if len(parts) == 4 and parts[1] == 'workday' and SHARED_HOST.fullmatch(parts[0]):
-        return json.dumps([*parts[:2], parts[-1]], separators=(',', ':'))
-    return None
+from .posting_keys import (job_key, legacy_shared_key, requisition_key,
+                           workday_endpoint as endpoint, workday_official_key as official_key)
 
 
 def migrate_shared_keys(c):
     """Scope stored discovery and application keys using their original URLs."""
-    from .job_match import job_key
 
     marker = 'workday-shared-tenant-keys-v1'
     if c.execute('SELECT 1 FROM schema_migrations WHERE name=?', (marker,)).fetchone():
@@ -116,58 +98,6 @@ def initialize(c):
     ''')
 
 
-def endpoint(url):
-    """Derive an HTTPS endpoint on an exact Workday-owned tenant host.
-
-    Locale, source parameters and /apply tails are display/navigation details.
-    Posting suffixes are preserved. Never follow a source-provided redirect.
-    """
-    try:
-        p = urlsplit(url)
-        if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
-                or len(url) > 4096 or any(ord(ch) <= 32 for ch in url)):
-            return None
-        host = (p.hostname or '').lower()
-        match = re.fullmatch(r'([a-z0-9][a-z0-9-]*)\.wd\d+\.myworkdayjobs\.com', host)
-        shared = SHARED_SITE.match(p.path) if SHARED_HOST.fullmatch(host) else None
-        parts = p.path.strip('/').split('/')
-        if shared:
-            tenant, site = shared.groups()
-            path = p.path[shared.end():].split('/')[:2]
-            public_path = f'/recruiting/{tenant}/{site}/job/'
-            official_host = f'{tenant}.{host.split(".")[0]}.myworkdayjobs.com'
-        elif match:
-            tenant = match[1]
-            if parts and re.fullmatch(r'[a-z]{2}-[A-Z]{2}', parts[0]):
-                parts = parts[1:]
-            if len(parts) < 4 or parts[1] != 'job':
-                return None
-            site, path = parts[0], parts[2:4]
-            public_path = f'/{site}/job/'
-            official_host = host
-        else:
-            return None
-        if len(path) != 2 or not all(re.fullmatch(r'[A-Za-z0-9_-]+', part) for part in (tenant, site)):
-            return None
-        decoded = [unquote(part) for part in path]
-        if any(not part or part in ('.', '..') or '/' in part or '\\' in part
-               or any(ord(ch) < 32 for ch in part) for part in decoded):
-            return None
-        from .job_match import job_key
-        raw = job_key(url)
-        if not raw:
-            return None
-        cxs = f'https://{host}/wday/cxs/{tenant}/{site}/job/' + '/'.join(quote(part, safe='-_,') for part in decoded)
-        return dict(raw_key=raw, tenant_host=official_host, tenant=tenant,
-                    url=f'https://{host}{public_path}' + '/'.join(path), cxs_url=cxs)
-    except (TypeError, ValueError):
-        return None
-
-
-def official_key(target, req):
-    return json.dumps([target['tenant_host'], 'workday', '@official', target['tenant'], req], separators=(',', ':'))
-
-
 async def fetch(client, target):
     async with client.stream('GET', target['cxs_url'], follow_redirects=False, timeout=10,
                              headers={'Accept': 'application/json'}) as response:
@@ -226,7 +156,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
     now = time.time()
     with store.connect() as c:
         if known is None:
-            from .identity import posting_urls
+            from .posting_candidates import posting_urls
             known = posting_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM workday_posting_checks')}
         bound = dict(c.execute('SELECT raw_key,canonical_key FROM workday_postings'))
@@ -307,7 +237,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 failed += 1
             c.execute('INSERT OR REPLACE INTO workday_posting_checks VALUES(?,?,?)',
                       (target['cxs_url'], now, error or 'verified'))
-        from .job_duplicates import reconcile_postings
+        from .application_records import reconcile_postings
         keys = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM workday_postings')}
         merged = reconcile_postings(c, keys)
     return dict(checked=len(results) + limited, verified=verified, unavailable=failed, conflicts=conflicts,

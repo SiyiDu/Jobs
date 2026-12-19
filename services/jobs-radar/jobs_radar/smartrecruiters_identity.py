@@ -16,7 +16,7 @@ def initialize(c):
 
 
 def target(url):
-    from .job_match import job_key
+    from .posting_keys import job_key
     key = job_key(url)
     parts = json.loads(key) if key else []
     if len(parts) != 4 or parts[:2] != ['jobs.smartrecruiters.com', 'smartrecruiters']:

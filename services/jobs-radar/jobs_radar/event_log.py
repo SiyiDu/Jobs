@@ -8,7 +8,7 @@ import threading
 import time
 
 from .diagnostic_evidence import evidence, trace as validate_trace, decision as validate_decision, explain, evict_event
-from .store import encoded
+from .database import encoded
 from .job_match import job_key
 
 RETENTION_DAYS = 30

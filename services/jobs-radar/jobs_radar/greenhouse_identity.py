@@ -6,7 +6,7 @@ import re
 import time
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from .job_match import TRACKING, job_key
+from .posting_keys import TRACKING, job_key
 
 
 HOST = 'job-boards.greenhouse.io'

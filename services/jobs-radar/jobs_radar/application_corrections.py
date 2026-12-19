@@ -43,11 +43,11 @@ def scoped_posting_key(c, url):
     """A provider's posting route or an already verified alias, without URL hints."""
     from .cross_platform_identity import endpoint as cross_platform_endpoint
     from .dover_identity import disputed
-    from .job_match import job_key
+    from .posting_keys import job_key
     from .public_job_url import public_job_url
     from .public_posting_identity import target
     from .verified_postings import canonical_key
-    from .workday_identity import endpoint as workday_endpoint
+    from .posting_keys import workday_endpoint
 
     if not isinstance(url, str):
         return None
@@ -90,7 +90,7 @@ def check_bound_attempt(c, app, source, old_url, source_url, observed):
 def confirm(c, app, value):
     from .application_records import write_state
     from .comeet_identity import bind, posting as comeet_posting
-    from .job_match import job_key
+    from .posting_keys import job_key
     from .submission_events import observed_timestamp
     if not isinstance(value, dict) or set(value) != {
         'job_id', 'expected_job_version', 'source_url', 'reference', 'observed_at'

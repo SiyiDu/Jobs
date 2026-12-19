@@ -27,7 +27,7 @@ import httpx
 from .luna_screening import MODEL, ScreeningError, api_key, failure_summary, request_output
 from . import company_directions, h1b_records, posting_requirements, role_scope, title_families, title_levels
 from .role_families import DESCRIPTIONS, FAMILIES
-from .workday_identity import endpoint as workday_endpoint
+from .posting_keys import workday_endpoint
 
 LOCK = 'job-details'
 MAX_POSTING = 30_000

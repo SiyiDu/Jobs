@@ -267,11 +267,12 @@ def test_batch_projects_urls_once_and_never_queries_each_key(tmp_path, monkeypat
     urls = [f'https://jobs.ashbyhq.com/acme/{uuid.UUID(int=i)}' for i in range(1, 101)]
     urls += [ATS.replace(NUMBER, str(i)) for i in range(1, 101)]
     calls = []
-    original = identity.observed_urls
+    from jobs_radar import posting_candidates
+    original = posting_candidates.observed_urls
     def count(c):
         calls.append(True)
         return original(c)
-    monkeypatch.setattr(identity, 'observed_urls', count)
+    monkeypatch.setattr(posting_candidates, 'observed_urls', count)
     statements = []
     import sqlite3
     connect = sqlite3.connect

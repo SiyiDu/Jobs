@@ -1,81 +1,11 @@
-"""The extension's ATS matching rules, with mandatory host/company scope.
-
-job_match_rules.json is also bundled into the extension. Database job IDs stay
-unchanged: this key is only for connecting application records to source URLs.
-"""
+"""Resolve URL keys against known postings and application evidence."""
 import json
 import re
-from functools import lru_cache
-from pathlib import Path
-from urllib.parse import urlsplit, parse_qs, parse_qsl, urlencode
+from urllib.parse import urlsplit, parse_qsl
+
+from .posting_keys import TRACKING, job_key, normalized_host, legacy_shared_key
 from .verified_postings import canonical_key
-from .workday_identity import SHARED_HOST, SHARED_SITE, legacy_shared_key, requisition_key
 
-RULES = json.loads(Path(__file__).with_name('job_match_rules.json').read_text())
-# Marketing/referral parameters never identify a posting. Everything else in an
-# unrecognised URL's query is kept, because some sites identify jobs only there.
-TRACKING = re.compile(r'^(?:utm_.*|gh_src|gclid|fbclid|msclkid|mc_[ce]id|_ga|lever-(?:source|origin).*|ref|refid|referrer|source|src|trk)$', re.I)
-
-
-def normalized_host(host):
-    host = host.lower()
-    if host.startswith('www.'): host = host[4:]
-    if host == 'comeet.co': return 'comeet.com'
-    return 'job-boards.greenhouse.io' if host == 'boards.greenhouse.io' else host
-
-
-@lru_cache(maxsize=2048)
-def _host_rules(host):
-    """Cache public hosts only, never page URLs, queries or application data."""
-    return tuple(rule for rule in RULES if re.search(rule['host'], host))
-
-
-def job_key(url, *, preserve_workday_case=False):
-    try:
-        p = urlsplit(url)
-        if p.scheme not in {'http','https'} or not p.hostname or p.username or p.password:
-            return None
-        host = normalized_host(p.hostname)
-        query = parse_qs(p.query)
-        for rule in _host_rules(host):
-            if 'path' in rule and not re.search(rule['path'],p.path,re.I): continue
-            parts = []
-            if rule['name'] == 'greenhouse':
-                if '/embed' in p.path:
-                    parts = [query.get('for',[''])[0],query.get('token',[''])[0]]
-                    # Some public feeds link to the embed endpoint without a
-                    # company. Preserve that posting, but never invent a tenant
-                    # or merge it with a scoped posting on the number alone.
-                    if not parts[0] and parts[1] and re.fullmatch(r'/embed/job_app/?', p.path):
-                        return json.dumps([host,'greenhouse_embed',parts[1]],separators=(',',':'),ensure_ascii=False)
-                else:
-                    m = re.search(r'^/([^/]+)/jobs/([^/]+)',p.path)
-                    parts = list(m.groups()) if m else []
-            elif 'query' in rule:
-                parts = [next((query[k][0] for k in keys if query.get(k)), '') for keys in rule['query']]
-            if (not parts or not all(parts)) and 'pattern' in rule:
-                m = re.search(rule['pattern'],p.path)
-                parts = list(m.groups()) if m else []
-            if 'partPattern' in rule and any(not re.fullmatch(rule['partPattern'], part) for part in parts): continue
-            if parts and all(parts):
-                if rule['name'] == 'workday':
-                    if SHARED_HOST.fullmatch(host):
-                        scope = SHARED_SITE.match(p.path)
-                        if not scope:
-                            return None
-                        parts.insert(0, scope[1])
-                    if not preserve_workday_case:
-                        return requisition_key([host, 'workday', *parts])
-                if rule.get('lowercaseParts'):
-                    parts = [part.lower() for part in parts]
-                return json.dumps([host,rule['name'],*parts],separators=(',',':'),ensure_ascii=False)
-            # A generic identifier rule (for example gh_jid on any careers site)
-            # does not own its host: without the identifier, keep looking.
-            if not rule.get('fallthrough'): return None
-        pairs = sorted((k,v) for k,v in parse_qsl(p.query,keep_blank_values=True) if not TRACKING.match(k))
-        return json.dumps([host,'exact',p.path.rstrip('/') or '/',urlencode(pairs),p.fragment],separators=(',',':'),ensure_ascii=False)
-    except (ValueError,TypeError):
-        return None
 
 def posting_key(url, c=None):
     """Server posting identity, including explicitly reviewed official aliases."""
@@ -260,30 +190,3 @@ def resolve(c, url, hint=None):
     for key in {posting_key(u, c) for u in urls}:
         group.update(posting_ids(c, key))
     return sorted(group or {target}), 'hint'
-
-
-def link_legacy_avature_keys(c):
-    """Retain exact URL identities already used by the board and submit guards."""
-    import hashlib
-    import time
-    from urllib.parse import urlunsplit
-    from .job_duplicates import consolidate
-    migration = 'mantech-avature-urls-v1'
-    if c.execute('SELECT 1 FROM schema_migrations WHERE name=?',(migration,)).fetchone():
-        return
-    prefix = '["careers.mantech.com","exact",%'
-    keys = c.execute('SELECT job_key FROM jobs WHERE job_key LIKE ? UNION SELECT job_key FROM applications WHERE job_key LIKE ?', (prefix,prefix)).fetchall()
-    changed = set()
-    for raw, in keys:
-        parts = json.loads(raw)
-        if len(parts) != 5: continue
-        host, _, path, query, fragment = parts
-        url = urlunsplit(('https', host, path, query, fragment))
-        key = job_key(url)
-        if not key or json.loads(key)[1] != 'avature': continue
-        digest = hashlib.sha256((raw + key).encode()).hexdigest()
-        c.execute('INSERT OR IGNORE INTO official_posting_aliases VALUES(?,?,?,?,?)',(raw,key,url,digest,time.time()))
-        changed.add(key)
-    if changed:
-        consolidate(c,False,keys=changed)
-    c.execute('INSERT INTO schema_migrations VALUES(?,?,?)',(migration,time.time(),json.dumps({'postings':len(changed)})))

@@ -6,7 +6,7 @@ import re
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from . import greenhouse_identity as gh, phenom_identity
-from .job_match import job_key, TRACKING
+from .posting_keys import job_key, TRACKING
 
 
 GUID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
@@ -33,6 +33,58 @@ def variant(parts):
             return host, route[1]
     if kind == 'smartrecruiters' and len(parts) == 4 and re.fullmatch(r'[a-zA-Z0-9_-]+', parts[2]):
         return host, parts[2].lower(), parts[3]
+
+
+def observed_urls(c):
+    """Project URLs before grouping; SQLite GROUP BY spills whole feed payloads.
+
+    Legacy observations contain long descriptions. Sorting those JSON values
+    exhausts the collector's bounded /tmp even though the URL set is small.
+    """
+    result = {}
+    for url, seen in c.execute("""SELECT json_extract(payload,'$.apply_url'),first_seen FROM observations
+                                WHERE json_extract(payload,'$.apply_url') IS NOT NULL"""):
+        if url:
+            result[url] = min(seen, result.get(url, seen))
+    return result
+
+
+def posting_urls(c):
+    """One inventory for discovery and application-first matching.
+
+    Only public ATS targets can be constructed from a receipt. An untrusted
+    link in a record must never turn into a new arbitrary network request.
+    """
+    from . import dover_identity as dover
+    result = observed_urls(c)
+    for raw, url, seen in c.execute("""SELECT job_key,json_extract(record,'$.jobLink'),updated
+            FROM applications WHERE record IS NOT NULL AND coalesce(deleted,0)=0"""):
+        # A record can be keyed by the ATS while its public link has already
+        # changed to a branded site, or vice versa.
+        linked = job_key(url)
+        for key in {raw, linked} - {None}:
+            try:
+                parts = json.loads(key)
+            except ValueError:
+                continue
+            if not isinstance(parts, list) or len(parts) < 3 or not all(isinstance(p, str) for p in parts):
+                continue
+            if scoped := gh.scoped(parts):
+                result.setdefault(scoped, seen)
+            elif site := jobvite(parts):
+                result.setdefault('https://jobs.jobvite.com' + site[0], seen)
+            elif len(parts) == 3 and parts[1] == 'icims' and parts[0].endswith('.icims.com') and parts[2].isdecimal():
+                result.setdefault(f'https://{parts[0]}/jobs/{parts[2]}/job', seen)
+            elif len(parts) == 3 and parts[1] in ('gh_jid', 'greenhouse_custom') and parts[2].isdecimal():
+                public = url if key == linked and gh.https_page(url) else f'https://{parts[0]}/?gh_jid={parts[2]}'
+                result.setdefault(public, seen)
+        if not linked:
+            continue
+        host = urlsplit(url).hostname
+        if (dover.route(url) or gh.unscoped(url) or variant(json.loads(linked))
+                or host == 'jobs.apple.com' or host.endswith(('.myworkdayjobs.com', '.myworkdaysite.com'))):
+            result.setdefault(url, seen)
+    return result
 
 
 def candidates(known, bound, selected=None, *, workday=None):

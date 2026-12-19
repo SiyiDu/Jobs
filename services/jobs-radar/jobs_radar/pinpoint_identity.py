@@ -3,7 +3,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .job_match import job_key
+from .posting_keys import job_key
 
 UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 LOCALE = r'[a-z]{2}(?:-[A-Za-z]{2})?'

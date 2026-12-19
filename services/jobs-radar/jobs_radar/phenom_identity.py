@@ -3,9 +3,8 @@ import json
 import re
 from urllib.parse import parse_qsl
 
-from . import workday_identity
 from .greenhouse_identity import https_page
-from .job_match import job_key, TRACKING
+from .posting_keys import job_key, TRACKING, workday_endpoint, workday_official_key
 
 
 BOARD = re.compile(r'(?:careers|jobs)\.([a-z0-9][a-z0-9-]{0,62})\.com')
@@ -69,10 +68,10 @@ def evidence(page, data, request, url):
     link = https_page(job.get('applyUrl'))
     if (not link or link.query or not link.hostname.endswith('.myworkdayjobs.com')
             or not re.fullmatch(r'/(?:[a-z]{2}-[A-Z]{2}/)?[A-Za-z0-9_-]+/job/[^/]+/[^/]+/apply/?', link.path)
-            or not (target := workday_identity.endpoint(link.geturl()))
+            or not (target := workday_endpoint(link.geturl()))
             or target['tenant'] != request['tenant']):
         raise ValueError('phenom_apply_mismatch')
     # The caller checks this exact pair in workday_postings in the write
     # transaction. A matching number or sequence alone cannot bind a board.
     keys = {request['raw_key'], job_key(url), job_key(detail.geturl())}
-    return workday_identity.official_key(target, req), target['raw_key'], keys
+    return workday_official_key(target, req), target['raw_key'], keys

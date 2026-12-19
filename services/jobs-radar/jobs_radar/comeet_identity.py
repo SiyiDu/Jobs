@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 
 def posting(url):
-    from .job_match import job_key
+    from .posting_keys import job_key
     key = job_key(url)
     parts = json.loads(key) if key else []
     return key if len(parts) == 4 and parts[:2] == ['comeet.com', 'comeet'] else None
@@ -85,7 +85,7 @@ def source_variant(key, bindings):
 
 def source_variants(c, bindings=None):
     """Every stored variant, for the one-time consolidation migration only."""
-    from .job_match import job_key
+    from .posting_keys import job_key
     bindings = source_bindings(c) if bindings is None else bindings
     if not bindings:
         return {}
@@ -99,7 +99,7 @@ def source_variants(c, bindings=None):
 
 def remember_source_variant(c, url):
     """Retain encountered keys so a previous tab's submit guard stays related."""
-    from .job_match import job_key
+    from .posting_keys import job_key
     remember_source_key(c, job_key(url))
 
 
@@ -135,7 +135,7 @@ def migrate_source_variants(c):
 
 def observe(c, url, source_url):
     """Unknown hubs stay external; an optional association must not lose a receipt."""
-    from .job_match import job_key
+    from .posting_keys import job_key
     key = posting(url)
     if not key or not isinstance(source_url, str):
         return
@@ -148,7 +148,7 @@ def observe(c, url, source_url):
 
 
 def bind(c, url, source_url, *, evidence):
-    from .job_match import job_key
+    from .posting_keys import job_key
     from .public_job_url import public_job_url
     key = posting(url)
     if not key or not isinstance(source_url, str):

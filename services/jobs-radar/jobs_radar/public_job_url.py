@@ -6,7 +6,7 @@ depend on private parameters cannot be retained as diagnostic job URLs.
 import re
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
-from .job_match import job_key
+from .posting_keys import job_key
 
 SENSITIVE = re.compile(r'token|session|^sid$|auth|^code$|^(?:api[-_]?)?key$|^sig(?:nature)?$|pass(?:word|code)?$|e-?mail|^nonce$|^state$|ticket|jwt|otp|phone|secret|credential', re.I)
 

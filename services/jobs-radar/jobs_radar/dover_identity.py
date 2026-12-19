@@ -3,7 +3,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .job_match import job_key
+from .posting_keys import job_key
 
 
 HOST = 'jobs.dover.com'

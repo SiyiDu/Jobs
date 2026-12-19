@@ -54,7 +54,7 @@ def test_requisition_case_survives_reingest_restart_and_receipt_replay(tmp_path,
     sync.pair(device, EXTENSION_ID)
     event = {**receipt('ats_confirmation'), 'job_url': applied}
     # Reproduce the two independent rows written by the previous version.
-    with patch('jobs_radar.job_match.requisition_key', lambda parts: json.dumps(parts, separators=(',', ':'))):
+    with patch('jobs_radar.posting_keys.requisition_key', lambda parts: json.dumps(parts, separators=(',', ':'))):
         if receipt_first:
             original = sync.receive(device, event)
         add(store, [listed, *others])
@@ -88,7 +88,7 @@ def test_case_migration_reuses_verified_cxs_identity(tmp_path):
     db = tmp_path / 'jobs.sqlite'
     store = Store(db)
     page = url(req='aBc12-2')
-    with patch('jobs_radar.job_match.requisition_key', lambda parts: json.dumps(parts, separators=(',', ':'))):
+    with patch('jobs_radar.posting_keys.requisition_key', lambda parts: json.dumps(parts, separators=(',', ':'))):
         add(store, [page])
         assert run(store)['verified'] == 1
         with store.connect(True) as c:

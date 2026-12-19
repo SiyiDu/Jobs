@@ -1,5 +1,4 @@
 """Same-origin private browser access; no application data on public routes."""
-import asyncio
 import hashlib
 import json
 import ipaddress
@@ -8,7 +7,7 @@ import secrets
 import time
 from pathlib import Path
 from functools import wraps
-from .async_work import WriteBehind, run_lookup, run_outside, run_read, run_sync, worker
+from .async_work import run_read, run_sync, worker
 
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from .board import Board
@@ -16,7 +15,6 @@ from .recruiting import Recruiting
 from .extension_sync import ExtensionSync
 from .profiles import Profiles
 from .management import Management
-from .answers import Answers
 from .http_routes import RouteAPI, RequestModel, json_response
 from typing import Any, Literal
 
@@ -94,11 +92,6 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     management = Management(store)
     from .application_progress import ApplicationProgress
     application_progress = application_progress if application_progress is not None else ApplicationProgress(store)
-    answers = Answers(store)
-    from .answer_jobs import AnswerJobs, AnswerQueueFull
-    answer_jobs = AnswerJobs(store, answers)
-    # Optional judgments share the SQLite writer, never the answer backlog.
-    judgments = WriteBehind()
     api = RouteAPI(server)
     from .event_log import Diagnostics, rejection
     diagnostics = Diagnostics(store)
@@ -133,10 +126,7 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     from .question_corpus import register_corpus_routes
     register_corpus_routes(api, store, management_access)
 
-    from .web_inputs import (ProgressReviewRequest, ProgressRequest, ApplicationRequest, StateRequest, PairRequest,
-        DeviceRequest, ResolveRequest, ReceiptRequest, AnswerJobRequest, BoardAction, QuestionTypeRequest)
-    from .application_records import ApplicationRecords
-    records = ApplicationRecords(store)
+    from .web_inputs import StateRequest, BoardAction
     from .profile_routes import register_profile_routes
     register_profile_routes(api, profiles, management_access)
     register_profile_routes(api, profiles, profile_access, prefix='/api/extension/profiles')
@@ -145,21 +135,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
     from .client_protocol import register_retired_routes, upgrade_required
     register_retired_routes(api, management_access)
 
-    @api.route('/api/manage/applications', ['GET', 'POST'], management_access, ApplicationRequest)
-    def management_applications(request, payload, principal):
-        if request.method == 'GET':
-            return records.list()
-        return records.mutate([change.model_dump(exclude_none=True) for change in payload.changes], payload.idempotency_key)
-
-    @api.route('/api/manage/progress', ['GET', 'POST'], management_access, ProgressRequest, max_bytes=8000)
-    def management_progress(request, payload, principal):
-        if request.method == 'GET':
-            return application_progress.list(application_id=request.query_params.get('application_id'))
-        return application_progress.update(**payload.model_dump(exclude_unset=True), source='web-owner')
-
-    @api.route('/api/manage/progress-review', ['POST'], management_access, ProgressReviewRequest, max_bytes=2000)
-    def management_progress_review(request, payload, principal):
-        return application_progress.resolve_review(**payload.model_dump())
+    from .application_routes import register_application_routes
+    register_application_routes(api, store, application_progress, management_access)
 
     from .browser_control import BrowserControl, MAX_BODY, enabled as control_enabled, observable as control_observable
     if control_observable():
@@ -179,61 +156,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
                     return json_response({'error': str(error), 'diagnostic': error.diagnostic}, 400)
                 raise
 
-    # Which supported question each field asks, for the extension's own Profile
-    # answers. Only employer questions travel; the judgment is shared by all Profiles.
-    # The server switch selects single-round or two-round recognition per request.
-    from . import question_tree, question_types
-    from .luna_screening import ScreeningError
-
-    def question_types_failed(error):
-        if isinstance(error, ScreeningError):
-            return json_response({'error': 'question_types_unavailable'}, 502)
-
-    # A judgment remembered earlier is read. A new one waits on the provider
-    # with its own workers and is remembered behind the reply.
-    @api.route('/api/manage/question-types', ['POST'], management_access, QuestionTypeRequest, max_bytes=1024*1024,
-               error_response=question_types_failed, worker_for=lambda _: run_read)
-    async def management_question_types(request, payload, principal):
-        from .answer_timing import replying
-        fields = question_types.fields_input(payload.model_dump())
-        types = await run_read(question_tree.known_active, store, fields)
-        if types is None:
-            types = await replying(judgments, question_tree.recognize_active, store, fields)
-        return {'types': types}
-
-    # Optional display text cannot occupy an answer slot or hold up a write.
-    from . import question_translation
-    from .web_inputs import ReviewTranslationRequest
-    translation_slots = asyncio.Semaphore(4)
-    translation_writes = WriteBehind()
-
-    @api.route('/api/manage/answer/translations', ['POST'], management_access, ReviewTranslationRequest,
-               max_bytes=16000, worker_for=lambda _: run_read)
-    async def review_translations(request, payload, principal):
-        job = await answer_jobs.status_async(payload.requestId)
-        try:
-            async with asyncio.timeout(16), translation_slots:
-                return {'translations': await question_translation.for_review(store, job, payload, translation_writes)}
-        except TimeoutError:
-            return {'translations': {}}
-
-    # Large native selects carry their complete offered choices, alongside the
-    # bounded form context. The generic 120 KB limit rejects valid answer batches
-    # before a task exists (and therefore before any model work can start).
-    # Starting a task and asking for its state only read: they keep answering
-    # while a writer holds the database.
-    @api.route('/api/manage/answer/jobs', ['GET', 'POST'], management_access, AnswerJobRequest, max_bytes=2*1024*1024,
-               worker_for=lambda _: run_read)
-    async def management_answer_jobs(request, payload, principal):
-        if request.method == 'GET':
-            return await answer_jobs.status_async(request.query_params.get('id', ''))
-        try:
-            wait = 4 if request.headers.get('prefer') == 'wait=4' else 0
-            on_demand = payload.answerProtocol == 4 and request.headers.get('x-jobs-translations') == 'on-demand'
-            result = await answer_jobs.start_async(payload.model_dump(exclude_none=True), wait=wait, translate_on_review=on_demand)
-            return json_response(result, 200 if wait and result['state'] != 'pending' else 202)
-        except AnswerQueueFull as error:
-            return json_response({'error':str(error), 'code':'answer_queue_full', 'retryable':True}, 503)
+    from .answer_routes import register_answer_routes
+    register_answer_routes(api, store, management_access)
 
     def state_worker(request):
         if request.method == 'GET' and request.query_params.get('applications') == '0':
@@ -279,35 +203,8 @@ def attach_web(server, store, origin, *, board=None, recruiting=None, applicatio
         auth = request.headers.get('authorization', '')
         return extension.authenticate(auth[7:] if auth.startswith('Bearer ') else '')
 
-    from .job_title_routes import register_job_title_routes
-    register_job_title_routes(api,store,receipt_access)
-
-    @api.route('/api/extension/connect', ['POST'], owner_write, PairRequest, max_bytes=1000)
-    def extension_connect(request, payload, principal):
-        paired = extension.pair(payload.device_id, payload.extension_id)
-        if payload.profiles:
-            paired['profile_token'] = profiles.grant(payload.device_id)
-        return paired
-
-    @api.route('/api/extension/events', ['POST'], receipt_access, ReceiptRequest, max_bytes=8000)
-    def extension_event(request, payload, device):
-        return extension.receive(device, payload.model_dump(exclude_none=True))
-
-    # Which job a page belongs to is read. A posting the service has to look
-    # up outside, or a page with something new to record, takes its own turn.
-    @api.route('/api/extension/resolve', ['POST'], receipt_access, ResolveRequest, max_bytes=4000,
-               worker_for=lambda _: run_lookup)
-    async def extension_resolve(request, payload, device):
-        from .smartrecruiters_identity import ensure, target
-        if target(payload.url):
-            await run_outside(ensure, store, payload.url)
-        body = payload.model_dump(exclude_none=True)
-        found = await run_lookup(extension.resolve, body, reading=True)
-        return found if found is not None else await run_sync(extension.resolve, body)
-
-    @api.route('/api/extension/disconnect', ['POST'], owner_write, DeviceRequest, max_bytes=1000)
-    def extension_disconnect(request, payload, principal):
-        return extension.disconnect(payload.device_id)
+    from .extension_routes import register_extension_routes
+    register_extension_routes(api, store, extension, profiles, owner_write, receipt_access)
 
     @server.custom_route('/api/extension/status',methods=['GET'])
     @worker

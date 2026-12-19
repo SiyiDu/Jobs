@@ -318,6 +318,20 @@ def upsert(c,row,*,migration=False,submission_status=None,receipt_proof=None):
     return record(c.execute('SELECT * FROM applications WHERE application_id=?',(aid,)).fetchone())
 
 
+def reconcile_postings(c, keys):
+    """Move sources, then attach eligible outside receipts to unique owners."""
+    from .job_duplicates import consolidate
+    from .verified_postings import canonical_map
+    mapping = canonical_map(c) if keys else {}
+    index = job_index(c, keys=keys, mapping=mapping)
+    report = consolidate(c, False, index=index)
+    archived = {alias for row in report['details'] if not row['reason'] for alias in row['aliases']}
+    unique = {key: current for key, ids in index.items() if len(current := ids - archived) == 1}
+    if unique:
+        reconcile(c, index=unique, mapping=mapping)
+    return report
+
+
 def reconcile(c,job_ids=None,*,index=None,mapping=None):
     """Attach records and reuse their outcome across verified source identities."""
     changed=0

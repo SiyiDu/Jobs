@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit, urljoin
 import httpx
 
 from . import dover_identity, greenhouse_identity, phenom_identity, pinpoint_identity, posting_candidates, workable_identity
-from .job_match import job_key
+from .posting_keys import job_key
 
 
 def initialize(c):
@@ -366,7 +366,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
     now = time.time()
     with store.connect() as c:
         if known is None:
-            from .identity import posting_urls
+            from .posting_candidates import posting_urls
             known = posting_urls(c)
         checks = {r['url']: dict(r) for r in c.execute('SELECT * FROM public_posting_checks')}
         bound = dict(c.execute('SELECT raw_key,canonical_key FROM official_posting_aliases'))
@@ -496,7 +496,7 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                 error = 'identity_conflict'
             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
                       (endpoint, now, error or ('verified' if evidence else 'unavailable')))
-        from .job_duplicates import reconcile_postings
+        from .application_records import reconcile_postings
         roots = {r[0] for r in c.execute('SELECT DISTINCT canonical_key FROM official_posting_aliases')}
         keys = changed | {key for key in roots
                 if dover_identity.official(key) or greenhouse_identity.official(key)

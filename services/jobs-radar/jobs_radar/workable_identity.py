@@ -5,7 +5,7 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-from .job_match import job_key
+from .posting_keys import job_key
 
 
 HOST = 'apply.workable.com'

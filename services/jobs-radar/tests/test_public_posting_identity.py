@@ -324,7 +324,7 @@ def test_collection_reconciles_public_posting_aliases(tmp_path, monkeypatch):
 
 
 def test_url_inventory_preserves_oldest_date_without_sorting_large_payloads():
-    from jobs_radar.identity import observed_urls
+    from jobs_radar.posting_candidates import observed_urls
     with sqlite3.connect(':memory:') as c:
         c.execute('CREATE TABLE observations(payload TEXT,first_seen REAL)')
         c.executemany('INSERT INTO observations VALUES(?,?)', [
