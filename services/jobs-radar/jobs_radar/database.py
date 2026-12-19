@@ -33,6 +33,7 @@ def initialize(store):
         CREATE INDEX IF NOT EXISTS search_active_jobs ON search_index(active,visible,job_id);
         CREATE TABLE IF NOT EXISTS snapshots(stream TEXT,source_id TEXT,hash TEXT,observed_at REAL,payload TEXT,
             PRIMARY KEY(stream,source_id,hash));
+        CREATE TABLE IF NOT EXISTS source_screening(stream TEXT PRIMARY KEY,policy TEXT,completed REAL);
         CREATE TABLE IF NOT EXISTS source_health(stream TEXT PRIMARY KEY,last_attempt REAL,last_success REAL,
             count INTEGER,error TEXT,run_id TEXT);
         CREATE TABLE IF NOT EXISTS applications(job_id TEXT PRIMARY KEY,status TEXT,version INTEGER DEFAULT 0,

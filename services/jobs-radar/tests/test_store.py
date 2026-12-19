@@ -166,3 +166,29 @@ def test_a_link_to_a_company_job_board_keeps_the_rest_of_its_snapshot(tmp_path):
         with s.connect() as c:
             jobs = {r['identity']: r['id'] for r in c.execute('SELECT identity,id FROM jobs')}
     assert len(jobs) == 2 and 'simplify:board-only' in jobs
+
+
+def test_repeat_collection_only_rescreens_affected_jobs(tmp_path, monkeypatch):
+    from jobs_radar import screening, application_records
+    from jobs_radar.screening_policy import POLICY
+    s = Store(tmp_path / "scoped.sqlite")
+    stream = "simplify:newgrad"
+    a = observation()
+    b = dict(observation(url="https://example.org/other"), source_id="second")
+    calls = []
+    for module, name in [(screening, "screen_titles"), (application_records, "reconcile")]:
+        original = getattr(module, name)
+        def spy(connection, selected, *args, fn=original, **kwargs):
+            calls.append((fn.__name__, len(selected)))
+            return fn(connection, selected, *args, **kwargs)
+        monkeypatch.setattr(module, name, spy)
+    changed = dict(b, title="New title")
+    for index, (rows, count) in enumerate([([a,b],2), ([a,b],0), ([a,changed],1), ([a],1), ([a,changed],1)]):
+        calls.clear()
+        s.ingest(stream, rows, str(index), scoped_only=True)
+        assert calls == ([("screen_titles", count), ("reconcile", count)] if count else []), index
+    with s.connect(True) as c:
+        c.execute("UPDATE source_screening SET policy=?", (str(POLICY) + "-old",))
+    calls.clear()
+    s.ingest(stream, [a,changed], "new-policy", scoped_only=True)
+    assert calls[0] == ("screen_titles", 2)

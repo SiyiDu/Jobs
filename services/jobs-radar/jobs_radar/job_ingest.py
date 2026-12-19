@@ -20,12 +20,13 @@ def ingest(connect, stream, observations, run_id, *, scoped_only=False, redirect
     source_ids = json.dumps([str(row['source_id']) for row in observations])
     now = time.time()
     accepted = 0
-    accepted_ids = set()
+    affected = set()
     accepted_sources = set()
     with connect(True) as c:
         from .cross_platform_identity import apply_redirects, apply_reviewed
         from .comeet_identity import remember_source_key, remember_source_variant
         from .job_duplicates import preferred_job
+        from .screening_policy import POLICY
         from .verified_postings import canonical_map, canonical_key
         apply_reviewed(c, observations)
         apply_redirects(c, redirects)
@@ -42,8 +43,10 @@ def ingest(connect, stream, observations, run_id, *, scoped_only=False, redirect
         matches = job_index(c, mapping=mapping, keys=keys)
         # Resolve aliases before taking this snapshot. A duplicate ID later
         # in the feed must see the earlier row's corrected payload.
+        checkpoint = c.execute('SELECT policy,completed FROM source_screening WHERE stream=?', (stream,)).fetchone()
+        screened = checkpoint['completed'] if checkpoint and checkpoint['policy'] == POLICY else None
         prior = {row['source_id']: row for row in c.execute("""
-            SELECT o.source_id, o.payload, o.job_id, s.job_id AS indexed, j.identity
+            SELECT o.source_id, o.payload, o.job_id, s.job_id AS indexed, j.identity, o.present, j.job_key
               FROM observations o
               LEFT JOIN search_index s USING(stream,source_id)
               LEFT JOIN jobs j ON j.id=o.job_id
@@ -85,7 +88,10 @@ def ingest(connect, stream, observations, run_id, *, scoped_only=False, redirect
                     key = c.execute('SELECT identity FROM jobs WHERE id=?', (jid,)).fetchone()[0]
             if match_key:
                 matches.setdefault(match_key, set()).add(jid)
-            accepted_ids.add(jid)
+            if not previous or not previous['present'] or previous['job_key'] != match_key:
+                affected.add(jid)
+            if previous and previous['job_id'] != jid:
+                affected.add(previous['job_id'])
             c.execute("""INSERT INTO jobs(id,identity,first_seen,last_seen,job_key) VALUES(?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,job_key=excluded.job_key""", (jid, key, now, now, match_key))
             c.execute("""INSERT INTO application_links(job_id,job_key,updated) VALUES(?,?,?)
@@ -96,8 +102,9 @@ def ingest(connect, stream, observations, run_id, *, scoped_only=False, redirect
             if previous and previous['job_id'] == jid == previous['indexed'] and previous['payload'] == payload:
                 unchanged.add(str(source_id))
                 continue
+            affected.add(jid)
             unchanged.discard(str(source_id))
-            prior[str(source_id)] = dict(payload=payload, job_id=jid, indexed=jid, identity=key)
+            prior[str(source_id)] = dict(payload=payload, job_id=jid, indexed=jid, identity=key, present=1, job_key=match_key)
             c.execute("INSERT INTO observations VALUES(?,?,?,?,?,?,1) ON CONFLICT(stream,source_id) DO UPDATE SET job_id=excluded.job_id,payload=excluded.payload,last_seen=excluded.last_seen,present=1",
                       (stream, source_id, jid, payload, now, now))
             c.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?)", (stream, source_id, hashlib.sha256(payload.encode()).hexdigest(), now, payload))
@@ -113,12 +120,37 @@ def ingest(connect, stream, observations, run_id, *, scoped_only=False, redirect
             c.execute("""UPDATE observations SET last_seen=?,present=1 WHERE stream=?
                       AND source_id IN (SELECT value FROM json_each(?))""",
                       (now, stream, json.dumps(sorted(unchanged))))
-        c.execute('''UPDATE observations SET present=0 WHERE stream=? AND present=1
-            AND source_id NOT IN (SELECT value FROM json_each(?))''',(stream,json.dumps(sorted(accepted_sources))))
+        affected.update(row[0] for row in c.execute('''UPDATE observations SET present=0 WHERE stream=? AND present=1
+            AND source_id NOT IN (SELECT value FROM json_each(?)) RETURNING job_id''',
+            (stream, json.dumps(sorted(accepted_sources)))))
+        # Reappearing sources, changed aliases and explicit user updates matter
+        # even when the upstream JSON did not change. Read siblings by job id.
         if scoped_only:
             from .screening import screen_titles
-            screen_titles(c, accepted_ids, now)
-        from .application_records import reconcile
-        reconcile(c, accepted_ids, index=matches, mapping=mapping)
+            if screened is None:
+                affected.update(row[0] for row in c.execute(
+                    'SELECT job_id FROM observations WHERE stream=? AND present=1', (stream,)))
+            else:
+                affected.update(row[0] for row in c.execute('''
+                    SELECT o.job_id FROM observations o JOIN applications a ON a.job_id=o.job_id
+                    LEFT JOIN job_screening q ON q.job_id=o.job_id
+                    WHERE o.stream=? AND o.present=1 AND (a.updated>? OR q.reviewed_at>?)''',
+                    (stream, screened, screened)))
+            if affected:
+                screen_titles(c, affected, now)
+            c.execute('INSERT OR REPLACE INTO source_screening VALUES (?,?,?)', (stream, POLICY, now))
+        else:
+            c.execute('DELETE FROM source_screening WHERE stream=?', (stream,))
+        # A pending imported record or unresolved duplicate may now have a
+        # unique owner without a feed edit. Recheck these groups explicitly.
+        for ids in matches.values():
+            if len(ids) > 1:
+                affected.update(ids)
+        for row in c.execute("""SELECT job_key FROM applications
+                WHERE job_id GLOB 'external:*' OR job_id GLOB 'historical:*' """):
+            affected.update(matches.get(canonical_key(row[0], c, mapping=mapping), ()))
+        if affected:
+            from .application_records import reconcile
+            reconcile(c, affected, index=matches, mapping=mapping)
         c.execute("INSERT INTO source_health VALUES(?,?,?,?,?,?) ON CONFLICT(stream) DO UPDATE SET last_attempt=excluded.last_attempt,last_success=excluded.last_success,count=excluded.count,error=NULL,run_id=excluded.run_id", (stream, now, now, accepted, None, run_id))
     return accepted
