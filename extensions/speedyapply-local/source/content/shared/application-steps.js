@@ -107,21 +107,22 @@ async function waitForEntry(read, signal) {
 // Only the extension's automatic Apply click owns the target for this instant.
 // A button can be nested in the link. Keep the original click and its handlers,
 // including sites that open their own window or cancel the navigation.
-function clickEntry(node) {
+function clickEntry(node, press) {
+  const activate = press ? JobsPageActions.press : JobsPageActions.click;
   const link = node.closest("a[href]:not([download])");
   if (
     !link ||
     window !== window.top ||
     !["https:", "http:"].includes(link.protocol)
   )
-    return JobsPageActions.click(node);
+    return activate(node);
   const original = link.getAttribute("target");
   const target =
     original ?? document.querySelector("base[target]")?.getAttribute("target");
-  if (target?.toLowerCase() !== "_blank") return JobsPageActions.click(node);
+  if (target?.toLowerCase() !== "_blank") return activate(node);
   try {
     link.target = "_self";
-    return JobsPageActions.click(node);
+    return activate(node);
   } finally {
     if (link.target === "_self") {
       if (original === null) link.removeAttribute("target");
@@ -150,6 +151,17 @@ export async function jobsOpenApplication(
   ) {
     if (active()) setMessage(manualPhase);
     return;
+  }
+  if (entry.waitForLoad && document.readyState !== "complete") {
+    setMessage("waiting-application-entry");
+    await JobsDOMWait.until(
+      () => document.readyState === "complete" || !active(),
+      {
+        signal: ctx?.signal,
+        interval: 100,
+      },
+    );
+    if (!active() || jobsEntryStage(entry) !== entry) return;
   }
   const steps = entry.steps;
   const startedAt = Date.now();
@@ -191,7 +203,7 @@ export async function jobsOpenApplication(
         return;
       }
       if (!result.ok) {
-        setMessage(manualPhase || "entry-opened");
+        setMessage(manualPhase || "entry-claimed");
         return;
       }
       claimed = true;
@@ -208,9 +220,17 @@ export async function jobsOpenApplication(
       return;
     }
     setMessage("opening-application");
+    if (step.navigate?.(found.node) && window === window.top) {
+      if (!JobsPageActions.allowed() || !active()) return;
+      if (window.navigation?.navigate)
+        window.navigation.navigate(found.node.href);
+      else window.location.assign(found.node.href);
+      i = found.index;
+      continue;
+    }
     const clicked = manualPhase
       ? JobsPageActions.click(found.node)
-      : clickEntry(found.node);
+      : clickEntry(found.node, step.press);
     if (!clicked) return;
     i = found.index;
   }

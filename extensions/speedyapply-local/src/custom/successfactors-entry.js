@@ -60,6 +60,9 @@ function ordinaryOption(node) {
 }
 
 export const successFactorsApply = {
+  // The page binds Apply in its script and initializes the job ID separately.
+  // The raw talentcommunity URL can redirect back to the careers home page.
+  press: true,
   find: `.jobDisplayShell a.dialogApplyBtn[href], ${group} ${manual}`,
   match: (node) =>
     node.matches(manual)

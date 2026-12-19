@@ -51,7 +51,7 @@ function fixture(t, reason = "submitted") {
     policyViolations = [],
     removed = [];
   const tab = { id: 7, url },
-    app = { id: "app-1", fromJobs: true };
+    app = { id: "app-1", fromJobs: true, state: "finished" };
   const sender = {
     id: "extension",
     tab,
@@ -167,6 +167,7 @@ function fixture(t, reason = "submitted") {
       availability?.state ?? availability,
     );
     panelStatus = {
+      applicationId: app.id,
       url: tab.url,
       documentId: frame ? "frame-1" : sender.documentId,
       documentUrl: frame ? frameUrl : tab.url,
@@ -512,6 +513,7 @@ test("a Workable receipt survives a same-document URL change on either side of t
     });
     const tab = h.tabs.get(1);
     tab.url = start;
+    h.local["jobsApplicationRun:1"] = { state: "", fromJobs: true };
     let acknowledge;
     w.chrome = {
       runtime: {
@@ -572,10 +574,38 @@ test("a Workable receipt survives a same-document URL change on either side of t
       requests.length = 0;
       w.document.body.innerHTML = "<form></form>";
       tab.url = start;
+      h.local["jobsApplicationRun:1"] = { state: "", fromJobs: true };
       w.history.replaceState({}, "", start);
       w.dispatchEvent(new w.Event("jobs:locationchange"));
       await tick();
       assert.deepEqual(requests, [], "back to the form after saving");
     }
   }
+});
+
+test("concurrent close requests share one removal and a failed removal can retry", async (t) => {
+  const h = fixture(t);
+  let calls = 0;
+  h.context.chrome.tabs.remove = async () => {
+    if (++calls === 1) throw Error("temporary failure");
+  };
+  h.offer();
+  await tick();
+  assert.equal(calls, 1);
+  await Promise.all(
+    [1, 2].map(() => h.context.handleAutoClose(h.messages[0], h.sender)),
+  );
+  assert.equal(calls, 2);
+});
+
+test("a saved panel receipt cannot close an unfinished or replacement run", async (t) => {
+  const h = fixture(t);
+  h.app.state = "started";
+  h.offer();
+  await tick();
+  h.app.state = "finished";
+  h.app.id = "replacement";
+  h.w.dispatchEvent(new h.w.Event("focus"));
+  await tick();
+  assert.deepEqual(h.removed, []);
 });

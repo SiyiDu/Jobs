@@ -28,8 +28,27 @@ export function initializeWorkdayControls() {
     const visible = (node) =>
       !!node && JobsControlFields.create(node.ownerDocument).visible(node);
     const field = (node) => node.closest('[data-automation-id^="formField-"]');
-    const uploadSelector = '[data-automation-id="attachments-FileUpload"]';
-    const isUpload = (node) => !!node?.matches?.(uploadSelector);
+    const resumeUpload = '[data-automation-id="attachments-FileUpload"]';
+    const uploadInput =
+      'input[type="file"][data-automation-id="file-upload-input-ref"]';
+    const uploadTrigger = 'button[data-automation-id="select-files"]';
+    const uploadItem = '[data-automation-id="file-upload-item"]';
+    const uploadName = '[data-automation-id="file-upload-item-name"]';
+    const deleteUpload = '[data-automation-id="delete-file"]';
+    const uploadProgress = '[role="progressbar"]';
+    function supplementalUpload(node) {
+      if (!node?.matches?.(uploadInput)) return null;
+      const widget = node.closest(
+        '[data-automation-id$="-FileUpload"][aria-labelledby]',
+      );
+      if (!widget || widget.matches(resumeUpload)) return null;
+      const inputs = widget.querySelectorAll(uploadInput);
+      return inputs.length === 1 && widget.querySelector(uploadTrigger)
+        ? widget
+        : null;
+    }
+    const isUpload = (node) =>
+      !!node?.matches?.(resumeUpload) || !!supplementalUpload(node);
     const isPrompt = (node) =>
       !!node?.matches('input[data-uxi-widget-type="selectinput"]') &&
       !!node.closest('[data-automation-id="multiSelectContainer"]');
@@ -854,7 +873,7 @@ export function initializeWorkdayControls() {
         scope,
         ...scope.querySelectorAll(
           '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"],[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"],input[data-automation-id="company"],input[name="companyName"],' +
-            uploadSelector,
+            resumeUpload,
         ),
       ];
       for (const node of checkboxGroups) {
@@ -868,39 +887,99 @@ export function initializeWorkdayControls() {
               isMonth(node) ||
               isCheckboxGroup(node) ||
               isPaste(node) ||
-              isUpload(node),
+              node.matches?.(resumeUpload),
           ),
         ),
       ];
     }
+    const uploaded = (item) => visible(item.querySelector(deleteUpload));
+    const uploading = (widget) =>
+      [...widget.querySelectorAll(uploadProgress)].some(visible);
     function describeUpload(node) {
-      const input = node.querySelector('input[type="file"]');
-      const label = node.ownerDocument.getElementById(
-        node.getAttribute("aria-labelledby") || "",
+      const widget = supplementalUpload(node) || node;
+      const input =
+        widget === node ? widget.querySelector('input[type="file"]') : node;
+      const trigger = widget.querySelector(uploadTrigger);
+      const label = widget.ownerDocument.getElementById(
+        widget.getAttribute("aria-labelledby") || "",
       );
       const question = text(label?.textContent);
       // The native input is hidden, and a filename can appear before Workday
       // finishes the upload. Only a removable file row acknowledges it.
-      const attached = [
-        ...node.querySelectorAll(
-          '[data-automation-id="file-upload-item"] [data-automation-id="delete-file"]',
-        ),
-      ].some(visible);
+      const items = [...widget.querySelectorAll(uploadItem)].filter(visible);
+      const attached = items.some(uploaded);
+      const pending =
+        uploading(widget) ||
+        items.some((item) => !uploaded(item)) ||
+        (!attached && !!input?.files?.length);
+      const requiredDescription = trigger
+        ?.getAttribute("aria-describedby")
+        ?.split(/\s+/)
+        .some(
+          (id) =>
+            id.startsWith("required-description-") &&
+            !!widget.ownerDocument.getElementById(id),
+        );
       return {
         component: "workday-upload",
         type: "file",
         question,
-        group: input ? [input] : [],
+        group: [input, trigger].filter(Boolean),
+        visibleUpload: widget !== node && visible(widget) && visible(label),
         value: attached ? "[attached]" : "",
         required:
           input?.required === true ||
-          node.getAttribute("aria-required") === "true" ||
+          widget.getAttribute("aria-required") === "true" ||
+          trigger?.getAttribute("aria-required") === "true" ||
+          requiredDescription ||
           /\*\s*$/.test(question),
         requiredKnown: true,
-        invalid: fieldHasError(node),
+        invalid: fieldHasError(widget),
         readable: true,
         supported: false,
+        ...(pending ? { commitState: "unconfirmed" } : {}),
       };
+    }
+    function upload(node, run, { file, canProceed, signal }) {
+      const widget = supplementalUpload(node);
+      if (!widget) return run();
+      if (
+        !JobsPageActions.live(canProceed) ||
+        widget
+          .querySelector(uploadTrigger)
+          .matches(':disabled,[aria-disabled="true"]')
+      )
+        return { hold: "Attachment upload interrupted" };
+      const hadError = fieldHasError(widget);
+      if (!run()) return { hold: "Attachment upload interrupted" };
+      return JobsDOMWait.until(
+        () => {
+          if (
+            !JobsPageActions.live(canProceed) ||
+            !visible(widget) ||
+            (node.files?.length && node.files[0] !== file)
+          )
+            return { hold: "Attachment upload interrupted" };
+          const error = fieldHasError(widget);
+          if (error && !hadError) return { hold: "Attachment upload failed" };
+          if (error || uploading(widget)) return null;
+          const matchesFile = (item) =>
+            item.querySelector(uploadName)?.textContent?.trim() === file.name &&
+            uploaded(item);
+          const receipt = [...widget.querySelectorAll(uploadItem)].find(
+            matchesFile,
+          );
+          return receipt
+            ? {
+                attachmentCurrent: () =>
+                  widget.contains(receipt) && matchesFile(receipt),
+              }
+            : null;
+        },
+        { root: node.ownerDocument, timeout: 30000, signal },
+      ).then(
+        (outcome) => outcome || { hold: "Attachment upload not confirmed" },
+      );
     }
     function describe(node) {
       if (isUpload(node)) return describeUpload(node);
@@ -1470,6 +1549,7 @@ export function initializeWorkdayControls() {
     }
     JobsWorkdayControls = Object.freeze({
       facts,
+      upload,
       chooseFrom,
       listbox,
       isControl,

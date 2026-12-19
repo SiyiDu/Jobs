@@ -45,6 +45,7 @@ test("the shared panel status routes both terminal outcomes to the current top p
       }
     },
   });
+  h.local["jobsApplicationRun:1"] = { state: "", fromJobs: true };
   const url = h.tabs.get(1).url;
   const top = { ...h.page, url };
   const base = {

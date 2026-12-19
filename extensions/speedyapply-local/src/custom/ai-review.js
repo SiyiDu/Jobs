@@ -183,11 +183,20 @@ export function initializeAiReview() {
         return;
       const rows = own.rows();
       let changed = false;
-      for (const { node, item, fieldId, version } of batch) {
+      for (const { node, item, fieldId, version, summaryIndex } of batch) {
         const text = data.translations[fieldId];
+        if (!text || typeof text.questionZh !== "string" || !text.questionZh)
+          continue;
+        if (summaryIndex !== undefined) {
+          if (own.summary[summaryIndex] !== item) continue;
+          item.questionZh = text.questionZh;
+          if (typeof text.answerZh === "string") item.answerZh = text.answerZh;
+          if (typeof text.reasonZh === "string") item.reasonZh = text.reasonZh;
+          changed = true;
+          continue;
+        }
         if (
-          !validOptionsZh(text?.optionsZh) ||
-          typeof text.questionZh !== "string" ||
+          (text.optionsZh !== undefined && !validOptionsZh(text.optionsZh)) ||
           own.items.get(node) !== item ||
           item.version !== version ||
           item.userAnswered ||
@@ -202,7 +211,7 @@ export function initializeAiReview() {
         )
           continue;
         item.questionZh = text.questionZh;
-        item.optionsZh = text.optionsZh;
+        if (text.optionsZh) item.optionsZh = text.optionsZh;
         if (!item.failure && !item.responseChanged) {
           if (typeof text.answerZh === "string") item.answerZh = text.answerZh;
           if (typeof text.reasonZh === "string") item.reason = text.reasonZh;
@@ -220,6 +229,12 @@ export function initializeAiReview() {
           .map((row) => row.id),
       );
       const groups = new Map();
+      function enqueue(item, target) {
+        const { requestId, fieldId } = item.translation;
+        item.translation = undefined;
+        if (!groups.has(requestId)) groups.set(requestId, []);
+        groups.get(requestId).push({ item, fieldId, ...target });
+      }
       for (const [node, item] of own.items) {
         if (
           !item.translation ||
@@ -228,13 +243,11 @@ export function initializeAiReview() {
           item.answerOrigin
         )
           continue;
-        const { requestId, fieldId } = item.translation;
-        item.translation = undefined;
-        if (!groups.has(requestId)) groups.set(requestId, []);
-        groups
-          .get(requestId)
-          .push({ node, item, fieldId, version: item.version });
+        enqueue(item, { node, version: item.version });
       }
+      for (const [summaryIndex, item] of own.summary.entries())
+        if (item.translation && visible.has("summary-" + summaryIndex))
+          enqueue(item, { summaryIndex });
       for (const [requestId, batch] of groups)
         void translateBatch(own, requestId, batch).catch(() => {});
     }
@@ -1197,7 +1210,10 @@ export function initializeAiReview() {
         item.error = /[\u4e00-\u9fff]/.test(error.message || "")
           ? error.message
           : current() &&
-              own.reader.scan().find((row) => row.node === node)?.public.invalid
+              // A rejected write may already have restored the previous value.
+              (error.message?.startsWith("Field still fails validation") ||
+                own.reader.scan().find((row) => row.node === node)?.public
+                  .invalid)
             ? "网页未接受这个答案，请检查该题。"
             : "未能确认这次填写，请点题目核对网页当前答案。";
         return { error: item.error };
@@ -1427,7 +1443,8 @@ export function initializeAiReview() {
       summary(root, reader, items) {
         if (active && active.root !== root) throw Error("上一页审核尚未结束");
         if (!active) active = create(root, reader);
-        active.summary = items;
+        // Late wording belongs to this presentation, never the approval journal.
+        active.summary = items.map((item) => ({ ...item }));
         active.refresh();
       },
       canAutoConfirm(root) {

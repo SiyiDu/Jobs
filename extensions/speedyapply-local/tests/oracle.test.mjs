@@ -112,6 +112,11 @@ function menu(
     f.root.append(box);
   };
   input.onclick = () => (delay ? setTimeout(show, delay) : show());
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    input.setAttribute("aria-expanded", "false");
+    f.doc.getElementById(input.getAttribute("aria-controls"))?.remove();
+  });
   return input;
 }
 test("Oracle labels and required markers identify pills, text and empty optional fields", (t) => {
@@ -1215,6 +1220,76 @@ test("Oracle location multi-select reads committed pills, preserves them and dis
     input.setAttribute("aria-invalid", "true");
     assert.equal(f.reader.state().ready, false);
   }
+});
+
+test("Oracle option reads wait for each multi-select popup to close and preserve a menu already open", async (t) => {
+  const f = fixture(
+    t,
+    ["preferred", "excluded"]
+      .map(
+        (id) => `
+    <div class="input-row">
+      <label class="input-row__label" for="${id}">${id} site</label>
+      <input class="cx-multi-select-input" id="${id}" role="combobox"
+        aria-controls="${id}-list" aria-expanded="false">
+      <button type="button" id="button-${id}" aria-controls="${id}-list">Toggle</button>
+      <ul class="cx-multi-select-pill__values"></ul>
+    </div>
+    <ul id="${id}-list" role="listbox" hidden><li role="option">${id} office</li></ul>`,
+      )
+      .join(""),
+  );
+  const readers = ["preferred", "excluded"].map((id) => {
+    const input = f.doc.getElementById(id);
+    const popup = f.doc.getElementById(id + "-list");
+    const toggle = f.doc.getElementById("button-" + id);
+    toggle.onclick = () => {
+      if (input.getAttribute("aria-expanded") === "true") {
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-controls");
+        setTimeout(() => {
+          popup.hidden = true;
+        }, 20);
+      } else {
+        input.setAttribute("aria-controls", popup.id);
+        input.setAttribute("aria-expanded", "true");
+        popup.hidden = false;
+      }
+    };
+    return { input, popup, toggle };
+  });
+  for (const { input, popup } of readers) {
+    const result = await f.reader.readOptions(f.reader.field(input));
+    assert.deepEqual(
+      Array.from(result, (option) => option.label),
+      [input.id + " office"],
+    );
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    assert.equal(popup.hidden, true);
+  }
+  const { input, popup, toggle } = readers[0];
+  toggle.click();
+  const found = await f.reader.readOptions(f.reader.field(input));
+  assert.equal(found.length, 1);
+  assert.equal(input.getAttribute("aria-expanded"), "true");
+  assert.equal(popup.hidden, false);
+});
+
+test("Oracle does not report freshly read options if its popup cannot close", async (t) => {
+  const f = fixture(t);
+  const input = menu(f, ["Example"]);
+  const until = f.w.JobsDOMWait.until;
+  f.w.JobsDOMWait.until = (read, options) =>
+    until(read, { ...options, timeout: 30 });
+  input.addEventListener(
+    "keydown",
+    (event) => event.stopImmediatePropagation(),
+    true,
+  );
+  const result = await f.w.JobsOracleControls.readOptions(input);
+  assert.equal(result.length, 0);
+  assert.equal(f.w.JobsOracleControls.cachedOptions(input).length, 0);
+  assert.equal(input.getAttribute("aria-expanded"), "true");
 });
 
 test("Oracle education distinguishes projected completion, confirmed graduation and attendance end", async (t) => {

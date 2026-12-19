@@ -21,7 +21,7 @@ export function initializeAvailabilityRules() {
         "i",
       ),
       applications_closed: new RegExp(
-        "^" +
+        "^不再接受申请[。.!！]?$|^" +
           apology +
           "(?:(?:" +
           subject +

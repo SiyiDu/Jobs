@@ -32,6 +32,7 @@ const phases = {
   "job-unavailable": ["attention", "岗位已失效"],
   // The click was made and no application page followed within the entry
   // wait: the page did not react, or it opened one the plugin does not follow.
+  "entry-claimed": ["attention", "已记录过申请入口，本次未再点击"],
   "entry-opened": ["attention", "点了 Apply 没等到申请页，在网页打开"],
   "entry-unavailable": ["attention", "没找到 Apply 入口，在网页打开申请"],
   "identifying-account": ["working", "正在提交邮箱"],

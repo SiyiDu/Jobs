@@ -30,7 +30,11 @@ async function current(message, sender) {
   if (
     status?.url !== message.url ||
     status.closeReason !== message.reason ||
-    status.documentId !== message.sourceDocumentId
+    status.documentId !== message.sourceDocumentId ||
+    (message.reason === "submitted" &&
+      (application.state !== "finished" ||
+        !status.applicationId ||
+        status.applicationId !== application.id))
   )
     return null;
   if (status.documentId !== sender.documentId) {
@@ -56,6 +60,10 @@ async function current(message, sender) {
   return { application: application.id || "", status };
 }
 
+// Only concurrent requests share a result. A later request rechecks the
+// persisted run and both documents, including after a worker restart.
+const closing = new Map();
+
 // Submitted outcomes are published for closing only after local persistence
 // or a previously confirmed record. Availability can also be published while
 // its observation is still in flight, so require the local event there.
@@ -71,6 +79,26 @@ export async function handleAutoClose(message, sender) {
     !["submitted", "unavailable"].includes(message.reason)
   )
     throw Error("Current application document required");
+  const id = sender.tab.id;
+  const key = JSON.stringify([
+    id,
+    sender.documentId,
+    message.sourceDocumentId,
+    message.url,
+    message.reason,
+    JobsPrivateSession.epoch,
+  ]);
+  if (closing.has(key)) return closing.get(key);
+  const task = closeCurrent(message, sender);
+  closing.set(key, task);
+  try {
+    return await task;
+  } finally {
+    closing.delete(key);
+  }
+}
+
+async function closeCurrent(message, sender) {
   const id = sender.tab.id;
   const epoch = JobsPrivateSession.epoch;
   const outcome = await current(message, sender);

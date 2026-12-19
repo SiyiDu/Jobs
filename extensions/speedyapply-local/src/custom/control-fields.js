@@ -654,7 +654,7 @@ export function initializeControlFields() {
               if (!canonical.has(member) || member === node) seen.add(member);
           if (
             seen.has(node) ||
-            (!visible(node) && !facts?.visibleUpload) ||
+            (!visible(node) && !(details || facts)?.visibleUpload) ||
             node.disabled ||
             details?.disabled ||
             (node.readOnly && !details && !facts?.readonly) ||
@@ -1197,6 +1197,8 @@ export function initializeControlFields() {
             !URL.canParse(value))
         )
           throw Error("网址栏只接受一个完整 URL。");
+        if (row.integer && !/^-?\d+$/.test(value))
+          throw Error("This field accepts a whole number only");
         JobsDiagnostics?.note(
           "auto_control_write",
           node,
@@ -1336,25 +1338,7 @@ export function initializeControlFields() {
         } else {
           if (typeof value !== "string" || !value.trim())
             throw Error("Text answer is empty");
-          // Workday swaps the input for a new element right after the write; the
-          // field is then the one row with the same question and type.
-          const phone =
-            platform.phoneInput && node.matches(platform.phoneInput);
-          if (
-            !(await writeText(node, value, {
-              canProceed,
-              // A phone mask can add punctuation, never change the dialled number.
-              matchesValue: phone
-                ? (actual, expected) =>
-                    actual === expected ||
-                    (/\d/.test(expected) &&
-                      actual.replace(/[\s().-]/g, "") ===
-                        expected.replace(/[\s().-]/g, ""))
-                : undefined,
-            })) &&
-            replacement(row)?.node.value !== value
-          )
-            throw Error("Input value was not committed");
+          await writeTextAnswer(row, value, canProceed);
         }
         const after = read(row) || replacement(row);
         if (after?.public.invalid) throw Error("Field still fails validation");
@@ -1366,6 +1350,71 @@ export function initializeControlFields() {
             completion: after?.public.completion || "detached",
           }),
         );
+      }
+      async function writeTextAnswer(row, value, canProceed) {
+        const { node } = row;
+        const previous = node.value,
+          scope = root(),
+          url = doc.location.href;
+        const phone = platform.phoneInput && node.matches(platform.phoneInput);
+        let wrote = false,
+          edited = false;
+        const onEdit = (event) => {
+          if (event.isTrusted) edited = true;
+        };
+        const current = () =>
+          !edited &&
+          doc.location.href === url &&
+          root() === scope &&
+          canProceed();
+        node.addEventListener("input", onEdit, true);
+        node.addEventListener("change", onEdit, true);
+        try {
+          const written = await writeText(node, value, {
+            canProceed: current,
+            onWritten: () => {
+              wrote = true;
+            },
+            // A phone mask can add punctuation, never change the dialled number.
+            matchesValue: phone
+              ? (actual, expected) =>
+                  actual === expected ||
+                  (/\d/.test(expected) &&
+                    actual.replace(/[\s().-]/g, "") ===
+                      expected.replace(/[\s().-]/g, ""))
+              : undefined,
+          });
+          const after = read(row) || replacement(row);
+          if (after?.public.invalid) {
+            // Restore only an unchanged value written by this attempt. A new
+            // element, a site-normalized value or an operator edit is not ours.
+            if (
+              wrote &&
+              previous !== value &&
+              node.value === value &&
+              after.node === node &&
+              after.public.question === row.public.question &&
+              plainText(node) &&
+              JobsPageActions.live(current)
+            ) {
+              const restored = await writeText(node, previous, {
+                canProceed: current,
+              });
+              if (!restored)
+                throw Error(
+                  "Field still fails validation; previous value could not be restored",
+                );
+            }
+            throw Error("Field still fails validation");
+          }
+          // Some frameworks replace the input after writing. Read the unique
+          // replacement for commit, but never restore into it.
+          if (!written && (after?.node === node || after?.node.value !== value))
+            throw Error("Input value was not committed");
+        } finally {
+          node.removeEventListener("input", onEdit, true);
+          node.removeEventListener("change", onEdit, true);
+        }
       }
       // A row whose element the page replaced: the unique row with its question and type.
       function replacement(row) {
@@ -1634,6 +1683,9 @@ export function initializeControlFields() {
         const invalid = rows.filter(
           (row) =>
             row.public.invalid ||
+            (row.public.required &&
+              row.public.type === "file" &&
+              row.public.commitState === "unconfirmed") ||
             (completion(row.public) === "required-empty" &&
               (!next || row.public.supported || row.public.type === "file")),
         );

@@ -1,3 +1,4 @@
+import { careerPostingHint } from "../source/configuration.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -80,7 +81,7 @@ async function fixture(
     applied = false,
     autoStart = true,
     autoClickNextPage = false,
-    fromJobs = false,
+    fromJobs = true,
     initialRun = "",
     setup = () => {},
   } = {},
@@ -545,7 +546,7 @@ for (const [fromJobs, autoStart, automatic] of [
       await until(
         () =>
           h.sent.filter((m) => m.type === "jobs:panel-status").at(-1)?.phase ===
-          "entry-opened",
+          "entry-claimed",
       ),
     );
     assert.equal(clicks, 1, "resume cannot repeat Apply");
@@ -1306,6 +1307,7 @@ test("a branded Pinpoint posting opens its own form once and publishes form prog
   let submits = 0;
   const h = await fixture(t, {
     url: posting + "?ats=pinpointhq",
+    fromJobs: false,
     html: `<main>
       <a id="other" href="/en/postings/another-role/applications/new">Apply Now</a>
       <a id="hidden-copy" hidden href="${form}">Apply Now</a>
@@ -1441,16 +1443,27 @@ test("packaged SuccessFactors entry uses the employer page's Apply handler exact
     fromJobs: true,
     html: `<a id="other" href="/talentcommunity/apply/456/">Apply now</a>
       <div class="jobDisplayShell">
-        <h1 id="job-title">Engineer</h1>
+        <h1><span data-careersite-propertyid="title">Engineer</span></h1>
         <a id="hidden" hidden class="dialogApplyBtn" href="/talentcommunity/apply/123/">Apply now</a>
         <a id="first" class="dialogApplyBtn" href="/talentcommunity/apply/123/?locale=en_US">Apply now</a>
         <a id="second" class="dialogApplyBtn" href="/talentcommunity/apply/123/?locale=en_US">Apply now</a>
       </div><script src="/platform/js/j2w/min/j2w.apply.min.js?h=fixture"></script>`,
     setup(w) {
+      let ready = false;
+      Object.defineProperty(w.document, "readyState", {
+        get: () => (ready ? "complete" : "loading"),
+      });
+      w.setTimeout(() => {
+        ready = true;
+        w.document.addEventListener("mousedown", (e) =>
+          clicks.push("down-" + e.target.id),
+        );
+      }, 100);
       for (const anchor of w.document.querySelectorAll("a")) {
         anchor.addEventListener("click", (event) => {
           event.preventDefault();
           clicks.push(anchor.id);
+          if (ready) w.history.pushState({}, "", anchor.href);
         });
       }
     },
@@ -1458,13 +1471,16 @@ test("packaged SuccessFactors entry uses the employer page's Apply handler exact
   const isStatus = (phase) =>
     h.sent.some((m) => m.type === "jobs:panel-status" && m.phase === phase);
   assert(
-    await h.api.JobsDOMWait.until(() => isStatus("opening-application"), {
-      timeout: 3000,
-    }),
+    await h.api.JobsDOMWait.until(
+      () => h.w.location.pathname === "/talentcommunity/apply/123/",
+      {
+        timeout: 3000,
+      },
+    ),
   );
-  // The page has not answered yet: the click is not reported as unanswered.
+  assert.equal(h.w.location.pathname, "/talentcommunity/apply/123/");
   assert(!isStatus("entry-opened"));
-  assert.deepEqual(clicks, ["first"]);
+  assert.deepEqual(clicks, ["down-first", "first"]);
   assert.equal(
     h.sent.filter(
       (m) => m.type === "jobs:application-run" && m.action === "enter",
@@ -1973,6 +1989,7 @@ test("packaged Intuit career page enters Avature through one visible official Ap
 
   const manual = await fixture(t, {
     url,
+    fromJobs: false,
     html: `<a class="job-apply" href="${target}">Apply Now</a>`,
   });
   assert(
@@ -1982,6 +1999,44 @@ test("packaged Intuit career page enters Avature through one visible official Ap
     ),
   );
   assert(!manual.sent.some((message) => message.action === "enter"));
+});
+
+test("packaged Avature hosted careers portal opens only the visible matching application method", async (t) => {
+  const site = "https://tenant.avature.net/careers/";
+  const target = site + "ApplicationMethods?jobId=123";
+  const navigations = [];
+  const h = await fixture(t, {
+    url: site + "JobDetail/123",
+    fromJobs: true,
+    html: `<a href="${target.replace("123", "456")}">Apply</a>
+    <a href="${target}&jobId=999">Apply</a>
+    <a href="${target.replace("tenant.", "other.")}">Apply</a>
+    <a hidden href="${target}">Apply</a>
+    <a class="button button--hero" id="right" href="${target}">Apply</a>`,
+    setup(w) {
+      w.navigation = Object.assign(new w.EventTarget(), {
+        navigate(url) {
+          navigations.push(url);
+          w.history.pushState({}, "", url);
+        },
+      });
+      for (const a of w.document.links)
+        a.onclick = (e) => {
+          e.preventDefault();
+          navigations.push("unexpected click");
+        };
+    },
+  });
+  assert(
+    await h.api.JobsDOMWait.until(() => navigations.length, { timeout: 3000 }),
+  );
+  assert.deepEqual(navigations, [target]);
+  assert.equal(h.w.location.href, target);
+  assert.deepEqual(
+    h.sent.filter((m) => m.action === "enter").map((m) => m.entryTarget),
+    [target],
+  );
+  assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
 });
 
 test("packaged Avature folder portal opens only the visible matching application method", async (t) => {
@@ -2116,4 +2171,34 @@ test("packaged Epic entry switches to the inline form without another Apply or a
     ).length,
     1,
   );
+});
+
+test("branded Eightfold detail reports the Chinese closure without Apply", async (t) => {
+  const url = "https://jobs.fixture.test/careers/job/123";
+  assert(careerPostingHint(url));
+  const h = await fixture(t, {
+    url,
+    setup(w) {
+      w.HTMLElement.prototype.getClientRects = () => [
+        { width: 300, height: 40 },
+      ];
+    },
+    fromJobs: true,
+    html: '<h1>Engineer</h1><div role="alert" class="infoBar-module_info-bar__abc actionInfoBar-xyz"><div>不再接受申请。</div></div>',
+  });
+  assert(
+    await h.api.JobsDOMWait.until(
+      () =>
+        h.sent.some(
+          (m) =>
+            m.type === "jobs:availability-observe" &&
+            m.code === "applications_closed" &&
+            m.quote === "不再接受申请。",
+        ),
+      { timeout: 4000 },
+    ),
+  );
+  assert(h.sent.some((m) => m.phase === "job-unavailable" && !m.canFill));
+  assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+  assert(!h.sent.some((m) => m.action === "enter"));
 });

@@ -197,8 +197,11 @@ function joinDescriptions(parts) {
 // Shared instructions qualify an answer; only directly owned help describes
 // the widget itself (numeric semantics, accessible text, and captured fixtures).
 export function answerDescription(row) {
-  if (!row.sharedDescription) return row.description || "";
-  return joinDescriptions([row.description, row.sharedDescription]);
+  return joinDescriptions([
+    row.description,
+    row.integer ? "This input accepts a whole number only." : "",
+    row.sharedDescription,
+  ]);
 }
 
 export function answerContextForRow(row) {

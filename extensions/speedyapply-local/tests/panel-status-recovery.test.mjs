@@ -682,3 +682,24 @@ test("the panel carries the application's run state and sends start, pause and c
   await h.present("idle");
   assert.equal((await h.read()).status.run, "");
 });
+
+test("a lost acknowledgement retries only the saved status and retains its finished identity", async (t) => {
+  const h = fixture(t);
+  h.local["jobsApplicationRun:1"] = { state: "", fromJobs: true };
+  const send = h.w.chrome.runtime.sendMessage;
+  const ids = [];
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    assert.equal(message.type, "jobs:panel-status");
+    const reply = await send(message);
+    ids.push(h.storage["jobsPanel:1:status"].applicationId);
+    if (ids.length === 1) {
+      h.restart();
+      throw Error("worker disconnected after publication");
+    }
+    return reply;
+  };
+  await h.present("confirmed", { receiptSaved: true, jobUrl: url });
+  assert.ok(ids[0]);
+  assert.deepEqual(ids, [ids[0], ids[0]]);
+  assert.equal(h.storage["jobsPanel:1:status"].closeReason, "submitted");
+});

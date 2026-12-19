@@ -330,6 +330,7 @@ for (const [site, url, html] of entries) {
     ]);
     assert(waited >= 10000, "the page had its whole wait to answer");
     await p.w.jobsRunAdapter(route, options);
+    assert.equal(p.phases.at(-1), "entry-claimed");
     assert.deepEqual(
       timeouts,
       [[site, 10000]],

@@ -8,7 +8,15 @@ export function jobsPdfFileFromBase64(base64, fileName) {
   const blob = new Blob([new Uint8Array(bytes)], { type: `application/pdf` });
   return new File([blob], fileName, { type: `application/pdf` });
 }
-export function uploadPdf(input, file, current = () => true) {
+export function uploadPdf(
+  input,
+  file,
+  current = () => true,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    signal = /** @type {AbortSignal} */ (undefined),
+  } = {},
+) {
   if (!JobsPageActions.allowed()) return null;
   if (input) {
     const run = () => {
@@ -21,6 +29,6 @@ export function uploadPdf(input, file, current = () => true) {
       return input;
     };
     const upload = JobsPlatformConfig.detect(input.ownerDocument).upload;
-    return upload ? upload(input, run) : run();
+    return upload ? upload(input, run, { file, canProceed, signal }) : run();
   }
 }

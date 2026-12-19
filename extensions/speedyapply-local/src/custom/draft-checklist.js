@@ -36,17 +36,21 @@ export function createDraftChecklist(root, reader, send = request) {
         );
       if (row) item.node = row.node;
       // The scanner intentionally never returns file content. Only display
-      // the draft while this exact generated file is still selected.
-      if (field.type === "file" && !item.file) continue;
+      // the draft while the generated selection or site receipt is current.
+      if (field.type === "file" && !item.file && !item.attachmentCurrent)
+        continue;
       const current =
         field.type === "file"
           ? {
-              response:
-                row?.node.files?.[0] === item.file
-                  ? item.answer
-                  : row?.node.files?.length
-                    ? "附件已更换，请核对网页上的文件。"
-                    : "",
+              response: (
+                item.attachmentCurrent
+                  ? item.attachmentCurrent()
+                  : row?.node.files?.[0] === item.file
+              )
+                ? item.answer
+                : row?.public.filled || row?.node.files?.length
+                  ? "附件已更换，请核对网页上的文件。"
+                  : "",
             }
           : row && reader.response(row);
       if (row)
@@ -58,6 +62,9 @@ export function createDraftChecklist(root, reader, send = request) {
             ? { openDraft: true }
             : {}),
           ...(item.questionZh ? { questionZh: item.questionZh } : {}),
+          ...(item.translation && current?.response === item.answer
+            ? { translation: item.translation }
+            : {}),
           ...(item.answerZh || item.reasonZh
             ? current?.response === item.answer
               ? { answerZh: item.answerZh || "", reasonZh: item.reasonZh || "" }
@@ -81,7 +88,7 @@ export function createDraftChecklist(root, reader, send = request) {
   root.addEventListener("input", changed, true);
   root.addEventListener("change", changed, true);
   return {
-    async add(field, row, answer = {}) {
+    async add(field, row, answer = {}, attachmentCurrent = null) {
       const key = stableStringify({ ...evidenceField(field), step });
       const written =
         field.type === "file" ? null : reader.response(row)?.response;
@@ -101,11 +108,21 @@ export function createDraftChecklist(root, reader, send = request) {
           !!written &&
           answer.value.trim() === written,
         ...(field.type === "file"
-          ? { file: row.node.files?.[0], answer: answer.value }
+          ? {
+              file: row.node.files?.[0],
+              attachmentCurrent,
+              answer: answer.value,
+            }
           : { answer: written }),
         questionZh: answer.questionZh,
         answerZh: answer.answerZh,
-        reasonZh: answer.reasonZh,
+        reasonZh: answer.reasonZh || answer.reason,
+        translation:
+          answer.translationJob &&
+          answer.fieldId === field.fieldId &&
+          (field.type === "file" || answer.value?.trim() === written)
+            ? { requestId: answer.translationJob, fieldId: field.fieldId }
+            : undefined,
       });
       await capture();
     },

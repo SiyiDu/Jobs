@@ -247,6 +247,7 @@ test("account credentials stay within supported same-origin documents, including
 function fixture(
   url = "https://jobs.ashbyhq.com/example/job/application",
   html = "",
+  fromJobs = true,
 ) {
   const w = new JSDOM("<!doctype html>" + html, {
       url,
@@ -294,7 +295,10 @@ function fixture(
           };
         if (message.type === "jobs:application-run")
           return {
-            data: { state: message.action === "read" ? "" : "started" },
+            data: {
+              state: message.action === "read" ? "" : "started",
+              fromJobs,
+            },
           };
         if (message.type === "jobs:tab-profile")
           return { data: { id: "profile-id", profile } };
@@ -1353,6 +1357,26 @@ test("slow advisory status cannot block startup and recovery reattaches the appl
   }
 });
 
+test("a direct application form needs a Jobs launch to auto-start", async () => {
+  for (const fromJobs of [false, true]) {
+    const h = fixture(undefined, "", fromJobs);
+    try {
+      await h.w.startPage();
+      assert.equal(h.runs.length, Number(fromJobs));
+      assert.equal(
+        h.sent.some((m) => m.action === "start"),
+        fromJobs,
+      );
+      if (!fromJobs) {
+        assert(h.sent.some((m) => m.phase === "ready-to-start"));
+        assert(!h.sent.some((m) => m.type === "jobs:tab-profile"));
+      }
+    } finally {
+      h.close();
+    }
+  }
+});
+
 test("an application waits for 开始 when auto start is off, and pause and continue restart its page session in place", async () => {
   const h = fixture();
   const listeners = new Set();
@@ -1387,7 +1411,7 @@ test("an application waits for 开始 when auto start is off, and pause and cont
               () => {},
             );
         }
-        return { data: { state: stored } };
+        return { data: { state: stored, fromJobs: true } };
       }
       return send(message);
     };

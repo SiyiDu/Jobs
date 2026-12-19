@@ -1,4 +1,3 @@
-import { finishApplication } from "./application-run.js";
 import {
   isPanel,
   panelKey,
@@ -11,7 +10,7 @@ import { readOperator } from "./operator-background.js";
 import { readCompletionIssues } from "./completion-issues.js";
 import { isWorkdayReceipt } from "./receipt-sites.js";
 import { readSubmitAttempt, submissionJobForPage } from "./tab-submissions.js";
-import { autoCloseReason, statusGroup } from "./status-catalog.js";
+import { autoCloseReason } from "./status-catalog.js";
 import { validEmailVerificationCode } from "./email-verification.js";
 import { withAvailabilityReceipt } from "./panel-availability.js";
 import { validAvailabilityPosting } from "./availability-context.js";
@@ -217,16 +216,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         canRestore: message.canRestore === true,
         dismissible: message.dismissible === true,
       });
-      // Only the existing verified current-document receipt status releases
-      // the company slot; submitting, login and manual attention do not.
-      if (
-        statusGroup(phase) === "submitted" &&
-        phase !== "previously-confirmed"
-      )
-        await finishApplication(
-          sender.tab.id,
-          message.documentUrl || sender.url,
-        );
       // Applications wait in background tabs while the person answers in the
       // console. Memory Saver must not discard (and reload) a live form; a
       // page the site has confirmed may be discarded again.
@@ -255,7 +244,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           },
           { frameId: 0 },
         )
-        .catch(() => {});
+        .catch((error) => {
+          if (status?.closeReason === "submitted") throw error;
+        });
       return { ok: true };
     }
     const pageAction = message.type === "jobs:page-status-action";

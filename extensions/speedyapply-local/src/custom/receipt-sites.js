@@ -48,9 +48,22 @@ function parsed(value) {
   }
 }
 
+// Hosted careers portals use jobId, independently of folder account access.
+function hostedAvatureDetail(url) {
+  if (!url?.hostname.endsWith(".avature.net") || url.port) return null;
+  if (
+    [...url.searchParams.keys()].some((k) =>
+      /^(jobId|folderId|pipelineId)$/i.test(k),
+    )
+  )
+    return null;
+  return url.pathname.match(/^(\/careers\/)JobDetail\/(?:[^/]+\/)?(\d+)\/?$/i);
+}
+
 export function avatureCareerPosting(value) {
   if (avatureFolderPage(value)?.step === "detail") return true;
   const url = parsed(value);
+  if (hostedAvatureDetail(url)) return true;
   return (
     url?.origin === "https://jobs.intuit.com" &&
     /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?job\/[^/]+\/[^/]+\/\d+\/\d+\/?$/i.test(
@@ -64,6 +77,20 @@ export function avatureCareerPosting(value) {
 export function avatureCareerApplyLink(source, target) {
   if (avatureFolderPage(source)?.step === "detail")
     return avatureFolderLink(source, target, "applicationmethods");
+  const from = parsed(source);
+  const detail = hostedAvatureDetail(from);
+  if (detail) {
+    const to = parsed(target);
+    if (
+      to?.origin !== from.origin ||
+      to.pathname.replace(/\/$/, "") !== detail[1] + "ApplicationMethods"
+    )
+      return false;
+    const ids = [...to.searchParams].filter(([key]) =>
+      /^(jobId|folderId|pipelineId)$/i.test(key),
+    );
+    return ids.length === 1 && ids[0][0] === "jobId" && ids[0][1] === detail[2];
+  }
   return (
     avatureCareerPosting(source) &&
     parsed(target)?.origin === "https://intuit.avature.net" &&

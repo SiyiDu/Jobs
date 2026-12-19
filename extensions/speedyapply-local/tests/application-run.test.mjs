@@ -947,3 +947,69 @@ test("Disney posting carries one run through Phenom's redirect for the selected 
     "",
   );
 });
+
+test("receipt redirects keep the same run through navigation and replay, never another posting", async () => {
+  for (const [listing, receipt] of [
+    [
+      "https://fixture.applytojob.com/apply/AbC12345/Engineer",
+      "https://fixture.applytojob.com/apply/confirm/AbC12345",
+    ],
+    [
+      "https://fixture.breezy.hr/p/abc12345",
+      "https://fixture.breezy.hr/p/abc12345/apply/submitted",
+    ],
+    [
+      "https://jobs.lever.co/fixture/abc12345",
+      "https://jobs.lever.co/fixture/abc12345/thanks",
+    ],
+  ]) {
+    const store = sessionStorage();
+    initializeApplicationRuns();
+    store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+    store.opened({ id: 2, openerTabId: 1 });
+    await realApplicationRun(2, listing, "start");
+    const before = await realApplicationRun(2, listing, "read");
+    store.updated(2, { url: receipt });
+    assert.deepEqual(await realApplicationRun(2, receipt, "read"), before);
+    assert.deepEqual(
+      await Promise.all([
+        finishApplication(2, receipt),
+        finishApplication(2, receipt),
+      ]),
+      [true, false],
+    );
+    assert.deepEqual(await realApplicationRun(2, receipt, "read"), {
+      ...before,
+      state: "finished",
+    });
+    for (const other of [
+      receipt.replace("12345", "12346"),
+      receipt.replace("fixture", "other"),
+    ])
+      assert.equal(await finishApplication(2, other), false);
+    assert.equal(
+      (await realApplicationRun(2, receipt.replace("12345", "12346"), "read"))
+        .fromJobs,
+      false,
+    );
+  }
+});
+
+test("only explicit pause and resume renews the same posting entry once", async () => {
+  for (const url of [
+    "https://jobs.fixture.test/job/Role/123/",
+    "https://tenant.avature.net/careers/JobDetail/123",
+  ]) {
+    const store = sessionStorage();
+    store.tabs.set(3, { url });
+    const run = (action) => realApplicationRun(3, url, action);
+    await run("start");
+    assert((await run("enter")).ok);
+    await run("read");
+    assert.equal((await run("enter")).ok, false);
+    await run("pause");
+    await run("resume");
+    assert((await run("enter")).ok);
+    assert.equal((await run("enter")).ok, false);
+  }
+});

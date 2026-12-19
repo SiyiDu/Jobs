@@ -15,6 +15,18 @@ export function updateDraftJournal(current, changes) {
     )
       throw Error("Invalid draft checklist");
     const translations = {};
+    if (row.translation) {
+      const { requestId, fieldId } = row.translation;
+      if (
+        typeof requestId === "string" &&
+        requestId.length > 0 &&
+        requestId.length <= 80 &&
+        typeof fieldId === "string" &&
+        fieldId.length > 0 &&
+        fieldId.length <= 80
+      )
+        translations.translation = { requestId, fieldId };
+    }
     for (const name of ["questionZh", "answerZh", "reasonZh"]) {
       if (row[name] === undefined) continue;
       if (typeof row[name] !== "string" || row[name].length > 1000)

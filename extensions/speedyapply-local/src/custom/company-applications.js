@@ -59,7 +59,8 @@ export function companyApplication(tabId, scope, action, options = {}) {
     );
     const row = data.rows[tabId];
     if (action === "release") {
-      if (options.finished && row) data.finished[row.app] = true;
+      if (!row && options.finished) return { state: "" };
+      if (options.finished) data.finished[row.app] = true;
       delete data.rows[tabId];
     } else if (action === "claim") {
       const app = String(options.application);

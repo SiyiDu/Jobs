@@ -1523,15 +1523,21 @@ export function initializeAutomaticFill() {
             if (!base64 || !fileName) throw Error();
             const file = jobsPdfFileFromBase64(base64, fileName);
             const result = await operation.write(() =>
-              uploadPdf(node, file, allowed),
+              uploadPdf(node, file, allowed, {
+                canProceed: () => current() && !book.taken(node),
+                signal: operation.signal,
+              }),
             );
             assertCurrent();
             await JobsFormPipeline.quiet(root);
             assertCurrent();
             const after = reader.read(row);
+            const attachmentCurrent = result?.attachmentCurrent;
             if (
               result?.hold ||
-              node.files?.[0] !== file ||
+              !(attachmentCurrent
+                ? attachmentCurrent()
+                : node.files?.[0] === file) ||
               !after?.public.filled ||
               after.public.invalid ||
               after.public.commitState === "unconfirmed"
@@ -1552,6 +1558,7 @@ export function initializeAutomaticFill() {
                     : draft.answer.questionZh || row.public.question,
                   answerZh: "",
                 },
+                attachmentCurrent,
               );
             assertCurrent();
             book.decide(node, decider);
@@ -1654,7 +1661,7 @@ export function initializeAutomaticFill() {
                 questionZh: answer.questionZh,
                 optionsZh: answer.optionsZh,
                 translation,
-                reason: answer.reasonZh,
+                reason: answer.reasonZh || answer.reason,
               });
               continue;
             }
@@ -1794,7 +1801,7 @@ export function initializeAutomaticFill() {
               continue;
             }
             toCard(after, {
-              reason: answer.reasonZh,
+              reason: answer.reasonZh || answer.reason,
               source: answer.source,
 
               questionZh: answer.questionZh,

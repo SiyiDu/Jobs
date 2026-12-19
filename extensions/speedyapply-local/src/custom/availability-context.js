@@ -1,3 +1,6 @@
+export const eightfoldPostingHint =
+  /^https:\/\/(?:jobs|careers)\.[a-z0-9.-]+\/careers\/job\/\d+\/?(?:[?#].*)?$/i;
+
 export const greenhouseMissingQuote =
   "Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200.";
 

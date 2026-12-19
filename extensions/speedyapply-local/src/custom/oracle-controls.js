@@ -54,18 +54,57 @@ export function initializeOracleControls() {
         : null;
     }
     function toggle(node) {
-      const button = pickerButton(node, "-toggle-button");
-      return button?.getAttribute("aria-controls") ===
-        node.getAttribute("aria-controls")
-        ? button
-        : null;
+      const target = node.getAttribute("aria-controls");
+      if (!target) return null;
+      const buttons = [
+        ...(owner(node)?.querySelectorAll("button[aria-controls]") || []),
+      ].filter((button) => button.getAttribute("aria-controls") === target);
+      return buttons.length === 1 ? buttons[0] : null;
     }
-    function close(node, canProceed) {
-      if (!JobsPageActions.live(canProceed) || !node.isConnected) return;
+    function popupHidden(popup) {
+      if (!popup?.isConnected || popup.closest('[hidden],[aria-hidden="true"]'))
+        return true;
+      if (popup.checkVisibility)
+        return !popup.checkVisibility({ visibilityProperty: true });
+      const style = popup.ownerDocument.defaultView.getComputedStyle(popup);
+      return style.display === "none" || style.visibility === "hidden";
+    }
+    async function close(node, canProceed) {
+      const openedList = list(node);
+      const closed = () =>
+        node.getAttribute("aria-expanded") !== "true" &&
+        popupHidden(openedList) &&
+        popupHidden(list(node));
+      const current = () =>
+        JobsPageActions.live(canProceed) && node.isConnected;
+      const wait = () =>
+        JobsDOMWait.until(() => !current() || closed(), {
+          root: node.ownerDocument,
+          timeout: 750,
+        });
+      if (!current() || closed()) return closed();
       const button = toggle(node);
-      if (button && node.getAttribute("aria-expanded") === "true")
-        JobsPageActions.click(button);
-      else node.blur();
+      if (
+        button &&
+        node.getAttribute("aria-expanded") === "true" &&
+        JobsPageActions.click(button)
+      )
+        await wait();
+      if (current() && !closed()) {
+        const view = node.ownerDocument.defaultView;
+        JobsPageActions.dispatch(
+          node,
+          new view.KeyboardEvent("keydown", {
+            key: "Escape",
+            code: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        if (current() && !closed()) node.blur();
+        await wait();
+      }
+      return closed();
     }
     function invalid(node) {
       const box = owner(node);
@@ -331,6 +370,8 @@ export function initializeOracleControls() {
         !node.matches(".cx-select-input--auto-suggest") &&
         !!text(answer);
       const wasOpen = node.getAttribute("aria-expanded") === "true";
+      let found = [],
+        dismissed = wasOpen;
       try {
         if (!(await open(node, canProceed, searchable))) return [];
         const labels = () =>
@@ -343,9 +384,8 @@ export function initializeOracleControls() {
               canProceed,
               () => options(node).length > 0,
             );
-            return (record(node).options = ready ? labels() : []);
+            if (ready) found = labels();
           } finally {
-            const found = record(node).options;
             if (
               JobsPageActions.live(canProceed) &&
               node.value &&
@@ -355,14 +395,13 @@ export function initializeOracleControls() {
                 canProceed,
                 blur: false,
               });
-            record(node).options = found;
           }
-        }
-        return (record(node).options = labels());
+        } else found = labels();
       } finally {
-        if (!wasOpen && node.getAttribute("aria-expanded") === "true")
-          close(node, canProceed);
+        if (!wasOpen) dismissed = await close(node, canProceed);
       }
+      if (!JobsPageActions.live(canProceed) || !node.isConnected) return [];
+      return (record(node).options = dismissed ? found : []);
     }
     // Click the chosen option and verify the field committed it. Oracle marks
     // a date row filled only after BOTH parts are selected, so each part's click
@@ -478,8 +517,7 @@ export function initializeOracleControls() {
         if (!chosen) return null;
         return (await commit(node, chosen, canProceed)) ? node : null;
       } finally {
-        if (!wasOpen && node.getAttribute("aria-expanded") === "true")
-          close(node, canProceed);
+        if (!wasOpen) await close(node, canProceed);
       }
     }
     function metadata(node) {
@@ -557,8 +595,9 @@ export function initializeOracleControls() {
         (expected.length && !settings.replace && !settings.append)
       )
         return null;
-      if (!(await open(node, current))) return null;
+      const wasOpen = node.getAttribute("aria-expanded") === "true";
       try {
+        if (!(await open(node, current))) return null;
         const catalog = options(node).map((item) => item.label);
         const picked = pick([...new Set([...expected, ...catalog])]);
         if (picked == null) return null;
@@ -601,6 +640,7 @@ export function initializeOracleControls() {
         }
         return current() && same(selections(node), desired) ? node : null;
       } finally {
+        if (!wasOpen) await close(node, current);
         if (current()) node.blur();
       }
     }

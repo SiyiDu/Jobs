@@ -115,16 +115,24 @@ test("a person-mode draft continues an intermediate step and is reviewed once be
       createDraftChecklist(root, reader, send),
     );
   const transport = h.w.chrome.runtime.sendMessage;
-  h.w.chrome.runtime.sendMessage = async (message) =>
-    message.type === "jobs:auto-answers"
-      ? {
-          data: {
-            answers: message.fields.map((field) =>
-              confirmedDraft(field, "A grounded preference draft."),
-            ),
-          },
-        }
-      : transport(message);
+  let pending, presentation;
+  h.w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type === "jobs:review-present") presentation = message.data;
+    if (message.type === "jobs:review-translations")
+      return new Promise((resolve) => {
+        pending = { message, resolve };
+      });
+    if (message.type === "jobs:auto-answers")
+      return {
+        data: {
+          answers: message.fields.map((field) => ({
+            ...confirmedDraft(field, "A grounded preference draft."),
+            translationJob: "first-step",
+          })),
+        },
+      };
+    return transport(message);
+  };
   h.doc.querySelector("#next").onclick = () => next++;
   assert.equal(
     await h.w.JobsAutomatic.advance({
@@ -136,6 +144,7 @@ test("a person-mode draft continues an intermediate step and is reviewed once be
     true,
   );
   assert.equal(next, 1);
+  assert.equal(pending, undefined);
   assert.equal(h.w.JobsAIReview.pending(), false);
   assert.equal(journal.items.length, 1);
   assert.equal(journal.approved, -1);
@@ -154,6 +163,23 @@ test("a person-mode draft continues an intermediate step and is reviewed once be
   );
   assert.equal(submitted, 0);
   assert.equal(h.w.JobsAIReview.pending(), true);
+  assert.equal(pending.message.requestId, "first-step");
+  assert.equal(presentation.items[0].answer, "A grounded preference draft.");
+  const revision = journal.revision;
+  pending.resolve({
+    data: {
+      translations: {
+        [pending.message.fieldIds[0]]: {
+          questionZh: "为什么申请这个岗位？",
+          answerZh: "求职动机草稿。",
+        },
+      },
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(presentation.items[0].answer, "求职动机草稿。");
+  assert.equal(journal.items[0].answer, "A grounded preference draft.");
+  assert.equal(journal.revision, revision);
   assert.equal(await h.w.JobsAIReview.confirm(), true);
   assert.equal(journal.approved, journal.revision);
   assert.equal(submitted, 1);

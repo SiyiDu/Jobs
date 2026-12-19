@@ -120,6 +120,10 @@ var jobsAdapterRoutes = [
       steps: [
         {
           find: 'a.job-apply[href],a[href*="/ApplicationMethods?" i]',
+          // Hosted jobId portals publish an ordinary same-site chooser URL.
+          navigate: (anchor) =>
+            new URL(anchor.href).searchParams.has("jobId") &&
+            anchor.origin === location.origin,
           match: (anchor) => avatureCareerApplyLink(location.href, anchor.href),
         },
       ],
@@ -207,9 +211,10 @@ var jobsAdapterRoutes = [
     // Career Site Builder can use an employer domain. Click the site's
     // Apply control so its JavaScript can start the candidate workflow.
     selector:
-      'html:has(.jobDisplayShell #job-title) script[src*="/platform/js/j2w/min/j2w.apply.min.js"]',
+      'html:has(.jobDisplayShell #job-title, .jobDisplayShell [data-careersite-propertyid="title"]) script[src*="/platform/js/j2w/min/j2w.apply.min.js"]',
     entry: {
       page: successFactorsPosting,
+      waitForLoad: true,
       steps: [
         {
           find: successFactorsMenu.find,

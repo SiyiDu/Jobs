@@ -1,3 +1,4 @@
+import { eightfoldPostingHint } from "../../src/custom/availability-context.js";
 import { avatureMethodChooser } from "../../src/custom/avature-site.js";
 import { JobsSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
@@ -198,17 +199,29 @@ export function statusPresenter(context, { canFill = true } = {}) {
     transport = transport
       .catch(() => {})
       .then(async () => {
-        if (active)
-          await chrome.runtime.sendMessage({
-            type: "jobs:panel-status",
-            id,
-            text,
-            documentUrl,
-            canFill: fillable(),
-            canRetrySignIn: canRetrySignIn(),
-            run,
-            ...extra,
-          });
+        if (!active) return;
+        const message = {
+          type: "jobs:panel-status",
+          id,
+          text,
+          documentUrl,
+          canFill: fillable(),
+          canRetrySignIn: canRetrySignIn(),
+          run,
+          ...extra,
+        };
+        // Retry only the status delivery, never a submission or receipt write.
+        const reply = await chrome.runtime
+          .sendMessage(message)
+          .catch(() => null);
+        if (
+          (!reply || reply.error) &&
+          extra.receiptSaved === true &&
+          active &&
+          last?.extra === extra &&
+          location.href === documentUrl
+        )
+          await chrome.runtime.sendMessage(message);
       })
       .catch(() => {});
     return transport;
@@ -647,17 +660,13 @@ async function send(message) {
   if (result?.error) throw Error(result.error);
   return result?.data ?? result;
 }
-// The tab's application has started, is paused, or waits to be started. A new
-// one starts by itself unless the person chose to start each from the panel;
-// pressing Apply on a posting the person opened themselves also stays theirs.
+// The first page can be a posting, account step or form. Only the launch
+// source and auto-start setting decide whether a new application starts.
 async function applicationState(config, entering) {
   const message = { type: "jobs:application-run" };
   const read = await send({ ...message, action: "read", form: !entering });
   if (read?.state) return read;
-  if (
-    config?.autofillSettings?.autoStart === false ||
-    (entering && !read?.fromJobs)
-  )
+  if (!read?.fromJobs || config?.autofillSettings?.autoStart === false)
     return { state: "ready" };
   const started = await send({ ...message, action: "start" });
   if (!started?.state) throw Error("申请队列暂时不可用");
@@ -715,6 +724,17 @@ export async function startPage(
     else if (receiptSite(location.href))
       JobsAvailability?.attach(present.availability);
     return true;
+  }
+  if (!route && eightfoldPostingHint.test(location.href)) {
+    // Closed branded postings have an action banner instead of Apply.
+    // Keep watching for a late form without starting a fill from the banner.
+    JobsAvailability?.attach(
+      statusPresenter(context, { canFill: false }).availability,
+      () =>
+        eightfoldPostingHint.test(location.href) &&
+        !!document.querySelector('[role="alert"][class*="actionInfoBar-"]'),
+    );
+    return false;
   }
   if (!route && !linkedIn) {
     // Recognized posting identities can report public metadata before an
@@ -824,8 +844,6 @@ export async function startPage(
       if (!context.isInvalid) await restart?.();
     });
     if (run !== "started") {
-      // A posting the person opened waits for 开始 or their own Apply; once
-      // the tab reaches the form, the application starts as usual.
       void present(
         {
           paused: "paused",

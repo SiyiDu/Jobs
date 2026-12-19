@@ -1586,6 +1586,54 @@ test("review translates only visible choices, once; an answer does not wait for 
   }
 });
 
+test("text review translates after writing and cannot replace a form value", async () => {
+  const h = setup(
+    "<label>Reason for leaving*<input required></label>",
+    async ({ fields }) => [
+      {
+        ...confirmedDraft(fields[0], "The internship ended."),
+        translationJob: "text-job",
+        reason: "The term ended.",
+      },
+    ],
+  );
+  const send = h.w.chrome.runtime.sendMessage;
+  const input = h.w.document.querySelector("input");
+  let pending;
+  h.w.chrome.runtime.sendMessage = (message) => {
+    if (message.type !== "jobs:review-translations") return send(message);
+    return new Promise((resolve) => {
+      pending = { resolve, message, written: input.value };
+    });
+  };
+  try {
+    await h.run();
+    assert.equal(pending.written, "The internship ended.");
+    assert.equal(pending.message.requestId, "text-job");
+    const shadow = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
+    assert.match(shadow.textContent, /Reason for leaving/);
+    pending.resolve({
+      data: {
+        translations: {
+          [pending.message.fieldIds[0]]: {
+            questionZh: "离职原因是什么？",
+            answerZh: "实习结束。",
+            reasonZh: "实习到期。",
+            value: "不可写入",
+          },
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.match(shadow.textContent, /离职原因是什么/);
+    assert.equal(input.value, "The internship ended.");
+    assert.equal(h.calls(), 1);
+    assert.equal(h.clicks(), 0);
+  } finally {
+    h.close();
+  }
+});
+
 test("automatic completion never requests a translation for a hidden review", async () => {
   const h = setup(
     '<label>Transport*<select required><option value="">Choose</option><option value="1">First</option><option value="2">Second</option></select></label>',

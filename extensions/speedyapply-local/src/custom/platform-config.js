@@ -5,6 +5,7 @@ import {
   pinpointBrandedJobUrl,
 } from "./pinpoint-site.js";
 import { JobsControlFields } from "./control-fields.js";
+import { JobsWorkdayControls } from "./workday-controls.js";
 import { JobsAshbySavedControls } from "./ashby-saved-controls.js";
 import { ASHBY_FIELD_ERROR } from "./ashby-page-state.js";
 import { workdayReceiptPath } from "./receipt-sites.js";
@@ -219,6 +220,8 @@ export function initializePlatformConfig() {
     };
     const workday = {
       descriptionBox: '[data-automation-id^="formField-"]',
+      upload: (node, run, options) =>
+        JobsWorkdayControls.upload(node, run, options),
       // Keep each rating tied to its own language in supplemental questions.
       section(node) {
         const row = node.closest(
@@ -1529,17 +1532,19 @@ export function initializePlatformConfig() {
       id: "oracle",
       selectors: oracleCheckGroup,
       errorSelector: ".input-row__validation",
-      // Oracle renders extra-information rates as plain text until blur.
-      // Only infer a single pay rate, leaving ranges and prose to the form.
+      // Some Oracle text controls only reveal their numeric validator on blur.
       inputType(node, question) {
         if (
           node.type !== "text" ||
-          !node.matches(
-            '.apply-flow-block--extra-information .input-row--text input.input-row__control:not([role="combobox"])',
-          )
+          !node.matches('.input-row input:not([role="combobox"])')
         )
           return;
+        if (/^length of willing to relocate\s*[?:*]*$/i.test(text(question)))
+          return "integer";
         if (
+          node.matches(
+            ".apply-flow-block--extra-information .input-row--text input.input-row__control",
+          ) &&
           /^(?:what is |(?:please )?(?:enter|provide) )?(?:your )?(?:(?:expected|desired|requested|minimum|maximum) )?hourly (?:pay rate|rate|wage|pay)\s*[?:*]*$/i.test(
             text(question),
           )

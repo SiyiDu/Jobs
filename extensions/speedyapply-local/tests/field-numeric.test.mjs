@@ -19,7 +19,7 @@ function fixture(t, html, url = "https://jobs.example.test/apply") {
   return {
     w,
     root,
-    reader: w.JobsControlFields.create(w.document, () => root),
+    reader: w.JobsControlFields.create(w.document, () => root, { write: true }),
   };
 }
 
@@ -177,6 +177,100 @@ test("Oracle extra-information single rates reach the first answer request as nu
   );
   assert.equal(read("other").public.type, "number");
   assert.equal(read("range").public.type, "text");
+});
+
+test("Oracle relocation length reaches the first answer request with a whole-number constraint", async (t) => {
+  const h = fixture(
+    t,
+    `
+    <section role="region" aria-label="Work Preferences">
+      <div class="input-row"><label for="length">Length of Willing to Relocate</label><input id="length"></div>
+      <div class="input-row"><label for="reason">Relocation Reason</label><input id="reason"></div>
+    </section>`,
+    "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Example/job/23/apply/section/1",
+  );
+  const read = (id) => h.reader.field(h.root.querySelector("#" + id));
+  const row = read("length");
+  assert.equal(row.public.type, "number");
+  assert.equal(row.node.type, "text");
+  assert.equal(read("reason").public.type, "text");
+  const [submission] = await prepareAnswerBatch([row], {
+    book: { entry: () => ({}), peek: () => ({ state: "open" }) },
+    reader: h.reader,
+    binding: async () => {},
+    operation: {},
+    current: () => true,
+    assertCurrent() {},
+    isChoice: () => false,
+    leave: assert.fail,
+    note() {},
+  });
+  assert.equal(submission.field.type, "number");
+  assert.match(submission.field.description, /whole number/);
+  let edits = 0;
+  row.node.addEventListener("input", () => edits++);
+  for (const invalid of ["Long-term", "长期", "2.5", "12 months"]) {
+    await assert.rejects(
+      h.reader.apply(read("length"), invalid),
+      /whole number/,
+    );
+    assert.equal(row.node.value, "");
+  }
+  assert.equal(edits, 0);
+  await h.reader.apply(read("length"), "12");
+  assert.equal(row.node.value, "12");
+});
+
+test("a site-rejected text answer restores the previous value and leaves any later edit alone", async (t) => {
+  const h = fixture(
+    t,
+    `
+    <div class="input-row"><label for="duration">Duration available</label><input id="duration"></div>`,
+    "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Example/job/23/apply/section/1",
+  );
+  h.w.eval(await readRuntime("src/custom/oracle-controls.js"));
+  const input = h.root.querySelector("input");
+  const values = [];
+  input.addEventListener("input", () => values.push(input.value));
+  input.addEventListener("focusout", () => {
+    input.parentElement.querySelector(".input-row__validation")?.remove();
+    input.parentElement.classList.toggle(
+      "input-row--invalid",
+      input.value === "Long-term",
+    );
+    if (input.value === "Long-term")
+      input.insertAdjacentHTML(
+        "afterend",
+        '<span class="input-row__validation">Enter a whole number.</span>',
+      );
+  });
+  for (const before of ["", "6"]) {
+    input.value = before;
+    await assert.rejects(
+      h.reader.apply(h.reader.field(input), "Long-term", undefined, {
+        replace: !!before,
+      }),
+      /fails validation/,
+    );
+    assert.equal(input.value, before);
+    assert.equal(h.reader.field(input).public.type, "number");
+    assert.equal(h.reader.field(input).public.invalid, false);
+  }
+  assert.deepEqual(values, ["Long-term", "", "Long-term", "6"]);
+  input.addEventListener(
+    "focusout",
+    () => {
+      input.value = "9";
+    },
+    { once: true },
+  );
+  await assert.rejects(
+    h.reader.apply(h.reader.field(input), "Long-term", undefined, {
+      replace: true,
+    }),
+    /fails validation/,
+  );
+  assert.equal(input.value, "9");
 });
 
 test("unlabelled native selections remain readable without becoming answerable", (t) => {

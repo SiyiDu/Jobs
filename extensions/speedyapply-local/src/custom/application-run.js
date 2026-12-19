@@ -15,7 +15,8 @@ import { successFactorsPostingKey } from "./successfactors-entry.js";
 import {
   avatureCareerApplyLink,
   avatureCareerPosting,
-  breezyReceiptJobUrl,
+  receiptJobUrl,
+  sameReceiptPosting,
   leverReceiptJobUrl,
   receiptPosting,
   receiptScope,
@@ -108,7 +109,11 @@ function scope(url) {
   const ukg = ultiproPosting(url);
   const lever =
     leverReceiptJobUrl(url) || leverReceiptJobUrl(url, "already-received");
-  const key = runJobKey(ukg || breezyReceiptJobUrl(url) || lever || url);
+  let key = runJobKey(ukg || lever || url);
+  if (key && JSON.parse(key)[1] === "path") {
+    const receipt = receiptJobUrl(url);
+    if (receipt) key = runJobKey(receipt);
+  }
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
@@ -190,12 +195,21 @@ function linkedFormScope(source, target) {
     throw Error("申请入口与岗位不匹配");
   return { job };
 }
+// A path key includes presentation details (title, confirmation route).
+// Use the receipt resolver's posting identity before discarding the run.
+// Other key types already have their own requisition or tenant semantics.
 function differentJob(record, job) {
-  return !!(
-    record?.job &&
-    job &&
-    normalizedRunJob(record) !== job &&
-    record.entered !== job
+  if (!record?.job || !job || record.entered === job) return false;
+  const previous = normalizedRunJob(record);
+  if (previous === job) return false;
+  if (!previous.startsWith('["') || !job.startsWith('["')) return true;
+  const [host, kind, path] = JSON.parse(previous);
+  const [nextHost, nextKind, nextPath] = JSON.parse(job);
+  return !(
+    kind === "path" &&
+    nextKind === "path" &&
+    host === nextHost &&
+    sameReceiptPosting("https://" + host + path, "https://" + host + nextPath)
   );
 }
 // Older builds stored the guest form's path as a separate Dayforce job.
@@ -377,6 +391,19 @@ async function changeApplication(
   }
   const state = states[action];
   if (!state) throw Error("Unknown application action");
+  // An explicit pause then resume on the same posting renews only entry.
+  // Reloads, chooser pages and account steps retain their claims.
+  if (
+    action === "resume" &&
+    record?.state === "paused" &&
+    record.entered === posting(url) &&
+    (successFactorsPostingKey(url) ||
+      (avatureCareerPosting(url) &&
+        new URL(url).hostname.endsWith(".avature.net")))
+  ) {
+    delete record.entered;
+    delete record.entry;
+  }
   if (record?.state === "finished") {
     delete record.entry;
     delete record.entered;
@@ -496,30 +523,37 @@ export async function clearSignInAttempts(storage = applicationStorage) {
   });
 }
 
-export async function finishApplication(tabId, url) {
+// A replay may arrive after the run was stored but before the queue was
+// released. Return the same identity and complete both writes in order.
+export async function settleApplication(tabId, url, expectedId = "") {
   await opening.get(tabId);
   return serialize("applications", async () => {
     const key = storageKey(tabId);
     const record = /** @type {ApplicationRecord|undefined} */ (
       (await applicationStorage.get(key))[key]
     );
-    if (!record || record.state === "finished") return false;
+    if (!record || (expectedId && record.id !== expectedId)) return null;
     const current = scope(url);
     if (!sameApplication(record, current) || differentJob(record, current.job))
-      return false;
-    // A receipt can be the first page Jobs opens. In that case Start never
-    // bound the opener to an employer and posting. Bind it before finishing
-    // so the next read recognizes this page and rejects a different posting.
-    await applicationStorage.set({
-      [key]: {
-        ...record,
-        ...(!record.state ? current : {}),
-        state: "finished",
-      },
-    });
+      return null;
+    const changed = record.state !== "finished";
+    const id = record.id || crypto.randomUUID();
+    if (changed || !record.id)
+      await applicationStorage.set({
+        [key]: {
+          ...record,
+          ...(!record.state ? current : {}),
+          id,
+          state: "finished",
+        },
+      });
     await companyApplication(tabId, "", "release", { finished: true });
-    return true;
+    return { id, changed, fromJobs: !!record.fromJobs };
   });
+}
+
+export async function finishApplication(tabId, url) {
+  return (await settleApplication(tabId, url))?.changed ?? false;
 }
 
 // The service already holds this posting's confirmed receipt (possibly under

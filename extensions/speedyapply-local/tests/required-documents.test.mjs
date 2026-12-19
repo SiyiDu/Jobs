@@ -30,13 +30,14 @@ async function documents(
   html,
   change = () => {},
   respond = (field) => confirmedDraft(field, letter),
+  url = "https://job-boards.greenhouse.io/example/jobs/123",
 ) {
   const h = await adapterPage(t, {
     html:
       "<form>" +
       html +
       '<button type="button" id="submit">Submit</button></form>',
-    url: "https://job-boards.greenhouse.io/example/jobs/123",
+    url,
   });
   const { doc, w } = h;
   const calls = [],
@@ -96,6 +97,158 @@ async function documents(
 }
 const file = (id, title, attrs = "") =>
   `<div role="group" aria-labelledby="${id}-label"><span id="${id}-label">${title}</span><label>Attach<input type="file" id="${id}" ${attrs}></label></div>`;
+const workdayUrl =
+  "https://fixture.myworkdayjobs.com/en-US/careers/job/Role_R1/apply/applyManually";
+const workdayFile = (id, title, requiredDescription = false) => `
+  <div data-automation-id="formField-">
+    <div id="${id}-label" data-automation-id="richText">${title}</div>
+    <div data-automation-id="${id}-FileUpload" aria-labelledby="${id}-label">
+      <div data-automation-id="file-upload-drop-zone">
+        <button type="button" data-automation-id="select-files" ${requiredDescription ? `aria-describedby="required-description-${id}"` : ""}>Select files</button>
+      </div>
+      <input type="file" id="${id}" data-automation-id="file-upload-input-ref" multiple style="display: none">
+    </div>
+    ${requiredDescription ? `<span id="required-description-${id}">Required</span>` : ""}
+  </div>`;
+const workdayFileItem = (name, accepted = false) => `
+  <div data-automation-id="file-upload-item">
+    <span data-automation-id="file-upload-item-name">${name}</span>
+    ${accepted ? '<button type="button" data-automation-id="delete-file">Delete</button>' : ""}
+  </div>`;
+
+test("Workday drafts only the required supplemental letter and waits for its own upload receipt", async (t) => {
+  const h = await documents(
+    t,
+    workdayFile("attachments", "Resume/CV") +
+      workdayFile(
+        "question-a",
+        "Please upload your Letter of Application/Cover Letter.<abbr title=required>*</abbr>",
+        true,
+      ) +
+      workdayFile("question-b", "Cover Letter") +
+      workdayFile("question-c", "Reference Contact Information") +
+      workdayFile("question-d", "Additional Documents"),
+    undefined,
+    undefined,
+    workdayUrl,
+  );
+  const input = h.doc.getElementById("question-a");
+  const widget = input.parentElement;
+  const optional = h.doc.getElementById("question-d").parentElement;
+  optional.insertAdjacentHTML(
+    "beforeend",
+    workdayFileItem("Cover Letter.pdf", true),
+  );
+  const fields = () =>
+    h.w.JobsControlFields.create(h.doc)
+      .scan()
+      .filter((row) => row.public.type === "file");
+  assert.deepEqual(
+    Object.fromEntries(
+      Array.from(fields(), ({ node, public: field }) => [
+        node.id || "resume",
+        field.required,
+      ]),
+    ),
+    {
+      "question-a": true,
+      "question-b": false,
+      "question-c": false,
+      "question-d": false,
+      resume: false,
+    },
+  );
+
+  let received;
+  let started;
+  const start = new Promise((resolve) => {
+    started = resolve;
+  });
+  input.addEventListener("change", () => {
+    received = input.files[0];
+    widget.insertAdjacentHTML("beforeend", workdayFileItem(received.name));
+    input.files = [];
+    started();
+  });
+  const run = h.run();
+  await Promise.race([start, run]);
+  assert.ok(
+    received,
+    JSON.stringify(h.notes.map(({ type, detail }) => [type, detail])),
+  );
+  assert.equal(received.name, "Cover Letter.pdf");
+  assert.equal(received.type, "application/pdf");
+  assert.deepEqual(h.changes, ["question-a"]);
+  assert.equal(h.calls[0].fields.length, 1);
+  assert.match(
+    h.calls[0].fields[0].question,
+    /Cover letter for this specific job/,
+  );
+  assert.equal(h.calls[0].documentUploads[0].title, "Cover Letter");
+  assert.equal(
+    fields().find((row) => row.node === input).public.completion,
+    "unconfirmed",
+  );
+  assert.equal(h.journal().items.length, 0);
+  assert.equal(h.clicks(), 0);
+
+  widget.querySelector('[data-automation-id="file-upload-item"]').remove();
+  widget.insertAdjacentHTML("beforeend", workdayFileItem(received.name, true));
+  await run;
+  assert.equal(
+    fields().find((row) => row.node === input).public.completion,
+    "filled",
+  );
+  assert.equal(
+    h.journal().items[0]?.answer,
+    letter,
+    JSON.stringify(h.notes.map(({ type, detail }) => [type, detail])),
+  );
+  assert.equal(h.clicks(), 0);
+});
+
+test("Workday reads existing attachments and holds on a rejected required upload", async (t) => {
+  const h = await documents(
+    t,
+    workdayFile("existing", "Cover Letter", true) +
+      workdayFile("needed", "Letter of Application", true) +
+      workdayFile("optional", "Additional Documents"),
+    undefined,
+    undefined,
+    workdayUrl,
+  );
+  h.doc
+    .getElementById("existing")
+    .parentElement.insertAdjacentHTML(
+      "beforeend",
+      workdayFileItem("Manual letter.pdf", true),
+    );
+  const input = h.doc.getElementById("needed");
+  input.addEventListener("change", () => {
+    input.files = [];
+    input.parentElement.insertAdjacentHTML(
+      "beforeend",
+      '<span data-automation-id="inputAlert">Upload failed</span>',
+    );
+  });
+  await h.run();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].fields.length, 1);
+  assert.deepEqual(
+    h.changes,
+    ["needed"],
+    JSON.stringify(h.notes.map(({ type, detail }) => [type, detail])),
+  );
+  assert.equal(h.journal().items.length, 0);
+  assert.equal(h.clicks(), 0);
+  assert.ok(
+    h.notes.some(
+      ({ type, detail }) =>
+        type === "auto_fill_held" && detail === "document_upload_unconfirmed",
+    ),
+  );
+});
+
 test("required letter as text skips optional blank and existing letters", async (t) => {
   const h = await documents(
     t,

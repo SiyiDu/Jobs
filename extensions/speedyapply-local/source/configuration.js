@@ -1,3 +1,4 @@
+import { eightfoldPostingHint } from "../src/custom/availability-context.js";
 import { avatureFolderHosts } from "../src/custom/avature-site.js";
 import { receiptMatches } from "../src/custom/receipt-sites.js";
 import { icimsCareerPosting } from "../src/custom/icims-entry.js";
@@ -24,6 +25,7 @@ function icimsCareerPostingHint(url) {
 // A URL hint alone cannot start an application.
 export function careerPostingHint(url) {
   return (
+    eightfoldPostingHint.test(url) ||
     icimsCareerPostingHint(url) ||
     greenhouseCareerPostingHint(url) ||
     successFactorsPostingHint(url)

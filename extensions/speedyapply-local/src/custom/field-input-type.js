@@ -135,12 +135,15 @@ export function fieldSemantics(
   if (section)
     description.description =
       `Section: ${section}\n${description.description || ""}`.trim();
+  const declaredType = platform.inputType?.(node, question) || type;
+  const integer = declaredType === "integer";
   return {
     ...description,
     section,
+    ...(integer ? { integer } : {}),
     inputType: controlInputType(
       node,
-      platform.inputType?.(node, question) || type,
+      integer ? "number" : declaredType,
       question,
       description.description,
       scope,

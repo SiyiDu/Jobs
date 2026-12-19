@@ -4,7 +4,7 @@ export function letterLabel(label) {
     .normalize("NFKC")
     .trim();
   return (
-    /^(?:(?:please\s+)?(?:attach|upload|provide|write|paste|enter|submit|include|add)\s+)?(?:(?:your|a|the)\s+)?(?:cover[\s_-]*letter|letter of (?:motivation|interest)|motivation(?:al)? letter|求职信|求職信)(?=$|[\s*:(.,–—-])/i.test(
+    /^(?:(?:please\s+)?(?:attach|upload|provide|write|paste|enter|submit|include|add)\s+)?(?:(?:your|a|the)\s+)?(?:cover[\s_-]*letter|letter of (?:application|motivation|interest)|motivation(?:al)? letter|求职信|求職信)(?=$|[\s/*:(.,–—-])/i.test(
       text,
     ) &&
     !/\b(?:resume|cv|url|link|portfolio|transcript|reference|recommendation|or other)\b|résumé|简历|履歷/i.test(

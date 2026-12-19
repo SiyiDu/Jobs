@@ -1,3 +1,4 @@
+import { settleApplication } from "./application-run.js";
 import { ultiproAuthDigest, ultiproHostedOrigin } from "./ultipro-account.js";
 
 // Only routing metadata and progress are retained. Answers stay in their source
@@ -7,7 +8,7 @@ export async function panelStatusLocation(url) {
   if (!ultiproHostedOrigin(url)) return url;
   return "ukg-auth:" + (await ultiproAuthDigest(url));
 }
-/** @returns {Promise<{id:string,documentId:string,url:string,documentUrl?:string,phase?:string,closeReason?:string,jobUrl?:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,dismissible?:boolean,verification?:{id:string,length:number,numeric?:boolean},blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
+/** @returns {Promise<{id:string,documentId:string,url:string,documentUrl?:string,phase?:string,closeReason?:string,applicationId?:string,jobUrl?:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,dismissible?:boolean,verification?:{id:string,length:number,numeric?:boolean},blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
 export async function readPanelRecord(tabId, kind) {
   const key = panelKey(tabId, kind);
   return (
@@ -41,6 +42,27 @@ export async function storePanelStatus(tabId, value) {
         value.phase !== "job-unavailable"
       )
         return current;
+      // Serialize the receipt transition with its publication. A completed
+      // status may be replayed, but cannot finish a replacement application.
+      if (
+        current?.applicationId &&
+        current.documentId === value.documentId &&
+        current.url === value.url &&
+        current.id === value.id
+      )
+        value.applicationId = current.applicationId;
+      if (value.closeReason === "submitted") {
+        const run = await settleApplication(
+          tabId,
+          value.documentUrl,
+          value.applicationId,
+        );
+        if (run) {
+          value.run = "finished";
+          value.applicationId = run.id;
+        }
+        if (!run?.fromJobs) value.closeReason = "";
+      }
       await storePanelRecord(tabId, "status", value);
       return value;
     },
