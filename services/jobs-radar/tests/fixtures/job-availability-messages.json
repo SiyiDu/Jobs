@@ -1,4 +1,6 @@
 [
+  ["不再接受申请。", "applications_closed"],
+  ["如果该职位不再接受申请。", null],
   ["We're Sorry… The Job You Are Trying To Apply For Has Been Filled.", "job_missing"],
   ["We’re sorry...\nThe position you are looking for is no longer available.", "job_missing"],
   ["Sorry, this job posting has been closed!", "job_missing"],
