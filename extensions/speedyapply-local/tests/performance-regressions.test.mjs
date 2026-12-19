@@ -37,7 +37,7 @@ test("typing reuses discovery but reads current values, validity, labels and rep
   };
   w.eval(code);
   w.JobsOperator?.update({ mode: "person", epoch: "fixture", since: 1 });
-  w.JobsPageSession = { profile: () => ({}) };
+  w.pageSessionState.profile = {};
   const memory = w.JobsAnswerMemory.start(root, true, async (rows) =>
     saved.push(...rows),
   );

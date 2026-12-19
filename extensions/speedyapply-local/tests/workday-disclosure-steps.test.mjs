@@ -132,7 +132,7 @@ async function run(kind, legacy, patched) {
   // Known Profile fields use the original routines. Only optional blanks may
   // reach the rule pass (never AI); it finds no rule for them and moves on.
   installAnswerResolver(w);
-  w.JobsPageSession = { root: () => root };
+  w.pageFacts = { ...w.pageFacts, root: () => root };
   w.document.querySelector("#next").onclick = () => {
     clicks++;
     trace.push("next");

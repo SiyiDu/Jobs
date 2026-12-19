@@ -1,3 +1,4 @@
+import { pageFacts, fillState } from "./page-state.js";
 import { releaseLedger } from "./field-ledger.js";
 import { createFillPass } from "./fill-pass.js";
 import { observeFill } from "./fill-observer.js";
@@ -35,7 +36,7 @@ import {
 } from "./automatic-field-policy.js";
 export var JobsAutomatic;
 let initialized = false;
-export function initializeAutomaticFill(runtime) {
+export function initializeAutomaticFill() {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -43,8 +44,7 @@ export function initializeAutomaticFill(runtime) {
       ids = new WeakMap(),
       owners = new WeakMap(),
       pendingRuns = new Set();
-    let serial = 0,
-      latest = null;
+    let serial = 0;
     const note = (type, node, detail) =>
       JobsDiagnostics?.note(type, node, detail);
     const needsReview = () => JobsAIReview.pending();
@@ -57,9 +57,9 @@ export function initializeAutomaticFill(runtime) {
         })
         .join(",");
     const observe = (options) =>
-      observeFill(options, { runtime, owners, note, needsReview });
+      observeFill(options, { owners, note, needsReview });
     const observedOutcome = () =>
-      runtime.JobsPageSession?.receiptPhase?.() ||
+      pageFacts.receiptPhase() ||
       (JobsPlatformConfig.appliedStatus(document) ? "already-applied" : null);
     function advance(options) {
       const outcome = observedOutcome();
@@ -68,7 +68,7 @@ export function initializeAutomaticFill(runtime) {
         options.setMessage?.(outcome);
         return Promise.resolve(false);
       }
-      const root = options.root || runtime.JobsPageSession?.root();
+      const root = options.root || pageFacts.root();
       const owner = owners.get(options.setMessage);
       if (!options.resolveAnswers)
         options = { ...options, resolveAnswers: JobsAnswerResolver?.resolve };
@@ -225,7 +225,7 @@ export function initializeAutomaticFill(runtime) {
         });
       record.task = task;
       runs.set(root, record);
-      latest = record;
+      fillState.latest = record;
       return task;
     }
     async function run({
@@ -506,10 +506,7 @@ export function initializeAutomaticFill(runtime) {
           null,
           JSON.stringify({
             ms: Date.now() - started,
-            entryToFormMs: runtime.JobsPageSession?.entryToFormMs?.(
-              started,
-              root,
-            ),
+            entryToFormMs: pageFacts.entryToFormMs(started, root),
             firstWriteMs: book.firstWriteAt && book.firstWriteAt - started,
             recognitionMs: fields.recognitionMs,
             scans: (JobsControlFields.scans?.() || 0) - scans,
@@ -527,11 +524,6 @@ export function initializeAutomaticFill(runtime) {
       observe,
       createFlow,
       state: (root) => runs.get(root)?.flow.snapshot() || null,
-      // The root the page's latest run owns, while that page is still shown.
-      root: () =>
-        latest && latest.root.isConnected && latest.url === location.href
-          ? latest.root
-          : null,
       release(root) {
         JobsAutomatic.cancel(root);
         for (const record of pendingRuns) {
@@ -542,12 +534,15 @@ export function initializeAutomaticFill(runtime) {
         }
         runs.delete(root);
         releaseLedger(root);
-        if (latest?.root === root || root?.contains(latest?.root))
-          latest = null;
+        if (
+          fillState.latest?.root === root ||
+          root?.contains(fillState.latest?.root)
+        )
+          fillState.latest = null;
       },
       cancelPage() {
         // A receipt can replace the whole form while its review is still open.
-        for (const record of new Set([...pendingRuns, latest])) {
+        for (const record of new Set([...pendingRuns, fillState.latest])) {
           if (!record) continue;
           record.controller.abort("cancelled");
           JobsAIReview.release?.(record.root);

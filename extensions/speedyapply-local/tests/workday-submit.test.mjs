@@ -36,13 +36,13 @@ function setup({
     events = [];
   let clicks = 0,
     profiles = 0;
-  w.JobsPageSession = { root: () => root };
   w.JobsAIReview = { pending: () => false };
   w.JobsDiagnostics = { note: (...args) => events.push(args) };
   w.chrome = {
     runtime: { sendMessage: async () => ({ data: { id: "ng", profile } }) },
   };
   codes.forEach((code) => w.eval(code));
+  w.pageFacts = { ...w.pageFacts, root: () => root };
   w.jobsReportJobTitle = async () => false;
   w.eval(
     block("workdayTrackReviewSubmitClick") +

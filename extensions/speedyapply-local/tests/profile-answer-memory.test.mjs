@@ -46,8 +46,8 @@ function fixture(
     label.append(doc.createElement("input"));
     doc.querySelector("form").append(label);
   }
-  w.JobsPageSession = { profile: () => boundProfile };
   w.eval(code);
+  w.pageSessionState.profile = boundProfile;
   w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   const memory = w.JobsAnswerMemory.start(
     doc,

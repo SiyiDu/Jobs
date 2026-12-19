@@ -1,3 +1,4 @@
+import { pageFacts } from "./page-state.js";
 import { fieldDecision } from "./field-ledger.js";
 import {
   applicationDialogIssues,
@@ -23,7 +24,7 @@ import {
 
 const transitionPhases = new Set(["submitting", "awaiting-transition"]);
 // Subscribe for the lifetime of the page. The fill run owns decisions and writes.
-export function observeFill(options, { runtime, owners, note, needsReview }) {
+export function observeFill(options, { owners, note, needsReview }) {
   let active = true,
     failed = false,
     resume = options.jobsRecovery === true,
@@ -153,9 +154,7 @@ export function observeFill(options, { runtime, owners, note, needsReview }) {
   }
   function watch() {
     stopWatching();
-    const root = lastRun?.root.isConnected
-      ? lastRun.root
-      : runtime.JobsPageSession?.root();
+    const root = lastRun?.root.isConnected ? lastRun.root : pageFacts.root();
     if (!root) return;
     const url = location.href,
       reader = JobsControlFields.create(document, () => root);

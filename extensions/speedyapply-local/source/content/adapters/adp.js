@@ -1,7 +1,7 @@
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsPageSession } from "../../../src/custom/control-content.js";
+import { pageFacts } from "../../../src/custom/page-state.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
@@ -29,7 +29,7 @@ async function adpRunApplication({
   const step = (selector, fill, navigation = `next`) =>
     jobsWaitForCssNodes(selector).then(async () => {
       const profile = await getProfile();
-      await JobsFormPipeline.settled(JobsPageSession?.root() || document.body);
+      await JobsFormPipeline.settled(pageFacts.root() || document.body);
       await JobsAutomatic.advance({
         profile,
         setMessage,

@@ -201,7 +201,10 @@ test("actual Workday step lifecycle waits for committed fields and enabled foote
       path.includes(step) || path.includes("reviewJobApplicationPage")
         ? w.JobsDOMWait.until(() => w.document && w.jobsFindXPath(path))
         : new Promise(() => {});
-    w.JobsPageSession = { root: () => w.document.querySelector("main") };
+    w.pageFacts = {
+      ...w.pageFacts,
+      root: () => w.document.querySelector("main"),
+    };
     w[fill] = async () => {
       filled++;
       await w.JobsControlFields.writeText(
@@ -416,7 +419,10 @@ test("manual continuation is a transition; a transient required error must not f
   w.JobsAIReview = { pending: () => false };
   w.chrome ||= { runtime: {} };
   codes.forEach((code) => w.eval(code));
-  w.JobsPageSession = { root: () => w.document.querySelector("main") };
+  w.pageFacts = {
+    ...w.pageFacts,
+    root: () => w.document.querySelector("main"),
+  };
   let click;
   const add = w.document.addEventListener.bind(w.document);
   w.document.addEventListener = (type, handler, ...rest) => {
@@ -676,7 +682,7 @@ test("Next validation reports the remaining gap without starting a second fillin
   w.chrome ||= { runtime: {} };
   codes.forEach((code) => w.eval(code));
   const root = w.document.querySelector("main");
-  w.JobsPageSession = { root: () => root };
+  w.pageFacts = { ...w.pageFacts, root: () => root };
   const wrapped = w.JobsAutomatic.observe({
     getProfile: async () => profile,
     setMessage: (p) => phases.push(p),
@@ -739,7 +745,7 @@ test("post-navigation observation never retries Next or Submit or overrides a ma
     w.chrome ||= { runtime: {} };
     codes.forEach((code) => w.eval(code));
     const root = w.document.querySelector("main");
-    w.JobsPageSession = { root: () => root };
+    w.pageFacts = { ...w.pageFacts, root: () => root };
     const wrapped = w.JobsAutomatic.observe({
       getProfile: async () => profile,
       setMessage: () => {},

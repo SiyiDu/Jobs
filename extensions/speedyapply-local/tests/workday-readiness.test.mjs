@@ -42,7 +42,10 @@ function setup(body) {
   };
   codes.forEach((code) => w.eval(code));
   const root = w.document.querySelector("section");
-  w.JobsPageSession = { root: () => w.document.querySelector("main") };
+  w.pageFacts = {
+    ...w.pageFacts,
+    root: () => w.document.querySelector("main"),
+  };
   w.document.querySelector("#next").onclick = () => clicks++;
   return {
     w,

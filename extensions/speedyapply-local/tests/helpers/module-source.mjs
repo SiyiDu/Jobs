@@ -58,6 +58,7 @@ const fixtureImports = [
   ["field-ledger", "createLedger"],
   ["control-observations", "observeControls"],
   ["page-lifetime", "pageLifetime"],
+  ["page-state", "pageSessionState"],
   ["sync-state", "syncState"],
   ["private-session", "JobsPrivateSession"],
   ["brand", null],

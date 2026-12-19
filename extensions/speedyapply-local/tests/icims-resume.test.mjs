@@ -93,7 +93,7 @@ function fixture(
   };
   for (const script of [...scripts, shared, adapter]) w.eval(script);
   installAnswerResolver(w, []);
-  w.JobsPageSession = { root: () => form };
+  w.pageFacts = { ...w.pageFacts, root: () => form };
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (check, options = {}) =>
     until(check, {

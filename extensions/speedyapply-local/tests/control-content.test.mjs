@@ -140,6 +140,29 @@ const textbox = '<label>Project summary<input required name="summary"></label>';
 const submit =
   '<button type="button" class="ashby-application-form-submit-button">Submit application</button>';
 
+test("readers follow the active form and never carry an old receipt to a new URL", async (t) => {
+  const h = harness(ashby("<section>" + textbox + "</section>"));
+  t.after(h.close);
+  await h.activate();
+  const { pageFacts, fillState, JobsPageSession } = h.w;
+  const form = h.doc.querySelector("form"),
+    section = h.doc.querySelector("section");
+  assert.equal(pageFacts.root(), form);
+  const controller = new h.w.AbortController();
+  fillState.latest = { root: section, url: h.w.location.href, controller };
+  assert.equal(pageFacts.root(), section);
+  section.remove();
+  assert.equal(pageFacts.root(), form);
+  form.append(section);
+  assert.equal(pageFacts.root(), section);
+  JobsPageSession.confirmed();
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(pageFacts.receiptPhase(), "confirmed");
+  h.w.history.pushState({}, "", "/acme/new/application");
+  assert.equal(pageFacts.receiptPhase(), null);
+  assert.equal(pageFacts.root(), form);
+});
+
 test("only the live application root reports the entry interval once", async (t) => {
   const h = harness(ashby(textbox));
   t.after(h.close);

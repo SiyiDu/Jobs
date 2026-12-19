@@ -2,7 +2,7 @@ import { educationHistory } from "../../../src/custom/education-history.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsPageSession } from "../../../src/custom/control-content.js";
+import { pageFacts } from "../../../src/custom/page-state.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -32,7 +32,7 @@ async function seekRunApplication({
     jobsWaitForXPathNodes(current(name)).then(async () => {
       // The step's form is the page's application root.
       const profile = await getProfile();
-      await JobsFormPipeline.settled(JobsPageSession?.root() || document.body);
+      await JobsFormPipeline.settled(pageFacts.root() || document.body);
       await JobsAutomatic.advance({
         profile,
         setMessage,

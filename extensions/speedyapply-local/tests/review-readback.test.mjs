@@ -73,7 +73,7 @@ async function fixture(t, acceptCurrent) {
       dispatch = action;
     },
   };
-  w.JobsPageSession = { root: () => root, profile: () => profile };
+  w.pageFacts = { ...w.pageFacts, root: () => root, profile: () => profile };
   const close = () => {
     input.removeAttribute("aria-controls");
     input.setAttribute("aria-expanded", "false");

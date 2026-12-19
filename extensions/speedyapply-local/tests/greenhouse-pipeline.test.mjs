@@ -424,7 +424,7 @@ for (const old of [false, true])
         handlers[type] = listener;
         return add(type, listener, ...args);
       };
-      f.w.JobsPageSession = { profile: () => profile };
+      f.w.pageSessionState.profile = profile;
       f.w.JobsAnswerMemory.start(
         f.doc,
         true,

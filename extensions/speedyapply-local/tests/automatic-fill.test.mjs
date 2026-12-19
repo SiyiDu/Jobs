@@ -1021,7 +1021,10 @@ test("a posting receipt cancels a detached form's in-flight answers and prevents
     await ready;
     const form = h.w.document.querySelector("form");
     form.remove();
-    h.w.JobsPageSession = { receiptPhase: () => "already-applied" };
+    h.w.pageSessionState.receiptJob = {
+      phase: "already-applied",
+      url: h.w.location.href,
+    };
     h.w.JobsAutomatic.cancelPage();
     release();
     assert.equal(await task, false);
@@ -2003,7 +2006,10 @@ test("invalidating an adapter while waiting for mounted fields prevents a late A
   });
   try {
     let invalidate;
-    h.w.JobsPageSession = { root: () => h.w.document.querySelector("form") };
+    h.w.pageFacts = {
+      ...h.w.pageFacts,
+      root: () => h.w.document.querySelector("form"),
+    };
     const wrapped = h.w.JobsAutomatic.observe(
       {
         getProfile: async () => h.profile,

@@ -146,7 +146,7 @@ test("Workday declarations wait for country and preferred-name redraws; saveResp
     handlers[type] = listener;
     return add(type, listener, ...args);
   };
-  w.JobsPageSession = { profile: () => p };
+  w.pageSessionState.profile = p;
   w.JobsAnswerMemory.start(
     w.document,
     true,

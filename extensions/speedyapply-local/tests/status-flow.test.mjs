@@ -60,7 +60,10 @@ function setup(html = "<label>Answer<input required></label>", resolveAnswers) {
   };
   code.forEach((source) => w.eval(source));
   mountReviewPanel(w);
-  w.JobsPageSession = { root: () => w.document.querySelector("main") };
+  w.pageFacts = {
+    ...w.pageFacts,
+    root: () => w.document.querySelector("main"),
+  };
   w.JobsAnswerMemory.start(w.document, true, (rows) => {
     learned.push(...rows);
     return { ok: true };

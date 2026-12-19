@@ -13,7 +13,7 @@ initializePageActions();
 initializeDomWait();
 initializeOptionMatch();
 initializeProfileAnswers();
-initializeReaders({});
+initializeReaders();
 Object.assign(globalThis,{ JobsControlFields, JobsPlatformConfig, JobsProfileAnswers });
 `;
 const bundle = await build({

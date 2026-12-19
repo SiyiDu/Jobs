@@ -50,7 +50,6 @@ function setup() {
   let clicks = 0,
     serial = 0;
   w.JobsControlConfig = { observe: true, enabled: false };
-  w.JobsPageSession = { root: () => root, profile: () => profile };
   w.JobsDiagnostics = { note: (...args) => events.push(args) };
   w.chrome = {
     runtime: {
@@ -85,6 +84,7 @@ function setup() {
     },
   };
   Object.values(codes).forEach((code) => w.eval(code));
+  w.pageFacts = { ...w.pageFacts, root: () => root, profile: () => profile };
   w.JobsOperator?.update({ mode: "person", epoch: "fixture", since: 1 });
   mountReviewPanel(w);
   function close(button) {

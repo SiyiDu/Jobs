@@ -4,7 +4,7 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { JobsPageSession } from "../../../src/custom/control-content.js";
+import { pageFacts } from "../../../src/custom/page-state.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import {
   jobsReportJobTitle,
@@ -400,7 +400,7 @@ async function paylocityRunApplication({
   const run = async (fill, repairOnResume = undefined) => {
     void jobsReportJobTitle(paylocityReadApplication().jobTitle);
     const profile = await getProfile();
-    await JobsFormPipeline.settled(JobsPageSession?.root() || document.body);
+    await JobsFormPipeline.settled(pageFacts.root() || document.body);
     await JobsAutomatic.advance({
       profile,
       setMessage,

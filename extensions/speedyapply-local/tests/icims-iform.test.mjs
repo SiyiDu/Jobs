@@ -130,7 +130,7 @@ function fixture(
   };
   for (const code of [...scripts, shared, adapter]) w.eval(code);
   installAnswerResolver(w, []);
-  w.JobsPageSession = { root: () => root };
+  w.pageFacts = { ...w.pageFacts, root: () => root };
   Object.assign(w, {
     jobsReportJobTitle: async () => {},
     jobsMountManualAnswerControls: async () => {},

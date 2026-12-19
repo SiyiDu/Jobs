@@ -6,7 +6,11 @@ import {
   completionIssues,
 } from "./completion-issues.js";
 import { locateField } from "./field-location.js";
-import { JobsJobMatch } from "./job-match.js";
+import {
+  pageSessionState as session,
+  currentReceipt,
+  pageFacts,
+} from "./page-state.js";
 import { JobsAutomatic } from "./automatic-fill.js";
 import { JobsControlFields } from "./control-fields.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
@@ -38,16 +42,6 @@ export function initializeControlContent() {
       "select-profile",
       "awaiting_transition",
     ]);
-    const session = {
-      adapter: undefined,
-      profile: undefined,
-      profileId: null,
-      refill: undefined,
-      phase: "idle",
-      busy: false,
-      submitted: false,
-      pipelineOptions: undefined,
-    };
     let profileVersion = null,
       runId = crypto.randomUUID(),
       sessionStartedAt = Date.now();
@@ -71,38 +65,9 @@ export function initializeControlContent() {
     };
     let execution = Promise.resolve();
     let statusPresenter;
-    let receiptJob;
-    // A site can update history after rendering its receipt. Follow that
-    // receipt only while the same visible marker and posting survive.
-    const currentReceipt = () => {
-      if (!receiptJob) return;
-      const { marker, jobUrl, url } = receiptJob;
-      if (
-        marker &&
-        JobsPlatformConfig.confirmation(document, session.adapter?.ats) !==
-          marker
-      )
-        return;
-      if (
-        url === location.href ||
-        (marker &&
-          JobsJobMatch.same(jobUrl, url) &&
-          JobsJobMatch.same(jobUrl, location.href))
-      )
-        return receiptJob;
-    };
-    const receiptPhase = () => currentReceipt()?.phase || null;
     let releaseSession;
     let generation = 0;
-    // A platform's declared root wins; otherwise the root its adapter's run
-    // owns, and before any run the page's single visible form.
-    const root = () => {
-      return JobsPlatformConfig.root(
-        document,
-        session.adapter?.ats,
-        session.adapter && JobsAutomatic?.root?.(),
-      );
-    };
+    const { root, receiptPhase, entryToFormMs } = pageFacts;
     const fields = JobsControlFields.create(document, root);
     JobsDiagnostics?.useReader(fields);
     const {
@@ -418,20 +383,7 @@ export function initializeControlContent() {
     }
     JobsPageSession = {
       run,
-      entryToFormMs(started, form) {
-        if (
-          !session.pipelineOptions?.entryAt ||
-          !session.pipelineOptions.formPage ||
-          session.pipelineOptions.entryUrl !== location.href ||
-          !form?.isConnected ||
-          !root()?.contains(form)
-        )
-          return;
-        const elapsed = started - session.pipelineOptions.entryAt;
-        delete session.pipelineOptions.entryAt;
-        if (Number.isSafeInteger(elapsed) && elapsed >= 0 && elapsed < 10000)
-          return elapsed;
-      },
+      entryToFormMs,
       draft: prepareAnswers,
       refill: prepareAnswers,
       get state() {
@@ -443,7 +395,11 @@ export function initializeControlContent() {
       root,
       receiptPhase,
       savedReceiptUrl(jobUrl) {
-        if (!jobUrl || !receiptJob?.saved || receiptJob.jobUrl !== jobUrl)
+        if (
+          !jobUrl ||
+          !session.receiptJob?.saved ||
+          session.receiptJob.jobUrl !== jobUrl
+        )
           return;
         return currentReceipt() ? location.href : "";
       },
@@ -464,14 +420,14 @@ export function initializeControlContent() {
             : fields.scan().find((row) => row.public.id === fieldId),
         ),
       advance,
-      profile: () => session.profile,
+      profile: pageFacts.profile,
       setAutofill: (callback) => {
         session.refill = callback;
       },
       attachStatus(presenter) {
         statusPresenter = presenter;
         const receipt = currentReceipt();
-        if (session.submitted && (!receiptJob || receipt))
+        if (session.submitted && (!session.receiptJob || receipt))
           presenter(
             ["confirmed", "already-applied"].includes(session.phase)
               ? session.phase
@@ -503,7 +459,7 @@ export function initializeControlContent() {
             jobUrl &&
             JobsPlatformConfig.confirmation(document, session.adapter?.ats),
         };
-        receiptJob = receipt;
+        session.receiptJob = receipt;
         JobsAutomatic?.cancelPage?.();
         // The site's receipt is the page's outcome; show it in the side panel
         // and the answer console instead of a blank or "ready" state.

@@ -635,7 +635,7 @@ for (const {
         field("FirstName").value,
       ]);
     });
-    p.w.JobsPageSession = { root: () => form };
+    p.w.pageFacts = { ...p.w.pageFacts, root: () => form };
     const controller = new p.w.AbortController();
     p.w.addEventListener("pagehide", () => controller.abort());
     p.w.jobsBindLifecycle(controller.signal);

@@ -18,10 +18,7 @@ import { initializeAnswerMemory } from "../../src/custom/answer-memory.js";
 import { initializeManualAnswer } from "../../src/custom/manual-answer.js";
 import { initializeFormPipeline } from "../../src/custom/form-pipeline.js";
 import { initializeOperationContext } from "../../src/custom/operation-context.js";
-import {
-  JobsPageSession,
-  initializeControlContent,
-} from "../../src/custom/control-content.js";
+import { initializeControlContent } from "../../src/custom/control-content.js";
 import { initializeReviewPresenter } from "../../src/custom/review-presenter.js";
 import { initializeAiReview } from "../../src/custom/ai-review.js";
 import { initializeAutomaticFill } from "../../src/custom/automatic-fill.js";
@@ -31,12 +28,6 @@ if (!globalThis.__jobsNativePage) {
   globalThis.__jobsNativePage = true;
   void connectOperator();
   initializeSubmissionGuard();
-  // Readers and actions may consult the active operation, never start one.
-  const page = {
-    get JobsPageSession() {
-      return JobsPageSession;
-    },
-  };
   initializePageActions();
   initializeJobMatchRules();
   initializeJobMatch();
@@ -49,15 +40,15 @@ if (!globalThis.__jobsNativePage) {
   initializeControlConfig();
   initializeDomWait();
   initializeDiagnostics();
-  initializeAnswerMemory(page);
-  initializeReaders(page);
+  initializeAnswerMemory();
+  initializeReaders();
   initializeManualAnswer();
   initializeFormPipeline();
   initializeOperationContext();
   initializeControlContent();
   initializeReviewPresenter();
   initializeAiReview();
-  initializeAutomaticFill(page);
+  initializeAutomaticFill();
   initializeAutoClose();
   initializeAppliedStatus();
   watchPage();

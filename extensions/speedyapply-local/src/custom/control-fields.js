@@ -1,3 +1,4 @@
+import { pageFacts } from "./page-state.js";
 import {
   createFieldContext,
   controlSelector,
@@ -58,7 +59,7 @@ import { JobsProfileAnswers } from "./profile-answers.js";
 import { JobsControlConfig } from "./control-config.js";
 export var JobsControlFields;
 let initialized = false;
-export function initializeControlFields(page, recordedChoices = undefined) {
+export function initializeControlFields({ recordedChoices = undefined } = {}) {
   if (initialized) return;
   initialized = true;
   if (typeof document !== "undefined") JobsSelectState.observe(document);
@@ -1062,10 +1063,7 @@ export function initializeControlFields(page, recordedChoices = undefined) {
         (typeof document === "object" ? document : null);
       const anchor = questions.find((item) => item.node)?.node;
       const scope =
-        root ||
-        anchor?.closest?.("form") ||
-        page.JobsPageSession?.root?.() ||
-        doc;
+        root || anchor?.closest?.("form") || pageFacts.root() || doc;
       const rows = doc && scope ? create(doc, () => scope).scan() : [];
       const platform = doc ? JobsPlatformConfig.detect(doc) : {};
       const normalize = (value) =>

@@ -82,7 +82,8 @@ function fixture(
 
 test("known answers share one bound Profile check even with a slow extension background", async (t) => {
   const h = fixture(t, { latency: 200 });
-  h.w.JobsPageSession = {
+  h.w.pageFacts = {
+    ...h.w.pageFacts,
     entryToFormMs(started, root) {
       assert.equal(root, h.root);
       assert.ok(Number.isInteger(started) && started > 0);

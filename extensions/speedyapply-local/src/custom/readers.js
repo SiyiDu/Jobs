@@ -26,12 +26,12 @@ import { initializeTeslaControls } from "./tesla-controls.js";
 import { initializeTextDateControls } from "./text-date-controls.js";
 
 export { JobsControlFields, JobsPlatformConfig };
-export function initializeReaders(page, recordedChoices = undefined) {
+export function initializeReaders(recordedChoices = undefined) {
   initializeAshbyControls();
   initializeAshbySavedControls();
   initializeOracleControls();
   initializePlatformConfig();
-  initializeControlFields(page, recordedChoices);
+  initializeControlFields({ recordedChoices });
   initializeGreenhouseControls();
   initializeWorkdayControls();
   initializeIcimsControls();

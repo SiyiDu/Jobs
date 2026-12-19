@@ -1,3 +1,4 @@
+import { pageFacts } from "./page-state.js";
 import { isChoiceType } from "./field-input-type.js";
 import { answered } from "./field-ledger.js";
 import { answerContextForRow } from "./field-description.js";
@@ -9,7 +10,7 @@ import { JobsOperator } from "./operator-state.js";
 import { sameValue } from "./stable-value.js";
 export var JobsAnswerMemory;
 let initialized = false;
-export function initializeAnswerMemory(page) {
+export function initializeAnswerMemory() {
   if (initialized) return;
   initialized = true;
   (() => {
@@ -139,7 +140,7 @@ export function initializeAnswerMemory(page) {
             JobsOperator?.canLearn(item.record.operatorEpoch),
         );
         if (!entries.length) return;
-        const profile = page.JobsPageSession?.profile?.();
+        const profile = pageFacts.profile();
         if (profile && JobsProfileAnswers) {
           const country = JobsProfileAnswers.scope(
             reader.scan().map((row) => row.public),
@@ -674,13 +675,7 @@ export function initializeAnswerMemory(page) {
       return own;
     }
     function configure(enabled, ctx) {
-      const own = start(document, enabled, send, () => {
-        if (page.JobsPageSession) return page.JobsPageSession.root();
-        const forms = Array.from(document.querySelectorAll("form")).filter(
-          (node) => !node.closest('[hidden],[aria-hidden="true"]'),
-        );
-        return forms.length === 1 ? forms[0] : null;
-      });
+      const own = start(document, enabled, send, pageFacts.root);
       ctx?.onInvalidated?.(() => {
         if (session === own) {
           own?.stop();

@@ -48,7 +48,6 @@ function setup(
   const waiting = Promise.withResolvers();
   let clicks = 0;
   w.JobsDiagnostics = { note: (...args) => events.push(args) };
-  w.JobsPageSession = { root: () => root, profile: () => profile };
   w.chrome = {
     runtime: {
       sendMessage: async (message) => {
@@ -69,6 +68,7 @@ function setup(
     },
   };
   codes.forEach((code) => w.eval(code));
+  w.pageFacts = { ...w.pageFacts, root: () => root, profile: () => profile };
   mountReviewPanel(w);
   w.document.getElementById("next").onclick = () => clicks++;
   const reader = w.JobsControlFields.create(w.document, () => root, {

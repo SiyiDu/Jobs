@@ -53,10 +53,37 @@ test("extension source has no static import or re-export cycles", async () => {
     for (const name of await fs.readdir(root, { recursive: true })) {
       if (!/\.jsx?$/.test(name)) continue;
       const file = path.join(root, name);
-      const { program } = parse(await fs.readFile(file, "utf8"), {
+      const source = await fs.readFile(file, "utf8");
+      // A runtime getter on an injected object would be invisible to the
+      // import graph. Readers and the fill pipeline cannot call back that way.
+      if (
+        [
+          "answer-memory.js",
+          "control-fields.js",
+          "automatic-fill.js",
+          "fill-observer.js",
+          "page-state.js",
+          "readers.js",
+        ].includes(path.basename(file))
+      ) {
+        assert.doesNotMatch(source, /\bJobsPageSession\b/, file);
+      }
+      const { program } = parse(source, {
         sourceType: "module",
         plugins: ["jsx"],
       });
+      // The page controller owns binding and receipt changes. Fill owns
+      // the running attempt. All other readers only get live page facts.
+      for (const node of program.body) {
+        if (!node.source?.value?.endsWith("/page-state.js")) continue;
+        for (const spec of node.specifiers || []) {
+          const symbol = spec.imported?.name;
+          if (symbol === "pageFacts") continue;
+          const owner =
+            symbol === "fillState" ? "automatic-fill.js" : "control-content.js";
+          assert.equal(path.basename(file), owner, file + " imports " + symbol);
+        }
+      }
       edges.set(
         file,
         program.body
@@ -78,6 +105,18 @@ test("extension source has no static import or re-export cycles", async () => {
     "submission-guard.js",
   ];
   const layers = new Map([
+    [
+      "page-state.js",
+      [
+        ...fieldOwners,
+        "control-content.js",
+        "answer-memory.js",
+        "fill-observer.js",
+      ],
+    ],
+    ["answer-memory.js", ["control-content.js"]],
+    ["automatic-fill.js", ["control-content.js"]],
+    ["fill-observer.js", ["control-content.js"]],
     ["field-context.js", fieldOwners],
     ["field-values.js", fieldOwners],
     ["field-row.js", fieldOwners],
