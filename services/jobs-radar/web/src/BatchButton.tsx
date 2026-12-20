@@ -10,7 +10,13 @@ import {
   Tooltip,
   buttonVariants,
 } from "@heroui/react";
-import { openBatch, readCount, saveCount, validCount } from "./job-batch";
+import {
+  openBatch,
+  readCount,
+  restartRound,
+  saveCount,
+  validCount,
+} from "./job-batch";
 
 export function BatchButton({
   query,
@@ -71,7 +77,7 @@ export function BatchButton({
           disabled={disabled || pending}
           onClick={(event) => void start(event.currentTarget)}
         >
-          {pending ? "正在打开…" : "打开 " + count + " 个"}
+          {pending ? "正在打开…" : "打开下 " + count + " 个"}
         </button>
         <Tooltip delay={400}>
           <Dropdown>
@@ -79,7 +85,7 @@ export function BatchButton({
               isIconOnly
               size="sm"
               isDisabled={pending}
-              aria-label="选择打开数量"
+              aria-label="选择数量或重新开始"
               className="border-l border-current/25"
             >
               <svg
@@ -100,12 +106,15 @@ export function BatchButton({
             </Button>
             <Dropdown.Popover placement="bottom end">
               <Dropdown.Menu
-                aria-label="选择打开数量"
-                onAction={(key) =>
-                  key === "custom"
-                    ? setCustom(String(count))
-                    : choose(Number(key))
-                }
+                aria-label="选择数量或重新开始"
+                onAction={(key) => {
+                  if (key === "restart") {
+                    void restartRound(query).then(notify, () =>
+                      notify("未能清空本轮进度"),
+                    );
+                  } else if (key === "custom") setCustom(String(count));
+                  else choose(Number(key));
+                }}
               >
                 {[5, 10, 20].map((n) => (
                   <Dropdown.Item key={n} id={String(n)} textValue={n + " 个"}>
@@ -116,10 +125,13 @@ export function BatchButton({
                 <Dropdown.Item id="custom" textValue="自定义数量">
                   <Label>自定义数量</Label>
                 </Dropdown.Item>
+                <Dropdown.Item id="restart" textValue="重新开始">
+                  <Label>重新开始</Label>
+                </Dropdown.Item>
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
-          <Tooltip.Content>选择打开数量</Tooltip.Content>
+          <Tooltip.Content>选择数量或重新开始</Tooltip.Content>
         </Tooltip>
       </ButtonGroup>
       <Modal.Backdrop

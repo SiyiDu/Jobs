@@ -38,14 +38,13 @@ test("batch defaults to 10 and persists only a valid size", () => {
   }
 });
 
-test("ordered batches cross pages with filters intact and retry only unconfirmed jobs", async () => {
+test("ordered batches cross pages with filters intact and skip failed links this round", async () => {
   const w = setup();
   try {
     const query =
       "kind=internship&view=jobs&status=unsubmitted&page_size=3&page=2&text=dev&preferred_location=NY&exclude_companies=exclude";
     const job = (id) => ({ id, apply_url: "https://example.test/" + id });
     const pages = [
-      [],
       [],
       [
         job("a"),
@@ -64,7 +63,7 @@ test("ordered batches cross pages with filters intact and retry only unconfirmed
       const page = Number(params.get("page"));
       params.set("page", "2");
       assert.equal(String(params), query);
-      return { jobs: pages[page], total: 10 };
+      return { jobs: pages[page], total: 7 };
     };
     const calls = [];
     const open = async (id, links) => {
@@ -86,13 +85,10 @@ test("ordered batches cross pages with filters intact and retry only unconfirmed
         open,
       );
     assert.match(await run(), /1 个打开失败/);
-    assert.match(await run(), /已打开 2/);
-    assert.match(await run(), /没有新的/);
-    assert.deepEqual(calls, [
-      ["a", "e", "f"],
-      ["e", "g"],
-    ]);
-    assert.ok(!JSON.stringify(w.sessionStorage).includes("example.test"));
+    assert.match(await run(), /已打开 1/);
+    assert.match(await run(), /本轮已全部/);
+    assert.deepEqual(calls, [["a", "e", "f"], ["g"]]);
+    assert.ok(!JSON.stringify(w.localStorage).includes("example.test"));
   } finally {
     w.close();
   }
@@ -117,6 +113,53 @@ test("a changed query cancels a pending batch before launch", async () => {
       ),
       { name: "AbortError" },
     );
+  } finally {
+    w.close();
+  }
+});
+
+test("round survives reopening, picks up new jobs and resets only one kind", async () => {
+  let w = setup();
+  try {
+    let ids = Array.from({ length: 40 }, (_, i) => String(i));
+    const full = "kind=newgrad&page=4&page_size=50";
+    const intern = "kind=internship&page=1&page_size=50";
+    const run = async (query, fail = false) => {
+      let picked = [];
+      await w.batch.openBatch(
+        query,
+        20,
+        "ticket",
+        new AbortController().signal,
+        async () => ({
+          jobs: ids.map((id) => ({
+            id,
+            apply_url: "https://example.test/" + id,
+          })),
+          total: ids.length,
+        }),
+        async (_, links) => {
+          if (fail) throw Error("no reply");
+          picked = Array.from(links, (link) => link.jobId);
+          return { opened: picked, skipped: [] };
+        },
+      );
+      return picked;
+    };
+    await assert.rejects(run(full, true), /no reply/);
+    assert.deepEqual(await run(full), ids.slice(0, 20));
+    const saved = { ...w.localStorage };
+    w.close();
+    w = setup();
+    Object.assign(w.localStorage, saved);
+    assert.deepEqual(await run(full + "&text=dev"), ids.slice(20));
+    assert.deepEqual(await run(full), []);
+    ids.unshift("new");
+    assert.deepEqual(await run(full), ["new"]);
+    assert.deepEqual(await run(intern), ids.slice(0, 20));
+    await w.batch.restartRound(full);
+    assert.deepEqual(await run(full), ids.slice(0, 20));
+    assert.deepEqual(await run(intern), ids.slice(20, 40));
   } finally {
     w.close();
   }

@@ -359,13 +359,13 @@ test('jobs always requests unsubmitted across kind changes while trash remains u
   assert(!h.w.document.body.textContent.includes('仅看未投递'));
   const button=label=>[...h.w.document.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute('aria-label')===label);
   const batch=()=>h.w.document.querySelector('.list-toolbar button[data-jobs-batch]');
-  assert.equal(batch()?.textContent,'打开 10 个');
-  assert(button('选择打开数量'));
+  assert.equal(batch()?.textContent,'打开下 10 个');
+  assert(button('选择数量或重新开始'));
   button('实习').click();await until(()=>lastJobs(h).get('kind')==='internship');
   assert.equal(lastJobs(h).get('status'),'unsubmitted');
   assert.equal(lastJobs(h).get('exclude_companies'),'Preserved');
   assert(!('status' in JSON.parse(h.w.localStorage.getItem('radar-filters-shared-v9'))));
-  assert.equal(batch()?.textContent,'打开 10 个');
+  assert.equal(batch()?.textContent,'打开下 10 个');
   button('已删除').click();await until(()=>lastJobs(h).get('view')==='trash');
   assert.equal(lastJobs(h).get('status'),'');
   assert.equal(batch(),null);
@@ -581,6 +581,24 @@ test('the site navigation is 岗位、已投递、资料 and the job toolbar kee
   assert.equal(nav()[1].getAttribute('aria-current'),'page');
   assert.equal(nav()[0].getAttribute('aria-current'),null);
   assert(!h.w.document.querySelector('button[aria-label="已删除"]'),'已删除 belongs to the job list');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.dom.window.close();}
+});
+
+test('batch menu restarts only the current round without opening jobs',async()=>{
+ const h=await page();
+ try {
+  const {document,localStorage}=h.w;
+  localStorage.setItem('jobs:batch-round:newgrad','["a"]');
+  localStorage.setItem('jobs:batch-round:intern','["b"]');
+  await toolbarAction(h,'选择数量或重新开始');
+  const restart=()=>[...document.querySelectorAll('[role="menuitem"]')].find(n=>n.textContent==='重新开始');
+  await until(restart);
+  restart().click();
+  await until(()=>document.body.textContent.includes('全职已重新开始'));
+  assert.equal(localStorage.getItem('jobs:batch-round:newgrad'),null);
+  assert.equal(localStorage.getItem('jobs:batch-round:intern'),'["b"]');
+  assert.deepEqual(h.writes,[]);
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
