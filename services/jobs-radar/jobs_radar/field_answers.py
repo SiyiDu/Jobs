@@ -36,6 +36,11 @@ def fields_input(payload):
                 raise ValueError('Ambiguous option value: '+field['fieldId'])
             unique[option['value']]=option
         field['options']=list(unique.values())
+        if 'matchValue' in item:
+            from .decision_answers import eligible
+            if not field['options'] or not eligible(field):
+                raise ValueError('Invalid option matching request')
+            field['matchValue'] = _string(item['matchValue'], 500, 'resolved value')
         if item['type'] == 'search-choice' and options: raise ValueError('Search query cannot include offered choices')
         if item['type'] in CHOICES and not options: raise ValueError('选择题缺少可用选项')
         if item.get('documentDraft') is True:

@@ -37,11 +37,18 @@ def eligible(field):
 
 def question(field):
     text = (field.get('section','') + '\n' if field.get('section') else '') + field['question'] + ('\n' + field['description'] if field['description'] else '')
+    if 'matchValue' in field:
+        text += '\nMatch this already determined answer: ' + json.dumps(field['matchValue'], ensure_ascii=False)
     if not field['options']:
         return {'type': 'predicate', 'name': field['fieldId'], 'instructions': 'The applicant checks this box: ' + text}
     return {'type': 'choice', 'name': field['fieldId'], 'instructions': text,
             'choices': [{'value': f'c{index}', 'description': option['label']} for index, option in enumerate(field['options'])]
-                       + [{'value': 'unknown', 'description': UNKNOWN}]}
+                       + [{'value': 'unknown', 'description': ('No single equivalent option' if 'matchValue' in field else UNKNOWN)}]}
+
+
+MATCH_INSTRUCTIONS = (
+    'Map each fixed answer to the single offered choice expressing it. Use the question only for context, units and polarity. '
+    'Do not answer it again. Return unknown for no match, ambiguous choices, added conditions or a different claim.')
 
 
 async def decide(client, model, fields, data):
@@ -49,9 +56,10 @@ async def decide(client, model, fields, data):
     started = time.monotonic()
     details = {}
     try:
+        matching = all('matchValue' in f for f in fields)
         response = await client.post(ENDPOINT, json={
             'model': model, 'questions': [question(field) for field in fields],
-            'input': [{'role': 'developer', 'content': INSTRUCTIONS},
+            'input': [{'role': 'developer', 'content': MATCH_INSTRUCTIONS if matching else INSTRUCTIONS},
                       {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}]})
         details['httpStatus'] = response.status_code
         request_id = response.headers.get('x-request-id', '')

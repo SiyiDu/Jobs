@@ -69,6 +69,8 @@ def fields_input(payload):
                 or not isinstance(options, list) or len(options) > 255
                 or any(not isinstance(option, str) or len(option) > 500 for option in options)):
             raise ValueError('field')
+        if item.get('readParameters') is True:
+            field['readParameters'] = True
         checked.append(field | {'options': options})
     if len({field['fieldId'] for field in checked}) != len(checked): raise ValueError('fieldId')
     return checked
@@ -159,11 +161,13 @@ def _recognize(store, fields, client, known_only):
         known |= answers
         torn |= spread
     result = {}
+    fields_by_id = {field['fieldId']: field for field in fields}
     for field_id, text in texts.items():
         choice, confidence = known.get(text) or (None, None)
         named = choice not in (None, OTHER) and confidence >= THRESHOLD
         listed = (torn.get(text) or (None,))[0] if not named else None
         result[field_id] = {'type': choice if named else None, 'confidence': confidence,
+                            **({'possibleType': choice} if not named and fields_by_id[field_id].get('readParameters') and choice else {}),
                             **({'possibleDisclosure': True} if not named and choice == 'special_disclosure' else {}),
                             **({'candidates': json.loads(listed)} if listed else {})}
     return result

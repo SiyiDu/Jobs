@@ -33,7 +33,7 @@ from pathlib import Path
 
 import httpx
 
-from . import decisions, question_types
+from . import decisions, question_parameters, question_types
 from .answer_timing import after_reply
 from .luna_provider import MODEL, ScreeningError, api_key
 
@@ -353,12 +353,20 @@ def _fact_choices(store, fields, types, client, known_only=False):
     if not types: return types
     # A broad top choice can nominate a field even when split with 'other'.
     # Only a confident, specific declaration AND option can settle it.
-    tasks = {}
+    tasks, parameterized = {}, set()
     for f in fields:
         fid = f['fieldId']
         row = types.get(fid, {})
         kind = 'special_disclosure' if row.pop('possibleDisclosure', False) else row.get('type')
-        tasks[fid] = _fact_questions(f, kind)
+        arguments = question_parameters.questions(f, kind, row.pop('possibleType', None))
+        if arguments is None or arguments:
+            # Explicit null prevents a failed or uncertain parameter from being
+            # silently replaced by a number guessed from the caption.
+            row['parameters'] = None
+            parameterized.add(fid)
+            tasks[fid] = arguments or {}
+        else:
+            tasks[fid] = _fact_questions(f, kind)
     choices = {text: options for group in tasks.values() for text, options in group.values()}
     if not choices: return types
     def ask(missing):
@@ -379,6 +387,23 @@ def _fact_choices(store, fields, types, client, known_only=False):
         if not group: continue
         values = {key: named(answers.get(text)) for key, (text, _) in group.items()}
         if any(not value or value not in group[key][1] for key, value in values.items()): continue
+        confidence = min(answers[text][1] for text, _ in group.values())
+        if fid in parameterized:
+            row = types[fid]
+            if 'scope' in values:
+                row['type'] = 'application_terms'
+            elif 'arrangement' in values:
+                row['type'] = 'onsite'
+            elif 'source' in values:
+                row['type'] = 'recruiting_source'
+            elif 'educationDate' in values:
+                row['type'] = values['educationDate']
+            if 'affirm' in values:
+                values['affirm'] = f['options'][int(values['affirm'])]
+            row['parameters'] = values
+            row['confidence'] = min(confidence, row['confidence']) if (row.get('confidence') or 0) >= THRESHOLD else confidence
+            row.pop('candidates', None)
+            continue
         fact = {'label': f['options'][int(values['option'])]}
         if 'declaration' in values:
             fact['declaration'] = values['declaration']
@@ -386,7 +411,6 @@ def _fact_choices(store, fields, types, client, known_only=False):
             first, last = int(values['first']), int(values['last'])
             if last < first: continue
             fact['employer'] = ' '.join(f['question'].split()[first:last+1]).strip(' ?*✱,;!"“”')
-        confidence = min(answers[text][1] for text, _ in group.values())
         if types[fid]['type']:
             confidence = min(confidence, types[fid]['confidence'])
         types[fid] = {'type': 'special_disclosure' if 'declaration' in values else 'employer_history',

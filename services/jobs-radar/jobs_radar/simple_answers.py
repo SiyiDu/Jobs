@@ -114,11 +114,13 @@ class SimpleAnswers:
             add('preparationMs',time.monotonic()-started)
             if pending:
                 decided = [f for f in pending if decision_answers.eligible(f)]
+                matches = [f for f in decided if 'matchValue' in f]
+                questions = [f for f in decided if 'matchValue' not in f]
                 modeled = [f for f in pending if not decision_answers.eligible(f) and not f.get('documentDraft')]
                 kinds = await database(question_tree.asked_types_active,self.store)
                 shared = {'profile':readable,'pastAnswers':await database(memory.candidates,pending,kinds),'job':{**context, 'applicationHistory':job['applicationHistory']},
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
-                if active: usage.update(modelCalls=bool(decided)+bool(modeled),modelFields=len(pending))
+                if active: usage.update(modelCalls=bool(matches)+bool(questions)+bool(modeled),modelFields=len(pending))
                 def unavailable(field, failure):
                     return result(field,pid,version,interruptionReason=failure,reasonZh={
                         'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
@@ -166,17 +168,17 @@ class SimpleAnswers:
                         answers[fid]['model'] = ai_answers.WRITER
                         if answers[fid]['kind'] == 'draft' and drafts[fid].get('sourceUrls'):
                             answers[fid]['sourceUrls'] = drafts[fid]['sourceUrls']
-                async def decide():
-                    if not decided: return
+                async def decide(batch, data):
+                    if not batch: return
                     rows = None
                     if active:
-                        try: rows = await decision_answers.decide(active,MODEL,decided,shared)
+                        try: rows = await decision_answers.decide(active,MODEL,batch,data)
                         except ValueError as error: failures.append(record_failure(error,rid,'decisions'))
                     decision_rows.update(rows or {})
-                    for field in decided:
+                    for field in batch:
                         answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
-                await asyncio.gather(model(),decide())
+                await asyncio.gather(model(), decide(questions, shared), decide(matches, {'today': today}))
                 # A standing preference can settle an uncertain checkbox only when
                 # the shared classifier identifies what the statement actually covers.
                 uncertain = [f for f in decided if f['type'] in {'checkbox', 'custom-checkbox'}
