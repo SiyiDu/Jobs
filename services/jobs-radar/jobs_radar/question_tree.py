@@ -349,6 +349,10 @@ def _fact_questions(field, kind):
         'option': ask('Assume the person has worked directly for this employer. Which response communicates this fact?', options)}
 
 
+_PARAMETER_POLICY = hashlib.sha256(json.dumps(
+    [MODEL, question_parameters.GUIDANCE, _FACT_SUBJECT, '1']).encode()).hexdigest()[:16]
+
+
 def _fact_choices(store, fields, types, client, known_only=False):
     if not types: return types
     # A broad top choice can nominate a field even when split with 'other'.
@@ -367,27 +371,47 @@ def _fact_choices(store, fields, types, client, known_only=False):
             tasks[fid] = arguments or {}
         else:
             tasks[fid] = _fact_questions(f, kind)
-    choices = {text: options for group in tasks.values() for text, options in group.values()}
-    if not choices: return types
+    answers = {}
     def ask(missing):
         if known_only: raise _Unjudged()
         items = [(text, choices[text]) for text in missing]
-        if client is not None: return ask_batched(client, _FACT_GUIDANCE, _FACT_SUBJECT, items)
+        if client is not None: return ask_batched(client, guidance, _FACT_SUBJECT, items)
         with httpx.Client(timeout=30, trust_env=False, headers={'Authorization': 'Bearer ' + api_key()}) as active:
-            return ask_batched(active, _FACT_GUIDANCE, _FACT_SUBJECT, items)
-    try:
-        answers = _judged(store, 'question_fact_choice', _FACT_POLICY, sorted(choices), ask)
-    except _Unjudged:
-        return None
-    except ScreeningError:
-        return types  # Keep unrelated fields' successful classifications.
+            return ask_batched(active, guidance, _FACT_SUBJECT, items)
+
+    # Keep hypothetical declarations on their existing prompt and cache. Literal
+    # extraction has no hypothetical applicant and must not inherit that prompt.
+    for params, judgment, policy, guidance in (
+        (False, 'question_fact_choice', _FACT_POLICY, _FACT_GUIDANCE),
+        (True, 'question_parameter', _PARAMETER_POLICY, question_parameters.GUIDANCE),
+    ):
+        choices = {text: options for fid, group in tasks.items() if (fid in parameterized) == params
+                   for text, options in group.values() if text}
+        if not choices: continue
+        try:
+            answers.update(_judged(store, judgment, policy, sorted(choices), ask))
+        except _Unjudged:
+            return None
+        except ScreeningError:
+            continue
     for f in fields:
         fid = f['fieldId']
         group = tasks[fid]
         if not group: continue
-        values = {key: named(answers.get(text)) for key, (text, _) in group.items()}
-        if any(not value or value not in group[key][1] for key, value in values.items()): continue
-        confidence = min(answers[text][1] for text, _ in group.values())
+        values = {key: named(answers.get(text)) if text else options for key, (text, options) in group.items()}
+        if any(not value or (group[key][0] and value not in group[key][1]) for key, value in values.items()):
+            # A refinement outage or uncertain format shouldn't erase an
+            # established simple rule. Never guess a number or grant consent.
+            if fid in parameterized and types[fid].get('type') in (
+                'graduation_date', 'education_start', 'graduation_detail', 'sponsorship', 'work_authorization',
+                'salary_minimum', 'salary_maximum', 'salary_expectation', 'salary_period',
+            ) and not any(_confident(answers.get(t)) and answers[t][0] == OTHER for t, _ in group.values()):
+                if values.get('timing'):
+                    types[fid]['parameters'] = {'timing': values['timing']}
+                else:
+                    types[fid].pop('parameters', None)
+            continue
+        confidence = min(answers[text][1] for text, _ in group.values() if text)
         if fid in parameterized:
             row = types[fid]
             if 'scope' in values:
@@ -398,6 +422,14 @@ def _fact_choices(store, fields, types, client, known_only=False):
                 row['type'] = 'recruiting_source'
             elif 'educationDate' in values:
                 row['type'] = values['educationDate']
+            elif 'ageBound' in values:
+                bound = values['ageBound']
+                row['type'] = 'age_under' if bound == 'lt' else 'age_minimum'
+                values = ({'maximumExclusive': values['age']} if bound == 'lt' else
+                          {'minimum': values['age'], 'comparison': bound})
+            elif 'years' in values:
+                if not row.get('type') and values['years'] == 'window': continue
+                row['type'] = 'graduation_detail'
             if 'affirm' in values:
                 values['affirm'] = f['options'][int(values['affirm'])]
             row['parameters'] = values

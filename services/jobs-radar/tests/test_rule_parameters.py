@@ -27,12 +27,12 @@ def test_parameters_are_conditional_cached_choices_without_profile(tmp_path):
         results = []
         for q in body['questions']:
             text = q['instructions']
-            if 'Judge:' in text:
+            if 'Which best describes' in text:
                 opts = {option['value'] for option in q['choices']}
                 if '30' in opts:
                     assert '12' in opts
                     choice = '30'
-                elif 'affirm' in text and 'terms' in opts: choice = 'terms'
+                elif 'terms' in opts: choice = 'terms'
                 elif 'gte' in opts: choice = 'gte'
                 else: choice = '1'
             else:
@@ -60,6 +60,29 @@ def test_missing_or_uncertain_arguments_never_become_numeric_guesses(tmp_path, m
     rows = question_tree._fact_choices(store, fields, {f['fieldId']:dict(type='weekly_hours_minimum',confidence=.99)
                                                       for f in fields}, object())
     assert all(row['parameters'] is None for row in rows.values())
+
+
+def test_single_literal_and_uncertain_refinements(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'simple.sqlite')
+    fields = question_types.fields_input({'fields': [
+        dict(fieldId=str(i), question=q, type='radio', readParameters=True)
+        for i, q in enumerate(['Over 22?', 'Is 18 the minimum?', 'Graduation month?', 'Employment sponsor?'])]})
+    def choose(client, guidance, subject, items):
+        assert 'candidate' in guidance and len(items) == 4
+        return {text: (('gt', .96) if 'lt' in options else ('gte', .95) if 'gte' in options
+                       else ('other', .99) if 'US' in options else ('month', .80)) for text, options in items}
+    monkeypatch.setattr(question_tree, 'ask_batched', choose)
+    def resolve():
+        types = {str(i): dict(type=k, confidence=.95) for i,k in enumerate(
+            [None, 'age_minimum', 'graduation_date', 'work_authorization'])}
+        types['0'].update(possibleType='age_minimum', confidence=.67)
+        return question_tree._fact_choices(store, fields, types, object())
+    rows = resolve()
+    assert rows['0']['parameters'] == {'minimum':'22', 'comparison':'gt'}
+    assert rows['1']['parameters'] == {'minimum':'18', 'comparison':'gte'}
+    assert 'parameters' not in rows['2']
+    assert rows['3']['parameters'] is None
+    assert resolve() == rows
 
 
 def test_option_mapping_is_separate_and_has_its_own_cache_key(tmp_path):
