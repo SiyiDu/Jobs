@@ -38,6 +38,7 @@ export function needsSupplement(row, record, profile) {
 }
 export function fillSupplement({
   profile,
+  resolveOpenedMenus,
   current,
   book,
   reader,
@@ -410,7 +411,8 @@ export function fillSupplement({
       leave,
       note,
     });
-    if (submitted.length) await applySupplement(submitted);
+    if (submitted.length && !(await resolveOpenedMenus(submitted)))
+      await applySupplement(submitted);
   }
   return { attachTranscript, supplement };
 }

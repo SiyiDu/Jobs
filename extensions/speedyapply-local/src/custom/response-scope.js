@@ -26,7 +26,14 @@ export function initializeResponseScope() {
     // Exact personal answers need the server's existing scope and freshness
     // checks. Defer those fields without sending response data to the page.
     async deferRecordedChoices(sender, fields, types) {
-      const marked = fields.filter((f) => types?.[f.fieldId]?.factChoice);
+      const marked = fields.filter((f) => {
+        const row = types?.[f.fieldId];
+        return (
+          row?.factChoice ||
+          row?.type === "application_terms" ||
+          row?.parameters?.arrangement
+        );
+      });
       if (!marked.length) return;
       const normalize = (text) =>
         String(text || "")
@@ -41,9 +48,12 @@ export function initializeResponseScope() {
           .filter((r) => r?.origin === "person")
           .map((r) => normalize(r.question)),
       );
-      for (const f of marked)
-        if (saved.has(normalize(f.question)))
-          delete types[f.fieldId].factChoice;
+      for (const f of marked) {
+        if (!saved.has(normalize(f.question))) continue;
+        const row = types[f.fieldId];
+        if (row.factChoice) delete row.factChoice;
+        else row.parameters = null;
+      }
     },
     storageKey,
     read,

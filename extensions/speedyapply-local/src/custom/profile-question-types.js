@@ -66,9 +66,17 @@ const readers = {
 
 // The rule for a named type, or null when the type is answered by the answer
 // service or its question does not state the value the rule needs.
-export function questionTypeRule(type, question) {
+export function questionTypeRule(type, question, context = {}) {
+  const { parameters, description = "" } = context;
+  if (parameters === null) return null;
+  const text = questionText([question, description].filter(Boolean).join(" "));
   if (type === "graduation_detail") {
-    const windows = graduationWindow(questionText(question));
+    const years = ["any", "first"].includes(parameters?.years)
+      ? [...new Set(text.match(/\b(?:19|20)\d{2}\b/g) || [])]
+      : [];
+    const windows = years.length
+      ? years.map((year) => ({ start: year + "-01-01", end: year + "-12-31" }))
+      : graduationWindow(questionText(question));
     return windows
       ? {
           topic: "graduation",
@@ -76,18 +84,77 @@ export function questionTypeRule(type, question) {
           theme: "education",
           kind: "graduation-window",
           windows,
+          firstDegree: parameters?.years === "first",
         }
       : null;
   }
   const entry = JobsQuestionTypeVocabulary.types[type];
   if (!entry?.rule) return null;
-  const rule = { ...entry.rule },
-    q = questionText(question);
+  const rule = { ...entry.rule };
   for (const [name, reader] of Object.entries(entry.params || {})) {
-    rule[name] = readers[reader](q, name);
+    if (parameters && reader === "number") {
+      const number = Number(parameters[name]);
+      if (
+        !limits[name]?.(number) ||
+        !(text.match(/\d+(?:\.\d+)?/g) || []).map(Number).includes(number)
+      )
+        return null;
+      rule[name] = number;
+      if (["requiredHours", "minimum"].includes(name)) {
+        if (!["gt", "gte"].includes(parameters.comparison)) return null;
+        rule.strictMinimum = parameters.comparison === "gt";
+      }
+    } else if (parameters && reader === "date") {
+      if (
+        !["year", "month", "month-year", "exact-date"].includes(
+          parameters.precision,
+        )
+      )
+        return null;
+      rule[name] = parameters.precision;
+    } else
+      rule[name] = readers[reader](
+        reader === "number" ? text : questionText(question),
+        name,
+      );
     if (rule[name] === undefined) return null;
   }
+  if (type === "current_school") rule.currentSchool = true;
+  if (type === "degree_level_including_current") rule.includingCurrent = true;
+  if (type === "sponsorship" && parameters) {
+    if (!["now", "future", "general", "combined"].includes(parameters.timing))
+      return null;
+    rule.timing = parameters.timing;
+  }
   return rule;
+}
+
+// A confirmed declaration names the affirmative control. A generic consent,
+// an opt-out or a single option by itself provides no authority to accept.
+export function declarationAnswer(rule, profile, context) {
+  if (
+    !profile?.applicationData?.defaultAnswers?.includes(rule.serverDeclaration)
+  )
+    return null;
+  const checkbox = ["checkbox", "custom-checkbox"].includes(context.inputType);
+  const label = context.parameters?.affirm;
+  if (
+    !checkbox &&
+    (!label || context.options?.filter((item) => item === label).length !== 1)
+  )
+    return null;
+  return {
+    ...rule,
+    field: "applicationData.defaultAnswers",
+    topic: "application_terms",
+    kind: checkbox ? "boolean" : "text",
+    answer: checkbox ? "Yes" : label,
+    reason: "profile",
+    profileOnly: true,
+    ...(checkbox
+      ? { aliases: ["Yes"] }
+      : { optionSpec: { tiers: [[label]], equals: (a, b) => a === b } }),
+  };
 }
 
 // The service marks a meaning, never the applicant's answer. Bind the

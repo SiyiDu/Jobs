@@ -52,7 +52,7 @@ export function createFillPass(
     operation,
     unchanged,
   };
-  const { fillByRules, unruled } = fillRules({
+  const { fillByRules, unruled, resolveOpenedMenus } = fillRules({
     ...fields,
     resolveAnswers,
     onRecognized: (ms) => {
@@ -62,6 +62,7 @@ export function createFillPass(
   });
   const { attachTranscript, supplement } = fillSupplement({
     ...fields,
+    resolveOpenedMenus,
     drafts,
     onHold,
     stamp,

@@ -138,6 +138,45 @@ test("bindings precede one resolver visit, including newly revealed questions; o
     );
   assert.equal(f.w.answered(f.root).size, 3);
 });
+test("a recognized fact that needs an option match keeps the date, not a search query", async (t) => {
+  const f = fixture(
+    t,
+    '<label>Availability window<select required><option value="">Select</option><option value="a">Next term</option><option value="b">Later</option></select></label>',
+  );
+  f.profile.applicationData = { earliestStartDate: "2030-06-15" };
+  const send = f.w.chrome.runtime.sendMessage;
+  f.w.chrome.runtime.sendMessage = async (m) =>
+    m.type === "jobs:question-types"
+      ? {
+          data: {
+            types: {
+              [m.fields[0].fieldId]: { type: "start_date", confidence: 0.99 },
+            },
+          },
+        }
+      : send(m);
+  await f.run(() => {});
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].fields[0].matchValue, "2030-06-15");
+});
+test("a failed contact binding stays local and the rest of the page still fills", async (t) => {
+  const f = fixture(
+    t,
+    '<label>Phone<input type="tel" required></label><label>First name<input id="first" required></label>',
+  );
+  const phone = f.root.querySelector('input[type="tel"]');
+  phone.addEventListener("input", () => {
+    phone.value = "";
+  });
+  await f.run(() =>
+    f.w.JobsFormPipeline.bind([
+      { name: "phone", find: () => phone, answer: "5550100" },
+    ]),
+  );
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.root.querySelector("#first").value, "Ada");
+  assert.equal(phone.value, "");
+});
 test("a second deciding binding is refused without overwriting or blocking the run", async (t) => {
   const f = fixture(t, '<label>Name<input id="name" required></label>');
   assert.equal(

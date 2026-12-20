@@ -38,9 +38,14 @@ export function extraField(question) {
 }
 // Canonical new Profile facts shared by all ATS adapters. Defaults remain after
 // same-question person answers in the server evaluator, never ahead of them.
-export function extraProfileAnswer(question, profile, context = {}) {
-  if (context.description?.trim()) return null;
-  const label = canonical(question);
+export function extraProfileAnswer(
+  question,
+  profile,
+  context = {},
+  knownLabel,
+) {
+  if (!knownLabel && context.description?.trim()) return null;
+  const label = knownLabel || canonical(question);
   const app = profile?.applicationData || {},
     emp = profile?.employmentData || {};
   const values = {

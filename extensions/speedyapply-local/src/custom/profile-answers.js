@@ -15,6 +15,7 @@ import { stableStringify } from "./stable-value.js";
 import { fieldInputType } from "./field-input-type.js";
 import { extraProfileAnswer } from "./profile-extra.js";
 import {
+  declarationAnswer,
   factChoiceAnswer,
   hasAdditionalDescription,
   questionTypeRule,
@@ -24,6 +25,7 @@ import { JobsAnswerPolicy } from "./answer-policy.js";
 import { signatureAnswer } from "./signature-answer.js";
 import { JobsOptionMatch } from "./option-match.js";
 import { historyDate } from "./history-date.js";
+import { startInterval } from "./start-interval.js";
 export var JobsProfileAnswers;
 let initialized = false;
 export function initializeProfileAnswers() {
@@ -938,21 +940,19 @@ export function initializeProfileAnswers() {
       }),
     });
 
-    // A field's question type comes from an exact canonical label, a
-    // binding's declared consent topic, or the answer service's judgment of
-    // its wording (context.questionType, read by answer-resolver.js).
+    // Only untyped fields need the canonical label reader.
     function classify(
       question,
       context = {},
       canonicalOnly = false,
       questionType = undefined,
     ) {
+      if (!canonicalOnly && questionType)
+        return questionTypeRule(questionType, question, context);
       // Repeated captions/options are already part of the question; additional
       // instructions must not inherit the simpler question's answer. The
       // judged type has read the description already.
       const label = questionText(question).replace(/[\s*✱?:.]+$/g, "");
-      if (!canonicalOnly && questionType)
-        return questionTypeRule(questionType, question);
       if (hasAdditionalDescription(question, context)) return null;
       const rule =
         AnswerVocabulary.localFields[label] ||
@@ -965,8 +965,7 @@ export function initializeProfileAnswers() {
     const managed = (question) => Boolean(classify(question)?.field);
 
     function resolve(question, profile, context = {}, canonicalOnly = false) {
-      // The judged type belongs to this question only; answerers that consult
-      // a canonical label in turn do not inherit it.
+      // Read a typed field once. The rule owns any parameter it received.
       const { questionType, ...asked } = context;
       context = {
         ...asked,
@@ -975,6 +974,20 @@ export function initializeProfileAnswers() {
           question,
         }),
       };
+      // A service or adapter type already includes the section, description
+      // and control. Never send it through the untyped caption readers again.
+      if (questionType && !canonicalOnly) {
+        const rule = classify(question, context, false, questionType);
+        if (rule?.serverDeclaration)
+          return declarationAnswer(rule, profile, context);
+        if (rule?.factChoice)
+          return factChoiceAnswer(questionType, question, profile, context);
+        if (rule?.answer === "extra")
+          return extraProfileAnswer(question, profile, context, rule.label);
+        if (rule?.answer === "signature")
+          return signatureAnswer(rule.label, profile, context, today());
+        return answerForType(rule, question, profile, context);
+      }
       const extra = extraProfileAnswer(question, profile, context);
       if (extra) return extra;
       const signed = signatureAnswer(
@@ -1034,15 +1047,7 @@ export function initializeProfileAnswers() {
         context.voluntaryVeteranSignature !== undefined &&
         questionText(question) === "signature"
           ? AnswerVocabulary.localFields.signature
-          : classify(question, context, canonicalOnly, questionType);
-      // Types answered by the canonical-label readers above, under the label
-      // those readers know.
-      if (rule?.factChoice)
-        return factChoiceAnswer(questionType, question, profile, context);
-      if (rule?.answer === "extra")
-        return extraProfileAnswer(rule.label, profile, context);
-      if (rule?.answer === "signature")
-        return signatureAnswer(rule.label, profile, context, today());
+          : classify(question, context, canonicalOnly);
       return answerForType(rule, question, profile, context);
     }
     function answerForType(rule, question, profile, context = {}) {
@@ -1283,7 +1288,7 @@ export function initializeProfileAnswers() {
           let { rule, question, profile, context } = state;
 
           const extended =
-            rule.topic === "sponsorship"
+            rule.topic === "sponsorship" && !rule.timing
               ? { ...rule, timing: sponsorshipTiming(question) }
               : rule;
           const result = resolveAdditional(
@@ -1452,10 +1457,10 @@ export function initializeProfileAnswers() {
               reason: "missing_or_ambiguous_education",
             };
           const aliases = [value.trim()];
-          if (rule.educationField === "degree")
+          if (rule.educationField === "degree") {
             rule = { ...rule, profileOnly: true };
-          if (rule.educationField === "degree")
             aliases.push(...degreeTiers(value).flat());
+          }
           if (rule.educationField === "gpa") {
             const parts = value
               .trim()
@@ -1472,7 +1477,8 @@ export function initializeProfileAnswers() {
           return {
             ...rule,
             answer:
-              rule.kind === "gpa" && !/scale/i.test(question)
+              rule.kind === "gpa" &&
+              (rule.requiredScale || !/scale/i.test(question))
                 ? aliases.at(-1)
                 : aliases[0],
             aliases,
@@ -1505,7 +1511,13 @@ export function initializeProfileAnswers() {
         },
         answer(state) {
           let { rule, profile } = state;
-          const educations = profile?.educationData || [];
+          const rows = profile?.educationData || [];
+          const educations = Number.isInteger(state.context?.educationIndex)
+            ? rows.slice(
+                state.context.educationIndex,
+                state.context.educationIndex + 1,
+              )
+            : rows;
           const dates = [
             ...new Set(
               educations
@@ -1554,7 +1566,15 @@ export function initializeProfileAnswers() {
         )
           return missing();
         if (rule.kind === "weekly-hours-boolean")
-          return answered(Number(value) >= rule.requiredHours ? "Yes" : "No");
+          return answered(
+            (
+              rule.strictMinimum
+                ? Number(value) > rule.requiredHours
+                : Number(value) >= rule.requiredHours
+            )
+              ? "Yes"
+              : "No",
+          );
         return answered(value, [
           value,
           `${value} hours`,
@@ -1567,7 +1587,31 @@ export function initializeProfileAnswers() {
       workFact(state) {
         let { rule, context, missing, answered, application } = state;
 
-        const value = application[rule.field.split(".")[1]];
+        const enabled = application.defaultAnswers || [];
+        let value = application[rule.field.split(".")[1]];
+        if (
+          value == null &&
+          ["onsite", "relocation"].includes(rule.topic) &&
+          enabled.includes("location")
+        )
+          value = true;
+        if (
+          value == null &&
+          rule.topic === "travel" &&
+          enabled.includes("arrangements")
+        )
+          value = true;
+        if (context.parameters?.arrangement) {
+          if (context.parameters.arrangement === "onsite" && value === false)
+            return answered("No");
+          if (value !== true || !enabled.includes("arrangements"))
+            return missing();
+          if (
+            context.parameters.arrangement === "relocateOnsite" &&
+            !(application.willingToRelocate ?? enabled.includes("location"))
+          )
+            return missing();
+        }
         if (typeof value !== "boolean") return missing();
         if (rule.topic === "work_relationships" && value)
           return missing("missing_relationship_scope");
@@ -1625,7 +1669,15 @@ export function initializeProfileAnswers() {
         } = state;
 
         const storedCountry = country(profile?.addressData?.country);
-        const requested = requestedCountry(question, context, storedCountry);
+        const jurisdiction = context.parameters?.jurisdiction;
+        const requested =
+          jurisdiction === "US"
+            ? "US"
+            : jurisdiction === "job"
+              ? context.country || storedCountry
+              : requestedCountry(question, context, storedCountry);
+        if (jurisdiction === "foreign" && requested === "US")
+          return missing("missing_or_different_country");
         let value = profile?.employmentData?.[rule.field.split(".")[1]];
         if (rule.topic === "sponsorship") {
           const now = application.sponsorshipNow,
@@ -1676,8 +1728,19 @@ export function initializeProfileAnswers() {
 
         const preference = application.salaryPreference;
         if (!preference) return missing();
-        const period = salaryPeriod(question) || context.salaryPeriod || null,
-          currency = salaryCurrency(question) || context.salaryCurrency || null;
+        const basis = context.parameters?.period;
+        const period =
+            (basis
+              ? basis === "unspecified"
+                ? null
+                : basis
+              : salaryPeriod(question)) ||
+            context.salaryPeriod ||
+            null,
+          currency =
+            salaryCurrency(question + " " + (context.description || "")) ||
+            context.salaryCurrency ||
+            null;
         const storedCurrency = application.salaryCurrency;
         const numeric = context.inputType === "number";
         if (preference !== "custom") {
@@ -1795,9 +1858,10 @@ export function initializeProfileAnswers() {
         if (rule.maximumExclusive !== undefined)
           return answered(age < rule.maximumExclusive ? "Yes" : "No");
         if (rule.minimum !== undefined) {
-          const result = /over the age/.test(normalize(question))
-            ? age > rule.minimum
-            : age >= rule.minimum;
+          const result =
+            (rule.strictMinimum ?? /over the age/.test(normalize(question)))
+              ? age > rule.minimum
+              : age >= rule.minimum;
           return answered(result ? "Yes" : "No", [result ? "Yes" : "No"]);
         }
         return answered(String(age));
@@ -1849,7 +1913,7 @@ export function initializeProfileAnswers() {
         usStates,
         locationSpec,
         postalPlaceSpec,
-        resolve,
+        educationReaders: primaryAnswers,
         dateParts,
       }),
     };
@@ -2321,10 +2385,7 @@ export function initializeProfileAnswers() {
         });
         return ranges.length === 1 ? ranges[0] : null;
       }
-      if (
-        result.topic === "education_degree" &&
-        /highest level of study/.test(normalize(result.question))
-      ) {
+      if (result.topic === "education_degree" && result.includingCurrent) {
         const exact = select({ ...result, additional: false }, labels);
         if (exact) return exact;
         if (/^(?:bachelor|master|phd|doctor)/i.test(result.answer)) {
@@ -2346,26 +2407,7 @@ export function initializeProfileAnswers() {
           ].some((value) => normalize(value) === normalize(label)),
         );
         if (direct.length) return direct.length === 1 ? direct[0] : null;
-        const delta =
-          (Date.parse(result.isoDate + "T00:00:00Z") -
-            Date.parse(
-              String(result.referenceDate).slice(0, 10) + "T00:00:00Z",
-            )) /
-          86400000;
-        const intervals = labels.filter((label) => {
-          const text = normalize(label);
-          if (text === "immediately") return delta <= 0;
-          const range = text.match(/^in (\d+)\s*(?:-|–|—|to)\s*(\d+) weeks?$/);
-          if (range) {
-            const weeks = Math.ceil(delta / 7);
-            return weeks >= Number(range[1]) && weeks <= Number(range[2]);
-          }
-          const match = text.match(
-            /^(?:greater than|more than|over) (\d+) weeks?$/,
-          );
-          return match && delta > Number(match[1]) * 7;
-        });
-        return intervals.length === 1 ? intervals[0] : null;
+        return startInterval(labels, result.isoDate, result.referenceDate);
       }
       if (result.kind === "gpa-scale") {
         const matching = labels.filter((label) => {

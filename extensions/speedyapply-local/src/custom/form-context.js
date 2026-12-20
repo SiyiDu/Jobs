@@ -62,10 +62,17 @@ export function captureFormDocument(
       // An unchecked box is also the untouched default. Only an existing
       // decision can turn that state into a negative answer in model context.
       answer: bounded(
-        ["checkbox", "custom-checkbox"].includes(row.public.type) &&
-          !row.public.filled &&
-          (pending.has(row.public.id) ||
-            ledger?.outcome(row.node)?.state !== "decided")
+        ["tel", "email"].includes(row.public.type) ||
+          ["binding:phone", "binding:email"].includes(
+            ledger?.peek?.(row.node)?.decider,
+          ) ||
+          ["contactData.phoneNumber", "contactData.email"].includes(
+            ledger?.peek?.(row.node)?.profileField,
+          ) ||
+          (["checkbox", "custom-checkbox"].includes(row.public.type) &&
+            !row.public.filled &&
+            (pending.has(row.public.id) ||
+              ledger?.outcome(row.node)?.state !== "decided"))
           ? ""
           : reader.response(row)?.response,
         4000,

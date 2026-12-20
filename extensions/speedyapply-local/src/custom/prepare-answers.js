@@ -72,6 +72,18 @@ export async function prepareAnswerBatch(
       leave(row, "Decided value missing");
       continue;
     }
+    // An adapter's failed contact write skips fillRules. The chooser never
+    // receives these Profile values and cannot repair a widget's validation.
+    if (
+      ["binding:phone", "binding:email"].includes(record.decider) &&
+      record.state === "abstained"
+    ) {
+      leave(row, "value_lost", {
+        failure: true,
+        reason: "网页未保留联系方式，请检查区号和输入格式。",
+      });
+      continue;
+    }
     let options =
       row.public.options?.filter((option) => option.value && option.label) ||
       [];
@@ -130,6 +142,17 @@ export async function prepareAnswerBatch(
       description: "",
       ...answerContextForRow(row),
     };
+    const matchValue = record.hint?.matchValue;
+    if (
+      matchValue &&
+      matchValue.length <= 500 &&
+      record.hint.shape === shape(row) &&
+      options.length >= 2 &&
+      options.length <= 60 &&
+      isChoiceType(field.type) &&
+      field.type !== "select-multiple"
+    )
+      Object.assign(field, { matchValue });
     const documentDraft = isDraftField(row);
     const request = documentDraft ? documentField(row, field) : field;
     // A long upload caption plus its instructions must not invalidate the batch.

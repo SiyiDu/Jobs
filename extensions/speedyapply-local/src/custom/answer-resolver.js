@@ -75,7 +75,7 @@ export function initializeAnswerResolver() {
   // for the fields an exact label did not place: one type, or the types an
   // unsure judgment is torn between. A field it names none for, or a failed
   // request, goes on to the answer service like any other.
-  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,Array<{type:string,factChoice?:any}>>>} */
+  /** @param {Array<{index:number, question:any}>} asked @returns {Promise<Map<number,Array<{type:string,factChoice?:any,parameters?:any}>>>} */
   async function questionTypes(asked) {
     const types = new Map();
     for (let start = 0; start < asked.length; start += 100) {
@@ -103,6 +103,7 @@ export function initializeAnswerResolver() {
           const named = reply?.data?.types?.[String(index)];
           if (typeof named?.type === "string") types.set(index, [named]);
           else if (
+            named?.parameters !== null &&
             Array.isArray(named?.candidates) &&
             named.candidates.length > 1 &&
             named.candidates.every((type) => typeof type === "string")
@@ -150,10 +151,11 @@ export function initializeAnswerResolver() {
         answers = [];
       for (const decision of batch) {
         fields[decision.index] = questions[decision.index];
-        if (decision.status === "answered") {
+        if (decision.profileAnswer?.answer)
           decision.optionSpec = JobsProfileAnswers.answerSpec(
             decision.profileAnswer,
           );
+        if (decision.status === "answered") {
           answers.push(decision);
         }
         onDecision?.(decision);
@@ -170,6 +172,11 @@ export function initializeAnswerResolver() {
       if (
         decision.reason === "server_decision_required" &&
         !decision.profileAnswer &&
+        !question.questionType &&
+        String(question.question || "").length <= 2000 &&
+        String(question.description || "").length <= 4000 &&
+        String(question.section || "").length <= 300 &&
+        !question.options?.some((label) => String(label).length > 500) &&
         String(question.question || "").trim()
       )
         asked.push({ index, question });
@@ -180,12 +187,13 @@ export function initializeAnswerResolver() {
     const pending = questionTypes(asked);
     if (split) await onPending(pending);
     for (const [index, kinds] of await pending) {
-      const tried = kinds.map(({ type, factChoice }) => ({
+      const tried = kinds.map(({ type, factChoice, parameters }) => ({
         index,
         questionType: type,
         ...decide(questions[index], profile, {
           ...contextOf(questions[index], type),
           factChoice,
+          parameters,
         }),
       }));
       // Types the service is torn between count as one when each gives this

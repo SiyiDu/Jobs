@@ -174,7 +174,9 @@ async function recognizeQuestions(fields) {
         "Content-Type": "application/json",
         Authorization: "Bearer " + state.profileToken,
       },
-      body: JSON.stringify({ fields }),
+      body: JSON.stringify({
+        fields: fields.map((field) => ({ ...field, readParameters: true })),
+      }),
       signal: AbortSignal.timeout(35000),
     },
   );

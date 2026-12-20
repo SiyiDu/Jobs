@@ -8,14 +8,20 @@ export const ANSWER_PROTOCOL = 4;
 export const UNREVIEWED_ANSWER_PROTOCOL = 3;
 export function evidenceField(field) {
   return Object.fromEntries(
-    ["fieldId", "question", "type", "required", "description", "options"].map(
-      (key) => [
-        key,
-        key === "options" && Array.isArray(field.options)
-          ? field.options.map(({ value, label }) => ({ value, label }))
-          : (field[key] ?? (key === "description" ? "" : null)),
-      ],
-    ),
+    [
+      "fieldId",
+      "question",
+      "type",
+      "required",
+      "description",
+      "options",
+      ...(field.matchValue ? ["matchValue"] : []),
+    ].map((key) => [
+      key,
+      key === "options" && Array.isArray(field.options)
+        ? field.options.map(({ value, label }) => ({ value, label }))
+        : (field[key] ?? (key === "description" ? "" : null)),
+    ]),
   );
 }
 export function bindAnswerEvidence(answer, field, bound) {

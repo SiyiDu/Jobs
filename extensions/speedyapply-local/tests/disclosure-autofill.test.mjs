@@ -154,6 +154,62 @@ test("independent disability statement checkboxes agree with the explicit Profil
   assert.equal(h.w.document.getElementById("f1").checked, true);
 });
 
+test("accepted types use the declared scope and original option values without a second answer", async (t) => {
+  const h = fixture(
+    t,
+    [
+      select("terms", "Contact permission", ["Decline", "I agree"]),
+      select("site", "Work arrangement", ["No", "Yes"]),
+      select("hours", "12-week placement", ["Yes", "No"]),
+      select("start", "First available date", [
+        "Immediately",
+        "3–6 months",
+        "6+ months",
+      ]),
+    ].join(""),
+  );
+  const date = new Date();
+  date.setDate(15);
+  date.setMonth(date.getMonth() + 5);
+  h.profile.applicationData = {
+    defaultAnswers: ["terms", "location", "arrangements"],
+    weeklyHours: "20",
+    earliestStartDate: date.toISOString().slice(0, 10),
+  };
+  h.w.document
+    .getElementById("hours")
+    .setAttribute("aria-describedby", "detail");
+  h.w.document
+    .querySelector("form")
+    .insertAdjacentHTML(
+      "beforeend",
+      '<div id="detail">Minimum 30 hours weekly</div>',
+    );
+  const types = [
+    { type: "application_terms", parameters: { affirm: "I agree" } },
+    { type: "onsite", parameters: { arrangement: "onsite" } },
+    {
+      type: "weekly_hours_minimum",
+      parameters: { requiredHours: "30", comparison: "gte" },
+    },
+    { type: "start_date" },
+  ];
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (m) =>
+    m.type === "jobs:question-types"
+      ? {
+          data: {
+            types: Object.fromEntries(
+              m.fields.map((f) => [f.fieldId, types[Number(f.fieldId)]]),
+            ),
+          },
+        }
+      : send(m);
+  assert.equal(await h.run(), true, JSON.stringify(h.events));
+  assert.equal(h.aiCalls(), 0);
+  for (const id of ["terms", "site", "hours", "start"])
+    assert.equal(h.w.document.getElementById(id).value, "1", id);
+});
 test("a combobox placeholder is presentation, while real help remains question context", async (t) => {
   const h = fixture(
     t,

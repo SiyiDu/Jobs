@@ -53,6 +53,7 @@ const fixtureImports = [
   ],
   ["review-recovery", null],
   ["graduation-window", null],
+  ["start-interval", null],
   ["recovery-pause", "checkRecoveryPause"],
   ["corpus-content", "bindCorpusPage"],
   ["field-ledger", "createLedger"],

@@ -3,6 +3,7 @@ import { educationHistory } from "./education-history.js";
 import { graduationWindowAnswer } from "./graduation-window.js";
 import { AnswerVocabulary } from "./answer-vocabulary.js";
 import { historyDate } from "./history-date.js";
+import { highestEducation, degreeTiers } from "./profile-degree.js";
 import { optionalBlank } from "./completion-issues.js";
 export function profileFacts({
   currentEmployment,
@@ -15,7 +16,7 @@ export function profileFacts({
   usStates,
   locationSpec,
   postalPlaceSpec,
-  resolve,
+  educationReaders,
   dateParts,
 }) {
   return {
@@ -269,9 +270,25 @@ export function profileFacts({
             context.educationIndex + 1,
           )
         : allEducations;
-      const educations = rule.currentEducationOnly
-        ? scopedEducations.filter((row) => row.currentlyAttending === true)
-        : scopedEducations;
+      let educations =
+        rule.currentEducationOnly ||
+        (rule.currentSchool && scopedEducations.length > 1)
+          ? scopedEducations.filter((row) => row.currentlyAttending === true)
+          : scopedEducations;
+      if (rule.currentSchool && educations[0]?.currentlyAttending === false)
+        return missing();
+      if (rule.includingCurrent) {
+        const highest = highestEducation(educations);
+        if (!highest) return missing("missing_or_ambiguous_education");
+        educations = [highest];
+      }
+      // Scope exactly once. The shared readers take the selected records
+      // directly, without classifying a synthetic label or indexing twice.
+      const scoped = {
+        ...state,
+        profile: { ...profile, educationData: educations },
+        context: { ...context, educationIndex: undefined },
+      };
       if (rule.kind === "graduation-window") {
         if (
           ![
@@ -283,7 +300,19 @@ export function profileFacts({
           ].includes(context.inputType)
         )
           return null;
-        const value = graduationWindowAnswer(rule.windows, educations, today());
+        if (
+          rule.firstDegree &&
+          (educations.length !== 1 ||
+            !degreeTiers(educations[0].degree)
+              .flat()
+              .some((label) => /^bachelor/i.test(label)))
+        )
+          return missing();
+        const value = graduationWindowAnswer(
+          rule.windows,
+          educations,
+          context.now || today(),
+        );
         return value === undefined
           ? missing("missing_or_ambiguous_education")
           : answered(value ? "Yes" : "No");
@@ -307,7 +336,8 @@ export function profileFacts({
             )
           : missing("missing_gpa_scale");
       }
-      if (rule.kind === "graduated") return resolve(question, profile, context);
+      if (rule.kind === "graduated")
+        return educationReaders.graduated.answer(scoped);
       if (rule.educationField) {
         if (rule.kind === "education-boolean") {
           const fact = educationHistory(
@@ -335,25 +365,10 @@ export function profileFacts({
           }
           return answered(value ? "Yes" : "No");
         }
-        const canonical = {
-          school: "School",
-          fieldOfStudy: "Field of study",
-          degree: "Degree",
-          gpa:
-            !rule.requiredScale && /scale/i.test(question)
-              ? "Cumulative GPA and the scale your school uses (e.g. 3.7/4.0)"
-              : "GPA",
-        }[rule.educationField];
-        const original = resolve(
-          canonical,
-          { ...profile, educationData: educations },
-          context,
-        );
+        const original = educationReaders.education.answer(scoped);
         if (rule.requiredScale && original?.scale !== rule.requiredScale)
           return missing("gpa_scale_conversion_unconfirmed");
-        return original
-          ? { ...original, ...rule }
-          : missing("missing_or_ambiguous_education");
+        return original;
       }
       const wantsExact =
         rule.kind === "exact-date" ||
@@ -412,23 +427,10 @@ export function profileFacts({
           aliases: [],
           reason: "missing_or_ambiguous_education",
         };
-      const canonical =
-        rule.kind === "year"
-          ? "Graduation year"
-          : rule.kind === "month"
-            ? "Graduation month"
-            : "Graduation date";
-      const original = resolve(
-        canonical,
-        {
-          ...profile,
-          educationData: educations.map((row) => ({
-            ...row,
-            endDate: row[dateField],
-          })),
-        },
-        { ...context, inputType: undefined, type: undefined },
-      );
+      const original = educationReaders.graduation.answer({
+        rule,
+        profile: { educationData: [{ endDate: dates[0] }] },
+      });
       return {
         ...original,
         ...rule,
