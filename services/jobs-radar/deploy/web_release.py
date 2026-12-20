@@ -17,7 +17,10 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from jobs_radar.web_bundles import MAX_FILE, MAX_MANIFEST, VERSION, manifest_files, read_manifest
+from jobs_radar.web_bundles import (
+    MAX_FILE, MAX_MANIFEST, VERSION, backend_fingerprint, compatibility_path,
+    compatible, manifest_files, read_manifest,
+)
 
 LIVE = Path('/home/ubuntu/siyi/jobs-radar')
 ORIGIN = 'http://127.0.0.1:8796'
@@ -131,7 +134,7 @@ def verify_http(version, manifest):
 def switch(root, version, fingerprint, verify):
     before = read_state(root)
     manifest = read_manifest(root / 'releases' / version) if version else None
-    if manifest and manifest['backendFingerprint'] != fingerprint:
+    if manifest and not compatible(root, manifest, fingerprint):
         raise ValueError('Website is incompatible with the running backend; no switch occurred')
     if before['current'] == version:
         verify(version, manifest)
@@ -139,7 +142,7 @@ def switch(root, version, fingerprint, verify):
     # If the prior external bundle belongs to an older backend, rollback targets
     # this backend's bundled baseline, not an incompatible external website.
     previous = before['current']
-    if previous and read_manifest(root / 'releases' / previous)['backendFingerprint'] != fingerprint:
+    if previous and not compatible(root, read_manifest(root / 'releases' / previous), fingerprint):
         previous = None
     try:
         write_state(root, {'current': version, 'previous': previous})
@@ -180,11 +183,66 @@ def activate(root, data, expected_hash, fingerprint, verify=verify_http):
         return switch(root, manifest['id'], fingerprint, verify)
 
 
+def web_contract(service):
+    # Include shared build inputs and the HTTP boundary. For breaking changes
+    # deeper in the service, bump config/web-api.json in the same commit.
+    patterns = ('contracts/*.js', 'config/*.json', 'jobs_radar/*_routes.py',
+                'jobs_radar/server.py', 'jobs_radar/web.py', 'jobs_radar/web_inputs.py',
+                'jobs_radar/profile.schema.json', 'jobs_radar/saved_response_contract.json',
+                'jobs_radar/answer-policy.json', 'jobs_radar/answer-vocabulary.json',
+                'jobs_radar/application-stages.json')
+    return {path.relative_to(service): path.read_bytes()
+            for pattern in patterns for path in service.glob(pattern)}
+
+
+def prepare_service(live, candidate, running, replace=None):
+    """Called under both switch locks. Never move the live website pointer."""
+    root = live / '.web'
+    state = read_state(root)
+    active = running['active']
+    if replace and replace != active:
+        raise ValueError('The website selected for replacement is no longer active')
+    if not active:
+        return 'bundled'
+    if active != state['current'] or running['backendFingerprint'] != backend_fingerprint(live):
+        raise ValueError('Live website pointer or backend differs from the running service')
+    current = running['backendFingerprint']
+    target = backend_fingerprint(candidate)
+    manifest = read_manifest(root / 'releases' / active)
+    if manifest['id'] != active or not compatible(root, manifest, current):
+        raise ValueError('Cannot establish active website compatibility')
+    if replace:
+        if compatible(root, manifest, target):
+            raise ValueError('Target already selects this website; use a separate website release')
+        return 'bundled'
+    if not compatible(root, manifest, target):
+        if web_contract(live) != web_contract(candidate):
+            raise ValueError(f'Website contract changed. Review the bundled UI before using --replace-web {active}')
+        for version in (active, state['previous']):
+            if version:
+                item = read_manifest(root / 'releases' / version)
+                if item['id'] == version and compatible(root, item, current):
+                    compatibility_path(root, item, target).touch(exist_ok=True)
+    return active
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('status', 'activate', 'rollback'))
+    parser.add_argument('action', choices=('status', 'activate', 'rollback', 'prepare-service', 'verify-service'))
     parser.add_argument('--sha256')
+    parser.add_argument('--expected')
     args = parser.parse_args()
+    if args.action == 'prepare-service':
+        print(prepare_service(LIVE, Path(__file__).resolve().parents[1], status(), args.expected))
+        return
+    if args.action == 'verify-service':
+        if args.expected == 'bundled':
+            verify_http(None, None)
+        elif args.expected and VERSION.fullmatch(args.expected):
+            verify_http(args.expected, read_manifest(LIVE / '.web/releases' / args.expected))
+        else:
+            raise ValueError('Missing expected website')
+        return
     if args.action == 'status':
         print(json.dumps(status()))
         return

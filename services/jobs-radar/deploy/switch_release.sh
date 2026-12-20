@@ -16,6 +16,12 @@ ARCHIVE=$4
 EXPECTED_IMAGE_ID=${5:-}
 # 'careful' pauses writers and takes the stopped snapshot even for unchanged data.
 FORCE_PAUSE=${6:-}
+REPLACE_WEB=
+if [[ "$FORCE_PAUSE" =~ ^replace-web=([a-f0-9]{32})$ ]]; then
+  REPLACE_WEB=${BASH_REMATCH[1]}
+  FORCE_PAUSE=${7:-}
+fi
+EXPECTED_WEB=
 IMAGE_PREFIX=${JOBS_RELEASE_IMAGE_PREFIX:-jobs-radar}
 PROJECT=${JOBS_RELEASE_COMPOSE_PROJECT:-jobs-radar}
 VERIFY_MODE=${JOBS_RELEASE_VERIFY_MODE:-host}
@@ -257,6 +263,15 @@ for path in ("/", "/assets/board.js", "/assets/board.css", "/.well-known/oauth-a
     with urllib.request.urlopen("http://127.0.0.1:8796" + path, timeout=10) as response:
         assert response.status == 200 and response.read(1), path
 '; then helper_cli cleanup --name "$PROBE"; return 1; fi
+  if [ -n "$EXPECTED_WEB" ] && [ "$expected" = "$TARGET" ]; then
+    if ! docker exec "$PROBE" python -c '
+import json, sys, urllib.request
+with urllib.request.urlopen("http://127.0.0.1:8796/.well-known/jobs-web-release", timeout=10) as response:
+    actual = json.load(response)["active"] or "bundled"
+    if actual != sys.argv[1]:
+        raise SystemExit(f"Website mismatch: expected {sys.argv[1]}, got {actual}")
+' "$EXPECTED_WEB"; then helper_cli cleanup --name "$PROBE"; return 1; fi
+  fi
   helper_cli cleanup --name "$PROBE"
 }
 public_checks() {
@@ -291,6 +306,11 @@ verify() {
 #    of the new version on a copy of the snapshot. A failure here changes nothing.
 helper -c 'from pathlib import Path
 if Path("/data/.release-maintenance").exists(): raise SystemExit("An interrupted release needs review")'
+if [ "$MODE" = release ] && [ -z "$REHEARSAL_ROOT" ] && { [ -f .web/state.json ] || [ -n "$REPLACE_WEB" ]; }; then
+  EXPECTED_WEB=$(python3 "$DRIVER_DIR/web_release.py" prepare-service --expected="$REPLACE_WEB")
+  [[ "$EXPECTED_WEB" =~ ^([a-f0-9]{32}|bundled)$ ]] || exit 1
+  echo "Expected website: $EXPECTED_WEB"
+fi
 step_time preflight
 echo "Checking $TARGET on a snapshot while the website stays up"
 mkdir -p "$ARCHIVE"
@@ -364,6 +384,9 @@ ACTIVATED=1
 docker compose up -d --no-build mcp </dev/null
 step_time switch
 verify "$TARGET"
+if [ -n "$EXPECTED_WEB" ]; then
+  python3 "$DRIVER_DIR/web_release.py" verify-service --expected="$EXPECTED_WEB"
+fi
 step_time health
 printf '%s\n%s\n%s\n%s\n' "$CURRENT" "$CODE_BACKUP" "$CURRENT_IMAGE_ID" "$(sha256sum < "$CODE_BACKUP" | awk '{print $1}')" > .rollback-target.pending
 docker tag "$CURRENT_IMAGE_ID" "$IMAGE_PREFIX:previous"

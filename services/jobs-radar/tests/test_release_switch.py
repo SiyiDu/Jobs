@@ -65,6 +65,23 @@ def timer_calls(state, action):
     return [call for call in state['calls'] if call[:2] == ['systemctl', action]]
 
 
+def test_candidate_serving_wrong_website_is_rejected_before_downtime(tmp_path):
+    live, _, _ = setup(tmp_path, 'website_mismatch')
+    (live / '.web').mkdir()
+    (live / '.web/state.json').write_text('{}')
+    wrapper = tmp_path / 'bin/python3'
+    wrapper.write_text(wrapper.read_text().replace('#!/bin/bash', '''#!/bin/bash
+if [[ "$1" = */web_release.py && "$2" = prepare-service ]]; then
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  exit 0
+fi'''))
+    result, state = run(tmp_path)
+    assert result.returncode != 0 and 'Injected website_mismatch' in result.stderr
+    assert state['running'] and state['active'] == 'aaaaaaaaaaaa'
+    assert not any(call[:3] == ['docker', 'compose', 'stop'] for call in state['calls'])
+    assert not timer_calls(state, 'stop')
+
+
 @pytest.mark.parametrize('failure', ['snapshot', 'format', 'probe'])
 @pytest.mark.parametrize('changes_data', [False, True])
 def test_failure_before_the_switch_never_stops_the_website_or_pauses_writers(tmp_path, failure, changes_data):

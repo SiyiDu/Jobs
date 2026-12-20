@@ -73,6 +73,17 @@ def test_artifact_verification_precedes_transfer_import_and_final_identity_check
     assert not any('build' in call or 'run' in call for call in calls if call[0] == 'docker')
 
 
+def test_joint_release_passes_only_an_explicit_website_id(tmp_path):
+    args = ('release', '--image-id', 'sha256:' + '1' * 64, '--replace-web')
+    result, calls = run(tmp_path, (*args, 'a' * 32, '--careful'))
+    assert result.returncode == 0, result.stderr
+    assert calls[-1][-2:] == ['replace-web=' + 'a' * 32, 'careful']
+    invalid = tmp_path / 'invalid'
+    invalid.mkdir()
+    result, calls = run(invalid, (*args, 'latest'))
+    assert result.returncode != 0 and not any(call[0] == 'ssh' for call in calls)
+
+
 def test_changed_artifact_never_reaches_ssh(tmp_path):
     artifact = tmp_path / 'artifact'
     artifact.mkdir()

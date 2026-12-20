@@ -34,6 +34,17 @@ def backend_fingerprint(service):
     return digest('\n'.join(rows).encode())
 
 
+def compatibility_path(root, manifest, fingerprint):
+    # Bind approval to these exact immutable bytes and backend, never a global override.
+    key = digest(json.dumps([manifest, fingerprint], sort_keys=True).encode())
+    return root / ('compatible-' + key)
+
+
+def compatible(root, manifest, fingerprint):
+    return (manifest['backendFingerprint'] == fingerprint
+            or compatibility_path(root, manifest, fingerprint).is_file())
+
+
 def manifest_files(manifest):
     names = manifest.get('files', {})
     if (manifest.get('format') not in (1, 2)
@@ -117,7 +128,7 @@ class WebBundles:
         version = self.state()['current']
         if version:
             folder, manifest = self.bundle(version)
-            if manifest['backendFingerprint'] == self.fingerprint:
+            if compatible(self.external, manifest, self.fingerprint):
                 return folder, manifest
         # A full service upgrade/rollback always has its own compatible baseline.
         return self.static, None

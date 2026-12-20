@@ -80,6 +80,48 @@ def test_switch_rollback_and_old_assets_leave_database_untouched(tmp_path):
     assert before == (database.read_bytes(), database.stat().st_mtime_ns)
 
 
+def test_backend_release_preserves_website_across_upgrades_and_web_rollback(tmp_path):
+    live, target, third = [tmp_path / name for name in ('live', 'target', 'third')]
+    for service in (live, target, third):
+        (service / 'jobs_radar').mkdir(parents=True)
+        (service / 'pyproject.toml').touch()
+        (service / 'requirements-lock.txt').touch()
+        (service / 'jobs_radar/geography.py').write_text(service.name)
+    original, changed, latest = map(backend_fingerprint, (live, target, third))
+    root = live / '.web'
+    candidate = tmp_path / 'bundle'
+    chunk_bundle(candidate, fingerprint=original)
+    item = read_manifest(candidate)
+    publish(root, candidate, original)
+    before = driver.read_state(root)
+    runtime = WebBundles(tmp_path, root, changed)
+    assert runtime.status()['active'] is None
+    running = WebBundles(tmp_path, root, original).status()
+    assert driver.prepare_service(live, target, running) == item['id']
+    assert runtime.status()['active'] == item['id']
+    assert driver.read_state(root) == before
+    assert read_manifest(runtime.active()[0]) == item
+    with pytest.raises(ValueError, match='incompatible'):
+        publish(root, candidate, changed)
+    new = tmp_path / 'new'
+    chunk_bundle(new, 'b' * 32, changed)
+    assert publish(root, new, changed)['previous'] == item['id']
+    root.rename(target / '.web')
+    root = target / '.web'
+    driver.prepare_service(target, third, WebBundles(tmp_path, root, changed).status())
+    driver.switch(root, item['id'], latest, lambda *_: None)
+    assert WebBundles(tmp_path, root, latest).status()['active'] == item['id']
+    (third / 'jobs_radar/profile.schema.json').write_text('{}')
+    running = WebBundles(tmp_path, root, changed).status()
+    with pytest.raises(ValueError, match='contract changed'):
+        driver.prepare_service(target, third, running)
+    with pytest.raises(ValueError, match='no longer active'):
+        driver.prepare_service(target, third, running, 'b' * 32)
+    assert driver.prepare_service(target, third, running, item['id']) == 'bundled'
+    assert driver.read_state(root)['current'] == item['id']
+    assert WebBundles(tmp_path, root, backend_fingerprint(third)).status()['active'] is None
+
+
 def test_failed_live_check_restores_previous_pointer(tmp_path):
     a, b, root = tmp_path / 'a', tmp_path / 'b', tmp_path / '.web'
     bundle(a)

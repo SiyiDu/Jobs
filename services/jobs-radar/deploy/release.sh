@@ -50,6 +50,12 @@ ARTIFACT=
 # --careful pauses writers and stops the website for the snapshot even when the
 # trial start shows that the new version leaves stored data unchanged.
 CAREFUL=
+WEB_OPTION=
+if [ "$#" -ge 4 ] && [ "$3" = --replace-web ]; then
+  [[ "$4" =~ ^[a-f0-9]{32}$ ]] || { echo 'Expected active website ID' >&2; exit 2; }
+  WEB_OPTION=replace-web=$4
+  set -- "$1" "$2" "${@:5}"
+fi
 if [ "$#" = 3 ] && [ "$3" = --careful ]; then CAREFUL=careful; set -- "$1" "$2"; fi
 if [ "$#" = 2 ] && [ "$1" = --artifact ]; then
   ARTIFACT=$(cd "$2" && pwd)
@@ -117,6 +123,6 @@ git archive --format=tar "$FULL_SHA" services/jobs-radar |
 
 remote "printf '%s\\n' $SHA > $STAGE/RELEASE"
 step_time stage
-OUTPUT=$(remote bash "$STAGE/deploy/switch_release.sh" "$SHA" "$LIVE" "$STAGE" "$ARCHIVE" "$IMAGE_ID" $CAREFUL)
+OUTPUT=$(remote bash "$STAGE/deploy/switch_release.sh" "$SHA" "$LIVE" "$STAGE" "$ARCHIVE" "$IMAGE_ID" $WEB_OPTION $CAREFUL)
 echo "$OUTPUT"
 grep -q "^Released $SHA " <<<"$OUTPUT" || { echo 'Release did not complete; check the server.' >&2; exit 1; }

@@ -175,6 +175,8 @@ def execute():
         if container and container['payload'][:3] == ['-m', 'jobs_radar.cli', 'serve']:
             state.pop('probe', None)
     elif args[0] == 'exec':
+        if args[-1] == 'a' * 32 and 'jobs-web-release' in args[-2]:
+            fail('website_mismatch')
         if state.get('probe') == 'bbbbbbbbbbbb' and 'for path' in args[-1]:
             fail('probe')
     elif args[:2] == ['compose', 'stop']:

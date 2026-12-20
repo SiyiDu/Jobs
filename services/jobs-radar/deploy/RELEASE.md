@@ -59,8 +59,23 @@ Publication shares the full-release locks, installs an immutable directory,
 atomically switches `state.json`, and verifies the live page, management page,
 exact JS/CSS bytes and backend health. Failed verification restores the prior
 pointer. The first independent release can roll back to the bundled website.
-A full backend upgrade/rollback selects its own bundled baseline when the
-external website is incompatible.
+A normal service release preserves the active independent website. Under the
+release locks, the staged driver compares shared build inputs and HTTP handlers
+with the live service. Breaking API changes elsewhere must also change the API
+revision in config/web-api.json (create it on the first such change). With an
+unchanged contract it records compatibility for the exact website manifest and
+target backend, including a compatible previous website for web rollback.
+Neither the pointer nor published files move. The private probe checks the
+selected version before downtime and the public service verifies asset hashes
+after switching. New website uploads still require the full backend fingerprint.
+
+If the contract differs, the release stops before downtime. For an intentional
+joint upgrade, verify the image includes the desired website, get the current
+ID with --web-status, then use
+`release.sh release --artifact <directory> --replace-web <active-id>`
+(before optional --careful). A stale ID fails. The candidate must actually
+select its bundled baseline. Explicit service rollback retains the recorded
+image's compatibility rules. Use --release-web for subsequent UI-only changes.
 
 Page entries are not cached. Old versioned resources remain available, so an
 already-open page cannot receive another version's JS/CSS. Bundles are retained;

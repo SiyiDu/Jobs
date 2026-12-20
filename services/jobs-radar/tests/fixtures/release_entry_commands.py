@@ -97,6 +97,8 @@ elif command == 'ssh':
             print('verified recorded rollback fixture')
         else:
             option = remote[7:]
+            if option[:1] == ['replace-web=' + 'a' * 32]:
+                option = option[1:]
             assert remote[2] == config['commit'] and remote[6] == config['image_id'] and option in ([], ['careful'])
             print('Released ' + config['commit'] + ' (fixture' + (', careful' if option else '') + ')')
     elif remote[0].startswith('mkdir -p '):
