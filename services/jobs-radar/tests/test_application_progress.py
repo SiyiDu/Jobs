@@ -188,6 +188,8 @@ def test_confirmed_offboard_screening_then_rejection_counts_once(subject):
     assert value['total']['ever_advanced']==1
     assert value['display_counts']['newgrad']['rejected']==1
     assert current(p,'outreach-application')['progress']['ended_from']['stage']=='phone_screen'
+    offboard = p.list(company='Outreach')['applications']
+    assert [(r['id'], r['sources']) for r in offboard] == [('outreach-application', [])]
 
 
 def test_manual_and_email_share_ui_and_canonical_board_progress(subject):
@@ -198,7 +200,7 @@ def test_manual_and_email_share_ui_and_canonical_board_progress(subject):
     assert current(p,aid)['progress']['stage']=='assessment'
     assert m.snapshot()['appliedList']['value'][0]['status']=='assessment'
     update(p,aid,'phone_screen')
-    assert r.find('Test Employer')['jobs'][0]['stage']=='phone_screen'
+    assert p.list(company='Test Employer')['applications'][0]['progress']['stage']=='phone_screen'
     assert r.overview()['total']['phone_screen']==1
     assert p.update(**progress_args(s,aid,'applied',-10,'abcdef1234567899'))['applied'] is False
     assert current(p,aid)['progress']['stage']=='phone_screen'

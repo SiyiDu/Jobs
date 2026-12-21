@@ -69,12 +69,13 @@ def test_writing_conditions_reach_draft_review_separately_from_missing_facts(tmp
         answer('date',kind='unknown',value=None,reason='Missing publication date.')])
     draft,missing=run(a,p,client,fields,formDocument=doc)['answers']
     route,request=client.calls
-    assert route['model']=='gpt-6-luna' and request['model']=='gpt-6.3-astra'
-    data=json.loads(request['input'])
+    assert route['model']=='gpt-6-luna' and request['model']=='gpt-6.1-terra'
+    instructions = request['input'][0]['content']
+    data=json.loads(request['input'][1]['content'])
     assert [f['fieldId'] for f in data['fields']]==['interest']
-    assert data['formDocument']['text']==doc['text'] and 'Python' in data['profile']
-    assert 'return a draft whenever the facts support it' in request['instructions']
-    assert 'restrictions on writing assistance as submission conditions' in request['instructions']
+    assert 'Write without AI assistance' in data['formInstructions'] and 'Python' in data['profile']
+    assert 'return a draft whenever the facts support it' in instructions
+    assert 'restrictions on writing assistance as submission conditions' in instructions
     assert draft['kind']=='draft' and draft['source']=='suggestion' and 'Independent writing required' in draft['reason']
     assert missing['kind']=='unknown' and missing['value'] is None and missing['reason']=='Missing publication date.'
 

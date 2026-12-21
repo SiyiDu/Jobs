@@ -198,10 +198,18 @@ def test_terminal_message_contract(quote, code):
 
 
 @pytest.mark.parametrize('url,quote,code,reason', [
+    ('https://tenant.eightfold.ai/careers/job/123',
+     '您正在寻找的工作可能已经关闭。', 'job_missing', 'job_closed'),
     ('https://careers.example.org/careers/us/en/job/123?gh_jid=123',
      "We're Sorry… The Job You Are Trying To Apply For Has Been Filled.", 'job_missing', 'job_closed'),
     ('https://fixture.applytojob.com/apply/Fake123/Engineer',
      'Hiring for this position has been put on hold at this time.', 'applications_closed', 'applications_closed'),
+    ('https://career-hcm20.ns2cloud.com/career?career_ns=job_listing&company=Example&career_job_req_id=12345',
+     'This job cannot be viewed at this time. It has either been deleted or is no longer available for application. '
+     'For more job opportunities, please click here.', 'applications_closed', 'applications_closed'),
+    ('https://career41.sapsf.com/career?career_ns=job_listing&company=teradynein&career_job_req_id=13110',
+     '此职位当前无法查阅。它已被删除或不再可申请。要了解更多工作机会，请点击 此处.',
+     'applications_closed', 'applications_closed'),
 ])
 def test_unavailable_posting_removes_exact_job_and_preserves_quote(tmp_path, url, quote, code, reason):
     store = Store(tmp_path / 'availability.sqlite')

@@ -12,12 +12,12 @@ import re
 import socket
 import time
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlsplit, urljoin
+from urllib.parse import parse_qs, urlencode, urlsplit, urljoin
 
 import httpx
 
 from . import dover_identity, greenhouse_identity, phenom_identity, pinpoint_identity, posting_candidates, workable_identity
-from .posting_keys import job_key
+from .posting_keys import TRACKING, job_key, workday_endpoint, workday_official_key
 
 
 def initialize(c):
@@ -36,6 +36,13 @@ def target(url, *, paired_icims=False):
         if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
                 or len(url) > 4096 or any(ord(ch) <= 32 for ch in url)):
             return None
+        if (host == 'jobs.nvidia.com' and (position := re.fullmatch(r'/careers/job/([1-9]\d{0,19})/?', p.path))
+                and not p.fragment and all(TRACKING.fullmatch(key) for key in parse_qs(p.query, keep_blank_values=True))):
+            number = position[1]
+            detail = f'https://{host}/careers/job/{number}'
+            query = urlencode({'position_id': number, 'domain': 'nvidia.com', 'hl': 'en-US'})
+            return dict(kind='eightfold_workday', raw_key=job_key(detail), number=number, detail=detail,
+                        url=f'https://{host}/api/pcsx/position_details?{query}')
         if host in {dover_identity.HOST, dover_identity.LEGACY, dover_identity.APP}:
             if not (posting := dover_identity.route(url)):
                 return None
@@ -211,13 +218,28 @@ async def public_host(host):
         raise ValueError('posting_host_not_public')
 
 
+def eightfold_workday_identity(document, request):
+    job = document.get('data', {})
+    req = job.get('atsJobId')
+    if (document.get('status') != 200 or str(job.get('id')) != request['number']
+            or job.get('publicUrl') != request['detail'] or not isinstance(req, str) or not req
+            or job.get('displayJobId') != req):
+        raise ValueError('eightfold_identity_mismatch')
+    link = job.get('positionUserActions', {}).get('applyAction', {}).get('applyUrl')
+    page = greenhouse_identity.https_page(link)
+    if (not page or not page.hostname.endswith('.myworkdayjobs.com') or not page.path.rstrip('/').endswith('/apply')
+            or not (workday := workday_endpoint(link)) or workday['tenant'] != 'nvidia'):
+        raise ValueError('eightfold_apply_mismatch')
+    return workday_official_key(workday, req), workday['raw_key']
+
+
 async def fetch(client, request, *, icims_fetch=None):
     kind = request['kind']
     if kind in {'icims_custom', 'posting_redirect', 'greenhouse_detail', 'phenom'}:
         await public_host(urlsplit(request['url']).hostname)
     url = request['url']
     final = request
-    accept = 'application/json' if kind == 'dover' else 'text/html'
+    accept = 'application/json' if kind in {'dover', 'eightfold_workday'} else 'text/html'
     for hop in range(4):
         async with client.stream('GET', url, follow_redirects=False, timeout=10,
                                  headers={'Accept': accept}) as response:
@@ -292,10 +314,14 @@ async def fetch(client, request, *, icims_fetch=None):
         if source := request.get('guard_for'):
             guard = greenhouse_identity.detail_guard(document, source, canonical)
             return dict(guard=guard, canonical_key=canonical, response_sha256=hashlib.sha256(body).hexdigest())
-    elif kind == 'phenom':
-        page = Page(body.decode('utf-8'))
-        data = assignment(page, r'\bphApp\.ddo\s*=\s*')
-        canonical, workday, keys = phenom_identity.evidence(page, data, request, url)
+    elif kind in {'phenom', 'eightfold_workday'}:
+        if kind == 'phenom':
+            page = Page(body.decode('utf-8'))
+            data = assignment(page, r'\bphApp\.ddo\s*=\s*')
+            canonical, workday, keys = phenom_identity.evidence(page, data, request, url)
+        else:
+            canonical, workday = eightfold_workday_identity(json.loads(body), request)
+            keys = {request['raw_key']}
         return dict(raw_keys=keys, canonical_key=canonical, workday_key=workday, endpoint=url,
                     response_sha256=hashlib.sha256(body).hexdigest(), checked_at=time.time())
     elif kind == 'pinpoint':
@@ -478,10 +504,10 @@ async def refresh(store, client, known=None, *, limit=200, urls=None, force=Fals
                             c.execute('INSERT OR REPLACE INTO public_posting_checks VALUES(?,?,?)',
                                       (endpoint, now, 'guarded'))
                             continue
-                    if group['request']['kind'] == 'phenom' and not c.execute(
+                    if evidence.get('workday_key') and not c.execute(
                             'SELECT 1 FROM workday_postings WHERE raw_key=? AND canonical_key=?',
                             (evidence['workday_key'], evidence['canonical_key'])).fetchone():
-                        raise ValueError('phenom_unverified_workday_link')
+                        raise ValueError('unverified_workday_link')
                     keys = evidence.get('raw_keys', group['raw_keys'])
                     if linked := evidence.get('linked_key'):
                         keys = keys | {linked}

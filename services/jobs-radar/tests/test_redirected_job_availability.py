@@ -13,6 +13,7 @@ ICIMS_JOB = 'https://careers-example.icims.com/jobs/123/job'
 GH_PAGE = 'https://example.org/careers/job/?gh_jid=123'
 GH_JOB = 'https://job-boards.greenhouse.io/example/jobs/123'
 GH_QUOTE = 'Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200.'
+REDIRECT_QUOTE = "The posting redirected to the employer's careers list."
 
 
 def observation(*, url):
@@ -67,6 +68,24 @@ def test_greenhouse_resolves_external_wrapper_and_verified_board_records_togethe
     assert Board(store).list()['total'] == 0
     assert sync.receive(device, undo(p['event_id']))['state'] == 'restored'
     assert Board(store).list()['total'] == 2
+
+
+@pytest.mark.parametrize('board,job', [
+    ('https://example.bamboohr.com/careers', 'https://example.bamboohr.com/careers/123'),
+    ('https://example.org/careers', 'https://example.org/careers/123456'),
+])
+def test_redirect_evidence_targets_only_the_listed_original_posting(redirected, board, job):
+    store, sync, device = redirected
+    store.ingest('simplify:newgrad', [observation(url=board), observation(url=job)], 'fixture')
+    board_id = next(row['id'] for row in store.search()['jobs'] if row['apply_url'] == board)
+    p = {**payload(), 'job_url': job, 'code': 'redirect_job_missing', 'quote': REDIRECT_QUOTE}
+    unknown = {**p, 'job_url': job + '7', 'website_job_id': board_id}
+    assert sync.receive(device, unknown)['state'] == 'unmatched'
+    assert Board(store).list()['total'] == 2
+    p['event_id'] = str(uuid.uuid4())
+    assert sync.receive(device, p)['state'] == 'removed'
+    assert Board(store).list()['total'] == 1
+    assert Board(store).list(view='trash')['jobs'][0]['review']['evidence'][0]['url'] == job
 
 
 @pytest.mark.parametrize('code,page,target,quote', [

@@ -140,6 +140,10 @@ def test_oauth_and_live_mcp_flow(tmp_path):
         search = rpc(client, access, "tools/call", {"name": "search_jobs", "arguments": {"location": "CA"}}).json()["result"]
         assert not search.get("isError"), search
         assert search["structuredContent"]["jobs"][0]["id"]
+        lookup = rpc(client, access, "tools/call", {"name": "list_application_states",
+                     "arguments": {"company": "Test Employer"}}).json()["result"]["structuredContent"]
+        assert lookup["applications"] == []
+        assert lookup["unlinked_jobs"][0]["job_id"] == search["structuredContent"]["jobs"][0]["id"]
         assert not {'claim_jobs', 'record_application_result', 'manage_job_lease', 'reconcile_application', 'record_recruiting_email',
                     'get_screening_queue', 'manage_screening_run', 'screen_job', 'get_recycle_bin',
                     'get_filter_options', 'get_service_status', 'get_application_progress'} & {t['name'] for t in tools}
@@ -195,7 +199,7 @@ def test_browser_mode_preserves_tool_and_http_contracts(tmp_path, monkeypatch):
         search_jobs list_board_jobs get_jobs get_status get_company_directions set_company_direction
         get_profiles record_profile_answers update_profile_facts list_application_states
         change_application_record update_application_progress get_recruiting_sync_state
-        finish_recruiting_sync record_unmatched_recruiting_email find_application_records
+        finish_recruiting_sync record_unmatched_recruiting_email
         get_browser_history get_page_outcomes retain_browser_diagnostic
     """.split())
     commands = {'command_browser_page', 'get_browser_command', 'reconcile_browser_command'}
@@ -213,4 +217,5 @@ def test_browser_mode_preserves_tool_and_http_contracts(tmp_path, monkeypatch):
         operations = [(r.path, m) for r in routes for m in r.methods if m != 'HEAD']
         assert ('/api/manage/applications', 'GET') not in operations
         assert ('/api/manage/applications', 'POST') in operations
-        assert len(set(operations)) == len(operations) == (57 if mode == 'off' else 58)
+        assert len(set(operations)) == len(operations) == (58 if mode == 'off' else 59)
+        assert ('/api/extension/receipt-decision', 'POST') in operations

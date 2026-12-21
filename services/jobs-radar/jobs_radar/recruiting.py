@@ -4,7 +4,7 @@ import time
 from urllib.parse import quote
 
 from .application_kind import resolve
-from .application_timeline import STAGES as PROGRESS_STAGES, job_progress_value, progress_events, progress_summary, recorded_stage
+from .application_timeline import STAGES as PROGRESS_STAGES, progress_events, progress_summary, recorded_stage
 STAGES = set(PROGRESS_STAGES) | {'received'}
 
 
@@ -104,31 +104,49 @@ class Recruiting:
             c.execute('INSERT OR REPLACE INTO recruiting_sync VALUES(?,?,?)',(mailbox,searched_before,summary))
         return {'mailbox':mailbox,'last_success':searched_before}
 
-    def find(self, company, limit=25, cursor=None):
-        """Include retired source records and all application statuses."""
-        if not isinstance(company, str) or not 2 <= len(company.strip()) <= 120:
-            raise ValueError('Provide a company name, at least two characters')
-        if not 1 <= limit <= 100:
-            raise ValueError('limit must be 1..100')
-        with self.store.connect(read_only=True) as c:
-            c.execute('BEGIN')
-            mailbox=authorized_mailbox(c)
-            rows = c.execute("""WITH found AS (SELECT DISTINCT job_id FROM observations
-                WHERE instr(lower(json_extract(payload,'$.company')),lower(?))>0 AND job_id>?
-                ORDER BY job_id LIMIT ?)
-                SELECT a.job_id,a.status,a.version,a.progress,
-                    (SELECT json_group_array(json(payload)) FROM observations WHERE job_id=a.job_id) AS sources,
-                    (SELECT json_group_array(json_extract(payload,'$.message_id')) FROM application_events
-                     WHERE (job_id=a.job_id OR application_id=a.application_id) AND kind='mail') AS messages
-                FROM found JOIN applications a USING(job_id) ORDER BY a.job_id""",
-                (company.strip(), cursor or '', limit+1)).fetchall()
-            jobs = []
-            for app in rows[:limit]:
-                jid = app['job_id']
-                progress = job_progress_value(jid,app['progress'])
-                jobs.append({'job_id': jid, 'application_status': app['status'], 'application_version': app['version'],
-                    'progress_version': progress['version'] if progress else 0,
-                    'stage': progress['stage'] if progress else None,
-                    'sources': [{k:s.get(k) for k in ('company','title','kind','locations','apply_url','source_id')} for s in json.loads(app['sources'])],
-                    'processed_message_ids': json.loads(app['messages'])})
-        return {'mailbox': mailbox, 'jobs': jobs, 'next_cursor': rows[limit-1]['job_id'] if len(rows)>limit else None}
+
+def company_postings(c, company):
+    """Include inactive source observations. A posting alone is never a personal record."""
+    return dict(c.execute("""
+        SELECT a.job_id, a.application_id
+        FROM (SELECT DISTINCT job_id FROM observations
+              WHERE instr(lower(json_extract(payload,'$.company')),lower(?))>0) hits
+        JOIN applications a USING(job_id) WHERE a.deleted=0""", (company,)))
+
+
+def add_mail_context(c, page):
+    """Attach only this page's sources and processed IDs. Prefer application identity to posting identity."""
+    if not page:
+        return
+    by_application = {item['id']: item for item in page if item.get('id')}
+    by_job = {item['job_id']: item for item in page}
+    job_ids = json.dumps(list(by_job))
+    # The posting version is distinct from the metadata and recruiting versions.
+    for row in c.execute("""SELECT job_id, status, version FROM applications
+            WHERE job_id IN (SELECT value FROM json_each(?))""", (job_ids,)):
+        by_job[row['job_id']].update(application_status=row['status'], application_version=row['version'])
+    sources = {}
+    for item in page:
+        item['sources'] = sources.setdefault(item['listing_id'], [])
+        item['processed_message_ids'] = []
+    for row in c.execute("""SELECT job_id,payload FROM observations
+            WHERE job_id IN (SELECT value FROM json_each(?))
+            ORDER BY job_id, present DESC, last_seen DESC, stream, source_id""", (json.dumps(list(sources)),)):
+        data = json.loads(row['payload'])
+        sources[row['job_id']].append({k: data.get(k) for k in
+            ('company', 'title', 'kind', 'locations', 'apply_url', 'source_id')})
+
+    # Legacy mail may carry only a job ID. Progress events use the application and
+    # reference, including messages processed without changing the current stage.
+    for row in c.execute("""SELECT application_id, job_id,
+            CASE kind WHEN 'mail' THEN json_extract(payload,'$.message_id')
+                      ELSE json_extract(payload,'$.reference') END AS message_id
+            FROM application_events
+            WHERE (kind='mail' OR (kind='progress' AND json_extract(payload,'$.source')='email'))
+              AND (application_id IN (SELECT value FROM json_each(?))
+                   OR (kind='mail' AND application_id IS NULL AND job_id IN (SELECT value FROM json_each(?))))
+            ORDER BY rowid""", (json.dumps(list(by_application)), job_ids)):
+        item = by_application[row['application_id']] if row['application_id'] else by_job[row['job_id']]
+        message = row['message_id']
+        if isinstance(message, str) and message and message.lower() not in item['processed_message_ids']:
+            item['processed_message_ids'].append(message.lower())

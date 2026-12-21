@@ -14,11 +14,11 @@ Jobs 汇集岗位、管理 Profile 和投递记录。浏览器插件负责识别
 
 实际投递使用已安装的 `jobs-apply` 技能。可用操作取决于当前工具和页面。本人使用侧边栏。AI 在页面选择「AI 接手」，确认显示「AI 正在操作」后再写入。侧栏选择「交还给我操作」可交还控制权。AI 输入不会作为本人回答学习。
 
-`notes/` 仅在本地保存接口参考、未解决问题与历史证据。需要时查阅 `notes/jobs-radar.md` 或 `notes/open-items.md`。当前接口以 MCP 公布的工具和源码为准。
+接口参数、邮件同步和断线恢复见 [MCP 速查](services/jobs-radar/README.md#mcp-reference)。当前可用操作以会话实际公布的工具为准。本地 `notes/open-items.md` 记录未解决问题，历史证据按需查阅。
 
 ## 云端构建
 
-推送后自动运行公开检查。私有库的定时和手动构建默认都按主分支改动选择组件。扩展的增量测试由本地 `npm run update` 执行。只改扩展时，私有构建只打包、校验并分发扩展。需要完整构建时在手动入口勾选 `full`。正式发布只由本人在私有库手动选择 `activate`，默认 `verify` 仅校验。按[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)核对产物并按需发布。两台电脑可从同一私有 Release 下载 `extension.zip` 并核对 `SHA256SUMS`，再解压至各自的固定安装目录。保留旧目录用于回退，结束当前填写后再重载。版本包不含登录态、个人配置或投递记录。
+推送后自动运行公开检查。私有库的定时和手动构建默认都按主分支改动选择组件。扩展测试在本地按改动单独运行。只改扩展时，私有构建只打包、校验并分发扩展。需要完整构建时在手动入口勾选 `full`。正式发布只由本人在私有库手动选择 `activate`，默认 `verify` 仅校验。按[发布契约](services/jobs-radar/deploy/RELEASE.md#github-actions)核对产物并按需发布。两台电脑可从同一私有 Release 下载 `extension.zip` 并核对 `SHA256SUMS`，再解压至各自的固定安装目录。保留旧目录用于回退，结束当前填写后再重载。版本包不含登录态、个人配置或投递记录。
 
 ## 恢复开发环境
 

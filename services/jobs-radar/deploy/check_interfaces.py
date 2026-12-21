@@ -58,6 +58,24 @@ def inventory(root):
     return result
 
 
+def review_company_lookup(old, now, mode):
+    """Account for the one transition from two searches to one. Keep checking every other field."""
+    prefix = f"{mode} MCP "
+    previous = prefix + "find_application_records"
+    lookup = prefix + "list_application_states"
+    if previous not in old or previous in now or lookup not in old or lookup not in now:
+        return
+    properties = old[lookup]["inputSchema"]["properties"]
+    properties.setdefault("company", {**properties["application_id"], "title": "Company"})
+    for name in ("list_application_states", "record_unmatched_recruiting_email", "get_company_directions"):
+        key = prefix + name
+        if key in old and key in now:
+            old[key]["description"] = now[key]["description"]
+    if old[lookup] == now[lookup]:
+        del old[previous]
+        print("Merged", previous, "into", lookup)
+
+
 def main():
     root = Path(__file__).resolve().parents[3]
     if len(sys.argv) == 3 and sys.argv[1] == "--snapshot":
@@ -86,9 +104,12 @@ def main():
         with tarfile.open(archive) as files:
             files.extractall(temp, filter="data")
         old = snapshot(temp)
+    for mode in ("off", "observe", "full"):
+        review_company_lookup(old, now, mode)
     # Only removals reviewed against the previous release may cross this boundary.
     retired = {"extension receives jobs:responses-read", "extension receives jobs:responses-edit",
-               "web receives jobs:launch-error",
+               # The old popup and its private build-ID listener retired together.
+               "extension receives jobs:runtime-version", "web receives jobs:launch-error",
                *(f"{mode} HTTP GET /api/manage/applications" for mode in ("off", "observe", "full"))}
     incompatible = []
     for key in sorted(old.keys() | now.keys()):

@@ -484,7 +484,7 @@ def test_actual_extension_snapshot_and_command_result_match_server(subject):
     fixture = r'''
       import { readFileSync } from 'node:fs';
       import { JSDOM } from 'jsdom';
-      import { readWithDependencies } from './tests/helpers/runtime-source.mjs';
+      import { formSource } from './tests/helpers/fixture.mjs';
       const command = JSON.parse(readFileSync(0, 'utf8'));
       const dom = new JSDOM(`<form aria-labelledby="job-application-form">
         <label for="answer">Why this role?</label><textarea id="answer" required></textarea>
@@ -497,8 +497,7 @@ def test_actual_extension_snapshot_and_command_result_match_server(subject):
       w.chrome = { runtime: { id: 'test-extension', sendMessage: async message => message.type === 'jobs:operator-set' ? {state:{mode:message.mode,epoch:'agent-fixture',since:1}} : message.type === 'jobs:tab-profile'
         ? { data: { id: 'newgrad-profile', profile: { profileName: 'Newgrad' } } } : { ok: true },
         onMessage: { addListener: listener => listeners.push(listener) } } };
-      for (const name of ['job-match-rules', 'job-match', 'control-fields', 'operation-context', 'control-content'])
-        w.eval(await readWithDependencies(new URL('./src/custom/' + name + '.js', import.meta.url), 'utf8'));
+      w.eval(await formSource(['control-content'], {start: ['initializeAiReview', 'initializeControlContent']}));
       async function ashbyRunApplication(options) { await options.getProfile(); options.setMessage('autofill-complete'); }
       await w.JobsPageSession.run(ashbyRunApplication, { jobsAdapterId: 'ashby', getProfile: async () => ({ profileName: 'Newgrad' }),
         setMessage: () => {}, autofillSettings: {} });

@@ -298,7 +298,7 @@ def asked_types(store):
 # field can be used by different Profiles, even with opposing declarations.
 _SCOPES = {
     'conflicts': 'Actual or potential conflicts of interest, personal or business ties, outside work, competing interests, or information creating bias or unfair advantage.',
-    'obligations': 'Already bound by a restrictive agreement or obligation affecting employment.',
+    'obligations': 'Past or present confidentiality or other restrictive agreements or obligations, including whether the applicant ever entered into one.',
     'government': 'Government employment or a relationship with government officials.',
     'clearance': 'Holding or having held a security clearance.',
     'criminal': 'Criminal convictions, sanctions or debarment.',

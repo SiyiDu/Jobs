@@ -18,7 +18,7 @@
   {"host":"(^|\\.)seek\\.com\\.au$","query":[["jobId"]],"pattern":"/job/(\\d+)","name":"seek"},
   {"host":"(^|\\.)icims\\.com$","pattern":"/jobs/([0-9]+)(?:/|$)","name":"icims"},
   {"host":"(^|\\.)naukri\\.com$","pattern":"job-listings-(?:[a-z0-9-]*-)?(\\d{12})","name":"naukri"},
-  {"host":"(^|\\.)oraclecloud\\.com$","pattern":"/job/(\\d+)(?:/|$)","name":"oracle"},
+  {"host":"(^|\\.)oraclecloud\\.com$","pattern":"(?:/job/|^/hcmUI/CandidateExperience/[^/]+/sites/[^/]+/jobs/preview/)(\\d+)(?:/|$)","name":"oracle"},
   {"host":"^jobs\\.smartrecruiters\\.com$","pattern":"^/oneclick-ui/company/([^/]+)/(?:job|publication)/(\\d{6,}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/|$)","name":"smartrecruiters","fallthrough":true},
   {"host":"^jobs\\.smartrecruiters\\.com$","pattern":"^/([^/]+)/(\\d{6,}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:-|/|$)","name":"smartrecruiters"},
   {"host":"(^|\\.)tbe\\.taleo\\.net$","query":[["org"],["rid"]],"name":"taleo_business","lowercaseParts":true},

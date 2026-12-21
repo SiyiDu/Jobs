@@ -15,12 +15,22 @@ APOLOGY = r"(?:(?:we(?:'re| are) )?sorry[.!…,: -]*\s*)?"
 SUBJECT = r"(?:this|the) (?:job(?: posting| requisition)?|position)(?: (?:that |which )?you(?: requested|(?: are|'re) (?:trying to apply for|applying for|looking for|interested in)))?"
 MESSAGES = {
     "page_missing": r"the page you are looking for (?:doesn't|does not) exist[.!]?",
-    "job_missing": APOLOGY + SUBJECT + r" (?:is no longer available|has been (?:closed|filled)|has expired|does not exist|was not found)[.!]?|(?:job(?: posting| requisition)?|position) not found[.!]?|Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\.",
+    "job_missing": (
+        r"(?:您正在寻找的工作可能已经关闭|the job you are looking for may have been closed)[。.!！]?|"
+        + APOLOGY + SUBJECT + r" (?:is no longer available|has been (?:closed|filled)|has expired|does not exist|was not found)[.!]?|"
+        r"(?:job(?: posting| requisition)?|position) not found[.!]?|"
+        r"Error: The (?:requested job could not be found|job that you were looking for either does not exist or is no longer open)\."
+    ),
     "applications_closed": (
-        r"不再接受申请[。.!！]?|" + APOLOGY + rf"(?:(?:{SUBJECT} is )?no longer accepting applications|"
+        r"不再接受申请[。.!！]?|"
+        r"This job cannot be viewed at this time\. It has either been deleted or is no longer available for application\."
+        r"(?: For more job opportunities, please click here\.)?|"
+        r"此职位当前无法查阅。它已被删除或不再可申请[。.](?:\s*要了解更多工作机会，请点击\s*此处\s*[。.]?)?|"
+        + APOLOGY + rf"(?:(?:{SUBJECT} is )?no longer accepting applications|"
         rf"hiring for {SUBJECT} has been put on hold(?: at this time)?)[.!]?"
     ),
     "greenhouse_job_missing": r"Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200\.",
+    "redirect_job_missing": r"The posting redirected to the employer's careers list\.",
 }
 
 
@@ -97,7 +107,7 @@ class JobAvailability:
             age = now - observed.timestamp()
         except (ValueError,TypeError): raise ValueError('Invalid observation timestamp')
         if not -300 <= age <= 86400: return {'state':'expired'}
-        hinted = p.get('website_job_id')
+        hinted = None if p['code'] == 'redirect_job_missing' else p.get('website_job_id')
         identities = [p['job_url']] + ([p['posting_url']] if p.get('posting_url') else [])
         candidates = set()
         methods = set()

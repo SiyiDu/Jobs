@@ -111,34 +111,53 @@ def test_owner_undo_is_not_recreated_by_old_email(subject):
 
 
 def test_historical_mail_events_stay_readable_and_unchanged(subject):
-    store,recruiting,_,progress,aid=subject
+    store,_,_,progress,aid=subject
     raw='{"message_id":"abcdef1234567899","historical":"retained verbatim"}'
     with store.connect(True) as c:
         jid=c.execute('SELECT job_id FROM applications WHERE application_id=?',(aid,)).fetchone()[0]
-        c.execute("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created) VALUES(?,?,?,'mail',?,?)",
-            ('historical-mail',aid,jid,raw,time.time()-100))
+        c.executemany("INSERT INTO application_events(event_key,application_id,job_id,kind,payload,created) VALUES(?,?,?,'mail',?,?)", [
+            ('historical-mail',aid,jid,raw,time.time()-100),
+            ('legacy-job-only',None,jid,'{"message_id":"abcdef1234567898"}',time.time()-90),
+            ('other-record','different-id',jid,'{"message_id":"abcdef1234567897"}',time.time()-80),
+        ])
     progress.update(**progress_args(store,aid,'interview'))
-    assert recruiting.find('Test Employer')['jobs'][0]['processed_message_ids']==['abcdef1234567899']
+    older = progress_args(store,aid,'applied',-100,'abcdef1234567891')
+    assert not progress.update(**older)['applied']
+    with store.connect() as c:
+        version = c.execute('SELECT version FROM applications WHERE application_id=?', (aid,)).fetchone()[0]
+    assert 'processed_message_ids' not in progress.list(application_id=aid)['applications'][0]
+    for args in [dict(company='Test Employer'), dict(application_id=aid, include_mail=True)]:
+        record = progress.list(**args)['applications'][0]
+        assert record['processed_message_ids'] == ['abcdef1234567899','abcdef1234567898','abcdef1234567890','abcdef1234567891']
+        assert record['id'] == aid and record['progress']['stage'] == 'interview'
+        assert record['application_version'] == version and record['application_status'] == 'submitted'
+        assert record['sources'][0]['apply_url'] == observation()['apply_url']
     with store.connect() as c:
         assert c.execute("SELECT payload FROM application_events WHERE event_key='historical-mail'").fetchone()[0]==raw
 
 
 def test_candidate_pagination_is_complete(subject):
-    store,recruiting,_,_,_=subject
+    store,_,_,progress,aid=subject
     store.ingest('simplify:newgrad',[{**observation(url=f'https://example.org/{i}'),'source_id':str(i)} for i in range(3)],'more')
     ids=[];cursor=None
     while True:
-        page=recruiting.find('Test Employer',limit=1,cursor=cursor)
-        ids.extend(job['job_id'] for job in page['jobs'])
+        page=progress.list(company='Test Employer',limit=1,cursor=cursor)
+        assert len(page['applications']) + len(page['unlinked_jobs']) == 1
+        if not cursor: assert page['applications'][0]['id'] == aid
+        ids.extend(job['job_id'] for job in page['applications'] + page['unlinked_jobs'])
         cursor=page['next_cursor']
         if not cursor:break
     assert len(ids)==len(set(ids))==4
+    filtered = progress.list(company='Test Employer', stage='applied')
+    assert [a['id'] for a in filtered['applications']] == [aid]
+    assert filtered['unlinked_jobs'] == []
 
 
 def test_mcp_exposes_generic_progress_without_old_mail_confirmation(subject):
     store,_,_,_,_=subject
     names={tool.name:tool for tool in asyncio.run(create_server(store).list_tools())}
-    assert names['find_application_records'].annotations.read_only_hint
+    assert 'find_application_records' not in names
+    assert 'company' in names['list_application_states'].input_schema['properties']
     assert 'record_recruiting_email' not in names
     assert not names['update_application_progress'].annotations.read_only_hint
     assert 'expected_version' in names['update_application_progress'].input_schema['required']

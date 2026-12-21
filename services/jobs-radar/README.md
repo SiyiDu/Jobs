@@ -36,6 +36,27 @@ Under the existing release and admin lock, run `jobs-radar refresh-posting-ident
 
 [The answer queue](jobs_radar/answer_jobs.py) limits concurrent batches with `JOBS_ANSWER_CONCURRENCY`. See that module for the default, queue bounds, timeouts and replay behavior. Provider limits apply independently. A batch limit does not cap the number of tabs.
 
+## MCP reference
+
+Check the tools and parameter schemas advertised by the current session. Follow `next_cursor` until null with the same filters. A limit applies to one page.
+
+| Task | Tool and interpretation |
+| --- | --- |
+| Search sources | `search_jobs` filters active postings by default. Omit `posted_within_hours` to include unknown dates. Read exact postings with `get_jobs(job_ids)`. |
+| Reproduce the website queue | `list_board_jobs(kind)` uses [board ranking](SCREENING.md#ranking). The default `unsubmitted` excludes confirmed and uncertain submissions. Omit `tiers` for all three. `added_since` uses Unix discovery time. `weekly` covers the entire kind on the first page. |
+| Find personal applications | `list_application_states(query, stage)` includes off-board records. Pass `application_id` for full history. Use `record_version` for metadata corrections through `change_application_record`, and `progress.version` for `update_application_progress`. |
+| Match recruiting mail | When supported, `list_application_states(company=...)` also matches inactive sources. With company alone, the same cursor covers applications first and then `unlinked_jobs`. These postings have no personal record to update. Check `sources` and `processed_message_ids` against the exact role, URL, location and kind. |
+| Save an explicit correction | Read `get_profiles()` then `get_profiles(profile_id)`. Use `last_sync` for `update_profile_facts` and `saved_answers.revision` for `record_profile_answers`. Preserve country and scope. Reread on conflict. |
+
+For incremental mail sync, use the mailbox and time window from `get_recruiting_sync_state`. Record ambiguous messages with `record_unmatched_recruiting_email`. Advance via `finish_recruiting_sync` only after processing all pages, writing exact matches and reporting all unresolved items. A stage change never creates submission evidence.
+
+### Browser recovery
+
+- Read `get_browser_pages` for the current device, session and exact tab, frame and document. Extension IDs differ from browser tool IDs. Check `revision`, `actions` and `review`. Distinguish an unreachable browser or missing target from a pending or rejected snapshot. See `snapshotRejection` for the reported cause.
+- If commands are available, use `command_browser_page` with the fresh target. Batch `answer_review` edits by `fieldId`, reread and confirm separately. Check whether `confirm_review` will submit. Replacing a populated field through `fill_answers` requires `replace=true`.
+- Poll `get_browser_command` with the original command ID. Preserve the idempotency key for identical supported retries. After reconnecting reacquire the target. Only a non-submitting Next or advance-only confirmation can be reconciled with `reconcile_browser_command` on a different form for the same tab, job and Profile. Never replay a possible submission.
+- For closed pages use `get_browser_history` and its archive ID. Check `uploadHealth` for missing runs and `get_page_outcomes` by run ID. Values may be synthetic or redacted. Use the archive ID for `retain_browser_diagnostic`. See the [admin script](../../scripts/jobs_radar_admin.py) for authorized diagnostics and the [usage script](../../scripts/jobs_radar_tokens.py) for requested comparisons.
+
 ## Application boundaries
 
 同一个岗位可以有多个链接，也可能有多条个人申请记录。排查重复岗位时，按下面四个问题分别取证。

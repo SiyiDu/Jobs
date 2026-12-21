@@ -1,3 +1,4 @@
+import { useJobKeeper } from "./useJobKeeper";
 import { useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -20,14 +21,23 @@ import {
 
 export function BatchButton({
   query,
+  date,
+  editing,
   disabled,
   notify,
 }: {
   query: string;
+  date: string;
+  editing: boolean;
   disabled: boolean;
   notify: (message: string) => void;
 }) {
-  const [count, setCount] = useState(readCount);
+  const keeper = useJobKeeper(query, date, editing, notify);
+  const { run, main, waiting } = keeper;
+  const [keep, setKeep] = useState(
+    () => !!run || localStorage.getItem("jobs:batch-mode") === "keep",
+  );
+  const [count, setCount] = useState(() => run?.count ?? readCount());
   const [custom, setCustom] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const running = useRef<AbortController | null>(null);
@@ -36,14 +46,30 @@ export function BatchButton({
     if (!validCount(n)) return;
     setCount(n);
     saveCount(n);
+    keeper.resize(n);
     setCustom(null);
   }
   async function start(button: HTMLButtonElement) {
+    if (run) return keeper.pause();
     if (running.current || disabled) return;
+    if (keep) {
+      const session = button.dataset.jobsKeepTicket;
+      delete button.dataset.jobsKeepTicket;
+      if (!session) return notify("请确认 Jobs 插件已启用，连接恢复后再试");
+      setPending(true);
+      try {
+        await keeper.start(session, count);
+      } catch (error) {
+        notify((error as Error).message);
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
     // Set by the isolated bridge during the trusted click's capture phase.
     const ticket = button.dataset.jobsTicket;
     delete button.dataset.jobsTicket;
-    if (!ticket) return notify("请启用或重新加载 Jobs 插件，再刷新岗位列表");
+    if (!ticket) return notify("请确认 Jobs 插件已启用，连接恢复后再试");
     const controller = new AbortController();
     running.current = controller;
     setPending(true);
@@ -73,11 +99,20 @@ export function BatchButton({
         <button
           type="button"
           className={buttonVariants({ size: "sm", variant: "primary" })}
-          data-jobs-batch={count}
-          disabled={disabled || pending}
+          data-jobs-batch={run ? undefined : count}
+          data-jobs-keep={keep && !run ? "start" : undefined}
+          title={run ? (run.paused ? "继续补充" : "暂停补充") : undefined}
+          disabled={(!run && disabled) || pending}
           onClick={(event) => void start(event.currentTarget)}
         >
-          {pending ? "正在打开…" : "打开下 " + count + " 个"}
+          {run
+            ? (run.paused ? "已暂停 " : waiting ? "等待中 " : "保持 ") +
+              main +
+              "/" +
+              count
+            : pending
+              ? "正在打开…"
+              : (keep ? "保持 " : "打开下 ") + count + " 个"}
         </button>
         <Tooltip delay={400}>
           <Dropdown>
@@ -108,7 +143,12 @@ export function BatchButton({
               <Dropdown.Menu
                 aria-label="选择数量或重新开始"
                 onAction={(key) => {
-                  if (key === "restart") {
+                  if (key === "keep" || key === "once") {
+                    setKeep(key === "keep");
+                    localStorage.setItem("jobs:batch-mode", key);
+                  } else if (key === "stop") keeper.stop();
+                  else if (key === "pause") keeper.pause();
+                  else if (key === "restart") {
                     void restartRound(query).then(notify, () =>
                       notify("未能清空本轮进度"),
                     );
@@ -116,6 +156,26 @@ export function BatchButton({
                   else choose(Number(key));
                 }}
               >
+                {run ? (
+                  <Dropdown.Item key="pause" id="pause">
+                    <Label>{run.paused ? "继续补充" : "暂停补充"}</Label>
+                  </Dropdown.Item>
+                ) : (
+                  <Dropdown.Item key="once" id="once" textValue="单次打开">
+                    <Label>单次打开</Label>
+                    {!keep && <span className="ml-auto">✓</span>}
+                  </Dropdown.Item>
+                )}
+                {run ? (
+                  <Dropdown.Item key="stop" id="stop">
+                    <Label>停止补充</Label>
+                  </Dropdown.Item>
+                ) : (
+                  <Dropdown.Item key="keep" id="keep" textValue="保持数量">
+                    <Label>保持数量</Label>
+                    {keep && <span className="ml-auto">✓</span>}
+                  </Dropdown.Item>
+                )}
                 {[5, 10, 20].map((n) => (
                   <Dropdown.Item key={n} id={String(n)} textValue={n + " 个"}>
                     <Label>{n} 个</Label>
@@ -125,13 +185,15 @@ export function BatchButton({
                 <Dropdown.Item id="custom" textValue="自定义数量">
                   <Label>自定义数量</Label>
                 </Dropdown.Item>
-                <Dropdown.Item id="restart" textValue="重新开始">
-                  <Label>重新开始</Label>
-                </Dropdown.Item>
+                {!run && (
+                  <Dropdown.Item id="restart" textValue="重新开始">
+                    <Label>重新开始</Label>
+                  </Dropdown.Item>
+                )}
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
-          <Tooltip.Content>选择数量或重新开始</Tooltip.Content>
+          <Tooltip.Content>模式和数量</Tooltip.Content>
         </Tooltip>
       </ButtonGroup>
       <Modal.Backdrop
@@ -153,7 +215,9 @@ export function BatchButton({
             >
               <Modal.Body>
                 <TextField value={custom ?? ""} onChange={setCustom}>
-                  <Label>每批打开的岗位数（1–50）</Label>
+                  <Label>
+                    {keep ? "主组保持的岗位数" : "每批打开的岗位数"}（1–50）
+                  </Label>
                   <Input
                     autoFocus
                     inputMode="numeric"

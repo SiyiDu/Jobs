@@ -189,3 +189,23 @@ test("Workday launches use en-US before batch deduplication", async () => {
     w.close();
   }
 });
+
+test("returning a checked job during refill keeps unneeded candidates eligible", async () => {
+  const w = setup();
+  try {
+    const jobs = ["a", "b", "c"].map(id=>({id,apply_url:"https://example.test/"+id}));
+    const picked = [];
+    const run = () => w.batch.takeBatch(
+      "kind=newgrad&page_size=50", 2, "revision", new AbortController().signal,
+      async () => ({jobs,total:jobs.length}),
+      async (_,links) => {
+        const ids=Array.from(links,link=>link.jobId);
+        picked.push(ids);
+        return {opened:ids.slice(0,1),skipped:[],untried:ids.slice(1)};
+      },
+    );
+    assert.equal((await run()).failed,0);
+    await run();
+    assert.deepEqual(picked,[["a","b"],["b","c"]]);
+  } finally { w.close(); }
+});

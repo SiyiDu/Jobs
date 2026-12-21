@@ -349,3 +349,55 @@ def test_hourly_volume_does_not_reject_new_or_replay_existing_batches(tmp_path):
         await asyncio.gather(*list(jobs.tasks.values()))
         assert jobs.start(payload)['state']=='completed' and provider.calls==2
     asyncio.run(run())
+
+
+def test_a_task_keeps_the_token_counts_of_its_provider_calls_and_nothing_else(tmp_path):
+    import httpx
+    from jobs_radar import decision_answers
+    from jobs_radar.answer_transport import request_json
+    choice = {'fieldId': 'eligible', 'question': 'Eligible?', 'description': '', 'type': 'radio',
+              'options': [{'value': 'y', 'label': 'Yes'}, {'value': 'n', 'label': 'No'}]}
+    secret = 'PRIVATE_APPLICANT_TEXT_DO_NOT_STORE'
+
+    class Client:
+        async def post(self, url, json):
+            if url == decision_answers.ENDPOINT:
+                return httpx.Response(200, json={'answers': [], 'usage': {'input_tokens': 900, 'output_tokens': 4, 'note': secret}})
+            return httpx.Response(200, json={'status': 'completed', 'output': [{'content': [{'type': 'output_text', 'text': '{}'}]}],
+                'usage': {'input_tokens': 5000, 'input_tokens_details': {'cached_tokens': 4096, 'cache_write_tokens': 0},
+                          'output_tokens': 700, 'output_tokens_details': {'reasoning_tokens': 512}, 'total_tokens': '5700', 'note': secret}})
+
+    class Answering:
+        async def generate(self, payload):
+            await request_json(Client(), {'model': 'gpt-6-luna', 'input': secret, 'text': {'format': {'name': 'job_answers'}}})
+            await decision_answers.decide(Client(), 'gpt-6-luna', [choice], {'profile': secret})
+            return {'answers': [], 'answerUsage': {'fieldCount': 2, 'cacheHits': 0, 'modelFields': 2, 'modelCalls': 2}}
+
+    async def run():
+        store = Store(tmp_path / 'tokens.sqlite')
+        jobs = AnswerJobs(store, Answering())
+        payload = {'requestId': str(uuid.uuid4()), 'prompt': 'Fixture'}
+        assert (await jobs.start_async(payload, wait=4))['state'] == 'completed'
+        await asyncio.gather(*jobs.tasks.values())
+        with store.connect(read_only=True) as c:
+            rows = c.execute("SELECT actor,payload FROM audit WHERE event='answer_tokens'").fetchall()
+        assert len(rows) == 1 and secret not in rows[0]['payload']
+        record = json.loads(rows[0]['payload'])
+        assert record == {'requestId': payload['requestId'],
+            'answerUsage': {'fieldCount': 2, 'cacheHits': 0, 'modelFields': 2, 'modelCalls': 2},
+            'calls': [{'call': 'job_answers', 'model': 'gpt-6-luna', 'input': 5000, 'cached': 4096, 'cacheWrite': 0, 'output': 700, 'reasoning': 512},
+                      {'call': 'decisions', 'model': 'gpt-6-luna', 'input': 900, 'output': 4}]}
+    asyncio.run(run())
+
+
+def test_a_task_without_provider_calls_keeps_no_token_record(tmp_path):
+    async def run():
+        store = Store(tmp_path / 'quiet.sqlite')
+        provider = Provider()
+        provider.release.set()
+        jobs = AnswerJobs(store, provider)
+        assert (await jobs.start_async({'requestId': str(uuid.uuid4()), 'prompt': 'Fixture'}, wait=4))['state'] == 'completed'
+        await asyncio.gather(*jobs.tasks.values())
+        with store.connect(read_only=True) as c:
+            assert c.execute("SELECT count(*) FROM audit WHERE event='answer_tokens'").fetchone()[0] == 0
+    asyncio.run(run())

@@ -11,7 +11,9 @@ from jobs_radar.board import Board
 from jobs_radar.extension_sync import ExtensionSync, EXTENSION_ID
 from jobs_radar.job_match import job_key, posting_key
 from jobs_radar.public_posting_identity import refresh, target
+from jobs_radar.posting_keys import workday_endpoint, workday_official_key
 from jobs_radar.store import Store
+from jobs_radar.workday_identity import register as register_workday
 from test_application_model_v2 import receipt
 from test_store import observation
 
@@ -70,6 +72,41 @@ def respond(request):
     else:
         text = icims(url)
     return httpx.Response(200, text=text)
+
+
+def test_eightfold_entry_inherits_the_verified_workday_submission(tmp_path):
+    store = Store(tmp_path/'jobs.sqlite')
+    entry = 'https://jobs.nvidia.com/careers/job/893397026205'
+    workday = 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/Santa-Clara/Engineer_JR2023495'
+    other = workday.replace('JR2023495', 'JR2023496')
+    add(store, [workday, entry + '?source=feed', other])
+    board = Board(store)
+    sync = ExtensionSync(store)
+    matched = sync.resolve({'url': workday})
+    board.mark_submitted(matched['job_id'], 0, 'synthetic receipt', 'eightfold-receipt')
+    with store.connect(True) as c:
+        verified = workday_endpoint(workday)
+        register_workday(c, {**verified, 'canonical_key': workday_official_key(verified, 'JR2023495'),
+                             'posting_id': 'fixture', 'title': 'Software Engineer',
+                             'response_sha256': 'fixture', 'checked_at': time.time()})
+
+    job = {'id': 893397026205, 'publicUrl': entry, 'atsJobId': 'JR2023495', 'displayJobId': 'JR2023495',
+           'positionUserActions': {'applyAction': {'applyUrl': other + '/apply?source=Eightfold'}}}
+
+    def handler(request):
+        assert request.url.host == 'jobs.nvidia.com'
+        assert request.url.path == '/api/pcsx/position_details'
+        assert request.url.params['position_id'] == '893397026205'
+        return httpx.Response(200, json={'status': 200, 'data': job})
+
+    assert run(store, handler)['conflicts'] == 1
+    assert board.list(status='not_started')['total'] == 2
+    job['positionUserActions']['applyAction']['applyUrl'] = workday + '/apply?source=Eightfold'
+    assert run(store, handler, urls=[entry + '?source=feed'], force=True)['merged'] == 1
+    assert sync.resolve({'url': entry})['job_id'] == matched['job_id']
+    assert not sync.resolve({'url': entry})['queue']['allowed']
+    assert board.list(status='submitted')['total'] == 1
+    assert board.list(status='not_started')['total'] == 1
 
 
 @pytest.mark.parametrize('provider_status', [200, 301, 308])

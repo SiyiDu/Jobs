@@ -11,7 +11,8 @@ def register_job_tools(server, store, recruiting, require, read, write):
 
     @server.tool(annotations=read)
     def get_company_directions(query: str = '', limit: int = 100, cursor: str = '') -> dict[str, Any]:
-        """Read each company's stored business direction: the chosen category and its label, all category probabilities, set_by (owner or model), basis (name, description or owner) and version. Ranking puts a company in the target directions when fintech_payments, consumer_internet and quant_trading together have probability above 0.5."""
+        """Read the chosen business direction, label, probabilities, author, basis and version.
+        The board ranks by the chosen direction and role criteria. Use list_board_jobs for the actual tier."""
         require('jobs:read')
         from .company_directions import list_directions
         return list_directions(store,query,limit,cursor)

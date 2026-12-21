@@ -37,10 +37,15 @@ def fields_input(payload):
             unique[option['value']]=option
         field['options']=list(unique.values())
         if 'matchValue' in item:
-            from .decision_answers import eligible
-            if not field['options'] or not eligible(field):
+            if not field['options'] or field['type'] not in CHOICES:
                 raise ValueError('Invalid option matching request')
-            field['matchValue'] = _string(item['matchValue'], 500, 'resolved value')
+            value = item['matchValue']
+            if field['type'] == 'select-multiple':
+                if not isinstance(value, list) or not 1 <= len(value) <= 500:
+                    raise ValueError('Invalid resolved values')
+                field['matchValue'] = [_string(v, 500, 'resolved value') for v in value]
+            else:
+                field['matchValue'] = _string(value, 500, 'resolved value')
         if item['type'] == 'search-choice' and options: raise ValueError('Search query cannot include offered choices')
         if item['type'] in CHOICES and not options: raise ValueError('选择题缺少可用选项')
         if item.get('documentDraft') is True:

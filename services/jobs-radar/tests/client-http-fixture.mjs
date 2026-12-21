@@ -1,16 +1,14 @@
 // Capture requests from the actual extension transport and website store.
 // Python sends these envelopes through the real HTTP routes in an isolated DB.
-import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {build} from '../../../extensions/speedyapply-local/node_modules/esbuild/lib/main.js';
-import {readModule} from '../../../extensions/speedyapply-local/tests/helpers/module-source.mjs';
+import {fixtureSource} from '../../../extensions/speedyapply-local/tests/helpers/fixture.mjs';
 
 let incoming='';
 for await (const chunk of process.stdin)incoming+=chunk;
 const input=JSON.parse(incoming);
-const custom=new URL('../../../extensions/speedyapply-local/src/custom/',import.meta.url);
 const requests=[];
 let scenario='',docs={};
 const fetch=async(url,options={})=>{
@@ -33,7 +31,10 @@ const listeners=[];
 const context=vm.createContext({URL,TextEncoder,Uint8Array,AbortSignal,crypto:webcrypto,Date,fetch,console,setTimeout,clearTimeout,
  chrome:{runtime:{id:'ccohapahbamkcbgkpegidkpknoeikiko',onMessage:{addListener(fn){listeners.push(fn)}},onInstalled:{addListener(){}},onStartup:{addListener(){}}},
  storage:{local:area(storage),session:area(session)},tabs:{query:async()=>[],get:async()=>({id:1,url:input.job_url}),sendMessage:async()=>({active:true,url:input.job_url})},alarms:{create(){},onAlarm:{addListener(){}}}}});
-for(const name of ['brand','job-match-rules','job-match','public-job-url','sync'])vm.runInContext(await readModule(new URL(name+'.js',custom),'utf8'),context);
+vm.runInContext(await fixtureSource(['sync','sync-requests','automatic-background'], {
+  start:['initializeSync'],
+  doubles:{'tab-profiles':['JobsTabProfiles'],'profile-answers':['JobsProfileAnswers']},
+}),context);
 if(input.title_only){
  scenario='job-title';
  await context.JobsRequests.reportJobTitle(input.job_url,input.title,input.website_job_id);
@@ -54,7 +55,7 @@ await context.JobsRequests.generateAnswer({answerProtocol:4,profileId:input.prof
 // envelope field added by automatic-background but omitted by the HTTP schema.
 context.JobsTabProfiles={verify:async()=>({id:input.profile_id,lastSync:input.profile_version,profile:{profileName:'Fixture'}})};
 context.JobsProfileAnswers={signature:()=> 'fixture-profile',today:()=> '2030-01-01'};
-vm.runInContext(await readModule(new URL('automatic-background.js',custom),'utf8'),context);
+context.initializeAutomaticBackground();
 scenario='answer-fields';
 const reply=await new Promise(resolve=>listeners.at(-1)(
  {type:'jobs:auto-answers',profileStamp:'fixture-profile',fields:[{fieldId:'motivation',question:'Why this team?',type:'textarea',required:true,options:[]}],

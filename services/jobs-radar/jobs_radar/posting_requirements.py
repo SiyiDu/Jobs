@@ -24,6 +24,7 @@ import re
 import time
 
 from . import decisions
+from .posting_request import register_posting_match
 from .posting_fields import fingerprint
 from .job_priority import SPONSORSHIP_CAUTIONS
 from .luna_provider import MODEL
@@ -102,7 +103,6 @@ def undecided(store, facts_policy, limit):
     """Stated quotes of waiting roles and of this rule's removals not yet
     confirmed under the current judgment."""
     with store.connect() as c:
-        from .job_details import register_posting_match
         register_posting_match(c)
         quotes = {row['quote'] for row in c.execute(_CANDIDATES, (facts_policy,))}
         quotes |= {row['quote'] for row in c.execute(_REMOVED, (ACTOR,)) if row['sponsorship']}
@@ -206,7 +206,6 @@ def apply(c, facts_policy, now=None, on=None):
     caller's transaction."""
     now = time.time() if now is None else now
     on = enabled() if on is None else on
-    from .job_details import register_posting_match
     register_posting_match(c)
     answers = {row['input']: (row['choice'], row['confidence']) for row in c.execute(
         'SELECT input,choice,confidence FROM decisions WHERE judgment=? AND policy=?', (JUDGMENT, POLICY))}
@@ -242,7 +241,6 @@ def preview(c, facts_policy):
     """What removal would do now, without writing: every waiting role whose
     posting states a requirement, with its confirmation. A role is listed as
     would_remove when its quote is confirmed with at least THRESHOLD."""
-    from .job_details import register_posting_match
     register_posting_match(c)
     roles = []
     for row in c.execute(f'''SELECT r.*,j.choice,j.confidence FROM ({_CANDIDATES}) r

@@ -11,7 +11,7 @@ import time
 import uuid
 from functools import partial
 from .async_work import WAITED, WriteBehind, run_read
-from .answer_timing import CURRENT, DEFERRED, answer_durations
+from .answer_timing import CURRENT, DEFERRED, TOKENS, answer_durations
 
 ANSWER_TIMEOUT_SECONDS = 120
 QUEUE_TIMEOUT_SECONDS = 480
@@ -128,6 +128,12 @@ class AnswerJobs:
             f.flush()
             os.fsync(f.fileno())
 
+    def _write_tokens(self, request_id, usage, calls):
+        """What the task's provider calls read and wrote, for later accounting. Counts only."""
+        with self.store.connect(True) as c:
+            c.execute("INSERT INTO audit(event,actor,created,payload) VALUES('answer_tokens','answers',?,?)",
+                      (time.time(), json.dumps({'requestId': request_id, 'answerUsage': usage, 'calls': calls})))
+
     def _write_row(self, request_id, job, receipt):
         """Commit the final result before removing its temporary receipt."""
         with self.store.connect(True) as c:
@@ -210,8 +216,8 @@ class AnswerJobs:
     async def _run(self, request_id, payload, receipt):
         job = self.jobs[request_id]
         reserved = receipt is None  # synchronous callers already committed their row
-        timings, writes = {}, []
-        token, deferred = CURRENT.set(timings), DEFERRED.set(writes)
+        timings, writes, calls = {}, [], []
+        token, deferred, counted = CURRENT.set(timings), DEFERRED.set(writes), TOKENS.set(calls)
         WAITED.set(None)  # the request that started this task measures only itself
         state = 'completed'
         started = time.monotonic()
@@ -236,6 +242,7 @@ class AnswerJobs:
         result['answerTimings'] = answer_durations(timings, started, queued_ms)
         CURRENT.reset(token)
         DEFERRED.reset(deferred)
+        TOKENS.reset(counted)
         # The client reads the result from here at once. Its row, then the
         # records the answer collected, follow when the database is free.
         job.update(state=state, result=json.loads(json.dumps(result, ensure_ascii=False)), finished=time.time())
@@ -244,4 +251,6 @@ class AnswerJobs:
             self.behind.add(partial(self._write_row, request_id, job, receipt))
         for write in writes:
             self.behind.add(write)
+        if calls:
+            self.behind.add(partial(self._write_tokens, request_id, result.get('answerUsage'), calls))
         await self.behind.written()

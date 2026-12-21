@@ -438,7 +438,7 @@ def test_history_tool_reports_storage_failure_without_private_database_details(t
 @pytest.mark.parametrize('usage', [
     {'fieldCount':3,'cacheHits':3,'modelFields':0,'modelCalls':0},
     {'fieldCount':3,'cacheHits':1,'modelFields':2,'modelCalls':2},
-    {'fieldCount':3,'cacheHits':1,'modelFields':2,'modelCalls':3},
+    {'fieldCount':3,'cacheHits':1,'modelFields':2,'modelCalls':5},
     {'fieldCount':3,'cacheHits':1,'modelFields':0,'modelCalls':0},
     {'unavailable':True},
 ])
@@ -459,7 +459,7 @@ def test_answer_usage_round_trip_deduplicates_and_retains_unknown(history,usage)
     {'fieldCount':1,'cacheHits':0,'modelFields':1,'modelCalls':0},
     {'fieldCount':1,'cacheHits':1,'modelFields':1,'modelCalls':2},
     {'fieldCount':31,'cacheHits':31,'modelFields':0,'modelCalls':0},
-    {'fieldCount':1,'cacheHits':0,'modelFields':1,'modelCalls':4},
+    {'fieldCount':1,'cacheHits':0,'modelFields':1,'modelCalls':6},
     {'fieldCount':1,'cacheHits':True,'modelFields':0,'modelCalls':0},
     {'fieldCount':1,'cacheHits':1,'modelFields':0,'modelCalls':0,'answer':'private'},
 ])

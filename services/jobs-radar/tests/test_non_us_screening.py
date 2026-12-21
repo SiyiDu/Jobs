@@ -29,6 +29,16 @@ from test_store import observation
     (['British Virgin Islands'], True), (['U.S. Virgin Islands'], False),
     (['London, UK', 'Dublin, Ireland'], True),
     (['London, UK / Dublin, Ireland'], True),
+    (['Alle Standorte, bundesweit, Deutschland'], True),
+    (['Bundesweit, DE'], True),
+    (['Bundesweit, DE / Dublin, Ireland'], True),
+    (['Bundesweit, DE / Wilmington, DE'], False),
+    (['Bundesweit, DE +1'], False),
+    (['DE'], False), (['Berlin, DE'], False),
+    (['Newark, DE'], False), (['Wilmington, DE'], False),
+    (['Telford, UK', 'Hove, Brighton and Hove, UK'], True),
+    (['Hove, Brighton and Hove, UK and Newark, DE'], False),
+    (['London and San Francisco, UK'], False),
     (['London, UK', 'Chicago, IL'], False),
     (['London, UK / Seattle, WA'], False),
     (['London, UK, New Mexico'], False),
@@ -59,20 +69,24 @@ def test_import_excludes_foreign_faang_and_other_roles_without_changing_applicat
     rows=[source('databricks', ['London, UK'], kind, 'Databricks'),
           source('google', ['London, UK'], kind),
           source('other', ['Dublin, Ireland'], kind, 'Ordinary'),
+          source('german', ['Bundesweit, DE'], kind, 'German employer'),
+          source('british', ['Telford, UK', 'Hove, Brighton and Hove, UK'], kind, 'British employer'),
+          source('delaware', ['Newark, DE'], kind, 'Delaware employer'),
           source('mixed', ['London, UK', 'Chicago, IL'], kind),
           source('unknown', [], kind), source('us', ['Chicago, IL'], kind)]
     store.ingest('simplify:'+kind, rows, 'import', scoped_only=True)
-    assert board.list(kind=kind)['total']==3
+    assert board.list(kind=kind)['total']==4
     removed=board.list(kind=kind, view='trash')['jobs']
-    assert len(removed)==3
+    assert len(removed)==5
     assert all(r['review']['reason']=='non_us_only' for r in removed)
-    assert {r['review']['evidence'][0]['quote'] for r in removed}=={'London, UK','Dublin, Ireland'}
-    assert len(store.search(kind=kind, location='')['jobs'])==3
+    assert {r['review']['evidence'][0]['quote'] for r in removed}=={
+        'London, UK', 'Dublin, Ireland', 'Bundesweit, DE', 'Telford, UK'}
+    assert len(store.search(kind=kind, location='')['jobs'])==4
     store.ingest('simplify:'+kind, rows, 'resync', scoped_only=True)
-    assert board.list(kind=kind)['total']==3
+    assert board.list(kind=kind)['total']==4
     with store.connect() as c:
         assert all(r['status']=='not_started' and r['version']==0 for r in c.execute('SELECT * FROM applications'))
-        assert c.execute('SELECT sum(version) FROM job_screening').fetchone()[0]==3
+        assert c.execute('SELECT sum(version) FROM job_screening').fetchone()[0]==5
 
 
 @pytest.mark.parametrize('other_locations', [['Chicago, IL'], []])

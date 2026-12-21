@@ -25,8 +25,32 @@ def test_document_crosses_the_http_contract_and_the_model_boundary(tmp_path):
     simple = SimpleClient([])
     simple_run(a, p, simple, fields, formContext=payload['formContext'], formDocument=payload['formDocument'])
     data = json.loads(simple.calls[0]['input'])
-    assert data['formDocument'] == doc and data['formContext'] == old_context
+    assert data['formDocument'] == {'title': doc['title'], 'text': doc['text'], 'answers': [], 'truncated': False}
+    assert data['formContext'] == old_context
     assert [f['fieldId'] for f in data['fields']] == ['survey', 'signature']
+
+
+def test_the_page_reaches_the_answer_models_once(tmp_path):
+    a, p = setup(tmp_path)
+    notice = 'Checking this box is equivalent to a handwritten signature.'
+    countries = [{'value': f'c{n}', 'label': f'Country {n}'} for n in range(200)]
+    asked = field('signature', question='Signature', type='checkbox', options=[], description=notice)
+    doc = {'version': 1, 'title': 'Application survey', 'truncated': False,
+           'text': 'Shared instructions.\n[field:country]\nCountry\n[field:signature]\n' + notice,
+           'fields': [field('country', question='Country', type='select-one', options=countries, answer='Country 7'),
+                      {**asked, 'answer': ''}]}
+    client = SimpleClient([])
+    simple_run(a, p, client, [asked], formDocument=doc)
+    data = json.loads(client.calls[0]['input'])
+    # The asked question keeps its help text and options in the request's own list.
+    assert data['fields'] == [asked]
+    # The page adds its ordered text and what is already answered, without other controls' option lists.
+    assert data['formDocument']['text'] == doc['text']
+    assert data['formDocument']['answers'] == [{'fieldId': 'country', 'question': 'Country', 'answer': 'Country 7'}]
+    sent = client.calls[0]['input']
+    assert sent.count('Country 12') == 0 and sent.count(notice) == 2
+    # Fixed facts lead, then the job, then what this page changes.
+    assert list(data) == ['profile', 'job', 'pastAnswers', 'formDocument', 'today', 'fields']
 
 
 @pytest.mark.parametrize('patch', [
@@ -45,7 +69,7 @@ def test_cache_binds_form_evidence_but_tolerates_generated_ids_and_spacing(tmp_p
     client = SimpleClient([answer(jobSpecific=job_specific)])
     job = {'jobUrl': 'https://jobs.ashbyhq.com/example/11111111-1111-1111-1111-111111111111/application', 'jobTitle': 'Engineer'}
     assert simple_run(a, p, client, formDocument=doc, **job)['answerUsage']['modelCalls'] == 1
-    assert json.loads(client.calls[0]['input'])['formDocument'] == doc
+    assert json.loads(client.calls[0]['input'])['formDocument']['text'] == doc['text']
     changed = copy.deepcopy(doc)
     changed['text'] = changed['text'].replace('[field:survey]', '[field:new-page-id]').replace(' ', '  ')
     changed['fields'][0]['fieldId'] = 'new-page-id'

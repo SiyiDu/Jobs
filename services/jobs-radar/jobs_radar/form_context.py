@@ -38,3 +38,16 @@ def form_document(value):
         raise ValueError('Duplicate form document fields')
     return {'version': 1, 'title': string(value.get('title'), 500),
             'text': string(value.get('text'), 60000), 'fields': fields, 'truncated': value['truncated']}
+
+
+def page_view(document, context):
+    """The page as an answer model reads it beside the questions it is asked: the ordered
+    text with its field markers, and the answers already on the page. A question, its help
+    text and its options travel once, with the request's own list of asked fields."""
+    if not document:
+        return {'formContext': context}
+    answers = [{key: field[key] for key in ('fieldId', 'question', 'answer')}
+               for field in document['fields'] if field['answer']]
+    return {**({'formContext': context} if context else {}),
+            'formDocument': {'title': document['title'], 'text': document['text'],
+                             'answers': answers, 'truncated': document['truncated']}}

@@ -13,11 +13,13 @@ from .answer_cache import AnswerCache, digest, form_evidence
 from .answer_result import result
 from .answer_transport import record_failure
 from .field_answers import fields_input, _exact_date
+from .form_context import page_view
 from .luna_provider import MODEL, api_key
 from .answer_defaults import POLICY, declarations
 from .profile_text import render_profile
 from .profiles import Profiles
 from .saved_answers import SavedAnswers, request_context
+from .writing_context import complexity
 
 
 DECLARATION_TYPES = {t['id']: t['rule']['serverDeclaration'] for t in question_tree.question_types.CATALOG['types']
@@ -32,7 +34,7 @@ class SimpleAnswers:
         self.profiles = Profiles(store)
         answer_cache.initialize(store); answer_changes.initialize(store); question_translation.initialize(store)
 
-    async def generate(self, payload, client=None):
+    async def generate(self, payload, client=None, *, manual_astra=False):
         started = time.monotonic()
         if not isinstance(payload,dict) or 'profile' in payload or 'responseContext' in payload: raise ValueError('Use a bound server Profile reference')
         validated = fields_input(payload)
@@ -56,8 +58,9 @@ class SimpleAnswers:
         except (ValueError,TypeError,AttributeError): pass
         memory = await database(SavedAnswers,self.store,pid,version,context,answer_version['since'])
         cache = AnswerCache(self.store,[pid,answer_version['digest'],digest(POLICY),MODEL,ai_answers.PROMPT_VERSION,digest(ai_answers.INSTRUCTIONS),
-            ai_answers.WRITER,ai_answers.WRITING_EFFORT,digest(ai_answers.WRITING_INSTRUCTIONS),
-            question_tree.POLICY, question_tree.DETAIL_POLICY, question_tree.question_types.POLICY, decision_answers.VERSION,decision_answers.THRESHOLD,digest(decision_answers.INSTRUCTIONS),context['country'],
+            ai_answers.WRITING_VERSION,ai_answers.WRITERS,ai_answers.WRITING_EFFORT,manual_astra,digest(ai_answers.WRITING_INSTRUCTIONS),
+            question_tree.POLICY, question_tree.DETAIL_POLICY, question_tree.question_types.POLICY, decision_answers.VERSION,
+            decision_answers.THRESHOLD, digest(decision_answers.INSTRUCTIONS), digest(decision_answers.MATCH_INSTRUCTIONS), context['country'],
             today, form_evidence(validated['formDocument'], validated['formContext'])])
         job = {k:context[k] for k in ('jobKey','companyKey','jobTitle','jobDescription')}
         from .answer_application_history import read as application_history
@@ -116,28 +119,36 @@ class SimpleAnswers:
                 decided = [f for f in pending if decision_answers.eligible(f)]
                 matches = [f for f in decided if 'matchValue' in f]
                 questions = [f for f in decided if 'matchValue' not in f]
-                modeled = [f for f in pending if not decision_answers.eligible(f) and not f.get('documentDraft')]
+                remaining = [f for f in pending if not decision_answers.eligible(f) and not f.get('documentDraft')]
+                mapped = [f for f in remaining if 'matchValue' in f]
+                modeled = [f for f in remaining if 'matchValue' not in f]
                 kinds = await database(question_tree.asked_types_active,self.store)
-                shared = {'profile':readable,'pastAnswers':await database(memory.candidates,pending,kinds),'job':{**context, 'applicationHistory':job['applicationHistory']},
+                # Ordered from what an application keeps to what a page changes: the Profile,
+                # then the job, then this page.
+                shared = {'profile':readable,'job':{**context, 'applicationHistory':job['applicationHistory']},
+                          'pastAnswers':await database(memory.candidates,pending,kinds),
                           'formContext':validated['formContext'],'formDocument':validated['formDocument'],'today':today}
-                if active: usage.update(modelCalls=bool(matches)+bool(questions)+bool(modeled),modelFields=len(pending))
+                # The writer narrows the full page record itself; the answer models read the page once.
+                reading = {**{key:shared[key] for key in ('profile','job','pastAnswers')},
+                           **page_view(validated['formDocument'],validated['formContext']),'today':today}
+                if active: usage.update(modelCalls=bool(matches)+bool(questions)+bool(modeled)+bool(mapped),modelFields=len(pending))
                 def unavailable(field, failure):
                     return result(field,pid,version,interruptionReason=failure,reasonZh={
                         'ai_unavailable':'AI 服务暂时不可用，当前填写已保留',
                         'answer_missing':'AI 没有返回这道题的有效回答，请重试'}[failure])
-                async def model():
+                async def model(batch, matching=False):
                     generated = {}
                     failure = 'ai_unavailable'
-                    if active and modeled:
+                    if active and batch:
                         try:
-                            body = await ai_answers.generate(active, MODEL, modeled, {**shared, 'fields': modeled})
-                            generated = ai_answers.model_rows(body, modeled)
+                            body = await ai_answers.generate(active, MODEL, batch, {} if matching else {**reading, 'fields': batch})
+                            generated = ai_answers.model_rows(body, batch)
                             failure = 'answer_missing'
                         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
                             failures.append(record_failure(error, rid, 'simple'))
                     # Document requests are explicit. For ordinary text controls Luna already
                     # distinguishes literal values from prose, including single-line questions.
-                    writing = [f for f in pending if f.get('documentDraft') or (
+                    writing = [] if matching else [f for f in pending if f.get('documentDraft') or (
                         f['type'] in {'text', 'textarea'} and not f['options']
                         and generated.get(f['fieldId'], {}).get('kind') == 'draft')]
                     sources = readable + '\n'.join(r['answer'] for r in shared['pastAnswers'])
@@ -149,25 +160,32 @@ class SimpleAnswers:
                             answers[fid] = (ai_answers.checked(raw, field, pid, version, dates, today, sources=sources)
                                             if raw else unavailable(field, missing))
                     writing_ids = {f['fieldId'] for f in writing}
-                    accept([f for f in modeled if f['fieldId'] not in writing_ids], generated, failure)
-                    if not writing:
-                        return
-                    drafts = {}
-                    failure = 'ai_unavailable'
-                    if active:
-                        usage['modelCalls'] += 1
-                        try:
-                            # Leave time to return the other fields even when research stalls.
-                            async with asyncio.timeout(max(0, 110 - (time.monotonic() - started))):
-                                drafts = await ai_answers.write_drafts(active, writing, shared)
-                            failure = 'answer_missing'
-                        except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-                            failures.append(record_failure(error, rid, 'writing'))
-                    accept(writing, drafts, failure)
-                    for fid in writing_ids:
-                        answers[fid]['model'] = ai_answers.WRITER
-                        if answers[fid]['kind'] == 'draft' and drafts[fid].get('sourceUrls'):
-                            answers[fid]['sourceUrls'] = drafts[fid]['sourceUrls']
+                    accept([f for f in batch if f['fieldId'] not in writing_ids], generated, failure)
+                    routes = {}
+                    for field in writing:
+                        route = 'astra' if manual_astra else complexity(field, shared['formDocument'])
+                        routes.setdefault(route, []).append(field)
+
+                    async def write(route, batch):
+                        drafts = {}
+                        failure = 'ai_unavailable'
+                        if active:
+                            usage['modelCalls'] += 1
+                            try:
+                                async with asyncio.timeout(max(0, 110 - (time.monotonic() - started))):
+                                    relevant = await database(memory.candidates, batch, kinds)
+                                    drafts = await ai_answers.write_drafts(active, batch, {**shared, 'pastAnswers': relevant}, route)
+                                failure = 'answer_missing'
+                            except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+                                failures.append(record_failure(error, rid, 'writing'))
+                        accept(batch, drafts, failure)
+                        for field in batch:
+                            fid = field['fieldId']
+                            answers[fid]['model'] = ai_answers.WRITERS[route]
+                            if answers[fid]['kind'] == 'draft' and drafts[fid].get('sourceUrls'):
+                                answers[fid]['sourceUrls'] = drafts[fid]['sourceUrls']
+
+                    await asyncio.gather(*(write(route, batch) for route, batch in routes.items()))
                 async def decide(batch, data):
                     if not batch: return
                     rows = None
@@ -178,7 +196,7 @@ class SimpleAnswers:
                     for field in batch:
                         answers[field['fieldId']] = (decision_answers.checked(rows.get(field['fieldId']),field,pid,version)
                                                      if rows is not None else unavailable(field,'ai_unavailable'))
-                await asyncio.gather(model(), decide(questions, shared), decide(matches, {'today': today}))
+                await asyncio.gather(model(modeled), model(mapped, True), decide(questions, reading), decide(matches, {'today': today}))
                 # A standing preference can settle an uncertain checkbox only when
                 # the shared classifier identifies what the statement actually covers.
                 uncertain = [f for f in decided if f['type'] in {'checkbox', 'custom-checkbox'}
@@ -216,7 +234,8 @@ class SimpleAnswers:
                     if lean:
                         row['translationHint'] = [field['options'].index(lean[0]), lean[1]]
             rows = [answers[f['fieldId']] for f in fields]
-            model = ai_answers.WRITER if all(r.get('model') == ai_answers.WRITER for r in rows) else MODEL
+            models = {row.get('model', MODEL) for row in rows}
+            model = next(iter(models)) if len(models) == 1 else MODEL
             return {'answers':rows,'responseId':rid,'model':model,'answerUsage':usage, **({'answerDiagnostics':failures} if failures else {})}
         try:
             if client is not None: return await run(client)

@@ -7,9 +7,10 @@ import json
 import re
 import time
 import httpx
+from .answer_defaults import ANSWER_INSTRUCTIONS
 from .answer_result import result
-from .answer_timing import add
-from .answer_transport import AnswerProviderError
+from .answer_timing import add, spent
+from .answer_transport import rejected, AnswerProviderError
 
 ENDPOINT = 'https://api.openai.com/v1/decisions'
 VERSION = 'decisions-2'
@@ -18,16 +19,7 @@ MAX_OPTIONS = 60
 SINGLE = {'radio', 'yesno', 'custom-radio', 'select-one', 'combobox'}
 CHECKBOX = {'checkbox', 'custom-checkbox'}
 UNKNOWN = 'The applicant information does not determine this answer'
-INSTRUCTIONS = (
-    'You answer job-application questions for one applicant, as the applicant would answer them. '
-    "Use the applicant's Profile facts first. Answering settings, standard declarations and filling preferences are the "
-    "applicant's own decisions for their question classes: apply them directly. "
-    "Within the applicable scope, use the applicant's person-origin answers and prefer newer information; other origins are context. "
-    'Read every option fully, preserving negations, time windows and compound qualifications. '
-    'Apply enabled declarations when acknowledging routine notices or procedures on the current form, even when phrased as already read or understood. '
-    'Certifications about independent facts or completed activities require evidence. '
-    'Personal facts, legal status, credentials, numbers and exact dates come from the applicant information. '
-    "Choose unknown only when the applicant's answer truly cannot be determined.")
+INSTRUCTIONS = ANSWER_INSTRUCTIONS
 
 
 def eligible(field):
@@ -69,6 +61,8 @@ async def decide(client, model, fields, data):
             details['category'] = 'http_error'
             raise ValueError()
         body = response.json()
+        if isinstance(body, dict):
+            spent('option_matches' if matching else 'decisions', model, body.get('usage'))
         rows = body.get('answers') if isinstance(body, dict) else None
         if not isinstance(rows, list):
             details['category'] = 'invalid_response'
@@ -89,18 +83,21 @@ def _number(value):
 
 def checked(raw, field, pid, version, threshold=THRESHOLD):
     raw = raw if isinstance(raw, dict) else {}
+    def invalid(check):
+        rejected('decisions', check, field)
+        return result(field, pid, version, reasonZh='AI 没有返回这道题的有效回答，请重试', interruptionReason='answer_missing')
     answered = dict(questionZh='', answerZh='', reasonZh='', source='decision', jobSpecific=True)
     if not field['options']:
         probability = _number(raw.get('probability'))
         if probability is not None and (probability >= threshold or probability <= 1 - threshold):
             return result(field, pid, version, 'answer', probability >= threshold, **answered)
         if probability is None:
-            return result(field, pid, version, reasonZh='AI 没有返回这道题的有效回答，请重试', interruptionReason='answer_missing')
+            return invalid('no_probability')
         return result(field, pid, version, reasonZh='AI 没有把握是否勾选，请你决定')
     match = re.fullmatch(r'c(\d+)', str(raw.get('choice') or ''))
     confidence = _number(raw.get('confidence'))
     if confidence is None or not match and raw.get('choice') != 'unknown' or match and int(match[1]) >= len(field['options']):
-        return result(field, pid, version, reasonZh='AI 没有返回这道题的有效回答，请重试', interruptionReason='answer_missing')
+        return invalid('no_confidence' if confidence is None else 'not_an_offered_choice')
     if not match:
         return result(field, pid, version, reasonZh='资料里没有这道题需要的信息，请你选择')
     option = field['options'][int(match[1])]

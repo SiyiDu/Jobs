@@ -141,8 +141,9 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
     calls = []
     class Provider:
         async def post(self, url, json):
-            data = __import__('json').loads(json['input'])
-            calls.append(data)
+            content = json['input']
+            data = __import__('json').loads(content[-1]['content'] if isinstance(content, list) else content)
+            calls.append((json['model'], data))
             # The provider replies with one object per requested fieldId.
             result = {'answers': {f['fieldId']: {'value':'I enjoy building reliable services.',
                             'kind':'draft','reason':'Motivation draft.','jobSpecific':True,'signingDate':False} for f in data['fields']}}
@@ -173,10 +174,17 @@ def test_actual_answer_clients_reach_bound_profile_and_field_validator(clients, 
             assert row['binding']['profileId'] == rows[name]['body']['profileId']
         else:
             assert status['result']['text'] == 'I enjoy building reliable services.'
-    assert len(calls) == 4
-    assert all('Name: Fixture' in call['profile'] for call in calls)
-    assert calls[3]['fields'][0]['fieldId'] == 'motivation'
-    assert calls[3]['formContext'] == [{'question': 'First name', 'answer': 'Fixture'}]
+    assert [model for model, _ in calls] == ['gpt-6-luna','gpt-6.1-terra'] * 2
+    assert all('Name: Fixture' in calls[i][1]['profile'] for i in (0,2))
+    assert calls[2][1]['formContext'] == [{'question': 'First name', 'answer': 'Fixture'}]
+    draft_input = calls[3][1]['fields'][0]
+    assert draft_input['fieldId'] == 'motivation' and draft_input['relatedFormAnswers'] == []
+    manual = rows['answer-text']
+    response = request(client, manual | {'body': {**manual['body'],
+        'requestId':str(uuid.uuid4()), 'additionalContext':json.dumps({'writingModel':'astra'})}})
+    assert response.status_code == 200 and response.json()['state'] == 'completed'
+    assert response.json()['result']['model'] == 'gpt-6.3-astra'
+    assert [model for model, _ in calls[-2:]] == ['gpt-6-luna','gpt-6.3-astra']
 
 
 def test_review_translation_reuses_the_original_question_and_never_answers_again(clients, monkeypatch):

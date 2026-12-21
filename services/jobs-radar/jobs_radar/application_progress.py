@@ -12,6 +12,7 @@ from .application_state import write_state
 from .application_timeline import (STAGES, TERMINAL, ASSESSMENT_TYPES, RANK, LABELS, pending_reviews, public_state, stage_label)
 from .job_match import posting_key, job_index
 from .profiles import ProfileConflict
+from .recruiting import add_mail_context, authorized_mailbox, company_postings
 
 def timestamp(value):
     try:
@@ -170,7 +171,6 @@ class ApplicationProgress:
                 raise ProfileConflict('申请进度已更新，请重新读取后操作')
             # The owner confirms the match. Normal timestamp/stage protections
             # still apply, preserving a newer owner decision as historical mail.
-            from .recruiting import authorized_mailbox
             mailbox = authorized_mailbox(c)
             result = apply_event(c,application_id,current,stage=review['stage'],observed_at=review['received_at'],
                 source='email',reference=review['message_id'],summary=review['summary'],
@@ -180,31 +180,61 @@ class ApplicationProgress:
             c.execute('INSERT INTO idempotency VALUES(?,?,?)',(idempotency_key,checksum,json.dumps(result)))
             return result
 
-    def list(self, query='', stage=None, limit=50, cursor=None, application_id=None):
+    def list(self, query='', stage=None, limit=50, cursor=None, application_id=None, *, company=None, include_mail=False):
         if not isinstance(query,str) or len(query)>200 or not 1<=limit<=100: raise ValueError('Invalid search')
         if stage is not None and stage not in STAGES: raise ValueError('Invalid stage')
+        if company is not None:
+            if not isinstance(company, str) or not 2 <= len(company.strip()) <= 120:
+                raise ValueError('Provide a company name of 2 to 120 characters')
+            company = company.strip()
         with self.store.connect(read_only=True) as c:
             c.execute('BEGIN')
             rows=records.read(c, application_id=application_id)
-            index=job_index(c)
-            result=[]
+            postings = company_postings(c, company) if company else {}
+            # One cursor across personal records first, then source-only candidates.
+            # Ordinary inventory queries keep their existing application ID cursors.
+            result = []
             for row in sorted(rows,key=lambda r:r.get('id','')):
                 if not row.get('id'): continue
-                if cursor and row['id']<=cursor: continue
+                key = 'a:' + row['id'] if company else row['id']
+                if cursor and key <= cursor: continue
+                listing = row['job']['id'] if row.get('job') else row['job_id']
+                if (company and company.casefold() not in row['companyName'].casefold()
+                        and listing not in postings and row['job_id'] not in postings):
+                    continue
                 if query.lower() not in (row['companyName']+' '+row['jobTitle']).lower(): continue
                 current=row.get('progress')
                 if not current or stage and current['stage']!=stage: continue
                 item={k:row[k] for k in ('id','jobTitle','jobLink','companyName','date','profileName','kind',
                                          'progress','submission','ranking_snapshot')}
                 item['record_version']=row['version']
-                item['job_ids']=sorted(index.get(posting_key(row['jobLink'], c),set()))
                 if application_id:
                     item['history']=[{**e,'from_label':stage_label(e['from'],e.get('previous_round')),
                         'to_label':stage_label(e['to'],e.get('round'),e.get('final'),e.get('assessment_type'))} for e in row['history']]
-                result.append(item)
+                if company or include_mail:
+                    item.update(job_id=row['job_id'], listing_id=listing)
+                result.append((key, item))
                 if len(result)>limit: break
-            return dict(applications=result[:limit], next_cursor=result[limit-1]['id'] if len(result)>limit else None,
-                        stages=LABELS, unresolved_matches=pending_reviews(c))
+            if company and not (query or stage or application_id) and len(result) <= limit:
+                for jid, linked_id in sorted(postings.items()):
+                    key = 'j:' + jid
+                    if linked_id or (cursor and key <= cursor): continue
+                    result.append((key, dict(job_id=jid, listing_id=jid)))
+                    if len(result)>limit: break
+            page = [item for _, item in result[:limit]]
+            applications = [item for item in page if 'id' in item]
+            keys = [posting_key(item['jobLink'], c) for item in applications]
+            index = job_index(c, keys=keys)
+            for item, job_key in zip(applications, keys):
+                item['job_ids'] = sorted(index.get(job_key, ()))
+            if company or include_mail:
+                add_mail_context(c, page)
+            response = dict(applications=applications,
+                            next_cursor=result[limit-1][0] if len(result)>limit else None,
+                            stages=LABELS, unresolved_matches=pending_reviews(c))
+            if company:
+                response['unlinked_jobs'] = [item for item in page if 'id' not in item]
+            return response
 
     def update(self, application_id, stage, expected_version, idempotency_key, summary,
                action='set', interview_round=None, is_final=None, observed_at=None,
@@ -226,7 +256,6 @@ class ApplicationProgress:
                           (application_id,)).fetchone()
             if not row: raise ValueError('Application not found; list application states first')
             current=json.loads(row['progress'])
-            from .recruiting import authorized_mailbox
             event_key='email:'+authorized_mailbox(c)+':'+reference.lower() if source=='email' else 'update:'+idempotency_key
             seen=c.execute('SELECT payload FROM application_events WHERE event_key=?',(event_key,)).fetchone()
             if seen:

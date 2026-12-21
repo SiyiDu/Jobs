@@ -113,12 +113,6 @@ export function Settings({ route }: { route?: string }) {
                 <span className="text-muted">请确认已安装并启用。</span>
               )}
             </dd>
-            {/^[0-9a-f]{16}$/.test(connection?.buildId) && (
-              <>
-                <dt>当前加载版本</dt>
-                <dd><code>{connection.buildId}</code></dd>
-              </>
-            )}
             {connection?.queued > 0 && (
               <>
                 <dt>待同步投递</dt>

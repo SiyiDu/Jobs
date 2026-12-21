@@ -4,7 +4,7 @@ import logging
 import re
 import time
 import httpx
-from .answer_timing import add
+from .answer_timing import add, spent
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,8 @@ async def request_json(client, payload, *, web_sources=None):
         if not isinstance(body, dict):
             details['category'] = 'invalid_response'
             raise ValueError()
+        # An incomplete response was paid for as well.
+        spent(payload.get('text', {}).get('format', {}).get('name', 'responses'), payload.get('model'), body.get('usage'))
         if body.get('status') != 'completed':
             details['category'] = 'incomplete_response'
             reason = (body.get('incomplete_details') or {}).get('reason')
@@ -70,3 +72,9 @@ def record_failure(error, request_id, engine):
     record = {'requestId': request_id, 'engine': engine, **details}
     logger.warning('answer_provider_failure %s', json.dumps(record, sort_keys=True))
     return record
+
+
+def rejected(engine, check, field):
+    """Keep validation diagnostics free of application content and raw model output."""
+    logger.warning('answer_rejected engine=%s check=%s fieldType=%s optionCount=%d',
+                   engine, check, field['type'], len(field['options']))

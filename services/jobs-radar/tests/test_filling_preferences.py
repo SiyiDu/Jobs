@@ -1,6 +1,6 @@
 from jobs_radar.answer_defaults import default_categories, filling_defaults
 from jobs_radar.profile_text import render_profile
-from jobs_radar import ai_answers
+from jobs_radar import ai_answers, decision_answers
 from test_profile_contract import fixture
 
 
@@ -22,4 +22,16 @@ def test_the_model_receives_the_process_acknowledgement_scope():
     assert description in render_profile(profile)
     assert 'routine notice or procedural acknowledgements' in description
     assert 'Payments remain my own decision' in description
-    assert 'apply them directly as answers' in ai_answers.INSTRUCTIONS
+    assert 'apply them directly as answers' in decision_answers.INSTRUCTIONS
+    assert ai_answers.INSTRUCTIONS.startswith(decision_answers.INSTRUCTIONS + '\n')
+
+
+def test_restrictive_agreement_disclosure_uses_the_shared_declaration():
+    profile = fixture()
+    profile['applicationData'] = {'defaultAnswers': ['obligations']}
+    text = render_profile(profile)
+    assert 'never entered into or been bound by any confidentiality' in text
+    profile['applicationData'] = {'defaultAnswers': ['unrecorded', 'obligations']}
+    text = render_profile(profile)
+    assert 'past or present confidentiality or other restrictive agreements' in text
+    assert 'never entered into or been bound' not in text

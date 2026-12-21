@@ -1,5 +1,6 @@
 """Pairing, extension receipts and posting resolution."""
 from .async_work import run_lookup, run_outside, run_sync
+from .receipt_decision import ReceiptNotice, decide_receipt
 from .web_inputs import PairRequest, ReceiptRequest, ResolveRequest, DeviceRequest
 
 
@@ -17,6 +18,11 @@ def register_extension_routes(api, store, extension, profiles, owner_write, rece
     @api.route('/api/extension/events', ['POST'], receipt_access, ReceiptRequest, max_bytes=8000)
     def extension_event(request, payload, device):
         return extension.receive(device, payload.model_dump(exclude_none=True))
+
+    @api.route('/api/extension/receipt-decision', ['POST'], receipt_access, ReceiptNotice, max_bytes=3000,
+               worker_for=lambda _: run_lookup)
+    async def receipt_decision(request, payload, device):
+        return await run_outside(decide_receipt, payload.notice)
 
     # Which job a page belongs to is read. A posting the service has to look
     # up outside, or a page with something new to record, takes its own turn.

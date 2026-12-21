@@ -602,3 +602,39 @@ test('batch menu restarts only the current round without opening jobs',async()=>
   assert.deepEqual(h.errors,[]);
  }finally{h.dom.window.close();}
 });
+
+test('keeping jobs switches to run controls and pauses without resetting the round', async () => {
+ const h = await page(0, {}, {'jobs:batch-mode':'keep','jobs:batch-count':'20'});
+ try {
+  const w = h.w, doc = w.document;
+  const commands = [];
+  w.postMessage = m => {
+   if (m.type !== 'jobs:keep') return;
+   commands.push(m.action);
+   queueMicrotask(()=>w.dispatchEvent(new w.MessageEvent('message', {
+    source:w,origin:w.location.origin,data:{type:'jobs:keep-result',id:m.id,data:{main:20}}
+   })));
+  };
+  const button=doc.querySelector('[data-jobs-keep="start"]');
+  await until(()=>button && !button.disabled);
+  button.dataset.jobsKeepTicket='fixture';
+  button.click();
+  await until(()=>doc.body.textContent.includes('保持 20/20'));
+  button.click();
+  await until(()=>doc.body.textContent.includes('已暂停 20/20'));
+  assert.deepEqual(JSON.parse(w.sessionStorage.getItem('jobs:keep-run')),{session:'fixture',count:20,paused:true});
+  const syncs = commands.filter(action=>action==='sync').length;
+  w.dispatchEvent(new w.MessageEvent('message',{source:w,origin:w.location.origin,data:{type:'jobs:keep-ready'}}));
+  await until(()=>commands.filter(action=>action==='sync').length>syncs);
+  assert(doc.body.textContent.includes('已暂停 20/20'));
+  await toolbarAction(h,'选择数量或重新开始');
+  const stop=()=>[...doc.querySelectorAll('[role="menuitem"]')].find(n=>n.textContent==='停止补充');
+  await until(stop);
+  stop().click();
+  await until(()=>doc.querySelector('[data-jobs-keep="start"]'));
+  assert(commands.includes('stop'));
+  assert.equal(w.sessionStorage.getItem('jobs:keep-run'),null);
+  assert(!commands.includes('fill'));
+  assert.deepEqual(h.errors,[]);
+ } finally {h.dom.window.close();}
+});

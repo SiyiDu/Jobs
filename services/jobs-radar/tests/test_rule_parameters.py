@@ -100,3 +100,25 @@ def test_option_mapping_is_separate_and_has_its_own_cache_key(tmp_path):
     assert run(a,p,client,[dict(f,matchValue='2027-07-15')])['answers'][0]['value']=='b'
     with pytest.raises(ValueError):
         run(a,p,client,[dict(f,options=[],type='text',matchValue='not a choice')])
+
+
+def test_multiple_fixed_answers_have_isolated_matching_and_validation(tmp_path, caplog):
+    from test_simple_answers import answer
+    a, p = setup(tmp_path)
+    skills = field('skills', question='Skills', type='select-multiple', matchValue=['JS', 'Python'],
+                   options=[dict(value='j', label='JavaScript'), dict(value='p', label='Python')])
+    other = field('other', question='Other skills', type='select-multiple', options=skills['options'])
+    client = Provider(rows=[answer('skills', value=['j', 'p']), answer('other', value=['p'])])
+    rows = run(a, p, client, [skills, other])['answers']
+    assert [r['value'] for r in rows] == [['j', 'p'], ['p']]
+    calls = [json.loads(body['input']) for kind, body in client.calls if kind == 'model']
+    fixed, = [data for data in calls if 'profile' not in data]
+    assert set(fixed) == {'fields'} and len(fixed['fields']) == 1
+    assert fixed['fields'][0]['matchValue'] == ['JS', 'Python']
+    assert [f['fieldId'] for data in calls if 'profile' in data for f in data['fields']] == ['other']
+    client.rows = [answer('skills', value=['j', 'j'])]
+    assert run(a, p, client, [dict(skills, matchValue=['JS'])])['answers'][0]['kind'] == 'unknown'
+    assert 'check=duplicate_option' in caplog.text and 'JavaScript' not in caplog.text
+    for invalid in [[], 'JS', [None]]:
+        with pytest.raises(ValueError):
+            run(a, p, client, [dict(skills, matchValue=invalid)])

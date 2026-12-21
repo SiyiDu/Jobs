@@ -24,6 +24,7 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
         item('e', 'Were you ever employed by Example Systems?', 'Yes', 'No'),
         item('f', 'Are you a public official or do you need sponsorship?', 'Yes', 'No'),
         item('g', 'Tell us more', 'Yes', 'No'),
+        item('h', 'Have you ever entered into a non-disclosure, non-solicit, or non-compete agreement?', 'Yes', 'No'),
     ]
     calls = []
 
@@ -39,7 +40,10 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
                 if fid in 'bd': confidence = .63
                 choice = {'e': 'employer_history', 'g': 'other'}.get(fid, 'special_disclosure')
             elif 'Judge: Which single' in text:
-                choice = {'c':'obligations', 'f':'other'}.get(fid, 'conflicts')
+                choice = {'c':'obligations', 'f':'other', 'h':'obligations'}.get(fid, 'conflicts')
+                if fid == 'h':
+                    assert any(c['value'] == 'obligations' and 'Past or present confidentiality' in c['description']
+                               for c in q['choices'])
             elif fid == 'e':
                 choice = '5' if 'BEGINS' in text else '6' if 'ENDS' in text else '0'
             else:
@@ -55,6 +59,7 @@ def test_disclosure_meanings_are_cached_by_field_and_option_order(tmp_path, two_
         assert got['b']['factChoice'] == {'declaration':'conflicts','label':'Yes'}
         assert got['c']['factChoice'] == {'declaration':'obligations','label':'No restrictions'}
         assert got['e']['factChoice'] == {'employer':'Example Systems','label':'Yes'}
+        assert got['h']['factChoice'] == {'declaration':'obligations','label':'No'}
         for key in 'dfg': assert 'factChoice' not in got[key]
         assert tree.known_active(store, fields) == got
         assert tree.recognize_active(store, fields, client) == got

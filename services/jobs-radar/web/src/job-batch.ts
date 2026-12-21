@@ -1,7 +1,11 @@
 import { api, jobHref, type Listing } from "./job-board-model";
 
-type Link = { jobId: string; kind: string; url: string };
-type Result = { opened: string[]; skipped: string[] };
+export type Link = { jobId: string; kind: string; url: string };
+export type Result = {
+  opened: string[];
+  skipped: string[];
+  untried?: string[];
+};
 const countKey = "jobs:batch-count";
 export const validCount = (n: number) =>
   Number.isInteger(n) && n >= 1 && n <= 50;
@@ -50,32 +54,43 @@ function roundKind(query: string) {
 }
 
 // Keep selection, extension acknowledgement and progress updates atomic across board tabs.
+type BatchReport = {
+  state: "busy" | "empty" | "unsaved" | "done";
+  message: string;
+  failed?: number;
+};
 async function withRound(
   query: string,
-  action: (key: string) => Promise<string>,
+  action: (key: string) => Promise<BatchReport>,
 ) {
   const key = "jobs:batch-round:" + roundKind(query);
   if (!navigator.locks) return action(key);
   return navigator.locks.request(key, { ifAvailable: true }, (lock) =>
     lock
       ? action(key)
-      : Promise.resolve("其他标签页正在处理这一轮，请稍后再试"),
+      : Promise.resolve<BatchReport>({
+          state: "busy",
+          message: "其他标签页正在处理这一轮，请稍后再试",
+        }),
   );
 }
 
-export function restartRound(query: string) {
-  return withRound(query, async (key) => {
+export async function restartRound(query: string) {
+  const report = await withRound(query, async (key) => {
     localStorage.removeItem(key);
-    return (
-      (roundKind(query) === "intern" ? "实习" : "全职") +
-      "已重新开始，投递记录不变"
-    );
+    return {
+      state: "done",
+      message:
+        (roundKind(query) === "intern" ? "实习" : "全职") +
+        "已重新开始，投递记录不变",
+    };
   });
+  return report.message;
 }
 
 // Re-read the current unsubmitted queue so changes from other tabs are
 // reflected even if the board's periodic refresh has not happened yet.
-export async function openBatch(
+export async function takeBatch(
   query: string,
   count: number,
   ticket: string,
@@ -110,24 +125,42 @@ export async function openBatch(
       }
       if (!jobs.length || page * size >= total) break;
     }
-    if (!selected.size) return "当前筛选下本轮已全部打开或跳过";
-    const { opened, skipped } = await open(ticket, [...selected.values()]);
+    if (!selected.size)
+      return { state: "empty", message: "当前筛选下本轮已全部打开或跳过" };
+    const {
+      opened,
+      skipped,
+      untried = [],
+    } = await open(ticket, [...selected.values()]);
     // Acknowledged batches consume even failed links. A missing reply leaves the round unchanged.
-    for (const id of selected.keys()) seen.add(id);
+    for (const id of selected.keys()) if (!untried.includes(id)) seen.add(id);
     try {
       localStorage.setItem(key, JSON.stringify([...seen]));
     } catch {
-      return (
-        "已打开 " + opened.length + " 个岗位，但进度保存失败，下次可能重复打开"
-      );
+      return {
+        state: "unsaved",
+        message:
+          "已打开 " +
+          opened.length +
+          " 个岗位，但进度保存失败，下次可能重复打开",
+      };
     }
-    const failed = selected.size - opened.length - skipped.length;
-    return [
-      "已打开 " + opened.length + " 个岗位",
-      skipped.length && "跳过 " + skipped.length + " 个已打开的岗位",
-      failed && failed + " 个打开失败，本轮已跳过",
-    ]
-      .filter(Boolean)
-      .join("，");
+    const failed =
+      selected.size - untried.length - opened.length - skipped.length;
+    return {
+      state: "done",
+      failed,
+      message: [
+        "已打开 " + opened.length + " 个岗位",
+        skipped.length && "跳过 " + skipped.length + " 个已打开的岗位",
+        failed && failed + " 个打开失败，本轮已跳过",
+      ]
+        .filter(Boolean)
+        .join("，"),
+    };
   });
+}
+
+export async function openBatch(...args: Parameters<typeof takeBatch>) {
+  return (await takeBatch(...args)).message;
 }

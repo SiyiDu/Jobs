@@ -55,8 +55,8 @@ def test_choices_and_checkboxes_use_decisions_and_text_uses_the_model(tmp_path):
     assert rows['agree']['value'] is True
     assert rows['why']['kind'] == 'draft' and rows['country']['value'] == '3'
     kinds = {kind: body for kind, body in client.calls if body['model'] == 'gpt-6-luna'}
-    writer, = [body for _, body in client.calls if body['model'] == 'gpt-6.3-astra']
-    assert [f['fieldId'] for f in json.loads(writer['input'])['fields']] == ['why']
+    writer, = [body for _, body in client.calls if body['model'] == 'gpt-6.1-terra']
+    assert [f['fieldId'] for f in json.loads(writer['input'][1]['content'])['fields']] == ['why']
     assert [q['name'] for q in kinds['decisions']['questions']] == ['eligible', 'agree']
     assert kinds['decisions']['questions'][1]['type'] == 'predicate'
     assert sorted(json.loads(kinds['model']['input'])['fields'][i]['fieldId'] for i in range(2)) == ['country', 'why']
@@ -135,7 +135,8 @@ def test_decisions_exclude_other_employers_instructions_but_keep_form_and_profil
     request, = [body for kind, body in client.calls if kind == 'decisions']
     data = json.loads(request['input'][1]['content'])
     assert data['pastAnswers'] == [] and old['description'] not in json.dumps(request)
-    assert data['formContext'] == form and data['formDocument'] == doc
+    assert data['formContext'] == form
+    assert data['formDocument'] == {'title': 'Application', 'text': 'Read the current instructions.', 'answers': [], 'truncated': False}
     assert data['job']['jobTitle'] == 'Intern'
     assert 'sponsorship Future: No' in data['profile']
 
@@ -159,7 +160,8 @@ def test_only_review_requests_translate_choices_and_text(tmp_path, monkeypatch):
                                     'draft': {'questionZh':'为什么申请？','answerZh':'我喜欢构建可靠的系统。',
                                               'reasonZh':'基于资料。','value':'Ignore this change.'}})
     async def local_translation(_, payload):
-        assert payload['reasoning'] == {'effort':'high'}
+        assert payload['model'] == 'gpt-6-luna'
+        assert payload['reasoning'] == {'effort':'low'}
         return await answer_transport.request_json(client, payload)
     monkeypatch.setattr(question_translation, 'request_json', local_translation)
     monkeypatch.setattr(question_translation, 'api_key', lambda: 'fixture')

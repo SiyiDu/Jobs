@@ -8,6 +8,7 @@ requirements they state, are judged by initial screening (`luna_screening.py`).
 import json
 import time
 
+from .posting_request import register_posting_match
 from .posting_fields import fingerprint, safe_url
 from .scope import discovery_scope
 from .sponsorship import restriction
@@ -132,7 +133,6 @@ def reopen_automatic_reviews(connection):
 def replay_unread(connection, facts_policy):
     """One fallback pass per policy on waiting roles without a current JD verdict."""
     from .screening_policy import POLICY
-    from .job_details import register_posting_match
     register_posting_match(connection)
     key = POLICY + ':' + facts_policy
     event = 'screening_unread_replay'

@@ -101,7 +101,8 @@ export function JobsBoard({
             )}</>}
             date={!trash && <DateWindowFilter value={filters.added_date} onChange={v => filter("added_date", v)}/>}
             query={query} onQuery={setQuery}
-            action={!trash && <BatchButton query={listQuery}
+            action={!trash && <BatchButton query={listQuery} date={filters.added_date}
+              editing={query !== filters.text || saving}
               disabled={busy || saving || !data?.jobs.length || query !== filters.text || !!error}
               notify={setBatchNotice}/>}
           />

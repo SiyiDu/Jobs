@@ -1,4 +1,5 @@
-"""Per-request phase durations, carried by existing answer diagnostics only."""
+"""Per-request phase durations, carried by existing answer diagnostics only, and the
+token counts of each provider call, kept in the service's own record."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
@@ -12,6 +13,8 @@ CURRENT = ContextVar('answer_timings', default=None)
 # The records a request collects while it works, written after its reply.
 DEFERRED = ContextVar('answer_bookkeeping', default=None)
 MAX_PENDING_JUDGMENTS = 64
+# The provider calls a request made, with what each one read and wrote.
+TOKENS = ContextVar('answer_tokens', default=None)
 logger = logging.getLogger(__name__)
 
 
@@ -19,6 +22,21 @@ def add(name, seconds):
     value = CURRENT.get()
     if value is not None:
         value[name] = value.get(name, 0) + seconds * 1000
+
+
+def spent(call, model, usage):
+    """Record a provider call's token counts. Only the counts are kept: input, the part of
+    it read from or written to the provider's cache, output, and the reasoning within it."""
+    calls = TOKENS.get()
+    if calls is None or not isinstance(usage, dict):
+        return
+    def part(name):
+        return usage[name] if isinstance(usage.get(name), dict) else {}
+    counts = {'input': usage.get('input_tokens'), 'cached': part('input_tokens_details').get('cached_tokens'),
+              'cacheWrite': part('input_tokens_details').get('cache_write_tokens'), 'output': usage.get('output_tokens'),
+              'reasoning': part('output_tokens_details').get('reasoning_tokens')}
+    calls.append({'call': call, 'model': model,
+                  **{name: value for name, value in counts.items() if type(value) is int and value >= 0}})
 
 
 @contextmanager

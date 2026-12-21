@@ -224,7 +224,7 @@ def test_screen_work_only_when_supported_and_unprotected(tmp_path):
 
 
 def test_ats_alias_requires_same_reader_and_posting_key():
-    from jobs_radar.job_details import same_posting
+    from jobs_radar.posting_request import same_posting
     from test_job_details import ASHBY
     assert same_posting(ASHBY, ASHBY + '/application')
     assert not same_posting(ASHBY, ASHBY[:-1] + '2')
