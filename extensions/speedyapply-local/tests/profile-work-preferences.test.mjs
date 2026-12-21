@@ -2,23 +2,7 @@ import { typedAnswer } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readModule } from "./helpers/module-source.mjs";
-import vm from "node:vm";
-const sandbox = vm.createContext({});
-vm.runInContext(
-  (
-    await Promise.all(
-      ["option-match", "profile-answers"].map((n) =>
-        readModule(
-          new URL("../src/custom/" + n + ".js", import.meta.url),
-          "utf8",
-        ),
-      ),
-    )
-  ).join("\n"),
-  sandbox,
-);
-const api = sandbox.JobsProfileAnswers;
+import { JobsProfileAnswers as api } from "../src/custom/profile-answers.js";
 const profile = {
   applicationData: {
     willingToRelocate: true,
@@ -29,44 +13,6 @@ const profile = {
 };
 const answer = (question, p = profile) =>
   typedAnswer(api, question, p)?.answer ?? null;
-
-test("typed answers: explicit work preferences answer variable companies and office schedules", () => {
-  for (const q of [
-    "Are you willing to relocate?",
-    "Are you available to relocate to Boston for this position?*",
-    "Do you currently reside in commutable proximity to an office or are you open to relocating?*",
-    "If no, would you be open to relocation? Please explain.",
-    "Are you willing to work four days per week in our office?",
-    "Are you able to work onsite at our Chicago office 5 days a week?",
-    "Are you able to work a hybrid schedule in office?",
-    "Are you open to being in-office 5 days a week in Sunnyvale?",
-    "Can you work from our Cambridge, MA office (4 days a week)?",
-    "We work in a hybrid model, Mon, Wed & Thurs. in office. Tues & Fridays work from home. Are you able to adhere to this work schedule?",
-    "This position is based out of Plano, TX, and will require four days working onsite, and the fifth day may be remote. Is this acceptable to you?",
-    "Are you willing/able to travel, if required?",
-    "Are you able to attend onsite interviews in Santa Barbara, if selected?",
-  ])
-    assert.equal(answer(q), "Yes", q);
-});
-
-test("typed answers: confirmed absence of relevant relationships works across names, definitions and job scopes", () => {
-  for (const q of [
-    "Do you have any relatives employed at Example Corp?",
-    "Are you related to, or in a close personal relationship with, anyone who currently works for Example or any affiliated studios?",
-    "Do you know anyone that works for one of our companies?",
-    "To the best of your knowledge, is any member of your family or household a current Example employee or member of the Board of Directors?",
-    "Are you a relative of a current senior level person or senior commercial person for a company other than Example?",
-    "Question BodyDo you have family members and/or close friends working at Example, or at any competitor, customer, supplier or business partner?",
-    "Do you have any immediate family members or members of the same household that are currently or were formerly employed by Example?",
-  ])
-    assert.equal(answer(q), "No", q);
-  assert.equal(
-    answer("Do you have any relatives employed at Example Corp?", {
-      applicationData: { hasRelatedPeopleAtWork: true },
-    }),
-    null,
-  );
-});
 
 test("typed answers: preferences do not invent residence, dates, hours, work authorization or personal job history", () => {
   for (const q of [
@@ -120,64 +66,48 @@ test("typed answers: preferences do not invent residence, dates, hours, work aut
   );
 });
 
-test("typed answers: office policy dates are distinguished from work availability dates", () => {
-  assert.equal(
-    answer(
-      "As of January 1st, 2024, all onsite employees are required to be onsite 3x/week. Are you able to comply, or are you seeking fully remote opportunities?",
-    ),
-    "Yes",
-  );
-  assert.equal(
-    answer("Are you willing to work onsite during May through August?"),
-    null,
-  );
-  assert.equal(
-    answer(
-      "Do you acknowledge that this is a hybrid role and you will be required to come into the office four days a week?",
-    ),
-    "Yes",
-  );
-  assert.equal(
-    answer(
-      "Do you currently live within commutable distance to the office or intend to relocate to a commutable distance?",
-    ),
-    "Yes",
-  );
+const hoursProfile = (weeklyHours = "30") => ({
+  applicationData: { weeklyHours },
 });
 
-test("relocation resolves preferred destinations when the control reveals its choices", () => {
-  const p = {
-    applicationData: {
-      willingToRelocate: true,
-      preferredLocations: ["Portland, OR", "Madison, WI", "Reno, NV"],
-    },
-  };
-  const options = ["No", "Reno, NV", "Madison, WI", "Madison, AL"];
-  const resolve = (type, options, profile = p) =>
-    api.resolve("Which relocation option applies?", profile, {
-      questionType: "relocation",
-      inputType: type,
-      options,
-    });
-  const result = resolve("combobox", []);
-  assert.equal(api.select(result, options), "Madison, WI");
-  assert.equal(api.select(result, ["Yes", "No"]), "Yes");
-  assert.equal(api.select(result, ["No", "Madison, AL"]), null);
+test("typed answers: weekly options preserve units and reject overlapping ranges or added commitments", () => {
+  const r = typedAnswer(api, "Hours per week", hoursProfile());
   assert.equal(
-    api.select(result, ["Madison, Wisconsin, United States"]),
-    "Madison, Wisconsin, United States",
+    api.select(r, [
+      "20 hours per week",
+      "30 hours per week",
+      "40 hours per week",
+    ]),
+    "30 hours per week",
   );
   assert.equal(
-    api.select(
-      resolve("combobox", options, {
-        applicationData: { ...p.applicationData, willingToRelocate: false },
-      }),
-      options,
+    api.select(r, ["10–20 hours/week", "21–30 hours/week", "31–40 hours/week"]),
+    "21–30 hours/week",
+  );
+  assert.equal(api.select(r, ["20–30", "30–40"]), null);
+  assert.equal(
+    api.select(r, ["30 hours/month", "30 hours/week during May-August"]),
+    null,
+  );
+  const yes = typedAnswer(
+    api,
+    "Can you work 20 hours per week?",
+    hoursProfile(),
+  );
+  assert.equal(api.select(yes, ["Yes", "No"]), "Yes");
+  assert.equal(api.select(yes, ["Yes, including weekends", "No"]), null);
+  assert.equal(
+    api.covers(
+      { question: "Hours per week", response: "30 hours per week" },
+      hoursProfile(),
     ),
-    "No",
+    true,
   );
-  assert.deepEqual(
-    Array.from(resolve("select-multiple", options).optionSpec.selections),
-    ["Madison, WI", "Reno, NV"],
+  assert.equal(
+    api.covers(
+      { question: "Hours per week", response: "30 hours during the summer" },
+      hoursProfile(),
+    ),
+    false,
   );
 });

@@ -1,103 +1,51 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runSinglePage } from "../shared/single-page.js";
+import {
+  profileFields,
+  consentField,
+  disclosureFields,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsWaitForConfirmation,
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWaitForCssNodes,
-} from "../shared/dom-controls.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { jobsUploadResume } from "../shared/dom-controls.js";
 // The Comeet form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the other questions), AI
 // for remaining required answers, review and navigation.
-async function comeetRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  ctx: context,
-}) {
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.comeet.root).then(
-    async ([form]) => {
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [`//textarea[@id='inputNote']`, `../preceding-sibling::label`],
-      ]);
-      await comeetTrackApplication(
-        setMessage,
-        Boolean(autofillSettings.saveApplications),
-      );
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        target:
-          jobsFindXPath(JobsPlatformConfig.structure.comeet.submitXPath) ||
-          undefined,
-        fill: () => comeetFillApplication(profile),
-      });
-    },
-  );
+function comeetRunApplication(options) {
+  return runSinglePage(options, {
+    manualControls: [
+      [`//textarea[@id='inputNote']`, `../preceding-sibling::label`],
+    ],
+    track: comeetTrackApplication,
+    fill: comeetFillApplication,
+  });
 }
 async function comeetFillApplication(profile) {
+  const person = profileFields(profile);
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `#inputFirstName`,
-      answer: profile.nameData.firstName,
-    },
-    {
-      name: "last-name",
-      find: `#inputLastName`,
-      answer: profile.nameData.lastName,
-    },
-    { name: "email", find: `#inputEmail`, answer: profile.contactData.email },
-    {
-      name: "phone",
-      find: `#inputTel`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "website",
-      find: `#inputLink`,
-      answer: profile.websiteData.personal,
-    },
-    {
-      name: "linkedin",
-      find: `#linkedin`,
-      answer: profile.websiteData.linkedin,
-    },
+    person.firstName(`#inputFirstName`),
+    person.lastName(`#inputLastName`),
+    person.email(`#inputEmail`),
+    person.phone(`#inputTel`),
+    person.website(`#inputLink`),
+    person.linkedin(`#linkedin`),
   ]);
   profile.resumeData?.resumeBase64 &&
     jobsUploadResume(profile.resumeData, `#cv`);
   await comeetFillDisclosures(profile.employmentData);
-  await JobsFormPipeline.bind([
-    { name: "gdpr-consent", find: `#gdprConsent`, topic: "consent" },
-  ]);
+  await JobsFormPipeline.bind([consentField("gdpr-consent", `#gdprConsent`)]);
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function comeetFillDisclosures(employment) {
+  const disclose = disclosureFields(employment);
   const list = (caption) =>
-      `//legend[contains(text(), '${caption}')]/../following-sibling::div//ul`,
-    eeo = JobsProfileAnswers.eeoSpec;
+    `//legend[contains(text(), '${caption}')]/../following-sibling::div//ul`;
   await JobsFormPipeline.bind([
-    { name: "gender", find: list(`Gender`), answer: eeo(`gender`, employment) },
-    { name: "race", find: list(`Ethnicity`), answer: eeo(`race`, employment) },
-    {
-      name: "disability",
-      find: list(`Disability`),
-      answer: eeo(`disability`, employment),
-    },
+    disclose("gender", list(`Gender`)),
+    disclose("race", list(`Ethnicity`)),
+    disclose("disability", list(`Disability`)),
   ]);
 }
-async function comeetTrackApplication(setMessage, record = true) {
+async function comeetTrackApplication(record = true) {
   const source =
       [...document.querySelectorAll(`script`)].find((script) =>
         /POSITION_DATA/.test(script.textContent || ``),
@@ -140,15 +88,11 @@ async function comeetTrackApplication(setMessage, record = true) {
   const companyLink = jobLink.split(`/`).slice(0, -2).join(`/`);
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("comeet").then(() => {
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyName: companyName || undefined,
-      companyLink,
-    });
-    setMessage(null);
+  jobsWatchConfirmation("comeet", {
+    jobTitle,
+    jobLink,
+    companyName: companyName || undefined,
+    companyLink,
   });
 }
 

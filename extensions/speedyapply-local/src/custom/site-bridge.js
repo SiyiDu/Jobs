@@ -1,7 +1,7 @@
 import { CLIENT_PROTOCOL_HEADERS } from "../../../../services/jobs-radar/contracts/client-headers.js";
 import { JobsBrand } from "./brand.js";
 // Isolated content-script world: credentials never go through window messages.
-(() => {
+function installSiteBridge() {
   const ORIGIN = JobsBrand.origin;
   if (location.origin !== ORIGIN || window !== window.top) return;
   if (globalThis.jobsSiteBridgeInstalled) return;
@@ -11,7 +11,7 @@ import { JobsBrand } from "./brand.js";
     stale = false,
     linksTimer;
   const refreshMessage =
-    "插件已更新，请刷新本页恢复自动识别；岗位链接仍可直接打开";
+    "插件连接已断开，重新加载插件后将自动连接。岗位链接仍可直接打开。";
   const live = () => {
     try {
       return !!chrome.runtime.id;
@@ -26,7 +26,8 @@ import { JobsBrand } from "./brand.js";
     clearTimeout(linksTimer);
     document.removeEventListener("click", clicked, true);
     document.removeEventListener("auxclick", clicked, true);
-    publish({ error: refreshMessage });
+    // A new isolated world may already be connected. This retired one
+    // must never replace the live bridge's status with a stale warning.
   }
   const send = async (value) => {
     if (!live()) {
@@ -41,15 +42,48 @@ import { JobsBrand } from "./brand.js";
       throw error;
     }
   };
-  // One trusted press authorizes one bounded batch, including any later
-  // pages the board needs to fetch to fill it.
-  let batch;
+  // A single batch consumes its ticket once. Keeping a group full needs
+  // a separate trusted press. A reloaded document can only reclaim a
+  // previously authorized session in the original tab, verified by the worker.
+  let batch, keep;
+  let generation = 0;
+  function stopKeeping() {
+    if (!keep) return;
+    void send({
+      type: "jobs:keep",
+      session: keep.session,
+      action: "stop",
+    }).catch(() => {});
+    keep = undefined;
+  }
+  window.addEventListener("pagehide", () => {
+    generation++;
+    // Do not equate a reload with pressing Stop. Revoke in-flight work only.
+    if (keep?.started && live())
+      void send({
+        type: "jobs:keep",
+        session: keep.session,
+        action: "cancel",
+      }).catch(() => {});
+  });
   const clicked = (event) => {
     if (!event.isTrusted || event.button > 1) return;
     const button = event.target.closest?.("button[data-jobs-batch]");
     if (button && event.button === 0 && !button.disabled && live()) {
       const limit = Number(button.dataset.jobsBatch);
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) return;
+      if (button.dataset.jobsKeep === "start") {
+        generation++;
+        stopKeeping();
+        keep = {
+          session: crypto.randomUUID(),
+          limit,
+          started: false,
+          until: Date.now() + 30000,
+        };
+        button.dataset.jobsKeepTicket = keep.session;
+        return;
+      }
       batch = { id: crypto.randomUUID(), limit, until: Date.now() + 30000 };
       button.dataset.jobsTicket = batch.id;
       return;
@@ -76,9 +110,6 @@ import { JobsBrand } from "./brand.js";
       {
         type: "jobs:extension-status",
         installed: true,
-        buildId: live()
-          ? chrome.runtime.getManifest?.()?.version_name
-          : undefined,
         connected: !!status.connected,
         disabled: !!status.disabled,
         queued: status.queued || 0,
@@ -167,7 +198,67 @@ import { JobsBrand } from "./brand.js";
   }
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== ORIGIN) return;
-    if (stale) return;
+    if (stale || !live()) return;
+    if (event.data?.type === "jobs:keep") {
+      const { id, session, action, count, links, revision } = event.data;
+      const finish = (result) =>
+        window.postMessage({ type: "jobs:keep-result", id, ...result }, ORIGIN);
+      if (
+        !keep &&
+        action === "sync" &&
+        typeof session === "string" &&
+        session &&
+        revision
+      ) {
+        const attempt = ++generation;
+        void send({
+          type: "jobs:keep",
+          session,
+          action: "resume",
+          count,
+          revision,
+        })
+          .then((result) => {
+            if (attempt === generation && result?.data && !result.data.stopped)
+              keep = { session, started: true };
+            finish(result);
+          })
+          .catch(() => finish({ error: refreshMessage }));
+        return;
+      }
+      // Stop may arrive while reconnecting. The worker still verifies the
+      // same tab and session, and a late resume reply must not revive it.
+      if (
+        !keep &&
+        action === "stop" &&
+        typeof session === "string" &&
+        session
+      ) {
+        generation++;
+        void send({ type: "jobs:keep", session, action })
+          .then(finish)
+          .catch(() => finish({ error: refreshMessage }));
+        return;
+      }
+      if (!keep || keep.session !== session)
+        return finish({ data: { stopped: true } });
+      if (action === "start") {
+        if (keep.started || Date.now() > keep.until || count !== keep.limit)
+          return finish({ data: { stopped: true } });
+        keep.started = true;
+      } else if (
+        !keep.started ||
+        !["sync", "fill", "cancel", "stop"].includes(action)
+      )
+        return;
+      if (action === "stop") keep = undefined;
+      if (action === "fill" && (!Array.isArray(links) || links.length > 50))
+        return;
+      void send({ type: "jobs:keep", session, action, count, revision, links })
+        .then(finish)
+        .catch(() => finish({ error: refreshMessage }));
+      return;
+    }
     if (event.data?.type === "jobs:open-batch") {
       const { id, links } = event.data;
       if (!batch || batch.id !== id) return;
@@ -196,6 +287,7 @@ import { JobsBrand } from "./brand.js";
       void send({ type: "jobs:console-open" }).catch(() => {});
     if (event.data?.type !== "jobs:extension-disconnect" || disconnecting)
       return;
+    stopKeeping();
     disconnecting = (async () => {
       // Finish any already-started connect first, then revoke it. Otherwise a
       // late connect reply can silently re-enable sync after Disconnect.
@@ -235,13 +327,27 @@ import { JobsBrand } from "./brand.js";
         disconnecting = undefined;
       });
   });
-  chrome.runtime.onMessage.addListener((message) => {
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "jobs:site-ping" && sender?.id === chrome.runtime.id)
+      reply({ ready: live() });
+    if (message?.type === "jobs:keep-owner" && sender?.id === chrome.runtime.id)
+      reply({ session: keep?.session });
     if (message?.type === "jobs:sync-status") publish(message);
+    if (
+      message?.type === "jobs:keep-changed" &&
+      keep?.session === message.session
+    ) {
+      if (message.stopped) keep = undefined;
+      window.postMessage(message, ORIGIN);
+    }
   });
+  window.postMessage({ type: "jobs:keep-ready" }, ORIGIN);
   send({ type: "jobs:sync-status" })
     .then(publish)
     .catch(() => {});
   publishLinks();
   // Connect even if an older/cached website bundle never sends website-ready.
   void connect();
-})();
+}
+
+installSiteBridge();

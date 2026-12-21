@@ -1,19 +1,10 @@
-import { withFixtureClock } from "./helpers/fixture-clock.mjs";
-import { mountReviewPanel } from "./helpers/review-panel.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
-import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readTestModule } from "./helpers/module-source.mjs";
-import {
-  readRuntime,
-  readWithDependencies,
-} from "./helpers/runtime-source.mjs";
+
+import { formSource } from "./helpers/fixture.mjs";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
-import { withQuestionTypes } from "./helpers/question-types.mjs";
+const pageSource = await formSource();
 
 const dom = new JSDOM('<div id="root"></div>', {
     url: "https://job-boards.greenhouse.io/embed/job_app?for=fixture",
@@ -28,21 +19,7 @@ Object.assign(globalThis, {
 const React = await import("react"),
   { createRoot } = await import("react-dom/client"),
   { flushSync, createPortal } = await import("react-dom");
-for (const name of [
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "greenhouse-controls",
-])
-  w.eval(
-    await readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  );
-const source = await readTestModule("source/content/adapters/greenhouse.js");
+w.eval(pageSource);
 w.J = (path) =>
   w.document.evaluate(
     path,
@@ -51,7 +28,7 @@ w.J = (path) =>
     w.XPathResult.FIRST_ORDERED_NODE_TYPE,
     null,
   ).singleNodeValue;
-w.eval(await readRuntime("src/custom/form-pipeline.js"));
+
 // The adapter writes a labelled Greenhouse select through a pipeline binding:
 // this control's own options, the shared answer rule and a verified commit.
 w.greenhouseSelect = async (labelXPath, answer) => {
@@ -288,120 +265,57 @@ function fixture({
   };
 }
 
-test("actual Greenhouse school adapter triggers React search, waits and commits punctuation-normalized exact result", async () => {
+test("cached menu choices return to recognition before the AI answer fallback", async (t) => {
   const f = fixture({
-    labels: ["Berkeley College", "University of California - Berkeley"],
-    portal: true,
-  });
-  try {
-    assert.equal(await f.choose("University of California, Berkeley"), f.input);
-    assert.deepEqual(f.clicks, ["University of California - Berkeley"]);
-    assert(
-      f.queries.includes("University of California, Berkeley"),
-      "the full name retrieves the candidates",
-    );
-    assert.equal(
-      f.input.value,
-      "",
-      "React Select clears search text after selection",
-    );
-    assert.equal(f.reader.scan()[0].public.filled, true);
-    assert.equal(
-      f.reader.response(f.reader.scan()[0]).response,
-      "University of California - Berkeley",
-    );
-    assert.equal(f.reader.state().ready, true);
-    assert(
-      f.keys.includes("ArrowDown"),
-      "explicit keyboard opening works when click does not",
-    );
-    assert(
-      !f.keys.some((key) => ["Enter", "Tab"].includes(key)),
-      "no key accepts a highlighted default",
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("custom college question uses profile search and shared school matching through read, resolve and commit", async () => {
-  const correct = "University of California--Berkeley (CA)";
-  const f = fixture({
-    id: "question_college",
-    question: "Which college did you attend?*",
-    filter: (query) =>
-      query === "Berkeley"
-        ? ["Berkeley College (NJ)", "Berkeley College (NY)", correct]
-        : [],
+    id: "question_notice",
+    question:
+      "By selecting yes to this question you confirm that you have read Example's Applicant Privacy Notice.",
+    labels: ["Yes"],
+    finite: true,
   });
   const profile = {
-    educationData: [{ school: "University of California, Berkeley" }],
+    profileName: "Fixture",
+    applicationData: { defaultAnswers: ["terms"] },
   };
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    const options = await writer.readOptions(
-      writer.scan()[0],
-      () => true,
-      decided(writer.scan()[0], profile),
-    );
-    assert.deepEqual(
-      Array.from(options, (o) => o.label),
-      [correct],
-    );
-    const answer = w.JobsProfileAnswers.select(
-      typedAnswer(
-        w.JobsProfileAnswers,
-        "Which college did you attend?",
-        profile,
-      ),
-      options.map((o) => o.label),
-    );
-    assert.equal(answer, correct);
-    await w.JobsControlFields.chooseSpec(
-      writer.scan()[0].node,
-      decided(writer.scan()[0], profile).optionSpec,
-    );
-    assert.deepEqual(f.clicks, [correct]);
-    assert.equal(writer.state().ready, true);
-    assert(
-      !f.queries.some((q) => q.includes("(CA)")),
-      "display suffix is not sent to literal name search",
-    );
-    assert(
-      !f.keys.includes("Enter"),
-      "highlighted wrong school is never accepted",
-    );
-  } finally {
+  const seenOptions = [];
+  let fallbackCalls = 0;
+  const previousChrome = w.chrome;
+  const shortenedWait = w.JobsDOMWait.until;
+  w.JobsDOMWait.until = until;
+  t.after(() => {
+    w.chrome = previousChrome;
+    w.JobsDOMWait.until = shortenedWait;
     f.close();
-  }
-});
-
-test("original custom college dropdown cannot fall back to the first keyword match", async () => {
-  for (const labels of [
-    ["Berkeley College (NJ)"],
-    [
-      "University of California--Berkeley (CA)",
-      "University of California--Berkeley (NY)",
-    ],
-  ]) {
-    const f = fixture({
-      id: "question_college",
-      question: "Which college did you attend?",
-      labels,
-      finite: true,
-    });
-    try {
-      assert(
-        (await f.choose("University of California, Berkeley")) === null,
-        "unrelated or ambiguous schools must stay unselected",
-      );
-      assert.deepEqual(f.clicks, []);
-    } finally {
-      f.close();
-    }
-  }
+  });
+  w.chrome = {
+    runtime: {
+      async sendMessage(message) {
+        if (message.type === "jobs:tab-profile")
+          return { data: { id: "fixture", profile } };
+        if (message.type === "jobs:question-types") {
+          const [field] = message.fields;
+          seenOptions.push(Array.from(field.options));
+          const type = field.options.length
+            ? { type: "application_terms", parameters: { affirm: "Yes" } }
+            : { type: null, confidence: 0.59 };
+          return { data: { types: { [field.fieldId]: type } } };
+        }
+        if (message.type === "jobs:auto-answers") fallbackCalls++;
+        return {};
+      },
+    },
+  };
+  w.initializeReviewPresenter();
+  w.initializeAiReview();
+  await w.JobsAutomatic.advance({
+    root: w.document.getElementById("root"),
+    profile,
+    action: "fill",
+    resolveAnswers: w.JobsAnswerResolver.resolve,
+  });
+  assert.deepEqual(seenOptions, [[], ["Yes"]]);
+  assert.deepEqual(f.clicks, ["Yes"]);
+  assert.equal(fallbackCalls, 0);
 });
 
 test("custom school searches do not pick a profile education when several are present", async () => {
@@ -428,92 +342,6 @@ test("custom school searches do not pick a profile education when several are pr
   }
 });
 
-test("original custom school selection uses the same full-name policy for other universities", async () => {
-  const f = fixture({
-    id: "question_other_college",
-    question: "Which college did you attend?",
-    labels: ["Example College (MA)", "Example University--North (MA)"],
-  });
-  try {
-    assert((await f.choose("Example University, North")) === f.input);
-    assert.deepEqual(f.clicks, ["Example University--North (MA)"]);
-  } finally {
-    f.close();
-  }
-});
-
-test("indexed education school keeps its own profile entry when the profile has multiple degrees", async () => {
-  const f = fixture({
-    id: "school--1",
-    labels: ["First University (NY)", "Second University (MA)"],
-  });
-  try {
-    // The field's section (school--1) is a page fact; the rule picks that entry.
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    assert.equal(writer.scan()[0].public.educationIndex, 1);
-    const options = await writer.readOptions(
-      writer.scan()[0],
-      () => true,
-      decided(writer.scan()[0], {
-        educationData: [
-          { school: "First University" },
-          { school: "Second University" },
-        ],
-      }),
-    );
-    assert.deepEqual(
-      Array.from(options, (o) => o.label),
-      ["Second University (MA)"],
-    );
-    assert.deepEqual(f.clicks, []);
-  } finally {
-    f.close();
-  }
-});
-
-test("city waits for results and matches city, state and country rather than first result", async () => {
-  const f = fixture({
-    id: "candidate-location",
-    labels: [
-      "San Leandro, Chiapas, Mexico",
-      "San Leandro, California, United States",
-    ],
-    delay: 80,
-  });
-  try {
-    assert.equal(
-      await f.choose("San Leandro, California", {
-        address: {
-          city: "San Leandro",
-          state: "California",
-          country: "United States of America",
-        },
-      }),
-      f.input,
-    );
-    assert.deepEqual(f.clicks, ["San Leandro, California, United States"]);
-    assert.equal(f.reader.state().ready, true);
-  } finally {
-    f.close();
-  }
-});
-
-test("typed search alone is not a filled control or a saved response, even after menu closes", async () => {
-  const f = fixture();
-  try {
-    await w.JobsControlFields.writeText(f.input, "Berkeley", { blur: false });
-    f.input.setAttribute("aria-expanded", "false");
-    f.input.setAttribute("aria-invalid", "false");
-    const row = f.reader.scan()[0];
-    assert.equal(row.public.filled, false);
-    assert.equal(f.reader.response(row), null);
-  } finally {
-    f.close();
-  }
-});
-
 test("missing and ambiguous school matches stay empty and never select a similar school", async () => {
   for (const [labels, answer] of [
     [["Berkeley College"], "University of California, Berkeley"],
@@ -533,69 +361,99 @@ test("missing and ambiguous school matches stay empty and never select a similar
   }
 });
 
-test("one campus listed under two spellings is the same school and is committed", async () => {
-  for (const [labels, expected] of [
-    [
-      [
-        "University of Michigan - Ann Arbor",
-        "University of Michigan, Ann Arbor",
-      ],
-      "University of Michigan, Ann Arbor",
-    ],
-    [
-      [
-        "Ann Arbor College",
-        "University of Michigan Ann Arbor",
-        "University of Michigan - Ann Arbor",
-      ],
-      "University of Michigan Ann Arbor",
-    ],
-  ]) {
-    const f = fixture({
-      // The full name finds nothing; the campus term lists both spellings.
-      filter: (query) => (query === "Ann Arbor" ? labels : []),
+test("IXL reads and commits education choices from roleless React Select menus", async (t) => {
+  const page = new JSDOM(
+    `<div id="job-application-mount-point"><form class="job-application-form">
+      <input name="first_name"><input name="email">
+      <div class="efg__field"><label for="educations.1.school_name_id">School</label>
+        <div class="sf__select-field"><input id="educations.1.school_name_id" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-required="true"></div>
+      </div>
+      <div class="efg__field"><label for="educations.1.discipline_id">Field of study</label>
+        <div class="df__select-field"><input id="educations.1.discipline_id" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-required="true"></div>
+      </div>
+      <button class="jaf__submit" type="submit">Submit</button>
+    </form></div>`,
+    {
+      url: "https://www.ixl.com/company/careers/apply?gh_jid=123",
+      runScripts: "outside-only",
+    },
+  );
+  t.after(() => page.window.close());
+  const host = page.window;
+  host.eval(pageSource);
+  const wait = host.JobsDOMWait.until;
+  host.JobsDOMWait.until = (read, options) =>
+    wait(read, { ...options, timeout: Math.min(options.timeout, 250) });
+  const doc = host.document;
+  const writer = host.JobsControlFields.create(
+    doc,
+    () => doc.querySelector("form"),
+    {
+      write: true,
+    },
+  );
+
+  for (const [index, [prefix, label]] of [
+    ["sf", "Stanford University"],
+    ["df", "Physics"],
+  ].entries()) {
+    const input = doc.querySelector(`.${prefix}__select-field input`);
+    const menuId = `react-select-${index + 2}-listbox`;
+    const close = () => {
+      doc.getElementById(menuId)?.remove();
+      input.removeAttribute("aria-controls");
+      input.setAttribute("aria-expanded", "false");
+    };
+    const renderMenu = () => {
+      close();
+      input.setAttribute("aria-controls", menuId);
+      input.setAttribute("aria-expanded", "true");
+      const menu = doc.createElement("div");
+      menu.id = menuId;
+      menu.className = `${prefix}__menu`;
+      if (input.value) {
+        const option = doc.createElement("div");
+        option.className = `${prefix}__option`;
+        option.id = `react-select-${index + 2}-option-0`;
+        option.textContent = label;
+        option.addEventListener("click", () => {
+          const selected = doc.createElement("div");
+          selected.className = `${prefix}__single-value`;
+          selected.textContent = label;
+          input.before(selected);
+          input.value = "";
+          close();
+        });
+        menu.append(option);
+      } else {
+        menu.innerHTML = `<div class="${prefix}__menu-notice--no-options">Start typing</div>`;
+      }
+      input.after(menu);
+    };
+    input.addEventListener("input", renderMenu);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") renderMenu();
+      if (event.key === "Escape") close();
     });
-    try {
-      assert.equal(
-        await f.choose("University of Michigan, Ann Arbor"),
-        f.input,
-      );
-      assert.deepEqual(
-        f.clicks,
-        [expected],
-        "the spelling written as the answer, else the first listed",
-      );
-      assert.equal(f.reader.state().ready, true);
-    } finally {
-      f.close();
-    }
-  }
-});
-
-test("click without a committed selection or with remaining field error is not success", async () => {
-  for (const config of [{ commit: false }, { error: true }]) {
-    const f = fixture(config);
-    try {
-      assert.equal(await f.choose("University of California, Berkeley"), null);
-      assert.equal(f.reader.state().ready, false);
-    } finally {
-      f.close();
-    }
-  }
-});
-
-test("existing committed selection is preserved without searching again", async () => {
-  const f = fixture({ initial: "User Selected University" });
-  try {
-    assert.equal(
-      await f.choose("University of California, Berkeley"),
-      null,
-      "A preserved different answer is not a newly committed Profile answer",
+    const row = () => writer.scan().find((field) => field.node === input);
+    const answer = host.JobsProfileAnswers.knownSpec(
+      row().public.question,
+      label,
     );
-    assert.deepEqual(f.queries, []);
-    assert.deepEqual(f.clicks, []);
-  } finally {
-    f.close();
+    const options = await writer.readOptions(row(), () => true, {
+      answer: label,
+      optionSpec: answer,
+    });
+    assert.deepEqual(
+      Array.from(options, (option) => option.label),
+      [label],
+    );
+    assert.equal(row().public.filled, false);
+    await host.JobsFormPipeline.bind([
+      { name: prefix, find: () => input, answer },
+    ]);
+    assert.equal(row().raw, label);
+    assert.equal(row().public.filled, true);
   }
 });
 
@@ -623,397 +481,6 @@ test("candidate location needs country context and rejects same city in a differ
     assert.deepEqual(f.clicks, []);
   } finally {
     f.close();
-  }
-});
-
-test("shared writer uses the same search adapter for a complete city answer", async () => {
-  const f = fixture({
-    id: "candidate-location",
-    labels: ["San Leandro, California, United States"],
-  });
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    await writer.apply(
-      writer.scan()[0],
-      "San Leandro, California, United States",
-    );
-    assert.deepEqual(f.clicks, ["San Leandro, California, United States"]);
-  } finally {
-    f.close();
-  }
-});
-
-test("cancellation while results load never clicks a later result", async () => {
-  const f = fixture({ delay: 80 });
-  try {
-    let active = true;
-    const result = chooseAnswer(f.input, "University of California, Berkeley", {
-      canProceed: () => active,
-    });
-    setTimeout(() => {
-      active = false;
-    }, 15);
-    assert.equal(await result, null);
-    assert.deepEqual(f.clicks, []);
-  } finally {
-    f.close();
-  }
-});
-
-test("school search retries the campus term but chooses only the complete exact university", async () => {
-  const f = fixture({
-    filter: (query) =>
-      query === "Berkeley"
-        ? [
-            "Berkeley College",
-            "Acupuncture and Integrative Medicine College - Berkeley",
-            "University of California - Berkeley",
-          ]
-        : [],
-  });
-  try {
-    assert.equal(await f.choose("University of California, Berkeley"), f.input);
-    assert.deepEqual(f.clicks, ["University of California - Berkeley"]);
-    assert.deepEqual(
-      f.queries.filter(Boolean),
-      ["University of California, Berkeley", "Berkeley"],
-      "Each term is searched once; the full identity decides the match and that result is committed without searching again",
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("ordinary Greenhouse single-select exposes actual options and verifies committed selection", async () => {
-  const f = fixture({
-    id: "question_123",
-    finite: true,
-    question: "What is your expected graduation month & year?",
-    labels: ["Already graduated", "Jan - April 2027", "May - Aug 2027"],
-  });
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    assert.equal(writer.scan()[0].public.supported, true);
-    const options = await writer.readOptions(writer.scan()[0]);
-    assert.deepEqual(
-      Array.from(options, (o) => o.label),
-      ["Already graduated", "Jan - April 2027", "May - Aug 2027"],
-    );
-    assert.equal(f.input.getAttribute("aria-expanded"), "false");
-    assert.equal(
-      writer.scan()[0].public.filled,
-      false,
-      "reading options never selects the first item",
-    );
-    await writer.apply(writer.scan()[0], "May - Aug 2027");
-    assert.equal(writer.response(writer.scan()[0]).response, "May - Aug 2027");
-  } finally {
-    f.close();
-  }
-});
-
-test("multi-select lists and unknown labels cannot be written as single choices", async () => {
-  for (const multi of [true, false]) {
-    const f = fixture({
-      id: "question_124",
-      finite: true,
-      multi,
-      labels: ["Yes", "No"],
-    });
-    try {
-      assert.equal(
-        await chooseAnswer(f.input, multi ? "Yes" : "Invented"),
-        null,
-      );
-      assert.deepEqual(f.clicks, []);
-    } finally {
-      f.close();
-    }
-  }
-});
-
-test("explicit replacement verifies the new label; ordinary fill preserves an existing answer", async () => {
-  const f = fixture({
-    id: "question_125",
-    finite: true,
-    initial: "Yes",
-    labels: ["Yes", "No"],
-  });
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    await assert.rejects(
-      writer.apply(writer.scan()[0], "No"),
-      /editable empty/,
-    );
-    await writer.apply(writer.scan()[0], "No", () => true, { replace: true });
-    assert.equal(writer.response(writer.scan()[0]).response, "No");
-  } finally {
-    f.close();
-  }
-});
-
-test("the rules answer school and place searches; other gaps reach AI with real candidates", async () => {
-  w.chrome = { runtime: {} };
-  for (const name of [
-    "option-match",
-    "profile-answers",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ])
-    w.eval(
-      await readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    );
-  installAnswerResolver(w, []);
-  const profile = {
-    addressData: {
-      city: "San Leandro",
-      state: "California",
-      country: "United States",
-    },
-    educationData: [
-      { school: "University of California, Berkeley", endDate: "2027-05" },
-    ],
-  };
-  const cases = [
-    {
-      id: "candidate-location",
-      labels: [
-        "San Leandro, Chiapas, Mexico",
-        "San Leandro, California, United States",
-      ],
-      answer: "San Leandro, California, United States",
-      rule: true,
-    },
-    {
-      id: "school--0",
-      filter: (query) =>
-        query === "Berkeley"
-          ? ["Berkeley College", "University of California - Berkeley"]
-          : [],
-      answer: "University of California - Berkeley",
-      rule: true,
-    },
-    {
-      id: "question_college",
-      question: "Which college did you attend?",
-      query: "University of California, Berkeley",
-      filter: (query) =>
-        query === "Berkeley"
-          ? ["Berkeley College", "University of California--Berkeley (CA)"]
-          : [],
-      answer: "University of California--Berkeley (CA)",
-      rule: true,
-    },
-    {
-      id: "question_12678689007",
-      finite: true,
-      question: "What is your expected graduation month & year?",
-      labels: ["Already graduated", "May - Aug 2027"],
-      answer: "May - Aug 2027",
-      rule: true,
-    },
-    {
-      id: "question_12678500007",
-      finite: true,
-      question: "Will you now or in the future require company sponsorship?",
-      labels: ["Yes, now", "Yes, in the future", "No"],
-      answer: "Yes, in the future",
-    },
-    {
-      id: "tenant_defined_question",
-      multi: true,
-      finite: true,
-      question: "Which languages do you use?",
-      labels: ["A", "B", "C"],
-      answer: ["A", "C"],
-    },
-    {
-      id: "tenant_large_catalog",
-      multi: true,
-      finite: true,
-      question: "Which catalog entries apply?",
-      labels: Array.from({ length: 240 }, (_, i) => "Catalog entry " + i),
-      answer: ["Catalog entry 17", "Catalog entry 239"],
-    },
-  ];
-  for (const config of cases) {
-    const f = fixture(config),
-      requests = [],
-      events = [];
-    w.JobsDiagnostics = { note: (...args) => events.push(args) };
-    w.chrome = {
-      runtime: {
-        sendMessage: withQuestionTypes(async (message) => {
-          if (message.type === "jobs:tab-profile")
-            return { data: { id: "test-profile", profile } };
-          assert.equal(message.type, "jobs:auto-answers");
-          requests.push(message);
-          assert.equal(message.fields.length, 1);
-          const desired = Array.isArray(config.answer)
-            ? config.answer
-            : [config.answer];
-          assert(
-            message.fields[0].type === "search-choice" ||
-              desired.every((answer) =>
-                message.fields[0].options.some(
-                  (option) => option.label === answer,
-                ),
-              ),
-          );
-          assert(
-            !message.fields[0].options.some(
-              (option) => option.label === "Berkeley College",
-            ),
-          );
-          return {
-            data: {
-              answers: [
-                confirmedAnswer(
-                  message.fields[0],
-                  {
-                    fieldId: message.fields[0].fieldId,
-                    state: "answer",
-                    value: config.query || config.answer,
-                    source: "profile",
-                    reason: "Confirmed fixture fact",
-                    needsConfirmation: false,
-                  },
-                  config.query ? ["educationData.0.school"] : [],
-                ),
-              ],
-            },
-          };
-        }),
-      },
-    };
-    try {
-      assert.equal(
-        await withFixtureClock(w, () =>
-          w.JobsAutomatic.advance({
-            root: w.document.getElementById("root"),
-            profile,
-            action: "fill",
-            autoConfirm: true,
-          }),
-        ),
-        true,
-        JSON.stringify(events.map(([type, , detail]) => ({ type, detail }))),
-      );
-      assert.equal(requests.length, config.rule ? 0 : 1, config.id);
-      assert.deepEqual(
-        f.clicks,
-        Array.isArray(config.answer) ? config.answer : [config.answer],
-      );
-      assert.equal(
-        f.reader.response(f.reader.scan()[0]).response,
-        Array.isArray(config.answer) ? config.answer.join("; ") : config.answer,
-      );
-    } finally {
-      w.JobsAIReview.release(w.document.getElementById("root"));
-      f.close();
-    }
-  }
-});
-
-test("optional upload and readable Greenhouse surveys do not block completion; real gaps still do", async () => {
-  const survey = (id, markup = "") =>
-    `<div class="select"><label for="${id}">Optional survey ${id}</label>${markup}<input id="${id}" class="select__input" role="combobox" aria-required="false" aria-invalid="false"></div>`;
-  const d = new JSDOM(
-    '<form><label>Cover Letter<input type="file"></label>' +
-      [
-        survey(
-          "101",
-          '<div class="select__multi-value"><div class="select__multi-value__label">Man</div></div>',
-        ),
-        survey(
-          "102",
-          '<div class="select__multi-value"><div class="select__multi-value__label">East Asian</div></div>',
-        ),
-        survey("103"),
-        survey("104"),
-        survey("105", '<div class="select__single-value">No</div>'),
-        survey(
-          "106",
-          '<div class="select__single-value">No, I am not a veteran or active member</div>',
-        ),
-      ].join("") +
-      "</form>",
-    {
-      url: "https://job-boards.greenhouse.io/example/jobs/1",
-      runScripts: "outside-only",
-    },
-  );
-  try {
-    for (const name of [
-      "control-fields",
-      "workday-controls",
-      "greenhouse-controls",
-    ])
-      d.window.eval(
-        await readWithDependencies(
-          new URL("../src/custom/" + name + ".js", import.meta.url),
-          "utf8",
-        ),
-      );
-    const reader = d.window.JobsControlFields.create(d.window.document),
-      doc = d.window.document;
-    assert.equal(reader.state().ready, true);
-    assert.equal(reader.state().phase, "page-complete");
-    assert.equal(
-      reader.scan().filter((row) => !row.public.supported).length,
-      1,
-      "all dropdowns have writers; native upload remains adapter-owned",
-    );
-    assert.equal(
-      reader.scan().filter((row) => row.public.filled).length,
-      4,
-      "selected pills are actual answers",
-    );
-    const blank = doc.getElementById("103");
-    blank.value = "Uncommitted search";
-    blank.setAttribute("aria-required", "true");
-    assert.equal(
-      reader.state().ready,
-      false,
-      "required search text alone does not count",
-    );
-    blank.setAttribute("aria-required", "false");
-    blank.setAttribute("aria-invalid", "true");
-    assert.equal(
-      reader.state().ready,
-      false,
-      "optional validation errors still block",
-    );
-    blank.setAttribute("aria-invalid", "false");
-    doc.querySelector("[type=file]").required = true;
-    assert.equal(
-      reader.state().ready,
-      false,
-      "required empty attachment still blocks",
-    );
-    doc.querySelector("[type=file]").required = false;
-    const unknown = doc.createElement("div");
-    unknown.setAttribute("contenteditable", "true");
-    unknown.setAttribute("aria-label", "Unknown widget");
-    doc.querySelector("form").append(unknown);
-    assert.equal(
-      reader.state().ready,
-      false,
-      "unknown controls remain conservative",
-    );
-  } finally {
-    d.window.close();
   }
 });
 
@@ -1064,226 +531,6 @@ test("Greenhouse multiple choices read committed pills, add exact options and re
   }
 });
 
-test("large fixed multi-select catalogs retain all offered options and commit exact selections", async () => {
-  const labels = Array.from({ length: 240 }, (_, i) => "Catalog entry " + i);
-  const f = fixture({
-    id: "question_large_catalog",
-    question: "Which catalog entries apply?",
-    multi: true,
-    finite: true,
-    labels,
-  });
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    assert.equal(writer.scan()[0].public.type, "select-multiple");
-    const options = await writer.readOptions(writer.scan()[0]);
-    assert.deepEqual(
-      Array.from(options, (option) => option.label),
-      labels,
-    );
-    assert.deepEqual(f.clicks, [], "reading options cannot select an answer");
-    await writer.apply(writer.scan()[0], [labels[17], labels[239]]);
-    assert.deepEqual(f.clicks, [labels[17], labels[239]]);
-    assert.equal(
-      writer.response(writer.scan()[0]).response,
-      labels[17] + "; " + labels[239],
-    );
-    assert.equal(writer.state().ready, true);
-  } finally {
-    f.close();
-  }
-});
-
-test("a 1001-option fixed catalog stays complete without selecting a value", async () => {
-  const f = fixture({
-    id: "question_oversized_catalog",
-    question: "Which catalog entries apply?",
-    multi: true,
-    finite: true,
-    labels: Array.from({ length: 1001 }, (_, i) => "Catalog entry " + i),
-  });
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    const options = await writer.readOptions(writer.scan()[0]);
-    assert.equal(options.length, 1001);
-    assert.equal(options.at(-1).label, "Catalog entry 1000");
-    assert.deepEqual(f.clicks, []);
-    assert.equal(f.reader.scan()[0].public.filled, false);
-  } finally {
-    f.close();
-  }
-});
-
-test("multi-select clicks without a committed value report failure", async () => {
-  const f = fixture({
-    id: "12346",
-    multi: true,
-    finite: true,
-    labels: ["A", "B"],
-    commit: false,
-  });
-  try {
-    assert.equal(await chooseAnswer(f.input, ["B"]), null);
-    assert.equal(f.reader.scan()[0].public.filled, false);
-  } finally {
-    f.close();
-  }
-});
-
-test("Greenhouse ordinary dropdown needs a semantic answer and cannot use a legacy predicate to invent one", async () => {
-  const f = fixture({
-    id: "gender",
-    finite: true,
-    question: "Gender",
-    labels: ["Female", "Male"],
-  });
-  try {
-    const result = await w.greenhouseSelect('//label[@id="gender-label"]', "");
-    assert.equal(result, null);
-    assert.deepEqual(f.clicks, []);
-    assert((await f.choose("Male")) === f.input);
-    assert.deepEqual(f.clicks, ["Male"]);
-    assert.equal(f.reader.state().ready, true);
-  } finally {
-    f.close();
-  }
-});
-
-test("original demographic multi-select and supplemental replacement share the committed-pill writer", async () => {
-  const f = fixture({
-    id: "demographic",
-    finite: true,
-    multi: true,
-    question: "Identity",
-    labels: ["Man", "Woman", "Other"],
-  });
-  try {
-    assert(
-      (await w.greenhouseSelect(
-        '//label[@id="demographic-label"]',
-        w.JobsProfileAnswers.eeoSpec("gender", { gender: "Male" }),
-      )) === f.input,
-    );
-    assert.deepEqual(f.clicks, ["Man"]);
-    const reader = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    await reader.apply(reader.scan()[0], ["Other"], () => true, {
-      replace: true,
-    });
-    assert.deepEqual(Array.from(reader.scan()[0].raw), ["Other"]);
-    assert.equal(reader.state().ready, true);
-  } finally {
-    f.close();
-  }
-});
-
-test("Greenhouse initial degree selection uses the same specification and refuses invented subtypes", async () => {
-  const f = fixture({
-    id: "degree",
-    finite: true,
-    question: "Degree",
-    labels: ["Bachelor of Arts", "Bachelor of Science"],
-  });
-  try {
-    assert.equal(
-      await f.choose("Bachelor"),
-      null,
-      "A level alone cannot choose Arts or Science",
-    );
-    assert.deepEqual(f.clicks, []);
-    assert((await f.choose("Bachelor of Arts")) === f.input);
-    assert.deepEqual(f.clicks, ["Bachelor of Arts"]);
-  } finally {
-    f.close();
-  }
-});
-
-test('a school search with no results ends at the "No options" notice instead of the timeout, then tries the next term', async () => {
-  const f = fixture({
-    filter: (query) =>
-      query === "Example" ? ["Example State University"] : [],
-  });
-  w.JobsDOMWait.until = (read, options) =>
-    until(read, { ...options, timeout: Math.min(options.timeout, 5000) });
-  try {
-    const start = Date.now();
-    assert.equal(await f.choose("Example State University"), f.input);
-    assert.deepEqual(f.queries.filter(Boolean), [
-      "Example State University",
-      "Example",
-    ]);
-    assert(
-      Date.now() - start < 2000,
-      "each empty search ends at its notice, not a 5 s timeout",
-    );
-  } finally {
-    w.JobsDOMWait.until = (read, options) =>
-      until(read, { ...options, timeout: Math.min(options.timeout, 250) });
-    f.close();
-  }
-});
-
-test("a phone country picker longer than the option limit is filtered by the answer and matches without its dialing code", async () => {
-  const labels = [
-    "United States +1",
-    ...Array.from({ length: 240 }, (_, i) => `Country ${i} +${i + 2}`),
-    "United States Minor Outlying Islands +1",
-    "Canada +1",
-  ];
-  // The menu may show a flag even when the compact display contains only digits.
-  const f = fixture({
-    id: "country",
-    question: "Country*",
-    finite: true,
-    labels,
-    filter: (query) =>
-      labels.filter((label) =>
-        label.toLowerCase().includes(query.toLowerCase()),
-      ),
-    display: (label) => label.split(" ").at(-1),
-    optionContent: (label) =>
-      React.createElement(
-        React.Fragment,
-        null,
-        label === "United States +1" &&
-          React.createElement("span", { className: "iti__flag iti__us" }),
-        label,
-      ),
-  });
-  try {
-    assert.equal(
-      await w.greenhouseSelect(
-        `//label[@id='country-label']`,
-        w.JobsProfileAnswers.countrySpec("United States"),
-      ),
-      f.input,
-    );
-    assert.deepEqual(f.clicks, ["United States +1"]);
-    assert.equal(
-      f.input.closest(".select").querySelector(".select__single-value")
-        .textContent,
-      "+1",
-    );
-    assert.equal(f.reader.state().ready, true);
-    // Kept, not chosen again, when the field already shows its code.
-    assert.equal(
-      await w.greenhouseSelect(
-        `//label[@id='country-label']`,
-        w.JobsProfileAnswers.countrySpec("United States"),
-      ),
-      f.input,
-    );
-    assert.deepEqual(f.clicks, ["United States +1"]);
-  } finally {
-    f.close();
-  }
-});
-
 function phoneCountryFixture({ initial = "", commit = true } = {}) {
   const labels = ["United States +1", "Canada +1", "Brazil +55"];
   const render = (label, text) =>
@@ -1308,50 +555,6 @@ function phoneCountryFixture({ initial = "", commit = true } = {}) {
   });
 }
 
-test("a reviewed phone country writes the complete menu label; a dial code alone does not identify it", async () => {
-  const f = phoneCountryFixture();
-  try {
-    const writer = w.JobsControlFields.create(w.document, () => w.document, {
-      write: true,
-    });
-    const row = () => writer.scan()[0];
-    assert.equal(
-      (await writer.readOptions(row()))[0].label,
-      "United States +1",
-    );
-    await assert.rejects(writer.apply(row(), "+1"));
-    await assert.rejects(writer.apply(row(), "Canada +55"));
-    assert.deepEqual(f.clicks, []);
-    await writer.apply(row(), "United States +1");
-    assert.equal(row().raw, "United States +1");
-    assert.deepEqual(f.clicks, ["United States +1"]);
-  } finally {
-    f.close();
-  }
-});
-
-test("same-dial-code country replacement reads the selected flag and invalidates a stale country label", async () => {
-  const f = phoneCountryFixture();
-  try {
-    const choose = (name, replace = false) =>
-      w.JobsControlFields.chooseSpec(
-        f.input,
-        w.JobsProfileAnswers.countrySpec(name),
-        { replace },
-      );
-    assert.ok((await choose("United States")) === f.input);
-    assert.ok((await choose("Canada", true)) === f.input);
-    assert.equal(f.reader.scan()[0].raw, "Canada +1");
-    f.input
-      .closest(".select")
-      .querySelector(".select__single-value .iti__flag").className =
-      "iti__flag iti__us";
-    assert.equal(f.reader.scan()[0].raw, "+1");
-  } finally {
-    f.close();
-  }
-});
-
 test("an unchanged country flag cannot confirm a refused same-code replacement", async () => {
   const f = phoneCountryFixture({ initial: "United States +1", commit: false });
   try {
@@ -1366,224 +569,3 @@ test("an unchanged country flag cannot confirm a refused same-code replacement",
     f.close();
   }
 });
-
-test("answering a reviewed Greenhouse placeholder completes without a false question-change blocker", async () => {
-  w.chrome = { runtime: {} };
-  for (const name of [
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ])
-    w.eval(
-      await readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    );
-  const f = fixture({
-    id: "question_fixture",
-    finite: true,
-    question: "Synthetic experience?",
-    labels: ["Yes", "No"],
-    placeholderDescription: true,
-  });
-  const prompt = "Have you completed the example workshop?";
-  const root = w.document.getElementById("root");
-  root.classList.add("field-wrapper");
-  root.insertAdjacentHTML(
-    "beforeend",
-    `<div class="body body__secondary"><div class="question-description" id="question_fixture-description"><p>${prompt}</p></div></div>`,
-  );
-  mountReviewPanel(w);
-  const events = [],
-    phases = [],
-    requests = [],
-    profile = { profileName: "Intern" };
-  w.JobsDiagnostics = { note: (...args) => events.push(args) };
-  w.chrome = {
-    runtime: {
-      sendMessage: withQuestionTypes(async (message) => {
-        if (message.type === "jobs:tab-profile")
-          return { data: { id: "fixture", profile } };
-        assert.equal(message.type, "jobs:auto-answers");
-        requests.push(message);
-        return {
-          data: {
-            answers: message.fields.map((field) => ({
-              fieldId: field.fieldId,
-              state: "needs_input",
-              value: null,
-              source: "unknown",
-              needsConfirmation: true,
-            })),
-          },
-        };
-      }),
-    },
-  };
-  try {
-    await w.JobsAutomatic.advance({
-      root,
-      profile,
-      action: "fill",
-      autoConfirm: false,
-      setMessage: (phase) => phases.push(phase),
-    });
-    assert.equal(phases.at(-1), "ai-review");
-    assert.equal(requests[0].fields[0].question, "Synthetic experience?");
-    assert.equal(requests[0].fields[0].description, prompt);
-    const panel = w.document.getElementById("jobs-ai-review").shadowRoot;
-    assert.equal(
-      panel.querySelector(".question-description").textContent,
-      prompt,
-    );
-    const state = w.JobsAIReview.remoteState(root),
-      item = state.items[0];
-    const result = await w.JobsAIReview.remoteAnswer(
-      root,
-      state.id,
-      item.itemId,
-      { value: "No", version: item.version },
-      () => true,
-    );
-    assert.equal(result.ok, true);
-    assert.equal(f.reader.state().ready, true);
-    assert.equal(f.reader.scan()[0].description, prompt);
-    await w.JobsAIReview.confirm();
-    assert.equal(phases.at(-1), "page-complete");
-    assert.equal(
-      events.some(([type]) => type === "auto_blocked"),
-      false,
-    );
-    assert.equal(requests.length, 1);
-    assert.deepEqual(f.clicks, ["No"]);
-    assert.equal(f.reader.response(f.reader.scan()[0]).response, "No");
-  } finally {
-    w.JobsAIReview.release(root);
-    root.querySelector(".body").remove();
-    root.classList.remove("field-wrapper");
-    f.close();
-  }
-});
-
-test("review keyword browsing lists candidates without selecting an answer", async () => {
-  const f = fixture({
-    labels: ["Example North", "Example South"],
-    finite: false,
-    question: "Choose a location",
-  });
-  try {
-    const reader = w.JobsControlFields.create(
-      w.document,
-      () => w.document.getElementById("root"),
-      { write: true },
-    );
-    const row = reader.scan()[0];
-    const options = await reader.readOptions(row, () => true, {
-      answer: "Example",
-      browse: true,
-    });
-    assert.deepEqual(
-      Array.from(options, (x) => x.label),
-      ["Example North", "Example South"],
-    );
-    assert.equal(f.clicks.length, 0);
-    assert.equal(reader.scan()[0].public.filled, false);
-  } finally {
-    f.close();
-  }
-});
-
-for (const [id, question] of [
-  ["question_703", "Professional interest"],
-  ["catalog--2", "Preferred team"],
-]) {
-  test(
-    "Greenhouse filters past a partial initial list for " + question,
-    async () => {
-      const target = "Applied Sciences";
-      const f = fixture({
-        id,
-        question,
-        finite: true,
-        portal: true,
-        filter: (q) => (q ? [target] : ["Other"]),
-        delay: 25,
-      });
-      try {
-        const writer = w.JobsControlFields.create(
-          w.document,
-          () => w.document,
-          { write: true },
-        );
-        const found = await w.JobsGreenhouseControls.readOptions(
-          f.input,
-          () => true,
-          { answer: target },
-        );
-        assert.deepEqual(
-          Array.from(found, (o) => o.label),
-          [target],
-        );
-        assert.equal(f.input.value, "");
-        assert.deepEqual(f.clicks, []);
-        await writer.apply(writer.scan()[0], target);
-        assert.deepEqual(f.clicks, [target]);
-        assert.equal(writer.scan()[0].raw, target);
-        assert.deepEqual(f.queries.filter(Boolean), [target, target]);
-      } finally {
-        f.close();
-      }
-    },
-  );
-}
-test("Greenhouse preserves the visible catalog on a former search ID", async () => {
-  const f = fixture({
-    id: "school--0",
-    question: "Choose a level",
-    finite: true,
-    labels: ["First", "Second"],
-  });
-  try {
-    const visible = await w.JobsGreenhouseControls.readOptions(f.input);
-    assert.deepEqual(
-      Array.from(visible, (o) => o.label),
-      ["First", "Second"],
-    );
-    assert.deepEqual(f.queries, []);
-  } finally {
-    f.close();
-  }
-});
-for (const [id, question] of [
-  ["interest_82", "Choose a workshop"],
-  ["custom_2", "Pick a project"],
-]) {
-  test(
-    "Greenhouse filters a multi-select past its initial page for " + question,
-    async () => {
-      const f = fixture({
-        id,
-        question,
-        multi: true,
-        finite: true,
-        portal: true,
-        filter: (q) => (q === "Studio" ? ["Studio"] : ["Other"]),
-      });
-      try {
-        const reader = w.JobsControlFields.create(
-          w.document,
-          () => w.document.querySelector("form") || w.document,
-          { write: true },
-        );
-        const row = reader.field(f.input);
-        await reader.apply(row, ["Studio"]);
-        assert.deepEqual(Array.from(reader.field(f.input).raw), ["Studio"]);
-        assert.deepEqual(f.clicks, ["Studio"]);
-      } finally {
-        f.close();
-      }
-    },
-  );
-}

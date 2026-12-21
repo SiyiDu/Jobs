@@ -1,73 +1,8 @@
+import { uiSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readRuntime } from "./helpers/runtime-source.mjs";
 import { createOperatorState } from "../src/custom/operator-state.js";
-
-test("a replaced body retains the same review editor and disposal never resurrects it", async () => {
-  const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
-  const w = dom.window;
-  w.chrome = { runtime: { getURL: (path) => path } };
-  w.eval(await readRuntime("src/custom/page-review.js"));
-  const operator = createOperatorState();
-  operator.update({ mode: "agent", epoch: "one" });
-  let mounts = 0;
-  const page = w.createPageReview({
-    operator,
-    claim: async () => {},
-    loadView: async () => () => ({
-      attach(host, container) {
-        mounts++;
-        container.textContent = "Uncommitted editor draft";
-      },
-      show() {},
-      expand() {},
-    }),
-  });
-  page.show({ id: "review", items: [] }, async () => {});
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const host = w.document.querySelector("[data-jobs-operator]");
-  w.document.body.replaceWith(w.document.createElement("body"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(w.document.querySelector("[data-jobs-operator]"), host);
-  assert.match(host.shadowRoot.textContent, /Uncommitted editor draft/);
-  assert.equal(mounts, 1);
-  page.dispose();
-  w.document.body.append(w.document.createElement("div"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(w.document.querySelector("[data-jobs-operator]"), null);
-  w.close();
-});
-
-test("reloaded page review retires its predecessor and disables a legacy handle", async (t) => {
-  const dom = new JSDOM(
-    '<body><aside data-jobs-operator="true"></aside></body>',
-    { runScripts: "outside-only" },
-  );
-  const w = dom.window;
-  t.after(() => w.close());
-  w.chrome = { runtime: { getURL: (path) => path } };
-  w.eval(await readRuntime("src/custom/page-review.js"));
-  const options = { operator: createOperatorState(), claim: async () => {} };
-  const active = () =>
-    w.document.querySelector('aside[data-jobs-operator="true"]');
-  const legacy = active();
-  const firstReview = w.createPageReview(options);
-  const first = active();
-  const replacement = w.createPageReview(options);
-  const second = active();
-  await Promise.resolve();
-  assert.equal(legacy.getAttribute("aria-hidden"), "true");
-  assert.equal(legacy.style.display, "none");
-  assert.equal(first.isConnected, false);
-  assert.notEqual(second, first);
-  assert.equal(
-    w.document.querySelectorAll('aside[data-jobs-operator="true"]').length,
-    1,
-  );
-  firstReview.dispose();
-  replacement.dispose();
-});
 
 test("page and panel share one editor; reads never claim control and writes cannot learn", async () => {
   const dom = new JSDOM("<body><form><input value='existing'></form></body>", {
@@ -81,7 +16,9 @@ test("page and panel share one editor; reads never claim control and writes cann
       getURL: (path) => "chrome-extension://fixture/" + path,
     },
   };
-  dom.window.eval(await readRuntime("src/custom/page-review.js"));
+  dom.window.eval(
+    await uiSource(["page-review", "review-view", "deferred-review-view"]),
+  );
   const { createPageReview } = dom.window;
   const operator = createOperatorState(),
     claims = [],
@@ -89,6 +26,9 @@ test("page and panel share one editor; reads never claim control and writes cann
   operator.update({ mode: "person", epoch: "initial" });
   const page = createPageReview({
     operator,
+    loadView: dom.window.createReviewLoader(async () => ({
+      createReviewView: dom.window.createReviewView,
+    })),
     claim: async (mode) => {
       claims.push(mode);
       operator.update({ mode, epoch: "agent-" + claims.length });

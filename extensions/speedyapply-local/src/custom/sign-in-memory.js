@@ -1,4 +1,9 @@
-import { icimsPasswordPage, signInScope } from "./sign-in-scope.js";
+import { registrationRoute } from "./successfactors-entry.js";
+import {
+  icimsPasswordPage,
+  signInPlatform,
+  signInScope,
+} from "./sign-in-scope.js";
 import { clearSignInAttempts } from "./application-run.js";
 import {
   accountRunKey,
@@ -58,9 +63,20 @@ export function createSignInMemory({ local, session, context }) {
   };
   async function act(sender, action, options = {}) {
     await migrate();
-    const current = await context(sender),
-      accountUrl = current.accountSource || sender.url,
-      scope = signInScope(accountUrl);
+    const current = await context(sender);
+    let accountUrl = current.accountSource || sender.url;
+    if (
+      options.registrationUrl &&
+      !current.accountSource &&
+      signInPlatform(sender.url) === "successfactors" &&
+      !signInScope(sender.url) &&
+      new URL(sender.url).pathname === "/career"
+    ) {
+      accountUrl =
+        registrationRoute(new URL(sender.url), options.registrationUrl) ||
+        sender.url;
+    }
+    const scope = signInScope(accountUrl);
     const key =
       scope && current.profileId
         ? prefix + JSON.stringify([current.profileId, scope])
@@ -140,8 +156,7 @@ export function createSignInMemory({ local, session, context }) {
       action === "reset" ||
       action === "pressed" ||
       (action === "claim" &&
-        (["login", "signup", "register"].includes(options.automatic) ||
-          (options.automatic === "entry" && !saved.provider))) ||
+        ["login", "signup", "register"].includes(options.automatic)) ||
       (action === "submitted" && options.mode === "default");
     if (
       usesDefault &&
@@ -175,10 +190,16 @@ export function createSignInMemory({ local, session, context }) {
         return { ok: false };
     }
     if (action === "claim") {
+      if (
+        options.afterVerification &&
+        (options.automatic !== "login" ||
+          !scope?.startsWith("workday:") ||
+          mode !== "default")
+      )
+        return { ok: false };
       const allowed =
         options.automatic === "entry"
-          ? saved.provider === "email" ||
-            (!saved.provider && !!key && !!current.email && mode !== "own")
+          ? saved.provider === "email"
           : options.automatic === "switch"
             ? mode !== "unknown"
             : options.automatic === "signup"
@@ -232,7 +253,7 @@ export function createSignInMemory({ local, session, context }) {
     if (action === "provider") {
       if (
         !key ||
-        !["email", "google", "linkedin"].includes(options.provider) ||
+        !["email", "google", "linkedin", "apple"].includes(options.provider) ||
         at < (saved.providerAt || 0)
       )
         return { ok: false };
@@ -259,6 +280,20 @@ export function createSignInMemory({ local, session, context }) {
         latest.actor.epoch !== options.actorEpoch)
     )
       return { ok: false };
+    if (
+      scope?.startsWith("workday:") &&
+      ((action === "pressed" && options.automatic === "register") ||
+        (action === "submitted" &&
+          options.kind === "create-account" &&
+          options.mode === "default"))
+    ) {
+      // The account step and its verification notice can be different documents.
+      change.next.registrationMail = {
+        at,
+        profileId: current.profileId,
+        version,
+      };
+    }
     if (remember) {
       next.revision = (saved.revision || 0) + 1;
       await local.set({ [key]: next });

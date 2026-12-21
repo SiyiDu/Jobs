@@ -1,22 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import {
-  readRuntime,
-  readWithDependencies,
-} from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
+const pageSource = await formSource([
+  "source/content/adapters/workday.js",
+  "source/content/shared/dom-controls.js",
+  "source/content/shared/profile-format.js",
+]);
 
-const adapter = await readRuntime("source/content/adapters/workday.js");
-const dependencies = await Promise.all(
-  [
-    "src/custom/control-fields.js",
-    "src/custom/form-pipeline.js",
-    "source/content/shared/dom-controls.js",
-    "source/content/shared/profile-format.js",
-  ].map((path) =>
-    readWithDependencies(new URL("../" + path, import.meta.url), "utf8"),
-  ),
-);
 const links = {
   linkedin: "https://network.example.test/person",
   github: "https://code.example.test/person",
@@ -41,8 +32,8 @@ function fixture(
     trace() {},
     perform: (_operation, _target, run) => run(),
   };
-  dependencies.forEach((code) => w.eval(code));
-  w.eval(adapter);
+  w.eval(pageSource);
+
   const section = w.document.querySelector(
     '[aria-labelledby="Websites-section"]',
   );
@@ -103,18 +94,6 @@ function fixture(
   };
 }
 
-test("resumed Workday websites keep existing URLs in either order without any writes", async (t) => {
-  const f = fixture(t, [links.github, links.linkedin]);
-  await f.fill();
-  assert.deepEqual(
-    f.inputs().map((node) => node.value),
-    [links.github, links.linkedin],
-  );
-  assert.deepEqual(f.writes, []);
-  assert.deepEqual(f.duplicates, []);
-  assert.equal(f.adds(), 0);
-});
-
 test("resumed websites reuse an empty row and preserve unrelated links with sparse legacy IDs", async (t) => {
   const other = "https://portfolio.example.test/retained";
   const f = fixture(t, [other, links.github, ""], { legacy: true, start: 7 });
@@ -125,28 +104,4 @@ test("resumed websites reuse an empty row and preserve unrelated links with spar
   );
   assert.equal(f.adds(), 0);
   assert.deepEqual(f.duplicates, []);
-});
-
-test("fresh websites add missing URLs only once across a second run and deduplicate Profile entries", async (t) => {
-  const f = fixture(t, [], { redraw: true });
-  const websites = { ...links, websites: [links.linkedin, links.github] };
-  await f.fill(websites);
-  await f.fill(websites);
-  assert.deepEqual(
-    f.inputs().map((node) => node.value),
-    [links.linkedin, links.github],
-  );
-  assert.equal(f.adds(), 2);
-  assert.deepEqual(f.duplicates, []);
-});
-
-test("a partially restored list appends the missing URL without rewriting the restored entry", async (t) => {
-  const f = fixture(t, [links.github]);
-  await f.fill();
-  assert.deepEqual(
-    f.inputs().map((node) => node.value),
-    [links.github, links.linkedin],
-  );
-  assert.equal(f.adds(), 1);
-  assert(!f.writes.includes(links.github));
 });

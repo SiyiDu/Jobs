@@ -3,7 +3,16 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 
 // A step is a live form instance, not a selector that resolves once. Back/Next
 // can mount another instance of the same form without reloading the document.
-export function jobsWatchSteps(platform, run, context, onError) {
+export function jobsWatchSteps(
+  platform,
+  run,
+  context,
+  onError,
+  {
+    findRoot = () => JobsPlatformConfig.root(document, platform),
+    onAbsent = undefined,
+  } = {},
+) {
   let root = null,
     revision = 0,
     stopped = false;
@@ -19,12 +28,21 @@ export function jobsWatchSteps(platform, run, context, onError) {
     if (stopped || context?.isInvalid) return;
     const next = JobsPlatformConfig.confirmation(document, platform)
       ? null
-      : JobsPlatformConfig.root(document, platform);
+      : findRoot();
     if (next === root) return;
+    // A new form can also be the site's response to a completed click.
+    // Never start a second submit run from that redraw.
+    if (root && JobsAutomatic.state?.(root)?.navigation === "submit") {
+      stop();
+      return;
+    }
     if (root) JobsAutomatic.release(root);
     root = next;
     const ownRevision = ++revision;
-    if (!next) return;
+    if (!next) {
+      onAbsent?.();
+      return;
+    }
     const current = () =>
       !stopped &&
       !context?.isInvalid &&

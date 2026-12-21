@@ -11,11 +11,18 @@ export const greenhouseEpicForm =
   'form:has(.questions input[name="questions.first_name"]):has(input[name="questions.last_name"]):has(input[name="questions.email"]):has(' +
   epicSubmit +
   ")";
-export const greenhouseHostedRoot = `${greenhouseStandaloneRoot},${greenhouseEpicForm}`;
+export const ixlForm =
+  '#job-application-mount-point form.job-application-form:has(input[name="first_name"]):has(input[name="email"]):has(button.jaf__submit[type="submit"])';
+export const greenhouseHostedRoot = [
+  greenhouseStandaloneRoot,
+  greenhouseEpicForm,
+  ixlForm,
+].join(",");
 export const greenhouseHostedSubmit = [
   `${nativeForm} .submit_button_container button[type="submit"]`,
   `${typeaheadForm} button[type="submit"]`,
   `${greenhouseEpicForm} ${epicSubmit}`,
+  ixlForm + ' button.jaf__submit[type="submit"]',
 ].join(",");
 
 // A posting hint lets the worker look in the top document. A branded
@@ -31,6 +38,35 @@ export function greenhouseCareerPostingHint(url) {
     !/(^|\.)greenhouse\.io$/.test(page.hostname) &&
     ids.length === 1 &&
     /^\d+$/.test(ids[0])
+  );
+}
+
+export function isGreenhouseHostedRedirect(value) {
+  if (!greenhouseCareerPostingHint(value)) return false;
+  const { origin, pathname } = new URL(value);
+  return (
+    /^https:\/\/(?:www\.)?rubrik\.com$/.test(origin) &&
+    /^\/company\/careers\/departments\/thank-you\/?$/.test(pathname)
+  );
+}
+
+export function ixlCareerPage(value, apply = false) {
+  if (!greenhouseCareerPostingHint(value)) return false;
+  const page = new URL(value);
+  return (
+    ["https://www.ixl.com", "https://ixl.com"].includes(page.origin) &&
+    page.pathname.replace(/\/$/, "") ===
+      (apply ? "/company/careers/apply" : "/company/careers")
+  );
+}
+
+export function ixlApplyLink(source, target) {
+  if (!ixlCareerPage(source) || !ixlCareerPage(target, true)) return false;
+  const from = new URL(source),
+    to = new URL(target);
+  return (
+    from.origin === to.origin &&
+    from.searchParams.get("gh_jid") === to.searchParams.get("gh_jid")
   );
 }
 
@@ -52,7 +88,7 @@ export function greenhouseEpicPosting(value) {
 export const greenhouseResumeInput =
   'input[type="file"][name="resume"],input[type="file"][name="file.resume"]';
 export function greenhousePastedResume(form) {
-  if (!form?.matches(typeaheadForm)) return false;
+  if (!form?.matches(typeaheadForm) && !form?.matches(ixlForm)) return false;
   const pasted = /** @type {HTMLTextAreaElement | null} */ (
     form.querySelector('textarea[name="resume_text"]')
   );
@@ -136,6 +172,147 @@ export const greenhouseHostedFeatures = {
     // label's state lets the shared reader also honor native and ARIA requiredness.
     if (label) return { required: !!label.querySelector(".required") };
   },
+};
+
+export const ixlFeatures = {
+  discover(scope) {
+    return [...scope.querySelectorAll("gmpx-place-picker.lf__place-picker")];
+  },
+  placeholder: (option) => option.index === 0 && option.value === "--",
+  skip: (node) => !!node.closest(".fufg__hidden-input"),
+  fileField(node, ctx) {
+    if (!node.matches('input.fuf__input[type="file"]')) return;
+    const label = node.labels?.[0];
+    return {
+      visibleUpload: !!label && ctx.visible(label),
+      value: node.files?.length ? "[attached]" : "",
+      readable: true,
+      supported: false,
+    };
+  },
+};
+
+const ixlLocationField = (picker) =>
+  picker.parentElement?.querySelector(
+    '.location-field input[type="hidden"][name="location"]',
+  );
+const ixlLocationReads = new WeakMap();
+function ixlLocationSnapshot(picker) {
+  const field = ixlLocationField(picker),
+    form = field?.form;
+  const text = picker.shadowRoot
+    ?.querySelector("input.pac-target-input")
+    ?.value.trim();
+  if (
+    !text ||
+    !picker.shadowRoot?.querySelector("button.search-button:disabled")
+  )
+    return null;
+  const latitude = form?.querySelector(
+    'input[type="hidden"][name="latitude"]',
+  )?.value;
+  const longitude = form?.querySelector(
+    'input[type="hidden"][name="longitude"]',
+  )?.value;
+  return latitude && longitude
+    ? { field, text, latitude, longitude, url: picker.ownerDocument.URL }
+    : null;
+}
+function sameIxlLocation(a, b) {
+  return (
+    !!a &&
+    !!b &&
+    a.field === b.field &&
+    a.text === b.text &&
+    a.latitude === b.latitude &&
+    a.longitude === b.longitude &&
+    a.url === b.url
+  );
+}
+function notifyIxlLocation(picker) {
+  picker.dispatchEvent(
+    new picker.ownerDocument.defaultView.Event("jobs:control-readback", {
+      bubbles: true,
+    }),
+  );
+}
+function watchIxlLocation(picker) {
+  let state = ixlLocationReads.get(picker);
+  if (state) return state;
+  state = { editing: false, pending: null, verifiedLocation: null };
+  ixlLocationReads.set(picker, state);
+  const invalidate = (editing) => {
+    const wasConfirmed = !!state.verifiedLocation;
+    state.editing = editing;
+    state.pending = state.verifiedLocation = null;
+    if (wasConfirmed) notifyIxlLocation(picker);
+  };
+  picker.addEventListener("input", () => invalidate(true), true);
+  picker.addEventListener("gmpx-placechange", () => {
+    invalidate(false);
+    queueMicrotask(() => void refreshIxlLocation(picker));
+  });
+  queueMicrotask(() => {
+    if (!state.pending && !state.verifiedLocation)
+      void refreshIxlLocation(picker);
+  });
+  return state;
+}
+async function refreshIxlLocation(picker, { canProceed = () => true } = {}) {
+  const state = watchIxlLocation(picker),
+    snapshot = ixlLocationSnapshot(picker);
+  if (!picker.isConnected || !snapshot || state.editing || !canProceed())
+    return;
+  state.pending = snapshot;
+  let confirmed = false;
+  try {
+    confirmed =
+      (await chrome.runtime.sendMessage({ type: "jobs:greenhouse-ixl-location" }))
+        ?.locationVerified === true;
+  } catch {
+    // An unavailable worker gives no evidence that IXL accepted the address.
+  }
+  if (state.pending !== snapshot) return;
+  state.pending = null;
+  if (
+    !picker.isConnected ||
+    !canProceed() ||
+    !sameIxlLocation(ixlLocationSnapshot(picker), snapshot)
+  )
+    return;
+  const previous = state.verifiedLocation;
+  state.verifiedLocation = confirmed ? snapshot : null;
+  if (confirmed ? !sameIxlLocation(previous, snapshot) : !!previous)
+    notifyIxlLocation(picker);
+}
+
+export const ixlPlacePicker = {
+  isControl: (node) =>
+    node.localName === "gmpx-place-picker" &&
+    node.matches(".lf__place-picker") &&
+    ixlCareerPage(node.ownerDocument.URL, true) &&
+    !!node.closest(ixlForm),
+  describe(node) {
+    const input = ixlLocationField(node);
+    const { verifiedLocation, editing } = watchIxlLocation(node);
+    const snapshot = ixlLocationSnapshot(node);
+    return {
+      type: "combobox",
+      question: input?.labels?.[0]?.textContent.trim() || "Your Location",
+      value: editing
+        ? ""
+        : input?.value.trim() ||
+          (sameIxlLocation(snapshot, verifiedLocation)
+            ? verifiedLocation.text
+            : ""),
+      required: input?.getAttribute("aria-required") === "true",
+      requiredKnown: !!input,
+      readable: !!input,
+      supported: false,
+      invalid: input?.getAttribute("aria-invalid") === "true",
+    };
+  },
+  refresh: refreshIxlLocation,
 };
 
 // The phone controls share a field-group but each has its own label. Radio

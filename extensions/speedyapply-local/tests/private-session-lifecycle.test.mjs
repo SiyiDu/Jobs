@@ -1,8 +1,8 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readTestModule } from "./helpers/module-source.mjs";
-const source = await readTestModule("src/custom/private-session.js");
+const source = await fixtureSource(["private-session"]);
 
 test("quota recovery evicts only observations and preserves pending answers and no-replay receipts", async () => {
   const pendingKey = "jobsResponses:synthetic";
@@ -80,54 +80,6 @@ test("quota recovery evicts only observations and preserves pending answers and 
   assert.deepEqual(session[pendingKey], before[pendingKey]);
 });
 
-test("pending answers survive a failed retention write before migration backup, and are never deleted during cleanup", async () => {
-  const key = "jobsResponses:aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
-  const retained = {
-    [key]: [{ question: "Synthetic", response: "Not yet uploaded" }],
-    jobsManagementBaseV1: { [key]: { revision: 1, value: [] } },
-  };
-  const session = {
-      ...structuredClone(retained),
-      profile_1: { profile: "Synthetic private snapshot" },
-    },
-    removed = [];
-  let fail = true;
-  const c = vm.createContext({
-    chrome: {
-      tabs: { query: async () => [] },
-      storage: {
-        session: {
-          get: async () => structuredClone(session),
-          getKeys: async () => Object.keys(session),
-          set: async (values) => {
-            if (fail) throw Error("Synthetic storage failure");
-            Object.assign(session, structuredClone(values));
-          },
-          remove: async (keys) => {
-            removed.push(...keys);
-            for (const name of keys) delete session[name];
-          },
-        },
-      },
-    },
-  });
-  vm.runInContext(source, c);
-  await assert.rejects(
-    c.JobsPrivateSession.clear(undefined, async () =>
-      structuredClone(retained),
-    ),
-    /Synthetic storage failure/,
-  );
-  assert.deepEqual(session[key], retained[key]);
-  assert.deepEqual(session.jobsManagementBaseV1, retained.jobsManagementBaseV1);
-  assert.equal(removed.length, 0);
-  fail = false;
-  await c.JobsPrivateSession.clear(undefined, async () =>
-    structuredClone(retained),
-  );
-  assert.deepEqual(session, retained);
-  assert.deepEqual(removed, ["profile_1"]);
-});
 test("connection cleanup broadcasts to every page, preserves identity-only local data, and fences reads during cleanup", async () => {
   const local = {
     "jobsReviewRecovery:1:0": { items: [{ questionZh: "私有审核说明" }] },

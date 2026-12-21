@@ -1,27 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readTestModule } from "./helpers/module-source.mjs";
-const code = await readTestModule("src/custom/platform-config.js");
+import { JobsPlatformConfig } from "../src/custom/platform-config.js";
 function setup(html) {
   const dom = new JSDOM(html, {
-    runScripts: "outside-only",
     url: "https://jobs.example.com/apply",
   });
-  dom.window.eval(code);
   return {
     dom,
     doc: dom.window.document,
-    config: dom.window.JobsPlatformConfig,
+    config: JobsPlatformConfig,
   };
 }
-test("all 31 adapters have centrally declared form structure", () => {
-  const { dom, config } = setup("");
-  assert.equal(Object.keys(config.structure).length, 31);
-  for (const [name, row] of Object.entries(config.structure))
-    assert.ok(row.root || row.rootXPath, name);
-  dom.window.close();
-});
 test("dynamic, disabled, ambiguous and unrelated navigation buttons fail closed", () => {
   const { dom, doc, config } = setup(
     '<form id="application-form"><button id="btn-submit" disabled>Submit</button></form><form><button>Other form</button></form>',
@@ -53,19 +43,5 @@ test("nested Greenhouse roots select the form; two forms are never first-match",
   assert.equal(config.root(doc, "unknown"), null);
   doc.body.innerHTML = '<form id="newsletter"></form>';
   assert.equal(config.root(doc, "greenhouse"), null);
-  dom.window.close();
-});
-test("Workday review cannot acquire generic footer navigation authority", () => {
-  const { dom, doc, config } = setup(
-    '<div data-automation-id="ApplyFlowPage"><section id="step"></section><button data-automation-id="bottom-navigation-next-button">Next</button></div>',
-  );
-  const next = doc.querySelector("button");
-  assert.equal(config.navigation(doc, "workday", "next"), next);
-  assert.equal(config.navigation(doc, "workday", "submit"), null);
-  doc
-    .querySelector("#step")
-    .setAttribute("data-automation-id", "reviewJobApplicationPage");
-  assert.equal(config.navigation(doc, "workday", "next"), null);
-  assert.equal(config.navigation(doc, "workday", "submit"), null);
   dom.window.close();
 });

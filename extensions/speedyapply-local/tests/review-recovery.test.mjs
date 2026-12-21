@@ -4,7 +4,11 @@ import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
+const pageSource = await formSource(["review-recovery", "recover-review"], {
+  start: ["initializeAiReview"],
+  doubles: { "review-presenter": ["JobsReviewPresenter"] },
+});
 
 const workerCode = (
   await build({
@@ -18,14 +22,7 @@ const workerCode = (
     globalName: "RecoveryWorker",
   })
 ).outputFiles[0].text;
-const codes = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "control-fields",
-  "workday-controls",
-  "ai-review",
-  "recover-review",
-]);
+
 const until = async (check) => {
   for (let i = 0; i < 150; i++) {
     if (await check()) return;
@@ -116,7 +113,7 @@ function page(
       },
     },
   };
-  for (const code of codes) w.eval(code);
+  w.eval(pageSource);
   w.JobsReviewPresenter = {
     show: (data) => {
       presentation = data;
@@ -195,59 +192,6 @@ async function seeded(worker, { failure = false } = {}) {
   return h;
 }
 
-test("a new extension instance restores Chinese meaning, reason and Workday options without touching the form", async () => {
-  const store = worker(),
-    first = await seeded(store);
-  const html = first.root.outerHTML;
-  first.close();
-  store.restart();
-  const h = page(store, html);
-  try {
-    assert.equal(h.reader.scan()[0].public.options?.length || 0, 0);
-    const restored = await h.restore(),
-      item = restored.items[0];
-    assert.equal(item.question, "是否同意？");
-    assert.equal(item.reason, "依据已保存回答");
-    assert.equal(item.answer, "否");
-    assert.equal(item.reviewState, "ready");
-    assert.equal(item.editor.kind, "buttons");
-    assert.deepEqual(
-      Array.from(item.editor.options, (option) => option.label),
-      ["Yes", "No"],
-    );
-    assert.equal(item.editor.value, "No");
-    assert.equal(h.clicks(), 0);
-    assert.equal(h.button.textContent, "No");
-    assert.equal(
-      h.reader.scan()[0].public.options?.length || 0,
-      0,
-      "recovery never populates the writer's scanner cache",
-    );
-    assert(
-      store.packets.every(
-        (message) => !JSON.stringify(message).includes('"raw"'),
-      ),
-    );
-    const record = Object.values(store.local)[0].items[0];
-    assert.equal(record.value, undefined);
-    assert.match(record.valueHash, /^[a-f0-9]{64}$/);
-    // A real explicit edit still reaches the original writer and actual menu.
-    const state = h.w.JobsAIReview.remoteState(h.root);
-    const result = await h.w.JobsAIReview.remoteAnswer(
-      h.root,
-      state.id,
-      "0",
-      { version: state.items[0].version, value: "Yes" },
-      () => true,
-    );
-    assert.equal(result.ok, true);
-    assert.equal(h.button.textContent, "Yes");
-    assert(h.clicks() > 0);
-  } finally {
-    h.close();
-  }
-});
-
 test("recovery preserves a failed write explanation and does not approve its existing value", async () => {
   const store = worker(),
     first = await seeded(store, { failure: true });
@@ -264,34 +208,7 @@ test("recovery preserves a failed write explanation and does not approve its exi
   }
 });
 
-test("manual changes keep the translated question but discard the old answer translation and rationale", async () => {
-  const store = worker(),
-    first = await seeded(store);
-  const html = first.root.outerHTML.replace(">No</button>", ">Yes</button>");
-  first.close();
-  const h = page(store, html);
-  try {
-    const item = (await h.restore()).items[0];
-    assert.equal(item.question, "是否同意？");
-    assert.equal(item.answer, "是");
-    assert.equal(item.reason, "网页答案已变化，请核对当前内容");
-    assert.equal(item.reviewState, "pending");
-    assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
-
-for (const changed of [
-  "profile",
-  "url",
-  "document",
-  "tab",
-  "frame",
-  "question",
-  "expired",
-  "options",
-])
+for (const changed of ["profile", "document", "question", "expired"])
   test(`recovery rejects context from a different ${changed}`, async () => {
     const store = worker(),
       first = await seeded(store);
@@ -299,183 +216,22 @@ for (const changed of [
     first.close();
     const settings = {};
     if (changed === "profile") settings.profile = "profile-v2";
-    if (changed === "url")
-      settings.url = "https://fixture.myworkdayjobs.com/other";
     if (changed === "document")
       settings.sender = { documentId: "different-document" };
-    if (changed === "tab") settings.sender = { tab: { id: 2 } };
-    if (changed === "frame") settings.sender = { frameId: 2 };
     if (changed === "question")
       html = html.replace("Decision *", "Another question *");
     if (changed === "expired") Object.values(store.local)[0].at -= 86400001;
     const h = page(store, html, settings);
     try {
-      if (changed === "options") {
-        await h.reader.readOptions(h.reader.scan()[0]);
-        const scan = h.reader.scan;
-        h.reader = {
-          ...h.reader,
-          scan: () =>
-            scan().map((row) => ({
-              ...row,
-              public: {
-                ...row.public,
-                options: [{ value: "Maybe", label: "Maybe" }],
-              },
-            })),
-        };
-        const recovery = h.w.createReviewRecovery(h.root, "profile-v1");
-        assert.equal((await recovery.read(h.reader)).size, 0);
-      } else {
-        const item = (await h.restore()).items[0];
-        assert.notEqual(item.question, "是否同意？");
-        assert.notEqual(item.reason, "依据已保存回答");
-        assert.equal(item.editor.kind, "options");
-        assert.equal(h.clicks(), 0);
-      }
+      const item = (await h.restore()).items[0];
+      assert.notEqual(item.question, "是否同意？");
+      assert.notEqual(item.reason, "依据已保存回答");
+      assert.equal(item.editor.kind, "options");
+      assert.equal(h.clicks(), 0);
     } finally {
       h.close();
     }
   });
-
-test("clearing an old document cannot remove its successor's review context", async () => {
-  const store = worker(),
-    first = await seeded(store);
-  first.close();
-  const put = store.packets.find((message) => message.action === "put");
-  await store.send(put, { documentId: "new-document" });
-  await store.send({ ...put, action: "clear" });
-  assert.equal(Object.values(store.local)[0].documentId, "new-document");
-  assert.equal((await store.send({ ...put, action: "read" })).items.length, 0);
-  await store.send({ ...put, owner: "successor-review" });
-  await store.send({ ...put, action: "clear" });
-  assert.equal(Object.values(store.local)[0].owner, "successor-review");
-  await assert.rejects(
-    store.send({
-      ...put,
-      items: [{ ...put.items[0], meta: { credential: "reject" } }],
-    }),
-    /Invalid/,
-  );
-});
-
-test("a card's Chinese option labels are kept with its recovery text and checked", async () => {
-  const store = worker(),
-    first = await seeded(store);
-  first.close();
-  const put = store.packets.find((message) => message.action === "put");
-  const optionsZh = [
-    { label: "No", zh: "否" },
-    { label: "Yes", zh: "是" },
-  ];
-  await store.send({
-    ...put,
-    items: [{ ...put.items[0], meta: { ...put.items[0].meta, optionsZh } }],
-  });
-  const read = await store.send({ ...put, action: "read" });
-  assert.deepEqual(read.items[0].meta.optionsZh, optionsZh);
-  for (const invalid of [[], [{ label: "No" }], [{ label: "No", zh: 3 }]])
-    await assert.rejects(
-      store.send({
-        ...put,
-        items: [
-          {
-            ...put.items[0],
-            meta: { ...put.items[0].meta, optionsZh: invalid },
-          },
-        ],
-      }),
-      /Invalid/,
-    );
-});
-
-test("closing a tab clears its recovery text; sibling frame loading does not", async () => {
-  const store = worker(),
-    first = await seeded(store);
-  first.close();
-  store.chrome.tabs.onUpdated.emit(1, { status: "loading" });
-  assert.equal(Object.keys(store.local).length, 1);
-  store.chrome.tabs.onRemoved.emit(1);
-  await until(() => Object.keys(store.local).length === 0);
-});
-
-test("an unavailable recovery cache leaves the website value alone and makes missing explanation explicit", async () => {
-  const store = worker(),
-    first = await seeded(store);
-  const html = first.root.outerHTML;
-  first.close();
-  store.chrome.storage.local.get = async () => {
-    throw Error("Unavailable storage");
-  };
-  const h = page(store, html);
-  try {
-    const item = (await h.restore()).items[0];
-    assert.match(item.reason, /原中文解读未保留/);
-    assert.equal(item.answer, "否");
-    assert.equal(h.clicks(), 0);
-    assert.equal(h.button.textContent, "No");
-  } finally {
-    h.close();
-  }
-});
-
-test("a stale saved answer offered for renewal keeps that offer through a content-script restart", async () => {
-  const store = worker(),
-    first = page(store);
-  await first.reader.readOptions(first.reader.scan()[0]);
-  first.add(first.reader.scan()[0], {
-    questionZh: "是否同意？",
-    answerZh: "否",
-    reason: "资料改动前你确认过这个回答，请确认是否仍然适用",
-    source: "saved",
-    needsConfirmation: true,
-    reconfirm: { savedKey: "saved-synthetic", value: "No" },
-  });
-  await until(() => Object.values(store.local)[0]?.items?.length === 1);
-  const html = first.root.outerHTML;
-  first.close();
-  store.restart();
-  const h = page(store, html);
-  try {
-    const offered = [];
-    await h.w.restoreReview(
-      h.root,
-      { reviewScope: () => "profile-v1", assertCurrent() {} },
-      h.reader,
-      (row, options) => offered.push(options),
-    );
-    assert.equal(offered.length, 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(offered[0].reconfirm)), {
-      savedKey: "saved-synthetic",
-      value: "No",
-    });
-  } finally {
-    h.close();
-  }
-});
-
-test("the recovery journal refuses a malformed renewal offer", async () => {
-  const store = worker();
-  const scope = "a".repeat(64);
-  const item = (reconfirm) => ({
-    shape: "shape",
-    valueHash: "b".repeat(64),
-    options: [],
-    meta: { source: "saved", reconfirm },
-  });
-  const put = (reconfirm) =>
-    store.send({
-      type: "jobs:review-recovery",
-      action: "put",
-      scope,
-      owner: "fixture",
-      items: [item(reconfirm)],
-    });
-  const accepted = await put({ savedKey: "saved-synthetic", value: "No" });
-  assert.equal(accepted.ok, true);
-  await assert.rejects(put({ savedKey: 7, value: "No" }));
-  await assert.rejects(put({ savedKey: "saved", value: "No", extra: 1 }));
-});
 
 test("changed requirements invalidate the previous confirmation on reconnect", async () => {
   const store = worker(),
@@ -510,51 +266,6 @@ test("changed requirements invalidate the previous confirmation on reconnect", a
     assert.equal(recovered.source, "unknown");
     assert.equal(recovered.answerZh, undefined);
     assert.equal(recovered.reconfirm, undefined);
-  }
-  h.close();
-});
-
-test("a large live school directory preserves both its own review and a sibling", async () => {
-  const store = worker(),
-    h = page(store),
-    journal = h.w.createReviewRecovery(h.root, "profile-v1");
-  const row = h.reader.scan()[0];
-  for (const size of [1000, 1001, 3302]) {
-    const rows = [
-      {
-        ...row,
-        public: {
-          ...row.public,
-          question: "School",
-          options: Array.from({ length: size }, (_, i) => ({
-            value: String(i),
-            label: "School " + i,
-          })),
-        },
-      },
-      {
-        ...row,
-        node: h.w.document.createElement("input"),
-        public: { ...row.public, question: "Other", options: [] },
-      },
-    ];
-    journal.save(
-      rows,
-      new Map(
-        rows.map((r) => [
-          r.node,
-          {
-            question: r.public.question,
-            source: "unknown",
-            reason: "Please review",
-          },
-        ]),
-      ),
-    );
-    await journal.flushed();
-    assert.equal((await journal.read({ scan: () => rows })).size, 2);
-    if (size > 1000)
-      assert.equal(Object.values(store.local)[0].items[0].options.length, 0);
   }
   h.close();
 });

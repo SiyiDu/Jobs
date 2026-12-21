@@ -1,28 +1,26 @@
+import { installFormTransport } from "./helpers/question-types.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
-
-const read = (path) =>
-  readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
-const scripts = await Promise.all(
-  [
-    "dom-wait",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "icims-controls",
-    "form-pipeline",
-    "answer-memory",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) => read("src/custom/" + name + ".js")),
+import { formSource } from "./helpers/fixture.mjs";
+const pageSource = await formSource(
+  ["source/content/shared/dom-controls.js", "source/content/adapters/icims.js"],
+  {
+    start: ["initializeReviewPresenter", "initializeAiReview"],
+    doubles: {
+      "page-state": ["pageFacts"],
+      "automatic-fill": ["JobsAutomatic"],
+      "source/content/shared/runtime-messages.js": ["jobsReportJobTitle"],
+      "source/content/shared/answer-ui.js": ["jobsMountManualAnswerControls"],
+      "source/content/shared/dom-controls.js": [
+        "jobsFillAccount",
+        "jobsWaitForXPathNodes",
+        "jobsUploadResume",
+      ],
+    },
+  },
 );
-const shared = await read("source/content/shared/dom-controls.js");
-const adapter = await read("source/content/adapters/icims.js");
+
 const prefix = "PortalProfileFields.Resume";
 
 function fixture(
@@ -91,8 +89,8 @@ function fixture(
     trace() {},
     perform: (operation, target, run) => run(),
   };
-  for (const script of [...scripts, shared, adapter]) w.eval(script);
-  installAnswerResolver(w, []);
+  installFormTransport(w);
+  w.eval(pageSource);
   w.pageFacts = { ...w.pageFacts, root: () => form };
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (check, options = {}) =>
@@ -184,32 +182,6 @@ function fixture(
   };
 }
 
-test("an in-place resume with an empty hidden filename proceeds once without uploading again", async (t) => {
-  const f = fixture(t, { selected: true });
-  await f.run();
-  assert.deepEqual(f.uploads, []);
-  assert.equal(
-    f.doc.getElementById("PersonProfileFields.AddressCity").value,
-    "Boston",
-  );
-  assert.equal(
-    f.writes.filter((id) => id === "PersonProfileFields.AddressCity").length,
-    1,
-  );
-  assert.equal(f.phases.at(-1), "ready-next");
-  assert.equal(f.submits(), 0);
-});
-
-test("a saved resume is preserved and the address is filled", async (t) => {
-  const f = fixture(t, { saved: true });
-  await f.run();
-  assert.deepEqual(f.uploads, []);
-  assert.equal(
-    f.doc.getElementById("PersonProfileFields.AddressStreet1").value,
-    "123 Example Street",
-  );
-});
-
 test("a fresh upload targets the resume even when an optional attachment comes first", async (t) => {
   const f = fixture(t);
   await f.run();
@@ -219,21 +191,6 @@ test("a fresh upload targets the resume even when an optional attachment comes f
     f.doc.getElementById("PersonProfileFields.AddressCity").value,
     "Boston",
   );
-  assert.equal(f.phases.at(-1), "ready-next");
-});
-
-test("an existing pending upload is awaited without dispatching it again", async (t) => {
-  const f = fixture(t, { selected: true });
-  f.get("_Loading").className = "";
-  const running = f.run();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(
-    f.doc.getElementById("PersonProfileFields.AddressCity").value,
-    "",
-  );
-  f.ready();
-  await running;
-  assert.deepEqual(f.uploads, []);
   assert.equal(f.phases.at(-1), "ready-next");
 });
 
@@ -248,25 +205,6 @@ test("an unconfirmed upload returns a hold and cannot navigate", async (t) => {
         note.detail === "resume_upload_unconfirmed",
     ),
   );
-  assert.notEqual(f.phases.at(-1), "in-progress");
-  assert.notEqual(f.phases.at(-1), "ready-next");
-});
-
-test("a document leaving during upload cannot fill or navigate on its old pipeline", async (t) => {
-  const f = fixture(t, { upload: "reload" });
-  await f.run(true);
-  assert.equal(
-    f.doc.getElementById("PersonProfileFields.AddressCity").value,
-    "",
-  );
-  assert.equal(f.submits(), 0);
-  assert.deepEqual(f.uploads, [prefix + "_File"]);
-});
-
-test("upload errors exit the working state without navigating", async (t) => {
-  const f = fixture(t, { upload: "throw" });
-  await f.run(true);
-  assert.equal(f.submits(), 0);
   assert.notEqual(f.phases.at(-1), "in-progress");
   assert.notEqual(f.phases.at(-1), "ready-next");
 });

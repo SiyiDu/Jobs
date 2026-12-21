@@ -7,7 +7,7 @@ import { verifyBrowser } from "./verify-browser.mjs";
 
 await verifyBrowser("ui-side-panel", { width: 380, height: 900 }, verifyPanel);
 
-async function verifyPanel({ page, stage, buildId, output, errors }) {
+async function verifyPanel({ page, stage, output, errors }) {
   await page.addInitScript(() => {
     const listeners = new Set();
     const tabs = new Set();
@@ -54,6 +54,10 @@ async function verifyPanel({ page, stage, buildId, output, errors }) {
           removeListener: (fn) => listeners.delete(fn),
         },
         async sendMessage(message) {
+          if (message.type === "jobs:gmail")
+            return message.action === "connect"
+              ? { address: "a***@example.test" }
+              : {};
           if (message.type === "jobs:popup-profile") {
             if (message.action === "select") kind = message.kind;
             return {
@@ -199,9 +203,12 @@ async function verifyPanel({ page, stage, buildId, output, errors }) {
   await page.getByRole("button", { name: "改为全职" }).click();
   await page.getByRole("button", { name: "改为实习" }).press("Space");
   await page.getByRole("button", { name: "改为全职" }).waitFor();
+  const shortcut = page.getByRole("button", { name: "N/A", exact: true });
+  assert.equal(await shortcut.count(), 1, "only the blank free-text editor");
   await page
     .getByRole("textbox", { name: "你希望参与哪类项目？" })
     .fill("I would like to work on developer tools.");
+  assert.equal(await shortcut.count(), 0, "protect unsent drafts");
   await page.getByRole("button", { name: "确认并进入下一页" }).click();
   await page.getByText("请检查后点下一步或提交", { exact: true }).waitFor();
   const commands = await page.evaluate(() => fixture.commands);
@@ -228,6 +235,14 @@ async function verifyPanel({ page, stage, buildId, output, errors }) {
       fullPage: true,
     });
   }
+  await shortcut.click();
+  await shortcut.waitFor({ state: "hidden" });
+  const answers = await page.evaluate(() => fixture.commands);
+  assert.equal(answers.length, 1);
+  const [quick] = answers;
+  assert.equal(quick.action, "answer");
+  assert.equal(quick.itemId, "0");
+  assert.deepEqual(quick.payload, { value: "N/A", version: 1 });
   // The tools menu keeps its three groups inside the narrow panel.
   for (const width of [320, 380]) {
     await page.setViewportSize({ width, height: 900 });
@@ -273,6 +288,18 @@ async function verifyPanel({ page, stage, buildId, output, errors }) {
   const opened = await page.evaluate(() => fixture.opened);
   assert.equal(opened.length, 1);
   assert.match(opened[0][0], /^https:\/\/[^/]+\/#\/settings\/flow$/);
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "邮箱验证" }).click();
+  const gmail = page.getByRole("dialog");
+  await gmail.getByRole("button", { name: "连接 Gmail" }).click();
+  await gmail.getByText("已连接 · a***@example.test").waitFor();
+  await page.screenshot({ path: path.join(output, "gmail-320.png") });
+  await gmail.getByRole("button", { name: "断开连接" }).click();
+  await gmail.getByText("未连接 Gmail").waitFor();
+  await gmail.getByRole("button", { name: "连接 Gmail" }).focus();
+  await page.keyboard.press("Escape");
+  await gmail.waitFor({ state: "detached" });
   const style = await page.locator("#jobs-ai-review").evaluate((host) => {
     const button = host.shadowRoot.querySelector("#confirm");
     return {
@@ -289,15 +316,16 @@ async function verifyPanel({ page, stage, buildId, output, errors }) {
     path.join(output, "verification.json"),
     JSON.stringify(
       {
-        buildId,
         widths: [320, 380, 520],
         style,
         checks: [
           "HeroUI packaged surface",
           "Profile switching by pointer and keyboard",
           "draft flushed before confirm",
+          "N/A for blank text only, respecting unsent edits",
           "tab switch clears review",
           "responsive no horizontal overflow",
+          "Gmail settings, masked connection and disconnect on the narrow panel",
           "tools menu groups fit the panel and the flow entry opens website settings",
         ],
         nativeSidePanelChromeUI: "not exercised",

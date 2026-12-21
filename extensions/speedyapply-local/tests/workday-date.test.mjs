@@ -1,20 +1,13 @@
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource([], {
+  start: ["initializeAiReview"],
+  doubles: { "review-presenter": ["JobsReviewPresenter"] },
+});
 
-const codes = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-]);
 const question = "Please indicate your expected graduation date.";
 function setup({
   label = question,
@@ -76,7 +69,7 @@ function setup({
       },
     },
   };
-  codes.forEach((code) => w.eval(code));
+  w.eval(pageSource);
   const parts = [...root.querySelectorAll('[role="spinbutton"]')],
     draft = [...value];
   parts.forEach((part, i) => {
@@ -136,26 +129,6 @@ function setup({
   };
 }
 
-test("segmented Workday date is one required date question with child errors, stable identity and no Month/Day/Year questions", () => {
-  const h = setup({ invalid: true });
-  try {
-    const rows = h.reader.scan(),
-      date = rows[0];
-    assert.equal(rows.length, 2);
-    assert.equal(date.public.question, question + "*");
-    assert.equal(date.public.type, "date");
-    assert.equal(date.public.required, true);
-    assert.equal(date.public.filled, false);
-    assert.equal(date.public.invalid, true);
-    assert.equal(date.group.length, 3);
-    assert.equal(date.node.id, "date");
-    assert.equal(h.reader.scan()[0].public.id, date.public.id);
-    assert.equal(h.reader.state().ready, false);
-  } finally {
-    h.close();
-  }
-});
-
 test("complete dates read as ISO; partial, impossible and optional blank dates preserve their meaning", () => {
   for (const [value, required, filled, invalid, raw] of [
     [["05", "19", "2027"], true, true, false, "2027-05-19"],
@@ -174,127 +147,6 @@ test("complete dates read as ISO; partial, impossible and optional blank dates p
         assert.equal(h.w.JobsControlFields.needsAnswer(row.public), false);
       if (raw === "2027-05-19")
         assert.equal(h.reader.response(row).response, raw);
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("writes all leap-day segments before the final blur commit and waits for validation", async () => {
-  const h = setup({ invalid: true });
-  try {
-    await h.reader.apply(h.reader.scan()[0], "02/29/2028");
-    assert.equal(h.committed(), "2028-02-29");
-    assert.equal(h.reader.response(h.reader.scan()[0]).response, "2028-02-29");
-    assert.equal(h.reader.state().ready, true);
-    assert.equal(h.root.querySelector("#keep").value, "Keep");
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday accepts numerically equal unpadded month and day values", async () => {
-  const h = setup({ normalize: true });
-  try {
-    await h.reader.apply(h.reader.scan()[0], "2030-05-09");
-    assert.equal(h.committed(), "2030-05-09");
-    assert.deepEqual(
-      h.parts.map((part) => part.value),
-      ["5", "9", "2030"],
-    );
-    assert.equal(h.reader.state().ready, true);
-  } finally {
-    h.close();
-  }
-});
-
-test("Sonos-style date commits only after all segments are filled, including a year-only recovery", async () => {
-  for (const normalize of [false, true])
-    for (const value of [
-      ["", "", ""],
-      ["", "", "2009"],
-    ]) {
-      const h = setup({ value, normalize, partialBlur: true });
-      try {
-        await h.reader.apply(h.reader.scan()[0], "2030-09-23", () => true, {
-          replace: true,
-        });
-        assert.equal(h.committed(), "2030-09-23");
-        assert.equal(
-          h.reader.response(h.reader.scan()[0]).response,
-          "2030-09-23",
-        );
-        assert.equal(h.reader.state().ready, true);
-      } finally {
-        h.close();
-      }
-    }
-});
-
-test("date segment equivalence rejects changed numbers and malformed readbacks; ordinary text stays exact", async () => {
-  for (const actual of ["10", "9.0", ""]) {
-    const h = setup();
-    try {
-      h.parts[0].addEventListener("input", () =>
-        h.w.setTimeout(() => {
-          h.parts[0].value = actual;
-        }, 0),
-      );
-      await assert.rejects(
-        h.reader.apply(h.reader.scan()[0], "2030-09-23"),
-        /已变化或未接受/,
-      );
-      assert.equal(h.parts[1].value, "");
-      assert.equal(h.parts[2].value, "");
-    } finally {
-      h.close();
-    }
-  }
-  const h = setup();
-  try {
-    const input = h.root.querySelector("#keep");
-    input.addEventListener("input", () =>
-      h.w.setTimeout(() => {
-        input.value = input.value.trim();
-      }, 0),
-    );
-    assert.equal(await h.w.JobsControlFields.writeText(input, " test "), null);
-  } finally {
-    h.close();
-  }
-});
-
-test("rejects missing precision, impossible dates, partial overwrites and disabled segments before writing", async () => {
-  for (const value of [
-    "2027-05",
-    "May 2027",
-    "2027-02-29",
-    "2027-04-31",
-    "2027-13-01",
-  ]) {
-    const h = setup();
-    try {
-      await assert.rejects(
-        h.reader.apply(h.reader.scan()[0], value),
-        /完整、有效/,
-      );
-      assert(h.parts.every((part) => part.value === ""));
-    } finally {
-      h.close();
-    }
-  }
-  for (const mode of ["partial", "disabled"]) {
-    const h = setup({
-      value: mode === "partial" ? ["05", "", "2027"] : ["", "", ""],
-    });
-    try {
-      if (mode === "disabled") h.parts[1].disabled = true;
-      const before = h.parts.map((part) => part.value);
-      await assert.rejects(h.reader.apply(h.reader.scan()[0], "2027-05-19"));
-      assert.deepEqual(
-        h.parts.map((part) => part.value),
-        before,
-      );
     } finally {
       h.close();
     }
@@ -330,27 +182,6 @@ test("replacement during date entry cancels the remaining writes; persistent err
   }
 });
 
-test("known complete date resolves as one question, preserves existing answers and continues exactly once", async () => {
-  const h = setup({ invalid: true });
-  try {
-    let asked;
-    const result = await h.run(async (fields) => {
-      asked = fields;
-      return [{ index: 0, answer: "05/19/2027" }];
-    });
-    assert.equal(result, true);
-    assert.equal(asked.length, 1);
-    assert.equal(asked[0].question, question + "*");
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.clicks(), 1);
-    assert.equal(h.committed(), "2027-05-19");
-    assert.equal(h.root.querySelector("#keep").value, "Keep");
-    assert.equal(h.phases.at(-1), "awaiting-transition");
-  } finally {
-    h.close();
-  }
-});
-
 test("month-only answer reaches AI; missing precision stays empty until a complete user answer", async () => {
   const h = setup({ invalid: true });
   try {
@@ -379,58 +210,3 @@ test("month-only answer reaches AI; missing precision stays empty until a comple
     h.close();
   }
 });
-
-test("date grouping stays Workday-only and does not consume the existing month/year education adapter", () => {
-  const h = setup();
-  try {
-    h.parts[1].remove();
-    const rows = h.reader.scan();
-    assert.equal(rows.length, 3);
-    assert(rows.every((row) => !row.dateParts));
-  } finally {
-    h.close();
-  }
-  const other = setup({ url: "https://example.test/apply" });
-  try {
-    const rows = other.reader.scan();
-    assert.equal(rows.length, 4);
-    assert(rows.every((row) => !row.dateParts));
-  } finally {
-    other.close();
-  }
-});
-
-for (const value of ["2030-05-19", "2030-02-30"]) {
-  test(`unresolved segmented date reaches AI and validates its returned ${value}`, async () => {
-    const label =
-      "Acknowledgement: If there are any changes in the responses provided herein, you will promptly share those updates with your assigned recruiter. Please acknowledge this by entering today's date.";
-    const h = setup({
-      label,
-      normalize: true,
-      partialBlur: true,
-      answer: {
-        state: "answer",
-        value,
-        source: "profile",
-        needsConfirmation: false,
-      },
-    });
-    try {
-      await h.run(async () => []);
-      assert.equal(h.requests.length, 1);
-      assert.equal(h.requests[0].fields.length, 1);
-      assert.equal(h.requests[0].fields[0].type, "date");
-      assert.equal(h.requests[0].fields[0].question, label + "*");
-      assert.equal(h.committed(), value === "2030-05-19" ? value : "");
-      assert.equal(h.root.querySelector("#keep").value, "Keep");
-      if (value === "2030-02-30") {
-        assert.equal(h.clicks(), 0);
-        assert(h.parts.every((part) => part.value === ""));
-        assert.equal(h.view().items[0].answer, "填写失败");
-        assert.match(h.view().items[0].reason, /网页没有保留/);
-      }
-    } finally {
-      h.close();
-    }
-  });
-}

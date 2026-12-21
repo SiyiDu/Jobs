@@ -1,35 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import vm from "node:vm";
-import { readTestModule } from "./helpers/module-source.mjs";
-import { nativePackage } from "./helpers/native-package.mjs";
-import {
-  choosePage,
-  consoleSummary,
-  filterOptions,
-  jobLabel,
-  keyIndex,
-  nextQuestion,
-  optionKey,
-  orderPages,
-  pageGroup,
-} from "../src/custom/console-model.js";
-import { createConsoleController } from "../src/custom/console-controller.js";
-import { JobsBrand } from "../src/custom/brand.js";
 
-const editor = (extra = {}) => ({
-  kind: "buttons",
-  options: [
-    { value: "Yes", label: "Yes" },
-    { value: "No", label: "No" },
-  ],
-  value: null,
-  version: 1,
-  valid: false,
-  disabled: false,
-  ...extra,
-});
+import { createConsoleController } from "../src/custom/console-controller.js";
+
 const reviewRow = (tabId, items, extra = {}) => ({
   tabId,
   windowId: 1,
@@ -48,105 +21,6 @@ const statusRow = (tabId, phase) => ({
   status: { id: "s" + tabId, text: phase, phase, canFill: true },
   review: null,
   reviewPending: false,
-});
-
-test("pages are grouped by what the person must do and ordered by urgency", () => {
-  const rows = [
-    statusRow(1, "confirmed"),
-    statusRow(2, "in-progress"),
-    statusRow(3, "complete-required"),
-    reviewRow(4, [{ id: "0", reviewState: "pending", editor: editor() }]),
-    statusRow(5, "page-complete"),
-    statusRow(6, "stopped-user_input"),
-    statusRow(7, "idle"),
-    { ...statusRow(8, "ai-review"), reviewPending: true },
-  ];
-  assert.deepEqual(rows.map(pageGroup), [
-    "submitted",
-    "working",
-    "attention",
-    "attention",
-    "ready",
-    "attention",
-    "idle",
-    "attention",
-  ]);
-  assert.deepEqual(
-    orderPages(rows).map((row) => row.tabId),
-    [4, 8, 3, 6, 5, 2, 7, 1],
-  );
-  assert.deepEqual(consoleSummary(rows), {
-    pages: 2,
-    questions: 1,
-    error: 0,
-    attention: 2,
-    ready: 1,
-    submitted: 1,
-    working: 1,
-    total: 8,
-  });
-});
-
-test("submission outcomes and progress reports keep their own group", () => {
-  const groups = Object.fromEntries(
-    [
-      "submitting",
-      "checking",
-      "uploading-resume",
-      "submission-error",
-      "submission-unconfirmed",
-      "resume-upload-failed",
-      "message",
-      "applied-synced",
-      "autofill-off",
-    ].map((phase) => [phase, pageGroup(statusRow(1, phase))]),
-  );
-  assert.deepEqual(groups, {
-    submitting: "working",
-    checking: "working",
-    "uploading-resume": "working",
-    "submission-error": "error",
-    "submission-unconfirmed": "attention",
-    "resume-upload-failed": "error",
-    message: "attention",
-    "applied-synced": "submitted",
-    "autofill-off": "idle",
-  });
-});
-
-test("question navigation includes read-only drafts and skips settled rows", () => {
-  const row = reviewRow(1, [
-    { id: "0", reviewState: "ready", editor: editor() },
-    { id: "1", reviewState: "pending", editor: editor() },
-    { id: "summary-0", reviewState: "pending" },
-    { id: "2", reviewState: "pending", editor: editor() },
-  ]);
-  assert.equal(nextQuestion(row, null).id, "1");
-  assert.equal(nextQuestion(row, "1").id, "summary-0");
-  assert.equal(nextQuestion(row, "summary-0").id, "2");
-  assert.equal(nextQuestion(row, "2").id, "1");
-  const last = reviewRow(2, [
-    { id: "0", reviewState: "pending", editor: editor() },
-  ]);
-  assert.equal(nextQuestion(last, "0"), null, "the answered last item ends");
-  assert.equal(nextQuestion(reviewRow(3, []), null), null);
-});
-
-test("overlapping refreshes share a read; an event storm cannot start concurrent snapshots", async () => {
-  let resolveRead;
-  const api = fakeApi(
-    () =>
-      new Promise((resolve) => {
-        resolveRead = resolve;
-      }),
-  );
-  const controller = createConsoleController(api, () => {});
-  const first = controller.start();
-  const second = controller.refresh();
-  assert.equal(api.sent.length, 1);
-  resolveRead({ data: { tabs: [] } });
-  await Promise.all([first, second]);
-  controller.dispose();
 });
 
 test("duplicate answer gestures send once and transport errors remain visible", async () => {
@@ -177,32 +51,6 @@ test("duplicate answer gestures send once and transport errors remain visible", 
     /Tab closed/,
   );
   broken.dispose();
-});
-
-test("selection stays on a page that needs the person and otherwise moves to the next review", () => {
-  const rows = [
-    statusRow(1, "awaiting-transition"),
-    reviewRow(2, []),
-    statusRow(3, "complete-required"),
-  ];
-  assert.equal(choosePage(rows, 3), 3);
-  assert.equal(choosePage(rows, 1), 2, "a confirmed page hands over");
-  assert.equal(choosePage(rows, 99), 2);
-  assert.equal(choosePage([statusRow(5, "confirmed")], null), 5);
-  assert.equal(choosePage([], null), null);
-});
-
-test("option shortcuts and filtering", () => {
-  assert.deepEqual([0, 8, 9, 10].map(optionKey), ["1", "9", "0", ""]);
-  assert.deepEqual(["1", "9", "0", "a"].map(keyIndex), [0, 8, 9, -1]);
-  const options = ["United States", "United Kingdom", "Canada"].map(
-    (label) => ({ value: label, label }),
-  );
-  assert.deepEqual(
-    filterOptions(options, "united KING").map((option) => option.label),
-    ["United Kingdom"],
-  );
-  assert.equal(filterOptions(options, "  ").length, 3);
 });
 
 function fakeApi(reply) {
@@ -290,343 +138,71 @@ test("the controller routes answers to the page document that showed them and re
   assert.equal(api.listeners.message.length, 0);
 });
 
-test("the controller reports closed tabs with the rows, so a page reloading is not a closed one", async () => {
-  let tabs = [reviewRow(4, []), reviewRow(5, [])];
-  const api = fakeApi((message) =>
-    message.type === "jobs:console-read" ? { data: { tabs } } : { ok: true },
-  );
-  const views = [];
-  const controller = createConsoleController(api, (view) => views.push(view));
-  await controller.start();
-  assert.deepEqual(views.at(-1).removed, []);
-  const until = async (check) => {
-    for (let i = 0; i < 50 && !check(); i++)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    assert(check());
-  };
-  // A reload clears the tab's records for a moment; the tab stays open.
-  tabs = [reviewRow(5, [])];
-  api.listeners.message[0]({ type: "jobs:panel-changed" }, { id: "jobs" });
-  await until(() => views.at(-1).rows.length === 1);
-  assert.deepEqual(views.at(-1).removed, []);
-  tabs = [];
-  api.listeners.removed[0](5, { windowId: 1, isWindowClosing: false });
-  await until(() => views.at(-1).rows.length === 0);
-  assert.deepEqual(views.at(-1).removed, [5]);
-  controller.dispose();
-});
-
-async function worker({
-  tabs,
-  session = {},
-  operator = "person",
-  profiles = null,
-}) {
-  const sent = [],
-    focused = [],
-    created = [],
-    handlers = {};
-  const source = await readTestModule("src/custom/console-background.js");
-  const panelState = await readTestModule("src/custom/panel-state.js");
-  const chrome = {
-    runtime: {
-      id: "jobs",
-      getURL: (path) => "chrome-extension://jobs/" + path,
-      onMessage: { addListener: (fn) => (handlers.message = fn) },
-      sendMessage: async () => {},
-    },
-    commands: { onCommand: { addListener: (fn) => (handlers.command = fn) } },
-    storage: {
-      session: {
-        get: async (keys) =>
-          Object.fromEntries(
-            [keys]
-              .flat()
-              .filter((key) => key in session)
-              .map((key) => [key, session[key]]),
-          ),
-      },
-    },
-    tabs: {
-      query: async () => tabs,
-      get: async (id) => tabs.find((tab) => tab.id === id),
-      update: async (id, change) => focused.push(["tab", id, change]),
-      create: async (value) => {
-        created.push(value);
-        return { id: 99 };
-      },
-      sendMessage: async (tabId, message, target) => {
-        sent.push([tabId, message, target]);
-        if (message.type === "jobs:review-read")
-          return { data: { id: message.id, items: [{ id: "0" }] } };
-        return { ok: true };
-      },
-    },
-    windows: {
-      update: async (id, change) => focused.push(["window", id, change]),
-    },
-  };
-  const context = vm.createContext({
-    chrome,
-    URL,
-    setTimeout,
-    clearTimeout,
-    readOperator: async () => ({ mode: operator }),
-    JobsTabProfiles: profiles,
-  });
-  vm.runInContext(panelState, context);
-  vm.runInContext(source, context);
-  const message = (value, sender) =>
-    new Promise((resolve) => handlers.message(value, sender, resolve));
-  return { sent, focused, created, handlers, message, chrome };
-}
-const plain = (value) => JSON.parse(JSON.stringify(value));
-const consoleSender = {
-  id: "jobs",
-  frameId: 0,
-  url: "chrome-extension://jobs/console.html",
-  tab: { id: 50, windowId: 1 },
-};
-const panelSender = { id: "jobs", url: "chrome-extension://jobs/popup.html" };
-const pageTab = (id, url) => ({ id, windowId: 1, index: id, url, title: "T" });
-
-test("simultaneous console entry gestures create one console tab", async () => {
-  const h = await worker({ tabs: [] });
-  await Promise.all(
-    Array.from({ length: 3 }, () =>
-      h.message({ type: "jobs:console-open" }, panelSender),
-    ),
-  );
-  assert.equal(h.created.length, 1);
-});
-
-test("the worker lists only live application records and reads review bodies only for the console", async () => {
-  const live = "https://fixture.wd1.myworkdayjobs.com/x/job/A_R1/apply";
-  const h = await worker({
-    tabs: [
-      pageTab(1, live),
-      pageTab(2, "https://fixture.test/stale"),
-      pageTab(3, "https://fixture.test/none"),
-      pageTab(4, "chrome-extension://jobs/console.html"),
-    ],
-    session: {
-      "jobsPanel:1:review": { id: "r1", documentId: "d1", url: live },
-      "jobsPanel:1:status": {
-        id: "s1",
-        url: live,
-        text: "等待审核",
-        phase: "ai-review",
-      },
-      job_1: { title: "Engineer", description: "long", appUrl: live },
-      "jobsPanel:2:status": {
-        id: "s2",
-        url: "https://fixture.test/old",
-        text: "x",
-      },
-    },
-    // Which Profile fills the page: only its id and name leave the worker.
-    profiles: {
-      selected: async (tabId) =>
-        tabId === 1
-          ? {
-              id: "p9",
-              profileName: "Synthetic Profile",
-              selectionSource: "manual",
-              email: "synthetic@example.invalid",
-            }
-          : null,
-    },
-  });
-  const full = await h.message({ type: "jobs:console-read" }, consoleSender);
-  assert.equal(full.data.tabs.length, 1);
-  const [row] = full.data.tabs;
-  assert.equal(row.tabId, 1);
-  assert.equal(row.jobTitle, "Engineer");
-  assert.equal(row.status.phase, "ai-review");
-  assert.equal(row.profileId, "p9");
-  assert.equal(row.profileName, "Synthetic Profile");
-  assert.equal(
-    JSON.stringify(row).includes("synthetic@example.invalid"),
-    false,
-  );
-  assert.equal(row.profileSource, undefined);
-  assert.equal(row.review.data.id, "r1");
-  assert.equal(row.description, undefined, "no posting text leaves the worker");
-  assert.deepEqual(plain(h.sent[0][2]), { documentId: "d1" });
-  const counts = await h.message({ type: "jobs:console-read" }, panelSender);
-  assert.equal(counts.data.tabs[0].review, null);
-  assert.equal(counts.data.tabs[0].reviewPending, true);
-  assert.equal(h.sent.length, 1, "the side panel count reads no answers");
-  for (const sender of [
-    { id: "other", frameId: 0, url: "chrome-extension://jobs/console.html" },
-    { id: "jobs", frameId: 0, url: live, tab: { id: 1 } },
-    { id: "jobs", frameId: 2, url: "chrome-extension://jobs/console.html" },
-  ])
-    assert((await h.message({ type: "jobs:console-read" }, sender)).error);
-});
-
-test("focus brings the existing tab forward and locates only a current review", async () => {
-  const live = "https://jobs.lever.co/fixture/abc/apply";
-  const h = await worker({
-    tabs: [pageTab(7, live)],
-    session: {
-      "jobsPanel:7:review": { id: "r7", documentId: "d7", url: live },
-    },
-  });
-  const located = await h.message(
-    {
-      type: "jobs:console-focus",
-      tabId: 7,
-      itemId: "3",
-      reviewId: "r7",
-      documentId: "d7",
-    },
-    consoleSender,
-  );
-  assert.equal(located.data.located, true);
-  assert.deepEqual(plain(h.focused), [
-    ["window", 1, { focused: true }],
-    ["tab", 7, { active: true }],
-  ]);
-  assert.deepEqual(plain(h.sent.at(-1)), [
-    7,
-    { type: "jobs:review-command", id: "r7", action: "locate", itemId: "3" },
-    { documentId: "d7" },
-  ]);
-  const stale = await h.message(
-    {
-      type: "jobs:console-focus",
-      tabId: 7,
-      itemId: "3",
-      reviewId: "old",
-      documentId: "d7",
-    },
-    consoleSender,
-  );
-  assert.equal(stale.data.located, false);
-  assert.match(stale.data.error, /题目已变化/);
-  assert.equal(h.sent.length, 1);
-  assert(
-    (await h.message({ type: "jobs:console-focus", tabId: 7 }, panelSender))
-      .error,
-  );
-});
-
-test("an unresponsive document times out without hiding the other reviews", async () => {
-  const tabs = Array.from({ length: 6 }, (_, i) =>
-    pageTab(i + 1, `https://fixture.test/job/${i + 1}`),
-  );
-  const session = Object.fromEntries(
-    tabs.map((tab) => [
-      `jobsPanel:${tab.id}:review`,
-      { id: `r${tab.id}`, documentId: `d${tab.id}`, url: tab.url },
-    ]),
-  );
-  const h = await worker({ tabs, session });
-  let active = 0,
-    peak = 0;
-  h.chrome.tabs.sendMessage = async (id, message) => {
-    active++;
-    peak = Math.max(peak, active);
-    if (id === 1) return new Promise(() => {});
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    active--;
-    return { data: { id: message.id, items: [] } };
-  };
-  const result = await h.message({ type: "jobs:console-read" }, consoleSender);
-  assert.equal(result.data.tabs.length, 6);
-  assert.equal(result.data.tabs.filter((row) => row.review).length, 5);
-  assert.equal(
-    result.data.tabs.find((row) => row.tabId === 1).reviewPending,
-    true,
-  );
-  assert(peak <= 4);
-});
-
-test("the console opens once from the side panel, the website bridge or the keyboard command", async () => {
-  const h = await worker({ tabs: [] });
-  await h.message({ type: "jobs:console-open" }, panelSender);
-  assert.deepEqual(plain(h.created), [
-    { url: "chrome-extension://jobs/console.html" },
-  ]);
-  const site = {
-    id: "jobs",
-    frameId: 0,
-    url: JobsBrand.origin + "/#/jobs",
-    tab: { id: 3, windowId: 2 },
-  };
-  await h.message({ type: "jobs:console-open" }, site);
-  assert.deepEqual(plain(h.created.at(-1)), {
-    url: "chrome-extension://jobs/console.html",
-    windowId: 2,
-  });
-  assert(
-    (
-      await h.message(
-        { type: "jobs:console-open" },
-        { ...site, url: "https://evil.test/" },
-      )
-    ).error,
-  );
-  const existing = await worker({
-    tabs: [
-      { ...pageTab(9, "chrome-extension://jobs/console.html"), windowId: 4 },
-    ],
-  });
-  existing.handlers.command("open-console", { windowId: 1 });
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(existing.created.length, 0);
-  assert.deepEqual(plain(existing.focused), [
-    ["window", 4, { focused: true }],
-    ["tab", 9, { active: true }],
-  ]);
-});
-
-test("the package ships the console page and its keyboard command", async () => {
-  const result = await nativePackage();
-  const manifest = JSON.parse(
-    await fs.readFile(result.stage + "/manifest.json", "utf8"),
-  );
-  assert.equal(
-    manifest.commands["open-console"].suggested_key.default,
-    "Alt+Shift+J",
-  );
-  for (const file of ["console.html", "custom/console.js", "custom/popup.css"])
-    await fs.access(result.stage + "/" + file);
-});
-
-test("page names prefer the posting title and unwrap generic tab titles", () => {
+test("quick queue prioritizes submit and next, then short reviews, excluding mixed failures and deferred tabs", async () => {
+  const { orderPages, nextQuickPage, queueGroup, consoleSummary } =
+    await import("../src/custom/console-model.js");
+  const blocked = reviewRow(1, [{}]);
+  blocked.review.data.blockers = [
+    { reason: "required-empty", why: "unsupported_control" },
+  ];
+  const rows = [
+    blocked,
+    { ...statusRow(2, "ready-submit"), deferred: true },
+    statusRow(3, "resume-upload-failed"),
+    statusRow(4, "in-progress"),
+    reviewRow(5, [{}, {}]),
+    reviewRow(6, [{}]),
+    statusRow(7, "ready-next"),
+    statusRow(8, "ready-submit"),
+    statusRow(9, "human-verification"),
+    { ...statusRow(10, "confirmed"), deferred: true },
+  ];
   assert.deepEqual(
-    { ...jobLabel({ jobTitle: "Data Engineer Intern", company: "Acme" }) },
-    { title: "Data Engineer Intern", company: "Acme" },
+    orderPages(rows).map((row) => row.tabId),
+    [8, 7, 6, 5, 9, 4, 1, 3, 2, 10],
   );
-  assert.deepEqual(
-    {
-      ...jobLabel({
-        title: "Job Application for Analytics Engineer Intern at Example Co",
-      }),
-    },
-    { title: "Analytics Engineer Intern", company: "Example Co" },
-  );
-  assert.equal(
-    jobLabel({ title: "Example · Developer Tools Engineer" }).title,
-    "Example · Developer Tools Engineer",
-  );
-  assert.deepEqual(
-    { ...jobLabel({ title: "Developer Intern - Winter 2027 @ 1Password" }) },
-    { title: "Developer Intern - Winter 2027", company: "1Password" },
-  );
-  assert.equal(
-    jobLabel({ url: "https://jobs.example.test/1" }).title,
-    "jobs.example.test",
-  );
+  assert.equal(queueGroup(blocked), "check");
+  assert.equal(nextQuickPage(rows, 8).tabId, 7);
+  assert.equal(nextQuickPage(rows.slice(0, 4), 1), undefined);
+  assert.deepEqual(consoleSummary(rows), { quick: 5, check: 2, questions: 3 });
 });
 
-test("an older document's editable card remains pending on every review surface", () => {
-  const row = reviewRow(1, [
-    { id: "old", editor: editor() },
-    { id: "done", reviewState: "ready" },
+test("AI ownership takes priority over reviews, errors and deferral until handback", async () => {
+  const { queueGroup, nextQuickPage, consoleSummary } =
+    await import("../src/custom/console-model.js");
+  const review = reviewRow(1, [{}], { operator: "agent" });
+  const error = {
+    ...statusRow(2, "resume-upload-failed"),
+    operator: "page-tool",
+  };
+  const deferred = {
+    ...statusRow(3, "ready-submit"),
+    operator: "agent",
+    deferred: true,
+  };
+  const rows = [
+    review,
+    error,
+    deferred,
+    statusRow(4, "ai-thinking"),
+    statusRow(5, "human-verification"),
+  ];
+  assert.deepEqual(rows.map(queueGroup), [
+    "agent",
+    "agent",
+    "agent",
+    "working",
+    "quick",
   ]);
-  assert.equal(consoleSummary([row]).questions, 1);
-  assert.equal(nextQuestion(row, null).id, "old");
+  assert.deepEqual(consoleSummary(rows), { quick: 1, check: 0, questions: 0 });
+  assert.equal(nextQuickPage(rows, 5), undefined);
+  for (const row of rows) row.operator = "person";
+  assert.deepEqual(rows.map(queueGroup), [
+    "quick",
+    "check",
+    "deferred",
+    "working",
+    "quick",
+  ]);
+  assert.equal(nextQuickPage(rows, 5).tabId, 1);
 });

@@ -1,6 +1,12 @@
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
+import {
+  profileFields,
+  addressFields,
+  historyFields,
+  disclosureFields,
+} from "../shared/profile-fields.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsJobMatch } from "../../../src/custom/job-match.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
@@ -10,15 +16,16 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsClick,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWatchXPathPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
-import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
-import { jobsSaveApplicationRecord } from "../shared/runtime-messages.js";
+import {
+  jobsTrackSubmitAttempt,
+  jobsWatchReceiptRoute,
+} from "../shared/response-capture.js";
 import { greenhouseHostedRunApplication } from "../shared/greenhouse-hosted-form.js";
 
 var greenhouseQuestionLabelXPath = `(//div[contains(@class, "application--questions")])[2]//label[contains(@id, "question_") and contains(@id, "-label")]`;
@@ -31,51 +38,34 @@ function greenhouseCombobox(labelXPath) {
     `${labelXPath}/following-sibling::div//input[@role="combobox"]`,
   );
 }
-// Structure: one history form per Profile entry, added with the page's
-// button. A missing button or a form that never appears ends the additions.
-async function greenhouseAddEntries(
+function greenhouseAddEntries(
   container,
   form,
   button,
-  count,
-  canProceed = () => true,
+  entries,
+  canProceed,
+  bindings,
 ) {
-  if (!document.querySelector(container)) return;
-  for (
-    let index = 0;
-    index < count && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    if (jobsFindXPath(`(${form})[${index + 1}]`) !== null) continue;
-    if (!document.querySelector(button)) break;
-    jobsClick(button);
-    if (
-      !(await JobsDOMWait.until(
-        () => jobsFindXPath(`(${form})[${index + 1}]`),
-        { timeout: 5000 },
-      ))
-    ) {
-      JobsDiagnostics?.note(`auto_repeat_section_failed`, null, form);
-      break;
-    }
-  }
+  const root = document.querySelector(container);
+  if (!root) return;
+  return fillBoundHistoryRows({
+    root,
+    entries,
+    canProceed,
+    bindings,
+    rows: () => [...root.querySelectorAll(form)],
+    add: () => JobsPageActions.click(root.querySelector(button)),
+  });
 }
 async function greenhouseFillContact(profile, canProceed = () => true) {
+  const person = profileFields(profile),
+    geo = addressFields(profile.addressData);
   const name = profile.nameData,
-    preferred = !!(name.preferredName && name.preferredFirstName),
-    answers = JobsProfileAnswers;
+    preferred = !!(name.preferredName && name.preferredFirstName);
   return JobsFormPipeline.bind(
     [
-      {
-        name: "first-name",
-        find: () => document.querySelector(`#first_name`),
-        answer: name.firstName,
-      },
-      {
-        name: "last-name",
-        find: () => document.querySelector(`#last_name`),
-        answer: name.lastName,
-      },
+      person.firstName(() => document.querySelector(`#first_name`)),
+      person.lastName(() => document.querySelector(`#last_name`)),
       {
         name: "preferred-name",
         find: () =>
@@ -86,60 +76,53 @@ async function greenhouseFillContact(profile, canProceed = () => true) {
           ),
         answer: preferred ? name.preferredFirstName : name.firstName,
       },
-      {
-        name: "email",
-        find: () => document.querySelector(`#email`),
-        answer: profile.contactData.email,
-      },
-      {
-        name: "phone",
-        find: () => document.querySelector(`#phone`),
-        answer: profile.contactData.phoneNumber,
-      },
-      {
-        name: "country",
-        find: () => greenhouseCombobox(`//label[@id='country-label']`),
-        answer: answers.countrySpec(profile.addressData.country),
-      },
-      {
-        name: "location",
-        find: () =>
-          greenhouseCombobox(`//label[@id='candidate-location-label']`),
-        answer: answers.locationSpec(profile.addressData),
-      },
+      person.email(() => document.querySelector(`#email`)),
+      person.phone(() => document.querySelector(`#phone`)),
+      geo.country(() => greenhouseCombobox(`//label[@id='country-label']`)),
+      geo.location(() =>
+        greenhouseCombobox(`//label[@id='candidate-location-label']`),
+      ),
     ],
     { canProceed },
   );
+}
+// The two editors use the same facts but different control IDs.
+function greenhouseHistoryDates(entry, month, year) {
+  return ["start", "end"].flatMap((edge) => {
+    const date = entry[edge + "Date"];
+    return [
+      {
+        name: edge + "-month",
+        find: () => month(edge),
+        answer: JobsProfileAnswers.datePartSpec(date, "month"),
+      },
+      {
+        name: edge + "-year",
+        find: () => year(edge),
+        answer: date && jobsFormatProfileMonth(date, "yyyy"),
+      },
+    ];
+  });
 }
 async function greenhouseFillEducationHistory(
   educationEntries,
   canProceed = () => true,
 ) {
   const answers = JobsProfileAnswers;
-  await greenhouseAddEntries(
+  return greenhouseAddEntries(
     `.education--container`,
-    `//div[@class='education--form']`,
-    `.education--container .add-another-button`,
-    educationEntries.length,
+    `.education--form`,
+    `.add-another-button`,
+    educationEntries,
     canProceed,
-  );
-  for (let index = 0; index < educationEntries.length; index++) {
-    const entry = educationEntries[index],
-      label = (id) => `//label[@id='${id}--${index}-label']`;
-    await JobsFormPipeline.bind(
-      [
-        {
-          name: "school",
-          find: () => greenhouseCombobox(label("school")),
-          answer: answers.schoolSpec(entry.school),
-        },
+    (entry, index) => {
+      const label = (id) => `//label[@id='${id}--${index}-label']`;
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.schoolOption(() => greenhouseCombobox(label("school"))),
         // One degree rule for every ATS: this control's own options, the
         // confirmed subtype first, a level fallback, never an invented subtype.
-        {
-          name: "degree",
-          find: () => greenhouseCombobox(label("degree")),
-          answer: answers.degreeSpec(entry),
-        },
+        recordFields.degreeOption(() => greenhouseCombobox(label("degree"))),
         {
           name: "discipline",
           find: () => greenhouseCombobox(label("discipline")),
@@ -150,120 +133,64 @@ async function greenhouseFillEducationHistory(
               entry.fieldOfStudy,
             ),
         },
-        {
-          name: "start-month",
-          find: () => greenhouseCombobox(label("start-month")),
-          answer: answers.datePartSpec(entry.startDate, "month"),
-        },
-        {
-          name: "start-year",
-          find: () => document.querySelector(`input#start-year--${index}`),
-          answer:
-            entry.startDate && jobsFormatProfileMonth(entry.startDate, `yyyy`),
-        },
-        {
-          name: "end-month",
-          find: () => greenhouseCombobox(label("end-month")),
-          answer: answers.datePartSpec(entry.endDate, "month"),
-        },
-        {
-          name: "end-year",
-          find: () => document.querySelector(`input#end-year--${index}`),
-          answer:
-            entry.endDate && jobsFormatProfileMonth(entry.endDate, `yyyy`),
-        },
-      ],
-      { canProceed },
-    );
-  }
+        ...greenhouseHistoryDates(
+          entry,
+          (edge) => greenhouseCombobox(label(edge + "-month")),
+          (edge) => document.querySelector("input#" + edge + "-year--" + index),
+        ),
+      ];
+    },
+  );
 }
 async function greenhouseFillEmploymentHistory(
   employmentEntries,
   canProceed = () => true,
 ) {
-  const answers = JobsProfileAnswers;
-  await greenhouseAddEntries(
+  return greenhouseAddEntries(
     `.employment--container`,
-    `//div[@class='employment-form']`,
-    `.employment--container .add-another-button`,
-    employmentEntries.length,
+    `.employment-form`,
+    `.add-another-button`,
+    employmentEntries,
     canProceed,
+    (entry, index) => {
+      const label = (id) => `//label[@id='${id}-${index}-label']`;
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.company(() =>
+          document.querySelector(`input#company-name-${index}`),
+        ),
+        recordFields.title(() =>
+          document.querySelector(`input#title-${index}`),
+        ),
+        ...greenhouseHistoryDates(
+          entry,
+          (edge) => greenhouseCombobox(label(edge + "-date-month")),
+          (edge) =>
+            document.querySelector("input#" + edge + "-date-year-" + index),
+        ),
+        recordFields.current(
+          () => document.querySelector(`#current-role-${index} input`),
+          { name: "current-role" },
+        ),
+      ];
+    },
   );
-  for (let index = 0; index < employmentEntries.length; index++) {
-    const entry = employmentEntries[index],
-      label = (id) => `//label[@id='${id}-${index}-label']`;
-    await JobsFormPipeline.bind(
-      [
-        {
-          name: "company",
-          find: () => document.querySelector(`input#company-name-${index}`),
-          answer: entry.company,
-        },
-        {
-          name: "title",
-          find: () => document.querySelector(`input#title-${index}`),
-          answer: entry.jobTitle,
-        },
-        {
-          name: "start-month",
-          find: () => greenhouseCombobox(label("start-date-month")),
-          answer: answers.datePartSpec(entry.startDate, "month"),
-        },
-        {
-          name: "start-year",
-          find: () => document.querySelector(`input#start-date-year-${index}`),
-          answer:
-            entry.startDate && jobsFormatProfileMonth(entry.startDate, `yyyy`),
-        },
-        {
-          name: "end-month",
-          find: () => greenhouseCombobox(label("end-date-month")),
-          answer: answers.datePartSpec(entry.endDate, "month"),
-        },
-        {
-          name: "end-year",
-          find: () => document.querySelector(`input#end-date-year-${index}`),
-          answer:
-            entry.endDate && jobsFormatProfileMonth(entry.endDate, `yyyy`),
-        },
-        {
-          name: "current-role",
-          find: () => document.querySelector(`#current-role-${index} input`),
-          checked: entry.currentlyWorkHere === true ? true : undefined,
-        },
-      ],
-      { canProceed },
-    );
-  }
 }
 // The shared question entrance tells ordinary from protected veteran status
 // by this question's own wording and options.
 
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function greenhouseFillDemographicQuestions(
   employment,
   canProceed = () => true,
 ) {
+  const disclose = disclosureFields(employment);
   const label = (keyword) =>
-      `//label[not(@id='gender-label' or @id='race-label' or @id='hispanic_ethnicity-label' or @id='veteran_status-label' or @id='disability_status-label') and contains(${jobsLowercaseXPath(`.`)},'${keyword}')]`,
-    eeo = JobsProfileAnswers.eeoSpec;
+    `//label[not(@id='gender-label' or @id='race-label' or @id='hispanic_ethnicity-label' or @id='veteran_status-label' or @id='disability_status-label') and contains(${jobsLowercaseXPath(`.`)},'${keyword}')]`;
   return JobsFormPipeline.bind(
     [
-      {
-        name: "gender",
-        find: () => greenhouseCombobox(label(`gender`)),
-        answer: eeo(`gender`, employment),
-      },
-      {
-        name: "race",
-        find: () => greenhouseCombobox(label(`ethnic`)),
-        answer: eeo(`race`, employment),
-      },
-      {
-        name: "disability",
-        find: () => greenhouseCombobox(label(`disability`)),
-        answer: eeo(`disability`, employment),
-      },
+      disclose("gender", () => greenhouseCombobox(label(`gender`))),
+      disclose("race", () => greenhouseCombobox(label(`ethnic`))),
+      disclose("disability", () => greenhouseCombobox(label(`disability`))),
     ],
     { canProceed },
   );
@@ -272,30 +199,18 @@ async function greenhouseFillStandardDisclosures(
   employment,
   canProceed = () => true,
 ) {
-  const label = (id) => `//label[@id='${id}-label']`,
-    eeo = JobsProfileAnswers.eeoSpec;
+  const disclose = disclosureFields(employment);
+  const label = (id) => `//label[@id='${id}-label']`;
   return JobsFormPipeline.bind(
     [
-      {
-        name: "gender",
-        find: () => greenhouseCombobox(label(`gender`)),
-        answer: eeo(`gender`, employment),
-      },
-      {
-        name: "hispanic",
-        find: () => greenhouseCombobox(label(`hispanic_ethnicity`)),
-        answer: eeo(`hispanic`, employment),
-      },
-      {
-        name: "race",
-        find: () => greenhouseCombobox(label(`race`)),
-        answer: eeo(`race`, employment),
-      },
-      {
-        name: "disability",
-        find: () => greenhouseCombobox(label(`disability_status`)),
-        answer: eeo(`disability`, employment),
-      },
+      disclose("gender", () => greenhouseCombobox(label(`gender`))),
+      disclose("hispanic", () =>
+        greenhouseCombobox(label(`hispanic_ethnicity`)),
+      ),
+      disclose("race", () => greenhouseCombobox(label(`race`))),
+      disclose("disability", () =>
+        greenhouseCombobox(label(`disability_status`)),
+      ),
     ],
     { canProceed },
   );
@@ -406,33 +321,17 @@ async function greenhouseFillApplication(profile, canProceed = () => true) {
 }
 var greenhouseLegacyQuestionLabelXPath = `//div[@id='custom_fields']//div[@class='field']/label`;
 async function greenhouseLegacyFillContact(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   await JobsFormPipeline.bind(
     [
-      {
-        name: "first-name",
-        find: () => document.querySelector(`#first_name`),
-        answer: profile.nameData.firstName,
-      },
-      {
-        name: "last-name",
-        find: () => document.querySelector(`#last_name`),
-        answer: profile.nameData.lastName,
-      },
-      {
-        name: "email",
-        find: () => document.querySelector(`#email`),
-        answer: profile.contactData.email,
-      },
-      {
-        name: "phone",
-        find: () => document.querySelector(`#phone`),
-        answer: profile.contactData.phoneNumber,
-      },
-      {
-        name: "city",
-        find: () => document.querySelector("#auto_complete_input"),
-        answer: JobsProfileAnswers.locationSpec(profile.addressData),
-      },
+      person.firstName(() => document.querySelector(`#first_name`)),
+      person.lastName(() => document.querySelector(`#last_name`)),
+      person.email(() => document.querySelector(`#email`)),
+      person.phone(() => document.querySelector(`#phone`)),
+      addressFields(profile.addressData).location(
+        () => document.querySelector("#auto_complete_input"),
+        { name: "city" },
+      ),
     ],
     { canProceed },
   );
@@ -451,165 +350,110 @@ function greenhouseLegacyDateInput(section, edge, part, index) {
     `(//div[@class='${section}']//input[@type='text' and contains(@class, '${part}') and contains(@class, '${edge}-date-${part}')])[${index + 1}]`,
   );
 }
+function greenhouseLegacyDates(section, entry, index) {
+  return ["start", "end"].flatMap((edge) =>
+    ["month", "year"].map((part) => ({
+      name: edge + "-" + part,
+      find: () => greenhouseLegacyDateInput(section, edge, part, index),
+      answer: greenhouseLegacyDatePart(entry[edge + "Date"], part),
+    })),
+  );
+}
 async function greenhouseLegacyFillEducationHistory(
   educationEntries,
   canProceed = () => true,
 ) {
-  const answers = JobsProfileAnswers;
-  await greenhouseAddEntries(
+  return greenhouseAddEntries(
     `#education_section`,
-    `//div[@class='education']`,
+    `.education`,
     `#add_education`,
-    educationEntries.length,
+    educationEntries,
     canProceed,
+    (entry, index) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.schoolOption(() =>
+          jobsFindXPath(
+            `//label[@for = 'education_school_name_${index}']/..//div//input`,
+          ),
+        ),
+        recordFields.degreeOption(() =>
+          document.querySelector(`#education_degree_${index}`),
+        ),
+        recordFields.majorOption(
+          () => document.querySelector(`#education_discipline_${index}`),
+          { name: "discipline" },
+        ),
+        ...greenhouseLegacyDates("education", entry, index),
+      ];
+    },
   );
-  for (let index = 0; index < educationEntries.length; index++) {
-    const entry = educationEntries[index],
-      date = (edge, part) => ({
-        name: `${edge}-${part}`,
-        find: () => greenhouseLegacyDateInput(`education`, edge, part, index),
-        answer: greenhouseLegacyDatePart(entry[edge + `Date`], part),
-      });
-    await JobsFormPipeline.bind(
-      [
-        {
-          name: "school",
-          find: () =>
-            jobsFindXPath(
-              `//label[@for = 'education_school_name_${index}']/..//div//input`,
-            ),
-          answer: answers.schoolSpec(entry.school),
-        },
-        {
-          name: "degree",
-          find: () => document.querySelector(`#education_degree_${index}`),
-          answer: answers.degreeSpec(entry),
-        },
-        {
-          name: "discipline",
-          find: () => document.querySelector(`#education_discipline_${index}`),
-          answer: answers.literalSpec("known-answer", entry.fieldOfStudy),
-        },
-        date(`start`, `month`),
-        date(`start`, `year`),
-        date(`end`, `month`),
-        date(`end`, `year`),
-      ],
-      { canProceed },
-    );
-  }
 }
 async function greenhouseLegacyFillEmploymentHistory(
   employmentEntries,
   canProceed = () => true,
 ) {
-  await greenhouseAddEntries(
+  return greenhouseAddEntries(
     `#employment_section`,
-    `//div[@class='employment']`,
+    `.employment`,
     `#add_employment`,
-    employmentEntries.length,
+    employmentEntries,
     canProceed,
+    (entry, index) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.company(() =>
+          document.querySelector(`#employment_company_name_${index}`),
+        ),
+        recordFields.title(() =>
+          document.querySelector(`#employment_title_${index}`),
+        ),
+        ...greenhouseLegacyDates("employment", entry, index),
+        recordFields.current(
+          () => document.querySelector(`#employment_current_${index}`),
+          { name: "current-role" },
+        ),
+      ];
+    },
   );
-  for (let index = 0; index < employmentEntries.length; index++) {
-    const entry = employmentEntries[index],
-      date = (edge, part) => ({
-        name: `${edge}-${part}`,
-        find: () => greenhouseLegacyDateInput(`employment`, edge, part, index),
-        answer: greenhouseLegacyDatePart(entry[edge + `Date`], part),
-      });
-    await JobsFormPipeline.bind(
-      [
-        {
-          name: "company",
-          find: () =>
-            document.querySelector(`#employment_company_name_${index}`),
-          answer: entry.company,
-        },
-        {
-          name: "title",
-          find: () => document.querySelector(`#employment_title_${index}`),
-          answer: entry.jobTitle,
-        },
-        date(`start`, `month`),
-        date(`start`, `year`),
-        date(`end`, `month`),
-        date(`end`, `year`),
-        {
-          name: "current-role",
-          find: () => document.querySelector(`#employment_current_${index}`),
-          checked: entry.currentlyWorkHere === true ? true : undefined,
-        },
-      ],
-      { canProceed },
-    );
-  }
 }
 async function greenhouseLegacyFillDemographicQuestions(
   employment,
   canProceed = () => true,
 ) {
+  const disclose = disclosureFields(employment);
   const field = (keyword) =>
     jobsFindXPath(
       `//div[@id='demographic_questions']//div[contains(@class,'field') and contains(${jobsLowercaseXPath(".")},'${keyword}')]//input[@type='radio' or @type='checkbox']`,
     );
-  const eeo = JobsProfileAnswers.eeoSpec;
   return JobsFormPipeline.bind(
     [
-      {
-        name: "gender",
-        find: () => field("gender"),
-        answer: eeo("gender", employment),
-      },
-      {
-        name: "legal-sex",
-        find: () => field("legal sex"),
-        answer: eeo("gender", employment),
-      },
-      {
-        name: "race",
-        find: () => field("ethnic"),
-        answer: eeo("race", employment),
-      },
-      {
-        name: "disability",
-        find: () => field("disab"),
-        answer: eeo("disability", employment),
-      },
+      disclose("gender", () => field("gender")),
+      disclose("gender", () => field("legal sex"), { name: "legal-sex" }),
+      disclose("race", () => field("ethnic")),
+      disclose("disability", () => field("disab")),
     ],
     { canProceed },
   );
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function greenhouseLegacyFillStandardDisclosures(
   employment,
   canProceed = () => true,
 ) {
-  const eeo = JobsProfileAnswers.eeoSpec;
+  const disclose = disclosureFields(employment);
   return JobsFormPipeline.bind(
     [
-      {
-        name: "gender",
-        find: () => document.querySelector(`#job_application_gender`),
-        answer: eeo(`gender`, employment),
-      },
-      {
-        name: "hispanic",
-        find: () =>
-          document.querySelector(`#job_application_hispanic_ethnicity`),
-        answer: eeo(`hispanic`, employment),
-      },
-      {
-        name: "race",
-        find: () => document.querySelector(`#job_application_race`),
-        answer: eeo(`race`, employment),
-      },
+      disclose("gender", () =>
+        document.querySelector(`#job_application_gender`),
+      ),
+      disclose("hispanic", () =>
+        document.querySelector(`#job_application_hispanic_ethnicity`),
+      ),
+      disclose("race", () => document.querySelector(`#job_application_race`)),
       // The shared question entrance tells ordinary from protected veteran status.
-      {
-        name: "disability",
-        find: () =>
-          document.querySelector(`#job_application_disability_status`),
-        answer: eeo(`disability`, employment),
-      },
+      disclose("disability", () =>
+        document.querySelector(`#job_application_disability_status`),
+      ),
     ],
     { canProceed },
   );
@@ -687,65 +531,22 @@ function greenhouseConfirmationJobUrl(value = location.href) {
     return "";
   return `${url.origin}/${tenants[0]}/jobs/${jobs[0]}`;
 }
-async function greenhouseObserveConfirmation(context, setMessage, record) {
+function greenhouseObserveConfirmation(context, setMessage, record) {
   if (!record) return;
-  const initialUrl = location.href;
-  let recorded = false,
-    pending;
-  const inspect = async () => {
-    const url = location.href;
-    const jobLink = greenhouseConfirmationJobUrl();
-    if (
-      !jobLink ||
-      !JobsJobMatch.same(initialUrl, jobLink) ||
-      context.isInvalid ||
-      recorded
-    )
-      return;
-    if (pending) return pending;
-    pending = (async () => {
-      try {
-        // An existing click plus this exact posting's receipt route confirms
-        // the attempt. Visiting a guessed receipt URL alone creates no record.
-        const prior = await chrome.runtime.sendMessage({
-          type: "jobs:application-status",
-          url: jobLink,
-        });
-        if (prior?.error) throw Error(prior.error);
-        if (!prior?.data?.applied || context.isInvalid || location.href !== url)
-          return;
-        if (!prior.data.confirmed) {
-          const reply = await jobsSaveApplicationRecord({
-            jobLink,
-            jobTitle: "",
-            jobsSyncProof: "ats_confirmation",
-          });
-          if (reply?.ok !== true || reply.data?.receiptSaved === false)
-            throw Error("Receipt was not acknowledged");
-        }
-        recorded = true;
-        if (!context.isInvalid && location.href === url)
-          setMessage("confirmed", { jobUrl: jobLink, receiptSaved: true });
-      } catch {
-        if (!context.isInvalid && location.href === url)
-          setMessage("receipt-unsaved");
-      }
-    })();
-    try {
-      await pending;
-    } finally {
-      pending = undefined;
-    }
-  };
-  for (const event of ["jobs:locationchange", "online", "focus"])
-    context.addEventListener(window, event, inspect);
-  await inspect();
+  return jobsWatchReceiptRoute(
+    context,
+    (url) => {
+      const jobLink = greenhouseConfirmationJobUrl(url.href);
+      return jobLink && { jobLink, jobTitle: "" };
+    },
+    { requireAttempt: true, setMessage },
+  );
 }
 
 async function greenhouseRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   await greenhouseObserveConfirmation(

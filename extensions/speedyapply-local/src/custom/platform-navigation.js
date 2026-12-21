@@ -1,7 +1,22 @@
 import {
   ashbySubmissionReceipt,
+  bamboohrSubmissionReceipt,
   detectDuplicateApplication,
+  icimsSubmissionComponent,
+  receiptMarkerVisible,
+  receiptText,
 } from "./receipt-evidence.js";
+import { icimsReceiptJobUrl } from "./receipt-sites.js";
+
+// A temporarily disabled action still identifies its stage. Only the final
+// readiness and click checks require it to be enabled (including custom hosts).
+export function navigationEnabled(node) {
+  const enabled = (control) =>
+    !control.disabled &&
+    !control.matches(':disabled,[disabled],[aria-disabled="true"]');
+  const host = node.getRootNode().host;
+  return enabled(node) && (!host || enabled(host));
+}
 
 export function platformNavigation({ structure, text, detect }) {
   const fallbackRoots = 'form,[role="form"]';
@@ -10,6 +25,7 @@ export function platformNavigation({ structure, text, detect }) {
     greenhouse: ["hostedRoot", "root", "olderForm", "olderRoot"],
     eightfold: ["rootXPath", "formXPath"],
     paylocity: ["root", "container"],
+    rippling: ["modernRoot", "root"],
     smartrecruiters: ["root", "questionsRoot"],
   };
   function visible(node) {
@@ -47,14 +63,20 @@ export function platformNavigation({ structure, text, detect }) {
   }
   function confirmation(doc, platform) {
     if (platform === "ashby") return ashbySubmissionReceipt(doc)?.node || null;
+    if (platform === "bamboohr")
+      return bamboohrSubmissionReceipt(doc)?.node || null;
+    if (platform === "icims" && icimsReceiptJobUrl(doc.URL))
+      return icimsSubmissionComponent(doc) || null;
     const config = structure[platform];
     return (
       find(doc, config?.confirmation)
-        .filter(visible)
+        .filter(receiptMarkerVisible)
         .find(
           (node) =>
             !config.confirmationText ||
-            config.confirmationText.test(text(node.textContent)),
+            config.confirmationText.test(
+              receiptText(node, receiptMarkerVisible),
+            ),
         ) || null
     );
   }
@@ -109,15 +131,19 @@ export function platformNavigation({ structure, text, detect }) {
     }
     return null;
   }
-  function roots(doc, platform) {
+  function rootSelectors(platform) {
     const config = structure[platform];
-    const keys = rootKeys[platform] || ["root", "rootXPath"];
-    for (const key of keys) {
-      const matches = find(doc, config?.[key]).filter(visible);
+    return (rootKeys[platform] || ["root", "rootXPath"])
+      .map((key) => config?.[key])
+      .filter(Boolean);
+  }
+  function roots(doc, platform) {
+    for (const selector of rootSelectors(platform)) {
+      const matches = find(doc, selector).filter(visible);
       if (matches.length) return matches;
     }
     // A known form disappearing does not authorize a newsletter/login form.
-    return config
+    return structure[platform]
       ? []
       : [...doc.querySelectorAll(fallbackRoots)].filter(visible);
   }
@@ -125,11 +151,7 @@ export function platformNavigation({ structure, text, detect }) {
   // whole document for unrelated animation outside the existing form.
   function containsRoot(node, platform) {
     if (!node || node.nodeType !== 1) return false;
-    const config = structure[platform];
-    const selectors = (rootKeys[platform] || ["root", "rootXPath"])
-      .map((key) => config?.[key])
-      .filter(Boolean);
-    return [...selectors, fallbackRoots].some((selector) => {
+    return [...rootSelectors(platform), fallbackRoots].some((selector) => {
       if (!selector.startsWith("/") && !selector.startsWith("("))
         return node.matches(selector) || !!node.querySelector(selector);
       return find(node.ownerDocument, selector).some(
@@ -225,11 +247,15 @@ export function platformNavigation({ structure, text, detect }) {
       selectors = !review && action === "next" ? [config.next] : [];
     }
     let nodes = selectors.flatMap((selector) => find(doc, selector));
-    if (platform === "ultipro" && action === "submit")
-      nodes = find(doc, config.submitHost).flatMap((host) => [
-        ...(host.shadowRoot?.querySelectorAll(config.submitInner) || []),
-      ]);
+    if (config.submitHost && action === "submit")
+      nodes = find(doc, config.submitHost)
+        .filter(visible)
+        .flatMap((host) => [
+          ...(host.shadowRoot?.querySelectorAll(config.submitInner) || []),
+        ]);
     const owner = root(doc, platform, owned);
+    // Never let a stale step borrow the buttons of an unrelated live form.
+    if (owned && owner && owner !== owned && !owned.contains(owner)) return [];
     const steps = config.steps;
     if (
       owner &&
@@ -258,11 +284,13 @@ export function platformNavigation({ structure, text, detect }) {
     }
     const candidates = [...new Set(nodes)].filter(
       (node) =>
-        owner &&
-        (owner.contains(node) || owner.contains(node.getRootNode()?.host)) &&
+        ((owner &&
+          (owner.contains(node) || owner.contains(node.getRootNode()?.host))) ||
+          (config.detachedSubmit &&
+            action === "submit" &&
+            !node.closest("form"))) &&
         visible(node) &&
-        (includeDisabled ||
-          (!node.disabled && node.getAttribute("aria-disabled") !== "true")),
+        (includeDisabled || navigationEnabled(node)),
     );
     return candidates;
   }
@@ -272,6 +300,7 @@ export function platformNavigation({ structure, text, detect }) {
   }
 
   function formStep(doc, platform, owned) {
+    if (owned && !visible(owned)) return null;
     const next = navigationCandidates(doc, platform, "next", owned, true);
     const submit = navigationCandidates(doc, platform, "submit", owned, true);
     if (next.length + submit.length !== 1) return null;

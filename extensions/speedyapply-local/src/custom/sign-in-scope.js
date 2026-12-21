@@ -1,3 +1,4 @@
+import { ns2CareerPage } from "./successfactors-entry.js";
 import { avatureAccountPage } from "./avature-site.js";
 import { JobsJobMatch } from "./job-match.js";
 import { ultiproHostedOrigin, ultiproTenant } from "./ultipro-account.js";
@@ -7,9 +8,10 @@ export const icimsPasswordPage =
 
 export function signInPlatform(url) {
   if (avatureAccountPage(url)) return "avature";
-  const host = new URL(url).hostname;
+  const page = new URL(url);
+  const host = page.hostname;
   if (/(^|\.)myworkday(?:jobs|site)\.com$/.test(host)) return "workday";
-  if (/(^|\.)(?:successfactors|sapsf)\.(?:com|eu)$/.test(host))
+  if (ns2CareerPage(page) || /(^|\.)(?:successfactors|sapsf)\.(?:com|eu)$/.test(host))
     return "successfactors";
   if (/^(?:careers\.tiktok\.com|lifeattiktok\.com)$/.test(host))
     return "tiktok";

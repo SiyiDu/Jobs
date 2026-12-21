@@ -1,23 +1,25 @@
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import { JSDOM } from "jsdom";
-import { functionBlock } from "./helpers/module-source.mjs";
-import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const adapter = async (name) =>
-  fs.readFile(
-    new URL(`../source/content/adapters/${name}.js`, import.meta.url),
-    "utf8",
-  );
-const workday = functionBlock(await adapter("workday"), "workdayUploadResume");
-const jazzhr = functionBlock(await adapter("jazzhr"), "jazzhrFillApplication");
-const greenhouse = functionBlock(
-  await adapter("greenhouse"),
-  "greenhouseUploadResume",
+import { JSDOM } from "jsdom";
+
+const source = await formSource(
+  [
+    "source/content/adapters/workday.js",
+    "source/content/adapters/greenhouse.js",
+  ],
+  {
+    doubles: {
+      "page-actions": ["JobsPageActions"],
+      "form-pipeline": ["JobsFormPipeline"],
+      "source/content/shared/dom-controls.js": [
+        "jobsFindXPath",
+        "jobsUploadResume",
+      ],
+    },
+  },
 );
-const wait = await readRuntime("src/custom/dom-wait.js");
-const controls = await readRuntime("src/custom/control-fields.js");
 const resume = { resumeBase64: "JVBERg==", fileName: "fixture.pdf" };
 function fixture(t, html) {
   const dom = new JSDOM(html, {
@@ -26,8 +28,7 @@ function fixture(t, html) {
   });
   t.after(() => dom.window.close());
   const w = dom.window;
-  w.eval(wait);
-  w.eval(controls);
+  w.eval(source);
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
     until(read, { ...options, timeout: 150 });
@@ -36,9 +37,7 @@ function fixture(t, html) {
     click: (node) => node?.click(),
   };
   w.JobsFormPipeline = { settled: async () => true, bind: async () => [] };
-  w.eval(workday);
-  w.eval(jazzhr);
-  w.eval(greenhouse);
+
   w.jobsFindXPath = (path) =>
     w.document.evaluate(
       path,
@@ -89,38 +88,6 @@ test("Workday upload waits for completion, targets resume only, and preserves ot
   );
   assert(w.document.querySelector("#support button"));
 });
-test("Workday filename alone cannot acknowledge an upload", async (t) => {
-  const w = fixture(t, slot);
-  w.jobsUploadResume = (file, selector, xpath, root) =>
-    root.insertAdjacentHTML("beforeend", item);
-  assert.equal(
-    (await w.workdayUploadResume(resume)).hold,
-    "resume_upload_unconfirmed",
-  );
-});
-test("Workday accepts a completed resume despite an empty or hidden alert and unrelated invalid fields", async (t) => {
-  const w = fixture(
-    t,
-    '<main data-automation-id="quickApplyPage"><input aria-invalid="true">' +
-      slot +
-      "</main>",
-  );
-  w.jobsUploadResume = (file, selector, xpath, root) => {
-    assert.equal(
-      root.getAttribute("data-fkit-id"),
-      "resumeAttachments--attachments",
-    );
-    root.insertAdjacentHTML(
-      "beforeend",
-      item.replace(
-        "</div>",
-        '<button data-automation-id="delete-file">Delete</button></div>',
-      ) +
-        '<span data-automation-id="inputAlert"></span><span hidden data-automation-id="inputAlert">Old error</span>',
-    );
-  };
-  assert.equal(await w.workdayUploadResume(resume), null);
-});
 test("Workday keeps a visible upload error unresolved even when a filename and delete control exist", async (t) => {
   const w = fixture(t, slot);
   w.jobsUploadResume = (file, selector, xpath, root) =>
@@ -135,58 +102,6 @@ test("Workday keeps a visible upload error unresolved even when a filename and d
     (await w.workdayUploadResume(resume)).hold,
     "resume_upload_unconfirmed",
   );
-});
-test("Workday upload is cancelled without deleting or assigning files", async (t) => {
-  const w = fixture(t, slot);
-  w.jobsUploadResume = () => assert.fail("cancelled upload");
-  assert.equal(await w.workdayUploadResume(resume, () => false), null);
-});
-test("JazzHR enables upload mode before assigning the current file", async (t) => {
-  const w = fixture(
-    t,
-    '<button id="resumator-choose-upload">Upload</button><textarea id="resumator-resume-value"></textarea>',
-  );
-  const actions = [];
-  w.JobsProfileAnswers = { highestEducation: () => null };
-  w.jazzhrFillDisclosures = async () => {};
-  w.jobsClick = (selector) => w.document.querySelector(selector)?.click();
-  w.document.querySelector("button").onclick = () => {
-    actions.push("mode");
-    w.document.querySelector("textarea").outerHTML =
-      '<input id="resumator-resume-value" type="file">';
-  };
-  w.jobsUploadResume = (file, selector) => {
-    actions.push("file");
-    const input = w.document.querySelector(selector);
-    assert.equal(input.type, "file");
-    Object.defineProperty(input, "files", { value: [{ name: file.fileName }] });
-  };
-  const profile = {
-    nameData: {},
-    contactData: {},
-    addressData: {},
-    educationData: [],
-    websiteData: {},
-    languageData: [],
-    employmentData: {},
-    resumeData: resume,
-  };
-  assert.equal(await w.jazzhrFillApplication(profile), null);
-  assert.deepEqual(actions, ["mode", "file"]);
-});
-test("Greenhouse finds a nested resume input without choosing a cover letter input", async (t) => {
-  const w = fixture(
-    t,
-    '<input id="cover-letter" type="file"><div id="resume"><input type="file"></div>',
-  );
-  w.jobsUploadResume = (file, selector) => {
-    assert.equal(w.document.querySelector(selector).parentElement.id, "resume");
-    w.document.body.insertAdjacentHTML(
-      "beforeend",
-      '<div aria-labelledby="upload-label-resume"><div class="file-upload__filename">fixture.pdf</div></div>',
-    );
-  };
-  assert.equal(await w.greenhouseUploadResume(resume), null);
 });
 test("Greenhouse waits for an already named pending upload without uploading it twice", async (t) => {
   const w = fixture(

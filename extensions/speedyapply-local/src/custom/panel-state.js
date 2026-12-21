@@ -1,3 +1,6 @@
+import { embeddedPosting } from "./embedded-posting.js";
+import { readSubmitAttempt } from "./tab-submissions.js";
+import { leverReturn } from "./receipt-decision.js";
 import { settleApplication } from "./application-run.js";
 import { ultiproAuthDigest, ultiproHostedOrigin } from "./ultipro-account.js";
 
@@ -8,7 +11,7 @@ export async function panelStatusLocation(url) {
   if (!ultiproHostedOrigin(url)) return url;
   return "ukg-auth:" + (await ultiproAuthDigest(url));
 }
-/** @returns {Promise<{id:string,documentId:string,url:string,documentUrl?:string,phase?:string,closeReason?:string,applicationId?:string,jobUrl?:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,dismissible?:boolean,verification?:{id:string,length:number,numeric?:boolean},blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
+/** @returns {Promise<{id:string,documentId:string,url:string,documentUrl?:string,phase?:string,closeReason?:string,applicationId?:string,jobUrl?:string,text?:string,canRestore?:boolean,canRetrySignIn?:boolean,signInMethods?:string[],dismissible?:boolean,verification?:{id:string,length:number,numeric?:boolean},blockers?:Array<{fieldId:string,question:string,reason:string}>}|null>} */
 export async function readPanelRecord(tabId, kind) {
   const key = panelKey(tabId, kind);
   return (
@@ -29,7 +32,18 @@ export async function storePanelRecord(tabId, kind, value) {
 // A listing iframe can report idle after its parent has established that the
 // requested posting is gone. Serialize publications so that race stays terminal.
 const statusWrites = new Map();
-export async function storePanelStatus(tabId, value) {
+// Only the document whose redirect was verified and durably recorded
+// can finish the original application and release its company queue.
+export async function receiptRunUrl(tabId, url, documentId) {
+  if (url && documentId && leverReturn(url)) {
+    const attempt = await readSubmitAttempt(tabId);
+    if (attempt?.confirmed && attempt.receiptDocument === documentId)
+      return attempt.jobUrl;
+  }
+  return url;
+}
+
+export async function storePanelStatus(tabId, value, sender = null) {
   const write = (statusWrites.get(tabId) || Promise.resolve()).then(
     async () => {
       const current = /** @type {any} */ (
@@ -52,9 +66,17 @@ export async function storePanelStatus(tabId, value) {
       )
         value.applicationId = current.applicationId;
       if (value.closeReason === "submitted") {
+        // Runs belong to the top tab. Keep the frame URL for the live
+        // document check and use the verified wrapper only for settlement.
+        const wrapper =
+          sender?.frameId > 0 &&
+          sender.tab.url === value.url &&
+          (await embeddedPosting(sender, true))?.profileUrl;
         const run = await settleApplication(
           tabId,
-          value.documentUrl,
+          wrapper
+            ? value.url
+            : await receiptRunUrl(tabId, value.documentUrl, value.documentId),
           value.applicationId,
         );
         if (run) {

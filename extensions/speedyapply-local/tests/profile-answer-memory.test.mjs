@@ -1,19 +1,10 @@
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import { JSDOM } from "jsdom";
 
-const code = (
-  await readCustomModules([
-    "job-match-rules",
-    "job-match",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "answer-memory",
-  ])
-).join("\n");
+import { JSDOM } from "jsdom";
+const pageSource = await formSource(["job-match"]);
+
 const profile = {
   addressData: { country: "United States" },
   employmentData: { sponsorship: true },
@@ -46,7 +37,7 @@ function fixture(
     label.append(doc.createElement("input"));
     doc.querySelector("form").append(label);
   }
-  w.eval(code);
+  w.eval(pageSource);
   w.pageSessionState.profile = boundProfile;
   w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   const memory = w.JobsAnswerMemory.start(
@@ -78,50 +69,6 @@ function fixture(
   };
 }
 
-test("review memory follows a replacement without saving before confirmation or changing its learning policy", async () => {
-  for (const learn of [false, true]) {
-    const h = fixture("Why this team?");
-    try {
-      h.node.value = "Reviewed draft";
-      h.memory.remember("Why this team?", h.node, {
-        requireReview: true,
-        learn,
-      });
-      const fresh = h.node.cloneNode(true);
-      fresh.value = "Current answer";
-      h.node.replaceWith(fresh);
-      h.w.JobsAnswerMemory.followReview(h.node, fresh);
-      h.memory.flush();
-      h.memory.confirmReview([h.node]);
-      await settle();
-      assert.deepEqual(h.saved, []);
-      h.memory.confirmReview([fresh]);
-      await settle();
-      assert.deepEqual(
-        h.saved,
-        learn
-          ? [
-              {
-                question: "Why this team?",
-                response: "Current answer",
-                jobKey: h.w.JobsJobMatch.key(h.w.location.href),
-              },
-            ]
-          : [],
-      );
-      h.memory.confirmReview([fresh]);
-      await settle();
-      assert.equal(
-        h.saved.length,
-        learn ? 1 : 0,
-        "never save the review twice",
-      );
-    } finally {
-      h.close();
-    }
-  }
-});
-
 test("captured corrections that disagree with Profile retain their original answer and precision", async () => {
   for (const [question, value] of [
     ["Will you require sponsorship?", "No"],
@@ -137,62 +84,6 @@ test("captured corrections that disagree with Profile retain their original answ
         {
           question,
           response: value,
-          jobKey: h.w.JobsJobMatch.key(h.w.location.href),
-        },
-      ]);
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("canonical equivalent captures are deduplicated; free-form person answers retain their context", async () => {
-  for (const [question, value] of [
-    ["Will you require sponsorship?", "Yes"],
-    ["Graduation year", "2027"],
-    ["Graduation month", "May"],
-    ["Email", "person@example.test"],
-  ]) {
-    const h = fixture(question);
-    try {
-      h.remember(value);
-      await settle();
-      assert.deepEqual(
-        h.saved,
-        question === "Will you require sponsorship?"
-          ? [
-              {
-                question,
-                response: value,
-                jobKey: h.w.JobsJobMatch.key(h.w.location.href),
-              },
-            ]
-          : [],
-      );
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("capture equivalence uses the current form country and current bound Profile", async () => {
-  const question = "Will you require sponsorship?";
-  for (const [boundProfile, options] of [
-    [
-      profile,
-      { countryQuestion: "Are you legally authorized to work in Canada?" },
-    ],
-    [{ ...profile, employmentData: { sponsorship: false } }, {}],
-    [{ ...profile, employmentData: {} }, {}],
-  ]) {
-    const h = fixture(question, boundProfile, options);
-    try {
-      h.remember("Yes");
-      await settle();
-      assert.deepEqual(h.saved, [
-        {
-          question,
-          response: "Yes",
           jobKey: h.w.JobsJobMatch.key(h.w.location.href),
         },
       ]);

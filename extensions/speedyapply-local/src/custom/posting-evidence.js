@@ -1,17 +1,19 @@
 import {
+  careerPuckPosting,
   greenhouseMissingQuote,
   icimsMissingFramePosting,
 } from "./availability-context.js";
 
 // Detectors supply evidence to the shared availability transaction. A listing
 // never supplies the requested posting's identity from another search result.
-export function visiblePostingNode(node) {
+export function visiblePostingNode(node, coveredRegion = null) {
   if (!node?.getClientRects().length) return false;
   for (let current = node; current; current = current.parentElement) {
     const style = current.ownerDocument.defaultView.getComputedStyle(current);
     if (
       current.hasAttribute("hidden") ||
-      current.getAttribute("aria-hidden") === "true" ||
+      (current !== coveredRegion &&
+        current.getAttribute("aria-hidden") === "true") ||
       style.display === "none" ||
       style.visibility === "hidden" ||
       style.opacity === "0"
@@ -46,7 +48,18 @@ export function greenhousePostingProbe(url, frames) {
   }
 }
 
+export function puckNavigation(doc) {
+  const view = doc.defaultView;
+  return view?.location.hostname === "app.careerpuck.com"
+    ? new URL(
+        view.performance.getEntriesByType?.("navigation")[0]?.name || doc.URL,
+      )
+    : null;
+}
+
 export function createPostingEvidence(doc, changed) {
+  const view = doc.defaultView;
+  const navigation = puckNavigation(doc);
   let evidence,
     attempted = "";
   const watched = new WeakSet();
@@ -54,6 +67,15 @@ export function createPostingEvidence(doc, changed) {
   const notify = () => {
     if (doc.defaultView?.document) changed();
   };
+  // Puck inserts an invisible toast. CSS can finish fading it in without
+  // any DOM mutation. Recheck the live text and visibility at that point.
+  if (navigation && careerPuckPosting(new URL(doc.URL), navigation)) {
+    const onFade = () => {
+      if (!evidence && view.performance.now() <= 30000) notify();
+    };
+    doc.addEventListener("animationend", onFade, true);
+    doc.addEventListener("transitionend", onFade, true);
+  }
   const terminal = (url, quote) => ({
     url,
     quote,
@@ -67,6 +89,26 @@ export function createPostingEvidence(doc, changed) {
   return (url) => {
     const page = new URL(url);
     if (evidence?.url === url) return evidence;
+    if (navigation) {
+      const postingUrl = careerPuckPosting(page, navigation);
+      if (!postingUrl || view.performance.now() > 30000) return null;
+      const quote = "This job is no longer available";
+      for (const node of doc.querySelectorAll(
+        "div,span,p,[role=alert],[role=status]",
+      )) {
+        if (
+          node.textContent.trim() === quote &&
+          !node.closest("[data-jobs-owner]") &&
+          visiblePostingNode(node) &&
+          (node.innerText ?? node.textContent).trim() === quote
+        ) {
+          // Keep the posting identity when the transient notice disappears.
+          evidence = { ...terminal(url, quote), postingUrl };
+          return evidence;
+        }
+      }
+      return null;
+    }
     if (/(^|\.)icims\.com$/.test(page.hostname)) {
       const documents = [{ root: doc, postingUrl: "" }];
       for (const frame of doc.querySelectorAll("iframe#icims_content_iframe")) {

@@ -3,6 +3,7 @@ import { controlNote } from "./control-observations.js";
 import { activateChoice } from "./choice-activation.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
+import { oracleHost } from "./oracle-site.js";
 
 // All text entrances commit through the same native setter and focus cycle.
 // Allow the framework's input handler to render before blur validates it.
@@ -22,7 +23,9 @@ export function writeValue(
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) return null;
   if (click) JobsPageActions.click(node);
-  node.focus();
+  node.focus({
+    preventScroll: oracleHost(node.ownerDocument.location?.hostname || ""),
+  });
   const keys = () => {
     if (keyboard)
       for (const type of ["keydown", "keypress", "keyup"])
@@ -239,6 +242,31 @@ export async function writeText(
       }
     }
     if (waitForRender || blur) await JobsDOMWait.task(view);
+    // CX publishes validation on a later task than the text or phone mask.
+    // Let the same row settle before the caller decides to roll back a write.
+    if (
+      blur &&
+      oracleHost(node.ownerDocument.location?.hostname || "") &&
+      node.matches(
+        "input.input-row__control:not([role=combobox]),textarea.input-row__control,input.phone-row__input",
+      )
+    ) {
+      const row = node.closest(".input-row");
+      const pending = () =>
+        node.getAttribute("aria-invalid") === "true" ||
+        row?.classList.contains("input-row--invalid");
+      if (row && pending()) {
+        await JobsDOMWait.until(
+          () =>
+            !JobsPageActions.live(canProceed) ||
+            !node.isConnected ||
+            !row.contains(node) ||
+            !matchesValue(node.value, String(value)) ||
+            !pending(),
+          { root: row, timeout: 1800, interval: 100 },
+        );
+      }
+    }
     if (
       !node.isConnected ||
       !JobsPageActions.live(canProceed) ||

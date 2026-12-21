@@ -1,5 +1,32 @@
 import { careerPostingHint } from "../../source/configuration.js";
 
+// The board uses a different content script from ATS pages. Reinstall its
+// isolated bridge in place on extension reload, even before Profile pairing.
+export async function reconnectBoards() {
+  const bridge = chrome.runtime
+    .getManifest()
+    .content_scripts?.find((script) =>
+      script.js?.includes("startup/load-site.js"),
+    );
+  if (!bridge) return;
+  for (const tab of await chrome.tabs.query({ url: bridge.matches })) {
+    if (!Number.isInteger(tab.id) || tab.discarded || tab.status === "loading")
+      continue;
+    try {
+      const ok = await chrome.tabs
+        .sendMessage(tab.id, { type: "jobs:site-ping" }, { frameId: 0 })
+        .catch(() => null);
+      if (!ok?.ready)
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id, frameIds: [0] },
+          files: bridge.js,
+        });
+    } catch {
+      // A navigation or closed tab needs no refresh. A new document loads the bridge normally.
+    }
+  }
+}
+
 // Reattach existing ATS documents after a connection reset or extension reload.
 // The current form is preserved while its normal step/receipt observers resume.
 let running;
@@ -20,7 +47,7 @@ export async function reconnectPages() {
     const saved = await chrome.storage.local.get(keys);
     const scripts = chrome.runtime.getManifest().content_scripts || [];
     for (const script of scripts) {
-      if (!script.js?.includes("custom/runtime-bundle.js")) continue;
+      if (!script.js?.includes("startup/load-content.js")) continue;
       const tabs = await chrome.tabs.query({ url: script.matches });
       const known = new Set(tabs.map((tab) => tab.id));
       for (const tab of open) {
@@ -82,9 +109,11 @@ export async function reconnectPages() {
   return running;
 }
 chrome.runtime.onInstalled.addListener(() => {
+  void reconnectBoards().catch(() => {});
   void reconnectPages();
 });
 chrome.runtime.onStartup.addListener(() => {
+  void reconnectBoards().catch(() => {});
   void reconnectPages();
 });
 chrome.alarms.onAlarm.addListener((alarm) => {

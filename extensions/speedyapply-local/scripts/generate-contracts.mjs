@@ -16,9 +16,9 @@ export async function generateContracts() {
   );
   await writeGenerated(
     new URL("src/custom/job-match-rules.js", root),
-    "// Generated from jobs_radar/job_match_rules.json. Do not edit.\nexport var JobsMatchRules;\nlet initialized=false;\nexport function initializeJobMatchRules(){if(initialized)return;initialized=true;JobsMatchRules=" +
+    "// Generated from jobs_radar/job_match_rules.json. Do not edit.\nexport const JobsMatchRules=" +
       JSON.stringify(rules) +
-      ";}\n",
+      ";\n",
   );
   const outcome = JSON.parse(
     await fs.readFile(
@@ -32,21 +32,20 @@ export async function generateContracts() {
       JSON.stringify(outcome) +
       ";\n",
   );
-  // The extension needs each question type's rule and category; the wording
-  // the answer service judges with stays in the service.
-  const questionTypes = JSON.parse(
-    await fs.readFile(
-      new URL("jobs_radar/question-types.json", service),
-      "utf8",
-    ),
+  // The rule declarations are the one place a Profile rule is defined. The
+  // extension gets each type's rule and category; the answer service gets
+  // the wording its page reader names them by.
+  const { profileRuleTypes } = await import(
+    new URL("src/custom/profile-rules.js", root).href
   );
+  const types = profileRuleTypes();
   await writeGenerated(
     new URL("src/custom/question-type-vocabulary.js", root),
-    "// Generated from jobs_radar/question-types.json. Do not edit.\nexport const JobsQuestionTypeVocabulary=" +
+    "// Generated from src/custom/profile-rules.js. Do not edit.\nexport const JobsQuestionTypeVocabulary=" +
       JSON.stringify({
-        version: questionTypes.version,
+        version: 1,
         types: Object.fromEntries(
-          questionTypes.types.map(({ id, rule, params, category }) => [
+          types.map(({ id, rule, params, category }) => [
             id,
             {
               rule,
@@ -57,6 +56,43 @@ export async function generateContracts() {
         ),
       }) +
       ";\n",
+  );
+  // The earlier recognition still judges from this list, in its own order.
+  const order = JSON.parse(
+    await fs.readFile(
+      new URL("scripts/earlier-question-type-order.json", root),
+      "utf8",
+    ),
+  );
+  const byId = new Map(types.map((type) => [type.id, type]));
+  if (types.length !== byId.size || new Set(order).size !== order.length ||
+      order.length !== byId.size || order.some((id) => !byId.has(id)))
+    throw Error(
+      "scripts/earlier-question-type-order.json must list every declared ask once",
+    );
+  await writeGenerated(
+    new URL("jobs_radar/question-types.json", service),
+    '{\n  "version": 1,\n  "about": ' +
+      JSON.stringify(
+        "Generated from extensions/speedyapply-local/src/custom/profile-rules.js. Do not edit. The questions the extension answers with its own code from the Profile, as the earlier recognition (question_types.py) names them. A rule of null names a question that looks like a supported one and is answered by the answer service instead.",
+      ) +
+      ',\n  "types": [\n' +
+      order
+        .map((id) => {
+          const { says, rule, params, category } = byId.get(id);
+          return (
+            "    " +
+            JSON.stringify({
+              id,
+              question: says,
+              rule,
+              ...(params ? { params } : {}),
+              ...(category ? { category } : {}),
+            })
+          );
+        })
+        .join(",\n") +
+      "\n  ]\n}\n",
   );
   const brand = JSON.parse(
     await fs.readFile(new URL("config/brand.json", service), "utf8"),

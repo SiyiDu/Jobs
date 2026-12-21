@@ -1,5 +1,4 @@
 import { captureCorpus } from "./corpus-case.js";
-import { JobsBuildInfo } from "./build-info.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsControlFields } from "./control-fields.js";
 import { controlNote } from "./control-observations.js";
@@ -71,7 +70,7 @@ export function captureCorpusPage(correctionNode = null, failure = null) {
       profile,
       review: context.isReview(),
       platform: JobsPlatformConfig.detect(doc).id || "unknown",
-      build: JobsBuildInfo.id,
+      build: chrome.runtime.getManifest().version,
       company: doc.location.hostname,
       step: doc.querySelector('[aria-current="step"]')?.textContent || "",
     });

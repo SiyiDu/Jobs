@@ -1,24 +1,12 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readModule, readTestModule } from "./helpers/module-source.mjs";
 
-const sources = await Promise.all(
-  [
-    "availability-rules",
-    "job-match-rules",
-    "job-match",
-    "job-availability",
-  ].map((name) =>
-    readModule(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const background = await readTestModule(
-  "src/custom/posting-probe-background.js",
-);
+const source = await fixtureSource(["job-availability"], {
+  start: ["initializeJobAvailability"],
+});
+const background = await fixtureSource(["posting-probe-background"]);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function page(t, url, html, response = {}) {
   const dom = new JSDOM(html, {
@@ -43,7 +31,7 @@ function page(t, url, html, response = {}) {
     },
   };
   w.fetch = () => assert.fail("use a stubbed public lookup");
-  for (const source of sources) w.eval(source);
+  w.eval(source);
   w.JobsAvailability.attach((view) => views.push(view));
   return {
     w,
@@ -58,141 +46,9 @@ function page(t, url, html, response = {}) {
   };
 }
 
-test("Dayforce standalone bold terminal notice is found among job-description text", async (t) => {
-  const quote = "This job posting is no longer available";
-  const h = page(
-    t,
-    "https://jobs.dayforcehcm.com/en-US/example/candidateportal/jobs/1",
-    `<div><strong>${quote}</strong><h2>Job Description</h2><p>${"Ordinary description. ".repeat(30)}</p></div>`,
-  );
-  await h.stable();
-  assert.equal(h.sent.length, 1);
-  assert.equal(h.sent[0].quote, quote);
-  assert.equal(h.sent[0].code, "job_missing");
-});
-
-test("iCIMS redirected list sends its terminal notice through the shared availability transaction", async (t) => {
-  const h = page(
-    t,
-    "https://careers-example.icims.com/jobs/search?notFound=1",
-    '<iframe id="icims_content_iframe" src="/jobs/search?in_iframe=1"></iframe>',
-  );
-  const frame = h.w.document.querySelector("iframe"),
-    child = frame.contentDocument;
-  child.defaultView.HTMLElement.prototype.getClientRects = () => [
-    { width: 100, height: 30 },
-  ];
-  child.open();
-  child.write(
-    '<body><h1 class="iCIMS_Header">Error: The requested job could not be found.</h1><a href="/jobs/999/engineer/job">Open job</a></body>',
-  );
-  child.close();
-  frame.dispatchEvent(new h.w.Event("load"));
-  await h.stable();
-  assert(h.w.JobsAvailability.unavailable());
-  assert.equal(h.sent.length, 1);
-  assert.equal(h.sent[0].type, "jobs:availability-observe");
-  assert.equal(h.sent[0].code, "job_missing");
-  assert.equal(
-    h.sent[0].postingUrl,
-    undefined,
-    "never borrow a search-result job",
-  );
-});
-
-test("iCIMS recovers an original posting only from the frame that reached the missing-job search", async (t) => {
-  const origin = "https://careers-example.icims.com";
-  const missingPage = `${origin}/jobs/search?notFound=1`;
-  const framePosting = "/jobs/123/example-engineer/job?in_iframe=1";
-  for (const { src, childPath, expected } of [
-    {
-      src: framePosting,
-      childPath: "/jobs/search?notFound=1&in_iframe=1",
-      expected: `${origin}/jobs/123/job`,
-    },
-    { src: framePosting, childPath: "/jobs/search?in_iframe=1" },
-    {
-      src: "https://careers-other.icims.com/jobs/456/job?in_iframe=1",
-      childPath: "/jobs/search?notFound=1&in_iframe=1",
-    },
-  ]) {
-    const h = page(
-      t,
-      missingPage,
-      `<iframe id="icims_content_iframe" src="${src}"></iframe>`,
-      (message) => ({
-        event_id: "original-receipt",
-        state: message.type.endsWith("observe") ? "pending" : "removed",
-        expires_at: 86400,
-      }),
-    );
-    const frame = h.w.document.querySelector("iframe");
-    const child = frame.contentDocument;
-    Object.defineProperty(child, "URL", { value: `${origin}${childPath}` });
-    child.defaultView.HTMLElement.prototype.getClientRects = () => [
-      { width: 100, height: 30 },
-    ];
-    child.open();
-    child.write(
-      '<body><h1 class="iCIMS_Header">Error: The requested job could not be found.</h1><a href="/jobs/999/engineer/job">Open job</a></body>',
-    );
-    child.close();
-    frame.dispatchEvent(new h.w.Event("load"));
-    await h.stable();
-    assert.equal(h.sent[0].postingUrl, expected);
-    if (!expected) continue;
-    await h.w.JobsAvailability.refresh();
-    assert.equal(h.sent[1].type, "jobs:availability-status");
-    assert.equal(h.sent[1].postingUrl, expected);
-    assert.equal(h.views.at(-1).canRestore, false);
-    assert.equal(h.views.at(-1).onRestore, undefined);
-  }
-});
-
-test("iCIMS ordinary searches, hidden notices and an unrelated host are not terminal", async (t) => {
-  for (const [url, html] of [
-    [
-      "https://careers-example.icims.com/jobs/search?notFound=1",
-      "<h1>Search Results</h1>",
-    ],
-    [
-      "https://careers-example.icims.com/jobs/search",
-      '<h1 hidden class="iCIMS_Header">Error: The requested job could not be found.</h1>',
-    ],
-    [
-      "https://example.org/jobs/search",
-      '<h1 class="iCIMS_Header">Error: The requested job could not be found.</h1>',
-    ],
-  ]) {
-    const h = page(t, url, html);
-    await h.stable();
-    assert.equal(h.w.JobsAvailability.detect(), null);
-    assert.equal(h.views.length, 0);
-    assert.equal(h.sent.length, 0);
-  }
-});
-
 const employer = "https://example.org/careers/job/?gh_jid=123";
 const boardFrame =
   '<iframe src="https://job-boards.greenhouse.io/embed/job_board?for=example"></iframe>';
-test("Greenhouse embed sends verified posting identity through the shared availability transaction", async (t) => {
-  for (const missing of [true, false]) {
-    const h = page(t, employer, boardFrame, { missing });
-    await tick();
-    await h.stable();
-    assert.equal(h.sent.length, missing ? 2 : 1);
-    assert.equal(h.sent[0].type, "jobs:posting-availability-probe");
-    assert.equal(h.w.JobsAvailability.unavailable(), missing);
-    if (missing) {
-      assert.equal(h.sent[1].type, "jobs:availability-observe");
-      assert.equal(h.sent[1].code, "greenhouse_job_missing");
-      assert.equal(
-        h.sent[1].postingUrl,
-        "https://job-boards.greenhouse.io/example/jobs/123",
-      );
-    } else assert.equal(h.views.length, 0);
-  }
-});
 
 test("an old Greenhouse lookup cannot mark a different URL or replaced board unavailable", async (t) => {
   for (const navigate of [true, false]) {

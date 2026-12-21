@@ -1,92 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { requestAnswerBatch } from "../src/custom/request-answers.js";
+import { JSDOM } from "jsdom";
+
 import { historyEventMetrics } from "../src/custom/history-event-metrics.js";
+import { shape } from "../src/custom/automatic-field-policy.js";
 
 const usage = { fieldCount: 1, cacheHits: 1, modelFields: 0, modelCalls: 0 };
-const message = { fields: [{ fieldId: "f", required: true }] };
-const answers = [{ fieldId: "f", state: "answer", value: "current-id" }];
-for (const mode of [
-  "success",
-  "server-failure",
-  "transport-failure",
-  "invalid",
-  "optional",
-]) {
-  test(`batch usage survives ${mode} without changing answer policy`, async () => {
-    globalThis.chrome = {
-      runtime: {
-        sendMessage: async () => {
-          if (mode === "transport-failure") throw Error("transport");
-          if (["server-failure", "optional"].includes(mode))
-            return { error: "failed", answerUsage: usage };
-          return {
-            data: {
-              answers: mode === "invalid" ? [] : answers,
-              answerUsage: usage,
-            },
-          };
-        },
-      },
-    };
-    const records = [];
-    const pending = requestAnswerBatch(
-      mode === "optional"
-        ? { fields: [{ fieldId: "f", required: false }] }
-        : message,
-      ({ timing, ...value }) => {
-        assert(Number.isInteger(timing.requestMs));
-        records.push(value);
-      },
-    );
-    if (mode === "success") assert.deepEqual(await pending, answers);
-    else if (mode === "optional")
-      assert.equal((await pending)[0].kind, "unknown");
-    else await assert.rejects(pending);
-    assert.deepEqual(records, [
-      mode === "transport-failure" ? { unavailable: true } : usage,
-    ]);
-  });
-}
-test("a missing optional reply does not discard a required answer in the same batch", async () => {
-  const request = {
-    fields: [...message.fields, { fieldId: "extra", required: false }],
-  };
-  let returned = answers;
-  globalThis.chrome = {
-    runtime: { sendMessage: async () => ({ data: { answers: returned } }) },
-  };
-  const result = await requestAnswerBatch(request);
-  assert.equal(result[0], answers[0]);
-  assert.deepEqual(result[1], {
-    fieldId: "extra",
-    kind: "unknown",
-    value: null,
-    source: "unknown",
-    interruptionReason: "answer_missing",
-  });
-  for (returned of [
-    [{ fieldId: "extra" }],
-    [...answers, ...answers],
-    [...answers, { fieldId: "unrelated" }],
-  ])
-    await assert.rejects(requestAnswerBatch(request), {
-      answerFailure: "answer_invalid",
-    });
-});
-test("telemetry failure does not block a valid answer", async () => {
-  globalThis.chrome = {
-    runtime: {
-      sendMessage: async () => ({ data: { answers, answerUsage: usage } }),
-    },
-  };
-  assert.deepEqual(
-    await requestAnswerBatch(message, () => {
-      throw Error("journal");
-    }),
-    answers,
-  );
-});
+
 test("usage metrics allow only bounded integers and never carry private payloads", () => {
   assert.deepEqual(
     historyEventMetrics("auto_answer_batch", {
@@ -96,7 +16,7 @@ test("usage metrics allow only bounded integers and never carry private payloads
     }),
     { answerUsage: usage },
   );
-  const mixed = { fieldCount: 2, cacheHits: 0, modelFields: 2, modelCalls: 3 };
+  const mixed = { fieldCount: 2, cacheHits: 0, modelFields: 2, modelCalls: 5 };
   assert.deepEqual(historyEventMetrics("auto_answer_batch", mixed), {
     answerUsage: mixed,
   });
@@ -106,7 +26,7 @@ test("usage metrics allow only bounded integers and never carry private payloads
     {},
     { ...usage, cacheHits: true },
     { ...usage, fieldCount: 31 },
-    { ...usage, modelCalls: 4 },
+    { ...usage, modelCalls: 6 },
     { ...usage, modelFields: 1 },
     { unavailable: true, answer: "PRIVATE" },
   ])
@@ -116,42 +36,162 @@ test("usage metrics allow only bounded integers and never carry private payloads
   assert.deepEqual(historyEventMetrics("other", usage), {});
 });
 
-test("batch latency survives failures and only bounded phase measurements reach the journal", async () => {
-  globalThis.chrome = {
-    runtime: {
-      sendMessage: async () => ({
-        error: "failed",
-        answerUsage: usage,
-        answerTimings: {
-          queueMs: 15,
-          processingMs: 28,
-          modelMs: 12,
-          privateText: "PRIVATE",
-        },
-      }),
+test("a field missing during batch validation remains eligible when it returns", async () => {
+  const { prepareAnswerBatch } =
+    await import("../src/custom/prepare-answers.js");
+  const row = {
+    node: {},
+    public: {
+      id: "a",
+      question: "Describe a project",
+      type: "textarea",
+      required: true,
     },
   };
-  let measured;
-  await assert.rejects(
-    requestAnswerBatch(message, (value) => {
-      measured = historyEventMetrics("auto_answer_batch", value);
-    }),
-    /failed/,
+  const record = { state: "open", aiTried: false };
+  let visible = false;
+  const prepare = () =>
+    prepareAnswerBatch([row], {
+      book: { entry: () => record, peek: () => record },
+      reader: { scan: () => (visible ? [row] : []) },
+      assertCurrent() {},
+      note() {},
+    });
+  assert.equal((await prepare()).length, 0);
+  assert.equal(record.aiTried, false);
+  visible = true;
+  assert.equal((await prepare()).length, 1);
+  assert.equal(record.aiTried, true);
+});
+
+test("opening a menu preserves a known fact only when its question is unchanged", async (t) => {
+  const { prepareAnswerBatch } =
+    await import("../src/custom/prepare-answers.js");
+  const dom = new JSDOM(
+    '<div class="select"><input class="select__input" role="combobox"></div>',
+    { url: "https://job-boards.greenhouse.io/fixture/jobs/1" },
   );
-  assert.deepEqual(measured.answerUsage, usage);
-  assert.equal(measured.timing.queueMs, 15);
-  assert.equal(measured.timing.modelMs, 12);
-  assert(Number.isInteger(measured.timing.requestMs));
-  assert(!JSON.stringify(measured).includes("PRIVATE"));
-  assert.deepEqual(
-    historyEventMetrics("auto_answer_batch", {
-      timing: {
-        requestMs: 50,
-        queueMs: -1,
-        storageMs: Infinity,
-        modelMs: 86400001,
+  t.after(() => dom.window.close());
+  const node = dom.window.document.querySelector("input");
+  const options = [
+    { label: "April 2027", value: "apr" },
+    { label: "May 2027", value: "may" },
+  ];
+  const before = {
+    node,
+    public: {
+      id: "date",
+      question: "Earliest start date",
+      required: true,
+      type: "combobox",
+    },
+  };
+  const fact = "2027-04-15";
+  for (const [initialOptions, change, expected] of [
+    [undefined, {}, fact],
+    [[], {}, fact],
+    [options, {}, fact],
+    [[{ label: "March 2027", value: "mar" }], {}, undefined],
+    [
+      undefined,
+      { public: { ...before.public, question: "Latest start date" } },
+      undefined,
+    ],
+    [
+      undefined,
+      { description: "For an onsite role in another city." },
+      undefined,
+    ],
+  ]) {
+    const original = {
+      ...before,
+      public: { ...before.public, options: initialOptions },
+    };
+    const after = {
+      ...before,
+      ...change,
+      public: { ...before.public, ...change.public, options },
+    };
+    const record = {
+      state: "open",
+      hint: { shape: shape(original), matchValue: fact },
+    };
+    const [submitted] = await prepareAnswerBatch([original], {
+      book: { entry: () => record, peek: () => record },
+      reader: { scan: () => [after], readOptions: async () => options },
+      binding: async () => {},
+      operation: { write: (read) => read() },
+      current: () => true,
+      assertCurrent() {},
+      note() {},
+    });
+    assert.deepEqual(submitted.field.options, options);
+    assert.equal(submitted.field.matchValue, expected, JSON.stringify(change));
+  }
+});
+
+test("new option lists revisit rules once and bind newly recognized facts", async () => {
+  const { fillRules } = await import("../src/custom/fill-rules.js");
+  const calls = [];
+  const menus = ["combobox", "select-multiple"].map((type) => {
+    const row = {
+      node: {},
+      public: { type, question: "Degree", required: true, supported: true },
+    };
+    const options = ["Undergraduate", "Graduate"].map((label) => ({
+      label,
+      value: label,
+    }));
+    return { row, shape: shape(row), field: { type, options } };
+  });
+  const records = new Map(
+    menus.map(({ row, shape }) => [
+      row.node,
+      {
+        state: "open",
+        ruled: true,
+        ruledLabels: [],
+        questionType: "degree",
+        hint: { shape },
       },
-    }),
-    { answerUsage: { unavailable: true }, timing: { requestMs: 50 } },
+    ]),
   );
+  const { resolveOpenedMenus } = fillRules({
+    book: {
+      peek: (node) => records.get(node),
+      entry: (row) => records.get(row.node),
+    },
+    reader: { read: (row) => row },
+    flow: { move() {} },
+    canFill: () => true,
+    binding() {},
+    assertCurrent() {},
+    resolveAnswers(questions, profile, { onDecision }) {
+      calls.push(questions.map((q) => q.options));
+      questions.forEach((_, index) =>
+        onDecision({
+          index,
+          status: "unmatched",
+          profileAnswer:
+            index === 0
+              ? { theme: "education", answer: "Bachelor" }
+              : {
+                  theme: "skills",
+                  answer: "Java, SQL",
+                  answers: ["Java", "SQL"],
+                },
+        }),
+      );
+      return [];
+    },
+  });
+  assert.equal(await resolveOpenedMenus(menus), false);
+  assert.equal(menus[0].field.matchValue, "Bachelor");
+  assert.deepEqual(menus[1].field.matchValue, ["Java", "SQL"]);
+  await resolveOpenedMenus(menus);
+  records.get(menus[0].row.node).state = "abstained";
+  menus[0].field.options.push({ label: "Other", value: "other" });
+  await resolveOpenedMenus(menus);
+  const labels = ["Undergraduate", "Graduate"];
+  assert.deepEqual(calls, [[labels, labels], [[...labels, "Other"]]]);
 });

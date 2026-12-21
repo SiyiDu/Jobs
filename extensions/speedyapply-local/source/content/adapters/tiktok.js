@@ -1,3 +1,11 @@
+import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import {
+  profileFields,
+  historyFields,
+  consentField,
+  disclosureFields,
+} from "../shared/profile-fields.js";
+import { jobsWatchReceiptRoute } from "../shared/response-capture.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
@@ -6,10 +14,7 @@ import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsFillAccount,
   jobsFindXPath,
@@ -17,19 +22,16 @@ import {
   jobsWaitForXPathNodes,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
-import {
-  jobsFormatFullName,
-  jobsProfileWebsiteEntries,
-} from "../shared/profile-format.js";
+import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 // The TikTok resume form runs as one page pipeline: declared Profile facts,
 // history, languages and websites, then the rules (work authorization,
 // sponsorship and the other questions), AI for remaining required answers,
 // review and navigation. Sign-in and sign-up take the saved account.
 async function tiktokRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  accountSettings: accountSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
+  accountSettings,
   ctx: context,
 }) {
   if (accountSettings.accountEmail || accountSettings.accountPassword)
@@ -37,10 +39,8 @@ async function tiktokRunApplication({
       "form:has(input#email):has(input#password)",
       () =>
         jobsAccountStep({
-          email: accountSettings.accountEmail,
-          password: accountSettings.accountPassword,
+          ...accountCredentials(accountSettings),
           credentialFields: "input#email,input#password",
-          version: accountSettings.accountVersion || 0,
           kind: /\/create-?account/i.test(location.pathname)
             ? "create-account"
             : /\/reset-?password/i.test(location.pathname)
@@ -65,7 +65,7 @@ async function tiktokRunApplication({
     async ([form]) => {
       const profile = await getProfile();
       tiktokTrackApplication(
-        { ctx: context, setMessage: setMessage },
+        context,
         Boolean(autofillSettings.saveApplications),
       );
       await JobsAutomatic.advance({
@@ -85,16 +85,19 @@ async function tiktokFillAccount(
   onFields = undefined,
   writeOptions = {},
 ) {
+  const loginFields = accountFields(accountSettings);
+
   return jobsFillAccount(
     [
-      { find: `input#email`, value: accountSettings.accountEmail },
-      { find: `input#password`, value: accountSettings.accountPassword },
+      loginFields.email(`input#email`),
+      loginFields.password(`input#password`),
       { find: `input.atsx-checkbox-input`, topic: "consent" },
     ],
     { canProceed, onFields, ...writeOptions },
   );
 }
 async function tiktokFillApplication(profile, canProceed, form) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const uploaded = () =>
@@ -134,85 +137,57 @@ async function tiktokFillApplication(profile, canProceed, form) {
   };
   await section(`contact`, () =>
     JobsFormPipeline.bind([
-      {
-        name: "name",
-        find: `#name`,
-        answer: jobsFormatFullName(profile.nameData),
-      },
-      {
-        name: "phone",
-        find: `//input[contains(@class, 'phone-input')]`,
-        answer: profile.contactData.phoneNumber,
-      },
-      { name: "email", find: `#email`, answer: profile.contactData.email },
+      person.fullName(`#name`),
+      person.phone(`//input[contains(@class, 'phone-input')]`),
+      person.email(`#email`),
     ]),
   );
   const month = (item, index) =>
     `${item}//div[contains(@class, 'atsx-date-picker')]//div[contains(@class,'atsx-date-picker-period-month-label')][${index}]`;
   const answers = JobsProfileAnswers;
   await section(`employment`, () =>
-    add(`Work Experience`, profile.jobData, (entry, item) => [
-      {
-        name: "company",
-        identity: true,
-        find: `${item}//input[contains(@id, 'company')]`,
-        answer: entry.company,
-      },
-      {
-        name: "title",
-        identity: true,
-        find: `${item}//input[contains(@id, 'title')]`,
-        answer: entry.jobTitle,
-      },
-      { name: "start", find: month(item, 1), answer: entry.startDate },
-      { name: "end", find: month(item, 2), answer: entry.endDate },
-      {
-        name: "description",
-        find: `${item}//textarea[contains(@id, 'desc')]`,
-        answer: entry.description,
-      },
-    ]),
+    add(`Work Experience`, profile.jobData, (entry, item) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.company(`${item}//input[contains(@id, 'company')]`, {
+          identity: true,
+        }),
+        recordFields.title(`${item}//input[contains(@id, 'title')]`, {
+          identity: true,
+        }),
+        recordFields.startDate(month(item, 1)),
+        recordFields.endDate(month(item, 2)),
+        recordFields.description(`${item}//textarea[contains(@id, 'desc')]`),
+      ];
+    }),
   );
   await section(`education`, () =>
-    add(`Education`, profile.educationData, (entry, item) => [
-      {
-        name: "school",
-        identity: true,
-        find: `${item}//input[contains(@id, 'school')]`,
-        answer: entry.school,
-      },
-      {
-        name: "degree",
-        find: `${item}//div[contains(@id, 'degree')]`,
-        answer: answers.degreeSpec(entry),
-      },
-      {
-        name: "field-of-study",
-        identity: true,
-        find: `${item}//input[contains(@id, 'fieldOfStudy')]`,
-        answer: entry.fieldOfStudy,
-      },
-      {
-        name: "start",
-        find: month(item, 1),
-        answer: entry.startDate,
-      },
-      { name: "end", find: month(item, 2), answer: entry.endDate },
-    ]),
+    add(`Education`, profile.educationData, (entry, item) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.school(`${item}//input[contains(@id, 'school')]`, {
+          identity: true,
+        }),
+        recordFields.degreeOption(`${item}//div[contains(@id, 'degree')]`),
+        recordFields.major(`${item}//input[contains(@id, 'fieldOfStudy')]`, {
+          name: "field-of-study",
+          identity: true,
+        }),
+        recordFields.startDate(month(item, 1)),
+        recordFields.endDate(month(item, 2)),
+      ];
+    }),
   );
   await section(`languages`, () =>
-    add(`Language`, profile.languageData, (entry, item) => [
-      {
-        name: "language",
-        find: `${item}//div[contains(@id, 'language')]`,
-        answer: answers.literalSpec("known-answer", entry.language),
-      },
-      {
-        name: "proficiency",
-        find: `${item}//div[contains(@id, 'proficiency')]`,
-        answer: answers.languageSpec(entry.proficiency, entry),
-      },
-    ]),
+    add(`Language`, profile.languageData, (entry, item) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.language(`${item}//div[contains(@id, 'language')]`),
+        recordFields.languageLevel(
+          `${item}//div[contains(@id, 'proficiency')]`,
+        ),
+      ];
+    }),
   );
   const websites = profile.websiteData,
     links = jobsProfileWebsiteEntries(websites).map((entry) => entry.url);
@@ -241,11 +216,10 @@ async function tiktokFillApplication(profile, canProceed, form) {
   );
   await section(`disclosures`, () => tiktokFillDisclosures(profile));
   await JobsFormPipeline.bind([
-    {
-      name: "privacy",
-      find: `//label[contains(@class, 'resumeEdit-privacyArea')]//input`,
-      topic: "consent",
-    },
+    consentField(
+      "privacy",
+      `//label[contains(@class, 'resumeEdit-privacyArea')]//input`,
+    ),
   ]);
   return entryHold;
 }
@@ -343,39 +317,19 @@ async function tiktokAddEntries(
     }
   }
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function tiktokFillDisclosures(profile) {
+  const person = profileFields(profile);
   const select = (field) =>
     `//div[contains(@data-form-field-i18n-name, '${field}')]//div[contains(@class, 'ud__select__selector')]`;
-  const eeo = JobsProfileAnswers.eeoSpec,
-    employment = profile.employmentData;
+  const disclose = disclosureFields(profile.employmentData);
   await JobsFormPipeline.bind([
-    {
-      name: "gender",
-      find: select(`gender`),
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "disability",
-      find: select(`disability`),
-      answer: eeo(`disability`, employment),
-    },
-    {
-      name: "ethnicity",
-      find: select(`ethnicity`),
-      answer: eeo(`ethnicity`, employment),
-    },
-    {
-      name: "recruiting-source",
-      find: select(`hear`),
-      answer: JobsProfileAnswers.recruitingSourceSpec(profile),
-    },
+    disclose("gender", select(`gender`)),
+    disclose("disability", select(`disability`)),
+    disclose("ethnicity", select(`ethnicity`)),
+    person.source(select(`hear`), { name: "recruiting-source" }),
   ]);
 }
-function tiktokTrackApplication(
-  { ctx: context, setMessage: setMessage },
-  record = true,
-) {
+function tiktokTrackApplication(context, record = true) {
   const jobTitle =
       jobsFindXPath(`//div[contains(@class, 'resumeEditForm-headerText')]`)
         ?.textContent || ``,
@@ -387,28 +341,12 @@ function tiktokTrackApplication(
     jobLink = jobId ? `${origin}/position/${jobId}/detail` : ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  let receiptSave,
-    receiptRecorded = false;
-  context.addEventListener(window, `jobs:locationchange`, ({ newUrl }) => {
-    if (newUrl.href !== `${origin}/resume/applied` || receiptRecorded) return;
-    if (!receiptSave)
-      receiptSave = jobsSaveApplicationRecord({
-        jobsSyncProof: "ats_confirmation",
-        jobTitle,
-        jobLink,
-        companyLink: `${origin}/`,
-      })
-        .then((reply) => {
-          if (reply?.ok !== true) throw Error("Receipt was not acknowledged");
-          receiptRecorded = true;
-          setMessage(null);
-        })
-        .catch(() => setMessage("receipt-unsaved"))
-        .finally(() => {
-          receiptSave = undefined;
-        });
-    return receiptSave;
-  });
+  if (!jobLink) return;
+  jobsWatchReceiptRoute(context, (url) =>
+    url.href === origin + "/resume/applied"
+      ? { jobTitle, jobLink, companyLink: origin + "/" }
+      : null,
+  );
 }
 
 export {

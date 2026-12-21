@@ -29,14 +29,15 @@ export function reviewActions({
       !own.onConfirm
     )
       return { error: "当前不能修改，请稍候。" };
-    const [node, item] = entry;
+    const item = entry[1];
+    let node = entry[0];
     let row = rows.find((row) => row.node === node);
-    const current = () =>
+    const samePage = () =>
       canProceed() &&
       activeReview() === own &&
       own.root.isConnected &&
-      node.isConnected &&
       location.href === own.url;
+    const current = () => samePage() && node.isConnected;
     if (
       !current() ||
       !row ||
@@ -64,7 +65,7 @@ export function reviewActions({
       item.question = currentRow.public.question;
       item.requirement = stableStringify(requirementParts(currentRow));
       item.fieldShape = own.fieldShape(currentRow);
-      item.reviewed = true;
+      item.committedSignature = own.signature(currentRow);
       item.answerOrigin = origin;
       item.userAnswered = origin === "person";
       item.needsInput = false;
@@ -145,23 +146,30 @@ export function reviewActions({
           ...(item.scopeNotice ? { notice: item.scopeNotice } : {}),
         };
       }
-      // The person's answer goes through the run's one write, as decider "user".
+      const book = ledgerFor(own.root);
       const written = await JobsFormPipeline.write(
         row.node,
         { value: payload.value },
         {
-          ledger: ledgerFor(own.root),
+          ledger: book,
           root: own.root,
           decider: origin === "person" ? "user" : origin,
           source: "review-card",
           replace: true,
-          canProceed: current,
+          canProceed: samePage,
         },
       );
       if (!written.ok) throw Error(written.reason);
       await own.validate?.();
-      const after = own.reader.scan().find((row) => row.node === node);
-      if (!current() || !after) throw Error("页面已变化，请核对当前题目。");
+      if (!samePage()) throw Error("页面已变化，请核对当前题目。");
+      const after = written.readback(own.reader);
+      if (!after) throw Error("页面已变化，请核对当前题目。");
+      if (after.node !== node) {
+        own.rows();
+        node = after.node;
+        if (own.items.get(node) !== item)
+          throw Error("页面已变化，请核对当前题目。");
+      }
       if (after.public.invalid) throw Error("网页未接受这个答案，请检查该题。");
       if (payload.value === "") {
         if (!optionalBlank(after.public))
@@ -214,6 +222,7 @@ export function reviewActions({
       if (activeReview() === own) own.refresh();
     }
   }
+  /** @param {{canProceed?: () => boolean, step?: {action: string, keyboard: boolean}}} [options] */
   async function confirm({ canProceed = () => true, step = undefined } = {}) {
     const own = activeReview();
     if (

@@ -1,3 +1,16 @@
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
+import {
+  disclosureFields,
+  historyFields,
+  addressFields,
+  profileFields,
+  skillsField,
+  consentField,
+} from "../shared/profile-fields.js";
+import {
+  jobsTrackSubmitAttempt,
+  jobsWatchConfirmation,
+} from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -6,41 +19,24 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { pageFacts } from "../../../src/custom/page-state.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
-  jobsClick,
   jobsFindXPath,
-  jobsStepNavigation,
+  jobsFindAllXPath,
+  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsFormatProfileMonth } from "../shared/profile-format.js";
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function paylocityFillDisclosures(employment) {
-  const eeo = JobsProfileAnswers.eeoSpec,
-    list = (id) => () => document.getElementById(`acknowledgements.${id}`);
+  const disclose = disclosureFields(employment);
+  const list = (id) => () => document.getElementById(`acknowledgements.${id}`);
   await JobsFormPipeline.bind([
-    {
-      name: "gender",
-      find: list(`eeoGender`),
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "race",
-      find: list(`racialOrEthnicGroup`),
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "disability",
-      find: list(`disability`),
-      answer: eeo(`disability`, employment),
-    },
+    disclose("gender", list(`eeoGender`)),
+    disclose("race", list(`racialOrEthnicGroup`)),
+    disclose("disability", list(`disability`)),
   ]);
 }
 async function paylocityFillInformationPage(profile, canProceed = () => true) {
@@ -67,60 +63,62 @@ async function paylocityFillEmploymentHistory(
     `btnAddWorkHistory`,
     `work-history-group`,
     employmentEntries,
-    (entry, group, index) => [
-      {
-        name: "company",
-        find: `${group}//input[@data-automation-id='workHistoryCompanyName${index}']`,
-        answer: entry.company,
-      },
-      {
-        name: "position",
-        find: `${group}//input[@data-automation-id='workHistoryPosition${index}']`,
-        answer: entry.jobTitle,
-      },
-      {
-        name: "responsibilities",
-        find: `${group}//textarea[@data-for='Responsibilities']`,
-        answer: entry.description,
-      },
-      ...paylocityAddressFields(
-        `public-candidate-work-history-address-${index}`,
-        JobsProfileAnswers.historyLocation(entry),
-      ),
-      {
-        name: "start-date",
-        find: `${group}//input[@data-automation-id='txt-workHistory-startDate-${index}']`,
-        answer:
-          entry.startDate && jobsFormatProfileMonth(entry.startDate, `MM/yyyy`),
-      },
-      {
-        name: "end-date",
-        find: `${group}//input[@data-automation-id='txt-workHistory-endDate-${index}']`,
-        answer:
-          entry.endDate && jobsFormatProfileMonth(entry.endDate, `MM/yyyy`),
-      },
-      {
-        name: "current",
-        find: () =>
-          document.getElementById(`workHistory.currentlyWorkingHere.${index}`),
-        checked:
-          typeof entry.currentlyWorkHere === "boolean"
-            ? entry.currentlyWorkHere
-            : undefined,
-      },
-      {
-        name: "contact-supervisor",
-        find: `${group}//div[@id='workHistory.mayWeContactSupervisor.${index}']`,
-        answer: JobsProfileAnswers.literalSpec(
-          "supervisor_contact",
-          typeof entry.mayContactSupervisor === "boolean"
-            ? entry.mayContactSupervisor
-              ? "Yes"
-              : "No"
-            : null,
+    (entry, group, index) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.company(
+          `${group}//input[@data-automation-id='workHistoryCompanyName${index}']`,
         ),
-      },
-    ],
+        recordFields.title(
+          `${group}//input[@data-automation-id='workHistoryPosition${index}']`,
+          { name: "position" },
+        ),
+        recordFields.description(
+          `${group}//textarea[@data-for='Responsibilities']`,
+          { name: "responsibilities" },
+        ),
+        ...paylocityAddressFields(
+          `public-candidate-work-history-address-${index}`,
+          JobsProfileAnswers.historyLocation(entry),
+        ),
+        {
+          name: "start-date",
+          find: `${group}//input[@data-automation-id='txt-workHistory-startDate-${index}']`,
+          answer:
+            entry.startDate &&
+            jobsFormatProfileMonth(entry.startDate, `MM/yyyy`),
+        },
+        {
+          name: "end-date",
+          find: `${group}//input[@data-automation-id='txt-workHistory-endDate-${index}']`,
+          answer:
+            entry.endDate && jobsFormatProfileMonth(entry.endDate, `MM/yyyy`),
+        },
+        {
+          name: "current",
+          find: () =>
+            document.getElementById(
+              `workHistory.currentlyWorkingHere.${index}`,
+            ),
+          checked:
+            typeof entry.currentlyWorkHere === "boolean"
+              ? entry.currentlyWorkHere
+              : undefined,
+        },
+        {
+          name: "contact-supervisor",
+          find: `${group}//div[@id='workHistory.mayWeContactSupervisor.${index}']`,
+          answer: JobsProfileAnswers.literalSpec(
+            "supervisor_contact",
+            typeof entry.mayContactSupervisor === "boolean"
+              ? entry.mayContactSupervisor
+                ? "Yes"
+                : "No"
+              : null,
+          ),
+        },
+      ];
+    },
     canProceed,
   );
 }
@@ -133,23 +131,21 @@ async function paylocityFillEducationHistory(
     `education-history-group`,
     educationEntries,
     (entry, group, index) => {
+      const recordFields = historyFields(entry);
       const answers = JobsProfileAnswers;
       return [
-        {
-          name: "school",
-          find: `${group}//input[@data-automation-id='educationHistoryName${index}']`,
-          answer: entry.school,
-        },
+        recordFields.school(
+          `${group}//input[@data-automation-id='educationHistoryName${index}']`,
+        ),
         {
           name: "type",
           find: `${group}//div[@id='educationHistory.type.${index}']`,
           answer: answers.educationTypeSpec(entry),
         },
-        {
-          name: "area-of-study",
-          find: `${group}//input[@data-automation-id='educationHistoryAreaOfStudy${index}']`,
-          answer: entry.fieldOfStudy,
-        },
+        recordFields.major(
+          `${group}//input[@data-automation-id='educationHistoryAreaOfStudy${index}']`,
+          { name: "area-of-study" },
+        ),
         {
           name: "gpa",
           find: `${group}//input[@data-automation-id='educationHistoryGpa${index}']`,
@@ -262,15 +258,12 @@ async function paylocityUploadResume(resume, canProceed = () => true) {
   if (!outcome?.ready) return hold;
 }
 function paylocityAddressFields(prefix, address) {
+  const geo = addressFields(address);
   const answers = JobsProfileAnswers,
     search = (name) =>
       `//div[@data-automation-id='${prefix}-${name}-input-base']`;
   return [
-    {
-      name: "country",
-      find: search(`country`),
-      answer: answers.countrySpec(address.country),
-    },
+    geo.country(search(`country`)),
     {
       // A street search: choosing the Profile's suggestion also fills the
       // city, region and postal code the page derives from it.
@@ -278,80 +271,34 @@ function paylocityAddressFields(prefix, address) {
       find: `[data-automation-id='${prefix}-address-1']`,
       answer: answers.streetAddressSpec(address),
     },
-    {
-      name: "address2",
-      find: `[data-automation-id='${prefix}-address-2']`,
-      answer: address.line2,
-    },
-    {
-      name: "city",
-      find: `//input[@data-automation-id='${prefix}-city' or @data-automation-id='${prefix}-locality']`,
-      answer: address.city,
-    },
-    {
-      name: "postal-code",
-      find: `//input[@data-automation-id='${prefix}-zip' or @data-automation-id='${prefix}-postal-code']`,
-      answer: address.postalCode,
-    },
-    {
-      name: "state",
-      find: search(`us-state`),
-      answer: answers.regionSpec(address.state, address.country),
-    },
-    {
-      name: "county",
-      find: `[data-automation-id='${prefix}-county']`,
-      answer: address.county,
-    },
+    geo.address2(`[data-automation-id='${prefix}-address-2']`),
+    geo.city(
+      `//input[@data-automation-id='${prefix}-city' or @data-automation-id='${prefix}-locality']`,
+    ),
+    geo.postalCode(
+      `//input[@data-automation-id='${prefix}-zip' or @data-automation-id='${prefix}-postal-code']`,
+    ),
+    geo.state(search(`us-state`)),
+    geo.county(`[data-automation-id='${prefix}-county']`),
   ];
 }
 async function paylocityFillPersonalInformation(profile) {
+  const person = profileFields(profile);
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `[data-automation-id='infoFirstName']`,
-      answer: profile.nameData.firstName,
-    },
-    {
-      name: "last-name",
-      find: `[data-automation-id='infoLastName']`,
-      answer: profile.nameData.lastName,
-    },
-    {
-      name: "preferred-name",
-      find: `[data-automation-id='infoPreferredName']`,
-      answer: profile.nameData.preferredFirstName,
-    },
-    {
-      name: "email",
-      find: `[data-automation-id='infoEmail']`,
-      answer: profile.contactData.email,
-    },
-    {
+    person.firstName(`[data-automation-id='infoFirstName']`),
+    person.lastName(`[data-automation-id='infoLastName']`),
+    person.preferredName(`[data-automation-id='infoPreferredName']`),
+    person.email(`[data-automation-id='infoEmail']`),
+    person.phone(`[data-automation-id='infoCellPhone']`, {
       name: "cell-phone",
-      find: `[data-automation-id='infoCellPhone']`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "phone",
-      find: `[data-automation-id='infoPhone']`,
-      answer: profile.contactData.phoneNumber,
-    },
+    }),
+    person.phone(`[data-automation-id='infoPhone']`),
     ...paylocityAddressFields("public-site-address", profile.addressData),
-    {
-      name: "linkedin",
-      find: `[data-automation-id='infoLinkedIn']`,
-      answer: profile.websiteData.linkedin,
-    },
-    {
-      // Each skill is its own tag; Enter turns the typed text into one.
-      name: "skills",
-      find: () =>
-        document.getElementById(`info.skills`)?.closest(`.react-tagsinput`),
-      answers: (profile.skillsData || [])
-        .map(JobsProfileAnswers.skillSpec)
-        .filter(Boolean),
-    },
+    person.linkedin(`[data-automation-id='infoLinkedIn']`),
+    skillsField(
+      () => document.getElementById(`info.skills`)?.closest(`.react-tagsinput`),
+      profile.skillsData || [],
+    ),
   ]);
 }
 // Structure: one history group per Profile entry, added with the page's button.
@@ -362,39 +309,31 @@ async function paylocityAddEntries(
   bindings,
   canProceed = () => true,
 ) {
-  if (!document.querySelector(`[data-automation-id='${button}']`)) return;
-  for (
-    let index = 0;
-    index < entries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    const node = `//div[contains(@class, '${group}')][${index + 1}]`;
-    if (!jobsFindXPath(node)) {
-      jobsClick(`[data-automation-id='${button}']`);
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(node), { timeout: 5000 }))
-      )
-        break;
-    }
-    await JobsFormPipeline.bind(bindings(entries[index], node, index));
-  }
+  const add = `[data-automation-id='${button}']`;
+  const path = `//div[contains(@class, '${group}')]`;
+  const rows = () => jobsFindAllXPath(path);
+  if (!document.querySelector(add) && !rows().length) return;
+  return fillBoundHistoryRows({
+    entries,
+    rows,
+    canProceed,
+    add: () => JobsPageActions.click(document.querySelector(add)),
+    bindings: (entry, index) =>
+      bindings(entry, `(${path})[${index + 1}]`, index),
+  });
 }
 async function paylocityFillAcknowledgements() {
   await JobsFormPipeline.bind([
-    {
-      name: "acknowledgement",
-      find: `#applyAcknowledgement`,
-      topic: "consent",
-    },
+    consentField("acknowledgement", `#applyAcknowledgement`),
   ]);
 }
 // Each Paylocity page runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (work authorization, veteran status and the
 // screening pages), AI for remaining required answers, review and navigation.
 async function paylocityRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   const run = async (fill, repairOnResume = undefined) => {
@@ -404,11 +343,7 @@ async function paylocityRunApplication({
     await JobsAutomatic.advance({
       profile,
       setMessage,
-      ...jobsStepNavigation(
-        autofillSettings,
-        JobsPlatformConfig.structure.paylocity.next,
-        JobsPlatformConfig.structure.paylocity.submit,
-      ),
+      ...jobsFormNavigation("paylocity", pageFacts.root(), autofillSettings),
       fill: fill && ((canProceed) => fill(profile, canProceed)),
       repairOnResume,
     });
@@ -429,10 +364,14 @@ async function paylocityRunApplication({
   jobsWaitForCssNodes(JobsPlatformConfig.structure.paylocity.reviewRoot).then(
     () => run(paylocityFillAcknowledgements),
   );
-  autofillSettings.saveApplications &&
-    jobsWaitForConfirmation("paylocity").then(() => {
-      (setMessage(null), paylocityRecordApplication());
-    });
+  if (autofillSettings.saveApplications) {
+    jobsTrackSubmitAttempt(
+      JobsPlatformConfig.structure.paylocity.submit,
+      paylocityReadApplication(),
+      context.signal,
+    );
+    jobsWatchConfirmation("paylocity", paylocityReadApplication);
+  }
 }
 function paylocityReadApplication() {
   const allJobs = /** @type {Element} */ (
@@ -442,7 +381,6 @@ function paylocityReadApplication() {
       /^https:\/\/recruiting\.paylocity\.com\/Recruiting\/Jobs\/([^/]+)\/([^/]+)/,
     )?.[2];
   return {
-    jobsSyncProof: "ats_confirmation",
     jobTitle:
       jobsFindXPath(`//span[contains(@class,'job-apply-title')]/span`)
         ?.textContent || ``,
@@ -451,9 +389,6 @@ function paylocityReadApplication() {
       : ``,
     companyLink: allJobs ? `https://recruiting.paylocity.com${allJobs}` : ``,
   };
-}
-async function paylocityRecordApplication() {
-  await jobsSaveApplicationRecord(paylocityReadApplication());
 }
 
 export {
@@ -467,5 +402,4 @@ export {
   paylocityAddEntries,
   paylocityFillAcknowledgements,
   paylocityRunApplication,
-  paylocityRecordApplication,
 };

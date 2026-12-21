@@ -1,19 +1,14 @@
-import { readModule, readTestModule } from "./helpers/module-source.mjs";
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
-import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const integrationSource = (
-  await Promise.all(
-    ["sync"].map((name) =>
-      readModule(new URL(`../src/custom/${name}.js`, import.meta.url), "utf8"),
-    ),
-  )
-).join("\n");
-
+const integrationSource = await fixtureSource(
+  ["sync", "sync-requests", "job-match"],
+  { start: ["initializeSync"] },
+);
 async function integration(
   respond,
   {
@@ -86,13 +81,17 @@ const aliasA =
   aliasKeys = ["R0046951", "R0046951-1"].map((id) =>
     JSON.stringify(["snapchat.wd1.myworkdayjobs.com", "workday", id]),
   );
-const submissionCode = await readTestModule(
-  "src/custom/submission-background.js",
-);
-const pageCode =
-  (await readTestModule("src/custom/platform-config.js")) +
-  "\n" +
-  (await readRuntime("src/custom/submission-guard.js"));
+const submissionCode = await fixtureSource(["submission-background"], {
+  start: ["initializeSubmissionBackground"],
+  doubles: {
+    "tab-profiles": ["JobsTabProfiles"],
+    sync: ["JobsSync"],
+    "sync-requests": ["JobsRequests"],
+  },
+});
+const pageCode = await fixtureSource(["submission-guard", "operator-state"], {
+  start: ["initializeSubmissionGuard"],
+});
 const aliasResponse = {
   state: "matched",
   application: { submitted: false },
@@ -126,6 +125,9 @@ for (const alias of [false, true])
         { id: 2, url: urlB, active: false },
       ];
       const worker = h.context;
+      await worker.chrome.storage.local.set({
+        "jobsOperator:2": { mode: "person", epoch: "fixture" },
+      });
       worker.chrome.tabs.query = async () => tabs;
       worker.chrome.tabs.get = async (id) => tabs.find((tab) => tab.id === id);
       worker.chrome.tabs.sendMessage = async (id, message) => {
@@ -185,6 +187,7 @@ for (const alias of [false, true])
         },
       };
       w.eval(pageCode);
+      w.JobsOperator.update({ mode: "person", epoch: "fixture" });
       let clicks = 0;
       const button = w.document.getElementById("submit");
       button.onclick = () => clicks++;

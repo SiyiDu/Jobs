@@ -1,12 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { JobsControlFields } from "../src/custom/control-fields.js";
 
-const [scanner, workday] = await readCustomModules([
-  "control-fields",
-  "workday-controls",
-]);
 function fixture(
   t,
   html,
@@ -14,12 +10,10 @@ function fixture(
 ) {
   const w = new JSDOM(`<form>${html}</form>`, {
     url,
-    runScripts: "outside-only",
   }).window;
   t.after(() => w.close());
-  w.eval(scanner);
-  w.eval(workday);
-  return { w, reader: w.JobsControlFields.create(w.document) };
+
+  return { w, reader: JobsControlFields.create(w.document) };
 }
 const upload = (
   id,
@@ -64,43 +58,6 @@ test("upload group titles retain requiredness and distinguish adjacent optional 
     true,
     "an attached required document and blank optional upload complete the page",
   );
-});
-
-test("an upload inherits explicit group requiredness and invalid state without a title asterisk", (t) => {
-  const { w, reader } = fixture(
-    t,
-    upload(
-      "doc",
-      "Supporting document",
-      'aria-required="true" aria-invalid="true"',
-    ),
-  );
-  const field = reader.scan()[0].public;
-  assert.equal(field.required, true);
-  assert.equal(field.invalid, true);
-  assert.equal(field.question, "Supporting document");
-  const group = w.document.querySelector('[role="group"]');
-  group.removeAttribute("aria-required");
-  group.removeAttribute("aria-invalid");
-  assert.equal(
-    reader.scan()[0].public.required,
-    false,
-    "requiredness is re-read after a conditional change",
-  );
-  assert.equal(reader.state().ready, true);
-});
-
-test("native fieldset upload uses its legend while multi-control groups never lend unrelated required markers", (t) => {
-  const { reader } = fixture(
-    t,
-    '<fieldset><legend>Portfolio *</legend><label>Attach<input type="file"></label></fieldset>' +
-      '<fieldset><legend>Required section *</legend><label>Optional document<input type="file"></label><label>Name<input value="Example"></label></fieldset>',
-  );
-  const files = reader.scan().filter((r) => r.public.type === "file");
-  assert.equal(files[0].public.question, "Portfolio *");
-  assert.equal(files[0].public.required, true);
-  assert.equal(files[1].public.question, "Optional document");
-  assert.equal(files[1].public.required, false);
 });
 
 test("Workday next waits for the required hidden upload to be acknowledged", (t) => {

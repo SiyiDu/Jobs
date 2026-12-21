@@ -1,9 +1,16 @@
 import { eightfoldPostingHint } from "../src/custom/availability-context.js";
-import { avatureFolderHosts } from "../src/custom/avature-site.js";
+import {
+  avatureCustomHosts,
+  siemensSoftwarePosting,
+} from "../src/custom/avature-site.js";
 import { receiptMatches } from "../src/custom/receipt-sites.js";
 import { icimsCareerPosting } from "../src/custom/icims-entry.js";
+import { qualcommApplyMatch } from "../src/custom/eightfold-site.js";
 import { greenhouseCareerPostingHint } from "../src/custom/greenhouse-hosted-form.js";
-import { successFactorsPostingHint } from "../src/custom/successfactors-entry.js";
+import {
+  ns2CareerHost,
+  successFactorsPostingHint,
+} from "../src/custom/successfactors-entry.js";
 
 // A jobs subdomain may omit the iCIMS marker on a site-prefixed posting.
 // The content route verifies the actual Apply link before any click.
@@ -27,6 +34,7 @@ export function careerPostingHint(url) {
   return (
     eightfoldPostingHint.test(url) ||
     icimsCareerPostingHint(url) ||
+    !!siemensSoftwarePosting(url) ||
     greenhouseCareerPostingHint(url) ||
     successFactorsPostingHint(url)
   );
@@ -35,10 +43,10 @@ export function careerPostingHint(url) {
 // Static injection is limited to known ATS and job pages.
 export const applicationMatches = [
   ...receiptMatches,
-  "https://careers.mantech.com/*",
+  "https://app.careerpuck.com/job-board/*",
   "https://www.disneycareers.com/*/job/*",
   "https://join.disneycareers.com/global/en/hvhapply*",
-  ...avatureFolderHosts.map((host) => `https://${host}/*`),
+  ...Object.keys(avatureCustomHosts).map((host) => `https://${host}/*`),
   "https://account.amazon.jobs/*",
   "https://amazon.jobs/*",
   "https://www.amazon.jobs/*",
@@ -50,6 +58,7 @@ export const applicationMatches = [
   "*://*.successfactors.eu/*",
   "*://*.sapsf.com/*",
   "*://*.sapsf.eu/*",
+  `https://${ns2CareerHost}/career*`,
   "*://*.icims.com/*",
   "*://*.icims.eu/*",
   "*://apply.workable.com/*",
@@ -78,6 +87,7 @@ export const applicationMatches = [
   "*://careers.tiktok.com/*",
   "*://lifeattiktok.com/*",
   "*://*.eightfold.ai/*",
+  qualcommApplyMatch,
   "*://*.seek.com.au/*",
   "*://*.bamboohr.com/*",
   "*://*.dayforcehcm.com/*",

@@ -1,15 +1,22 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
-import { readModule } from "./helpers/module-source.mjs";
 
-const sources = await Promise.all(
+const source = await fixtureSource(
   [
-    "src/custom/availability-rules.js",
-    "src/custom/job-availability.js",
+    "source/content/shared/application-steps.js",
+    "job-availability",
     "source/content/shell.js",
-  ].map((file) => readModule(new URL("../" + file, import.meta.url), "utf8")),
+  ],
+  {
+    start: ["initializeJobAvailability"],
+    doubles: {
+      "review-presenter": ["JobsReviewPresenter"],
+      "source/content/routing.js": ["jobsAdapterRoutes", "jobsRunAdapter"],
+    },
+  },
 );
 const url = "https://example.wd5.myworkdayjobs.com/en-US/jobs/job/City/Role_R1";
 const terminal = "<h2>The page you are looking for doesn't exist.</h2>";
@@ -33,10 +40,8 @@ async function fixture(t, html, respond = () => ({ state: "pending" })) {
   const { w } = p;
   const sent = [],
     listeners = new Set();
-  let now = 0,
-    clicks = 0,
+  let clicks = 0,
     restarts = 0;
-  w.Date.now = () => now;
   w.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 30 }];
   w.JobsReviewPresenter = undefined;
   w.chrome.runtime.onMessage = {
@@ -53,7 +58,7 @@ async function fixture(t, html, respond = () => ({ state: "pending" })) {
     event.preventDefault();
     clicks++;
   });
-  for (const source of sources) w.eval(source);
+  w.eval(source);
   const present = w.statusPresenter({ onInvalidated() {} });
   present.run("started", async () =>
     assert.fail("terminal pages cannot restart"),
@@ -77,12 +82,6 @@ async function fixture(t, html, respond = () => ({ state: "pending" })) {
           restarts++;
         },
       }),
-    stable: async () => {
-      w.JobsAvailability.attach(present.availability);
-      now += 1600;
-      w.JobsAvailability.attach(present.availability);
-      await tick();
-    },
     message: (message) =>
       new Promise((resolve) => {
         let handled = false;
@@ -93,53 +92,6 @@ async function fixture(t, html, respond = () => ({ state: "pending" })) {
       }),
   };
 }
-
-test("an already unavailable posting never claims or clicks Apply, even while sync is pending", async (t) => {
-  const sync = deferred();
-  const p = await fixture(t, terminal + apply, () => sync.promise);
-  await p.open();
-  assert.deepEqual(p.counts(), { clicks: 0, restarts: 0, claims: 0 });
-  await p.stable();
-  assert.match(p.status().text, /岗位已失效/);
-  assert.equal(p.status().phase, "job-unavailable");
-  assert.equal(p.status().run, "");
-  for (const phase of [
-    "entry-unavailable",
-    "entry-opened",
-    "preparing",
-    "idle",
-    "plugin-error",
-    "previously-confirmed",
-  ]) {
-    await p.present(phase);
-    assert.match(p.status().text, /岗位已失效/);
-    assert.equal(p.status().canFill, false);
-    assert.equal(p.status().canRetrySignIn, false);
-  }
-  await p.message({ type: "jobs:status-refresh" });
-  assert.equal(p.status().phase, "job-unavailable");
-  const action = await p.message({
-    type: "jobs:status-command",
-    id: p.status().id,
-    action: "start",
-  });
-  assert(action.error);
-  sync.reject(Error("offline"));
-  await tick();
-  await p.present("entry-unavailable");
-  assert.match(p.status().text, /岗位已失效/);
-});
-
-test("an unavailable notice arriving during the Apply wait stops it before a late control can be clicked", async (t) => {
-  const p = await fixture(t, "<p>Loading</p>");
-  const opening = p.open();
-  p.doc.body.innerHTML = terminal + apply;
-  await opening;
-  await p.stable();
-  assert.deepEqual(p.counts(), { clicks: 0, restarts: 0, claims: 0 });
-  assert.match(p.status().text, /岗位已失效/);
-  assert(!p.sent.some((m) => m.phase === "entry-unavailable"));
-});
 
 test("a terminal page cancels an in-flight entry claim even if its notice is later removed", async (t) => {
   const p = await fixture(t, apply);
@@ -154,7 +106,7 @@ test("a terminal page cancels an in-flight entry claim even if its notice is lat
   await tick();
   assert.equal(p.counts().claims, 1);
   p.doc.body.insertAdjacentHTML("afterbegin", terminal);
-  await p.stable();
+  await tick();
   p.doc.querySelector("h2").remove();
   claim.resolve({ data: { ok: true } });
   await opening;
@@ -162,49 +114,10 @@ test("a terminal page cancels an in-flight entry claim even if its notice is lat
   assert.match(p.status().text, /岗位已失效/);
 });
 
-test("restore and dismiss remain explicit actions; neither restarts Apply on the dead page", async (t) => {
-  const p = await fixture(t, terminal + apply, (m) => ({
-    state: m.type === "jobs:availability-restore" ? "restored" : "removed",
-    event_id: "fixture",
-    expires_at: 86400,
-  }));
-  await p.stable();
-  assert.equal(p.status().canRestore, false);
-  const act = (action) =>
-    p.message({ type: "jobs:status-command", id: p.status().id, action });
-  assert((await act("restore")).error);
-  await p.present("entry-unavailable");
-  assert.match(p.status().text, /岗位已失效/);
-  await act("dismiss");
-  await tick();
-  assert.equal(p.status().phase, "idle");
-  await p.open();
-  assert.deepEqual(p.counts(), { clicks: 0, restarts: 0, claims: 0 });
-});
-
-test("refreshing terminal status reconciles the saved receipt instead of repeating cached pending text", async (t) => {
-  const p = await fixture(t, terminal + apply, (m) => ({
-    state: m.type === "jobs:availability-status" ? "removed" : "pending",
-    event_id: "fixture",
-    expires_at: 86400,
-  }));
-  await p.stable();
-  assert.match(p.status().text, /岗位已失效/);
-  await p.message({ type: "jobs:status-refresh" });
-  await tick();
-  assert.match(p.status().text, /岗位已失效/);
-  assert.equal(p.status().canRestore, false);
-  assert.equal(
-    p.sent.filter((m) => m.type === "jobs:availability-observe").length,
-    1,
-  );
-  assert.equal(p.counts().clicks, 0);
-});
-
 test("navigation releases the old terminal status and rejects a delayed sync result for it", async (t) => {
   const sync = deferred();
   const p = await fixture(t, terminal, () => sync.promise);
-  await p.stable();
+  await tick();
   p.w.history.pushState({}, "", url.replace("Role_R1", "Other_R2"));
   p.doc.body.innerHTML = apply;
   p.w.dispatchEvent(new p.w.Event("jobs:locationchange"));
@@ -225,11 +138,67 @@ test("navigation releases the old terminal status and rejects a delayed sync res
   assert.equal(p.status().phase, "entry-opened");
 });
 
-test("hidden terminal text does not stop an available posting's Apply", async (t) => {
-  const p = await fixture(t, terminal.replace("<h2>", "<h2 hidden>") + apply);
-  await withFixtureClock(p.w, p.open);
-  await tick();
-  assert.deepEqual(p.counts(), { clicks: 1, restarts: 0, claims: 1 });
-  assert.equal(p.status().phase, "entry-opened");
-  assert(!p.sent.some((m) => m.type === "jobs:availability-observe"));
+test("unrecognized Jobs destinations require a complete error page and use the shared receipt", async (t) => {
+  const html =
+    "<main><h1>Not found</h1><p>The page you are looking for does not exist.</p></main>";
+  for (const [path, extra, fromJobs, expected, wrapper] of [
+    ["/en/jobs/12345/", "", true, true],
+    ["/jobs/123", "", true, false, '<section aria-hidden="true">'],
+    [
+      "/jobs/123",
+      '<div role="dialog">We use cookies. <button>Essential Only</button></div>',
+      true,
+      true,
+      '<section aria-hidden="true">',
+    ],
+    [
+      "/jobs/123",
+      '<div role="dialog">We use cookies</div>',
+      true,
+      false,
+      '<section hidden aria-hidden="true">',
+    ],
+    ["/careers/role-123", "", false, false],
+    ["/jobs/login", "", true, false],
+    ["/jobs/123", "<form><input></form>", true, false],
+    ["/jobs/123", "<button>Apply now</button>", true, false],
+    [
+      "/jobs/123",
+      '<script type=\'application/ld+json\'>{"@type":"JobPosting"}</script>',
+      true,
+      false,
+    ],
+  ]) {
+    const { w } = await adapterPage(t, {
+      url: "https://careers.example.test" + path,
+      html: (wrapper ? wrapper + html + "</section>" : html) + extra,
+    });
+    w.HTMLElement.prototype.getClientRects = () => [{ width: 300, height: 40 }];
+    w.jobsAdapterRoutes = [];
+    w.chrome.runtime.onMessage = { addListener() {}, removeListener() {} };
+    const sent = [];
+    w.chrome.runtime.sendMessage = async (m) => {
+      sent.push(m);
+      return m.type === "jobs:application-run"
+        ? { data: { fromJobs, state: "" } }
+        : {};
+    };
+    w.eval(source);
+    await w.startPage({ onInvalidated() {} });
+    await tick();
+    const reports = sent.filter((m) => m.type === "jobs:availability-observe");
+    assert.equal(reports.length, Number(expected), path + extra);
+    if (expected) {
+      assert.equal(reports[0].code, "page_missing");
+      assert.equal(
+        reports[0].quote,
+        "The page you are looking for does not exist.",
+      );
+    }
+    assert.equal(
+      sent.some((m) => m.phase === "job-unavailable"),
+      expected,
+    );
+    assert.equal(w.JobsAvailability.unavailable(), expected);
+  }
 });

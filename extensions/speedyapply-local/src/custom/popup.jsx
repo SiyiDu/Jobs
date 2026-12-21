@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Alert,
   Button,
   Description,
   Dropdown,
@@ -13,12 +12,13 @@ import {
   Tooltip,
 } from "@heroui/react";
 import { JobsBrand } from "./brand.js";
-import { JobsBuildInfo } from "./build-info.js";
 import { createPopupProfiles } from "./popup-profiles.js";
 import { createPopupJob } from "./popup-job.js";
 import { PanelProgress } from "./panel-progress.jsx";
+import { queueGroup } from "./console-model.js";
 import { OtherPages } from "./panel-pages.jsx";
 import { PopupAccount } from "./popup-account.jsx";
+import { GmailSettings } from "./gmail-settings.jsx";
 
 // The website owns every setting that syncs; an entry here opens its page.
 const openSite = (route) =>
@@ -70,8 +70,11 @@ function useOpenPages() {
         message?.type !== "jobs:panel-changed"
       )
         return;
-      clearTimeout(timer);
-      timer = setTimeout(read, 200);
+      if (!timer)
+        timer = setTimeout(() => {
+          timer = undefined;
+          void read();
+        }, 200);
     };
     chrome.runtime.onMessage.addListener(changed);
     void read();
@@ -86,24 +89,12 @@ function useOpenPages() {
 
 export function Popup() {
   const pages = useOpenPages();
-  const waiting = pages.filter((tab) => tab.reviewPending).length;
-  const [versionNotice, setVersionNotice] = useState("");
+  const waiting = pages.filter(
+    (tab) => tab.reviewPending && queueGroup(tab) === "quick",
+  ).length;
   const [dialog, setDialog] = useState(null);
   const [panel, setPanel] = useState(null);
   const agent = !!panel?.operator && panel.operator.mode !== "person";
-  useEffect(() => {
-    chrome.runtime
-      .sendMessage({ type: "jobs:runtime-version", build: JobsBuildInfo.id })
-      .then((version) => {
-        if (!version?.running || version.reloadRequired)
-          setVersionNotice(
-            "插件已更新。请先保存正在填写的内容，再到扩展管理页重新加载插件；无需刷新投递页面。",
-          );
-      })
-      .catch(() =>
-        setVersionNotice("暂时无法核对插件版本，请检查扩展是否已重新加载。"),
-      );
-  }, []);
   const [profile, profiles] = useController(createPopupProfiles, {
     message: "正在读取本页资料…",
   });
@@ -155,7 +146,7 @@ export function Popup() {
                 >
                   {/* Grouped by purpose: act on this page, change a setting,
                       look something up. Settings that sync live on the website;
-                      only the sign-in account stays in this browser. */}
+                      account settings stay in this browser. */}
                   <Dropdown.Section>
                     <Header>本页</Header>
                     <Dropdown.Item
@@ -192,6 +183,9 @@ export function Popup() {
                         <Description>默认邮箱和密码，只存在本机</Description>
                       </div>
                     </Dropdown.Item>
+                    <Dropdown.Item id="gmail" textValue="邮箱验证">
+                      <Label>邮箱验证</Label>
+                    </Dropdown.Item>
                   </Dropdown.Section>
                   <Dropdown.Section>
                     <Header>记录与诊断</Header>
@@ -209,16 +203,9 @@ export function Popup() {
           </Tooltip>
         </div>
       </header>
-      {versionNotice && (
-        <Alert status="warning" role="status">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{versionNotice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       <PanelProgress
         onState={setPanel}
+        pages={pages}
         settings={
           profile.settings?.enabled
             ? profile.settings.autofillSettings
@@ -294,11 +281,17 @@ export function Popup() {
             <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>
-                {dialog === "account" ? "登录账号" : "当前岗位"}
+                {dialog === "account"
+                  ? "登录账号"
+                  : dialog === "gmail"
+                    ? "邮箱验证"
+                    : "当前岗位"}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
-              {dialog === "account" ? (
+              {dialog === "gmail" ? (
+                <GmailSettings />
+              ) : dialog === "account" ? (
                 <PopupAccount />
               ) : (
                 <section

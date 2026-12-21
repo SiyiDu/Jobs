@@ -3,26 +3,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
-import { readCustomModules } from "../tests/helpers/runtime-source.mjs";
+import { formSource } from "../tests/helpers/fixture.mjs";
 
 const [playwright = "playwright-core", executablePath, baselineFile] =
   process.argv.slice(2);
 const { chromium } = createRequire(import.meta.url)(playwright);
-const current = (
-  await readCustomModules([
-    "page-actions",
-    "platform-config",
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "form-pipeline",
-    "operation-context",
-    "review-presenter",
-    "ai-review",
-    "automatic-fill",
-  ])
-).join("\n");
+const current = await formSource([], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+});
 const versions = { current };
 if (baselineFile) versions.baseline = await fs.readFile(baselineFile, "utf8");
 const browser = await chromium.launch({ executablePath, headless: true });

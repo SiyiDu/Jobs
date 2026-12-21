@@ -5,6 +5,7 @@ import { readEmailVerification } from "./email-verification.js";
 import { stableStringify } from "./stable-value.js";
 import { controlNote } from "./control-observations.js";
 import { JobsPlatformConfig } from "./platform-config.js";
+import { navigationEnabled } from "./platform-navigation.js";
 import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 
@@ -85,9 +86,11 @@ export function formReadiness({
         component: row.public.component,
         reason: completion(row.public),
       }));
+    const completedSummary =
+      !!scope && !rows.length && !!platform.completedSummary?.(scope, visible);
     const readyExceptVerification =
       !!scope &&
-      (rows.length > 0 || review) &&
+      (rows.length > 0 || review || completedSummary) &&
       !failure &&
       !dialog &&
       !busy &&
@@ -104,6 +107,7 @@ export function formReadiness({
       dialog,
       verification,
       blockers,
+      completedSummary,
       readyExceptVerification,
       ready:
         readyExceptVerification && !verification.pending && !emailVerification,
@@ -124,6 +128,7 @@ export function formReadiness({
       next = false,
       selector,
       target,
+      resolveTarget,
       canProceed = /** @type {() => boolean} */ (() => true),
       timeout = 2500,
       pending,
@@ -131,7 +136,7 @@ export function formReadiness({
       onWaiting,
       beforeReady,
       onVerification,
-    } = /** @type {{review?:boolean, next?:boolean, selector?:string, target?:HTMLButtonElement|HTMLInputElement, canProceed?:()=>boolean, timeout?:number, pending?:(row:ReturnType<typeof scan>[number])=>boolean, signal?:AbortSignal, onWaiting?:()=>void, beforeReady?:()=>unknown, onVerification?:()=>Promise<boolean>}} */ ({}),
+    } = /** @type {{review?:boolean, next?:boolean, selector?:string, target?:HTMLButtonElement|HTMLInputElement, resolveTarget?:()=>Element|null, canProceed?:()=>boolean, timeout?:number, pending?:(row:ReturnType<typeof scan>[number])=>boolean, signal?:AbortSignal, onWaiting?:()=>void, beforeReady?:(button?:Element)=>unknown, onVerification?:()=>Promise<boolean>}} */ ({}),
   ) {
     canProceed = JobsPageActions.guard(canProceed);
     // Reconcile a previously pending save before using cached completion.
@@ -148,18 +153,15 @@ export function formReadiness({
     let previous = "",
       since = Date.now(),
       reads = 0;
-    const buttonsNow = () =>
-      (target
-        ? [target]
-        : selector
+    const buttonsNow = () => {
+      const button = resolveTarget ? resolveTarget() : target;
+      const buttons = button
+        ? [button]
+        : !resolveTarget && selector
           ? [...doc.querySelectorAll(selector)]
-          : []
-      ).filter(
-        (node) =>
-          visible(node) &&
-          !node.disabled &&
-          node.getAttribute("aria-disabled") !== "true",
-      );
+          : [];
+      return buttons.filter((node) => visible(node) && navigationEnabled(node));
+    };
     const fingerprintOf = (rows) =>
       stableStringify(rows.map((row) => [row.public, row.raw]));
     const live = () =>
@@ -255,7 +257,7 @@ export function formReadiness({
         // not consume the DOM stability budget; always re-read afterwards.
         if (beforeReady) {
           const checking = Date.now();
-          await beforeReady();
+          await beforeReady(buttons[0]);
           deadline += Date.now() - checking;
           if (!JobsPageActions.live(canProceed) || !root() || !visible(root()))
             return null;

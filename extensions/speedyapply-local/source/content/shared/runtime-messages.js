@@ -61,11 +61,17 @@ export async function jobsSaveApplicationRecord(application) {
     acknowledge = JobsPageSession?.confirmed("confirmed", application.jobLink);
   else if (application.jobsSyncProof === "submit_attempt")
     JobsPageSession?.attempted?.();
-  const response = await chrome.runtime.sendMessage({
-    type: "saveApplication",
-    ...application,
-  });
-  if (response?.error) throw Error(response.error);
-  if (response?.data?.receiptSaved === true) acknowledge?.();
-  return response;
+  let saved = false;
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: "saveApplication",
+      ...application,
+    });
+    if (response?.error) throw Error(response.error);
+    saved = response?.data?.receiptSaved === true;
+    return response;
+  } finally {
+    // The session can still identify this exact receipt after the write.
+    acknowledge?.(saved);
+  }
 }

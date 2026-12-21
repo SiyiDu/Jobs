@@ -19,11 +19,15 @@ const retainedFailurePhases = new Set([
 ]);
 const retainFailure = (run) =>
   submissionStopPhases.has(run?.phase) ||
-  (retainedFailurePhases.has(run?.phase) &&
+  // A passive field scan cannot verify a collapsed history record.
+  ((retainedFailurePhases.has(run?.phase) ||
+    (run?.phase === "complete-manually" &&
+      run.phaseMetadata?.reason?.startsWith("history_"))) &&
     run.controller?.signal.reason !== "manual_navigation");
 const readyBefore = new Map([
   ["submit", "ready-submit"],
   ["next", "ready-next"],
+  ["create-account", "ready-register"],
   ["update-profile", "review-icims-profile-update"],
   ["register-profile", "review-icims-profile-registration"],
 ]);
@@ -48,7 +52,13 @@ export const stoppedPhases = new Set([
 ]);
 
 export function retainRunFailure(run, message) {
-  return retainFailure(run) && completionPhases.has(message)
+  // Missing inputs below an interrupted upload or an open history editor
+  // are not independent questions for the applicant.
+  const unfinished =
+    message === "complete-required" &&
+    (run?.phase === "resume-save-unconfirmed" ||
+      run?.phase === "complete-manually");
+  return retainFailure(run) && (completionPhases.has(message) || unfinished)
     ? run.phase
     : message;
 }
@@ -69,6 +79,12 @@ export function failurePhase(root, error = null, review = false) {
   if (/Profile|资料/.test(error?.message || "")) return "profile-unavailable";
   if (error?.answerRequestFailed === true) return "plugin-error";
   if (review) return "ai-review";
+  // Before the first run there is no owned field inventory. Unrelated
+  // required fields in another form cannot explain a step startup failure.
+  if (!root)
+    return JobsControlFields.create(document).pageFailure()
+      ? "site-error"
+      : "plugin-error";
   const { phase } = JobsControlFields.create(document, () => root).state();
   return [
     "site-error",
@@ -80,6 +96,11 @@ export function failurePhase(root, error = null, review = false) {
   ].includes(phase)
     ? phase
     : "plugin-error";
+}
+
+export function reportFailure(report, error, root = null, review = false) {
+  const phase = failurePhase(root, error, review);
+  report(phase, failureCause(phase, error));
 }
 
 // Which Profile refusal an error reports. The worker's refusals cross the
@@ -149,12 +170,16 @@ const holdKinds = [
 export function holdStatus(filled) {
   const kind =
     holdKinds.find(([pattern]) => pattern.test(String(filled.hold)))?.[1] || {};
+  const reason =
+    kind.reason?.startsWith("history_") && filled.historySection
+      ? kind.reason + "_" + filled.historySection.toLowerCase()
+      : kind.reason;
   return {
     phase:
       filled.phase ||
       kind.phase ||
       (filled.manualReview ? "complete-manually" : "plugin-error"),
-    cause: kind.reason ? { reason: kind.reason } : undefined,
+    cause: reason ? { reason } : undefined,
   };
 }
 
@@ -236,6 +261,7 @@ export function reviewShape(row) {
 export function shape(row) {
   return stableStringify([
     ...identity(row),
+    row.identityScope || "",
     row.public.required,
     ...requirementParts(row),
   ]);

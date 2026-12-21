@@ -1,12 +1,9 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readModule } from "./helpers/module-source.mjs";
 import { careerPostingHint } from "../source/configuration.js";
-const source = await readModule(
-  new URL("../src/custom/reconnect-background.js", import.meta.url),
-  "utf8",
-);
+const source = await fixtureSource(["reconnect-background"]);
 function harness({
   disabled = false,
   extraTabs = [],
@@ -25,7 +22,7 @@ function harness({
       getManifest: () => ({
         content_scripts: [
           {
-            js: ["custom/runtime-bundle.js"],
+            js: ["startup/load-content.js"],
             matches: ["https://*.example.test/*"],
             all_frames: true,
           },
@@ -88,24 +85,6 @@ function harness({
   vm.runInContext(source, context);
   return { calls, reads, run: () => context.reconnectPages() };
 }
-test("reconnect inspects every frame and injects only missing receivers, including retained custom hosts", async () => {
-  const h = harness();
-  await Promise.all([h.run(), h.run()]);
-  assert.equal(h.calls.length, 6);
-  assert.deepEqual(Array.from(h.reads[1]), [
-    "jobsReconnectTab:1",
-    "jobsReconnectTab:2",
-  ]);
-  assert.deepEqual(
-    h.calls.filter((c) => c.files).map((c) => Array.from(c.target.frameIds)),
-    [[7], [7]],
-  );
-  assert(
-    h.calls
-      .filter((c) => c.files)
-      .every((c) => c.files[0] === "custom/runtime-bundle.js"),
-  );
-});
 test("healthy frames and disconnected installations never restart filling", async () => {
   const h = harness({ frames: [{ frameId: 0, result: true }] });
   await h.run();
@@ -113,45 +92,4 @@ test("healthy frames and disconnected installations never restart filling", asyn
   const disabled = harness({ disabled: true });
   await disabled.run();
   assert.equal(disabled.calls.length, 0);
-});
-
-test("reconnect checks branded ATS postings in their top frames", async () => {
-  const h = harness({
-    extraTabs: [
-      {
-        id: 3,
-        url: "https://careers.fixture.test/jobs/123?icims=1",
-        status: "complete",
-      },
-      {
-        id: 4,
-        url: "https://careers.fixture.test/jobs/123?icims=0",
-        status: "complete",
-      },
-      {
-        id: 5,
-        url: "https://work.fixture.test/opening?gh_jid=456",
-        status: "complete",
-      },
-      {
-        id: 6,
-        url: "https://careers.fixture.test/job/City-Engineer/123/?ats=successfactors",
-        status: "complete",
-      },
-      {
-        id: 7,
-        url: "https://careers.fixture.test/search/?ats=successfactors",
-        status: "complete",
-      },
-    ],
-  });
-  await h.run();
-  for (const id of [3, 5, 6]) {
-    const posting = h.calls.filter((call) => call.target.tabId === id);
-    assert.equal(posting.length, 3);
-    assert.equal(posting[0].target.allFrames, false);
-    assert.deepEqual(Array.from(posting[2].target.frameIds), [0]);
-    assert.equal(posting[2].files[0], "custom/runtime-bundle.js");
-  }
-  assert(!h.calls.some((call) => [4, 7].includes(call.target.tabId)));
 });

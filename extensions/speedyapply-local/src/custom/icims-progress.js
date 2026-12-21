@@ -156,3 +156,11 @@ export async function icimsIformStep(sender, scripting = chrome.scripting) {
     return null;
   }
 }
+
+// Only the enclosing portal knows whether an embedded form is the final step.
+export async function readIformStep() {
+  const result = await chrome.runtime
+    .sendMessage({ type: "jobs:icims-iform-step" })
+    .catch(() => null);
+  if (result?.data === "next" || result?.data === "submit") return result.data;
+}

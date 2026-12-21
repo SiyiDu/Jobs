@@ -1,3 +1,4 @@
+import { shape } from "./automatic-field-policy.js";
 import { ledgerFor, fieldDecision } from "./field-ledger.js";
 import { stableStringify } from "./stable-value.js";
 import { avatureMethodChooser } from "./avature-site.js";
@@ -228,12 +229,13 @@ export function pageCommands({
     };
     results.set(command.id, record);
     session.busy = true;
-    let operation;
+    let operation, submitCommandEpoch;
     try {
       let data;
       if (command.action === "inspect") data = outcome("inspect");
       else {
-        await claimAgentOperator();
+        const actor = await claimAgentOperator();
+        if (command.action === "submit") submitCommandEpoch = actor.epoch;
         const owner = session.adapter;
         const reviewAction = ["answer_review", "confirm_review"].includes(
           command.action,
@@ -334,16 +336,7 @@ export function pageCommands({
           failedFieldIds = [];
         const canProceed = operation.current;
         const initial = new Map(
-          fields
-            .scan()
-            .map((row) => [
-              row.public.id,
-              stableStringify([
-                row.public.question,
-                row.public.type,
-                row.public.options,
-              ]),
-            ]),
+          fields.scan().map((row) => [row.public.id, shape(row)]),
         );
         for (const answer of answers) {
           let row;
@@ -355,12 +348,7 @@ export function pageCommands({
             if (
               !row ||
               !canProceed() ||
-              initial.get(answer.fieldId) !==
-                stableStringify([
-                  row.public.question,
-                  row.public.type,
-                  row.public.options,
-                ]) ||
+              initial.get(answer.fieldId) !== shape(row) ||
               JSON.stringify(answer.value).length > 10000
             )
               throw Error("Field changed or answer expired");
@@ -405,6 +393,7 @@ export function pageCommands({
           root: root(),
           profile: session.profile,
           action: command.action,
+          submitCommandEpoch,
           target,
           retry: true,
           retryAfterValidation: command.action === "next" && nextWasRejected,
@@ -426,7 +415,8 @@ export function pageCommands({
           },
         });
         if (!advanced) throw Error("Page did not permit continuation");
-        if (command.action === "submit") session.submitted = true;
+        if (command.action === "submit" && !session.submitted)
+          throw Error("Page did not authorize submission");
         data = outcome(command.action);
       }
       record.result = { id: command.id, state: "completed", data };

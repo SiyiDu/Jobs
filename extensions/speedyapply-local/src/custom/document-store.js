@@ -1,156 +1,146 @@
 import { JobsPrivateSession } from "./private-session.js";
 import { JobsManagementModel } from "./management-model.js";
 import { JobsResponseContract } from "./response-contract.js";
-export var JobsDocumentStore;
-let initialized = false;
-export function initializeDocumentStore() {
-  if (initialized) return;
-  initialized = true;
-  (() => {
-    /** @type {Promise<unknown>} */
-    let queue = Promise.resolve();
-    const ephemeral = (key) =>
-      key.startsWith("jobsResponses:") || key === "jobsManagementBaseV1";
-    const durableKeys = ["settings", "jobsKindProfiles"];
-    /** @returns {Promise<Record<string, unknown>>} */
-    async function readSession(select) {
-      const keys = (await chrome.storage.session.getKeys()).filter(select);
-      return keys.length ? chrome.storage.session.get(keys) : {};
-    }
-    /** @returns {Promise<Record<string, unknown>>} */
-    async function read() {
-      // Upgrading an installed extension does not erase its old local values.
-      // Routine synchronization must never load retired Profile/answer backups.
-      const [local, session] = await Promise.all([
-        chrome.storage.local.get(durableKeys),
-        readSession(ephemeral),
-      ]);
-      return {
-        ...Object.fromEntries(
-          durableKeys
-            .filter((key) => local[key] !== undefined)
-            .map((key) => [key, local[key]]),
-        ),
-        ...session,
-      };
-    }
-    function commit(change) {
-      const epoch = JobsPrivateSession.epoch;
-      const task = queue.then(async () => {
-        JobsPrivateSession.assertCurrent(epoch);
-        const current = await read();
-        const update = await change(current);
-        JobsPrivateSession.assertCurrent(epoch);
-        if (update && Object.keys(update).length) {
-          const durable = Object.fromEntries(
-            Object.entries(update).filter(([key]) => !ephemeral(key)),
-          );
-          const transient = Object.fromEntries(
-            Object.entries(update).filter(([key]) => ephemeral(key)),
-          );
-          if (Object.keys(durable).length)
-            await chrome.storage.local.set(durable);
-          if (Object.keys(transient).length)
-            await JobsPrivateSession.commit(epoch, transient);
-        }
-        return update;
-      });
-      queue = task.catch(() => {});
-      return task;
-    }
-    async function activeProfileIds() {
-      const session =
-        /** @type {Record<string,{id?:string,profile?:unknown}>} */ (
-          await readSession((key) => /^profile_\d+$/.test(key))
-        );
-      return new Set(
-        Object.values(session)
-          .filter((value) => value?.profile)
-          .map((value) => value.id),
-      );
-    }
-    function confirmed(value, baseline) {
-      const normalize = (raw) => {
-        if (!Array.isArray(raw)) return raw;
-        const parsed = JobsResponseContract.readList(raw);
-        return {
-          data: parsed.data,
-          rejected: parsed.rejected.map((item) => raw[item.index]),
-        };
-      };
-      return JobsManagementModel.same(normalize(value), normalize(baseline));
-    }
-    function pruneResponses() {
-      const epoch = JobsPrivateSession.epoch;
-      const task = queue.then(async () => {
-        JobsPrivateSession.assertCurrent(epoch);
-        const current = await readSession(ephemeral);
-        const active = await activeProfileIds();
-        const base = {
-          .../** @type {Record<string,{value?:unknown,revision?:number}>} */ (
-            current.jobsManagementBaseV1 || {}
-          ),
-        };
-        const remove = [];
-        for (const key of new Set([
-          ...Object.keys(current),
-          ...Object.keys(base),
-        ])) {
-          if (
-            !key.startsWith("jobsResponses:") ||
-            active.has(key.slice("jobsResponses:".length))
-          )
-            continue;
-          // A page closing is not permission to discard its pending edits. The
-          // acknowledged baseline proves which exact value reached the server.
-          if (
-            current[key] !== undefined &&
-            !confirmed(current[key], base[key]?.value)
-          )
-            continue;
-          if (current[key] !== undefined) remove.push(key);
-          delete base[key];
-        }
-        await JobsPrivateSession.commit(
-          epoch,
-          { jobsManagementBaseV1: base },
-          remove,
-        );
-        return { active, base };
-      });
-      queue = task.catch(() => {});
-      return task;
-    }
-    async function hasPendingResponses() {
-      return Object.keys(await pendingSnapshot()).length > 0;
-    }
-    async function pendingSnapshot() {
-      const current = await readSession(ephemeral);
-      const baseline =
-        /** @type {Record<string,{value?:unknown,revision?:number}>} */ (
-          current.jobsManagementBaseV1 || {}
-        );
-      const pending = {},
-        base = {};
-      for (const key of Object.keys(current)) {
-        if (
-          !key.startsWith("jobsResponses:") ||
-          confirmed(current[key], baseline[key]?.value)
-        )
-          continue;
-        pending[key] = current[key];
-        if (baseline[key]) base[key] = baseline[key];
-      }
-      if (Object.keys(pending).length) pending.jobsManagementBaseV1 = base;
-      return pending;
-    }
-    JobsDocumentStore = Object.freeze({
-      commit,
-      read,
-      pruneResponses,
-      hasPendingResponses,
-      activeProfileIds,
-      pendingSnapshot,
-    });
-  })();
+/** @type {Promise<unknown>} */
+let queue = Promise.resolve();
+const ephemeral = (key) =>
+  key.startsWith("jobsResponses:") || key === "jobsManagementBaseV1";
+const durableKeys = ["settings", "jobsKindProfiles"];
+/** @returns {Promise<Record<string, unknown>>} */
+async function readSession(select) {
+  const keys = (await chrome.storage.session.getKeys()).filter(select);
+  return keys.length ? chrome.storage.session.get(keys) : {};
 }
+/** @returns {Promise<Record<string, unknown>>} */
+async function read() {
+  // Upgrading an installed extension does not erase its old local values.
+  // Routine synchronization must never load retired Profile/answer backups.
+  const [local, session] = await Promise.all([
+    chrome.storage.local.get(durableKeys),
+    readSession(ephemeral),
+  ]);
+  return {
+    ...Object.fromEntries(
+      durableKeys
+        .filter((key) => local[key] !== undefined)
+        .map((key) => [key, local[key]]),
+    ),
+    ...session,
+  };
+}
+function commit(change) {
+  const epoch = JobsPrivateSession.epoch;
+  const task = queue.then(async () => {
+    JobsPrivateSession.assertCurrent(epoch);
+    const current = await read();
+    const update = await change(current);
+    JobsPrivateSession.assertCurrent(epoch);
+    if (update && Object.keys(update).length) {
+      const durable = Object.fromEntries(
+        Object.entries(update).filter(([key]) => !ephemeral(key)),
+      );
+      const transient = Object.fromEntries(
+        Object.entries(update).filter(([key]) => ephemeral(key)),
+      );
+      if (Object.keys(durable).length) await chrome.storage.local.set(durable);
+      if (Object.keys(transient).length)
+        await JobsPrivateSession.commit(epoch, transient);
+    }
+    return update;
+  });
+  queue = task.catch(() => {});
+  return task;
+}
+async function activeProfileIds() {
+  const session = /** @type {Record<string,{id?:string,profile?:unknown}>} */ (
+    await readSession((key) => /^profile_\d+$/.test(key))
+  );
+  return new Set(
+    Object.values(session)
+      .filter((value) => value?.profile)
+      .map((value) => value.id),
+  );
+}
+function confirmed(value, baseline) {
+  const normalize = (raw) => {
+    if (!Array.isArray(raw)) return raw;
+    const parsed = JobsResponseContract.readList(raw);
+    return {
+      data: parsed.data,
+      rejected: parsed.rejected.map((item) => raw[item.index]),
+    };
+  };
+  return JobsManagementModel.same(normalize(value), normalize(baseline));
+}
+function pruneResponses() {
+  const epoch = JobsPrivateSession.epoch;
+  const task = queue.then(async () => {
+    JobsPrivateSession.assertCurrent(epoch);
+    const current = await readSession(ephemeral);
+    const active = await activeProfileIds();
+    const base = {
+      .../** @type {Record<string,{value?:unknown,revision?:number}>} */ (
+        current.jobsManagementBaseV1 || {}
+      ),
+    };
+    const remove = [];
+    for (const key of new Set([
+      ...Object.keys(current),
+      ...Object.keys(base),
+    ])) {
+      if (
+        !key.startsWith("jobsResponses:") ||
+        active.has(key.slice("jobsResponses:".length))
+      )
+        continue;
+      // A page closing is not permission to discard its pending edits. The
+      // acknowledged baseline proves which exact value reached the server.
+      if (
+        current[key] !== undefined &&
+        !confirmed(current[key], base[key]?.value)
+      )
+        continue;
+      if (current[key] !== undefined) remove.push(key);
+      delete base[key];
+    }
+    await JobsPrivateSession.commit(
+      epoch,
+      { jobsManagementBaseV1: base },
+      remove,
+    );
+    return { active, base };
+  });
+  queue = task.catch(() => {});
+  return task;
+}
+async function hasPendingResponses() {
+  return Object.keys(await pendingSnapshot()).length > 0;
+}
+async function pendingSnapshot() {
+  const current = await readSession(ephemeral);
+  const baseline =
+    /** @type {Record<string,{value?:unknown,revision?:number}>} */ (
+      current.jobsManagementBaseV1 || {}
+    );
+  const pending = {},
+    base = {};
+  for (const key of Object.keys(current)) {
+    if (
+      !key.startsWith("jobsResponses:") ||
+      confirmed(current[key], baseline[key]?.value)
+    )
+      continue;
+    pending[key] = current[key];
+    if (baseline[key]) base[key] = baseline[key];
+  }
+  if (Object.keys(pending).length) pending.jobsManagementBaseV1 = base;
+  return pending;
+}
+export const JobsDocumentStore = Object.freeze({
+  commit,
+  read,
+  pruneResponses,
+  hasPendingResponses,
+  activeProfileIds,
+  pendingSnapshot,
+});

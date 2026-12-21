@@ -1,23 +1,7 @@
-import { readWithDependencies } from "./runtime-source.mjs";
-import fs from "node:fs/promises";
+import { formSource } from "./fixture.mjs";
 import { JSDOM } from "jsdom";
-export { functionBlock } from "./module-source.mjs";
+const pageSource = await formSource(["menu-controls"]);
 
-const modules = await Promise.all(
-  [
-    "dom-wait",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "menu-controls",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
 // A menu widget (ADP, BambooHR, Dayforce) in a page with the real menu
 // component. The adapter functions under test are loaded by the test.
 export function menuFixture(
@@ -32,6 +16,7 @@ export function menuFixture(
     required = false,
     labelledOptional = false,
     waitTimeout = 180,
+    source = pageSource,
   } = {},
 ) {
   const documentUrl = {
@@ -60,7 +45,7 @@ export function menuFixture(
     trace = [],
     waits = [],
     diagnostics = [];
-  for (const code of modules) w.eval(code);
+  w.eval(source);
   const originalUntil = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options = {}) =>
     originalUntil(read, { ...options, timeout: waitTimeout });

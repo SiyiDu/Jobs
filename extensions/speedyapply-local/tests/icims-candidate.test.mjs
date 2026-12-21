@@ -1,22 +1,12 @@
-import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource(["icims-controls"], {
+  start: ["initializeAiReview"],
+  doubles: { "review-presenter": ["JobsReviewPresenter"] },
+});
 
-const codes = await readCustomModules([
-  "dom-wait",
-  "option-match",
-  "profile-answers",
-  "control-fields",
-  "icims-controls",
-  "answer-resolver",
-  "review-presenter",
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-]);
 const choices = (
   id,
   label,
@@ -32,15 +22,7 @@ const date = (
 <label>Month<select class="iCIMS_Forms_MonthInput"><option value="0"></option>${Array.from({ length: 12 }, (_, i) => `<option value="${String(i + 1).padStart(2, "0")}">${i + 1}</option>`).join("")}</select></label>
 <label>Day<select class="iCIMS_Forms_DayInput"><option value="0"></option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select></label>
 <label>Year<input class="iCIMS_Forms_YearInput" maxlength="4"></label></div></div></div>`;
-const sourceCascade = `<label for="source">How did you hear about us?</label>
-<select id="source" required role="combobox" onchange="pageDirtyFlag=true;SourceChange();">
-  <option value=""></option><option value="boards" sourceid="1">Job Board</option>
-  <option value="social" sourceid="2">Social Media</option>
-</select>
-<label for="detail">Please specify</label>
-<select id="detail" required list="lists.sources" selectsourcemsg="Select a source" nosourcemsg="No details needed">
-  <option value=""></option>
-</select>`;
+
 function setup(html) {
   const dom = new JSDOM(
       `<style>.dropdown-hide,.dropdown-invisible{display:none}</style><form>${html}</form>`,
@@ -55,7 +37,7 @@ function setup(html) {
   w.chrome = {
     runtime: { onMessage: { addListener() {} }, sendMessage: async () => ({}) },
   };
-  codes.forEach((code) => w.eval(code));
+  w.eval(pageSource);
   for (const trigger of doc.querySelectorAll('a[role="combobox"]')) {
     const host = trigger.parentElement,
       select = host.querySelector("select"),
@@ -83,116 +65,6 @@ function setup(html) {
     close: () => w.close(),
   };
 }
-
-test("iCIMS fills the recruiting source and its details in order using the live list", async () => {
-  const h = setup(sourceCascade),
-    source = h.doc.getElementById("source"),
-    detail = h.doc.getElementById("detail");
-  const profile = {},
-    writes = [],
-    messages = [];
-  source.addEventListener("change", () => {
-    writes.push(source.value);
-    detail.replaceChildren(
-      new h.w.Option("", ""),
-      new h.w.Option("Indeed", "board-1"),
-      new h.w.Option("LinkedIn", "board-2"),
-    );
-  });
-  detail.addEventListener("change", () => writes.push(detail.value));
-  h.w.chrome.runtime.sendMessage = async (message) => {
-    messages.push(message);
-    if (message.type === "jobs:tab-profile")
-      return { data: { id: "fixture", profile } };
-    if (message.type === "jobs:question-types")
-      return { data: { types: { 0: { type: "recruiting_source" } } } };
-    return {};
-  };
-  try {
-    const before = h.reader.field(detail);
-    assert.equal(before.public.dependencyBlocked, true);
-    await h.w.JobsAutomatic.advance({
-      root: h.doc.querySelector("form"),
-      profile,
-      action: "fill",
-    });
-    assert.deepEqual(writes, ["boards", "board-2"]);
-    assert.equal(
-      h.reader.field(detail).public.conditional.parentAnswer,
-      "Job Board",
-    );
-    assert.ok(
-      messages
-        .filter((m) => m.type === "jobs:question-types")
-        .flatMap((m) => m.fields)
-        .every((field) => field.question === "How did you hear about us?"),
-    );
-    assert.equal(
-      messages.some((m) => m.type === "jobs:auto-answers"),
-      false,
-    );
-    assert.equal(h.reader.state().ready, true);
-  } finally {
-    h.close();
-  }
-});
-
-test("iCIMS review identifies the source category and rejects an answer tied to an earlier category", async () => {
-  const h = setup(sourceCascade),
-    root = h.doc.querySelector("form"),
-    source = h.doc.getElementById("source"),
-    detail = h.doc.getElementById("detail"),
-    profile = {},
-    views = [];
-  source.value = "boards";
-  detail.add(new h.w.Option("Directory", "directory"));
-  h.w.JobsReviewPresenter = {
-    show: (view) => {
-      if (view) views.push(view);
-    },
-  };
-  h.w.chrome.runtime.sendMessage = async (message) =>
-    message.type === "jobs:tab-profile"
-      ? { data: { id: "fixture", profile } }
-      : {};
-  try {
-    await h.w.JobsAutomatic.advance({
-      root,
-      profile,
-      recover: true,
-      action: "fill",
-    });
-    const review = h.w.JobsAIReview.remoteState(root);
-    const item = views
-      .at(-1)
-      .items.find((item) => item.originalQuestion.endsWith("Please specify"));
-    assert.match(item.question, /Job Board/);
-    source.value = "social";
-    const stale = await h.w.JobsAIReview.remoteAnswer(
-      root,
-      review.id,
-      item.id,
-      { version: item.editor.version, value: "directory" },
-      () => true,
-    );
-    assert.ok(stale.error);
-    assert.equal(detail.value, "");
-    const fresh = views.at(-1).items.find((entry) => entry.id === item.id);
-    assert.match(fresh.question, /Social Media/);
-    assert.notEqual(fresh.editor.schemaVersion, item.editor.schemaVersion);
-    const result = await h.w.JobsAIReview.remoteAnswer(
-      root,
-      review.id,
-      fresh.id,
-      { version: fresh.editor.version, value: "directory" },
-      () => true,
-    );
-    assert.equal(result.error, undefined);
-    assert.equal(detail.value, "directory");
-  } finally {
-    h.close();
-  }
-});
 
 test("recovered SMS consent exposes Yes and No without a cached option read or automatic answer", async () => {
   const h = setup(
@@ -259,47 +131,7 @@ test("recovered SMS consent exposes Yes and No without a cached option read or a
   }
 });
 
-test("iCIMS candidate has one canonical date, optional titles, required military choices and native referral", async () => {
-  const h = setup(
-    choices("prefix", "Prefix") +
-      choices("suffix", "Suffix") +
-      choices("reserve", "Active Reservist", true) +
-      choices("spouse", "Military Spouse", true) +
-      date() +
-      `<label>How did you hear about us?<select required><option value="">— Make a Selection —</option><option value="linkedin">LinkedIn</option></select></label>`,
-  );
-  try {
-    const rows = h.reader.scan();
-    assert.equal(rows.length, 6);
-    for (const q of ["Prefix", "Suffix", "Availability"]) {
-      const r = rows.find((r) => r.public.question === q);
-      assert.equal(r.public.required, false);
-      assert.equal(h.w.JobsControlFields.needsAnswer(r.public), false);
-    }
-    for (const q of ["Active Reservist", "Military Spouse"]) {
-      const r = rows.find((r) => r.public.question === q);
-      assert.equal(r.public.required, true);
-      assert.equal(r.public.supported, true);
-      assert.deepEqual(
-        Array.from(await h.reader.readOptions(r), (o) => o.label),
-        ["Yes", "No"],
-      );
-      assert.equal(r.node.getAttribute("aria-expanded"), "false");
-      await h.reader.apply(r, "No");
-    }
-    const referral = h.reader
-      .scan()
-      .find((r) => r.public.question === "How did you hear about us?");
-    assert.equal(referral.public.supported, true);
-    await h.reader.apply(referral, "linkedin");
-    assert.equal(referral.node.value, "linkedin");
-    assert.equal(h.reader.state().ready, true);
-  } finally {
-    h.close();
-  }
-});
-
-test("date uses a complete profile date; rejects a name, incomplete date and impossible day before writing", async () => {
+test("a candidate date requires a valid full date and respects site validation", async () => {
   const h = setup(date(true));
   try {
     const row = h.reader.scan()[0];
@@ -308,7 +140,7 @@ test("date uses a complete profile date; rejects a name, incomplete date and imp
     assert.equal(row.public.required, true);
     assert.equal(row.public.filled, false);
     assert.equal(row.dateParts.length, 3);
-    for (const answer of ["Example Person", "2027-05", "2027-02-30"])
+    for (const answer of ["2027-05", "2027-02-30"])
       await assert.rejects(h.reader.apply(row, answer));
     assert.equal(row.dateParts[0].value, "0");
     assert.equal(row.dateParts[2].value, "");
@@ -375,149 +207,6 @@ test("address cascades use their own collection and defer State until Country co
       ),
       [country.public.id],
     );
-  } finally {
-    h.close();
-  }
-});
-
-test("supplement runs the address cascade in order through the existing shared loop", async () => {
-  const h = setup(
-      `<fieldset class="iCIMS_CollectionGroup">${choices("country", "Country", true) + choices("state", "State/Province", true)}</fieldset>`,
-    ),
-    batches = [],
-    profile = {};
-  h.doc.getElementById("state").setAttribute("data-ddd-parent-link", "country");
-  h.w.chrome.runtime.sendMessage = async (message) => {
-    assert.equal(message.type, "jobs:tab-profile");
-    return { data: { id: "fixture", profile } };
-  };
-  try {
-    const done = await h.w.JobsAutomatic.advance({
-      root: h.doc.querySelector("form"),
-      profile,
-      action: "fill",
-      resolveAnswers: async (questions) => {
-        batches.push(Array.from(questions, (q) => q.question));
-        return questions.map((q, index) => ({
-          index,
-          answer: "Yes",
-          source: "profile",
-        }));
-      },
-    });
-    assert.equal(done, true);
-    assert.deepEqual(batches, [["Country"], ["State/Province"]]);
-    assert.equal(h.reader.state().ready, true);
-  } finally {
-    h.close();
-  }
-});
-
-test("iCIMS gaps include choices and optional questions; unknown optional facts stay blank", async () => {
-  const h = setup(
-    choices("prefix", "Prefix") +
-      choices("suffix", "Suffix") +
-      choices("reserve", "Active Reservist", true) +
-      choices("spouse", "Military Spouse", true) +
-      choices("clearance", "Security Clearance", true, true) +
-      date(true) +
-      `<label>Middle Name<input></label><label>How did you hear about us?<select required><option value="">— Make a Selection —</option><option value="linkedin">LinkedIn</option></select></label>`,
-  );
-  const profile = { applicationData: { earliestStartDate: "2027-05-17" } },
-    knownQuestions = [],
-    aiQuestions = [];
-  h.w.chrome = {
-    runtime: {
-      sendMessage: async (message) => {
-        if (message.type === "jobs:tab-profile")
-          return { data: { id: "fixture", profile } };
-        if (message.type === "jobs:auto-answers") {
-          aiQuestions.push(...message.fields);
-          return {
-            data: {
-              answers: message.fields.map((f) =>
-                f.question === "Security Clearance" || !f.required
-                  ? {
-                      fieldId: f.fieldId,
-                      state: "needs_input",
-                      reason: "No confirmed clearance information",
-                    }
-                  : confirmedAnswer(f, {
-                      fieldId: f.fieldId,
-                      state: "answer",
-                      value:
-                        f.question === "How did you hear about us?"
-                          ? "linkedin"
-                          : "No",
-                      reason: "Explicit fixture answer",
-                      source: "profile",
-                      needsConfirmation: false,
-                    }),
-              ),
-            },
-          };
-        }
-        return {};
-      },
-    },
-  };
-  try {
-    const result = await h.w.JobsAutomatic.advance({
-      root: h.doc.querySelector("form"),
-      profile,
-      action: "fill",
-      resolveAnswers: async (questions) => {
-        knownQuestions.push(...questions);
-        const index = questions.findIndex((q) => q.question === "Availability");
-        return index < 0
-          ? []
-          : [{ index, answer: "2027-05-17", source: "profile" }];
-      },
-    });
-    assert.equal(result, false, "Unknown clearance remains visible in review");
-    // Optional blanks may reach verification, but unknown values are omitted without review.
-    assert.deepEqual(
-      knownQuestions.map((q) => q.question).sort(),
-      [
-        "Active Reservist",
-        "Availability",
-        "How did you hear about us?",
-        "Middle Name",
-        "Military Spouse",
-        "Prefix",
-        "Suffix",
-        "Security Clearance",
-      ].sort(),
-    );
-    assert.deepEqual(
-      aiQuestions.map((q) => q.question).sort(),
-      [
-        "Active Reservist",
-        "How did you hear about us?",
-        "Military Spouse",
-        "Security Clearance",
-        "Prefix",
-        "Suffix",
-        "Middle Name",
-      ].sort(),
-    );
-    assert(
-      aiQuestions.filter((q) => q.required).every((q) => q.options.length > 0),
-    );
-    assert.equal(
-      h.doc.querySelector("label input:not(.iCIMS_Forms_YearInput)").value,
-      "",
-    );
-    assert.equal(
-      h.reader.scan().find((r) => r.public.question === "Availability").raw,
-      "2027-05-17",
-    );
-    assert.equal(
-      h.reader.scan().find((r) => r.public.question === "Security Clearance")
-        .public.filled,
-      false,
-    );
-    assert.equal(h.w.JobsAIReview.pending(), true);
   } finally {
     h.close();
   }

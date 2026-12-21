@@ -5,6 +5,9 @@ export const text = (value) =>
     .replace(/\s+/g, " ")
     .trim();
 
+export const normalizedText = (value) =>
+  text(value).normalize("NFKC").toLowerCase();
+
 // A field keeps its identity across the adapter, answer resolver and
 // diagnostics readers, even when those readers scan different form scopes.
 const documentIdentities = new WeakMap();
@@ -125,6 +128,15 @@ export function createFieldContext(doc, root, platform, response) {
   function question(node, grouped = false) {
     const own = platform.question?.(node, grouped, ctx);
     if (own !== undefined) return own;
+    // Gusto labels the answer wrapper. Nested labels name individual options.
+    if (
+      node.id?.startsWith("job_applicant_custom_form_") &&
+      (node.type === "radio" || (node.type === "text" && !node.placeholder))
+    ) {
+      const wrapper = node.closest("#job-applicant-form label + div");
+      const prompt = text(wrapper?.previousElementSibling?.textContent);
+      if (prompt) return prompt.slice(0, 700);
+    }
     const box = node.closest(boxSelector);
     const title = box?.querySelector(titleSelector);
     const immediate = platform.questionTitle

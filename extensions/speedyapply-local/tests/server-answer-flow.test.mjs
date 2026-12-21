@@ -1,9 +1,21 @@
+import { formSource } from "./helpers/fixture.mjs";
+import { JSDOM } from "jsdom";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { adapterPage, profile } from "./helpers/adapter-run.mjs";
-import { bindAnswerEvidence } from "../src/custom/answer-proof.js";
+const pageSource = await formSource(
+  ["control-config", "diagnostics", "control-content"],
+  {
+    start: [
+      "initializeDiagnostics",
+      "initializeAiReview",
+      "initializeControlContent",
+    ],
+    doubles: { diagnostics: [], "control-config": ["JobsControlConfig"] },
+  },
+);
+
 const service = fileURLToPath(
   new URL("../../../services/jobs-radar/", import.meta.url),
 );
@@ -13,72 +25,97 @@ const python =
     (process.platform === "win32"
       ? ".venv/Scripts/python.exe"
       : ".venv/bin/python");
-// Only the provider HTTP boundary is synthetic. The actual answer service,
-// Profile text, worker binding, scanner and page writer run.
-const program = `
-import asyncio,json,sys,tempfile,httpx
-from pathlib import Path
-from jobs_radar.store import Store
-from jobs_radar.profiles import Profiles
-from jobs_radar.answers import Answers
-payload=json.load(sys.stdin)
-class Client:
- async def post(self,url,json):
-  field=payload['fields'][0]
-  if url.endswith('/decisions'):
-   choice='c%d'%[o['value'] for o in field['options']].index('yes')
-   return httpx.Response(200,json={'answers':[dict(name=field['fieldId'],type='choice',choice=choice,confidence=0.99)]})
-  body={'answers':{field['fieldId']:dict(kind='answer',value='yes',questionZh='是否有美国工作许可',answerZh='是',reasonZh='资料明确记录有工作许可',jobSpecific=False,signingDate=False)}}
-  return httpx.Response(200,json={'status':'completed','output':[{'content':[{'type':'output_text','text':__import__('json').dumps(body)}]}]})
-with tempfile.TemporaryDirectory() as temp:
- store=Store(Path(temp)/'test.sqlite')
- p=dict(profileName='Synthetic',nameData={},contactData={},addressData={},jobData=[],educationData=[],languageData=[],resumeData={},websiteData={},skillsData=[],employmentData={'eligibilityUS':True})
- record=Profiles(store).save(p)
- reply=asyncio.run(Answers(store).generate(dict(profileId=record['id'],profileVersion=record['last_sync'],fields=payload['fields'],answerProtocol=4,jobCountry='US'),Client()))
- print(__import__('json').dumps(dict(reply=reply,bound={'id':record['id'],'lastSync':record['last_sync']})))
-`;
-test("actual Python reply fills through the extension and continues", async (t) => {
-  const h = await adapterPage(t, {
-    html: '<form><label>Are you authorized to work in the United States?<select required><option value="">Choose</option><option value="yes">Yes</option><option value="no">No</option></select></label><button id="next" type="button">Next</button></form>',
-  });
-  const original = h.w.chrome.runtime.sendMessage;
-  let calls = 0,
-    continued = 0;
-  h.doc.querySelector("#next").onclick = () => continued++;
-  h.w.chrome.runtime.sendMessage = async (message) => {
-    if (message.type !== "jobs:auto-answers") return original(message);
-    calls++;
-    const response = spawnSync(python, ["-c", program], {
+
+function checkSnapshot(snapshot) {
+  const run = spawnSync(
+    python,
+    [
+      "-c",
+      'import json,sys; from jobs_radar.browser_control import page; s=json.load(sys.stdin); page(s,s["observedAt"])',
+    ],
+    {
       cwd: service,
-      input: JSON.stringify({ fields: message.fields }),
+      input: JSON.stringify({ ...snapshot, tabId: 1, frameId: 0 }),
       encoding: "utf8",
-    });
-    assert.equal(response.status, 0, response.stderr);
-    const { reply, bound } = JSON.parse(response.stdout);
-    return {
-      data: {
-        ...reply,
-        answers: reply.answers.map((row) =>
-          bindAnswerEvidence(
-            row,
-            message.fields.find((field) => field.fieldId === row.fieldId),
-            bound,
-          ),
-        ),
-      },
-    };
+    },
+  );
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+}
+
+function page(html, url = "https://jobs.ashbyhq.com/example/test/application") {
+  const dom = new JSDOM(html, {
+      url,
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    }),
+    w = dom.window,
+    listeners = [],
+    events = {},
+    saved = [];
+  w.JobsControlConfig = { enabled: false, observe: true };
+  w.chrome = {
+    runtime: {
+      id: "audit",
+      getManifest: () => ({ version: "local.15" }),
+      sendMessage: async () => ({
+        data: { id: "ng", profile: { profileName: "Newgrad" } },
+      }),
+      onMessage: { addListener: (f) => listeners.push(f) },
+    },
   };
-  await h.w.JobsAutomatic.advance({
-    root: h.doc.querySelector("form"),
-    profile,
-    // Force a local miss to exercise the actual answer service and the
-    // provider-to-writer boundary; known-question routing has offline tests.
-    resolveAnswers: async () => [],
-    action: "next",
-    selector: "#next",
-    autoConfirm: true,
-  });
-  assert.equal(calls, 1);
-  assert.equal(h.doc.querySelector("select").value, "yes");
-  assert.equal(continued, 1);
+  const add = w.document.addEventListener.bind(w.document);
+  w.document.addEventListener = (type, fn, ...args) => {
+    events[type] = fn;
+    return add(type, fn, ...args);
+  };
+  w.eval(pageSource);
+  w.JobsOperator?.update({ mode: "person", epoch: "fixture", since: 1 });
+  const invoke = (m) =>
+    new Promise((resolve) =>
+      listeners.forEach((f) => f(m, { id: "audit" }, resolve)),
+    );
+  async function activate(name = "ashby") {
+    const run = async (options) => {
+      await options.getProfile();
+      options.setMessage("autofill-complete");
+    };
+    Object.defineProperty(run, "name", { value: name });
+    await w.JobsPageSession.run(run, {
+      jobsAdapterId: name,
+      getProfile: async () => ({ profileName: "Newgrad" }),
+      setMessage() {},
+      autofillSettings: {},
+      ctx: { onInvalidated() {} },
+    });
+  }
+  return {
+    w,
+    doc: w.document,
+    events,
+    saved,
+    activate,
+    invoke,
+    close() {
+      w.JobsDiagnostics.stop();
+      dom.window.close();
+    },
+  };
+}
+test("actual emitted file snapshot passes the actual Python server contract", async () => {
+  const h = page(
+    '<form aria-labelledby="job-application-form"><label>Resume<input type="file"></label><label>Motivation<textarea></textarea></label></form>',
+  );
+  try {
+    await h.activate();
+    const snapshot = (await h.invoke({ type: "jobs:control-inspect" })).data;
+    assert(
+      !Object.hasOwn(
+        snapshot.fields.find((f) => f.type === "file"),
+        "value",
+      ),
+    );
+    checkSnapshot(snapshot);
+  } finally {
+    h.close();
+  }
 });

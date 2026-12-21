@@ -1,34 +1,18 @@
+import { tmpdir } from "node:os";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
-import { applicationMatches } from "../source/configuration.js";
-import {
-  sourceFingerprint,
-  runtimeBuildId,
-  installedFingerprint,
-  packageFingerprint,
-  receiptName,
-  discardCandidate,
-} from "./package-state.mjs";
 import { generateContracts } from "./generate-contracts.mjs";
 import { buildPopup } from "./build-popup.mjs";
+import { checkAdapterBoundaries } from "./adapter-boundaries.mjs";
 const root = path.resolve(import.meta.dirname, "..");
 export async function buildPackage({
-  publish = false,
-  personal = false,
+  local = false,
   development = false,
 } = {}) {
-  if (development && personal)
-    throw Error("Development builds cannot replace the personal installation");
-  if (publish)
-    throw Error(
-      "Use npm run update to check and update the installed extension",
-    );
-  await generateContracts();
-  const sourceHash = await sourceFingerprint(root);
-  const baseHash = await installedFingerprint(root);
+  await Promise.all([generateContracts(), checkAdapterBoundaries(root)]);
+  const { applicationMatches } = await import("../source/configuration.js");
   const brand = JSON.parse(
     await fs.readFile(
       new URL(
@@ -41,94 +25,100 @@ export async function buildPackage({
   const template = JSON.parse(
     await fs.readFile(path.join(root, "src/manifest.json"), "utf8"),
   );
-  const stage = await fs.mkdtemp(path.join(root, ".build-"));
+  // Local builds write only the assets Chrome needs, in place. Standalone
+  // exports and tests get a disposable copy outside the checkout.
+  const live = local || development;
+  const stage = live
+    ? path.join(root, development ? "artifacts/development" : "dist")
+    : await fs.mkdtemp(path.join(tmpdir(), "jobs-extension-"));
   try {
-    const buildId = await runtimeBuildId(root);
-    const generated = {
-      "build-info.js":
-        "export const JobsBuildInfo=" + JSON.stringify({ id: buildId }) + ";",
-    };
-    const virtual = {
-      name: "generated-configuration",
-      setup(builder) {
-        builder.onLoad(
-          {
-            filter: /[\\/]src[\\/]custom[\\/]build-info\.js$/,
-          },
-          (args) => ({
-            contents: generated[path.basename(args.path)],
-            loader: "js",
-          }),
-        );
-      },
-    };
-    for (const [entry, outfile, format] of [
-      ["select-state", "custom/select-state.js", "iife"],
-      ["workday-state", "custom/workday-state.js", "iife"],
-      ["content", "custom/runtime-bundle.js", "iife"],
-      ["review-surface", "custom/review-surface.js", "iife"],
-      ["review-ui", "custom/review-ui.js", "esm"],
-      ["background", "background.js", "esm"],
-    ]) {
-      const result = await build({
-        absWorkingDir: root,
-        preserveSymlinks: true,
-        entryPoints: ["source/entries/" + entry + ".js"],
-        outfile: path.join(stage, outfile),
-        bundle: true,
-        write: false,
-        minifyWhitespace: !development,
-        minifySyntax: !development,
-        minifyIdentifiers: false,
-        sourcemap: "linked",
-        format,
-        target: "chrome120",
-        define: { "process.env.NODE_ENV": '"production"' },
-        legalComments: "none",
-        metafile: true,
-        plugins: [virtual],
-      });
-      for (const file of result.outputFiles) {
-        await fs.mkdir(path.dirname(path.join(stage, outfile)), {
-          recursive: true,
-        });
-        await fs.writeFile(file.path, file.contents);
-      }
-      await fs.writeFile(
-        path.join(stage, entry + "-modules.json"),
-        JSON.stringify(Object.keys(result.metafile.inputs), null, 2),
+    await fs.mkdir(stage, { recursive: true });
+    if (live && (await fs.realpath(stage)) !== stage)
+      throw Error(
+        "Expected the local extension directory inside this checkout",
       );
+    for (const name of [
+      "source",
+      "src/custom",
+      "services/jobs-radar/contracts",
+    ]) {
+      const from = path.resolve(
+        root,
+        name.startsWith("services/") ? "../.." : ".",
+        name,
+      );
+      const to = path.join(stage, name);
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      if (live) {
+        const target = await fs.readlink(to).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (target === from) continue;
+        if (target) await fs.unlink(to);
+        await fs.symlink(from, to, "junction");
+      } else
+        await fs.cp(from, to, {
+          recursive: true,
+          filter: async (file) =>
+            file.endsWith(".js") || (await fs.lstat(file)).isDirectory(),
+        });
     }
+    // Node uses the re-exports in src/. Chrome uses the libraries' prebuilt
+    // browser files. date-fns exposes its API in the isolated content world.
+    await fs.copyFile(
+      path.join(root, "node_modules/pdf-lib/dist/pdf-lib.esm.min.js"),
+      path.join(stage, "src/pdf-lib.js"),
+    );
+    const dates = await fs.readFile(
+      path.join(root, "node_modules/date-fns/cdn.min.js"),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(stage, "src/date-fns.js"),
+      dates + "\nexport const { format, parse } = window.dateFns;\n",
+    );
+    await build({
+      absWorkingDir: root,
+      entryPoints: {
+        "review-ui": "source/entries/review-ui.js",
+        "diagnostics-ui": "src/custom/diagnostics-ui.js",
+      },
+      outdir: path.join(stage, "custom"),
+      format: "esm",
+      bundle: true,
+      minifyWhitespace: !development,
+      minifySyntax: !development,
+      target: "chrome120",
+      define: { "process.env.NODE_ENV": '"production"' },
+    });
+    await buildPopup(root, stage);
+    // Chrome reads manifest content scripts from regular files at startup.
+    // Only these classic scripts need to live physically inside the install.
+    await fs.cp(path.join(root, "src/startup"), path.join(stage, "startup"), {
+      recursive: true,
+    });
+    await fs.copyFile(
+      path.join(root, "src/custom/select-state.js"),
+      path.join(stage, "startup/select-state.js"),
+    );
     await fs.cp(path.join(root, "src/icon"), path.join(stage, "icon"), {
       recursive: true,
     });
     for (const name of ["popup.html", "console.html", "diagnostics.html"])
       await fs.copyFile(path.join(root, "src", name), path.join(stage, name));
-    for (const name of ["diagnostics-ui.css"])
-      await fs.copyFile(
-        path.join(root, "src/custom", name),
-        path.join(stage, "custom", name),
-      );
-    for (const name of ["diagnostics-ui", "site-bridge"])
-      await build({
-        absWorkingDir: root,
-        preserveSymlinks: true,
-        entryPoints: ["src/custom/" + name + ".js"],
-        bundle: true,
-        outfile: path.join(stage, "custom", name + ".js"),
-        format: name === "diagnostics-ui" ? "esm" : "iife",
-        target: "chrome120",
-        define: { "process.env.NODE_ENV": '"production"' },
-        plugins: [virtual],
-      });
-    await buildPopup(root, stage, [virtual]);
+    await fs.copyFile(
+      path.join(root, "src/custom/diagnostics-ui.css"),
+      path.join(stage, "custom/diagnostics-ui.css"),
+    );
     const manifest = {
       ...template,
       name: brand.name,
       description: brand.extensionDescription,
       version: "3.0.0",
-      version_name: buildId,
-      background: { service_worker: "background.js", type: "module" },
+      background: {
+        service_worker: "source/entries/background.js",
+        type: "module",
+      },
       action: { default_title: brand.name },
       side_panel: { default_path: "popup.html" },
       commands: {
@@ -140,8 +130,26 @@ export async function buildPackage({
       minimum_chrome_version: "120",
       web_accessible_resources: [
         {
-          resources: ["custom/popup.css", "custom/review-ui.js"],
-          matches: ["https://*/*"],
+          resources: [
+            "custom/popup.css",
+            "custom/review-ui.js",
+            "source/entries/content.js",
+            "source/entries/review-surface.js",
+            "source/content/*.js",
+            "src/custom/*.js",
+            "src/date-fns.js",
+            "services/jobs-radar/contracts/stable-json.js",
+          ],
+          matches: [
+            "https://*/*",
+            ...applicationMatches
+              .filter((pattern) => pattern.startsWith("*://"))
+              .map((pattern) => "http://" + pattern.split("/")[2] + "/*"),
+          ],
+        },
+        {
+          resources: ["services/jobs-radar/contracts/client-headers.js"],
+          matches: [new URL(brand.website).origin + "/*"],
         },
       ],
       content_scripts: [
@@ -153,7 +161,7 @@ export async function buildPackage({
           all_frames: true,
           run_at: "document_start",
           world: "MAIN",
-          js: ["custom/workday-state.js"],
+          js: ["startup/workday-page-state.js"],
         },
         {
           matches: [
@@ -162,18 +170,18 @@ export async function buildPackage({
           ],
           all_frames: true,
           run_at: "document_start",
-          js: ["custom/select-state.js"],
+          js: ["startup/select-state.js", "startup/observe-select.js"],
         },
         {
           matches: applicationMatches,
           all_frames: true,
           run_at: "document_idle",
-          js: ["custom/runtime-bundle.js"],
+          js: ["startup/load-content.js"],
         },
         {
           matches: [new URL(brand.website).origin + "/*"],
           run_at: "document_idle",
-          js: ["custom/site-bridge.js"],
+          js: ["startup/load-site.js"],
         },
       ],
     };
@@ -186,54 +194,22 @@ export async function buildPackage({
       path.join(stage, "manifest.json"),
       JSON.stringify(manifest, null, 2) + "\n",
     );
-    if ((await sourceFingerprint(root)) !== sourceHash)
-      throw Error(
-        "Source changed during build; rerun npm run update after edits settle",
-      );
-    await fs.writeFile(
-      path.join(stage, receiptName),
-      JSON.stringify(
-        {
-          version: 1,
-          root: await fs.realpath(root),
-          sourceHash,
-          baseHash,
-          packageHash: await packageFingerprint(stage),
-          buildId,
-          personal,
-          checks: [],
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-    return { buildId, stage, sourceHash, baseHash, published: false };
+    return { stage };
   } catch (error) {
-    await discardCandidate(root, stage);
+    if (!live) await fs.rm(stage, { recursive: true, force: true });
     throw error;
   }
 }
 if (
   process.argv[1] &&
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
-)
-  if (process.argv.includes("--publish")) {
-    const child = spawn(
-      process.execPath,
-      [path.join(root, "scripts/update-package.mjs")],
-      {
-        cwd: root,
-        stdio: "inherit",
-        windowsHide: true,
-      },
-    );
-    process.exitCode = await new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", (code) => resolve(code ?? 1));
-    });
-  } else
-    console.log(
-      JSON.stringify(
-        await buildPackage({ personal: process.argv.includes("--personal") }),
-      ),
-    );
+) {
+  console.log(
+    JSON.stringify(
+      await buildPackage({
+        local: process.argv.includes("--local"),
+        development: process.argv.includes("--development"),
+      }),
+    ),
+  );
+}

@@ -5,6 +5,19 @@ import { JobsControlFields } from "./control-fields.js";
 import { isChoiceType } from "./field-input-type.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { shape } from "./automatic-field-policy.js";
+import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
+import { bindKnownAnswer } from "./prepare-answers.js";
+import { sameValue } from "./stable-value.js";
+
+const optionLabels = (options) =>
+  (options || [])
+    .filter((option) => option.value && option.label)
+    .map((option) => option.label);
+
+const themeOf = (result) =>
+  result.profileAnswer?.theme ||
+  JobsQuestionTypeVocabulary.types[result.questionType]?.rule?.theme ||
+  null;
 const hint = (result) => {
   const value = result.profileAnswer,
     optionSpec = result.optionSpec || value?.optionSpec,
@@ -14,9 +27,12 @@ const hint = (result) => {
     // A search query (possibly empty) and the fact being matched differ.
     // Keep contact values, narrative answers and preference lists local.
     ...(value?.answer &&
-    !value.answers &&
+    !value.personal &&
     !value.optionSpec?.preferenceOnly &&
     [
+      "skills",
+      "employment",
+      "disclosures",
       "education",
       "work_preferences",
       "languages",
@@ -25,7 +41,10 @@ const hint = (result) => {
       "sponsorship",
       "work_authorization",
     ].includes(value.theme)
-      ? { matchValue: value.isoDate || value.answer }
+      ? {
+          matchValue:
+            answers || optionSpec?.selections || value.isoDate || value.answer,
+        }
       : {}),
     ...(optionSpec ? { optionSpec } : {}),
     ...(typeof answer === "string" && answer
@@ -54,6 +73,7 @@ function ruleAnswer(row, result) {
 }
 
 export function fillRules({
+  pageOrder,
   canFill,
   book,
   resolveAnswers,
@@ -86,14 +106,24 @@ export function fillRules({
     const record = book.peek(row.node);
     return (
       !isDraftField(row) &&
-      (!record || (!record.ruled && record.state === "open"))
+      (!record || (!record.card && !record.ruled && record.state === "open"))
     );
   };
   // Every visible empty field visits the resolver once, required or optional.
   // Choices carry their spec to one open/search-and-commit transaction.
-  async function fillByRules() {
+  // Deferred decisions are collected once, including asynchronously
+  // recognized questions. Each write re-reads the original field shape.
+  async function planRules(include) {
+    const actions = [];
+    flow.move("scanning");
+    await fillByRules(include, actions);
+    return actions;
+  }
+  async function fillByRules(include = null, actions = null) {
     if (!resolveAnswers) return 0;
-    const rows = reader.scan().filter((row) => open(row) && unruled(row));
+    const rows = reader
+      .scan()
+      .filter((row) => (!include || include(row)) && open(row) && unruled(row));
     if (!rows.length) return 0;
     const items = rows.map((row) => {
       book.entry(row).ruled = true;
@@ -107,9 +137,7 @@ export function fillRules({
         ...row.public,
         node: row.node,
         inputType: row.public.type,
-        options: (row.public.options || [])
-          .filter((option) => option.value && option.label)
-          .map((option) => option.label),
+        options: optionLabels(row.public.options),
       })),
       profile,
       {
@@ -122,7 +150,7 @@ export function fillRules({
             onRecognized(Date.now() - since);
             waiting = false;
           });
-          if (reports.length)
+          if (reports.length && !pageOrder && !actions)
             written = await writeRules(items, reports.splice(0));
           if (waiting) {
             flow.move("resolving");
@@ -134,7 +162,20 @@ export function fillRules({
         },
       },
     );
-    written += await writeRules(items, reports.length ? reports : known || []);
+    const results = reports.length ? reports : known || [];
+    if (actions) {
+      for (const result of results) {
+        const item = items[result.index];
+        if (item)
+          actions.push({
+            node: item.row.node,
+            run: () => writeRules(items, [result]),
+          });
+      }
+      return 0;
+    }
+    if (pageOrder) results.sort((a, b) => a.index - b.index);
+    written += await writeRules(items, results);
     if (written) await JobsFormPipeline.settled(root, { canProceed: current });
     return written;
   }
@@ -152,8 +193,9 @@ export function fillRules({
       if (same)
         Object.assign(record, {
           hint: { ...hint(result), shape: item.shape },
+          ruledLabels: optionLabels(item.field?.options ?? row.public.options),
           questionType: result.questionType || null,
-          theme: result.profileAnswer?.theme || null,
+          theme: themeOf(result),
           profileField: result.field || result.profileAnswer?.field || null,
         });
       else record.ruled = false;
@@ -202,6 +244,22 @@ export function fillRules({
           book.omit(row, result.reason, result.reason);
         else record.state = "omitted";
         continue;
+      }
+      // Salary ranges need the actual list, including units printed only on
+      // the options. Defer the first write to the menu's existing second pass.
+      if (record.theme === "salary" && row.public.type === "combobox") {
+        if (!item.field) {
+          record.hint = { shape: item.shape };
+          record.ruledLabels = [];
+          continue;
+        }
+        record.salaryReview =
+          result.status === "unmatched"
+            ? {
+                options: item.field.options,
+                reason: result.profileAnswer?.reason,
+              }
+            : null;
       }
       if (
         (result.status && result.status !== "answered") ||
@@ -257,51 +315,58 @@ export function fillRules({
     }
     return written;
   }
-  // Some menus expose no labels until opened for the supplement. Only
-  // unresolved meanings or rules that require the actual labels get that
-  // new evidence. Never reconsider a decided value or replay a failed write.
+  // Compare the labels actually seen by the resolver. Some widgets cache
+  // the list during readOptions, others expose it only while open.
   async function resolveOpenedMenus(submitted) {
     if (!resolveAnswers) return false;
     const menus = submitted.filter(({ row, field, shape: expected }) => {
       const record = book.peek(row.node);
       return (
-        field.type === "combobox" &&
+        (record?.state === "open" ||
+          (record?.state === "abstained" && record.ruledLabels)) &&
+        !record.taken &&
+        !record.card &&
+        isChoiceType(field.type) &&
         field.options.length &&
-        !row.public.options?.length &&
-        record?.state === "open" &&
-        record.hint?.shape === expected &&
-        !record.hint.answer &&
-        !record.menuResolved &&
-        (!record.questionType ||
-          [
-            "application_terms",
-            "special_disclosure",
-            "employer_history",
-            "graduation_term",
-          ].includes(record.questionType))
+        (record.hint?.shape !== expected ||
+          !sameValue(record.ruledLabels, optionLabels(field.options)))
       );
     });
     if (!menus.length) return false;
-    for (const item of menus) book.entry(item.row).menuResolved = true;
     flow.move("resolving");
+    const unresolved = [];
     const answered = await resolveAnswers(
       menus.map(({ row, field }) => ({
+        ...row.public,
         ...field,
         node: row.node,
-        inputType: row.public.type,
-        options: field.options.map((option) => option.label),
+        inputType: field.type,
+        options: optionLabels(field.options),
       })),
       profile,
-      { root },
+      {
+        root,
+        onDecision(result) {
+          if (result.status !== "answered") unresolved.push(result);
+        },
+      },
     );
     assertCurrent();
-    if (!answered?.length) return false;
-    await writeRules(menus, answered);
+    const results = [...(answered || []), ...unresolved];
+    if (results.length) await writeRules(menus, results);
+    let rescan = !!answered?.length;
+    for (const { row, field } of menus) {
+      const record = book.peek(row.node);
+      if (!record.ruled || record.card || record.state === "omitted")
+        rescan = true;
+      else bindKnownAnswer(field, row, record.hint);
+    }
+    if (!rescan) return false;
     await JobsFormPipeline.settled(root, { canProceed: current });
     // A write may reveal new controls or replace the menu. Rescan before
     // sending anything. Failed writes still get their ordinary fallback.
     for (const item of submitted) book.entry(item.row).aiTried = false;
     return true;
   }
-  return { fillByRules, unruled, resolveOpenedMenus };
+  return { fillByRules, planRules, unruled, resolveOpenedMenus };
 }

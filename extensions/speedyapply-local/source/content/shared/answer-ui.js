@@ -11,11 +11,14 @@ export async function jobsMountManualAnswerControls(context, pairs) {
       node.dataset.jobsAnswerControl = "true";
       const box = document.createElement("span"),
         button = document.createElement("button"),
+        astra = document.createElement("button"),
         everywhere = document.createElement("button"),
         status = document.createElement("span");
       box.dataset.jobsUi = "manual-answer";
       button.type = "button";
       button.textContent = "生成回答";
+      astra.type = "button";
+      astra.textContent = "用 Astra 写草稿";
       // The person's explicit, default-off choice for the generated answer.
       // Changed after a saved generation, it saves that answer again; a
       // generation that saves nothing leaves the choice unavailable.
@@ -45,7 +48,7 @@ export async function jobsMountManualAnswerControls(context, pairs) {
               : "已改为只用于本公司";
       };
       status.setAttribute("role", "status");
-      box.append(button, everywhere, status);
+      box.append(button, everywhere, astra, status);
       node.after(box);
       // After a saved generation the choice is that answer's, as the page's
       // answer memory holds it: withdrawn or made on the review card or in
@@ -65,7 +68,7 @@ export async function jobsMountManualAnswerControls(context, pairs) {
         },
       );
       let request;
-      button.addEventListener("click", () => {
+      const generate = (control, label, writingModel) => {
         if (request) {
           request.disconnect();
           request = null;
@@ -75,9 +78,12 @@ export async function jobsMountManualAnswerControls(context, pairs) {
         request = JobsManualAnswer.start(node, {
           prompt,
           additionalContext: "",
+          writingModel,
           answerScope: () => (global ? "global" : undefined),
           onState: (phase) => {
-            button.textContent = phase === "progress" ? "取消生成" : "生成回答";
+            control.textContent = phase === "progress" ? "取消生成" : label;
+            button.disabled = phase === "progress" && control !== button;
+            astra.disabled = phase === "progress" && control !== astra;
             if (phase !== "progress") request = null;
             // A generation cancelled or failed leaves the earlier saved one:
             // the choice is that answer's again, as answer memory holds it.
@@ -96,6 +102,10 @@ export async function jobsMountManualAnswerControls(context, pairs) {
             everywhere.disabled = !result?.saved;
           },
         });
+      };
+      button.addEventListener("click", () => generate(button, "生成回答"));
+      astra.addEventListener("click", (event) => {
+        if (event.isTrusted) generate(astra, "用 Astra 写草稿", "astra");
       });
       context?.onInvalidated?.(() => {
         stopWatching?.();

@@ -1,91 +1,49 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
+import { runSinglePage } from "../shared/single-page.js";
+import {
+  profileFields,
+  addressFields,
+  disclosureFields,
+} from "../shared/profile-fields.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsClick,
   jobsFindXPath,
   jobsUploadResume,
-  jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
 import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // The JazzHR form runs as one page pipeline: declared Profile facts, then
 // the rules (age, completed education, veteran status and the other
 // questions), AI for remaining required answers and review.
-async function jazzhrRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  ctx: context,
-}) {
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.jazzhr.root).then(
-    async ([form]) => {
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//div[contains(@class, 'form-group') and not(@id='resumator-resume')]//textarea`,
-          `preceding-sibling::label`,
-        ],
-      ]);
-      await jazzhrTrackApplication(Boolean(autofillSettings.saveApplications));
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.jazzhr.submit,
-        fill: (current) => jazzhrFillApplication(profile, current),
-      });
-    },
-  );
+function jazzhrRunApplication(options) {
+  return runSinglePage(options, {
+    manualControls: [
+      [
+        `//div[contains(@class, 'form-group') and not(@id='resumator-resume')]//textarea`,
+        `preceding-sibling::label`,
+      ],
+    ],
+    track: jazzhrTrackApplication,
+    fill: jazzhrFillApplication,
+  });
 }
 async function jazzhrFillApplication(profile, canProceed = () => true) {
-  const address = profile.addressData,
+  const person = profileFields(profile);
+  const geo = addressFields(profile.addressData),
     school = JobsProfileAnswers.highestEducation(profile.educationData)?.school;
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `#resumator-firstname-value`,
-      answer: profile.nameData.firstName,
-    },
-    {
-      name: "last-name",
-      find: `#resumator-lastname-value`,
-      answer: profile.nameData.lastName,
-    },
-    {
-      name: "email",
-      find: `#resumator-email-value`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone",
-      find: `#resumator-phone-value`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "address",
-      find: `#resumator-address-value`,
-      answer:
-        address.line1 &&
-        address.line1 + (address.line2 ? `, ` + address.line2 : ``),
-    },
-    { name: "city", find: `#resumator-city-value`, answer: address.city },
-    { name: "state", find: `#resumator-state-value`, answer: address.state },
-    {
-      name: "postal-code",
-      find: `#resumator-postal-value`,
-      answer: address.postalCode,
-    },
-    {
-      name: "linkedin",
-      find: `#resumator-linkedin-value`,
-      answer: profile.websiteData.linkedin,
-    },
+    person.firstName(`#resumator-firstname-value`),
+    person.lastName(`#resumator-lastname-value`),
+    person.email(`#resumator-email-value`),
+    person.phone(`#resumator-phone-value`),
+    geo.street(`#resumator-address-value`),
+    geo.city(`#resumator-city-value`),
+    geo.stateText(`#resumator-state-value`, { name: "state" }),
+    geo.postalCode(`#resumator-postal-value`),
+    person.linkedin(`#resumator-linkedin-value`),
     { name: "college", find: `#resumator-college-value`, answer: school },
     {
       name: "languages",
@@ -126,20 +84,11 @@ async function jazzhrFillApplication(profile, canProceed = () => true) {
     return accepted ? null : { hold: "resume_upload_unconfirmed" };
   }
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function jazzhrFillDisclosures(employment) {
-  const eeo = JobsProfileAnswers.eeoSpec;
+  const disclose = disclosureFields(employment);
   await JobsFormPipeline.bind([
-    {
-      name: "gender",
-      find: `#resumator-eeo_gender-value`,
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "race",
-      find: `#resumator-eeo_race-value`,
-      answer: eeo(`race`, employment),
-    },
+    disclose("gender", `#resumator-eeo_gender-value`),
+    disclose("race", `#resumator-eeo_race-value`),
   ]);
 }
 async function jazzhrTrackApplication(record = true) {

@@ -2,6 +2,7 @@
 // into a Profile rule and reads any arguments it names.
 import { JobsProfileContract } from "./profile-contract.js";
 import { JobsQuestionTypeVocabulary } from "./question-type-vocabulary.js";
+import { JobsOptionMatch } from "./option-match.js";
 import { graduationWindow } from "./graduation-window.js";
 const normalize = (value) =>
   String(value ?? "")
@@ -129,6 +130,33 @@ export function questionTypeRule(type, question, context = {}) {
   return rule;
 }
 
+// Only recognize a complete affirmative caption. For branded notices the
+// prefix must be the exact employer of the current posting.
+export async function recognizeApplicationFields(fields, employer, recognize) {
+  const local = {};
+  const remaining = [];
+  let company;
+  for (const field of fields) {
+    const label = questionText(field.question).replace(/\.$/, "");
+    const match =
+      ["checkbox", "custom-checkbox"].includes(field.type) &&
+      !field.options?.length &&
+      !hasAdditionalDescription(field.question, field) &&
+      /^i (?:agree (?:with|to)|accept|acknowledge) (?:the )?(?:(.+?) )?(?:candidate|applicant|recruiting|recruitment|talent acquisition) privacy (?:notice|policy|statement)$/.exec(
+        label,
+      );
+    if (
+      match &&
+      (!match[1] || match[1] === (company ??= normalize(await employer())))
+    ) {
+      local[field.fieldId] = { type: "application_terms" };
+    } else remaining.push(field);
+  }
+  if (!remaining.length) return { types: local };
+  const result = await recognize(remaining);
+  return { ...result, types: { ...result.types, ...local } };
+}
+
 // A confirmed declaration names the affirmative control. A generic consent,
 // an opt-out or a single option by itself provides no authority to accept.
 export function declarationAnswer(rule, profile, context) {
@@ -157,23 +185,55 @@ export function declarationAnswer(rule, profile, context) {
   };
 }
 
-// The service marks a meaning, never the applicant's answer. Bind the
-// marked label to the current options and resolve the fact on this page.
+const employerName = (value) =>
+  normalize(value)
+    .replace(
+      /[,\s]+(?:incorporated|inc|llc|corp|corporation|ltd|limited|plc)\.?$/u,
+      "",
+    )
+    .trim();
+
+function employerHistoryAnswer(question, profile, { factChoice, options }) {
+  const employer = employerName(factChoice.employer);
+  if (
+    !employer ||
+    !normalize(question).includes(normalize(factChoice.employer)) ||
+    !Array.isArray(profile?.jobData)
+  )
+    return null;
+
+  const field = "jobData.company";
+  const employed = profile.jobData.some(
+    (job) => employerName(job?.company) === employer,
+  );
+  if (employed) return { field, label: factChoice.label };
+
+  // The Profile's work history is complete. For a plain binary choice the
+  // opposite of the recognized employment option expresses its absence.
+  const yes = JobsOptionMatch.pick(options, "Yes")?.label;
+  const no = JobsOptionMatch.pick(options, "No")?.label;
+  if (options.length === 2 && yes && no)
+    return { field, label: factChoice.label === yes ? no : yes };
+
+  // Match a fixed fact when choices have descriptions or qualifiers.
+  return {
+    field,
+    matchValue: `The applicant has never been employed by ${factChoice.employer}.`,
+  };
+}
+
+// The service marks the meaning of an offered option. Resolve the actual fact
+// from the bound Profile before choosing or matching a label.
 export function factChoiceAnswer(type, question, profile, context) {
   const fact = context.factChoice;
   if (!fact?.label || !context.options?.includes(fact.label)) return null;
   const app = profile?.applicationData || {};
-  let field;
+  let field, matchValue;
+  let label = fact.label;
   if (type === "employer_history") {
-    // A listed job proves employment. Absence from a resume proves nothing.
-    const employer = normalize(fact.employer);
-    if (
-      !employer ||
-      !normalize(question).includes(employer) ||
-      !profile?.jobData?.some((job) => normalize(job.company) === employer)
-    )
-      return null;
-    field = "jobData.company";
+    const answer = employerHistoryAnswer(question, profile, context);
+    if (!answer) return null;
+    ({ field, label, matchValue } = answer);
   } else if (type === "special_disclosure") {
     const key = fact.declaration;
     const enabled = app.defaultAnswers || [];
@@ -200,11 +260,11 @@ export function factChoiceAnswer(type, question, profile, context) {
     field,
     topic: type,
     theme: type === "special_disclosure" ? "disclosures" : "employment",
-    answer: fact.label,
+    answer: label || matchValue,
     reason: "profile",
     profileOnly: true,
     optionSpec: {
-      tiers: [[fact.label]],
+      tiers: label ? [[label]] : [],
       equals: (label, alias) => label === alias,
     },
   };

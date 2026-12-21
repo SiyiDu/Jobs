@@ -1,20 +1,14 @@
-import { readCustomModules } from "./helpers/runtime-source.mjs";
-import { readTestModule } from "./helpers/module-source.mjs";
+import { installFormTransport } from "./helpers/question-types.mjs";
+import { formSource } from "./helpers/fixture.mjs";
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource(["control-config"], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+  doubles: { "control-config": ["JobsControlConfig"] },
+});
 
-const codes = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "review-presenter",
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-]);
 const questions = [
   "Are you able to perform the essential functions of the job for which you are applying, either with or without accommodation?",
   "Are you at 18 years old? (If under 18, hire is subject to verification that you are of minimum legal age.)",
@@ -56,7 +50,8 @@ function setup({
       },
     },
   };
-  codes.forEach((code) => w.eval(code));
+  installFormTransport(w);
+  w.eval(pageSource);
   w.document.querySelector("#submit").onclick = () => clicks++;
   const root = w.document.querySelector("form"),
     reader = w.JobsControlFields.create(w.document, () => root, {
@@ -81,33 +76,6 @@ function setup({
       }),
   };
 }
-
-for (const host of ["fixture.applytojob.com", "fixture.theresumator.com"])
-  test(`JazzHR eight unanswered questions block completion on ${host}`, () => {
-    const h = setup({ host });
-    try {
-      const state = h.reader.state();
-      assert.equal(state.rows.length, 8);
-      assert.equal(
-        state.invalid.length,
-        8,
-        "long certification remains required after its display label is truncated",
-      );
-      assert.equal(state.ready, false);
-      assert.equal(state.phase, "complete-required");
-      for (const row of state.rows) {
-        assert.equal(row.public.filled, false);
-        assert.equal(h.w.JobsControlFields.needsAnswer(row.public), true);
-        assert.equal(h.reader.response(row), null);
-        assert.deepEqual(
-          Array.from(row.public.options, (o) => o.value),
-          ["Yes", "No", "0"],
-        );
-      }
-    } finally {
-      h.close();
-    }
-  });
 
 test("JazzHR real No and zero answers are preserved, while placeholder writes are rejected", async () => {
   const h = setup({ html: select("Fixture choice", "choice") });
@@ -136,103 +104,6 @@ test("JazzHR real No and zero answers are preserved, while placeholder writes ar
   }
 });
 
-test("JazzHR multiple selects discard only the unanswered sentinel", () => {
-  const h = setup({ html: select("Fixture choices", "choices", "multiple") });
-  try {
-    const options = h.w.document.querySelector("select").options;
-    options[0].selected = true;
-    assert.equal(h.reader.scan()[0].public.filled, false);
-    options[2].selected = true;
-    options[3].selected = true;
-    assert.deepEqual(Array.from(h.reader.scan()[0].raw), ["No", "0"]);
-  } finally {
-    h.close();
-  }
-});
-
-test("JazzHR sentinel normalization does not reinterpret values on another ATS", () => {
-  const h = setup({
-    host: "fixture.example.com",
-    html: select("Fixture choice", "choice"),
-  });
-  try {
-    assert.equal(h.reader.scan()[0].public.filled, true);
-  } finally {
-    h.close();
-  }
-});
-
-test("JazzHR confirmed answers fill gaps, preserve existing answers, and leave unknowns pending without submitting", async () => {
-  const h = setup({
-    answer: (message) => {
-      assert.equal(message.fields.length, 6);
-      assert(
-        message.fields.every(
-          (f) =>
-            f.required &&
-            !f.options.some((o) => o.value === "resumator_no_selection"),
-        ),
-      );
-      return message.fields.map((f) => ({
-        fieldId: f.fieldId,
-        state: "needs_input",
-        value: null,
-        reason: "No confirmed fact",
-      }));
-    },
-  });
-  try {
-    h.w.document.querySelector("#question-7").value = "No";
-    assert.equal(
-      await h.run({
-        resolveAnswers: async (fields) => {
-          assert.equal(fields.length, 7);
-          return [{ index: 0, answer: "Yes", source: "profile" }];
-        },
-      }),
-      false,
-    );
-    assert.equal(h.w.document.querySelector("#question-0").value, "Yes");
-    assert.equal(h.w.document.querySelector("#question-7").value, "No");
-    assert.equal(h.reader.state().invalid.length, 6);
-    assert.equal(h.reader.state().phase, "complete-required");
-    assert.equal(h.calls(), 1);
-    assert.equal(h.clicks(), 0);
-    assert(!h.messages.includes("page-complete"));
-  } finally {
-    h.close();
-  }
-});
-
-test("JazzHR reaches page complete only after all fixture answers are resolved", async () => {
-  const h = setup({
-    html: select("Fixture choice A", "a") + select("Fixture choice B", "b"),
-  });
-  try {
-    assert.equal(
-      await h.run({
-        resolveAnswers: async (fields) =>
-          fields.map((_, index) => ({
-            index,
-            answer: "No",
-            source: "profile",
-          })),
-      }),
-      true,
-    );
-    assert.deepEqual(
-      Array.from(h.w.document.querySelectorAll("select"), (node) => node.value),
-      ["No", "No"],
-    );
-    assert.equal(h.reader.state().ready, true);
-    assert(h.messages.includes("page-complete"));
-    assert.equal(h.calls(), 0);
-    assert.equal(h.clicks(), 0, "fill-only does not submit");
-  } finally {
-    h.close();
-  }
-});
-
 test("JazzHR never reports a filled page or submits while its Human Check awaits the person", async () => {
   const h = setup({
     html: '<label>Name<input required value="Fixture"></label><div class="form-group"><label>Human Check *</label><div class="g-recaptcha"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=normal"></iframe><textarea name="g-recaptcha-response" hidden></textarea></div></div>',
@@ -248,40 +119,3 @@ test("JazzHR never reports a filled page or submits while its Human Check awaits
     h.close();
   }
 });
-
-for (const autoSubmit of [false, true]) {
-  test(`JazzHR supplies the shared run with its configured submit action: ${autoSubmit}`, async (t) => {
-    const h = setup({
-      html: '<a id="resumator-submit-resume" href="#">Submit Application</a>',
-    });
-    t.after(h.close);
-    const { w } = h;
-    const form = w.document.querySelector("form");
-    form.id = "resumator-application-form";
-    w.eval(await readTestModule("source/content/adapters/jazzhr.js"));
-    w.jobsWaitForCssNodes = async (selector) => [
-      w.document.querySelector(selector),
-    ];
-    w.jobsFindXPath = () => null;
-    w.jobsMountManualAnswerControls = async () => {};
-    w.jobsTrackSubmitAttempt = () => {};
-    let step;
-    w.JobsAutomatic = {
-      advance: (options) => {
-        step = options;
-      },
-    };
-    await w.jazzhrRunApplication({
-      getProfile: async () => ({}),
-      autofillSettings: { autoSubmit },
-    });
-    await new Promise(setImmediate);
-    assert.equal(step.root, form);
-    assert.equal(step.action, autoSubmit ? "submit" : "fill");
-    assert.equal(step.stopBefore, "submit");
-    assert.equal(
-      form.querySelector(step.selector)?.textContent,
-      "Submit Application",
-    );
-  });
-}

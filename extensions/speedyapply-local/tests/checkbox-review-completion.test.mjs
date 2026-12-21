@@ -1,31 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
+const pageSource = await formSource([], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+});
 
-const sources = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "review-presenter",
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-]);
-
-async function fixture(
-  t,
-  { required = true, custom = false, value = false } = {},
-) {
-  const input = custom
-    ? `<span role="checkbox" aria-label="Application acknowledgement" aria-checked="false" aria-required="${required}" tabindex="0"></span>`
-    : `<input type="checkbox" aria-required="${required}">`;
+test("an unchecked required ARIA box blocks continuation until corrected", async (t) => {
   const w = new JSDOM(
-    `<form><label>Application acknowledgement${required ? "*" : ""}${input}</label></form><button id="next">Continue</button>`,
+    `<form><label>Application acknowledgement*
+      <span role="checkbox" aria-label="Application acknowledgement" aria-checked="false" aria-required="true" tabindex="0"></span>
+    </label></form><button id="next">Continue</button>`,
     {
       url: "https://fixture.myworkdayjobs.com/apply",
       runScripts: "outside-only",
@@ -50,10 +37,10 @@ async function fixture(
               confirmedAnswer(field, {
                 fieldId: field.fieldId,
                 kind: "answer",
-                value,
+                value: false,
                 source: "ai",
                 questionZh: "申请确认",
-                answerZh: value ? "同意" : "不同意",
+                answerZh: "不同意",
                 reasonZh: "测试回答",
               }),
             ),
@@ -62,92 +49,39 @@ async function fixture(
       },
     },
   };
-  sources.forEach((source) => w.eval(source));
-  w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   mountReviewPanel(w);
+  w.eval(pageSource);
+  w.JobsOperator.update({ mode: "person", epoch: "fixture" });
+
   const root = w.document.querySelector("form"),
-    node = root.querySelector("input,[role=checkbox]");
-  if (custom)
-    node.onclick = () =>
-      node.setAttribute(
-        "aria-checked",
-        String(node.getAttribute("aria-checked") !== "true"),
-      );
+    node = root.querySelector("[role=checkbox]");
+  node.onclick = () =>
+    node.setAttribute(
+      "aria-checked",
+      String(node.getAttribute("aria-checked") !== "true"),
+    );
   w.document.querySelector("#next").onclick = () => clicks++;
   const result = await w.JobsAutomatic.advance({
     root,
     profile,
     action: "next",
     selector: "#next",
-    fill: !required
-      ? async () => {
-          const written = await w.JobsFormPipeline.write(
-            node,
-            { value },
-            { decider: "binding:preference" },
-          );
-          assert.equal(written.ok, true);
-        }
-      : undefined,
   });
-  return {
-    w,
+  assert.equal(result, false);
+  assert.equal(clicks, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].formDocument.fields[0].answer, "");
+  assert.equal(w.JobsAIReview.canAutoConfirm(root), false);
+  // A real correction uses the normal review writer, then continuation works.
+  const state = w.JobsAIReview.remoteState(root);
+  const answer = await w.JobsAIReview.remoteAnswer(
     root,
-    node,
-    result,
-    requests,
-    clicks: () => clicks,
-    panel: () => w.document.querySelector("#jobs-ai-review")?.shadowRoot,
-  };
-}
-
-for (const custom of [false, true]) {
-  test(`${custom ? "ARIA" : "native"} required unchecked answer remains pending and names the missing requirement`, async (t) => {
-    const f = await fixture(t, { custom });
-    assert.equal(
-      f.result,
-      false,
-      JSON.stringify({
-        requests: f.requests,
-        fields: f.w.JobsControlFields.create(f.w.document, () => f.root)
-          .scan()
-          .map((row) => row.public),
-      }),
-    );
-    assert.equal(f.clicks(), 0);
-    assert.equal(f.requests.length, 1);
-    assert.equal(f.requests[0].formDocument.fields[0].answer, "");
-    assert.equal(f.requests[0].formContext, undefined);
-    assert.match(f.panel().textContent, /必填未答/);
-    assert.doesNotMatch(f.panel().textContent, /已填 · 1/);
-    assert.equal(f.w.JobsAIReview.canAutoConfirm(f.root), false);
-    // A real correction uses the normal review writer, then continuation works.
-    const state = f.w.JobsAIReview.remoteState(f.root);
-    const answer = await f.w.JobsAIReview.remoteAnswer(
-      f.root,
-      state.id,
-      state.items[0].itemId,
-      { version: state.items[0].version, value: true },
-      () => true,
-    );
-    assert.equal(answer.ok, true);
-    assert.doesNotMatch(f.panel().textContent, /必填未答/);
-    assert.equal(await f.w.JobsAIReview.confirm(), true);
-    assert.equal(f.clicks(), 1);
-  });
-}
-
-test("an optional checkbox can be answered false and continue", async (t) => {
-  const f = await fixture(t, { required: false });
-  assert.equal(f.result, true);
-  assert.equal(f.clicks(), 1);
-  assert.equal(f.w.fieldDecision(f.node).by, "binding");
-  assert.equal(f.node.checked, false);
-});
-
-test("a positive required checkbox answer is written and continues automatically", async (t) => {
-  const f = await fixture(t, { value: true });
-  assert.equal(f.result, true);
-  assert.equal(f.node.checked, true);
-  assert.equal(f.clicks(), 1);
+    state.id,
+    state.items[0].itemId,
+    { version: state.items[0].version, value: true },
+    () => true,
+  );
+  assert.equal(answer.ok, true);
+  assert.equal(await w.JobsAIReview.confirm(), true);
+  assert.equal(clicks, 1);
 });

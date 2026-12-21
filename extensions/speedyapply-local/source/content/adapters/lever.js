@@ -1,39 +1,44 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
+import {
+  profileFields,
+  addressFields,
+  disclosureFields,
+  signatureField,
+  consentField,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
+import { jobsWatchSteps } from "../shared/step-watcher.js";
+import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { leverReceiptJobUrl } from "../../../src/custom/receipt-sites.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
   jobsUploadResume,
-  jobsWaitForCssNodes,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
-import {
-  jobsFormatFullName,
-  jobsFormatToday,
-} from "../shared/profile-format.js";
+import { jobsFormatToday } from "../shared/profile-format.js";
 // The Lever form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the additional
 // questions), AI for remaining required answers, review and navigation.
 async function leverRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.lever.root).then(
-    async ([form]) => {
+  const posting = location.href;
+  jobsWatchSteps(
+    "lever",
+    async (form, live) => {
+      const current = () => live() && location.href === posting;
+      if (!current()) return;
       void jobsReportJobTitle(leverReadApplication().jobTitle);
       const profile = await getProfile();
+      if (!current()) return;
       await jobsMountManualAnswerControls(context, [
         [
           `//div[@data-qa='additional-cards']//div[contains(@class,'application-field')]//textarea`,
@@ -45,24 +50,28 @@ async function leverRunApplication({
         ],
       ]);
 
+      if (!current()) return;
       await JobsAutomatic.advance({
         root: form,
         profile,
         setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.lever.submit,
-        fill: (current, captureResumePrefill) =>
-          leverFillApplication(profile, current, captureResumePrefill),
+        canProceed: current,
+        ...jobsFormNavigation("lever", form, autofillSettings, "submit"),
+        fill: (canProceed, captureResumePrefill) =>
+          leverFillApplication(profile, canProceed, captureResumePrefill, form),
       });
     },
+    context,
+    (error) => reportFailure(setMessage, error),
   );
   autofillSettings.saveApplications &&
-    jobsWaitForConfirmation("lever").then(leverRecordApplication);
+    jobsWatchConfirmation("lever", leverReadApplication);
 }
 async function leverFillApplication(
   profile,
   canProceed = () => true,
   captureResumePrefill = (upload) => upload(),
+  root = document,
 ) {
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
@@ -71,97 +80,72 @@ async function leverFillApplication(
     () =>
       profile.resumeData?.resumeBase64 &&
       captureResumePrefill(() =>
-        jobsUploadResume(profile.resumeData, `#resume-upload-input`),
+        jobsUploadResume(
+          profile.resumeData,
+          `#resume-upload-input`,
+          false,
+          root,
+        ),
       ),
   );
   if (upload?.hold) return upload;
   await section(`contact`, () => leverFillContact(profile));
   await section(`disclosures`, () =>
-    leverFillStandardDisclosures(profile, canProceed),
+    leverFillStandardDisclosures(profile, canProceed, root),
   );
   await section(`additional`, () => leverFillAdditionalDisclosures(profile));
 }
 async function leverFillContact(profile) {
+  const person = profileFields(profile);
   const websites = profile.websiteData;
+  // The resume parser can supply a different spelling of a profile URL.
+  // Leave those answers in place without claiming a failed write.
+  const link = (name, label, url) => ({
+    name,
+    find: `[name='urls[${label}]']`,
+    answer: (node) => (node.value?.trim() ? undefined : url),
+  });
   await JobsFormPipeline.bind([
-    {
-      name: "name",
-      find: `[name='name']`,
-      answer: jobsFormatFullName(profile.nameData),
-    },
-    {
-      name: "email",
-      find: `[name='email']`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone",
-      find: `[name='phone']`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "location",
-      find: `[name='location']`,
-      answer: JobsProfileAnswers.locationSpec(profile.addressData),
-    },
-    {
-      name: "linkedin",
-      find: `[name='urls[LinkedIn]']`,
-      answer: websites.linkedin,
-    },
-    {
-      name: "twitter",
-      find: `[name='urls[Twitter]']`,
-      answer: websites.twitter,
-    },
-    { name: "github", find: `[name='urls[GitHub]']`, answer: websites.github },
-    {
-      name: "portfolio",
-      find: `[name='urls[Portfolio]']`,
-      answer: websites.personal,
-    },
-    {
-      name: "other-website",
-      find: `[name='urls[Other]']`,
-      answer: websites.websites?.[0],
-    },
+    person.fullName(`[name='name']`),
+    person.email(`[name='email']`),
+    person.phone(`[name='phone']`),
+    addressFields(profile.addressData).location(`[name='location']`),
+    link("linkedin", "LinkedIn", websites.linkedin),
+    link("twitter", "Twitter", websites.twitter),
+    link("github", "GitHub", websites.github),
+    link("portfolio", "Portfolio", websites.personal),
+    link("other-website", "Other", websites.websites?.[0]),
   ]);
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 // A disability answer reveals its signature and date.
-async function leverFillStandardDisclosures(profile, canProceed = () => true) {
-  const eeo = JobsProfileAnswers.eeoSpec,
-    employment = profile.employmentData;
+async function leverFillStandardDisclosures(
+  profile,
+  canProceed = () => true,
+  root = document,
+) {
+  const disclose = disclosureFields(profile.employmentData);
   await JobsFormPipeline.bind([
-    {
-      name: "gender",
-      find: `select[name='eeo[gender]']`,
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "race",
-      find: () =>
-        document.querySelector(`select[name='eeo[race]']`) ||
-        document.querySelector(`input[name='eeo[race]']`),
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "disability",
-      find: `select[name='eeo[disability]']`,
-      answer: eeo(`disability`, employment),
+    disclose("gender", `select[name='eeo[gender]']`),
+    disclose(
+      "race",
+      () =>
+        root.querySelector(`select[name='eeo[race]']`) ||
+        root.querySelector(`input[name='eeo[race]']`),
+    ),
+    disclose("disability", `select[name='eeo[disability]']`, {
       after: () =>
         JobsDOMWait.until(
           () =>
             !JobsPageActions.live(canProceed) ||
-            document.querySelector(`[name='eeo[disabilitySignature]']`),
+            root.querySelector(`[name='eeo[disabilitySignature]']`),
           { timeout: 2000 },
         ),
-    },
-    {
-      name: "disability-signature",
-      find: `[name='eeo[disabilitySignature]']`,
-      answer: jobsFormatFullName(profile.nameData),
-    },
+    }),
+    signatureField(
+      "disability-signature",
+      `[name='eeo[disabilitySignature]']`,
+      profile.nameData,
+    ),
     {
       name: "disability-signature-date",
       find: `[name='eeo[disabilitySignatureDate]']`,
@@ -185,44 +169,36 @@ function leverAgeRange(age) {
               : `Under 18`;
 }
 async function leverFillAdditionalDisclosures(profile) {
-  const eeo = JobsProfileAnswers.eeoSpec,
-    employment = profile.employmentData,
+  const employment = profile.employmentData,
     lower = jobsLowercaseXPath(`text()`);
+  const disclose = disclosureFields(employment);
   const group = (caption) =>
     `//div[${caption}]/../following-sibling::div//input[@type='radio' or @type='checkbox']`;
   await JobsFormPipeline.bind([
-    {
-      name: "candidate-location",
-      find: `[data-qa='candidate-location-select']`,
-      answer: JobsProfileAnswers.countrySpec(profile.addressData.country),
-    },
+    addressFields(profile.addressData).country(
+      `[data-qa='candidate-location-select']`,
+      { name: "candidate-location" },
+    ),
     {
       name: "age-range",
       find: `//input[@value='${leverAgeRange(employment.age)}']`,
       checked: typeof employment.age === `number` ? true : undefined,
     },
-    {
-      name: "race",
-      find: group(`contains(${lower}, 'race') or contains(${lower}, 'ethnic')`),
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "gender",
-      find: group(`contains(${lower}, 'gender')`),
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "disability",
-      find: group(
+    disclose(
+      "race",
+      group(`contains(${lower}, 'race') or contains(${lower}, 'ethnic')`),
+    ),
+    disclose("gender", group(`contains(${lower}, 'gender')`)),
+    disclose(
+      "disability",
+      group(
         `contains(${lower}, 'disability') or contains(${lower}, 'disabled')`,
       ),
-      answer: eeo(`disability`, employment),
-    },
-    {
-      name: "privacy-policy",
-      find: `//div[contains(@class,'text') and contains(text(), 'Privacy Policy')]/../..//input`,
-      topic: "consent",
-    },
+    ),
+    consentField(
+      "privacy-policy",
+      `//div[contains(@class,'text') and contains(text(), 'Privacy Policy')]/../..//input`,
+    ),
   ]);
 }
 function leverReadApplication() {
@@ -231,7 +207,6 @@ function leverReadApplication() {
       document.querySelector(`.main-footer-text p:first-child a`)
     );
   return {
-    jobsSyncProof: "ats_confirmation",
     jobTitle: document.querySelector(`h2`)?.textContent || ``,
     jobLink: leverReceiptJobUrl(url),
     companyLink:
@@ -241,9 +216,6 @@ function leverReadApplication() {
     companyName: document.title.split(` - `)[0].trim(),
   };
 }
-async function leverRecordApplication() {
-  await jobsSaveApplicationRecord(leverReadApplication());
-}
 
 export {
   leverRunApplication,
@@ -252,5 +224,4 @@ export {
   leverFillStandardDisclosures,
   leverAgeRange,
   leverFillAdditionalDisclosures,
-  leverRecordApplication,
 };

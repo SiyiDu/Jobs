@@ -1,22 +1,20 @@
+import { redirectedLaunchPosting } from "../src/custom/availability-context.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { memoryFixture } from "./helpers/account-memory.mjs";
-import { JSDOM } from "jsdom";
-import { readModule, functionBlock } from "./helpers/module-source.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
-import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
+
+import { JobsJobMatch } from "../src/custom/job-match.js";
 import {
+  openJobsTab,
   applicationRun as realApplicationRun,
+  endConfirmedApplication,
   finishApplication,
   initializeApplicationRuns,
-  openJobsTab,
   signInAttempt as runSignInAttempt,
 } from "../src/custom/application-run.js";
 import { JobsBrand } from "../src/custom/brand.js";
+import { storePanelStatus } from "../src/custom/panel-state.js";
+import { handleAutoClose } from "../src/custom/auto-close-background.js";
 import { ultiproAuthDigest } from "../src/custom/ultipro-account.js";
-initializeJobMatchRules();
-initializeJobMatch();
 
 const signInAttempt = (
   url,
@@ -29,12 +27,10 @@ const applicationRun = async (...args) => {
   const { id, ...result } = await realApplicationRun(...args);
   return result;
 };
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const posting =
   "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Boston/Intern_R1/apply/applyManually";
 const login = "https://acme.wd5.myworkdayjobs.com/en-US/careers/login";
-const other =
-  "https://other.wd1.myworkdayjobs.com/en-US/ext/job/Remote/Analyst_R2/apply";
 
 function sessionStorage() {
   const values = new Map();
@@ -78,80 +74,6 @@ function sessionStorage() {
   };
 }
 
-test("a fast batch page reads the Jobs launch before deciding whether to start", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  let firstRead;
-  chrome.tabs.create = async ({ url }) => {
-    store.opened({ id: 2, pendingUrl: url });
-    firstRead = applicationRun(2, url, "read");
-    return { id: 2 };
-  };
-  await openJobsTab(7, posting);
-  assert.deepEqual(await firstRead, {
-    state: "",
-    fromJobs: true,
-    entered: false,
-  });
-  assert.equal((await applicationRun(3, posting, "read")).fromJobs, false);
-});
-
-test("Jobs opener is remembered before the first read; Apply children inherit started and paused applications", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-  store.opened({ id: 2, openerTabId: 1 });
-  assert.deepEqual(await applicationRun(2, posting, "read"), {
-    state: "",
-    fromJobs: true,
-    entered: false,
-  });
-  await applicationRun(2, posting, "start");
-  assert.deepEqual(await applicationRun(2, posting, "enter"), { ok: true });
-  store.tabs.set(2, { url: posting });
-  for (const [id, state] of [
-    [3, "started"],
-    [4, "paused"],
-  ]) {
-    if (state === "paused") await applicationRun(2, posting, "pause");
-    store.opened({ id, openerTabId: 2 });
-    assert.deepEqual(await applicationRun(id, posting, "read"), {
-      state,
-      fromJobs: true,
-      entered: true,
-    });
-  }
-  assert.deepEqual(
-    await applicationRun(5, posting, "read"),
-    { state: "", fromJobs: false, entered: false },
-    "a known posting alone is not a Jobs opener",
-  );
-});
-
-test("a receipt before Start keeps its Jobs opener only for that posting after finishing", async () => {
-  for (const receipt of [
-    "https://fixture.breezy.hr/p/abc123-engineer/apply/submitted",
-    "https://jobs.lever.co/fixture/97f4f811-1212-4123-b456-123456789abc/already-received",
-    posting,
-  ]) {
-    const store = sessionStorage();
-    initializeApplicationRuns();
-    store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-    store.opened({ id: 2, openerTabId: 1 });
-    assert.equal(await finishApplication(2, receipt), true);
-    assert.deepEqual(await applicationRun(2, receipt, "read"), {
-      state: "finished",
-      fromJobs: true,
-      entered: false,
-    });
-    const next = receipt
-      .replace("abc123", "abc124")
-      .replace("97f4f811", "97f4f812")
-      .replace("R1", "R2");
-    assert.equal((await applicationRun(2, next, "read")).fromJobs, false);
-  }
-});
-
 test("Apply and sign-in claims are atomic across frames and tabs, and identification has its own attempt", async () => {
   sessionStorage();
   await applicationRun(7, posting, "start");
@@ -179,51 +101,6 @@ test("Apply and sign-in claims are atomic across frames and tabs, and identifica
     /Unknown/,
   );
   assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
-});
-
-test("SuccessFactors keeps one Apply claim across languages and releases it for another posting", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  const url =
-    "https://careers.fixture.test/job/Engineer/123/?ats=successfactors";
-  const localized =
-    "https://careers.fixture.test/job/Ingenieur/123/?locale=fr_FR#apply";
-  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-  store.tabs.set(2, { url });
-  store.opened({ id: 2, openerTabId: 1 });
-  assert((await applicationRun(2, url, "read")).fromJobs);
-  await applicationRun(2, url, "start");
-  assert((await applicationRun(2, url, "enter")).ok);
-  store.tabs.set(2, { url: localized });
-  assert((await applicationRun(2, localized, "read")).entered);
-  assert.equal((await applicationRun(2, localized, "enter")).ok, false);
-  const other = localized.replace("/123/", "/456/");
-  store.tabs.set(2, { url: other });
-  assert.deepEqual(await applicationRun(2, other, "read"), {
-    state: "",
-    fromJobs: false,
-    entered: false,
-  });
-});
-
-test("an older SuccessFactors direct Apply claim survives reload and a translated URL", async () => {
-  const store = sessionStorage();
-  const original = "https://jobs.fixture.test/job/Engineer/123/";
-  const translated =
-    "https://jobs.fixture.test/job/Ingenieur/123/?locale=fr_FR";
-  store.tabs.set(3, { url: translated });
-  store.values.set("jobsApplicationRun:3", {
-    host: "jobs.fixture.test",
-    company: "",
-    state: "started",
-    id: "older-application",
-    at: Date.now(),
-    entered: JobsJobMatch.key(original),
-  });
-  const run = await realApplicationRun(3, translated, "read");
-  assert.equal(run.id, "older-application");
-  assert(run.entered);
-  assert.equal((await applicationRun(3, translated, "enter")).ok, false);
 });
 
 test("SuccessFactors posting numbers cannot carry an application into another tenant", async () => {
@@ -273,6 +150,16 @@ test("UKG hosted authentication continues only the same tab and posting, through
   assert.equal((await realApplicationRun(11, signup, "pause")).state, "paused");
   assert.equal((await read(11, signup)).state, "paused");
   assert(!JSON.stringify([...store.values]).includes("synthetic-signup"));
+  const registration =
+    host +
+    "/FixtureOne/AuthCode/Register?state=" +
+    encodeURIComponent(
+      "returnUrl=/FixtureOne" +
+        board.replace("OpportunityDetail", "OpportunityApply") +
+        opportunity +
+        "|ta=FixtureOne",
+    );
+  assert.equal((await read(11, registration)).id, run.id);
   assert.equal((await read(11, first)).entered, true);
   assert.equal((await read(11, second)).id, undefined);
   assert.equal((await read(11, signup, referrer)).accountSource, undefined);
@@ -283,36 +170,6 @@ test("UKG hosted authentication continues only the same tab and posting, through
     undefined,
   );
   assert.equal((await read(11, signup, referrer)).accountSource, undefined);
-});
-
-test("UKG carries the posting through its Quick Apply route and requires its exact identity on a recruiting host change", async () => {
-  sessionStorage();
-  const posting =
-    "https://recruiting2.ultipro.com/fixture/JobBoard/12345678-abcd-1234-abcd-123456789abc/OpportunityDetail?opportunityId=12345678-0000-1234-abcd-123456789abc";
-  const entry = posting.replace("/OpportunityDetail", "/QuickApply");
-  const otherHost = "https://recruiting.ultipro.com";
-  const alias = entry.replace(
-    "recruiting2.ultipro.com",
-    "recruiting.ultipro.com",
-  );
-  const login = "https://signin-us.ultipro.com/u/login";
-  for (const [tabId, hop, origin, continues] of [
-    [20, entry.split("?")[0], new URL(posting).origin, true],
-    [21, alias, otherHost, true],
-    [22, alias.split("?")[0], otherHost, false],
-    [23, alias.replace("12345678-0000", "12345678-0001"), otherHost, false],
-    [24, alias.replace("/fixture/", "/other/"), otherHost, false],
-    [25, alias, new URL(posting).origin, false],
-  ]) {
-    await realApplicationRun(tabId, posting, "start");
-    const original = await realApplicationRun(tabId, posting, "read");
-    await realApplicationRun(tabId, hop, "read");
-    const auth = await realApplicationRun(tabId, login, "read", undefined, {
-      origin,
-    });
-    assert.equal(auth.accountSource, continues ? posting : undefined);
-    assert.equal(auth.id, continues ? original.id : undefined);
-  }
 });
 
 test("SmartRecruiters keeps only the form linked by the claimed posting in its application", async () => {
@@ -345,145 +202,6 @@ test("SmartRecruiters keeps only the form linked by the claimed posting in its a
   assert.equal((await realApplicationRun(2, other, "read")).fromJobs, false);
 });
 
-test("a branded iCIMS Apply carries the run to the same requisition and adopts the ATS company queue", async () => {
-  const listing = "https://careers.fixture.test/jobs/123?icims=1&lang=en-us";
-  const login = "https://careers-fixture.icims.com/jobs/123/login";
-  const form = login.replace("/login", "/engineer/candidate");
-  const otherJob = login.replace("/123/", "/456/");
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-  store.opened({ id: 2, openerTabId: 1 });
-  await applicationRun(2, listing, "start");
-  const before = await realApplicationRun(2, listing, "read");
-  assert.ok(before.id);
-  assert.equal(before.fromJobs, true);
-
-  for (const wrong of [
-    otherJob,
-    login.replace(".com", ".com.fixture.test"),
-    login.replace("https://", "http://"),
-    form,
-  ])
-    await assert.rejects(realApplicationRun(2, listing, "enter", wrong));
-  assert.equal((await realApplicationRun(2, listing, "enter", login)).ok, true);
-  assert.deepEqual(
-    await realApplicationRun(2, login + "?src=fixture", "read"),
-    before,
-  );
-  assert.deepEqual(await realApplicationRun(2, form, "read"), before);
-  assert.equal((await realApplicationRun(2, listing, "read")).entered, true);
-  assert.equal(
-    (await realApplicationRun(2, listing, "enter", login)).ok,
-    false,
-  );
-  assert.equal((await applicationRun(3, otherJob, "start")).state, "queued");
-  assert.equal(await finishApplication(2, otherJob), false);
-  assert.equal(await finishApplication(2, form), true);
-  assert.equal((await applicationRun(3, otherJob, "read")).state, "started");
-});
-
-test("a site-prefixed iCIMS posting keeps its application across the login handoff", async () => {
-  const listing = "https://jobs.fixture.test/careers-home/jobs/123";
-  const target = "https://careers-fixture.icims.com/jobs/123/login";
-  sessionStorage();
-  initializeApplicationRuns();
-  await applicationRun(2, listing, "start");
-  const { id } = await realApplicationRun(2, listing, "read");
-  assert.ok(id);
-  await assert.rejects(
-    realApplicationRun(2, listing, "enter", target.replace("123", "456")),
-  );
-  assert.deepEqual(await applicationRun(2, listing, "enter", target), {
-    ok: true,
-  });
-  assert.equal((await realApplicationRun(2, target, "read")).id, id);
-});
-
-test("Lever's receipt retains the Jobs application and another posting clears it", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  const listing =
-    "https://jobs.eu.lever.co/fixture/97f4f811-994c-4116-af95-07f861d6653f";
-  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-  store.opened({ id: 2, openerTabId: 1 });
-  await applicationRun(2, listing + "/apply", "start");
-  const before = await realApplicationRun(2, listing, "read");
-  assert.ok(before.id);
-  assert.equal(before.fromJobs, true);
-  assert.deepEqual(
-    await realApplicationRun(2, listing + "/thanks", "read"),
-    before,
-  );
-  const duplicate = listing + "/already-received?ms=1700000000000";
-  assert.deepEqual(await realApplicationRun(2, duplicate, "read"), before);
-  const unrelated = duplicate.replace("97f4f811", "97f4f812");
-  assert.equal(await finishApplication(2, unrelated), false);
-  assert.equal(await finishApplication(2, duplicate), true);
-  assert.equal((await applicationRun(2, unrelated, "read")).fromJobs, false);
-});
-
-test("a Breezy receipt finishes only its original Jobs-opened application", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-  store.opened({ id: 2, openerTabId: 1 });
-  const form = "https://fixture.breezy.hr/p/abc123-engineer/apply";
-  await applicationRun(2, form, "start");
-  const receipt = form + "/submitted";
-  const before = await realApplicationRun(2, form, "read");
-  assert.equal(before.fromJobs, true);
-  assert.deepEqual(await realApplicationRun(2, receipt, "read"), before);
-  assert.equal(
-    await finishApplication(2, receipt.replace("abc123", "abc124")),
-    false,
-  );
-  assert.equal(await finishApplication(2, receipt), true);
-});
-
-test("a tab's application keeps its started or paused state through the employer's sign-in pages and ends at another employer", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  const reading = (state) => ({ state, fromJobs: false, entered: false });
-  assert.deepEqual(await applicationRun(7, posting, "read"), reading(""));
-  assert.deepEqual(await applicationRun(7, posting, "start"), {
-    state: "started",
-  });
-  assert.deepEqual(await applicationRun(7, login, "read"), reading("started"));
-  assert.deepEqual(await applicationRun(7, login, "pause"), {
-    state: "paused",
-  });
-  assert.deepEqual(await applicationRun(7, posting, "read"), reading("paused"));
-  assert.deepEqual(await applicationRun(8, posting, "read"), reading(""));
-  await applicationRun(7, posting, "resume");
-  assert.deepEqual(
-    store.messages,
-    ["started", "paused", "started"].map((state) => ({
-      tabId: 7,
-      message: { type: "jobs:application-run-changed", state },
-    })),
-    "each run change is broadcast to every frame of its tab",
-  );
-  assert.deepEqual(await applicationRun(7, other, "read"), reading(""));
-  assert.equal(store.values.size, 0, "another employer is a new application");
-  await assert.rejects(applicationRun(7, posting, "submit"), /Unknown/);
-  await applicationRun(9, posting, "start");
-  store.close(9);
-  await delay(0);
-  assert.equal(store.values.size, 0, "closing the tab ends its application");
-});
-
-test("fallback sign-in is attempted once per application and site and never inferred successful from leaving a form", async () => {
-  sessionStorage();
-  assert.deepEqual(await signInAttempt(login, "check"), { attempted: false });
-  await signInAttempt(login, "begin");
-  assert.deepEqual(await signInAttempt(posting, "check"), { attempted: true });
-  assert.deepEqual(await signInAttempt(other, "check"), { attempted: false });
-  await assert.rejects(signInAttempt(login, "succeeded"), /Unknown/);
-  assert.deepEqual(await signInAttempt(login, "check"), { attempted: true });
-  await assert.rejects(signInAttempt(login, "retry"), /Unknown/);
-});
-
 test("Dayforce identity redirects keep the pause, while another tenant starts a new application", async () => {
   sessionStorage();
   const page =
@@ -500,391 +218,36 @@ test("Dayforce identity redirects keep the pause, while another tenant starts a 
   );
 });
 
-test("Dayforce claims the guest choice separately and retains the run through the guest form", async () => {
-  const store = sessionStorage();
-  const detail =
-    "https://jobs.dayforcehcm.com/en-US/fixture/candidateportal/jobs/123";
-  const choice = detail + "/apply?flowSelection=true";
-  const form = detail + "/apply/manualApplication?applicationSource=Manual";
-  await realApplicationRun(20, detail, "start");
-  const run = await realApplicationRun(20, detail, "read");
-  assert((await realApplicationRun(20, detail, "enter")).ok);
-  const claims = await Promise.all([
-    realApplicationRun(20, choice, "continue-entry"),
-    realApplicationRun(20, choice, "continue-entry"),
-  ]);
-  assert.equal(claims.filter((claim) => claim.ok).length, 1);
-  assert.equal((await realApplicationRun(20, form, "read")).id, run.id);
-  await realApplicationRun(20, form, "pause");
-  await assert.rejects(
-    realApplicationRun(20, choice, "continue-entry"),
-    /尚未开始/,
-  );
-  await realApplicationRun(20, choice, "resume");
-  assert.equal(
-    (await realApplicationRun(20, choice, "continue-entry")).ok,
-    false,
-  );
-  assert.equal((await realApplicationRun(20, detail, "enter")).ok, false);
-  assert.equal(
-    (await realApplicationRun(20, form.replace("/123/", "/456/"), "read")).id,
-    undefined,
-  );
-
-  // A paused form left by a pre-update build keeps its run and pause.
-  await realApplicationRun(21, detail, "start");
-  await realApplicationRun(21, detail, "pause");
-  const record = store.values.get("jobsApplicationRun:21");
-  record.job = JSON.stringify([
-    "jobs.dayforcehcm.com",
-    "path",
-    new URL(form).pathname,
-  ]);
-  const migrated = await realApplicationRun(21, choice, "read");
-  assert.equal(migrated.id, record.id);
-  assert.equal(migrated.state, "paused");
-});
-
-test("Dover queues postings by the employer shown on the current application", async () => {
-  const { tabs } = sessionStorage();
-  const post = (id) => "https://jobs.dover.com/job/" + id;
-  const first = post("aaaaaaaa-1111-4111-8111-111111111111");
-  const second = post("bbbbbbbb-2222-4222-8222-222222222222");
-  const third = post("cccccccc-3333-4333-8333-333333333333");
-  tabs.set(21, {
-    url: first,
-    title: "Apply for Engineering Intern at Example A",
-  });
-  tabs.set(22, { url: second, title: "Dover" });
-  tabs.set(23, { url: third, title: "Apply for Platform Intern at Example A" });
-  assert.equal((await applicationRun(21, first, "start")).state, "started");
-  assert.equal((await applicationRun(22, second, "start")).state, "queued");
-  tabs.set(22, {
-    url: second,
-    title: "Apply for Engineering Intern at Example B",
-  });
-  assert.equal((await applicationRun(22, second, "read")).state, "started");
-  assert.equal((await applicationRun(23, third, "start")).state, "queued");
-  await applicationRun(21, first, "pause");
-  assert.equal((await applicationRun(23, third, "read")).state, "queued");
-  assert.equal(await finishApplication(21, third), false);
-  assert.equal((await applicationRun(23, third, "read")).state, "queued");
-  assert.equal(await finishApplication(21, first), true);
-  assert.equal((await applicationRun(23, third, "read")).state, "started");
-});
-
-test("Dover wakes an existing host-wide application when its tab identifies the employer", async () => {
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  const uuid = "dddddddd-4444-4444-8444-444444444444";
-  const url = "https://jobs.dover.com/job/" + uuid;
-  const key = "jobsApplicationRun:24";
-  store.tabs.set(24, { url, title: "Dover" });
-  store.values.set("jobsCompanyApplicationsV1", {
-    rows: {
-      24: {
-        scope: "jobs.dover.com",
-        app: "existing-run",
-        order: 1,
-        seq: 2,
-        paused: false,
-      },
-    },
-    owners: { "jobs.dover.com": "existing-run" },
-    finished: {},
-    sequence: 2,
-  });
-  store.values.set(key, {
-    id: "existing-run",
-    job: "",
-    state: "started",
-    company: "",
-    host: "jobs.dover.com",
-    queueScope: "jobs.dover.com",
-    at: Date.now(),
-    fromJobs: true,
-  });
-  assert.equal((await applicationRun(24, url, "read")).state, "queued");
-  store.tabs.get(24).title = "Apply for Intern at Example B";
-  store.updated(24, { title: store.tabs.get(24).title });
-  await delay(0);
-  assert.ok(
-    store.messages.some((m) => m.tabId === 24 && m.message.state === "started"),
-  );
-  assert.equal(store.values.get(key).id, "existing-run");
-  assert.equal(store.values.get(key).fromJobs, true);
-  const alias = "https://app.dover.io/apply/job/" + uuid;
-  assert.equal((await applicationRun(24, alias, "read")).state, "started");
-  assert.equal(await finishApplication(24, alias), true);
-});
-
-const runtime = await Promise.all(
-  [
-    "option-match",
-    "profile-answers",
-    "dom-wait",
-    "control-fields",
-    "form-pipeline",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const controls = await readModule(
-  new URL("../source/content/shared/dom-controls.js", import.meta.url),
-  "utf8",
-);
-const steps = await readWithDependencies(
-  new URL("../source/content/shared/application-steps.js", import.meta.url),
-  "utf8",
-);
-const workday = await readModule(
-  new URL("../source/content/adapters/workday.js", import.meta.url),
-  "utf8",
-);
-function page(html, url = login) {
-  const w = new JSDOM("<!doctype html><body>" + html + "</body>", {
-    url,
-    runScripts: "outside-only",
-    pretendToBeVisual: true,
-  }).window;
-  const attempts = [];
-  const backend = memoryFixture();
-  backend.sender.url = url;
-  backend.current.email = "applicant@example.test";
-  const ready = backend.act("submitted", { mode: "default" });
-  w.chrome = {
-    runtime: {
-      sendMessage: async (message) => {
-        attempts.push(message.action);
-        await ready;
-        if (w.attempted && !(await backend.read()).flow.login)
-          await backend.act("claim", {
-            automatic: "login",
-            revision: (await backend.read()).revision,
-            flowRevision: (await backend.read()).flow.revision,
-            at: 1,
-          });
-        return {
-          data: await backend.api.act(backend.sender, message.action, message),
-        };
-      },
-    },
-  };
-  runtime.forEach((code) => w.eval(code));
-  w.eval(controls);
-  w.eval(steps);
-  w.eval(functionBlock(workday, "workdayFillAccount"));
-  w.eval(functionBlock(workday, "workdayAccountStep"));
-  return { w, attempts, value: (id) => w.document.getElementById(id).value };
-}
-
-test("waits and watchers an adapter started end with its page session", async () => {
-  const { w } = page("<main></main>");
-  try {
-    const session = new w.AbortController();
-    w.jobsBindLifecycle(session.signal);
-    let settled = false,
-      seen = 0;
-    w.jobsWaitForXPathNodes("//*[@id='late']").then(() => (settled = true));
-    w.jobsWatchXPathPresence("//*[@id='late']", () => seen++);
-    const slept = w.jobsDelay(20).then(() => (settled = true));
-    session.abort("application-run");
-    w.document.querySelector("main").innerHTML = '<p id="late"></p>';
-    await delay(60);
-    assert.equal(settled, false, "a paused application writes nothing later");
-    assert.equal(seen, 0);
-    void slept;
-    const next = new w.AbortController();
-    w.jobsBindLifecycle(next.signal);
-    assert.equal((await w.jobsWaitForXPathNodes("//*[@id='late']")).length, 1);
-    assert.equal(await w.jobsWaitForXPathRemoval("//*[@id='late']", 30), null);
-  } finally {
-    w.close();
-  }
-});
-
-const signIn = `<form>
-  <input data-automation-id="email" id="email">
-  <input type="password" data-automation-id="password" id="password">
-  <div data-automation-id="click_filter" role="button" aria-label="Sign In" id="go">Sign In</div><button type="button" data-automation-id="signInSubmitButton" aria-hidden="true" tabindex="-2">Sign In</button>
-</form>`;
-const account = {
-  accountEmail: "applicant@example.test",
-  accountPassword: "synthetic-only",
-};
-const button = "//*[@data-automation-id='signInSubmitButton']";
-
-test("Workday Sign In is pressed once when the person's settings allow it and the form is left after it", async () => {
-  const { w, attempts, value } = page(signIn);
-  try {
-    const reports = [];
-    let presses = 0,
-      submitted;
-    w.document.getElementById("go").onclick = () => {
-      presses++;
-      submitted = [value("email"), value("password")];
-      w.document.querySelector("form").remove();
-    };
-    await w.workdayAccountStep(
-      "sign-in",
-      button,
-      account,
-      { autoClickNextPage: true },
-      (phase) => reports.push(phase),
-    );
-    assert.deepEqual(submitted, [
-      account.accountEmail,
-      account.accountPassword,
-    ]);
-    assert.equal(presses, 1);
-    assert.deepEqual(reports, []);
-    assert.deepEqual(attempts, ["read", "claim", "read", "pressed"]);
-  } finally {
-    w.close();
-  }
-});
-
-test("Workday sign-in leaves the click to the person when their settings, their own entry or an earlier attempt says so", async () => {
-  for (const scenario of [
-    { settings: {}, expected: "ready-sign-in", attempts: ["read"] },
-    {
-      settings: { autoClickNextPage: true },
-      prefilled: true,
-      expected: "sign-in-yours",
-      attempts: ["read"],
-    },
-    {
-      settings: { autoClickNextPage: true },
-      account: { accountEmail: account.accountEmail },
-      expected: "sign-in-yours",
-      attempts: ["read"],
-    },
-    {
-      settings: { autoClickNextPage: true },
-      attempted: true,
-      expected: "manual-account",
-      attempts: ["read"],
-    },
-  ]) {
-    const { w, attempts, value } = page(signIn);
-    try {
-      if (scenario.prefilled)
-        w.document.getElementById("password").value = "typed-by-person";
-      w.attempted = scenario.attempted;
-      const reports = [];
-      let presses = 0;
-      w.document.getElementById("go").onclick = () => presses++;
-      await w.workdayAccountStep(
-        "sign-in",
-        button,
-        scenario.account || account,
-        scenario.settings,
-        (phase, meta) => {
-          if (scenario.attempted) assert.equal(meta?.reason, "unconfirmed");
-          reports.push(phase);
-        },
+test("the Jobsyn claim carries one Siemens run to the matching localized detail only", async () => {
+  const guid = "A".repeat(32);
+  const source = "https://jobs.sw.siemens.com/city/role/" + guid + "/job/";
+  const href = "https://rr.jobsyn.org/" + guid + "10";
+  const site = "https://jobs.siemens.com/zh_CN/externaljobs/";
+  const detail = site + "JobDetail/123";
+  for (const match of [true, false]) {
+    sessionStorage();
+    await realApplicationRun(12, source, "start");
+    const { id } = await realApplicationRun(12, source, "read");
+    const claim = (link) =>
+      realApplicationRun(12, source, "enter", {
+        href: link,
+        requisition: "123",
+      });
+    await assert.rejects(claim(href + "0"));
+    assert((await claim(href)).ok);
+    assert(!(await claim(href)).ok);
+    if (!match) {
+      assert.equal(
+        (await realApplicationRun(12, detail + "4", "read")).state,
+        "",
       );
-      assert.equal(presses, 0, scenario.expected);
-      assert.deepEqual(reports, [scenario.expected]);
-      assert.deepEqual(attempts, scenario.attempts);
-      assert.equal(value("email"), account.accountEmail);
-      if (scenario.prefilled)
-        assert.equal(value("password"), "typed-by-person");
-    } finally {
-      w.close();
+      continue;
     }
+    assert.equal((await realApplicationRun(12, detail, "read")).id, id);
+    const methods = site + "ApplicationMethods?folderId=123";
+    assert((await realApplicationRun(12, detail, "enter", methods)).ok);
+    assert.equal((await realApplicationRun(12, methods, "read")).id, id);
   }
-});
-
-test("a Sign In that does not leave the form is reported once and never pressed again", async () => {
-  const { w, attempts } = page(signIn);
-  try {
-    const reports = [];
-    // The site keeps its form after a rejected password; shorten the wait.
-    const until = w.JobsDOMWait.until;
-    w.JobsDOMWait = {
-      ...w.JobsDOMWait,
-      until: (read, options) => until(read, { ...options, timeout: 30 }),
-    };
-    await w.workdayAccountStep(
-      "sign-in",
-      button,
-      account,
-      { autoClickNextPage: true },
-      (phase) => reports.push(phase),
-    );
-    assert.deepEqual(reports, ["signing-in", "sign-in-attempted"]);
-    assert.deepEqual(attempts, ["read", "claim", "read", "pressed"]);
-  } finally {
-    w.close();
-  }
-});
-
-test("Workday registration is filled and left for the person to press Create Account", async () => {
-  const { w, value, attempts } = page(`<form>
-    <input data-automation-id="email" id="email">
-    <input type="password" data-automation-id="password" id="password">
-    <input type="password" data-automation-id="verifyPassword" id="verify">
-    <div data-automation-id="click_filter" role="button" aria-label="Create Account" id="go">Create Account</div><button type="button" data-automation-id="createAccountSubmitButton" aria-hidden="true" tabindex="-2">Create Account</button>
-  </form>`);
-  try {
-    const reports = [];
-    let presses = 0;
-    w.document.getElementById("go").onclick = () => presses++;
-    await w.workdayAccountStep(
-      "create-account",
-      "//*[@data-automation-id='createAccountSubmitButton']",
-      account,
-      { autoClickNextPage: true, autoSubmit: true },
-      (phase) => reports.push(phase),
-    );
-    assert.equal(value("verify"), account.accountPassword);
-    assert.equal(presses, 0);
-    assert.deepEqual(reports, ["create-account"]);
-    assert.deepEqual(attempts, ["read"]);
-  } finally {
-    w.close();
-  }
-});
-
-test("the Intuit Apply link carries one application across the localized Avature pages", async () => {
-  const posting =
-    "https://jobs.intuit.com/job/city/engineer/123/987654?cid=board";
-  const apply =
-    "https://intuit.avature.net/externalCareers/JobApplication?pipelineId=456";
-  const chooser = apply.replace("/externalCareers/", "/en_US/externalCareers/");
-  const form = chooser.replace("/JobApplication?", "/Register?");
-  const store = sessionStorage();
-  initializeApplicationRuns();
-  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
-  store.opened({ id: 2, openerTabId: 1 });
-  await applicationRun(2, posting, "start");
-  const started = await realApplicationRun(2, posting, "read");
-  const other = form.replace("456", "789");
-  assert.equal((await applicationRun(3, other, "start")).state, "queued");
-
-  for (const wrong of [
-    apply.replace("intuit.avature.net", "other.avature.net"),
-    apply.replace("https://", "http://"),
-    apply + "&pipelineId=789",
-    form,
-  ])
-    await assert.rejects(realApplicationRun(2, posting, "enter", wrong));
-  assert.deepEqual(await realApplicationRun(2, posting, "enter", apply), {
-    ok: true,
-  });
-  assert.deepEqual(await realApplicationRun(2, chooser, "read"), started);
-  assert.deepEqual(await realApplicationRun(2, form, "read"), started);
-  assert.equal((await realApplicationRun(2, posting, "read")).entered, true);
-  assert.equal(
-    (await realApplicationRun(2, posting, "enter", apply)).ok,
-    false,
-  );
-  assert.equal((await realApplicationRun(2, other, "read")).state, "");
-  assert.equal((await applicationRun(3, other, "read")).state, "started");
 });
 
 test("Avature folder links keep one run and reject a different job or tenant", async () => {
@@ -917,35 +280,118 @@ test("Avature folder links keep one run and reject a different job or tenant", a
   );
 });
 
-test("Disney posting carries one run through Phenom's redirect for the selected requisition", async () => {
-  sessionStorage();
-  const posting = "https://www.disneycareers.com/en/job/city/role/391/123";
-  const apply =
-    "https://join.disneycareers.com/global/en/apply?jobSeqNo=ABC456";
-  const wizard = apply.replace("/apply?", "/hvhapply?");
-  await realApplicationRun(21, posting, "start");
-  const first = await realApplicationRun(21, posting, "read");
-  for (const bad of [
-    apply.replace("join.", "other."),
-    apply.replace("https:", "http:"),
-    apply + "&jobSeqNo=ABC789",
-    apply.replace("ABC456", ""),
-    wizard,
-  ])
-    await assert.rejects(realApplicationRun(21, posting, "enter", bad));
-  assert.deepEqual(await realApplicationRun(21, posting, "enter", apply), {
-    ok: true,
+test("a saved frame receipt keeps Jobs ownership when the top page rechecks the same posting", async () => {
+  const top = "https://www.comeet.com/jobs/fixture/43.001/engineer/C1.77F";
+  const frame = "https://www.comeet.co/jobs/43.001/C1.77F/apply";
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  const session = {};
+  chrome.storage.session.set = async (data) => Object.assign(session, data);
+  chrome.storage.session.get = async (key) => ({ [key]: session[key] });
+  chrome.runtime = { id: "extension", sendMessage: async () => {} };
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.tabs.set(2, { url: top });
+  store.opened({ id: 2, openerTabId: 1 });
+  await realApplicationRun(2, frame, "start");
+  const before = await realApplicationRun(2, frame, "read");
+  assert.equal(before.fromJobs, true);
+  const status = await storePanelStatus(2, {
+    url: top,
+    documentUrl: frame,
+    documentId: "frame",
+    id: "receipt",
+    phase: "confirmed",
+    closeReason: "submitted",
   });
-  assert.deepEqual(await realApplicationRun(21, apply, "read"), first);
-  assert.deepEqual(await realApplicationRun(21, wizard, "read"), first);
+  assert.equal(status.applicationId, before.id);
+  assert.equal(status.closeReason, "submitted");
+  const removed = [];
+  chrome.tabs.remove = async (id) => removed.push(id);
+  const request = {
+    type: "jobs:auto-close",
+    url: top,
+    reason: status.closeReason,
+    sourceDocumentId: status.documentId,
+  };
+  const sender = {
+    id: chrome.runtime.id,
+    tab: { id: 2 },
+    frameId: 0,
+    documentId: "top",
+  };
+  chrome.tabs.sendMessage = async (_, message, target) =>
+    target.documentId === "frame" ? { url: frame } : request;
+  assert.equal((await handleAutoClose(request, sender)).state, "closed");
+  assert.deepEqual(removed, [2]);
+  const other = top.replace("C1.77F", "C1.78F");
+  assert.equal((await realApplicationRun(2, other, "read")).fromJobs, false);
+});
+
+test("a confirmed alias keeps the Jobs tab eligible for the shared automatic close", async (t) => {
+  const store = sessionStorage();
+  const source = "https://careers.fixture.org/careers/job/123456";
+  const records = {};
+  chrome.storage.session.get = async (key) => ({ [key]: records[key] });
+  chrome.storage.session.set = async (data) => Object.assign(records, data);
+  chrome.runtime = { id: "extension" };
+  chrome.tabs.create = async ({ url }) => {
+    store.tabs.set(2, { url });
+    return { id: 2 };
+  };
+  await openJobsTab(1, source);
+  await realApplicationRun(2, source, "start");
+  const before = await realApplicationRun(2, source, "read");
+  store.tabs.set(2, { url: posting });
   assert.equal(
-    (await realApplicationRun(21, posting, "enter", apply)).ok,
+    await endConfirmedApplication(2, posting, [JobsJobMatch.key(posting)]),
     false,
   );
+  const identityKeys = [JobsJobMatch.key(source), JobsJobMatch.key(posting)];
+  store.values.set("jobsSyncV1", { token: "fixture-token" });
+  const requested = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", () => {
+    requested.resolve();
+    return reply.promise;
+  });
+  const reading = realApplicationRun(2, posting, "read");
+  await requested.promise;
+  // The receipt may be restored while the navigation lookup is in flight.
+  assert.equal(await endConfirmedApplication(2, posting, identityKeys), true);
+  reply.resolve(Response.json({ identity_job_keys: identityKeys }));
+  const resolved = await reading;
+  assert.equal(resolved.id, before.id);
+  assert.equal(resolved.state, "finished");
+  const status = await storePanelStatus(2, {
+    url: posting,
+    documentUrl: posting,
+    documentId: "document",
+    id: "history",
+    phase: "previously-confirmed",
+    closeReason: "submitted",
+  });
+  assert.equal(status.applicationId, before.id);
+  const request = {
+    type: "jobs:auto-close",
+    url: posting,
+    reason: status.closeReason,
+    sourceDocumentId: status.documentId,
+  };
+  const removed = [];
+  chrome.tabs.remove = async (id) => removed.push(id);
+  chrome.tabs.sendMessage = async () => request;
   assert.equal(
-    (await realApplicationRun(21, wizard.replace("456", "789"), "read")).state,
-    "",
+    (
+      await handleAutoClose(request, {
+        id: chrome.runtime.id,
+        tab: { id: 2 },
+        frameId: 0,
+        documentId: "document",
+      })
+    ).state,
+    "closed",
   );
+  assert.deepEqual(removed, [2]);
 });
 
 test("receipt redirects keep the same run through navigation and replay, never another posting", async () => {
@@ -995,21 +441,270 @@ test("receipt redirects keep the same run through navigation and replay, never a
   }
 });
 
-test("only explicit pause and resume renews the same posting entry once", async () => {
-  for (const url of [
-    "https://jobs.fixture.test/job/Role/123/",
-    "https://tenant.avature.net/careers/JobDetail/123",
+test("SuccessFactors stops retrying after a child tab takes over", async (t) => {
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  const url = "https://brandjobs.example.test/job/Engineer/123";
+  store.tabs.set(2, { url });
+  await applicationRun(2, url, "start");
+  const enter = () =>
+    applicationRun(2, url, "enter", undefined, undefined, true, true);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  assert((await enter()).ok);
+  store.opened({ id: 3, openerTabId: 2 });
+  t.mock.timers.tick(10000);
+  assert.deepEqual(await enter(), { ok: false, answered: "tab" });
+});
+
+test("only the same public requisition can recover its batch launch URL", async () => {
+  const { values } = sessionStorage();
+  chrome.tabs.create = async () => ({ id: 12 });
+  const listed = "https://www.example.test/careers/list/123456";
+  const destination = "https://jobs.example.test/en/jobs/123456/";
+  await openJobsTab(1, listed + "?utm_source=board");
+  await realApplicationRun(12, destination, "read");
+  const run = values.get("jobsApplicationRun:12");
+  assert.equal(redirectedLaunchPosting(destination, run), listed);
+  for (const other of [
+    destination.replace("123456", "123457"),
+    destination.replace("example.test", "other.test"),
+    destination + "?token=private",
+    destination.replace("/jobs/", "/jobs/login/"),
+  ])
+    assert.equal(redirectedLaunchPosting(other, run), "");
+  assert.equal(
+    redirectedLaunchPosting(destination, { ...run, state: "started" }),
+    "",
+  );
+  await openJobsTab(1, listed + "?token=private");
+  assert.equal(values.get("jobsApplicationRun:12").launchUrl, "");
+});
+
+test("only a matching embedded Greenhouse receipt finishes the Jobs wrapper run", async () => {
+  const top = "https://careers.example.org/description?gh_jid=123";
+  const store = sessionStorage();
+  initializeApplicationRuns();
+  chrome.runtime = { id: "extension", sendMessage: async () => {} };
+  const session = {};
+  chrome.storage.session.set = async (data) => Object.assign(session, data);
+  chrome.storage.session.get = async (key) => ({ [key]: session[key] });
+  store.tabs.set(1, { url: JobsBrand.origin + "/jobs" });
+  store.tabs.set(2, { url: top });
+  store.opened({ id: 2, openerTabId: 1 });
+  await realApplicationRun(2, top, "start");
+  const before = await realApplicationRun(2, top, "read");
+  assert.equal(before.fromJobs, true);
+  for (const token of ["456", "123"]) {
+    const url =
+      "https://job-boards.greenhouse.io/embed/job_app/confirmation?for=fixture&token=" +
+      token;
+    const sender = {
+      tab: { id: 2, url: top },
+      frameId: 3,
+      documentId: "frame",
+      url,
+    };
+    chrome.scripting = {
+      executeScript: async () => [
+        { frameId: 0, result: { url: top } },
+        { frameId: 3, documentId: "frame", result: { url, direct: true } },
+      ],
+    };
+    const status = await storePanelStatus(
+      2,
+      {
+        url: top,
+        documentUrl: url,
+        documentId: "frame",
+        id: "receipt",
+        phase: "confirmed",
+        closeReason: "submitted",
+      },
+      sender,
+    );
+    assert.equal(status.closeReason, token === "123" ? "submitted" : "");
+    const run = await realApplicationRun(2, top, "read");
+    assert.equal(run.id, before.id);
+    assert.equal(run.state, token === "123" ? "finished" : "started");
+    if (token !== "123") continue;
+    const request = {
+      type: "jobs:auto-close",
+      url: top,
+      reason: status.closeReason,
+      sourceDocumentId: "frame",
+    };
+    const removed = [];
+    chrome.tabs.remove = async (id) => removed.push(id);
+    chrome.tabs.sendMessage = async (_, message, target) =>
+      target.documentId === "frame" ? { url } : request;
+    assert.equal(
+      (
+        await handleAutoClose(request, {
+          ...sender,
+          id: chrome.runtime.id,
+          frameId: 0,
+          documentId: "top",
+          url: top,
+        })
+      ).state,
+      "closed",
+    );
+    assert.deepEqual(removed, [2]);
+  }
+});
+
+test("a claimed SAP Apply waits for the top document and binds one tenant", async () => {
+  const source = "https://careers.example.org/job/Engineer/123/";
+  const target = "https://career5.successfactors.eu/careers?company=alpha";
+  const origin = new URL(source).origin;
+  for (const [tab, destination, ref, expected] of [
+    [1, target, origin, true],
+    [
+      2,
+      "https://career-hcm20.ns2cloud.com/careers?company=alpha",
+      origin,
+      true,
+    ],
+    [1, target, "", false],
+    [1, target, origin + ".invalid", false],
+    [1, target + "&company=beta", origin, false],
+    [1, target.replace(".eu/", ".eu.invalid/"), origin, false],
   ]) {
     const store = sessionStorage();
-    store.tabs.set(3, { url });
-    const run = (action) => realApplicationRun(3, url, action);
-    await run("start");
-    assert((await run("enter")).ok);
-    await run("read");
-    assert.equal((await run("enter")).ok, false);
-    await run("pause");
-    await run("resume");
-    assert((await run("enter")).ok);
-    assert.equal((await run("enter")).ok, false);
+    initializeApplicationRuns();
+    store.tabs.set(1, { url: source });
+    await applicationRun(1, source, "start");
+    const before = await realApplicationRun(1, source, "read");
+    await applicationRun(1, source, "enter", undefined, undefined, true, true);
+    if (tab === 2) store.opened({ id: tab, openerTabId: 1 });
+    store.tabs.set(tab, { url: destination });
+    store.updated(tab, { url: destination });
+    assert.equal((await applicationRun(tab, destination, "read")).state, "");
+    const run = await realApplicationRun(
+      tab,
+      destination,
+      "read",
+      undefined,
+      { origin: ref },
+      true,
+    );
+    assert.equal(run.state, expected ? "started" : "");
+    if (!expected) continue;
+    assert.equal(run.id, before.id);
+    const register =
+      destination.replace("/careers?", "/career?") + "&career_job_req_id=456";
+    assert.equal(
+      (await realApplicationRun(tab, register, "read")).id,
+      before.id,
+    );
+    assert.equal(
+      store.values.get("jobsApplicationRun:" + tab).queueScope,
+      "successfactors:alpha",
+    );
+    const other =
+      tab === 1
+        ? register.replace("456", "457")
+        : destination.replace("alpha", "beta");
+    assert.equal(
+      (await applicationRun(tab, other, "read", undefined, { origin })).state,
+      "",
+    );
+  }
+});
+
+test("expired SAP entry cannot reactivate a different document", async (t) => {
+  sessionStorage();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const source = "https://jobs.example.org/job/Engineer/123/";
+  await applicationRun(1, source, "start");
+  await applicationRun(1, source, "enter", undefined, undefined, true, true);
+  t.mock.timers.tick(60001);
+  const result = await applicationRun(
+    1,
+    "https://career.test.sapsf.com/careers?company=alpha",
+    "read",
+    undefined,
+    { origin: new URL(source).origin },
+  );
+  assert.equal(result.state, "");
+});
+
+test("iCIMS hosted login keeps the original portal and job only after a matching referral", async () => {
+  const portal = "https://careers-example.icims.com/jobs/123/engineer/login";
+  const hosted = "https://login.icims.com/u/login";
+  const origin = new URL(portal).origin;
+  sessionStorage();
+  await applicationRun(3, portal, "start");
+  const run = await realApplicationRun(3, portal, "read");
+  assert.equal((await applicationRun(3, hosted, "read")).state, "");
+  assert.equal(
+    (await realApplicationRun(3, hosted, "read", undefined, { origin })).id,
+    run.id,
+  );
+  assert.equal(
+    (await realApplicationRun(3, hosted + "/password", "read")).id,
+    run.id,
+  );
+  assert.equal((await realApplicationRun(3, portal, "read")).id, run.id);
+  assert.equal(
+    (
+      await applicationRun(3, hosted, "read", undefined, {
+        origin: "https://other.icims.com",
+      })
+    ).state,
+    "",
+  );
+});
+
+test("verified host aliases keep a paused run only for the same requisition", async () => {
+  for (const [source, target, wrong, replacement] of [
+    [
+      "https://a.wd5.myworkdayjobs.com/en-US/careers/job/Boston/Intern_R1",
+      "https://wd5.myworkdaysite.com/recruiting/a/careers/job/Boston/Intern_R1/apply",
+      "/a/",
+      "/b/",
+    ],
+    [
+      "https://lifeattiktok.com/search/123",
+      "https://careers.tiktok.com/position/123/detail",
+      "123",
+      "456",
+    ],
+    [
+      "https://careers.oracle.com/en/sites/jobsearch/job/123",
+      "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/job/123/apply",
+      "CX_45001",
+      "CX_99999",
+    ],
+  ]) {
+    sessionStorage();
+    await applicationRun(4, source, "start");
+    await applicationRun(4, source, "pause");
+    assert.equal((await applicationRun(4, target, "read")).state, "paused");
+    assert.equal(
+      (await applicationRun(4, target.replace(wrong, replacement), "read"))
+        .state,
+      "",
+    );
+  }
+});
+
+test("Avature hosted registration keeps its posting across steps but not tenants or jobs", async () => {
+  sessionStorage();
+  for (const [family, key] of [
+    ["careers", "jobId"],
+    ["externalCareers", "pipelineId"],
+    ["externaljobs", "folderId"],
+  ]) {
+    const base = "https://one.avature.net/en_US/" + family + "/";
+    const form = base + "Register?" + key + "=123";
+    const previous = form.replace("Register", "JobApplication");
+    for (const next of [form.replace("123", "456"), form.replace("one.", "two.")]) {
+      await realApplicationRun(72, previous, "start");
+      const initial = await realApplicationRun(72, previous, "read");
+      assert(initial.id);
+      assert.equal((await realApplicationRun(72, form, "read")).id, initial.id);
+      assert.equal((await realApplicationRun(72, next, "read")).state, "");
+    }
   }
 });

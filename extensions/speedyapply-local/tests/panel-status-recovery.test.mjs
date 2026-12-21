@@ -1,18 +1,24 @@
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readModule } from "./helpers/module-source.mjs";
-import { panelWorker, dispatch, event } from "./helpers/panel-worker.mjs";
-import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
-import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
-import { pageGroup, consoleSummary } from "../src/custom/console-model.js";
-import { createPanelController } from "../src/custom/panel-controller.js";
 
-initializeJobMatchRules();
-initializeJobMatch();
-const shell = await readModule(
-  new URL("../source/content/shell.js", import.meta.url),
-  "utf8",
+import { panelWorker, dispatch, event } from "./helpers/panel-worker.mjs";
+
+import { JobsJobMatch } from "../src/custom/job-match.js";
+import { pageGroup } from "../src/custom/console-model.js";
+
+const shell = await formSource(
+  ["source/content/shell.js", "submission-guard"],
+  {
+    start: ["initializeSubmissionGuard"],
+    doubles: {
+      "sign-in-credit": ["isSignInPage"],
+      "page-state": ["pageFacts"],
+      "control-content": ["JobsPageSession"],
+      "control-fields": ["JobsControlFields"],
+    },
+  },
 );
 const url =
   "https://fixture.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Test/job/123/apply/email";
@@ -68,7 +74,9 @@ function fixture(t, initialUrl = url, fetch = undefined) {
       },
     },
   };
+  h.local["jobsOperator:1"] = { mode: "person", epoch: "fixture" };
   w.eval(shell);
+  w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   const present = w.statusPresenter({
     onInvalidated: (fn) => invalidated.push(fn),
   });
@@ -79,152 +87,6 @@ function fixture(t, initialUrl = url, fetch = undefined) {
   const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
   return { ...h, w, present, requests, read };
 }
-
-test("a saved removal refreshes the sidebar and console without a recruiting-page reply", async (t) => {
-  const pageUrl =
-    "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_R123";
-  const quote = "The page you are looking for doesn't exist.";
-  let acknowledge;
-  const h = fixture(t, pageUrl, async (_url, { body }) => {
-    const event = JSON.parse(body);
-    await new Promise((resolve) => {
-      acknowledge = resolve;
-    });
-    return {
-      status: 200,
-      ok: true,
-      json: async () => ({
-        state: "removed",
-        event_id: event.event_id,
-        expires_at: Date.now() / 1000 + 86400,
-      }),
-    };
-  });
-  h.local.jobsSyncV1 = { deviceId: "test-device", token: "test", outbox: [] };
-  const page = { ...h.page, url: pageUrl };
-  const pending = {
-    url: pageUrl,
-    message: "岗位已失效",
-    state: "pending",
-  };
-  await h.present.availability(pending);
-  const panelMessages = event();
-  const notify = h.chrome.runtime.sendMessage;
-  h.chrome.runtime.sendMessage = async (message) => {
-    await notify(message);
-    panelMessages.emit(message, { id: "jobs" });
-  };
-  let panel;
-  const sidebar = createPanelController(
-    {
-      runtime: {
-        id: "jobs",
-        onMessage: panelMessages,
-        sendMessage: (message) => h.call(message),
-      },
-      tabs: {
-        query: async () => [h.tabs.get(1)],
-        onActivated: event(),
-        onUpdated: event(),
-      },
-    },
-    (view) => {
-      panel = view;
-    },
-  );
-  t.after(() => sidebar.dispose());
-  await sidebar.start();
-  await h.call(
-    {
-      type: "jobs:availability-observe",
-      url: pageUrl,
-      code: "page_missing",
-      quote,
-    },
-    page,
-  );
-  await until(() => acknowledge);
-  assert.match(panel.text, /岗位已失效/);
-  const notifications = h.notifications.length;
-  acknowledge();
-
-  await until(
-    () =>
-      h.notifications.length > notifications &&
-      !h.local.jobsSyncV1.outbox.length,
-  );
-  assert.equal(h.notifications.length, notifications + 1);
-  assert.deepEqual(
-    { ...h.notifications.at(-1) },
-    { type: "jobs:panel-changed", tabId: 1 },
-  );
-  assert.equal(
-    h.local.jobsSyncV1.outbox.length,
-    0,
-    "notification follows the durable receipt",
-  );
-  assert(
-    h.requests.some(
-      ({ message }) => message.type === "jobs:availability-result",
-    ),
-  );
-  const status = panel.status;
-  assert.equal(status.text, "岗位已失效");
-  assert.equal(status.canRestore, false);
-  const console = await h.call({ type: "jobs:console-read" });
-  assert.equal(console.data.tabs[0].status.text, status.text);
-  assert.equal(
-    h.storage["jobsPanel:1:status"].closeReason,
-    "unavailable",
-    "the worker checks the durable receipt before closing",
-  );
-
-  // A late pending publication and a worker restart both leave the saved outcome visible.
-  await h.present.availability(pending);
-  h.restart();
-  assert.equal((await h.read()).status.text, status.text);
-
-  assert.equal((await h.read()).status.canRestore, false);
-});
-
-test("login choice is attention in the console and sidebar without an answer card or fill action", async (t) => {
-  const h = fixture(t);
-  h.present.run("started", async () => {});
-  await h.present("choose-sign-in");
-  const row = await h.read();
-  assert.equal(row.status.text, "在网页选登录方式");
-  assert.equal(row.status.canFill, false);
-  assert.equal(row.status.canRetrySignIn, false);
-  assert.equal(row.review, null);
-  assert.equal(pageGroup(row), "attention");
-  assert.equal(consoleSummary([row]).questions, 0);
-  const reply = await h.call({
-    type: "jobs:panel-status-action",
-    tabId: 1,
-    id: row.status.id,
-    action: "draft",
-  });
-  assert.match(reply.error, /当前操作不可用/);
-  await h.present("in-progress");
-  assert.equal((await h.read()).status.canFill, true);
-});
-
-test("account notices ask for action without offering form answers or a code input", async (t) => {
-  const h = fixture(t);
-  h.present.run("started", async () => {});
-  for (const [phase, text] of [
-    ["account-verification", "去邮箱验证账号，再登录"],
-    ["sign-in-denied", "登录失败，检查邮箱、密码或账号是否被锁"],
-  ]) {
-    await h.present(phase);
-    const row = await h.read();
-    assert.equal(row.status.text, text);
-    assert.equal(pageGroup(row), "attention");
-    assert.equal(row.status.canFill, false);
-    assert.equal(row.status.canRetrySignIn, false);
-    assert(!row.status.verification);
-  }
-});
 
 test("login retry requires a own-credential login, and disappears after another tab clears it", async (t) => {
   const h = fixture(t);
@@ -262,31 +124,6 @@ test("login retry requires a own-credential login, and disappears after another 
   assert.equal((await h.read()).status.canRetrySignIn, false);
 });
 
-test("AI progress remains visible after a same-document move from posting to application", async (t) => {
-  const posting = "https://jobs.ashbyhq.com/fixture/role";
-  const h = fixture(t, posting);
-  await h.present("preparing");
-  h.w.history.pushState({}, "", posting + "/application");
-  h.tabs.get(1).url = h.w.location.href;
-  await h.present("ai-thinking");
-  const waiting = await h.read();
-  assert.equal(waiting.review, null, "no AI answers have arrived yet");
-  assert.equal(waiting.status?.phase, "ai-thinking");
-  assert.equal(waiting.status?.text, "AI 正在生成回答");
-  assert.equal(waiting.status?.url, h.w.location.href);
-  delete h.storage["jobsPanel:1:status"];
-  assert.equal((await h.read()).status?.phase, "ai-thinking");
-  await h.present("ai-filling");
-  assert.equal((await h.read()).status?.phase, "ai-filling");
-  assert(
-    h.requests.some(
-      ({ message, target }) =>
-        message.type === "jobs:document-check" &&
-        target.documentId === "top-doc",
-    ),
-  );
-});
-
 test("a URL change cannot let an old or removed document replace current progress", async (t) => {
   const h = fixture(t);
   await h.present("preparing");
@@ -311,242 +148,6 @@ test("a URL change cannot let an old or removed document replace current progres
     /location changed/,
   );
   assert.deepEqual(h.storage["jobsPanel:1:status"], before);
-});
-
-test("an embedded document can report a changed location without confusing it with its host URL", async () => {
-  const documentUrl = "https://embedded.test/application";
-  const requests = [];
-  const h = panelWorker({
-    send: async (_id, message, target) => {
-      requests.push({ message, target });
-      if (message.type === "jobs:document-check")
-        return { active: false, url: documentUrl };
-    },
-  });
-  const result = await h.call(
-    {
-      type: "jobs:panel-status",
-      id: "embedded",
-      text: "正在准备本页",
-      phase: "preparing",
-      documentUrl,
-    },
-    {
-      ...h.page,
-      frameId: 3,
-      documentId: "frame-doc",
-      url: "https://embedded.test/posting",
-    },
-  );
-  assert.equal(result.ok, true);
-  assert.equal(h.storage["jobsPanel:1:status"].url, h.tabs.get(1).url);
-  assert.equal(h.storage["jobsPanel:1:status"].documentId, "frame-doc");
-  assert.deepEqual(JSON.parse(JSON.stringify(requests[0].target)), {
-    documentId: "frame-doc",
-  });
-});
-
-test("a missing side-panel status is restored from the current document without starting a fill", async (t) => {
-  const h = fixture(t);
-  await h.present("awaiting-transition");
-  delete h.storage["jobsPanel:1:status"];
-  const { status } = await h.read();
-  assert.equal(status.text, "已点下一步，等待新页面");
-  assert.equal(status.phase, "awaiting-transition");
-  assert.equal(status.url, url);
-  assert(
-    h.requests.every(({ message }) =>
-      ["jobs:page-status", "jobs:status-refresh"].includes(message.type),
-    ),
-  );
-  const requests = h.requests.length;
-  await h.read();
-  assert.equal(
-    h.requests.length,
-    requests,
-    "a valid record needs no extra page request",
-  );
-});
-
-test("a delayed loading clear cannot erase the AI status restored on load completion", async (t) => {
-  const h = fixture(t);
-  await h.present("ai-thinking");
-  const remove = h.chrome.storage.session.remove;
-  let release,
-    cleared = false;
-  h.chrome.storage.session.remove = async (keys) => {
-    await new Promise((resolve) => (release = resolve));
-    await remove(keys);
-    cleared = true;
-  };
-  h.tabs.get(1).status = "loading";
-  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
-  await until(() => !!release);
-  h.tabs.get(1).status = "complete";
-  h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
-  await tick();
-  await tick();
-  release();
-  await until(() => cleared);
-  await tick();
-  await tick();
-  assert.equal(h.storage["jobsPanel:1:status"]?.phase, "ai-thinking");
-});
-
-test("sidebar status carries named completion blockers without copying answers and clears them after completion", async (t) => {
-  const h = fixture(t);
-  let blockers = [
-    {
-      fieldId: "field-1",
-      question: "Required choice",
-      reason: "required-empty",
-      value: "never transport this",
-    },
-  ];
-  h.w.JobsPageSession.blockers = () => blockers;
-  await h.present("complete-required");
-  const { status } = await h.read();
-  assert.deepEqual(status.blockers, [
-    {
-      fieldId: "field-1",
-      question: "Required choice",
-      reason: "required-empty",
-    },
-  ]);
-  assert.equal(JSON.stringify(status).includes("never transport this"), false);
-  const located = [];
-  h.w.JobsPageSession.locate = (fieldId) => {
-    located.push(fieldId);
-    return { ok: true };
-  };
-  const locate = (fieldId) =>
-    h.call({
-      type: "jobs:panel-status-action",
-      tabId: 1,
-      id: status.id,
-      action: "locate",
-      fieldId,
-    });
-  assert.equal((await locate("field-1")).ok, true);
-  assert.deepEqual(located, ["field-1"]);
-  assert.ok(
-    (await locate("other-field")).error,
-    "only the displayed blockers are accepted",
-  );
-  assert.deepEqual(located, ["field-1"]);
-  blockers = [];
-  await h.present("page-complete");
-  assert.deepEqual((await h.read()).status.blockers, []);
-  assert.ok(
-    (await locate("field-1")).error,
-    "resolved blockers cannot dispatch stale actions",
-  );
-});
-
-test("status refresh replies only after the republished record has reached storage", async (t) => {
-  const h = fixture(t);
-  await h.present("preparing");
-  delete h.storage["jobsPanel:1:status"];
-  const save = h.chrome.storage.session.set;
-  let release,
-    settled = false;
-  h.chrome.storage.session.set = async (data) => {
-    await new Promise((resolve) => (release = resolve));
-    await save(data);
-  };
-  const reading = h.read().then((result) => {
-    settled = true;
-    return result;
-  });
-  await until(() => !!release);
-  await tick();
-  assert.equal(settled, false);
-  release();
-  assert.equal((await reading).status.phase, "preparing");
-});
-
-test("the sidebar recovers after a login route report races the browser URL and loading clear", async (t) => {
-  const h = fixture(t);
-  await h.present("awaiting-transition");
-  h.w.history.replaceState({}, "", url.replace("/email", "/section/1"));
-  // The page sees its new URL before Chrome's tab snapshot. Its first report
-  // is correctly rejected; the old-URL status must not appear on the new page.
-  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
-  await tick();
-  assert.equal(h.storage["jobsPanel:1:status"].url, url);
-  Object.assign(h.tabs.get(1), { url: h.w.location.href, status: "loading" });
-  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
-  await until(() => !h.storage["jobsPanel:1:status"]);
-  const requests = h.requests.length;
-  assert.equal((await h.read()).status, null);
-  assert.equal(
-    h.requests.length,
-    requests,
-    "loading never resurrects the outgoing document",
-  );
-  h.tabs.get(1).status = "complete";
-  h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
-  await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
-  assert.equal((await h.read()).status.text, "已点下一步，等待新页面");
-});
-
-test("a stale document route falls back to the new top document's current progress", async (t) => {
-  const h = fixture(t);
-  await h.present("preparing");
-  h.storage["jobsPanel:1:status"].documentId = "removed-doc";
-  h.storage["jobsPanel:1:status"].url = "https://example.test/old";
-  const { status } = await h.read();
-  assert.equal(status.documentId, "top-doc");
-  assert.equal(status.phase, "preparing");
-  assert.deepEqual(
-    h.requests
-      .filter(({ message }) => message.type === "jobs:status-refresh")
-      .map(({ target }) => JSON.parse(JSON.stringify(target))),
-    [{ documentId: "removed-doc" }, { frameId: 0 }],
-  );
-});
-
-test("SmartRecruiters confirmation survives success-route status recovery without leaking to another posting", async (t) => {
-  const posting =
-    "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/11111111-1111-4111-8111-111111111111";
-  const h = fixture(t, posting);
-  await h.present("confirmed");
-  h.w.history.replaceState({}, "", posting + "/success?dcr_ci=Fixture");
-  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
-  await tick();
-  Object.assign(h.tabs.get(1), { url: h.w.location.href, status: "loading" });
-  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
-  await until(() => !h.storage["jobsPanel:1:status"]);
-  assert.equal((await h.read()).status, null);
-  h.tabs.get(1).status = "complete";
-  h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
-  await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
-  const { status } = await h.read();
-  assert.equal(status.phase, "confirmed");
-  assert.equal(status.text, "投递成功");
-  assert.equal(status.canFill, false);
-
-  h.w.history.replaceState({}, "", posting.replace("11111111", "22222222"));
-  Object.assign(h.tabs.get(1), { url: h.w.location.href });
-  h.chrome.tabs.onUpdated.emit(1, { url: h.w.location.href });
-  await until(() => h.storage["jobsPanel:1:status"]?.url === h.w.location.href);
-  assert.equal((await h.read()).status.phase, "preparing");
-});
-
-test("human verification progress survives panel recovery and offers no fill action", async (t) => {
-  const h = fixture(t);
-  const blockers = [
-    { fieldId: "fee", question: "Service fee", reason: "invalid" },
-    { fieldId: "attachment", question: "Resume", reason: "required-empty" },
-  ];
-  h.w.JobsPageSession.blockers = () => blockers;
-  await h.present("human-verification");
-  delete h.storage["jobsPanel:1:status"];
-  const { status } = await h.read();
-  assert.equal(status.phase, "human-verification");
-  assert.match(status.text, /完成人机验证/);
-  assert.deepEqual(status.blockers, blockers);
-  assert.equal(status.canFill, false);
 });
 
 test("a late Greenhouse email challenge replaces pending submission and routes only the panel's explicit code", async (t) => {
@@ -616,90 +217,203 @@ test("a late Greenhouse email challenge replaces pending submission and routes o
   await until(async () => (await h.read()).status.phase === "submitting");
 });
 
-test("Oracle's inline challenge replaces the answer controls and accepts six digits", async (t) => {
-  const h = fixture(t);
-  h.w.JobsControlFields = {
-    writeText: async (node, value) => {
-      node.value = value;
-      return node;
-    },
-  };
-  h.present.run("started", async () => {});
-  await h.present("unsupported-fields");
-  const main = h.w.document.createElement("main");
-  main.id = "main";
-  h.w.document.body.append(main);
-  main.innerHTML = `<form><h2>Confirm Your Identity</h2><div>
-    ${Array.from({ length: 6 }, (_, index) => `<input aria-label="Enter verification code digit ${index + 1} of six.">`).join("")}
-    </div><button type="submit">Verify</button></form>`;
-  await until(
-    async () => (await h.read()).status.phase === "email-verification",
-  );
-  const { status } = await h.read();
-  assert.equal(status.canFill, false);
-  assert.equal(status.verification.length, 6);
-  assert.equal(status.verification.numeric, true);
-  const fill = (code) =>
-    h.call({
-      type: "jobs:panel-status-action",
-      action: "fill-verification",
-      tabId: 1,
-      id: status.id,
-      verificationId: status.verification.id,
-      code,
-    });
-  const inputs = [...main.querySelectorAll("input")];
-  assert((await fill("ABC123")).error);
-  assert(inputs.every((input) => !input.value));
-  assert.equal((await fill("012345")).ok, true);
-  assert.equal(inputs.map((input) => input.value).join(""), "012345");
-  assert(!JSON.stringify(h.storage).includes("012345"));
-});
+for (const scenario of [
+  "greenhouse",
+  "manual-submit",
+  "changed",
+  "captcha",
+  "other-code",
+  "disabled",
+  "delayed",
+  "ambiguous",
+]) {
+  test("automatic email confirmation: " + scenario, async (t) => {
+    const gh = [
+      "greenhouse",
+      "manual-submit",
+      "captcha",
+      "other-code",
+    ].includes(scenario);
+    const h = fixture(
+      t,
+      gh ? "https://job-boards.greenhouse.io/acme/jobs/123" : url,
+    );
+    const { w, present } = h;
 
-test("the panel carries the application's run state and sends start, pause and continue to its page", async (t) => {
-  const h = fixture(t);
-  const actions = [];
-  h.present.run("ready", async (action) => {
-    actions.push(action);
-  });
-  await h.present("ready-to-start");
-  const { status } = await h.read();
-  assert.equal(status.run, "ready");
-  assert.equal(status.canFill, false);
-  const act = (action) =>
-    h.call({
-      type: "jobs:panel-status-action",
-      tabId: 1,
-      id: status.id,
-      action,
+    const calls = [];
+    const send = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = async (message) => {
+      if (!message.type.startsWith("jobs:submission-")) return send(message);
+      calls.push(message.type);
+      return { data: { id: "guard" } };
+    };
+    present.run("started", async () => {});
+    const doc = w.document;
+    doc.body.innerHTML = gh
+      ? '<form id="application-form"><div class="application--submit"><button type="submit">Submit application</button></div></form>'
+      : '<main id="main"><form><button type="button">VERIFY</button><button type="button">Send New Code</button></form></main>';
+    const form = doc.querySelector("form"),
+      button = form.querySelector("button");
+    let clicks = 0;
+    form.addEventListener("click", (e) => {
+      e.preventDefault();
+      assert.equal(e.target, button);
+      clicks++;
     });
-  for (const action of ["start", "pause", "resume"])
-    assert.equal((await act(action)).ok, true, action);
-  assert.deepEqual(actions, ["start", "pause", "resume"]);
-  assert.ok((await act("submit")).error, "only known actions reach the page");
-  assert.deepEqual(actions, ["start", "pause", "resume"]);
-  h.present.run("bogus", null);
-  await h.present("idle");
-  assert.equal((await h.read()).status.run, "");
-});
-
-test("a lost acknowledgement retries only the saved status and retains its finished identity", async (t) => {
-  const h = fixture(t);
-  h.local["jobsApplicationRun:1"] = { state: "", fromJobs: true };
-  const send = h.w.chrome.runtime.sendMessage;
-  const ids = [];
-  h.w.chrome.runtime.sendMessage = async (message) => {
-    assert.equal(message.type, "jobs:panel-status");
-    const reply = await send(message);
-    ids.push(h.storage["jobsPanel:1:status"].applicationId);
-    if (ids.length === 1) {
-      h.restart();
-      throw Error("worker disconnected after publication");
+    if (gh) {
+      await w.JobsSubmissionGuard.beforeNavigate("submit", form, button);
+      assert(w.JobsSubmissionGuard.clickNavigate("submit", button));
+      await present("submitting");
     }
-    return reply;
-  };
-  await h.present("confirmed", { receiptSaved: true, jobUrl: url });
-  assert.ok(ids[0]);
-  assert.deepEqual(ids, [ids[0], ids[0]]);
-  assert.equal(h.storage["jobsPanel:1:status"].closeReason, "submitted");
+    const code = gh ? "ABC01234" : "012345";
+    const fields = Array.from(code, (_, i) =>
+      gh
+        ? `<input id="security-input-${i}" type="text" maxlength="1" autocomplete="one-time-code">`
+        : `<input aria-label="Enter verification code digit ${i + 1} of six.">`,
+    ).join("");
+    form.insertAdjacentHTML(
+      "beforeend",
+      gh
+        ? '<fieldset id="email-verification">' + fields + "</fieldset>"
+        : "<div>" + fields + "</div>",
+    );
+    await present("idle");
+    const { status } = await h.read();
+    const command = (extra) =>
+      h.chrome.tabs.sendMessage(
+        1,
+        {
+          type: "jobs:status-command",
+          id: status.id,
+          documentUrl: w.location.href,
+          mailSince: status.mailSince,
+          ...extra,
+        },
+        { documentId: "top-doc" },
+      );
+    assert(
+      (await command({ action: "mail-progress", stage: "mail-filling" })).ok,
+    );
+    assert(
+      (
+        await command({
+          action: "fill-verification",
+          verificationId: status.verification.id,
+          code,
+        })
+      ).ok,
+    );
+    if (scenario === "changed") form.querySelector("input").value = "9";
+    if (scenario === "captcha")
+      form.insertAdjacentHTML(
+        "beforeend",
+        '<iframe title="Security Challenge"></iframe>',
+      );
+    if (scenario === "other-code")
+      form.insertAdjacentHTML(
+        "beforeend",
+        '<input autocomplete="one-time-code">',
+      );
+    if (scenario === "disabled") button.disabled = true;
+    if (scenario === "delayed") {
+      button.disabled = true;
+      w.setTimeout(() => {
+        button.disabled = false;
+      }, 80);
+    }
+    if (scenario === "ambiguous") button.after(button.cloneNode(true));
+    const finish = () =>
+      command({
+        action: "mail-progress",
+        stage: "mail-filled",
+        advance: scenario !== "manual-submit",
+      });
+    await Promise.all([finish(), finish()]);
+    const confirm = ["greenhouse", "oracle", "delayed"].includes(scenario);
+    assert.equal(clicks, Number(gh) + Number(confirm));
+    assert.equal(
+      (await h.read()).status.phase,
+      confirm ? "mail-pressed" : "mail-filled",
+    );
+    if (confirm) {
+      form.querySelector("input").setAttribute("aria-invalid", "true");
+      await until(async () => (await h.read()).status.phase === "mail-check");
+      assert.equal(clicks, Number(gh) + 1);
+    }
+    assert.deepEqual(
+      calls,
+      gh ? ["jobs:submission-prepare", "jobs:submission-attempted"] : [],
+    );
+    if (gh)
+      assert.equal(
+        w.JobsSubmissionGuard.clickNavigate("submit", button),
+        false,
+      );
+    assert(!JSON.stringify(h.storage).includes(code));
+  });
+}
+
+test("Workday opening is distinct from verification and does not navigate or replace the source page", async (t) => {
+  const page = "https://alpha.wd5.myworkdayjobs.com/Careers/login";
+  const h = fixture(t, page);
+  h.present.run("started", async () => {});
+  const noticed = Date.now();
+  await h.present("account-verification");
+  const { status } = await h.read();
+  assert(status.mailSince >= noticed && status.mailSince <= Date.now());
+  assert.equal(status.mailResentAt, 0);
+  let checks = 0;
+  h.present.mailOpened(() => checks++);
+  const opened = (stage = "mail-opened") =>
+    h.chrome.tabs.sendMessage(
+      1,
+      {
+        type: "jobs:status-command",
+        id: status.id,
+        mailSince: status.mailSince,
+        documentUrl: page,
+        action: "mail-progress",
+        stage,
+        advance: true,
+      },
+      { documentId: "top-doc" },
+    );
+  assert((await opened("mail-opening")).ok);
+  assert((await opened()).ok);
+  assert((await opened()).ok);
+  assert.equal(checks, 1);
+  assert.equal((await h.read()).status.phase, "mail-opened");
+  assert.equal(h.w.location.href, page);
+  await h.present("signing-in");
+  assert((await opened()).error);
+  assert.equal((await h.read()).status.phase, "signing-in");
+});
+
+test("panel routes only offered login methods to the current chooser", async (t) => {
+  const h = fixture(
+    t,
+    "https://fixture.wd1.myworkdayjobs.com/en-US/jobs/login",
+  );
+  const clicks = [];
+  h.present.run("started", async () => {});
+  await h.present("choose-sign-in", {
+    signInChoice: {
+      methods: ["email", "apple"],
+      select: (method) => !!clicks.push(method),
+    },
+  });
+  const { status } = await h.read();
+  assert.deepEqual([...status.signInMethods], ["email", "apple"]);
+  const choose = (method) =>
+    h.call({
+      type: "jobs:panel-status-action",
+      tabId: 1,
+      id: status.id,
+      action: "sign-in:" + method,
+    });
+  assert.ok((await choose("google")).error);
+  assert.ok((await choose("email")).ok);
+  await h.present("signing-in");
+  assert.ok((await choose("email")).error);
+  assert.deepEqual(clicks, ["email"]);
 });

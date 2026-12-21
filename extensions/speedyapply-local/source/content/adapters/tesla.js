@@ -1,33 +1,34 @@
+import {
+  profileFields,
+  addressFields,
+  consentField,
+  signatureField,
+  disclosureFields,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
   jobsClick,
   jobsFindXPath,
-  jobsStepNavigation,
+  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
 } from "../shared/dom-controls.js";
-import {
-  jobsFormatFullName,
-  jobsProfileWebsiteEntries,
-} from "../shared/profile-format.js";
+import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 // Each Tesla step runs as one page pipeline: declared Profile facts and
 // acknowledgements, then the rules (the legal questions, veteran status),
 // AI for remaining required answers, review and navigation.
 async function teslaRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   const step = (selector, fill) =>
@@ -38,15 +39,13 @@ async function teslaRunApplication({
         [`//textarea`, `../preceding-sibling::label`],
       ]);
       await JobsFormPipeline.settled(root);
+      const form =
+        root.closest(JobsPlatformConfig.structure.tesla.root) || root;
       await JobsAutomatic.advance({
-        root: root.closest(JobsPlatformConfig.structure.tesla.root) || root,
+        root: form,
         profile,
         setMessage,
-        ...jobsStepNavigation(
-          autofillSettings,
-          JobsPlatformConfig.structure.tesla.next,
-          JobsPlatformConfig.structure.tesla.submit,
-        ),
+        ...jobsFormNavigation("tesla", form, autofillSettings),
         fill: fill && ((current) => fill(profile, current)),
       });
     });
@@ -58,24 +57,15 @@ async function teslaRunApplication({
   step(JobsPlatformConfig.structure.tesla.legalRoot, teslaFillLegalPage);
   step(JobsPlatformConfig.structure.tesla.eeoRoot, teslaFillDisclosures);
   autofillSettings.saveApplications &&
-    jobsWaitForConfirmation("tesla").then(() => {
-      (setMessage(null), teslaRecordApplication());
-    });
+    jobsWatchConfirmation("tesla", teslaReadApplication);
 }
 async function teslaFillPersonalInformation(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   const name = profile.nameData,
     answers = JobsProfileAnswers;
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `input[name='personal.firstName']`,
-      answer: name.firstName,
-    },
-    {
-      name: "last-name",
-      find: `input[name='personal.lastName']`,
-      answer: name.lastName,
-    },
+    person.firstName(`input[name='personal.firstName']`),
+    person.lastName(`input[name='personal.lastName']`),
     {
       name: "preferred-name",
       find: `input[name='personal.preferredName']`,
@@ -83,26 +73,12 @@ async function teslaFillPersonalInformation(profile, canProceed = () => true) {
         name.preferredName &&
         name.preferredFirstName + ` ` + name.preferredLastName,
     },
-    {
-      name: "phone",
-      find: `input[name='personal.phone']`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "phone-type",
-      find: `select[name='personal.phoneType']`,
-      answer: answers.phoneTypeSpec(profile.contactData.phoneDeviceType),
-    },
-    {
-      name: "email",
-      find: `input[name='personal.email']`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "country",
-      find: `select[name='personal.country']`,
-      answer: answers.countrySpec(profile.addressData.country),
-    },
+    person.phone(`input[name='personal.phone']`),
+    person.phoneType(`select[name='personal.phoneType']`),
+    person.email(`input[name='personal.email']`),
+    addressFields(profile.addressData).country(
+      `select[name='personal.country']`,
+    ),
   ]);
   profile.resumeData?.resumeBase64 &&
     jobsUploadResume(profile.resumeData, `input[name='personal.resume']`);
@@ -143,19 +119,14 @@ async function teslaFillPersonalInformation(profile, canProceed = () => true) {
 }
 async function teslaFillLegalPage(profile) {
   await JobsFormPipeline.bind([
-    {
-      name: "acknowledgment",
-      find: `input[name='legal.legalAcknowledgment']`,
-      topic: "consent",
-    },
-    {
-      name: "acknowledgment-name",
-      find: `input[name='legal.legalAcknowledgmentName']`,
-      answer: jobsFormatFullName(profile.nameData),
-    },
+    consentField("acknowledgment", `input[name='legal.legalAcknowledgment']`),
+    signatureField(
+      "acknowledgment-name",
+      `input[name='legal.legalAcknowledgmentName']`,
+      profile.nameData,
+    ),
   ]);
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 // The acknowledgement is enabled once its disclaimer is scrolled to the end.
 async function teslaFillDisclosures(profile) {
   const disclaimer = /** @type {Element} */ (
@@ -170,34 +141,20 @@ async function teslaFillDisclosures(profile) {
         ),
       { timeout: 5000 },
     );
-  const eeo = JobsProfileAnswers.eeoSpec,
-    employment = profile.employmentData;
+  const disclose = disclosureFields(profile.employmentData);
   await JobsFormPipeline.bind([
-    {
-      name: "acknowledgment",
-      find: `input[name='eeo.eeoAcknowledgment']:not([disabled])`,
-      topic: "consent",
-    },
-    {
-      name: "gender",
-      find: `select[name='eeo.eeoGender']`,
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "race",
-      find: `select[name='eeo.eeoRaceEthnicity']`,
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "disability",
-      find: `select[name='eeo.eeoDisabilityStatus']`,
-      answer: eeo(`disability`, employment),
-    },
-    {
-      name: "disability-name",
-      find: `input[name='eeo.eeoDisabilityStatusName']`,
-      answer: jobsFormatFullName(profile.nameData),
-    },
+    consentField(
+      "acknowledgment",
+      `input[name='eeo.eeoAcknowledgment']:not([disabled])`,
+    ),
+    disclose("gender", `select[name='eeo.eeoGender']`),
+    disclose("race", `select[name='eeo.eeoRaceEthnicity']`),
+    disclose("disability", `select[name='eeo.eeoDisabilityStatus']`),
+    signatureField(
+      "disability-name",
+      `input[name='eeo.eeoDisabilityStatusName']`,
+      profile.nameData,
+    ),
   ]);
 }
 function teslaReadApplication() {
@@ -205,15 +162,11 @@ function teslaReadApplication() {
     /^(\/careers\/search\/job\/)apply\/(\d+)\/?$/,
   );
   return {
-    jobsSyncProof: "ats_confirmation",
     jobTitle:
       jobsFindXPath(`//p[contains(@class,'JobTitle_')]`)?.textContent || ``,
     jobLink: match ? `${location.origin}${match[1]}${match[2]}` : "",
     companyLink: `https://www.tesla.com/`,
   };
-}
-async function teslaRecordApplication() {
-  await jobsSaveApplicationRecord(teslaReadApplication());
 }
 
 export {
@@ -221,5 +174,4 @@ export {
   teslaFillPersonalInformation,
   teslaFillLegalPage,
   teslaFillDisclosures,
-  teslaRecordApplication,
 };

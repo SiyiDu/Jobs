@@ -1,3 +1,4 @@
+import { reviewSummary } from "./console-model.js";
 import { readOperator } from "./operator-background.js";
 import { isPanel, readPanelRecord, storePanelRecord } from "./panel-state.js";
 // Relay the review within one browser tab. Never submit or choose an answer here.
@@ -15,7 +16,7 @@ async function presentReview(tabId, message) {
   // the review surface: loading the application runtime could start a new run.
   const frames = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [0] },
-    files: ["custom/review-surface.js"],
+    files: ["startup/load-review.js"],
   });
   const documentId = frames.find((frame) => frame.frameId === 0)?.documentId;
   if (!documentId) throw Error("Review document unavailable");
@@ -59,6 +60,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
               id: message.id,
               documentId: sender.documentId,
               url: sender.tab.url,
+              summary: reviewSummary(message.data),
             }
           : null,
       );

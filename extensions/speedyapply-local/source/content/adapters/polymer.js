@@ -1,90 +1,40 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runSinglePage } from "../shared/single-page.js";
+import { profileFields } from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsWaitForConfirmation,
-  jobsUploadResume,
-  jobsWaitForCssNodes,
-} from "../shared/dom-controls.js";
-import { jobsFormatFullName } from "../shared/profile-format.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { jobsUploadResume } from "../shared/dom-controls.js";
 // The Polymer form runs as one page pipeline: declared Profile facts, then
 // the rules, AI for remaining required answers, review and navigation.
-async function polymerRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  ctx: context,
-}) {
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.polymer.root).then(
-    async ([form]) => {
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [`//div[@id='apply']//form//textarea`, `preceding-sibling::div`],
-      ]);
-      await polymerTrackApplication(
-        setMessage,
-        Boolean(autofillSettings.saveApplications),
-      );
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.polymer.submit,
-        fill: () => polymerFillApplication(profile),
-      });
-    },
-  );
+function polymerRunApplication(options) {
+  return runSinglePage(options, {
+    manualControls: [
+      [`//div[@id='apply']//form//textarea`, `preceding-sibling::div`],
+    ],
+    track: polymerTrackApplication,
+    fill: polymerFillApplication,
+  });
 }
 async function polymerFillApplication(profile) {
+  const person = profileFields(profile);
   const address = profile.addressData;
   await JobsFormPipeline.bind([
-    {
-      name: "name",
-      find: `#inputName`,
-      answer: jobsFormatFullName(profile.nameData),
-    },
-    {
-      name: "email",
-      find: `#inputEmailaddress`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone",
-      find: `#inputPhonenumber`,
-      answer: profile.contactData.phoneNumber,
-    },
+    person.fullName(`#inputName`),
+    person.email(`#inputEmailaddress`),
+    person.phone(`#inputPhonenumber`),
     {
       name: "location",
       find: `#inputLocation`,
       answer: `${address.city}${address.state ? `, ${address.state}` : ``}, ${address.country}`,
     },
-    {
-      name: "linkedin",
-      find: `#inputLinkedInprofile`,
-      answer: profile.websiteData.linkedin,
-    },
-    {
-      name: "github",
-      find: `#inputGitHubprofile`,
-      answer: profile.websiteData.github,
-    },
-    {
-      name: "twitter",
-      find: `#inputTwitterprofile`,
-      answer: profile.websiteData.twitter,
-    },
+    person.linkedin(`#inputLinkedInprofile`),
+    person.github(`#inputGitHubprofile`),
+    person.twitter(`#inputTwitterprofile`),
   ]);
   profile.resumeData?.resumeBase64 &&
     jobsUploadResume(profile.resumeData, `#file`);
 }
-async function polymerTrackApplication(setMessage, record = true) {
+async function polymerTrackApplication(record = true) {
   const jobTitle = document.querySelector(`.title`)?.textContent || ``,
     website = /** @type {HTMLAnchorElement} */ (
       document.querySelector(`.header__website`)
@@ -99,14 +49,10 @@ async function polymerTrackApplication(setMessage, record = true) {
     companyLink = url.match(/(https:\/\/jobs\.polymer\.co\/[^/]+)/)?.[1] || ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("polymer").then(() => {
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyLink,
-    });
-    setMessage(null);
+  jobsWatchConfirmation("polymer", {
+    jobTitle,
+    jobLink,
+    companyLink,
   });
 }
 export {

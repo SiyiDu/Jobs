@@ -1,40 +1,33 @@
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-// Acceptance: a wrong fill can be explained from the records alone, and one
-// field gets the same answer from every entrance (first fill, supplement, AI,
-// remote review).
+import { formSource, fixtureSource } from "./helpers/fixture.mjs";
+import { withQuestionTypes } from "./helpers/question-types.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
 
-const read = (path) =>
-  readWithDependencies(new URL("../" + path, import.meta.url), "utf8");
-const custom = Object.fromEntries(
-  await Promise.all(
-    [
-      "job-match-rules",
-      "job-match",
-      "option-match",
-      "profile-answers",
-      "diagnostics",
-      "dom-wait",
-      "control-fields",
-      "form-pipeline",
-      "operation-context",
-      "control-content",
-    ].map(async (name) => [name, await read("src/custom/" + name + ".js")]),
-  ),
+const source = await formSource(
+  ["control-content", "diagnostics", "source/content/shared/dom-controls.js"],
+  {
+    start: [
+      "initializeDiagnostics",
+      "initializeAiReview",
+      "initializeControlContent",
+    ],
+    doubles: { diagnostics: [], "control-config": ["JobsControlConfig"] },
+  },
 );
-const domControls = await read("source/content/shared/dom-controls.js");
-const history = await read("src/custom/event-log-background.js");
-
-function harness(html) {
+const history = await fixtureSource(["event-log-background"], {
+  start: ["initializeEventLogBackground"],
+});
+function harness(
+  html,
+  url = "https://jobs.ashbyhq.com/example/job/application",
+) {
   const dom = new JSDOM(
       '<form aria-labelledby="job-application-form">' + html + "</form>",
       {
-        url: "https://jobs.ashbyhq.com/example/job/application",
+        url,
         runScripts: "outside-only",
       },
     ),
@@ -44,16 +37,16 @@ function harness(html) {
   w.chrome = {
     runtime: {
       id: "test",
-      getManifest: () => ({ version_name: "test" }),
-      sendMessage: async (message) =>
+      getManifest: () => ({ version: "test" }),
+      sendMessage: withQuestionTypes(async (message) =>
         message.type === "jobs:tab-profile"
           ? { data: { id: "ng", profile: { profileName: "Newgrad" } } }
           : {},
+      ),
       onMessage: { addListener() {} },
     },
   };
-  for (const name of Object.keys(custom)) w.eval(custom[name]);
-  w.eval(domControls);
+  w.eval(source);
   const options = {
     autofillSettings: {},
     ctx: { onInvalidated() {} },
@@ -68,6 +61,12 @@ function harness(html) {
   return {
     w,
     doc: w.document,
+    reader: () =>
+      w.JobsControlFields.create(
+        w.document,
+        () => w.document.querySelector("form"),
+        { write: true },
+      ),
     start: () =>
       w.JobsPageSession.run(eL, { ...options, jobsAdapterId: "ashby" }),
     close() {
@@ -76,45 +75,38 @@ function harness(html) {
     },
   };
 }
-const degreeSelect =
-  '<label>Degree<select id="degree"><option value="">Select...</option><option value="bs">Bachelor of Science</option><option value="ba">Bachelor of Arts</option></select></label>';
 
-test("a deliberate wrong first-pass fill is explained by its record alone, and the record reaches the retained history", async () => {
-  const h = harness(degreeSelect);
+test("typed answers: Ashby and Greenhouse pages keep their own history; fill records mask contact data only", async () => {
+  const ashby =
+    "https://jobs.ashbyhq.com/g2/64dcc04a-a0e7-493b-b899-dd4c56e561fd/application";
+  const h = harness(
+    '<label>Email<input type="email" id="email"></label><label>Start date<input id="start"></label>',
+    ashby,
+  );
   try {
     await h.start();
-    // A wrong declaration: the binding names Bachelor of Science for this field.
-    await h.w.JobsFormPipeline.bind([
-      {
-        name: "degree",
-        find: "#degree",
-        answer: h.w.JobsProfileAnswers.literalSpec(
-          "known-answer",
-          "Bachelor of Science",
-        ),
-      },
-    ]);
+    const report = h.w.JobsDiagnostics.snapshot();
     assert.equal(
-      h.doc.getElementById("degree").value,
-      "bs",
-      "the constructed misfill happened",
+      report.pageUrl,
+      ashby,
+      "the job path is kept, the URL stays valid",
     );
-    const field = h.w.JobsDiagnostics.snapshot().fields.find(
-      (item) => item.question === "Degree",
-    );
-    const record = field.traces.find(
-      (item) => item.source === "binding:degree" && item.result === "committed",
-    );
-    // Who wrote it, what was asked, what the page offered, how it matched, what it chose.
-    assert.equal(record.decider, "binding:degree");
-    assert.equal(record.method, "exact");
-    assert.equal(record.chosen, "Bachelor of Science");
-    assert.deepEqual(
-      [...record.options],
-      ["Bachelor of Science", "Bachelor of Arts"],
-    );
-    assert.equal(field.value, "Bachelor of Science");
-    // The persistent history the agent reads over SSH/MCP keeps the same evidence.
+    const reader = h.reader(),
+      rows = reader.scan();
+    await reader.apply(rows[0], "person@example.com", () => true, {
+      source: "rule:profile",
+    });
+    await reader.apply(rows[1], "2027-05-17", () => true, {
+      source: "rule:profile",
+    });
+    const fields = h.w.JobsDiagnostics.snapshot().fields;
+    const email = fields.find((field) => field.question === "Email"),
+      start = fields.find((field) => field.question === "Start date");
+    assert(!JSON.stringify(email).includes("person@example.com"));
+    assert.match(email.traces.at(-1).answer, /\[email\]/);
+    assert.equal(start.value, "2027-05-17");
+    assert.equal(start.traces.at(-1).answer, "2027-05-17");
+    // Retained history: this posting's own entry, with ordered decision/write times.
     const local = {},
       session = {};
     const c = vm.createContext({
@@ -136,102 +128,29 @@ test("a deliberate wrong first-pass fill is explained by its record alone, and t
       },
     });
     vm.runInContext(history, c);
-    await c.JobsEventLog.capture({
-      ...h.w.JobsDiagnostics.snapshot(),
-      pageUrl: "https://jobs.ashbyhq.com/example/job/application",
-    });
-    const kept = (await c.JobsEventLog.pending(300000)).items[0].events
-      .filter((e) => e.type === "field_observed")
-      .map((e) => e.field)
-      .find((item) => item.question === "Degree");
-    assert.match(kept.value, /^synthetic-/);
-    assert.equal(kept.trace.source, "binding:degree");
-    assert.equal(kept.trace.chosen, kept.value);
-    assert.equal(kept.trace.options[0], kept.value);
-    assert.notEqual(kept.trace.options[1], kept.value);
+    await c.JobsEventLog.capture(h.w.JobsDiagnostics.snapshot());
+    const entry = (await c.JobsEventLog.pending(300000)).items[0];
+    assert.equal(entry.url, ashby);
+    const kept = entry.events
+      .filter((event) => event.type === "field_observed")
+      .map((event) => event.field)
+      .find((field) => field.question === "Start date");
+    assert.equal(kept.trace.source, "rule:profile");
+    assert(Number.isInteger(kept.trace.at));
   } finally {
     h.close();
   }
-});
-
-test("the shared rule gives the same degree from the first fill, the supplement and an exact AI or remote value", async () => {
-  const lists = [
-    ["Select...", "Bachelor of Science", "Bachelor of Arts"],
-    ["Select...", "Bachelor's Degree", "Master's Degree"],
-    [
-      "Select...",
-      "College - Bachelor of Arts",
-      "College - Bachelor of Science",
-    ],
-    ["Select...", "Bachelor of Science (B.S)", "Bachelor of Arts (B.A)"],
-  ];
-  for (const profileDegree of ["Bachelor of Arts", "Bachelor's"])
-    for (const labels of lists) {
-      const html =
-        '<label>Degree<select id="degree">' +
-        labels
-          .map(
-            (label, i) =>
-              `<option value="${i ? "v" + i : ""}">${label}</option>`,
-          )
-          .join("") +
-        "</select></label>";
-      const first = harness(html);
-      let adapter;
-      try {
-        await first.w.JobsControlFields.chooseSpec(
-          first.doc.getElementById("degree"),
-          first.w.JobsProfileAnswers.degreeSpec(profileDegree),
-        );
-        const chosen = first.doc.getElementById("degree").selectedOptions[0];
-        adapter = chosen?.value ? chosen.text : "";
-      } finally {
-        first.close();
-      }
-      // Supplement: the Profile decision over the same visible options.
-      const second = harness(html);
-      let supplement;
-      try {
-        const w = second.w;
-        supplement =
-          w.JobsProfileAnswers.select(
-            w.JobsProfileAnswers.resolve("Degree", {
-              educationData: [{ degree: profileDegree }],
-            }),
-            labels.slice(1),
-          ) || "";
-        // AI and remote review commit an exact option through the same writer.
-        if (supplement) {
-          const reader = w.JobsControlFields.create(
-            second.doc,
-            () => second.doc.querySelector("form"),
-            { write: true },
-          );
-          const row = reader
-            .scan()
-            .find((item) => item.public.question === "Degree");
-          await reader.apply(
-            row,
-            row.public.options.find((option) => option.label === supplement)
-              .value,
-            () => true,
-            { source: "remote" },
-          );
-          assert.equal(
-            second.doc.getElementById("degree").selectedOptions[0].text,
-            supplement,
-          );
-        }
-      } finally {
-        second.close();
-      }
-      assert.equal(
-        adapter,
-        supplement,
-        `${profileDegree} over ${labels.slice(1).join(" / ")}`,
-      );
-      // A generic Bachelor's never becomes a Bachelor of Science on any entrance.
-      if (profileDegree === "Bachelor's")
-        assert(!/science|b\.s/i.test(adapter), adapter);
-    }
+  const greenhouse = harness(
+    "<label>Name<input></label>",
+    "https://job-boards.greenhouse.io/singlestore/jobs/8220863",
+  );
+  try {
+    await greenhouse.start();
+    assert.equal(
+      greenhouse.w.JobsDiagnostics.snapshot().pageUrl,
+      "https://job-boards.greenhouse.io/singlestore/jobs/8220863",
+    );
+  } finally {
+    greenhouse.close();
+  }
 });

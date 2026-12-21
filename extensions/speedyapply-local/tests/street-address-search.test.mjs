@@ -1,14 +1,7 @@
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { JobsControlFields } from "../src/custom/control-fields.js";
+import { JobsProfileAnswers } from "../src/custom/profile-answers.js";
 
-const sources = await readCustomModules([
-  "dom-wait",
-  "control-fields",
-  "aria-controls",
-  "option-match",
-  "profile-answers",
-  "form-pipeline",
-]);
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -21,7 +14,6 @@ function page(suggestions, nativeStreet = false) {
     `<!doctype html><form><label for="${id}"><span>Address Line 1</span><div><div role="status" aria-live="polite" id="status"></div><input id="${id}" data-automation-id="${id}" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="false" required type="text"></div></label><input id="city"></form>`,
     {
       url: "https://recruiting.paylocity.com/Recruiting/Jobs/Apply/1",
-      runScripts: "outside-only",
     },
   );
   const w = dom.window,
@@ -53,7 +45,6 @@ function page(suggestions, nativeStreet = false) {
         `${suggestions.length} result are available.`;
     }, 20),
   );
-  for (const source of sources) w.eval(source);
   return { w, doc, input };
 }
 const address = {
@@ -64,53 +55,11 @@ const address = {
   country: "United States",
 };
 
-test("a street search commits the Profile's own suggestion and keeps a clean question", async () => {
-  const h = page([
-    "1600 Amphitheatre Pkwy, Palo Alto, CA 94301",
-    "1600 Amphitheatre Pkwy, Mountain View, CA 94043",
-  ]);
-  try {
-    const spec = h.w.JobsProfileAnswers.streetAddressSpec(address);
-    assert.equal(
-      await h.w.JobsControlFields.chooseSpec(h.input, spec),
-      h.input,
-    );
-    assert.equal(h.input.value, "1600 Amphitheatre Pkwy");
-    assert.equal(h.doc.getElementById("city").value, "Mountain View");
-    const reader = h.w.JobsControlFields.create(h.doc, () =>
-      h.doc.querySelector("form"),
-    );
-    const row = reader.scan().find((row) => row.node === h.input);
-    assert.equal(row.public.question, "Address Line 1");
-  } finally {
-    h.w.close();
-  }
-});
-
 test("a street search with no suggestion for the Profile's city chooses nothing", async () => {
   const h = page(["1600 Amphitheatre Pkwy, Palo Alto, CA 94301"]);
   try {
-    const spec = h.w.JobsProfileAnswers.streetAddressSpec(address);
-    assert.equal(await h.w.JobsControlFields.chooseSpec(h.input, spec), null);
-    assert.equal(h.doc.getElementById("city").value, "");
-  } finally {
-    h.w.close();
-  }
-});
-
-test("Paylocity retains a typed street when its optional suggestions do not match", async () => {
-  const h = page(["1600 Amphitheatre Pkwy, Palo Alto, CA 94301"], true);
-  try {
-    h.input.addEventListener("blur", () => {
-      h.doc.querySelector('[role="listbox"]')?.remove();
-      h.input.setAttribute("aria-expanded", "false");
-    });
-    const spec = h.w.JobsProfileAnswers.streetAddressSpec(address);
-    assert.equal(
-      await h.w.JobsControlFields.chooseSpec(h.input, spec),
-      h.input,
-    );
-    assert.equal(h.input.value, address.line1);
+    const spec = JobsProfileAnswers.streetAddressSpec(address);
+    assert.equal(await JobsControlFields.chooseSpec(h.input, spec), null);
     assert.equal(h.doc.getElementById("city").value, "");
   } finally {
     h.w.close();

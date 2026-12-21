@@ -1,26 +1,18 @@
-import { readWithDependencies } from "./runtime-source.mjs";
+import { formSource } from "./fixture.mjs";
 import { JSDOM } from "jsdom";
-const root = new URL("../../", import.meta.url);
-const read = (path) => readWithDependencies(new URL(path, root), "utf8");
-const sources = await Promise.all(
-  [
-    "src/custom/dom-wait.js",
-    "src/custom/option-match.js",
-    "src/custom/profile-answers.js",
-    "src/custom/control-fields.js",
-    "src/custom/form-pipeline.js",
-    "src/custom/ashby-controls.js",
-    "src/custom/legacy-select-controls.js",
-    "src/custom/tag-controls.js",
-    "source/content/shared/dom-controls.js",
-    "source/content/shared/answer-helpers.js",
-    "source/content/shared/profile-format.js",
-  ].map(read),
-);
+const pageSource = await formSource([
+  "tag-controls",
+  "retained-form-errors",
+  "aria-controls",
+  "legacy-select-controls",
+  "source/content/shared/dom-controls.js",
+  "source/content/shared/answer-helpers.js",
+  "source/content/shared/profile-format.js",
+]);
 
 // The real controls, pipeline and shared page helpers in a fixture page.
 export function installLegacyFixtureLibraries(window) {
-  for (const source of sources) window.eval(source);
+  window.eval(pageSource);
 }
 
 const hosts = {

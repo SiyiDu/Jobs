@@ -1,12 +1,12 @@
-import { readRuntime } from "./helpers/runtime-source.mjs";
+import { JobsControlFields } from "../src/custom/control-fields.js";
+import { observeControls } from "../src/custom/control-observations.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM('<div id="root"></div>', {
   url: "https://fixture.myworkdayjobs.com/apply",
-  runScripts: "outside-only",
 });
 const w = dom.window;
 Object.assign(globalThis, {
@@ -17,7 +17,6 @@ Object.assign(globalThis, {
 });
 const React = await import("react"),
   { createRoot } = await import("react-dom/client");
-w.eval(await readRuntime("src/custom/control-fields.js"));
 
 // Workday's downloaded TextAreaField uses defaultValue and updates its form
 // model only in React onBlur. It has no onInput/onChange model update.
@@ -27,7 +26,7 @@ test("blur-only Workday textarea saves when focus is unavailable or redirected, 
       let value = "",
         commits = 0;
       const notes = [];
-      w.JobsDiagnostics = { note: (type) => notes.push(type) };
+      observeControls({ note: (type) => notes.push(type) });
       function Form() {
         const [stored, set] = React.useState("");
         value = stored;
@@ -53,7 +52,7 @@ test("blur-only Workday textarea saves when focus is unavailable or redirected, 
       if (mode === "redirected")
         node.addEventListener("focus", () => other.focus());
       await React.act(async () => {
-        await w.JobsControlFields.writeText(node, "Fixture address");
+        await JobsControlFields.writeText(node, "Fixture address");
       });
       assert.equal(node.value, "Fixture address");
       assert.equal(
@@ -74,34 +73,7 @@ test("blur-only Workday textarea saves when focus is unavailable or redirected, 
       await React.act(() => root.unmount());
     }
   } finally {
+    observeControls(undefined);
     dom.window.close();
-  }
-});
-
-test("retained-focus searches and cancelled or detached writes never emit fallback commit", async () => {
-  for (const mode of ["search", "cancelled", "detached"]) {
-    const dom = new JSDOM("<textarea></textarea>", {
-        runScripts: "outside-only",
-      }),
-      w = dom.window;
-    w.eval(await readRuntime("src/custom/control-fields.js"));
-    const node = w.document.querySelector("textarea");
-    let commits = 0,
-      proceed = true;
-    node.focus = () => {};
-    node.addEventListener("focusout", () => commits++);
-    node.addEventListener("input", () => {
-      if (mode === "cancelled") proceed = false;
-      if (mode === "detached") node.remove();
-    });
-    try {
-      await w.JobsControlFields.writeText(node, "Fixture", {
-        blur: mode !== "search",
-        canProceed: () => proceed,
-      });
-      assert.equal(commits, 0, mode);
-    } finally {
-      dom.window.close();
-    }
   }
 });

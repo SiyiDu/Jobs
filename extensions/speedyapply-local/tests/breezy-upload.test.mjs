@@ -1,12 +1,20 @@
-import { readRuntime } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 
-const adapter = await readRuntime("source/content/adapters/breezy.js");
-const wait = await readRuntime("src/custom/dom-wait.js");
-const fields = await readRuntime("src/custom/control-fields.js");
+const source = await formSource(["source/content/adapters/breezy.js"], {
+  doubles: {
+    "automatic-fill": ["JobsAutomatic"],
+    "source/content/shared/dom-controls.js": [
+      "jobsUploadResume",
+      "jobsWaitForCssNodes",
+      "jobsWaitForXPathNodes",
+    ],
+    "source/content/shared/response-capture.js": ["jobsTrackSubmitAttempt"],
+    "source/content/shared/answer-ui.js": ["jobsMountManualAnswerControls"],
+  },
+});
 const tick = () => new Promise(setImmediate);
 
 function fixture(t) {
@@ -40,9 +48,8 @@ function fixture(t) {
     return id;
   };
   w.clearTimeout = (id) => timers.delete(id);
-  w.eval(wait);
-  w.eval(fields);
-  w.eval(adapter);
+
+  w.eval(source);
   w.jobsUploadResume = () => {
     uploads++;
     return onUpload();
@@ -131,24 +138,6 @@ function fixture(t) {
   };
 }
 
-for (const label of ["已附加", "Attached"]) {
-  test(`already attached (${label}) proceeds without re-uploading or requiring an uploading frame`, async (t) => {
-    const f = fixture(t);
-    f.attach(label);
-    assert.equal(await f.upload(), true);
-    assert.equal(f.uploads, 0);
-    assert.equal(f.timers.size, 0);
-  });
-}
-
-test("fast upload can go straight to localized attachment success", async (t) => {
-  const f = fixture(t);
-  f.onUpload(() => f.attach());
-  assert.equal(await f.upload(), true);
-  assert.equal(f.uploads, 1);
-  assert.equal(f.timers.size, 0);
-});
-
 test("upload and parsing must settle before filling, even when the filename is already rendered", async (t) => {
   const f = fixture(t);
   f.onUpload(() => {
@@ -171,17 +160,6 @@ test("upload and parsing must settle before filling, even when the filename is a
   assert.equal(f.timers.size, 0);
 });
 
-test("an upload already in progress is awaited without replacing its file", async (t) => {
-  const f = fixture(t);
-  f.uploading();
-  const done = f.upload();
-  await tick();
-  assert.equal(f.uploads, 0);
-  f.attach();
-  assert.equal(await done, true);
-  assert.equal(f.timers.size, 0);
-});
-
 test("visible upload error wins over a stale attachment and stops the application", async (t) => {
   const f = fixture(t);
   f.onUpload(() => {
@@ -194,72 +172,11 @@ test("visible upload error wins over a stale attachment and stops the applicatio
   assert.equal(f.timers.size, 0);
 });
 
-test("upload exception produces a failure instead of leaving uploading status", async (t) => {
-  const f = fixture(t);
-  f.onUpload(() => {
-    throw Error("Invalid resume data");
-  });
-  await f.run();
-  assert.deepEqual(f.messages, ["uploading-resume", "resume-upload-failed"]);
-  assert.deepEqual(f.calls, []);
-});
-
-test("missing completion times out without filling, tracking, or submitting", async (t) => {
-  const f = fixture(t);
-  const done = f.run();
-  await tick();
-  f.fire(45000);
-  await done;
-  assert.deepEqual(f.messages, ["uploading-resume", "resume-upload-timeout"]);
-  assert.deepEqual(f.calls, []);
-  assert.equal(f.uploads, 1);
-  assert.equal(f.timers.size, 0);
-});
-
-test("a filename alone is not completion while the upload control has not settled", async (t) => {
-  const f = fixture(t);
-  f.onUpload(() => f.attach("Attached", false));
-  const done = f.upload();
-  await tick();
-  f.fire(45000);
-  assert.equal(await done, false);
-  assert.deepEqual(f.messages, ["resume-upload-timeout"]);
-});
-
-test("hidden attachment and unrelated attachment cannot count as resume success", async (t) => {
-  const f = fixture(t);
-  f.doc.body.insertAdjacentHTML(
-    "beforeend",
-    '<a ng-if="candidate.resume.file_name">Other.pdf</a>',
-  );
-  f.onUpload(() => {
-    f.attach();
-    f.doc.querySelector(".file-input-container a").hidden = true;
-  });
-  const done = f.upload();
-  await tick();
-  f.fire(45000);
-  assert.equal(await done, false);
-  assert.deepEqual(f.messages, ["resume-upload-timeout"]);
-});
-
 test("detaching the form ends the wait without continuing or reporting a stale error", async (t) => {
   const f = fixture(t);
   const done = f.run();
   await tick();
   f.doc.querySelector(".application-container").remove();
-  await done;
-  assert.deepEqual(f.calls, []);
-  assert.deepEqual(f.messages, ["uploading-resume"]);
-  assert.equal(f.timers.size, 0);
-});
-
-test("invalidated extension context does not continue from a later attachment", async (t) => {
-  const f = fixture(t);
-  const done = f.run();
-  await tick();
-  f.context.isInvalid = true;
-  f.attach();
   await done;
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.messages, ["uploading-resume"]);

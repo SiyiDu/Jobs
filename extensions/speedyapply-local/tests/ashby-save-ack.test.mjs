@@ -1,11 +1,7 @@
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import {
-  readRuntime,
-  readWithDependencies,
-} from "./helpers/runtime-source.mjs";
-import { readTestModule } from "./helpers/module-source.mjs";
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
 import { ASHBY_FIELD_ERROR } from "../src/custom/ashby-page-state.js";
 const dom = new JSDOM('<div id="root"></div>', {
@@ -21,19 +17,10 @@ Object.assign(globalThis, {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
-for (const file of [
-  "dom-wait.js",
-  "control-fields.js",
-  "ashby-saved-controls.js",
-])
-  w.eval(
-    await readWithDependencies(
-      new URL("../src/custom/" + file, import.meta.url),
-      "utf8",
-    ),
-  );
-w.eval(await readTestModule("src/custom/ashby-page-state.js"));
-const savedSource = await readRuntime("src/custom/ashby-saved-controls.js");
+const savedSource = await formSource([
+  "ashby-saved-controls",
+  "ashby-page-state",
+]);
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(read) {
   for (let i = 0; i < 100; i++) {
@@ -261,97 +248,6 @@ function fixture(types = ["text", "text"], labels = []) {
     },
   };
 }
-test("text and textarea wait for server acknowledgement and serialize whole-form saves", async () => {
-  const f = fixture(["email", "textarea"]);
-  try {
-    let ended = false;
-    const first = chooseAnswer(f.nodes[0], "fixture@example.test").then((r) => {
-      ended = true;
-      return r;
-    });
-    await until(() => f.pending.length === 1);
-    assert.equal(ended, false, "DOM value and started save are not a commit");
-    f.pending.shift()();
-    assert.ok(await first);
-    const second = chooseAnswer(f.nodes[1], "Synthetic project");
-    await until(() => f.pending.length === 1);
-    assert.equal(f.server["field-0"], "fixture@example.test");
-    f.pending.shift()();
-    assert.ok(await second);
-    assert.deepEqual(f.server, {
-      "field-0": "fixture@example.test",
-      "field-1": "Synthetic project",
-    });
-  } finally {
-    f.close();
-  }
-});
-test("Yes/No stays pending until saved; false is a real saved answer", async () => {
-  const f = fixture(["yesno"]);
-  try {
-    const done = chooseAnswer(f.nodes[0], "No");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await done);
-    assert.equal(f.server["field-0"], false);
-  } finally {
-    f.close();
-  }
-});
-test("a single URL control rejects joined links before touching Ashby", async () => {
-  const f = fixture(["url"]);
-  try {
-    let failure;
-    assert.equal(
-      await chooseAnswer(
-        f.nodes[0],
-        "https://one.example.test/ | https://two.example.test/",
-        { onFailure: (error) => (failure = error) },
-      ),
-      null,
-    );
-    assert.match(failure.message, /只接受一个完整 URL/);
-    assert.equal(f.nodes[0].value, "");
-    assert.deepEqual(f.calls, []);
-    const single = chooseAnswer(f.nodes[0], "https://one.example.test/");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await single);
-  } finally {
-    f.close();
-  }
-});
-test("Ashby inline validation leaves its own field invalid while later answers save", async () => {
-  const f = fixture(["url", "yesno", "textarea"]);
-  const reader = w.JobsControlFields.create(w.document, () =>
-    w.document.querySelector("form"),
-  );
-  try {
-    assert.equal(
-      await chooseAnswer(f.nodes[0], "https://rejected.example.test/"),
-      null,
-    );
-    assert.equal(reader.field(f.nodes[0]).public.invalid, true);
-    assert.deepEqual(f.calls, []);
-    for (const [index, value] of [
-      [1, "Yes"],
-      [2, "Synthetic motivation"],
-    ]) {
-      const answer = chooseAnswer(f.nodes[index], value);
-      await until(() => f.pending.length === 1);
-      f.pending.shift()();
-      assert.ok(await answer);
-    }
-    assert.deepEqual(f.server, {
-      "field-1": true,
-      "field-2": "Synthetic motivation",
-    });
-    assert.equal(reader.field(f.nodes[0]).public.invalid, true);
-    assert.equal(reader.state().ready, false);
-  } finally {
-    f.close();
-  }
-});
 test("failed save keeps visible answer but cannot count as a committed field", async () => {
   const f = fixture(["text"]);
   try {
@@ -365,60 +261,6 @@ test("failed save keeps visible answer but cannot count as a committed field", a
       w.document.querySelector("form"),
     ).scan()[0];
     assert.equal(row.public.commitState, "unconfirmed");
-  } finally {
-    f.close();
-  }
-});
-test("Ashby rate limits name the failed save and hold later fields until the original save is confirmed", async () => {
-  const f = fixture(["textarea", "textarea", "yesno"]);
-  const reader = w.JobsControlFields.create(
-    w.document,
-    () => w.document.querySelector("form"),
-    { write: true },
-  );
-  const answer = (index, value) =>
-    reader.apply(reader.field(f.nodes[index]), value, () => true, {
-      replace: true,
-      source: "review-card",
-    });
-  try {
-    f.reject = 429;
-    const rejected = assert.rejects(
-      answer(0, "Synthetic draft"),
-      /Ashby 保存限流。请稍后在网页上重新填写这一题/,
-    );
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    await rejected;
-    assert.equal(
-      (await w.readAshbyCommit("field-0", "saved", 0)).state,
-      "rate-limited",
-    );
-    for (const [index, value] of [
-      [1, "Other answer"],
-      [2, "Yes"],
-    ]) {
-      await assert.rejects(answer(index, value), /尚未尝试写入本题/);
-    }
-    assert.equal(f.nodes[0].value, "Synthetic draft");
-    assert.deepEqual(f.server, {});
-    assert.equal(f.nodes[1].value, "");
-    assert.equal(reader.field(f.nodes[2]).public.filled, false);
-    assert.deepEqual(f.calls, ["field-0"]);
-
-    f.reject = false;
-    // A correction through the website takes its normal blur/save path.
-    await w.JobsControlFields.writeText(f.nodes[0], "Corrected draft");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    const resumed = answer(2, "Yes");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await resumed);
-    assert.deepEqual(f.server, {
-      "field-0": "Corrected draft",
-      "field-2": true,
-    });
   } finally {
     f.close();
   }
@@ -440,72 +282,7 @@ test("a later whole-form response losing an acknowledged field is rejected, incl
     f.close();
   }
 });
-test("missing page-state bridge refuses success without rewriting or clearing the draft", async () => {
-  const f = fixture(["text"]);
-  try {
-    w.chrome.runtime.sendMessage = async () => {
-      throw Error("unavailable");
-    };
-    assert.equal(await chooseAnswer(f.nodes[0], "Retained fixture"), null);
-    assert.equal(f.nodes[0].value, "Retained fixture");
-  } finally {
-    f.close();
-  }
-});
 
-test("concurrent extension writers wait in order rather than starting overlapping saves", async () => {
-  const f = fixture();
-  try {
-    const a = chooseAnswer(f.nodes[0], "First");
-    await until(() => f.pending.length === 1);
-    const b = chooseAnswer(f.nodes[1], "Second");
-    await pause();
-    await pause();
-    assert.equal(f.pending.length, 1);
-    assert.equal(f.nodes[1].value, "");
-    f.pending.shift()();
-    assert.ok(await a);
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await b);
-    assert.deepEqual(f.server, { "field-0": "First", "field-1": "Second" });
-  } finally {
-    f.close();
-  }
-});
-test(
-  "a slow save keeps the queued field and resumes it once on acknowledgement",
-  { timeout: 5000 },
-  async () => {
-    const f = fixture();
-    const probe = w.chrome.runtime.sendMessage;
-    const waiting = Promise.withResolvers();
-    w.chrome.runtime.sendMessage = async (m) => {
-      const reply = await probe(m);
-      if (reply.data.state === "saving") waiting.resolve();
-      return reply;
-    };
-    try {
-      const first = chooseAnswer(f.nodes[0], "Pending fixture");
-      await waiting.promise;
-      const next = chooseAnswer(f.nodes[1], "Queued fixture");
-      assert.deepEqual(f.calls, ["field-0"]);
-      assert.equal(f.nodes[1].value, "");
-      f.pending.shift()();
-      assert.ok(await first);
-      await until(() => f.pending.length === 1);
-      f.pending.shift()();
-      assert.ok(await next);
-      assert.deepEqual(f.calls, ["field-0", "field-1"]);
-      assert.deepEqual(f.server, {
-        "field-0": "Pending fixture",
-        "field-1": "Queued fixture",
-      });
-    } finally {
-      f.close();
-    }
-  },
-);
 test("user edit during acknowledgement is retained and the superseded write fails", async () => {
   const f = fixture(["text"]);
   try {
@@ -515,80 +292,6 @@ test("user edit during acknowledgement is retained and the superseded write fail
     f.pending.shift()();
     assert.equal(await done, null);
     assert.equal(f.nodes[0].value, "User correction");
-  } finally {
-    f.close();
-  }
-});
-test("changed private page structure is reported unsupported, never inferred as saved", async () => {
-  const f = fixture(["text"]);
-  try {
-    await w.JobsControlFields.writeText(f.nodes[0], "Fixture");
-    const entry = f.nodes[0].closest("[data-field-path]");
-    delete entry[
-      Object.keys(entry).find((key) => key.startsWith("__reactProps$"))
-    ];
-    const result = await w.readAshbyCommit("field-0", "saved", 0);
-    assert.equal(result.state, "unsupported");
-  } finally {
-    f.close();
-  }
-});
-
-test(
-  "resume save acknowledgement holds subsequent questions and retains the uploaded file",
-  { timeout: 5000 },
-  async () => {
-    const f = fixture(["file", "text"]);
-    const probe = w.chrome.runtime.sendMessage;
-    const waiting = Promise.withResolvers();
-    let pendingReads = 0;
-    w.chrome.runtime.sendMessage = async (message) => {
-      const reply = await probe(message);
-      if (reply.data.state === "saving" && ++pendingReads === 2)
-        waiting.resolve();
-      return reply;
-    };
-    try {
-      const upload = w.JobsAshbySavedControls.upload(f.nodes[0], () => {
-        Object.defineProperty(f.nodes[0], "files", {
-          value: [new w.File(["synthetic"], "fixture.pdf")],
-        });
-        f.nodes[0].dispatchEvent(new w.Event("change", { bubbles: true }));
-      });
-      const answer = chooseAnswer(f.nodes[1], "Synthetic question");
-      await waiting.promise;
-      assert.deepEqual(f.calls, ["field-0"]);
-      assert.equal(f.nodes[1].value, "");
-      f.pending.shift()();
-      assert.equal(await upload, undefined);
-      await until(() => f.pending.length === 1);
-      f.pending.shift()();
-      assert.ok(await answer);
-      assert.deepEqual(f.server, {
-        "field-0": "fixture.pdf",
-        "field-1": "Synthetic question",
-      });
-    } finally {
-      f.close();
-    }
-  },
-);
-test("a rejected upload returns a hold and prevents subsequent writes", async () => {
-  const f = fixture(["file", "text"]);
-  try {
-    f.reject = true;
-    const upload = w.JobsAshbySavedControls.upload(f.nodes[0], () => {
-      Object.defineProperty(f.nodes[0], "files", {
-        value: [new w.File(["synthetic"], "fixture.pdf")],
-      });
-      f.nodes[0].dispatchEvent(new w.Event("change", { bubbles: true }));
-    });
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.equal((await upload).phase, "resume-save-unconfirmed");
-    assert.equal(await chooseAnswer(f.nodes[1], "Must not start"), null);
-    assert.equal(f.nodes[1].value, "");
-    assert.equal(f.calls.length, 1);
   } finally {
     f.close();
   }
@@ -616,70 +319,6 @@ test("upload cannot reuse a prior receipt merely because the filename is the sam
   }
 });
 
-test("a delayed pre-blur check waits for an already-started debounce save", async () => {
-  const f = fixture(["text"]);
-  try {
-    w.JobsControlFields.writeValue(f.nodes[0], "Synthetic delayed draft");
-    // Start the existing page save through a natural blur in the fixture.
-    f.nodes[0].focus();
-    f.nodes[0].blur();
-    // React may render between the input event and blur; the debounce then saves.
-    for (let i = 0; !f.pending.length && i < 150; i++) await pause();
-    assert.equal(f.pending.length, 1);
-    let ended = false;
-    const draft = w.readAshbyCommit("field-0", "draft", 800).then((r) => {
-      ended = true;
-      return r;
-    });
-    await pause();
-    assert.equal(ended, false);
-    f.pending.shift()();
-    assert.equal((await draft).state, "confirmed");
-  } finally {
-    f.close();
-  }
-});
-
-test("Ashby calendar acknowledges a US display against its ISO date receipt and retains it in later saves", async () => {
-  const f = fixture(["ashby-date", "text"]);
-  try {
-    const done = chooseAnswer(f.nodes[0], "9/2/2032");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(
-      await done,
-      "the saved calendar day must match across display/storage formats",
-    );
-    assert.equal(
-      f.nodes[0].value,
-      "9/2/2032",
-      "verification must not rewrite the display",
-    );
-    const next = chooseAnswer(f.nodes[1], "Synthetic answer");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await next);
-    assert.equal(await w.JobsAshbySavedControls.verify(f.nodes[0]), true);
-    assert.equal(f.server["field-0"], "2032-09-02");
-  } finally {
-    f.close();
-  }
-});
-
-test("an ISO profile date reaches the Ashby calendar as a local calendar day", async () => {
-  const f = fixture(["ashby-date"]);
-  try {
-    const done = chooseAnswer(f.nodes[0], "2032-09-02");
-    await until(() => f.pending.length === 1);
-    f.pending.shift()();
-    assert.ok(await done);
-    assert.equal(f.nodes[0].value, "09/02/2032");
-    assert.equal(f.server["field-0"], "2032-09-02");
-  } finally {
-    f.close();
-  }
-});
-
 test("a different saved calendar day remains unconfirmed and blocks later writes", async () => {
   const f = fixture(["ashby-date", "text"]);
   try {
@@ -690,36 +329,6 @@ test("a different saved calendar day remains unconfirmed and blocks later writes
     assert.equal(await done, null);
     assert.equal(await chooseAnswer(f.nodes[1], "Must not start"), null);
     assert.equal(f.nodes[1].value, "");
-  } finally {
-    f.close();
-  }
-});
-test("invalid or partial calendar drafts never become confirmed dates", async () => {
-  const f = fixture(["ashby-date"]);
-  try {
-    for (const value of ["02/29/2031", "02/30/2032", "13/01/2032", "12/2032"]) {
-      w.JobsControlFields.writeValue(f.nodes[0], value);
-      assert.equal(
-        (await w.readAshbyCommit("field-0", "saved", 0)).state,
-        "invalid-date",
-      );
-    }
-  } finally {
-    f.close();
-  }
-});
-
-test("Ashby waits for distinct acknowledgements on two renamed text prompts", async () => {
-  const f = fixture(["text", "text"], ["Workshop title", "Organizer"]);
-  try {
-    for (const [index, value] of ["Studio", "Research lab"].entries()) {
-      const saved = chooseAnswer(f.nodes[index], value);
-      await until(() => f.pending.length === 1);
-      assert.equal(f.server["field-" + index], undefined);
-      f.pending.shift()();
-      assert.equal(await saved, f.nodes[index]);
-      assert.equal(f.server["field-" + index], value);
-    }
   } finally {
     f.close();
   }

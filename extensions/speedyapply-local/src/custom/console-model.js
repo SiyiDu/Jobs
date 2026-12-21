@@ -1,31 +1,119 @@
-import { pendingReviewItem } from "./completion-issues.js";
+import {
+  pendingReviewItem,
+  completionIssueLabel,
+} from "./completion-issues.js";
 // Ordering and progress for the answer console. Pure functions over the
 // worker's tab snapshot; the page documents stay the only source of answers.
-import { statusGroup, statusLabels, waitingGroups } from "./status-catalog.js";
+import { statusGroup, statusLabels } from "./status-catalog.js";
 
-// A page with answers to confirm here leads the "needs you" group.
 export const hasReview = (row) => !!(row.review?.data || row.reviewPending);
 
-/** @returns {"error"|"attention"|"ready"|"working"|"submitted"|"idle"} */
+// The queue orders human attention only. Keep the actual page status for controls.
 export function pageGroup(row) {
-  return hasReview(row) ? "attention" : statusGroup(row.status?.phase || "");
+  const status = statusGroup(row.status?.phase || "");
+  return status !== "submitted" && hasReview(row) ? "attention" : status;
 }
 
 export const groupLabels = statusLabels;
-const rank = {
-  error: 1,
-  attention: 2,
-  ready: 3,
-  working: 4,
-  idle: 5,
-  submitted: 6,
+export const queueLabels = {
+  quick: "快速处理",
+  working: "处理中",
+  agent: "AI 接管中",
+  check: "需要排查",
+  deferred: "已搁置",
+  idle: "未开始",
+  submitted: "已提交",
 };
-const pageRank = (row) => (hasReview(row) ? 0 : rank[pageGroup(row)]);
+const priority = Object.keys(queueLabels);
+const checkPhases = new Set([
+  "unsupported-fields",
+  "review-unconfirmed",
+  "form-error",
+  "page-save-unconfirmed",
+  "resume-save-unconfirmed",
+  "submission-unconfirmed",
+  "job-unavailable",
+  "entry-unavailable",
+  "entry-opened",
+  "profile-unavailable",
+  "sign-in-failed",
+  "sign-in-denied",
+  "sign-in-attempted",
+  "registration-attempted",
+  "mail-query-error",
+  "mail-error",
+  "mail-auth",
+  "mail-timeout",
+  "mail-account",
+]);
+
+// The sidebar reads status-only snapshots. Never copy review text or answers into them.
+export function issueHint(blockers) {
+  const issue =
+    Array.isArray(blockers) &&
+    blockers.find(
+      (item) =>
+        [
+          "unsupported_control",
+          "control_failure",
+          "not_committed",
+          "value_lost",
+          "page_unconfirmed",
+          "write_error",
+          "readiness_timeout",
+        ].includes(item?.why) ||
+        ["unconfirmed", "unreadable"].includes(item?.reason),
+    );
+  return issue ? completionIssueLabel(issue) || "控件需要检查" : "";
+}
+
+export function reviewSummary(data) {
+  return {
+    count: data.items.filter(pendingReviewItem).length,
+    issue: issueHint(data.blockers),
+  };
+}
+
+export function queueGroup(row) {
+  const group = pageGroup(row);
+  if (group === "submitted") return group;
+  // Ownership is independent of autofill progress and the person's deferred flag.
+  if (row.operator === "agent" || row.operator === "page-tool") return "agent";
+  if (row.deferred) return "deferred";
+  if (group === "idle" || group === "working") return group;
+  if (
+    group === "error" ||
+    statusGroup(row.status?.phase) === "error" ||
+    checkPhases.has(row.status?.phase) ||
+    row.issue ||
+    issueHint(row.review?.data?.blockers)
+  )
+    return "check";
+  return "quick";
+}
+
+function quickRank(row) {
+  if (hasReview(row)) return 2 + (row.pendingCount ?? pendingItems(row).length);
+  if (row.status?.phase === "ready-submit") return 0;
+  return pageGroup(row) === "ready" ? 1 : 100;
+}
 
 export function orderPages(rows) {
-  return [...rows].sort(
-    (a, b) =>
-      pageRank(a) - pageRank(b) || a.windowId - b.windowId || a.index - b.index,
+  return [...rows].sort((a, b) => {
+    const left = queueGroup(a),
+      right = queueGroup(b);
+    return (
+      priority.indexOf(left) - priority.indexOf(right) ||
+      (left === "quick" ? quickRank(a) - quickRank(b) : 0) ||
+      a.windowId - b.windowId ||
+      a.index - b.index
+    );
+  });
+}
+
+export function nextQuickPage(rows, current) {
+  return orderPages(rows).find(
+    (row) => row.tabId !== current && queueGroup(row) === "quick",
   );
 }
 
@@ -45,22 +133,14 @@ export function nextQuestion(row, currentId) {
 }
 
 export function consoleSummary(rows) {
-  const counts = {
-    pages: 0,
-    questions: 0,
-    error: 0,
-    attention: 0,
-    ready: 0,
-    submitted: 0,
-    working: 0,
-    total: rows.length,
-  };
+  const counts = { quick: 0, check: 0, questions: 0 };
   for (const row of rows) {
-    const group = pageGroup(row);
-    if (hasReview(row)) {
-      counts.pages++;
-      counts.questions += pendingItems(row).length;
-    } else if (group in counts) counts[group]++;
+    const group = queueGroup(row);
+    if (group === "check") counts.check++;
+    if (group === "quick") {
+      counts.quick++;
+      counts.questions += row.pendingCount ?? pendingItems(row).length;
+    }
   }
   return counts;
 }
@@ -110,15 +190,4 @@ export function filterOptions(options, query) {
     const label = String(option.label).toLowerCase();
     return words.every((word) => label.includes(word));
   });
-}
-
-// After a refresh keep the person on the same page when it still needs
-// them; otherwise move to the first page that does.
-export function choosePage(rows, selected) {
-  const ordered = orderPages(rows);
-  const current = ordered.find((row) => row.tabId === selected);
-  if (current && waitingGroups.includes(pageGroup(current)))
-    return current.tabId;
-  const next = ordered.find(hasReview);
-  return next?.tabId ?? current?.tabId ?? ordered[0]?.tabId ?? null;
 }

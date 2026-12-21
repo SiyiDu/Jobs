@@ -4,6 +4,16 @@ import { normalizeOptions } from "./option-catalog.js";
 import { calendarDate } from "./calendar-date.js";
 import { fieldSemantics } from "./field-input-type.js";
 import { letterLabel } from "./application-documents.js";
+const freeTextKinds = new Set([
+  "text",
+  "textarea",
+  "contenteditable",
+  "email",
+  "tel",
+  "url",
+  "number",
+  "search",
+]);
 const empty = (value) =>
   value === "" || value == null || (Array.isArray(value) && !value.length);
 // Some ATSs mark a required question only with a class on its title
@@ -115,9 +125,15 @@ export function fieldRow(node, field, ctx, scope, sectionLabel, identityScope) {
   const normalizedOptions = normalizeOptions(options);
   options = normalizedOptions.options;
   supported = supported && normalizedOptions.supported;
-  // Do not expose or fill account secrets/verification codes just because
-  // a site renders them as ordinary text instead of password inputs.
+  // Editable comboboxes can expose typed text through a nested input.
+  const readsFreeText =
+    freeTextKinds.has(kind) ||
+    (kind === "combobox" &&
+      group.some((member) =>
+        member.matches('input:read-write, textarea:read-write, [contenteditable="true"]'),
+      ));
   if (
+    readsFreeText &&
     /password|passcode|one.?time|verification code|social security|\bssn\b|credit card/i.test(
       label + " " + node.name + " " + node.autocomplete,
     )
@@ -140,15 +156,24 @@ export function fieldRow(node, field, ctx, scope, sectionLabel, identityScope) {
   const invalid = invalidField(node, field, siteState, options);
   // Declared optional blanks are not missing answers: a rule may fill
   // them, but they never trigger supplemental AI.
+  const readable = details
+    ? completionReadable
+    : completionReadable || writable || !!owner;
+  const requiredKnown =
+    required ||
+    typeof siteState?.required === "boolean" ||
+    (details
+      ? details.requiredKnown === true || !!siteTitle
+      : readable ||
+        node.matches("input,textarea,select") ||
+        node.hasAttribute("aria-required"));
   const skipSupplement =
     (platform.optionalSupplement === false ||
       siteState?.optionalSupplement === false ||
       facts?.optionalSupplement === false) &&
+    requiredKnown &&
     !required &&
     !invalid;
-  const readable = details
-    ? completionReadable
-    : completionReadable || writable || !!owner;
   const optionalSurvey = !!platform.optionalSurvey?.(node, ctx);
   // Which education entry a field belongs to is page structure (its
   // section); the rule layer uses it to pick that entry's facts.
@@ -180,14 +205,7 @@ export function fieldRow(node, field, ctx, scope, sectionLabel, identityScope) {
     ...(node.dataset?.jobsTopic ? { topicHint: node.dataset.jobsTopic } : {}),
     ...(optionalSurvey ? { optionalSurvey: true } : {}),
     ...(Number.isInteger(educationIndex) ? { educationIndex } : {}),
-    requiredKnown:
-      required ||
-      typeof siteState?.required === "boolean" ||
-      (details
-        ? details.requiredKnown === true || !!siteTitle
-        : readable ||
-          node.matches("input,textarea,select") ||
-          node.hasAttribute("aria-required")),
+    requiredKnown,
     component:
       details?.component || (parts ? "segmented-date" : owner?.name || kind),
     ...((details || facts)?.commitState === "unconfirmed"
@@ -227,7 +245,10 @@ export function completion(field) {
   if (field.invalid) return "invalid";
   if (field.commitState === "unconfirmed") return "unconfirmed";
   if (field.required && !field.filled) return "required-empty";
-  if (field.requiredKnown === false) return "unknown-requiredness";
+  // Requiredness only matters for blanks. Keep ambiguous display text
+  // from unsupported widgets out of the confirmed-answer path.
+  if (field.requiredKnown === false && (!field.filled || !field.supported))
+    return "unknown-requiredness";
   if (!field.required && !field.filled) return "optional-empty";
   if (field.capabilities?.read === false) return "unreadable";
   if (

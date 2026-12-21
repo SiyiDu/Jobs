@@ -1,8 +1,15 @@
 import {
+  platformStructure,
+  avatureWizardField,
+} from "../../src/custom/platform-structure.js";
+import {
   avatureFolderPage,
   avaturePipelinePage,
   avaturePipelineRegisterLink,
   avatureLoginForm,
+  siemensRequisition,
+  siemensSoftwareLink,
+  siemensSoftwarePosting,
 } from "../../src/custom/avature-site.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
 import { jobsBindLifecycle } from "./shared/dom-controls.js";
@@ -14,16 +21,23 @@ import {
 import {
   greenhouseEpicPosting,
   greenhouseStandaloneRoot,
-  greenhouseHostedRoot,
+  ixlApplyLink,
+  ixlCareerPage,
+  ixlForm,
 } from "../../src/custom/greenhouse-hosted-form.js";
 import {
   avatureCareerApplyLink,
+  avatureCareerMethods,
   avatureCareerPosting,
 } from "../../src/custom/receipt-sites.js";
 import { icimsCareerApplyLink } from "../../src/custom/icims-entry.js";
+import { qualcommApplyPage } from "../../src/custom/eightfold-site.js";
 import {
+  ns2CareerPage,
   successFactorsApply,
   successFactorsEmail,
+  successFactorsHostedApply,
+  successFactorsHostedPosting,
   successFactorsMenu,
   successFactorsPosting,
 } from "../../src/custom/successfactors-entry.js";
@@ -50,7 +64,10 @@ import { jazzhrRunApplication } from "./adapters/jazzhr.js";
 import { jobviteRunApplication } from "./adapters/jobvite.js";
 import { leverRunApplication } from "./adapters/lever.js";
 import { oracleRunApplication } from "./adapters/oracle.js";
-import { oracleJobRoute } from "../../src/custom/oracle-site.js";
+import {
+  oracleApplyNotice,
+  oracleJobRoute,
+} from "../../src/custom/oracle-site.js";
 import { paylocityRunApplication } from "./adapters/paylocity.js";
 import {
   radancyPosting,
@@ -74,11 +91,24 @@ import { ultiproRunApplication } from "./adapters/ultipro.js";
 import { workableRunApplication } from "./adapters/workable.js";
 import { workdayRunApplication } from "./adapters/workday.js";
 
+// Selecting the device method expands the file branch. Changing the file
+// alone can update the filename while leaving its Continue button hidden.
+const avatureResumeMethod = {
+  trigger: "#methodButton--file.uploadResumeTriggerFile",
+  input: '#manualRegisterMethodsForm input#resumeFile[type="file"]',
+  alternate: "#manualRegisterMethodsForm #uploadPasteResume",
+  next: 'button#uploadFileResume[type="submit"]',
+};
+
 const avaturePipelineChooser = {
   test: (url) =>
     avaturePipelinePage(url)?.step === "jobapplication" &&
     !!document.querySelector(avatureLoginForm),
 };
+
+// External applications can have a standalone action beside the position title.
+const eightfoldTitleAction =
+  '#pcsx #main-content h2[class*="position-title-"] ~ div > button[class*="action-"]';
 
 const icimsCareerApply = {
   find: "a#link-apply[href]",
@@ -95,6 +125,8 @@ const icimsCareerPage = {
     ),
 };
 
+const dayforceEntryForm = platformStructure.dayforce.root + ",#loginForm";
+
 function jobsRunAdapter({ id, script, entry = undefined }, options) {
   // Waits and watchers the adapter starts end with its page session, so a
   // paused or restarted application leaves nothing behind that writes later.
@@ -108,28 +140,59 @@ function jobsRunAdapter({ id, script, entry = undefined }, options) {
   // The route owns its protocol identity; JavaScript names are only for debugging.
   return JobsPageSession.run(script, { ...options, jobsAdapterId: id });
 }
+// Entry stages describe actions. Register terminal notices in availability-rules.js
+// so JobsAvailability can issue the receipt used by automatic closing.
+/** @typedef {{manualPhase?: import("../../src/custom/status-catalog.js").ManualEntryPhase, continuation?: EntryStage, alternate?: EntryStage, [key: string]: unknown}} EntryStage */
+/** @satisfies {Array<{entry?: EntryStage, [key: string]: unknown}>} */
 var jobsAdapterRoutes = [
   {
     id: "avature",
     script: avatureRunApplication,
-    selector: "form.tpt_wizard .WizardFieldInput",
+    selector: avatureWizardField,
     inlineReceipt: true,
     entry: {
       page: { test: avatureCareerPosting },
+      // The branded listing opens another posting, which claims its own
+      // ApplicationMethods link on the next document.
+      preliminary: {
+        page: { test: (url) => !!siemensSoftwarePosting(url) },
+        followLink: true,
+        requisition: siemensRequisition,
+        steps: [
+          {
+            find: "a.direct-action-btn[href]",
+            name: "Apply Now",
+            match: (link) =>
+              siemensSoftwareLink(location.href, link.href) &&
+              !!siemensRequisition(document),
+            // Follow the claimed Jobsyn URL in this tab without invoking a popup.
+            navigate: (link) => siemensSoftwareLink(location.href, link.href),
+          },
+        ],
+      },
       followLink: true,
       steps: [
         {
-          find: 'a.job-apply[href],a[href*="/ApplicationMethods?" i]',
-          // Hosted jobId portals publish an ordinary same-site chooser URL.
+          find: 'a.job-apply[href],a[href*="/ApplicationMethods?" i],a[href*="/Login?" i]',
+          // Hosted jobId portals publish same-site chooser or login links.
           navigate: (anchor) =>
             new URL(anchor.href).searchParams.has("jobId") &&
             anchor.origin === location.origin,
           match: (anchor) => avatureCareerApplyLink(location.href, anchor.href),
         },
       ],
+      alternate: {
+        page: { test: avatureCareerMethods },
+        action: "continue-entry",
+        resumeMethod: avatureResumeMethod,
+        form: avatureWizardField,
+        manualPhase: "choose-application-method",
+        steps: [],
+      },
       continuation: {
         page: avaturePipelineChooser,
-        form: "form.tpt_wizard",
+        resumeMethod: avatureResumeMethod,
+        form: platformStructure.avature.root,
         action: "continue-entry",
         manualPhase: "choose-application-method",
         steps: [
@@ -157,6 +220,8 @@ var jobsAdapterRoutes = [
     pattern: {
       test: (url) =>
         avatureCareerPosting(url) ||
+        !!siemensSoftwarePosting(url) ||
+        !!avatureCareerMethods(url) ||
         avaturePipelineChooser.test(url) ||
         avatureFolderPage(url)?.step === "applicationmethods",
     },
@@ -166,7 +231,7 @@ var jobsAdapterRoutes = [
     script: workdayRunApplication,
     entry: {
       page: /^https?:\/\/[^/?#]+\.(?:myworkdayjobs|myworkdaysite)\.com\/(?![^?#]*\/apply(?:[/?#]|$))[^?#]*\/job\/[^?#]+(?:[?#].*)?$/,
-      form: '[data-automation-id="applyFlowPage"],[data-automation-id="ApplyFlowPage"]',
+      form: platformStructure.workday.root,
       steps: [
         'a[data-automation-id="adventureButton"]',
         'a[data-automation-id="applyManually"]',
@@ -182,7 +247,16 @@ var jobsAdapterRoutes = [
     observeReceipt: greenhouseObserveConfirmation,
     entry: {
       page: { test: greenhouseEpicPosting },
-      form: greenhouseHostedRoot,
+      alternate: {
+        page: { test: ixlCareerPage },
+        steps: [
+          {
+            find: "#job-description-mount-point a.job-description-apply-cta[href]",
+            match: (link) => ixlApplyLink(location.href, link.href),
+          },
+        ],
+      },
+      form: platformStructure.greenhouse.hostedRoot,
       frame: 'iframe[src*=".greenhouse.io/embed/job_app"]',
       steps: [
         'span.ue-onclick-wrap[role="button"] > button.applyNowButton[type="button"]',
@@ -191,7 +265,9 @@ var jobsAdapterRoutes = [
     pattern: {
       test: (url) =>
         /^https?:\/\/(job-boards|boards)\.(eu\.)?greenhouse\.io\//.test(url) ||
-        greenhouseEpicPosting(url),
+        greenhouseEpicPosting(url) ||
+        ixlCareerPage(url) ||
+        (ixlCareerPage(url, true) && !!document.querySelector(ixlForm)),
     },
   },
   {
@@ -199,7 +275,7 @@ var jobsAdapterRoutes = [
     script: leverRunApplication,
     entry: {
       page: /^https?:\/\/jobs(?:\.[a-z]+)?\.lever\.co\/[^/?#]+\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: "#application-form",
+      form: platformStructure.lever.root,
       steps: ['a[data-qa="show-page-apply"]'],
     },
     pattern:
@@ -210,10 +286,12 @@ var jobsAdapterRoutes = [
     script: successfactorsRunApplication,
     // Career Site Builder can use an employer domain. Click the site's
     // Apply control so its JavaScript can start the candidate workflow.
+    // Some branded layouts mark the Apply link instead of the job title.
     selector:
-      'html:has(.jobDisplayShell #job-title, .jobDisplayShell [data-careersite-propertyid="title"]) script[src*="/platform/js/j2w/min/j2w.apply.min.js"]',
+      'html:has(.jobDisplayShell :is(#job-title, [data-careersite-propertyid="title"], a.dialogApplyBtn[href^="/talentcommunity/apply/"])) script[src*="/platform/js/j2w/min/j2w.apply.min.js"]',
     entry: {
       page: successFactorsPosting,
+      retryPosting: true,
       waitForLoad: true,
       steps: [
         {
@@ -235,10 +313,19 @@ var jobsAdapterRoutes = [
         },
         manualPhase: "application-email",
       },
+      alternate: {
+        page: successFactorsHostedPosting,
+        waitForLoad: true,
+        steps: [successFactorsHostedApply],
+      },
     },
-    pattern: RegExp(
-      `^https?://(?:[^/?#]*\\.)?(?:successfactors|sapsf)\\.(?:com|eu)/.*`,
-    ),
+    pattern: {
+      test: (url) =>
+        /^https?:\/\/(?:[^/?#]*\.)?(?:successfactors|sapsf)\.(?:com|eu)\//.test(
+          url,
+        ) ||
+        (URL.canParse(url) && ns2CareerPage(new URL(url))),
+    },
   },
   {
     id: "icims",
@@ -286,7 +373,10 @@ var jobsAdapterRoutes = [
     script: ripplingRunApplication,
     entry: {
       page: /^https:\/\/ats\.rippling\.com\/[^/?#]+\/jobs\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: "main#main-content form,form#job-application-form",
+      form:
+        platformStructure.rippling.modernRoot +
+        "," +
+        platformStructure.rippling.root,
       steps: ['button[data-testid="Apply now"]'],
     },
     pattern: RegExp(
@@ -298,7 +388,7 @@ var jobsAdapterRoutes = [
     script: breezyRunApplication,
     entry: {
       page: /^https:\/\/[^/?#]+\.breezy\.hr\/p\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: ".application-container",
+      form: platformStructure.breezy.root,
       steps: ['a[href$="/apply"]'],
     },
     pattern: RegExp(`^https://[^/]*\\.breezy\\.hr/p/[a-z0-9-]+`),
@@ -315,7 +405,7 @@ var jobsAdapterRoutes = [
     script: ashbyRunApplication,
     entry: {
       page: /^https:\/\/jobs\.ashbyhq\.com\/[^/?#]+\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: '[aria-labelledby="job-application-form"]',
+      form: platformStructure.ashby.root,
       steps: [{ find: 'button,[role="button"]', name: "Apply for this Job" }],
     },
     pattern: RegExp(`^https://jobs\\.ashbyhq\\.com/.*`),
@@ -338,7 +428,7 @@ var jobsAdapterRoutes = [
     script: paylocityRunApplication,
     entry: {
       page: /^https:\/\/recruiting\.paylocity\.com\/Recruiting\/Jobs\/Details\/\d+\/?(?:[?#].*)?$/i,
-      form: "#pcty-wr-apply-info",
+      form: platformStructure.paylocity.infoRoot,
       steps: ['a[href*="/Recruiting/Jobs/Apply/"]'],
     },
     pattern: RegExp(
@@ -390,7 +480,8 @@ var jobsAdapterRoutes = [
       /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/[^?#]+\/social\/?(?:[?#].*)?$/,
     entry: {
       page: /^https:\/\/(?:www\.)?comeet\.co(?:m)?\/jobs\/[^/?#]+\/[^/?#]+\/[^/?#]+\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: 'form#applyForm,iframe[title="Job Application form"]',
+      form:
+        platformStructure.comeet.root + ',iframe[title="Job Application form"]',
       steps: ['button#showApplyForm[data-qa="applyButton"]'],
     },
     // Only a hosted posting or its embedded application owns a form flow.
@@ -403,7 +494,7 @@ var jobsAdapterRoutes = [
     script: gustoRunApplication,
     entry: {
       page: /^https:\/\/jobs\.gusto\.com\/postings\/[^/?#]+\/?(?:[?#].*)?$/,
-      form: "form#job-applicant-form",
+      form: platformStructure.gusto.root,
       steps: ['a[href$="/applicants/new"]'],
     },
     pattern:
@@ -448,6 +539,15 @@ var jobsAdapterRoutes = [
         {
           find: 'ukg-button[data-automation="apply-now-button"]',
           shadow: 'button[part="native"]',
+          // UKG binds Apply to the React host before the first paint. A
+          // background tab can keep the shell and its shadow buttons unrendered.
+          backgroundHost: (host) =>
+            host.matches(
+              "ukg-ignite-shell:not(.hydrated) #opportunityDetailView react-ko-es6-bridge > ukg-button:not(.hydrated)",
+            ) &&
+            !host.closest(
+              '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]',
+            ),
         },
       ],
     },
@@ -500,13 +600,22 @@ var jobsAdapterRoutes = [
       page: /^https:\/\/[^/?#]+\/careers\/job\/\d+\/?(?:[?#].*)?$/,
       form: "#apply-form-container form",
       steps: [
-        'a[href*="/careers/apply?pid="],#EFSmartApplyContainer button[data-test-id="apply-button"]',
+        {
+          find: `a[href*="/careers/apply?pid="],#EFSmartApplyContainer button[data-test-id="apply-button"],${eightfoldTitleAction}`,
+          match: (node) =>
+            !node.matches(eightfoldTitleAction) ||
+            /^(apply(?: now)?|立即申请|申请)$/i.test(node.textContent.trim()),
+        },
       ],
     },
-    pattern: RegExp(
-      `^https://[a-zA-Z0-9-]+\\.eightfold\\.ai/careers(?:/(?:job/\\d+|apply))?/?(\\?.*)?(#.*)?$`,
-    ),
-    selector: `#EFSmartApplyContainer,#pcsx a[href*="/careers/apply?pid="],#pcsx #apply-form-container,#pcsx #candidate-auth-v2-modal`,
+    pattern: {
+      test: (url) =>
+        qualcommApplyPage(url) ||
+        /^https:\/\/[a-zA-Z0-9-]+\.eightfold\.ai\/careers(?:\/(?:job\/\d+|apply))?\/?(?:[?#].*)?$/.test(
+          url,
+        ),
+    },
+    selector: `#EFSmartApplyContainer,#pcsx a[href*="/careers/apply?pid="],#pcsx #apply-form-container,#pcsx #candidate-auth-v2-modal,${eightfoldTitleAction}`,
   },
   {
     id: "seek",
@@ -516,6 +625,7 @@ var jobsAdapterRoutes = [
   {
     id: "bamboohr",
     script: bamboohrRunApplication,
+    inlineReceipt: true,
     entry: {
       page: /^https?:\/\/[^/?#]+\.bamboohr\.com\/careers\/\d+\/?(?:[?#].*)?$/,
       form: "form#job-application-form",
@@ -569,7 +679,7 @@ var jobsAdapterRoutes = [
     script: dayforceRunApplication,
     entry: {
       page: /^https?:\/\/[^/?#]+\.dayforcehcm\.com\/[^?#]*\/jobs\/\d+\/?(?:[?#].*)?$/,
-      form: '[test-id="manual-application-dayforce-jobs"],#loginForm',
+      form: dayforceEntryForm,
       steps: ['button[test-id="apply-button"]'],
       continuation: {
         page: {
@@ -582,7 +692,7 @@ var jobsAdapterRoutes = [
             );
           },
         },
-        form: '[test-id="manual-application-dayforce-jobs"],#loginForm,#registrationForm',
+        form: dayforceEntryForm + ",#registrationForm",
         steps: ['button[type="button"][test-id="apply-without-account"]'],
         action: "continue-entry",
         manualPhase: "choose-application-method",
@@ -602,7 +712,14 @@ var jobsAdapterRoutes = [
     entry: {
       page: { test: (url) => oracleJobRoute(url)?.applying === false },
       form: 'input[name="primary-email"]',
-      steps: [{ find: 'button,[role="button"]', name: "APPLY NOW" }],
+      steps: [
+        {
+          find: 'button,[role="button"]',
+          name: "APPLY NOW",
+          match: () => !jobsStepControl(oracleApplyNotice),
+        },
+        oracleApplyNotice,
+      ],
     },
     pattern: { test: (url) => !!oracleJobRoute(url) },
   },

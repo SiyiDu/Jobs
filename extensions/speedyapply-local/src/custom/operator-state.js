@@ -26,7 +26,19 @@ export function createOperatorState() {
 }
 
 export const JobsOperator = createOperatorState();
+// Automatic submission is person-only. An explicit, revision-checked Submit
+// command is scoped to its own operator epoch and never authorizes a later step.
+export function permitsSubmit(owner, epoch, commandEpoch = undefined) {
+  return (
+    !!epoch &&
+    owner.epoch === epoch &&
+    (commandEpoch === undefined
+      ? owner.mode === "person"
+      : owner.mode === "agent" && commandEpoch === epoch)
+  );
+}
 export async function connectOperator() {
+  const initial = JobsOperator.read().epoch;
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (
       message?.type !== "jobs:operator-changed" ||
@@ -41,7 +53,9 @@ export async function connectOperator() {
     const result = await chrome.runtime.sendMessage({
       type: "jobs:operator-read",
     });
-    if (result?.state) JobsOperator.update(result.state);
+    // A newer broadcast may have arrived while the initial request was in flight.
+    if (result?.state && JobsOperator.read().epoch === initial)
+      JobsOperator.update(result.state);
   } catch {
     /* Unknown ownership disables learning, never form filling. */
   }

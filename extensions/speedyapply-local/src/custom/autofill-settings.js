@@ -27,3 +27,20 @@ export function navigationAction(settings, step) {
 export function navigationStep(settings, step) {
   return { action: navigationAction(settings, step), stopBefore: step };
 }
+
+// A missing footer is worth waiting for only if the person has enabled
+// the expected action. Dynamic forms can lead to either action.
+export function pendingNavigation(settings, expected = undefined) {
+  return {
+    action: "fill",
+    stopBefore: expected,
+    target: undefined,
+    pendingNavigation: (expected ? [expected] : ["next", "submit"]).some(
+      (step) => navigationAction(settings, step) !== "fill",
+    ),
+  };
+}
+
+export function manualSubmitSettings(settings) {
+  return { ...settings, autoSubmit: false };
+}

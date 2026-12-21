@@ -2,12 +2,17 @@ import {
   jobsPdfFileFromBase64,
   uploadPdf,
 } from "../../../src/custom/pdf-upload.js";
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import {
+  navigationStep,
+  pendingNavigation,
+} from "../../../src/custom/autofill-settings.js";
 import {
   fillAccountConsent,
   reviewAccountConsents,
 } from "../../../src/custom/account-consent.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { awaitUpload } from "../../../src/custom/upload-completion.js";
+import { controlVisibility } from "../../../src/custom/control-visibility.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
@@ -177,32 +182,25 @@ function autofilled(node) {
 }
 // A step's navigation for its run: its Next button when the step has one,
 // otherwise the final submit; each only when the person's settings allow it.
-export function jobsFormNavigation(platform, root, settings) {
+// When the site names a wizard stage, a button from a later stage must not
+// authorize navigation until that stage runs its own pipeline.
+export function jobsFormNavigation(
+  platform,
+  root,
+  settings,
+  expected = undefined,
+) {
   const resolveNavigation = () => {
     const { step, target } =
       JobsPlatformConfig.formStep(document, platform, root) || {};
-    return {
-      action: navigationAction(settings, step),
-      stopBefore: step,
-      target,
-    };
+    if (!step) return pendingNavigation(settings, expected);
+    if (expected && step !== expected)
+      return { action: "fill", stopBefore: expected, target: undefined };
+    return { ...navigationStep(settings, step), target };
   };
   return { ...resolveNavigation(), resolveNavigation };
 }
 
-function jobsStepNavigation(settings, next, submit) {
-  return document.querySelector(next)
-    ? {
-        action: navigationAction(settings, "next"),
-        stopBefore: `next`,
-        selector: next,
-      }
-    : {
-        action: navigationAction(settings, "submit"),
-        stopBefore: `submit`,
-        selector: submit,
-      };
-}
 function jobsWatchCssPresence(selector, onPresent, excludedIds, onAbsent) {
   let present = false;
   const checkPresence = () => {
@@ -347,6 +345,67 @@ function jobsUploadResumeValue(resume, input) {
     jobsPdfFileFromBase64(resume.resumeBase64, resume.fileName),
   );
 }
+// Keep user-selected files. A different filename is a reason to review the
+// application, never permission to overwrite the attachment.
+/** @param {(visible: (node: Element) => boolean) => string | null} [readAttachment] */
+async function jobsEnsureResume(resume, input, canProceed, readAttachment) {
+  if (!input || !resume?.resumeBase64) return;
+  const review = { hold: "Review the resume attachment", manualReview: true };
+  const selected = input.files?.length;
+  const name = resume.fileName;
+  if (selected && (selected !== 1 || input.files[0].name !== name))
+    return review;
+  const scope = input.closest("form") || input.ownerDocument;
+  const { visible } = controlVisibility(input.ownerDocument);
+  // Remember the boundaries of the resume picker, including when the site
+  // replaces it with the saved file. Never use a neighboring letter's name.
+  const containers = [];
+  for (let part = input.parentElement; part; part = part.parentElement) {
+    if (part.querySelectorAll('input[type="file"]').length > 1) break;
+    containers.push(part);
+    if (part === scope || part.matches('[role="region"],fieldset')) break;
+  }
+  const receipt = () => {
+    const owner = containers.findLast((part) => part.isConnected);
+    if (!owner || owner.querySelectorAll('input[type="file"]').length > 1)
+      return null;
+    if (
+      [
+        ...owner.querySelectorAll(
+          "progress,[role=progressbar],[aria-busy=true]",
+        ),
+      ].some(visible)
+    )
+      return null;
+    if (readAttachment) return readAttachment(visible);
+    const saved = [
+      ...owner.querySelectorAll("button,a,span,li,div,p,[data-filename]"),
+    ].find(
+      (item) =>
+        (item.getAttribute("data-filename") === name ||
+          [...item.childNodes].some(
+            (child) =>
+              child.nodeType === 3 && child.textContent.trim() === name,
+          )) &&
+        visible(item),
+    );
+    return saved ? name : null;
+  };
+  const existing = receipt();
+  if (existing) return existing === name ? undefined : review;
+  const result = await awaitUpload(
+    input,
+    () => (selected ? input : jobsUploadResume(resume, () => input)),
+    {
+      success: () => receipt() === name,
+      failure:
+        "input[type=file][data-ui=resume][aria-invalid=true],.attachment-upload-button--waiting input[aria-invalid=true]",
+    },
+    { canProceed, timeout: 15000 },
+  );
+  if (result?.hold) return { ...result, manualReview: true };
+  if (!result) return { hold: "Resume upload failed", manualReview: true };
+}
 function jobsDelay(milliseconds) {
   return owned(new Promise((resolve) => setTimeout(resolve, milliseconds)));
 }
@@ -387,7 +446,6 @@ export {
   jobsBindLifecycle,
   jobsWaitForCssNodes,
   jobsFillAccount,
-  jobsStepNavigation,
   jobsWatchCssPresence,
   jobsWaitForXPathRemoval,
   jobsWaitForXPathNodes,
@@ -400,6 +458,7 @@ export {
   jobsWaitAndClick,
   jobsWaitAndClickValue,
   jobsPdfFileFromBase64,
+  jobsEnsureResume,
   jobsUploadResume,
   jobsUploadResumeValue,
   jobsDelay,

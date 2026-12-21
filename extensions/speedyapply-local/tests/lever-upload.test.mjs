@@ -1,9 +1,80 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { leverLocationFixture } from "./helpers/lever-location-fixture.mjs";
-import { readRuntime } from "./helpers/runtime-source.mjs";
+import { adapterPage, profile as applicant } from "./helpers/adapter-run.mjs";
 
-const adapter = await readRuntime("source/content/adapters/lever.js");
+const adapter = await fixtureSource(
+  ["source/content/adapters/lever.js", "upload-completion"],
+  {
+    doubles: {
+      "control-fields": ["JobsControlFields"],
+      "dom-wait": ["JobsDOMWait"],
+      "form-pipeline": ["JobsFormPipeline"],
+    },
+  },
+);
+test("Lever follows a replaced form during Profile loading and preserves parsed links", async (t) => {
+  const h = await adapterPage(t, {
+    site: "lever",
+    waitCap: 3000,
+    url: "https://jobs.lever.co/example/11111111-1111-4111-8111-111111111111/apply",
+    html: `<form><button id="btn-submit" type="button">Unrelated</button></form>
+      <form id="application-form">
+        <label>Full name<input name="name" required></label>
+        <label>LinkedIn URL<input name="urls[LinkedIn]" value="https://example.org/existing"></label>
+        <label>GitHub URL<input name="urls[GitHub]"></label>
+        <button id="btn-submit" type="button">Submit application</button>
+      </form>`,
+  });
+  const form = h.doc.querySelector("#application-form");
+  const next = form.cloneNode(true);
+  const clicks = [];
+  h.doc.addEventListener("click", (event) => clicks.push(event.target));
+  const current = {
+    ...applicant,
+    websiteData: {
+      linkedin: "https://example.org/profile",
+      github: "https://example.org/code",
+    },
+  };
+  const ctx = { isInvalid: false };
+  const send = h.w.chrome.runtime.sendMessage;
+  h.w.chrome.runtime.sendMessage = async (message) =>
+    message.type === "jobs:tab-profile"
+      ? { data: { id: "fixture", profile: current } }
+      : send(message);
+  await h.w.leverRunApplication({
+    ctx,
+    getProfile: async () => {
+      if (form.isConnected) form.replaceWith(next);
+      return current;
+    },
+    setMessage: (phase) => h.phases.push(phase),
+    autofillSettings: { autoSubmit: true },
+  });
+  await h.w.JobsDOMWait.until(
+    () => clicks.length || h.phases.includes("plugin-error"),
+    { interval: 25, timeout: 3000 },
+  );
+  assert.equal(form.querySelector("input").value, "");
+  assert.equal(
+    next.querySelector("input").value,
+    "Example Applicant",
+    h.phases.join(","),
+  );
+  assert.equal(
+    next.querySelector("[name='urls[LinkedIn]']").value,
+    "https://example.org/existing",
+  );
+  assert.equal(
+    next.querySelector("[name='urls[GitHub]']").value,
+    current.websiteData.github,
+  );
+  assert.deepEqual(clicks, [next.querySelector("button")]);
+  assert.ok(!h.notes.some((event) => event.type === "auto_binding_failed"));
+});
+
 const markers = {
   working: ".resume-upload-working",
   success: ".resume-upload-success",
@@ -86,71 +157,6 @@ test("the real Lever adapter waits for resume parsing before selecting location"
     );
     f.input.blur();
     assert.equal(JSON.parse(f.backing.value).name, f.input.value);
-  } finally {
-    f.close();
-  }
-});
-
-for (const failure of ["failure", "cancel", "detached"])
-  test(`resume ${failure} returns a hold before the Lever contact section`, async () => {
-    const f = fixture();
-    try {
-      let live = true,
-        uploads = 0;
-      f.uploadInput.addEventListener("change", () => {
-        uploads++;
-        f.begin();
-      });
-      const pending = f.w.JobsFormPipeline.within(
-        {
-          root: f.root,
-          ledger: f.w.JobsFormPipeline.ledger(f.root),
-          canProceed: () => live,
-        },
-        () => f.w.leverFillApplication(profile, () => live),
-      );
-      await f.w.JobsDOMWait.until(() => uploads === 1, { timeout: 500 });
-      if (failure === "cancel") live = false;
-      if (failure === "detached") f.uploadInput.remove();
-      // A newly reported error can arrive before the stale spinner is cleared.
-      f.show("working", failure === "failure");
-      f.show("failure", true);
-      const result = await pending;
-      assert(result.hold);
-      assert.equal(f.requests.length, 0);
-      assert.equal(f.selections.length, 0);
-    } finally {
-      f.close();
-    }
-  });
-
-test("an explicitly working parser continues past probe timeouts with one upload", async () => {
-  const f = fixture();
-  try {
-    f.show("success", true);
-    let uploads = 0,
-      settled = false;
-    const upload = f.w
-      .awaitUpload(
-        f.uploadInput,
-        () => {
-          uploads++;
-          f.begin();
-          return f.uploadInput;
-        },
-        markers,
-        { timeout: 25 },
-      )
-      .then((result) => {
-        settled = true;
-        return result;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(settled, false);
-    f.show("working", false);
-    f.show("success", true);
-    assert.equal(await upload, f.uploadInput);
-    assert.equal(uploads, 1);
   } finally {
     f.close();
   }

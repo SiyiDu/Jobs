@@ -1,3 +1,6 @@
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
+import { profileFields, historyFields } from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
 import { awaitUpload } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
@@ -5,15 +8,12 @@ import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
   jobsClick,
   jobsFindXPath,
+  jobsFindAllXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
   jobsFormNavigation,
@@ -26,9 +26,9 @@ import {
 // parser prefills the form), declared Profile facts and history, then the
 // rules, AI for remaining required answers and review.
 async function freshteamRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.freshteam.rootXPath).then(
@@ -41,7 +41,6 @@ async function freshteamRunApplication({
         ],
       ]);
       await freshteamTrackApplication(
-        setMessage,
         Boolean(autofillSettings.saveApplications),
       );
       const root =
@@ -81,35 +80,18 @@ async function freshteamRunApplication({
   );
 }
 async function freshteamFillApplication(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   await section(`contact`, () =>
     JobsFormPipeline.bind([
-      {
-        name: "first-name",
-        find: `#applicant_lead_attributes\\[first_name\\]`,
-        answer: profile.nameData.firstName,
-      },
-      {
-        name: "last-name",
-        find: `#applicant_lead_attributes\\[last_name\\]`,
-        answer: profile.nameData.lastName,
-      },
-      {
-        name: "email",
-        find: `#applicant_lead_attributes\\[email\\]`,
-        answer: profile.contactData.email,
-      },
-      {
+      person.firstName(`#applicant_lead_attributes\\[first_name\\]`),
+      person.lastName(`#applicant_lead_attributes\\[last_name\\]`),
+      person.email(`#applicant_lead_attributes\\[email\\]`),
+      person.phone(`#applicant_lead_attributes\\[mobile\\]`, {
         name: "mobile",
-        find: `#applicant_lead_attributes\\[mobile\\]`,
-        answer: profile.contactData.phoneNumber,
-      },
-      {
-        name: "phone",
-        find: `#applicant_lead_attributes\\[phone\\]`,
-        answer: profile.contactData.phoneNumber,
-      },
+      }),
+      person.phone(`#applicant_lead_attributes\\[phone\\]`),
     ]),
   );
   await section(`websites`, () =>
@@ -121,19 +103,12 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
       `employer-group`,
       profile.jobData,
       (entry, group) => {
+        const recordFields = historyFields(entry);
         const field = (tag, name) =>
           `${group}//${tag}[@name='applicant[lead_attributes][positions_attributes][][${name}]']`;
         return [
-          {
-            name: "title",
-            find: field(`input`, `title`),
-            answer: entry.jobTitle,
-          },
-          {
-            name: "company",
-            find: field(`input`, `company`),
-            answer: entry.company,
-          },
+          recordFields.title(field(`input`, `title`)),
+          recordFields.company(field(`input`, `company`)),
           {
             name: "summary",
             find: field(`textarea`, `summary`),
@@ -153,11 +128,7 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
               ? undefined
               : jobsFormatHistoryDate(entry.endDate, `MMMM dd, yyyy`),
           },
-          {
-            name: "current",
-            find: field(`input`, `is_current`),
-            checked: entry.currentlyWorkHere === true ? true : undefined,
-          },
+          recordFields.current(field(`input`, `is_current`)),
         ];
       },
       canProceed,
@@ -169,17 +140,16 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
       `education-group`,
       profile.educationData,
       (entry, group) => {
+        const recordFields = historyFields(entry);
         const { attending, attendanceEnd } = educationHistory(entry);
         const field = (name) =>
           `${group}//input[@name='applicant[lead_attributes][qualifications_attributes][][${name}]']`;
         return [
-          { name: "degree", find: field(`degree`), answer: entry.degree },
-          {
+          recordFields.degree(field(`degree`)),
+          recordFields.major(field(`field_of_study`), {
             name: "field-of-study",
-            find: field(`field_of_study`),
-            answer: entry.fieldOfStudy,
-          },
-          { name: "school", find: field(`school_name`), answer: entry.school },
+          }),
+          recordFields.school(field(`school_name`)),
           {
             name: "start-date",
             find: field(`start_date`),
@@ -197,7 +167,7 @@ async function freshteamFillApplication(profile, canProceed = () => true) {
             find: field(`is_current`),
             checked: attending,
           },
-          { name: "grade", find: field(`grade`), answer: entry.gpa },
+          recordFields.gpa(field(`grade`), { name: "grade" }),
         ];
       },
       canProceed,
@@ -242,38 +212,29 @@ async function freshteamAddEntries(
   canProceed = () => true,
 ) {
   const add = `//button[contains(text(), '${button}')]`;
-  if (jobsFindXPath(add) === null) return;
-  for (
-    let index = 0;
-    index < entries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    const node = `(//div[contains(@class,'${group}')])[${index + 1}]`;
-    if (!jobsFindXPath(node)) {
-      jobsClick(add, true);
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(node), { timeout: 5000 }))
-      )
-        break;
-    }
-    await JobsFormPipeline.bind(bindings(entries[index], node));
-  }
+  const path = `//div[contains(@class, '${group}')]`;
+  const rows = () => jobsFindAllXPath(path);
+  if (!jobsFindXPath(add) && !rows().length) return;
+  return fillBoundHistoryRows({
+    entries,
+    rows,
+    canProceed,
+    add: () => JobsPageActions.click(jobsFindXPath(add)),
+    bindings: (entry, index) =>
+      bindings(entry, `(${path})[${index + 1}]`, index),
+  });
 }
-async function freshteamTrackApplication(setMessage, record = true) {
+async function freshteamTrackApplication(record = true) {
   const jobTitle = document.querySelector(`h1.brand-color`)?.textContent || ``,
     jobLink = window.location.href,
     companyLink =
       jobLink.match(/(https:\/\/[^.]+\.freshteam\.com\/jobs)/)?.[1] || ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("freshteam").then(() => {
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyLink,
-    });
-    setMessage(null);
+  jobsWatchConfirmation("freshteam", {
+    jobTitle,
+    jobLink,
+    companyLink,
   });
 }
 export {

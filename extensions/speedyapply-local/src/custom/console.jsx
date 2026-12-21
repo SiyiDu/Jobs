@@ -1,5 +1,8 @@
 import {
+  canFillNA,
   pendingReviewItem,
+  pendingScope,
+  answerProgress,
   confirmLabels,
   reviewAnswer,
 } from "./completion-issues.js";
@@ -29,7 +32,9 @@ import { draftSources } from "./draft-sources.js";
 import { calendarDate } from "./calendar-date.js";
 import {
   answerable,
-  choosePage,
+  queueGroup,
+  queueLabels,
+  nextQuickPage,
   consoleSummary,
   filterOptions,
   groupLabels,
@@ -45,6 +50,7 @@ import {
   pendingItems,
   reviewItems,
 } from "./console-model.js";
+import { QueueGroups, DeferButton } from "./panel-pages.jsx";
 import { statusColors } from "./status-catalog.js";
 import {
   completionIssueLabel,
@@ -60,7 +66,7 @@ const sourceColors = {
   提交前核对的草稿: "warning",
 };
 // A confirmation that submits answers only a pointer click on its button.
-const pointerOnly = "提交只能用鼠标点击「确认并提交」。";
+const pointerOnly = "手动提交请点击「确认并提交」。";
 const optionLabel = (label) => ({ Yes: "是", No: "否" })[label] || label;
 const same = (a, b) => a === b || (a != null && String(a) === String(b));
 const itemKey = (row, item) => `${row.tabId}:${row.review?.id}:${item.id}`;
@@ -298,6 +304,16 @@ function TextEditor({ item, state, draft, onDraft, onAnswer, inputRef }) {
         />
       )}
       <div className="console-row-actions">
+        {canFillNA(item, value) && (
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={disabled}
+            onPress={() => onAnswer("N/A", draft?.version ?? editor.version)}
+          >
+            N/A
+          </Button>
+        )}
         <Button
           size="sm"
           isDisabled={disabled || !String(value).trim()}
@@ -514,6 +530,7 @@ function PageCard({
   setDrafts,
   focusIntent,
   onConfirmed,
+  onDeferred,
 }) {
   const [active, setActive] = useState(
     () => nextQuestion(row, null)?.id ?? null,
@@ -533,7 +550,9 @@ function PageCard({
   const settled = items.filter((item) => !pendingReviewItem(item));
   const editablePending = pending.filter(answerable);
   const group = pageGroup(row);
+  const queue = queueGroup(row);
   const data = row.review?.data;
+  const progress = answerProgress(data);
   // The next step submits the application: only a pointer click confirms it.
   const submit = data?.action === "submit";
   const keyAnswers = data?.keyAnswers || [];
@@ -573,6 +592,8 @@ function PageCard({
   // the same choice, so a choice withdrawn elsewhere is never resent.
   const chosenGlobal = (item) =>
     global[itemKey(row, item)] ?? item.editor?.scope === "global";
+  const scopePending = (item) =>
+    pendingScope(item.editor, global[itemKey(row, item)]);
   const dropGlobal = (keys) =>
     setGlobal((current) => {
       if (!keys.some((key) => key in current)) return current;
@@ -595,11 +616,17 @@ function PageCard({
   async function answer(
     item,
     value,
-    { version = item.editor.version, accept = false, advance = true } = {},
+    {
+      version = item.editor.version,
+      accept = false,
+      scopeOnly = false,
+      advance = true,
+    } = {},
   ) {
     const key = itemKey(row, item);
     if (loading || answering.current.has(key) || item.editor.disabled)
       return false;
+    const previousFocus = document.activeElement;
     answering.current.add(key);
     patch(key, { pending: true, error: "", choice: value });
     const result = await controller.act(
@@ -609,6 +636,10 @@ function PageCard({
       reviewAnswer(item, value, version, {
         acceptCurrent: accept,
         globalScope: chosenGlobal(item),
+        scopeOnly,
+        data,
+        advance,
+        hasDraft: (other) => drafts[itemKey(row, other)] || scopePending(other),
       }),
     );
     answering.current.delete(key);
@@ -623,7 +654,12 @@ function PageCard({
       dropGlobal([key]);
       // A withdrawn all-companies answer the website still holds.
       if (result.notice) notify(result.notice);
-      if (autoAdvance && advance)
+      if (
+        autoAdvance &&
+        advance &&
+        (document.activeElement === previousFocus ||
+          !editable(document.activeElement))
+      )
         choose(nextQuestion(row, item.id)?.id ?? null);
       return true;
     }
@@ -665,15 +701,13 @@ function PageCard({
       // Typed answers that were not yet filled land before confirmation.
       for (const item of items) {
         const draft = drafts[itemKey(row, item)];
-        if (
-          draft &&
-          item.editor &&
-          !(await answer(item, draft.values ?? draft.text, {
-            version: draft.version,
-            advance: false,
-          }))
-        )
-          return;
+        if (!item.editor || (!draft && !scopePending(item))) continue;
+        const ok = await answer(
+          item,
+          draft ? (draft.values ?? draft.text) : item.editor.value,
+          { version: draft?.version, scopeOnly: !draft, advance: false },
+        );
+        if (!ok) return;
       }
       const result = await controller.act(row, "confirm", undefined, {
         action: data?.action || "fill",
@@ -816,13 +850,23 @@ function PageCard({
           <Card.Description>
             {job.company || pageHost(row.url)}
             {row.profileName ? ` · Profile：${row.profileName}` : ""}
-            {row.operator && row.operator !== "person" ? " · AI 正在操作" : ""}
           </Card.Description>
         </div>
         <div className="console-card-tools">
-          <Chip size="sm" variant="soft" color={statusColors[group]}>
-            {groupLabels[group]}
+          <Chip
+            size="sm"
+            variant="soft"
+            color={queue === "agent" ? "accent" : statusColors[group]}
+          >
+            {queue === "agent" || queue === "deferred"
+              ? queueLabels[queue]
+              : groupLabels[group]}
           </Chip>
+          <DeferButton
+            row={row}
+            disabled={loading || !!busy}
+            onDeferred={onDeferred}
+          />
           <Button size="sm" variant="secondary" onPress={() => locate(active)}>
             跳到网页 <Kbd className="console-kbd">G</Kbd>
           </Button>
@@ -951,32 +995,35 @@ function PageCard({
               </div>
             </dl>
           )}
-          <Button
-            fullWidth
-            isDisabled={
-              !data.canConfirm ||
-              !!busy ||
-              Object.values(states).some((state) => state.pending)
-            }
-            isPending={busy === "confirm"}
-            onPress={(event) => {
-              // A key press on the button never submits; a click does.
-              const keyboard = event.pointerType === "keyboard";
-              if (submit && keyboard) notify(pointerOnly);
-              else void confirm({ keyboard });
-            }}
-          >
-            {confirmLabels[data.action] || "确认这些答案"}
-            {editablePending.length
-              ? `（还有 ${editablePending.length} 项待答）`
-              : ""}
-          </Button>
+          {!progress && (
+            <Button
+              fullWidth
+              isDisabled={
+                !data.canConfirm ||
+                !!busy ||
+                Object.values(states).some((state) => state.pending)
+              }
+              isPending={busy === "confirm"}
+              onPress={(event) => {
+                // A key press on the button never submits; a click does.
+                const keyboard = event.pointerType === "keyboard";
+                if (submit && keyboard) notify(pointerOnly);
+                else void confirm({ keyboard });
+              }}
+            >
+              {confirmLabels[data.action] || "确认这些答案"}
+              {editablePending.length
+                ? `（还有 ${editablePending.length} 项待答）`
+                : ""}
+            </Button>
+          )}
           <p className="console-hint">
-            {submit
-              ? `${editablePending.length || outside.length ? "可以先确认已答部分。" : "全部答完。"}提交只能用鼠标点击，按键不会提交。`
-              : editablePending.length || outside.length
-                ? "可以先确认已答部分；仍有缺项时网页会停下。"
-                : "全部答完。按 Enter 确认，网页随后按你的设置继续。"}
+            {progress ||
+              (submit
+                ? `${editablePending.length || outside.length ? "可以先确认已答部分。" : "全部答完。"}手动提交请点击「确认并提交」。`
+                : editablePending.length || outside.length
+                  ? "可以先确认已答部分；仍有缺项时网页会停下。"
+                  : "全部答完。按 Enter 确认，网页随后按你的设置继续。")}
           </p>
         </Card.Footer>
       )}
@@ -984,61 +1031,37 @@ function PageCard({
   );
 }
 
-function PageList({ ordered, selected, onSelect }) {
-  const [expanded, setExpanded] = useState(false);
-  const working = ordered.filter((row) => pageGroup(row) === "working");
-  const fold =
-    working.length > 2 &&
-    ordered.some((row) =>
-      ["attention", "ready", "error"].includes(pageGroup(row)),
-    ) &&
-    !working.some((row) => row.tabId === selected);
-  let lastGroup = "";
+function PageList({ rows, selected, onSelect }) {
   return (
     <nav className="console-list" aria-label="投递页面">
       <ScrollShadow className="console-list-scroll" size={24} hideScrollBar>
-        {ordered.map((row) => {
-          const group = pageGroup(row);
-          const heading = group !== lastGroup ? groupLabels[group] : "";
-          lastGroup = group;
-          const count = pendingItems(row).length;
-          return (
-            <React.Fragment key={row.tabId}>
-              {heading &&
-                (group === "working" && fold ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-expanded={expanded}
-                    onPress={() => setExpanded(!expanded)}
-                  >
-                    {heading} · {working.length} 页 {expanded ? "收起" : "展开"}
-                  </Button>
-                ) : (
-                  <p className="console-list-heading">{heading}</p>
-                ))}
-              {!(fold && group === "working" && !expanded) && (
-                <button
-                  type="button"
-                  className="console-list-item"
-                  aria-current={row.tabId === selected ? "true" : undefined}
-                  onClick={() => onSelect(row.tabId)}
-                >
-                  <span className="console-list-title">{pageTitle(row)}</span>
-                  <span className="console-list-meta">
-                    {jobLabel(row).company || pageHost(row.url)}
-                    {hasReview(row) && count ? ` · ${count} 题` : ""}
-                  </span>
-                  {!hasReview(row) && row.status?.text && (
-                    <span className="console-list-status">
-                      {row.status.text}
-                    </span>
+        <QueueGroups rows={rows}>
+          {(row) => {
+            const count = row.pendingCount ?? pendingItems(row).length;
+            const hint = row.issue || row.status?.text;
+            return (
+              <button
+                key={row.tabId}
+                type="button"
+                className="console-list-item"
+                aria-current={row.tabId === selected ? "true" : undefined}
+                onClick={() => onSelect(row.tabId)}
+              >
+                <span className="console-list-title">{pageTitle(row)}</span>
+                <span className="console-list-meta">
+                  {jobLabel(row).company || pageHost(row.url)}
+                  {count ? ` · ${count} 题` : ""}
+                </span>
+                {hint &&
+                  (!hasReview(row) ||
+                    queueGroup(row) === "check" ||
+                    row.deferred) && (
+                    <span className="console-list-status">{hint}</span>
                   )}
-                </button>
-              )}
-            </React.Fragment>
-          );
-        })}
+              </button>
+            );
+          }}
+        </QueueGroups>
       </ScrollShadow>
     </nav>
   );
@@ -1084,7 +1107,7 @@ export function ConsoleApp() {
   useEffect(() => {
     if (!state.loaded) return;
     if (selected != null && !removed.includes(selected)) return;
-    const next = choosePage(rows, selected);
+    const next = nextQuickPage(rows, selected)?.tabId ?? null;
     if (next !== selected) setSelected(next);
   }, [rows, state.loaded]);
   useEffect(() => {
@@ -1124,7 +1147,7 @@ export function ConsoleApp() {
     focusIntent.current = true;
     setSelected(tabId);
   };
-  const ordered = orderPages(rows);
+  const quick = orderPages(rows).filter((row) => queueGroup(row) === "quick");
   const live = rows.find((entry) => entry.tabId === selected) || null;
   useEffect(() => {
     if (live) lastRow.current = live;
@@ -1135,7 +1158,7 @@ export function ConsoleApp() {
   const candidates = rows.filter(
     (entry) =>
       entry.status?.canFill &&
-      pageGroup(entry) === "attention" &&
+      queueGroup(entry) === "quick" &&
       /^(complete-required|stopped-)/.test(entry.status.phase || ""),
   );
   async function prepareAll() {
@@ -1167,11 +1190,11 @@ export function ConsoleApp() {
         editable(event.target)
       )
         return;
-      if (!["[", "]"].includes(event.key) || !ordered.length) return;
+      if (!["[", "]"].includes(event.key) || !quick.length) return;
       event.preventDefault();
-      const at = ordered.findIndex((entry) => entry.tabId === selected);
+      const at = quick.findIndex((entry) => entry.tabId === selected);
       const step = event.key === "]" ? 1 : -1;
-      open(ordered[(at + step + ordered.length) % ordered.length].tabId);
+      open(quick[at < 0 ? 0 : (at + step + quick.length) % quick.length].tabId);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
@@ -1184,19 +1207,9 @@ export function ConsoleApp() {
           <span>答题台</span>
         </div>
         <div className="console-summary" aria-live="polite">
-          <Chip
-            color={
-              summary.error
-                ? "danger"
-                : summary.pages + summary.attention
-                  ? "warning"
-                  : summary.ready
-                    ? "accent"
-                    : "default"
-            }
-            variant="soft"
-          >
-            {`等你处理 ${summary.pages + summary.error + summary.attention + summary.ready} 页`}
+          <Chip color={summary.quick ? "accent" : "default"} variant="soft">
+            {`快速处理 ${summary.quick} 页`}
+            {summary.check ? ` · 需要排查 ${summary.check} 页` : ""}
             {summary.questions ? ` · 待答 ${summary.questions} 题` : ""}
           </Chip>
         </div>
@@ -1278,7 +1291,7 @@ export function ConsoleApp() {
         </EmptyState>
       ) : (
         <div className="console-layout">
-          <PageList ordered={ordered} selected={selected} onSelect={open} />
+          <PageList rows={rows} selected={selected} onSelect={open} />
           <section className="console-main" aria-label="当前页面">
             {row ? (
               <PageCard
@@ -1291,10 +1304,12 @@ export function ConsoleApp() {
                 drafts={drafts}
                 setDrafts={setDrafts}
                 focusIntent={focusIntent}
+                onDeferred={(next) => {
+                  if (next) open(next.tabId);
+                  else notify("已搁置，暂无其他可快速处理的页面");
+                }}
                 onConfirmed={(tabId) => {
-                  const next = ordered.find(
-                    (entry) => entry.tabId !== tabId && hasReview(entry),
-                  );
+                  const next = nextQuickPage(rows, tabId);
                   if (next) open(next.tabId);
                 }}
               />

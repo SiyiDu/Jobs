@@ -20,6 +20,7 @@ import { matchesAnswerRequest } from "./answer-proof.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { shape, answerNeedsReview } from "./automatic-field-policy.js";
+import { sameValue } from "./stable-value.js";
 
 // An omitted field becomes eligible again if another answer makes it required.
 export function needsSupplement(row, record, profile) {
@@ -37,6 +38,7 @@ export function needsSupplement(row, record, profile) {
   );
 }
 export function fillSupplement({
+  pageOrder,
   profile,
   resolveOpenedMenus,
   current,
@@ -194,12 +196,16 @@ export function fillSupplement({
     await binding();
     flow.move("writing");
     setMessage("ai-filling");
-    // A search popup can temporarily hide the rest of the form from
-    // accessibility. Apply independent answers before opening one, still
-    // rechecking each field against its original request before writing.
+    // Oracle closes each picker before continuing. Other adapters keep
+    // searches last in case a popup hides the rest of the form.
     const search = (answer) =>
       initial.get(answer.fieldId).field.type === "search-choice";
-    answers.sort((a, b) => Number(search(a)) - Number(search(b)));
+    if (pageOrder) {
+      const order = new Map(
+        submitted.map(({ field }, i) => [field.fieldId, i]),
+      );
+      answers.sort((a, b) => order.get(a.fieldId) - order.get(b.fieldId));
+    } else answers.sort((a, b) => Number(search(a)) - Number(search(b)));
     for (const answer of answers) {
       const rationale =
         answer.interruptionReason ||
@@ -214,6 +220,28 @@ export function fillSupplement({
       const row = await unchanged(previous.row, previous.shape);
       if (!row) {
         book.entry(previous.row).aiTried = false;
+        continue;
+      }
+      const record = book.entry(row);
+      // The service can recover a confirmed answer for this question. A
+      // model's selected option cannot resolve an ambiguous Profile match.
+      if (
+        record.salaryReview &&
+        answer.source !== "saved" &&
+        record.hint?.shape === previous.shape &&
+        sameValue(record.salaryReview.options, previous.field.options)
+      ) {
+        const wrongPeriod =
+          record.salaryReview.reason === "salary_period_mismatch";
+        leave(row, wrongPeriod ? "missing_fact" : "answer_unknown", {
+          source: "salary_review",
+          questionZh: answer.questionZh,
+          optionsZh: answer.optionsZh,
+          translation,
+          reason: wrongPeriod
+            ? "当前档案没有与这道题同周期的薪资，请确认适用的档位。"
+            : "当前档案的薪资与网页选项无法唯一对应，请确认适用的选项。",
+        });
         continue;
       }
       if (answer.kind === "unknown") {
@@ -300,7 +328,7 @@ export function fillSupplement({
       const needsConfirmation = answerNeedsReview(
         answer,
         row,
-        book.entry(row),
+        record,
         previous.field,
       );
       const outcome = await operation.write(() =>
@@ -318,19 +346,19 @@ export function fillSupplement({
         ),
       );
       assertCurrent();
-      const after = reader.read(row) || row;
+      const after = outcome.ok ? outcome.readback(reader) : reader.read(row);
       // Changed candidates get a fresh answer; one field never stops the others.
-      if (!outcome.ok) {
+      if (!outcome.ok || !after) {
         handleAnswerWriteFailure(
-          after,
+          after || reader.field(record.node) || row,
           previous.field,
           { ...answer, needsConfirmation, translation },
-          outcome.reason,
+          outcome.reason || "value not kept",
           { book, note, leave },
         );
         continue;
       }
-      note("auto_field_applied", row.node, answer.kind);
+      note("auto_field_applied", after.node, answer.kind);
       const deferredDraft =
         !!drafts &&
         (previous.documentDraft || answer.kind === "draft") &&
@@ -380,7 +408,7 @@ export function fillSupplement({
             }
           : {}),
       });
-      if (needsConfirmation) note("auto_answer_needs_confirmation", row.node);
+      if (needsConfirmation) note("auto_answer_needs_confirmation", after.node);
       JobsAnswerMemory?.remember(after.public.question, after.node, {
         requireReview: true,
         learn: !previous.documentDraft && answer.source === "suggestion",
@@ -401,18 +429,36 @@ export function fillSupplement({
   async function supplement(candidates) {
     for (const row of candidates)
       note("auto_gap_stable", row.node, row.public.type);
-    const submitted = await prepareAnswerBatch(candidates, {
-      book,
-      reader,
-      binding,
-      operation,
-      current,
-      assertCurrent,
-      leave,
-      note,
-    });
-    if (submitted.length && !(await resolveOpenedMenus(submitted)))
-      await applySupplement(submitted);
+    const menu = {
+      blocked: (node) =>
+        candidates.some(
+          ({ node: other }) =>
+            other !== node &&
+            other.isConnected &&
+            other.closest('[aria-hidden="true"], [inert]'),
+        ),
+      release: null,
+    };
+    try {
+      const submitted = await prepareAnswerBatch(candidates, {
+        menu,
+        book,
+        reader,
+        binding,
+        operation,
+        current,
+        assertCurrent,
+        leave,
+        note,
+      });
+      if (submitted.length && !(await resolveOpenedMenus(submitted)))
+        await applySupplement(submitted);
+    } finally {
+      if (menu.release) {
+        if (current()) await operation.write(menu.release);
+        else await menu.release(current);
+      }
+    }
   }
   return { attachTranscript, supplement };
 }

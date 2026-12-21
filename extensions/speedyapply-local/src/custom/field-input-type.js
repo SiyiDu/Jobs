@@ -35,6 +35,14 @@ export function fieldInputType(type = "text", context = {}) {
     .join("\n")
     .normalize("NFKC")
     .toLowerCase();
+  // A requested share differs from a yes/no question quoting a threshold.
+  if (
+    /^\s*(?:(?:what|which) percent(?:age)?|how (?:much|many) percent)\b/i.test(
+      String(context.question || "").normalize("NFKC"),
+    ) ||
+    /\b(?:input|value|answer) (?:should|must) be numeric\b/.test(instructions)
+  )
+    return "number";
   const numeric =
     /\b(?:(?:numbers?|digits?|numeric(?:al)?(?: (?:amounts?|answers?|values?))?)[ -]+only|only (?:numbers?|digits?|numeric(?:al)?(?: (?:amounts?|answers?|values?))?)|(?:enter|provide|must be) (?:a |an )?(?:valid )?(?:number|integer|numeric(?:al)? (?:amount|answer|value))|numeric(?:al)? (?:amount|answer|value)|dollar amount|whole number)\b/g;
   for (const match of instructions.matchAll(numeric)) {

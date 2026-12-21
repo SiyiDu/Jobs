@@ -1,8 +1,23 @@
+import { accountCredentials } from "../shared/account-fields.js";
+import { workdayAccountNotice } from "../shared/workday-account-notice.js";
+import { isWorkdayReceipt } from "../../../src/custom/receipt-sites.js";
+import {
+  historyFields,
+  disclosureFields,
+  consentField,
+  profileFields,
+  addressFields,
+  signatureField,
+} from "../shared/profile-fields.js";
+import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 import {
   navigationAction,
   navigationStep,
 } from "../../../src/custom/autofill-settings.js";
-import { fillHistoryRows } from "../shared/history-rows.js";
+import {
+  fillHistoryRows,
+  fillBoundHistoryRows,
+} from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -10,14 +25,14 @@ import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsWorkdayControls } from "../../../src/custom/workday-controls.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import { failureCause } from "../../../src/custom/automatic-field-policy.js";
-import { jobsAccountStep } from "../shared/application-steps.js";
 import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+  JobsWorkdayControls,
+  workdaySourcePrompt,
+} from "../../../src/custom/workday-controls.js";
+import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
+import { jobsAccountStep } from "../shared/application-steps.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
@@ -28,10 +43,11 @@ import {
   jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
-import {
-  jobsFormatFullName,
-  jobsProfileWebsiteEntries,
-} from "../shared/profile-format.js";
+import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
+
+const workdayRegistrationConsent =
+  "input[type='checkbox'][data-automation-id='createAccountCheckbox']";
+
 function workdayFillAccount(
   email,
   password,
@@ -45,7 +61,7 @@ function workdayFillAccount(
       { find: `input[data-automation-id='password']`, value: password },
       { find: `input[data-automation-id='verifyPassword']`, value: password },
       {
-        find: `input[data-automation-id='createAccountCheckbox']`,
+        find: workdayRegistrationConsent,
         topic: "consent",
       },
     ],
@@ -64,12 +80,13 @@ async function workdayAccountStep(
   ctx,
   canProceed = () => true,
   notice = "",
+  afterVerification = false,
 ) {
   return jobsAccountStep({
     notice,
-    email: account?.accountEmail,
-    password: account?.accountPassword,
-    version: account?.accountVersion || 0,
+    afterVerification,
+    registrationConsent: workdayRegistrationConsent,
+    ...accountCredentials(account ?? {}),
     credentialFields:
       'input[data-automation-id="email"],input[data-automation-id="password"],input[data-automation-id="verifyPassword"]',
     providers: JobsPlatformConfig.structure.workday.signInProviders,
@@ -99,7 +116,14 @@ async function workdayAccountStep(
 }
 // Returning to the chooser retires the previous account form, even at the
 // same URL. Choice memory and automatic quotas live in the worker.
-function workdayWatchAccountSteps(account, settings, report, context) {
+function workdayWatchAccountSteps(
+  account,
+  settings,
+  report,
+  context,
+  onMailOpened,
+  pageSession,
+) {
   const config = JobsPlatformConfig.structure.workday;
   const reader = JobsControlFields.create(document);
   const steps = [
@@ -109,17 +133,21 @@ function workdayWatchAccountSteps(account, settings, report, context) {
     { kind: "reset", selector: '[data-automation-id="resetPasswordButton"]' },
   ];
   let current = null,
+    accountPhase = "",
     currentNotice = "",
+    resumed = false,
     controller = null,
     stopped = false;
   const stop = () => {
     stopped = true;
     controller?.abort();
     observer.disconnect();
+    onMailOpened?.(null);
     window.removeEventListener("pagehide", stop);
   };
-  const read = () =>
-    steps
+  const read = () => {
+    if (isWorkdayReceipt(location.href)) return;
+    return steps
       .map((step) => ({
         ...step,
         node: [...document.querySelectorAll(step.selector)].find((node) =>
@@ -127,59 +155,52 @@ function workdayWatchAccountSteps(account, settings, report, context) {
         ),
       }))
       .find((step) => step.node);
+  };
   // Workday can keep the same submit button and put the response outside
   // its form. A resend link or "may need verification" alone is only help.
-  const notice = (step) => {
-    const body = document.body;
-    if (
-      !body ||
-      !/verify\s+your|verification\s+email|wrong\s+email|account\s+(?:might\s+be|is)\s+locked/i.test(
-        body.textContent,
-      )
-    )
-      return "";
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    for (let text; (text = walker.nextNode());) {
-      const message = text.nodeValue.trim().replace(/\s+/g, " ");
-      const node = text.parentElement;
-      const verify =
-        /^(?:please )?verify your (?:account|email(?: address)?)(?:[.!]?$| before | to continue)|\bverification email (?:has been|was) sent\b|\blink in (?:the |your )?email to verify your account\b/i.test(
-          message,
-        );
-      const denied =
-        step?.kind === "sign-in" &&
-        /\b(?:wrong email(?: address)? or password|account (?:might be|is) locked)\b/i.test(
-          message,
-        );
-      if (
-        (!verify && !denied) ||
-        node.closest(
-          'script,style,textarea,button,[role="button"],[data-jobs-ui],[data-jobs-owner],[data-automation-id="jobPostingDescription"]',
-        ) ||
-        !reader.visible(node)
-      )
-        continue;
-      return verify ? "account-verification" : "sign-in-denied";
-    }
-    return "";
-  };
-  const inspect = () => {
+  const inspect = (afterVerification = false) => {
     if (stopped || context?.isInvalid) return;
     const next = read();
-    const response = notice(next);
-    if (
+    const response = isWorkdayReceipt(location.href)
+      ? ""
+      : workdayAccountNotice(
+          document,
+          document.body,
+          next?.kind === "sign-in",
+          reader.visible,
+        );
+    const unchanged =
       next?.node === current?.node &&
       next?.kind === current?.kind &&
-      response === currentNotice
-    )
-      return;
+      response === currentNotice;
+    if (afterVerification) {
+      // Workday leaves the original notice in place until Sign In is pressed
+      // again. Only a completed helper for that same step may resume it.
+      if (
+        resumed ||
+        !unchanged ||
+        response !== "account-verification" ||
+        !["sign-in", "create-account"].includes(next?.kind) ||
+        navigationAction(settings, "next") !== "next"
+      )
+        return;
+    } else if (unchanged) return;
+    resumed = afterVerification;
     controller?.abort();
-    const clearStatus = current?.kind === "choose-sign-in" || currentNotice;
+    // A dismissed login can leave a search page with no next form.
+    // Never clear a newer report from the application or receipt observer.
+    const clearStatus =
+      accountPhase && (!pageSession || pageSession.phase === accountPhase);
+    // Reusing the same login keeps its notice until a new report or removal.
+    // Sign In can remove the form synchronously, before the press is recorded.
+    if (!afterVerification) accountPhase = "";
     current = next;
     currentNotice = response;
     if (!next) {
-      if (response) report(response);
-      else if (clearStatus) report("idle");
+      if (response) {
+        accountPhase = response;
+        report(response);
+      } else if (clearStatus) report("idle");
       return;
     }
     controller = new AbortController();
@@ -195,15 +216,21 @@ function workdayWatchAccountSteps(account, settings, report, context) {
       next.selector,
       account,
       settings,
-      (phase, meta) => !stepContext.isInvalid && report(phase, meta),
+      (phase, meta) => {
+        if (stepContext.isInvalid) return;
+        accountPhase = phase;
+        return report(phase, meta);
+      },
       stepContext,
       () => read()?.node === next.node,
-      response,
+      afterVerification ? "" : response,
+      afterVerification,
     ).catch((error) => {
-      if (!stepContext.isInvalid) report(...workdayFailure(error));
+      if (!stepContext.isInvalid) reportFailure(report, error);
     });
   };
-  const observer = new MutationObserver(inspect);
+  const observer = new MutationObserver(() => inspect());
+  onMailOpened?.(() => inspect(true));
   observer.observe(document.documentElement, {
     childList: true,
     characterData: true,
@@ -305,47 +332,34 @@ async function workdayUploadResume(resume, canProceed = () => true) {
   return completed() ? null : { hold: "resume_upload_unconfirmed" };
 }
 async function workdayFillVoluntaryDisclosures(profile) {
-  const employment = profile.employmentData,
-    eeo = JobsProfileAnswers.eeoSpec;
+  const disclose = disclosureFields(profile.employmentData);
   const results = await JobsFormPipeline.bind([
-    {
-      name: "race",
-      find: () =>
-        JobsWorkdayControls.listbox(
-          document.querySelector(
-            '[data-automation-id="ethnicityDropdown"],[name="ethnicity"],[data-automation-id="ethnicityPrompt"],[data-automation-id="ethnicityMulti-CheckboxGroup"]',
-          ),
+    disclose("race", () =>
+      JobsWorkdayControls.listbox(
+        document.querySelector(
+          '[data-automation-id="ethnicityDropdown"],[name="ethnicity"],[data-automation-id="ethnicityPrompt"],[data-automation-id="ethnicityMulti-CheckboxGroup"]',
         ),
-      answer: eeo("race", employment),
-    },
-    {
-      name: "gender",
-      find: () =>
-        JobsWorkdayControls.listbox(
-          document.querySelector(
-            '[data-automation-id="gender"],[name="gender"]',
-          ),
+      ),
+    ),
+    disclose("gender", () =>
+      JobsWorkdayControls.listbox(
+        document.querySelector('[data-automation-id="gender"],[name="gender"]'),
+      ),
+    ),
+    disclose("hispanic", () =>
+      JobsWorkdayControls.listbox(
+        document.querySelector(
+          '[data-automation-id="hispanicOrLatino"],[name="hispanicOrLatino"]',
         ),
-      answer: eeo("gender", employment),
-    },
-    {
-      name: "hispanic",
-      find: () =>
-        JobsWorkdayControls.listbox(
-          document.querySelector(
-            '[data-automation-id="hispanicOrLatino"],[name="hispanicOrLatino"]',
-          ),
-        ),
-      answer: eeo("hispanic", employment),
-    },
-    ...["agreementCheckbox", "acceptTermsAndAgreements"].map((id) => ({
-      name: id,
-      find: () =>
+      ),
+    ),
+    ...["agreementCheckbox", "acceptTermsAndAgreements"].map((id) =>
+      consentField(id, () =>
         document.querySelector(
           '[data-automation-id="' + id + '"],[name="' + id + '"]',
         ),
-      topic: "consent",
-    })),
+      ),
+    ),
   ]);
   return results[0] || null;
 }
@@ -355,8 +369,8 @@ async function workdayFillExperiencePage(profile, canProceed = () => true) {
   const employment = await section(`employment`, () =>
     workdayFillEmploymentHistory(profile.jobData, canProceed),
   );
-  await section(`education`, () =>
-    workdayFillEducationHistory(profile.educationData),
+  const education = await section(`education`, () =>
+    workdayFillEducationHistory(profile.educationData, canProceed),
   );
   const upload = await section(
     `resume`,
@@ -372,7 +386,7 @@ async function workdayFillExperiencePage(profile, canProceed = () => true) {
       profile.skillsData?.length > 0 && workdayFillSkills(profile.skillsData),
   );
   await section(`websites`, () => workdayFillWebsites(profile.websiteData));
-  return employment;
+  return employment || education;
 }
 async function workdayFillEmploymentHistory(entries, canProceed = () => true) {
   const lower = jobsLowercaseXPath("@aria-labelledby"),
@@ -406,11 +420,12 @@ async function workdayFillEmploymentHistory(entries, canProceed = () => true) {
         .scan()
         .some((field) => field.public.filled),
     bindings: (entry, row) => {
+      const recordFields = historyFields(entry);
       const index = entries.indexOf(entry);
-      const field = (name, selector, answer) => ({
-        name: `employment-${index}-${name}`,
-        find: () => row.querySelector(selector),
-        answer,
+      const find = (selector) => () => row.querySelector(selector);
+      const replace = (binding) => ({
+        ...binding,
+        name: "employment-" + index + "-" + binding.name,
         replace: true,
       });
       const month = (edge) => {
@@ -423,25 +438,15 @@ async function workdayFillEmploymentHistory(entries, canProceed = () => true) {
         );
       };
       return [
-        field("title", title, entry.jobTitle),
-        field("company", company, entry.company),
-        field(
-          "location",
-          'input[data-automation-id="location"],input[name="location"]',
-          entry.location,
+        replace(recordFields.title(find(title))),
+        replace(recordFields.company(find(company))),
+        replace(
+          recordFields.location(
+            find('input[data-automation-id="location"],input[name="location"]'),
+          ),
         ),
-        {
-          name: `employment-${index}-start`,
-          find: () => month("start"),
-          answer: entry.startDate,
-          replace: true,
-        },
-        {
-          name: `employment-${index}-end`,
-          find: () => month("end"),
-          answer: entry.endDate,
-          replace: true,
-        },
+        replace(recordFields.startDate(() => month("start"))),
+        replace(recordFields.endDate(() => month("end"))),
         {
           name: `employment-${index}-current`,
           find: () =>
@@ -450,100 +455,96 @@ async function workdayFillEmploymentHistory(entries, canProceed = () => true) {
             ),
           checked: entry.currentlyWorkHere || undefined,
         },
-        field(
-          "description",
-          'textarea[data-automation-id="description"],div[data-automation-id="formField-roleDescription"] textarea',
-          entry.description,
+        replace(
+          recordFields.description(
+            find(
+              'textarea[data-automation-id="description"],div[data-automation-id="formField-roleDescription"] textarea',
+            ),
+          ),
         ),
       ];
     },
   });
 }
-async function workdayFillEducationHistory(educationEntries) {
-  if (
-    !jobsFindXPath(
-      "//button[contains(@aria-label,'Education')] | //div[contains(@aria-labelledby,'Education') or contains(@aria-labelledby,'education')]",
-    )
-  )
-    return;
-  for (const [index, entry] of educationEntries.entries()) {
-    const scope =
-      "//div[@data-automation-id='education-" +
-      (index + 1) +
-      "' or (contains(" +
-      jobsLowercaseXPath("@aria-labelledby") +
-      ",'education') and contains(@aria-labelledby,'" +
-      (index + 1) +
-      "-panel'))]";
-    if (!jobsFindXPath(scope))
-      await workdayAddRepeatedSection(
-        "//button[contains(@aria-label,'Add') and contains(@aria-label,'Education') and not(@disabled)] | //div[contains(" +
-          jobsLowercaseXPath("@aria-labelledby") +
-          ",'education') and contains(@aria-labelledby,'section')]//button[@data-automation-id='add-button']",
-        scope,
-      );
-    const find = (path) => () => jobsFindXPath(scope + path);
-    await JobsFormPipeline.bind([
-      {
-        name: "education-" + index + "-school",
-        find: () =>
-          find(
-            "//input[@data-automation-id='school' or @name='schoolName']",
-          )() ||
-          find(
-            "//div[@data-automation-id='formField-schoolItem' or @data-automation-id='formField-school']//input[@data-uxi-widget-type='selectinput']",
-          )(),
-        answer: JobsProfileAnswers.schoolSpec(entry.school),
-      },
-      {
-        name: "education-" + index + "-degree",
-        find: () =>
-          JobsWorkdayControls.listbox(
+async function workdayFillEducationHistory(entries, canProceed = () => true) {
+  const lower = jobsLowercaseXPath("@aria-labelledby");
+  const path = `//div[starts-with(@data-automation-id,'education-') or (contains(${lower},'education') and contains(@aria-labelledby,'-panel'))]`;
+  const add = `//button[contains(@aria-label,'Add') and contains(@aria-label,'Education') and not(@disabled)] | //div[contains(${lower},'education') and contains(@aria-labelledby,'section')]//button[@data-automation-id='add-button']`;
+  const rows = () => {
+    const candidates = jobsFindAllXPath(path);
+    return candidates.filter(
+      (row) =>
+        !candidates.some((other) => other !== row && row.contains(other)),
+    );
+  };
+  if (!rows().length && !jobsFindXPath(add)) return;
+  return fillBoundHistoryRows({
+    entries,
+    rows,
+    canProceed,
+    add: () => JobsPageActions.click(jobsFindXPath(add)),
+    bindings: (entry, index, row) => {
+      const recordFields = historyFields(entry);
+      const find = (path) => () => jobsFindXPath("." + path, row);
+      return [
+        recordFields.schoolOption(
+          () =>
             find(
-              "//button[(@data-automation-id='degree' or @name='degree') and not(@disabled)]",
+              "//input[@data-automation-id='school' or @name='schoolName']",
+            )() ||
+            find(
+              "//div[@data-automation-id='formField-schoolItem' or @data-automation-id='formField-school']//input[@data-uxi-widget-type='selectinput']",
             )(),
+          { name: "education-" + index + "-school" },
+        ),
+        recordFields.degreeOption(
+          () =>
+            JobsWorkdayControls.listbox(
+              find(
+                "//button[(@data-automation-id='degree' or @name='degree') and not(@disabled)]",
+              )(),
+            ),
+          { name: "education-" + index + "-degree", replace: true },
+        ),
+        {
+          name: "education-" + index + "-major",
+          find: find(
+            "//div[@data-automation-id='formField-field-of-study' or @data-automation-id='formField-fieldOfStudy']//input[@data-uxi-widget-type='selectinput']",
           ),
-        answer: JobsProfileAnswers.degreeSpec(entry),
-        replace: true,
-      },
-      {
-        name: "education-" + index + "-major",
-        find: find(
-          "//div[@data-automation-id='formField-field-of-study' or @data-automation-id='formField-fieldOfStudy']//input[@data-uxi-widget-type='selectinput']",
+          answer: JobsProfileAnswers.knownSpec(
+            "Field of study",
+            entry.fieldOfStudy,
+          ),
+        },
+        {
+          name: "education-" + index + "-start",
+          find: find(
+            '//div[@data-automation-id="formField-startDate" or @data-automation-id="formField-firstYearAttended"]//input',
+          ),
+          answer: entry.startDate?.split("-")[0],
+          replace: true,
+        },
+        {
+          name: "education-" + index + "-end",
+          find: () =>
+            find('//input[@data-automation-id="formField-endDate"]')() ||
+            find(
+              '//div[@data-automation-id="formField-lastYearAttended"]//input',
+            )(),
+          answer: entry.endDate?.split("-")[0],
+          replace: true,
+        },
+        recordFields.gpa(
+          () =>
+            find('//input[@data-automation-id="gpa"]')() ||
+            find(
+              '//div[@data-automation-id="formField-gradeAverage"]//input',
+            )(),
+          { name: "education-" + index + "-gpa", replace: true },
         ),
-        answer: JobsProfileAnswers.knownSpec(
-          "Field of study",
-          entry.fieldOfStudy,
-        ),
-      },
-      {
-        name: "education-" + index + "-start",
-        find: find(
-          '//div[@data-automation-id="formField-startDate" or @data-automation-id="formField-firstYearAttended"]//input',
-        ),
-        answer: entry.startDate?.split("-")[0],
-        replace: true,
-      },
-      {
-        name: "education-" + index + "-end",
-        find: () =>
-          find('//input[@data-automation-id="formField-endDate"]')() ||
-          find(
-            '//div[@data-automation-id="formField-lastYearAttended"]//input',
-          )(),
-        answer: entry.endDate?.split("-")[0],
-        replace: true,
-      },
-      {
-        name: "education-" + index + "-gpa",
-        find: () =>
-          find('//input[@data-automation-id="gpa"]')() ||
-          find('//div[@data-automation-id="formField-gradeAverage"]//input')(),
-        answer: entry.gpa,
-        replace: true,
-      },
-    ]);
-  }
+      ];
+    },
+  });
 }
 async function workdayFillSkills(skills) {
   const results = await JobsFormPipeline.bind([
@@ -566,6 +567,7 @@ async function workdayFillLanguages(languages) {
   )
     return;
   for (const [index, entry] of languages.entries()) {
+    const recordFields = historyFields(entry);
     if (!entry.language?.trim()) continue;
     const number = index + 1;
     const section = `//div[@aria-labelledby='Language-${number}-panel' or @aria-labelledby='Languages-${number}-panel' or @data-automation-id='language-${number}']`;
@@ -579,11 +581,9 @@ async function workdayFillLanguages(languages) {
         `${section}//button[@data-automation-id='language' or @name='language']`,
       );
     await JobsFormPipeline.bind([
-      {
+      recordFields.language(() => JobsWorkdayControls.listbox(language()), {
         name: `language-${index}`,
-        find: () => JobsWorkdayControls.listbox(language()),
-        answer: JobsProfileAnswers.literalSpec("known-answer", entry.language),
-      },
+      }),
     ]);
     // An existing row can hold a different language than the Profile row.
     const selected = language();
@@ -606,40 +606,32 @@ async function workdayFillLanguages(languages) {
       `(${section}//button[not(@name='language' or @data-automation-id='language') and (starts-with(@data-automation-id,'languageProficiency-') or starts-with(@id,'language-'))])[${skill + 1}]`;
     for (let skill = 0; jobsFindXPath(level(skill)); skill++)
       await JobsFormPipeline.bind([
-        {
-          name: `language-${index}-level-${skill}`,
-          find: () => JobsWorkdayControls.listbox(jobsFindXPath(level(skill))),
-          answer: JobsProfileAnswers.languageSpec(entry.proficiency, entry),
-        },
+        recordFields.languageLevel(
+          () => JobsWorkdayControls.listbox(jobsFindXPath(level(skill))),
+          { name: `language-${index}-level-${skill}` },
+        ),
       ]);
   }
 }
 async function workdayFillWebsites(websites) {
+  const person = profileFields({ websiteData: websites });
   await JobsFormPipeline.bind([
-    {
-      name: "linkedin",
-      find: `input[data-automation-id='linkedinQuestion'], input[name='linkedInAccount']`,
-      answer: websites.linkedin,
-      replace: true,
-    },
-    {
-      name: "github",
-      find: `input[data-automation-id='githubQuestion'], input[name='githubAccount']`,
-      answer: websites.github,
-      replace: true,
-    },
-    {
-      name: "personal-website",
-      find: `input[data-automation-id='personalWebsiteQuestion'], input[name='personalWebsite']`,
-      answer: websites.personal,
-      replace: true,
-    },
-    {
-      name: "twitter",
-      find: `input[data-automation-id='twitterQuestion'], input[name='twitterAccount']`,
-      answer: websites.twitter,
-      replace: true,
-    },
+    person.linkedin(
+      `input[data-automation-id='linkedinQuestion'], input[name='linkedInAccount']`,
+      { replace: true },
+    ),
+    person.github(
+      `input[data-automation-id='githubQuestion'], input[name='githubAccount']`,
+      { replace: true },
+    ),
+    person.website(
+      `input[data-automation-id='personalWebsiteQuestion'], input[name='personalWebsite']`,
+      { name: "personal-website", replace: true },
+    ),
+    person.twitter(
+      `input[data-automation-id='twitterQuestion'], input[name='twitterAccount']`,
+      { replace: true },
+    ),
   ]);
   if (
     !jobsFindXPath(
@@ -691,65 +683,58 @@ async function workdayFillInformationPage(profile, canProceed = () => true) {
   await section(`contact`, () => workdayFillContact(profile.contactData));
 }
 async function workdayFillPriorEmploymentAndSource(profile) {
+  const person = profileFields(profile);
   const results = await JobsFormPipeline.bind([
-    {
-      name: "source",
-      revealsFields: true,
-      find: () =>
+    person.source(
+      () =>
         JobsWorkdayControls.listbox(
           document.querySelector(
             'button[data-automation-id="sourceDropdown"]:not([disabled]),button[id="source--source"]:not([disabled])',
           ),
-        ) ||
-        document.querySelector(
-          ':is(div[data-automation-id="formField-sourcePrompt"],div[data-automation-id="formField-source"]) input[data-uxi-widget-type="selectinput"]',
-        ),
-      answer: JobsProfileAnswers.recruitingSourceSpec(profile),
-    },
+        ) || document.querySelector(workdaySourcePrompt),
+      { revealsFields: true },
+    ),
   ]);
   return results[0] || null;
 }
 async function workdaySelectCountryAndWait(country) {
   const results = await JobsFormPipeline.bind([
-    {
-      name: "country",
-      find: () =>
+    addressFields({ country }).country(
+      () =>
         JobsWorkdayControls.listbox(
           document.querySelector(
             'button[data-automation-id="countryDropdown"]:not([disabled]),button[id="country--country"]:not([disabled])',
           ),
         ),
-      answer: JobsProfileAnswers.countrySpec(country),
-      after: (node, canProceed) =>
-        JobsFormPipeline.settled(
-          node.closest(
-            '[data-automation-id="applyFlowMyInfoPage"],[data-automation-id="contactInformationPage"]',
-          ) || document.body,
-          { canProceed },
-        ),
-    },
+      {
+        after: (node, canProceed) =>
+          JobsFormPipeline.settled(
+            node.closest(
+              '[data-automation-id="applyFlowMyInfoPage"],[data-automation-id="contactInformationPage"]',
+            ) || document.body,
+            { canProceed },
+          ),
+      },
+    ),
   ]);
   return results[0] || null;
 }
 async function workdayFillName(name) {
+  const person = profileFields({ nameData: name });
   const find = (selector) => () => document.querySelector(selector);
   const results = await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: find(
+    person.firstName(
+      find(
         'input[data-automation-id="legalNameSection_firstName"],#name--legalName--firstName',
       ),
-      answer: name.firstName,
-      replace: true,
-    },
-    {
-      name: "last-name",
-      find: find(
+      { replace: true },
+    ),
+    person.lastName(
+      find(
         'input[data-automation-id="legalNameSection_lastName"],#name--legalName--lastName',
       ),
-      answer: name.lastName,
-      replace: true,
-    },
+      { replace: true },
+    ),
     ...(name.preferredName
       ? [
           {
@@ -791,67 +776,59 @@ async function workdayFillName(name) {
   return results[0] || null;
 }
 async function workdayFillAddress(address) {
+  const geo = addressFields(address);
+  const input = (id) => () =>
+    document.querySelector(
+      'input[data-automation-id="addressSection_' + id + '"],#address--' + id,
+    );
   const results = await JobsFormPipeline.bind([
-    ...[
-      ["line1", "addressLine1"],
-      ["line2", "addressLine2"],
-      ["city", "city"],
-      ["postalCode", "postalCode"],
-    ].map(([key, id]) => ({
-      name: "address-" + key,
-      find: () =>
-        document.querySelector(
-          'input[data-automation-id="addressSection_' +
-            id +
-            '"],#address--' +
-            id,
-        ),
-      answer: address[key],
+    geo.address1(input("addressLine1"), {
+      name: "address-line1",
       replace: true,
-    })),
-    {
-      name: "state",
-      find: () =>
-        JobsWorkdayControls.listbox(
-          document.querySelector(
-            'button[data-automation-id="addressSection_countryRegion"]:not([disabled]),#address--countryRegion',
-          ),
+    }),
+    geo.address2(input("addressLine2"), {
+      name: "address-line2",
+      replace: true,
+    }),
+    geo.city(input("city"), { name: "address-city", replace: true }),
+    geo.postalCode(input("postalCode"), {
+      name: "address-postalCode",
+      replace: true,
+    }),
+    geo.state(() =>
+      JobsWorkdayControls.listbox(
+        document.querySelector(
+          'button[data-automation-id="addressSection_countryRegion"]:not([disabled]),#address--countryRegion',
         ),
-      answer: JobsProfileAnswers.regionSpec(address.state, address.country),
-    },
+      ),
+    ),
   ]);
   return results[0] || null;
 }
 async function workdayFillContact(contact) {
+  const person = profileFields({ contactData: contact });
   const results = await JobsFormPipeline.bind([
-    {
-      name: "email",
-      find: () =>
+    person.email(
+      () =>
         document.querySelector(
           'input[data-automation-id="email"],input[name="emailAddress"]',
         ),
-      answer: contact.email,
-      replace: true,
-    },
-    {
-      name: "phone-type",
-      find: () =>
-        JobsWorkdayControls.listbox(
-          document.querySelector(
-            'button[data-automation-id="phone-device-type"]:not([disabled]),button[id="phoneNumber--phoneType"]:not([disabled])',
-          ),
+      { replace: true },
+    ),
+    person.phoneType(() =>
+      JobsWorkdayControls.listbox(
+        document.querySelector(
+          'button[data-automation-id="phone-device-type"]:not([disabled]),button[id="phoneNumber--phoneType"]:not([disabled])',
         ),
-      answer: JobsProfileAnswers.phoneTypeSpec(contact.phoneDeviceType),
-    },
-    {
-      name: "phone",
-      find: () =>
+      ),
+    ),
+    person.phone(
+      () =>
         document.querySelector(
           'input[data-automation-id="phone-number"],#phoneNumber--phoneNumber',
         ),
-      answer: contact.phoneNumber,
-      replace: true,
-    },
+      { replace: true },
+    ),
   ]);
   return results[0] || null;
 }
@@ -862,16 +839,6 @@ async function workdayFillQuestionnaire(pageXPath, context) {
     ["//textarea", "ancestor::fieldset[1]//legend"],
   ]);
 }
-// A failed step names its cause: the site, the Profile, or the plugin itself,
-// with the reason the status shows.
-function workdayFailure(error) {
-  const phase = JobsControlFields.create(document).pageFailure()
-    ? "site-error"
-    : /Profile/.test(error?.message || "")
-      ? "profile-unavailable"
-      : "plugin-error";
-  return [phase, failureCause(phase, error)];
-}
 async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
   JobsDiagnostics?.note(
     "review_submit_policy",
@@ -880,20 +847,19 @@ async function workdayHandleReviewPage(settings, jobsProfile, setMessage) {
       ? "auto_submit_enabled"
       : "auto_submit_disabled",
   );
-  (await workdayTrackReviewSubmitClick(Boolean(settings.saveApplications)),
-    await JobsAutomatic.advance({
-      root: document.querySelector(
-        JobsPlatformConfig.structure.workday.reviewRoot,
-      ),
-      profile: jobsProfile,
-      review: true,
-      action: navigationAction(settings, "submit"),
-      stopBefore: "submit",
-      selector: JobsPlatformConfig.structure.workday.next,
-      setMessage,
-    }));
+  await JobsAutomatic.advance({
+    root: document.querySelector(
+      JobsPlatformConfig.structure.workday.reviewRoot,
+    ),
+    profile: jobsProfile,
+    review: true,
+    action: navigationAction(settings, "submit"),
+    stopBefore: "submit",
+    selector: JobsPlatformConfig.structure.workday.next,
+    setMessage,
+  });
 }
-async function workdayTrackReviewSubmitClick(record = true) {
+function workdayTrackReviewSubmitClick(record = true, signal = undefined) {
   const heading = () =>
     document.querySelector(`h3, [data-automation-id='jobTitleHeading']`)
       ?.textContent || ``;
@@ -905,39 +871,29 @@ async function workdayTrackReviewSubmitClick(record = true) {
     ``;
   void jobsReportJobTitle(heading(), location.href);
   if (!record) return;
-  // One delegated listener per document: Workday re-renders its footer, which
-  // dropped a listener bound to the first Submit button. A click counts only
-  // on the Review step's own Submit; the posting is read at click time.
-  const installed = Symbol.for(`jobs.workdayReviewSubmit`);
-  if (document[installed]) return;
-  document[installed] = true;
-  document.addEventListener(
-    `click`,
-    (event) => {
-      const { nextEnabled, reviewRoot } = JobsPlatformConfig.structure.workday;
-      const button = event
-        .composedPath()
-        .find((node) => node instanceof Element && node.matches(nextEnabled));
-      const reader = JobsControlFields.create(document);
+  const { nextEnabled, reviewRoot } = JobsPlatformConfig.structure.workday;
+  jobsTrackSubmitAttempt(
+    nextEnabled,
+    (button) => {
+      const { visible } = JobsControlFields.create(document);
       if (
-        !button ||
-        !reader.visible(button) ||
-        ![...document.querySelectorAll(reviewRoot)].some(reader.visible)
+        !visible(button) ||
+        ![...document.querySelectorAll(reviewRoot)].some(visible)
       )
         return;
       const href = location.href,
-        cut = href.indexOf(`/apply`);
-      void jobsSaveApplicationRecord({
-        jobsSyncProof: "submit_attempt",
+        cut = href.indexOf("/apply");
+      return {
         jobTitle: heading(),
         jobLink: cut < 0 ? href : href.slice(0, cut),
         companyLink: companyLink(),
-      });
+      };
     },
-    true,
+    signal,
   );
 }
 async function workdayFillSelfIdentification(profile) {
+  const disclose = disclosureFields(profile.employmentData);
   const results = await JobsFormPipeline.bind([
     {
       name: "language",
@@ -947,13 +903,12 @@ async function workdayFillSelfIdentification(profile) {
         ),
       answer: JobsProfileAnswers.disclosureLanguage(profile),
     },
-    {
-      name: "signature-name",
-      find: () =>
-        document.querySelector('[data-automation-id="name"],[name="name"]'),
-      answer: jobsFormatFullName(profile.nameData),
-      replace: true,
-    },
+    signatureField(
+      "signature-name",
+      () => document.querySelector('[data-automation-id="name"],[name="name"]'),
+      profile.nameData,
+      { replace: true },
+    ),
     {
       name: "signature-date",
       find: () =>
@@ -961,28 +916,28 @@ async function workdayFillSelfIdentification(profile) {
       answer: () => JobsProfileAnswers.today(),
       replace: true,
     },
-    {
-      name: "disability",
-      find: () =>
-        document.querySelector(
-          '[data-automation-id="disability"],[data-automation-id="disabilityStatus-CheckboxGroup"]',
-        ),
-      answer: JobsProfileAnswers.eeoSpec("disability", profile.employmentData),
-    },
+    disclose("disability", () =>
+      document.querySelector(
+        '[data-automation-id="disability"],[data-automation-id="disabilityStatus-CheckboxGroup"]',
+      ),
+    ),
   ]);
   return results[0] || null;
 }
 async function workdayRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  accountSettings: accountSettings,
+  setMessage,
+  onMailOpened,
+  pageSession,
+  getProfile,
+  autofillSettings,
+  accountSettings,
   ctx: context,
 }) {
   // Every step is one pipeline run started here; status reports never start another.
   // Observe a person's final click even while a Profile/step read is pending.
-  await workdayTrackReviewSubmitClick(
+  workdayTrackReviewSubmitClick(
     Boolean(autofillSettings.saveApplications),
+    context?.signal,
   );
   const next = JobsPlatformConfig.structure.workday.next;
   const loaded = (xpath) =>
@@ -1004,7 +959,7 @@ async function workdayRunApplication({
       await JobsAutomatic.advance({
         root: jobsFindXPath(stepXPath),
         profile,
-        setMessage: setMessage,
+        setMessage,
         ...navigationStep(autofillSettings, "next"),
         selector: next,
         fill: (current) => fill(profile, current),
@@ -1015,7 +970,7 @@ async function workdayRunApplication({
         null,
         error.message || String(error),
       );
-      setMessage(...workdayFailure(error));
+      reportFailure(setMessage, error);
     }
   }
   workdayWatchAccountSteps(
@@ -1023,10 +978,10 @@ async function workdayRunApplication({
     autofillSettings,
     setMessage,
     context,
+    onMailOpened,
+    pageSession,
   );
   const structure = JobsPlatformConfig.structure.workday;
-  const questionnaire = (stepXPath) => () =>
-    workdayFillQuestionnaire(stepXPath, context);
   const steps = [
     [
       structure.resumeRootXPath,
@@ -1047,14 +1002,11 @@ async function workdayRunApplication({
       structure.experienceRootXPath,
       (profile, canProceed) => workdayFillExperiencePage(profile, canProceed),
     ],
-    [
-      structure.firstQuestionsRootXPath,
-      questionnaire(structure.firstQuestionsRootXPath),
-    ],
-    [
-      structure.secondQuestionsRootXPath,
-      questionnaire(structure.secondQuestionsRootXPath),
-    ],
+    // These waits resolve once, so each questionnaire page needs its own wait.
+    ...structure.questionnaireRootXPaths.map((stepXPath) => [
+      stepXPath,
+      () => workdayFillQuestionnaire(stepXPath, context),
+    ]),
     [
       structure.disclosuresRootXPath,
       (profile, canProceed) =>
@@ -1098,12 +1050,13 @@ async function workdayRunApplication({
         null,
         error.message || String(error),
       );
-      setMessage(...workdayFailure(error));
+      reportFailure(setMessage, error);
     }
   });
 }
 
 export {
+  workdayAccountStep,
   workdayFillAccount,
   workdayAddRepeatedSection,
   workdayUploadResume,

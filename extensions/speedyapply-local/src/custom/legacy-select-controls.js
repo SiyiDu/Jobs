@@ -1,6 +1,9 @@
+import { visibleInTree as visible } from "./control-visibility.js";
+import { text } from "./field-context.js";
+import { dismissOptionPopup } from "./option-popup.js";
 import { linkedAutocomplete } from "./option-catalog.js";
 import { JobsPageActions } from "./page-actions.js";
-import { JobsDOMWait } from "./dom-wait.js";
+import { waitWhileCurrent } from "./dom-wait.js";
 import { performControlAction } from "./control-observations.js";
 import { writeText, writeValue } from "./control-writes.js";
 import { JobsAshbyControls } from "./ashby-controls.js";
@@ -12,900 +15,855 @@ import {
   pinpointHostedDomain,
 } from "./pinpoint-site.js";
 
-export var JobsLegacySelectControls;
-let initialized = false;
-export function initializeLegacySelectControls() {
-  if (initialized) return;
-  initialized = true;
-  // ATS search/select widgets (Pinpoint, Rippling, Lever, Seek, Greenhouse
-  // legacy, Ashby autocomplete). Matching policy belongs to the caller; opening,
-  // typing and committing have one owner.
-  (() => {
-    const states = new WeakMap();
-    const text = (value) =>
-      String(value ?? "")
-        .replace(/\s+/g, " ")
-        .trim();
-    const normal = (value) => text(value).toLowerCase();
-    function leverPopup(node) {
-      const lists = node.parentElement?.querySelectorAll(
-        ":scope > div > .dropdown-results",
-      );
-      return lists?.length === 1 ? lists[0] : null;
-    }
-    function details(node) {
-      if (!node?.matches) return null;
-      const doc = node.ownerDocument,
-        host = doc.location.hostname;
-      if (
-        (node.matches(".react-select__control") ||
-          (node.matches(
-            ".react-select__placeholder,.react-select__single-value",
-          ) &&
-            !node.closest(".react-select__control"))) &&
-        (pinpointHostedDomain(host) ||
-          (node.closest("form#application-form") &&
-            (pinpointBrandedJobUrl(doc.URL) || pinpointForm(doc))))
-      )
-        return {
-          kind: "pinpoint",
-          box: node.matches(".react-select__control")
-            ? node.parentElement
-            : node.parentElement.parentElement,
-          input: node.querySelector("input"),
-        };
-      if (!node.matches('input:not([type="hidden"]):not([type="password"])'))
-        return null;
-      if (
-        /(^|\.)greenhouse\.io$/.test(host) &&
-        node.id === "auto_complete_input" &&
-        !node.matches(linkedAutocomplete)
-      )
-        return { kind: "greenhouse-location", box: node, input: node };
-      if (host === "ats.rippling.com") {
-        // Current Pebble searchable selects expose standard expanded/value
-        // semantics. The ARIA owner reads their preexisting selection too.
-        if (node.matches('[data-pebble-searchable-select="true"]')) return null;
-        const box = node.closest(
-          '[data-testid="location"],[data-testid^="eeoc."],[data-testid="field"]',
+// ATS search/select widgets (Pinpoint, Rippling, Lever, Seek, Greenhouse
+// legacy, Ashby autocomplete). Matching policy belongs to the caller; opening,
+// typing and committing have one owner.
+const states = new WeakMap();
+const normal = (value) => text(value).toLowerCase();
+function leverPopup(node) {
+  const lists = node.parentElement?.querySelectorAll(
+    ":scope > div > .dropdown-results",
+  );
+  return lists?.length === 1 ? lists[0] : null;
+}
+function details(node) {
+  if (!node?.matches) return null;
+  const doc = node.ownerDocument,
+    host = doc.location.hostname;
+  if (
+    (node.matches(".react-select__control") ||
+      (node.matches(".react-select__placeholder,.react-select__single-value") &&
+        !node.closest(".react-select__control"))) &&
+    (pinpointHostedDomain(host) ||
+      (node.closest("form#application-form") &&
+        (pinpointBrandedJobUrl(doc.URL) || pinpointForm(doc))))
+  )
+    return {
+      kind: "pinpoint",
+      box: node.matches(".react-select__control")
+        ? node.parentElement
+        : node.parentElement.parentElement,
+      input: node.querySelector("input"),
+    };
+  if (!node.matches('input:not([type="hidden"]):not([type="password"])'))
+    return null;
+  if (
+    /(^|\.)greenhouse\.io$/.test(host) &&
+    node.id === "auto_complete_input" &&
+    !node.matches(linkedAutocomplete)
+  )
+    return { kind: "greenhouse-location", box: node, input: node };
+  if (host === "ats.rippling.com") {
+    // Current Pebble searchable selects expose standard expanded/value
+    // semantics. The ARIA owner reads their preexisting selection too.
+    if (node.matches('[data-pebble-searchable-select="true"]')) return null;
+    const box = node.closest(
+      '[data-testid="location"],[data-testid^="eeoc."],[data-testid="field"]',
+    );
+    if (box?.getAttribute("data-testid") === "location")
+      return node.matches(linkedAutocomplete)
+        ? null
+        : { kind: "rippling-location", box, input: node };
+    if (box && node.getAttribute("role") === "combobox")
+      return { kind: "rippling-search", box, input: node };
+  }
+  if (
+    /\.rippling-ats\.com$/.test(host) &&
+    node.closest(".Select") &&
+    doc.getElementById(node.id + "_label")
+  )
+    return {
+      kind: "rippling-legacy",
+      box: node.closest(".Select"),
+      input: node,
+    };
+  if (
+    /(^|\.)greenhouse\.io$/.test(host) &&
+    !node.id.endsWith("_search") &&
+    node.closest(".select2-container")
+  )
+    return {
+      kind: "greenhouse-legacy",
+      box: node.closest(".select2-container"),
+      input: node,
+    };
+  if (host === "jobs.ashbyhq.com" && JobsAshbyControls?.isAutocomplete(node))
+    return {
+      kind: "ashby-autocomplete",
+      box:
+        node.closest("fieldset,.ashby-application-form-field-entry") ||
+        node.parentElement,
+      input: node,
+    };
+  if (/(^|\.)lever\.co$/.test(host) && node.parentElement) {
+    const box = node.parentElement;
+    const backing = box.querySelector(
+      ':scope > input[type="hidden"][name="selectedLocation"]',
+    );
+    if (
+      (backing || (box.matches(".application-field") && leverPopup(node))) &&
+      box.querySelectorAll(':scope > input:not([type="hidden"])').length === 1
+    )
+      return { kind: "lever-autocomplete", box, input: node, backing };
+  }
+  if (
+    /(^|\.)seek\.com\.au$/.test(host) &&
+    node.matches('input[data-automation="current-location2"]') &&
+    !node.matches(linkedAutocomplete)
+  )
+    return { kind: "seek-location", box: node.parentElement, input: node };
+  return null;
+}
+const isControl = (node) => !!details(node);
+function find(scope) {
+  const nodes = [
+    ...(scope?.querySelectorAll?.(
+      ".react-select__control,.react-select__placeholder,.react-select__single-value,input",
+    ) || []),
+  ];
+  if (isControl(scope)) nodes.unshift(scope);
+  return [...new Set(nodes.filter(isControl))];
+}
+function record(node) {
+  if (!states.has(node)) {
+    const entry = { revision: 0, writing: false };
+    node.addEventListener("input", () => {
+      if (!entry.writing) {
+        entry.revision++;
+        entry.committed = null;
+        entry.attempted = null;
+        entry.query = undefined;
+        entry.options = undefined;
+      }
+    });
+    states.set(node, entry);
+  }
+  return states.get(node);
+}
+function label(node, info = details(node)) {
+  if (info?.kind === "pinpoint") {
+    const local =
+      pinpointQuestion(node) || text(info.input?.getAttribute("aria-label"));
+    if (local) return local;
+  }
+  const declared = ripplingFieldLabel(node);
+  if (declared) return declared;
+  const doc = node.ownerDocument;
+  const ids = text(node.getAttribute("aria-labelledby"));
+  const direct = text(
+    ids
+      ? ids
+          .split(" ")
+          .map((id) => doc.getElementById(id)?.textContent || "")
+          .join(" ")
+      : node.getAttribute("aria-label"),
+  );
+  if (direct) return direct;
+  if (info?.kind === "lever-autocomplete") {
+    const heading = info.box.previousElementSibling;
+    if (heading?.matches(".application-label"))
+      return text(heading.textContent);
+  }
+  const nativeLabel = text(
+    [...(node.labels || [])].map((item) => item.textContent).join(" "),
+  );
+  if (nativeLabel) return nativeLabel;
+  if (info?.kind === "rippling-legacy")
+    return text(doc.getElementById(node.id + "_label")?.textContent);
+  const field = info?.box?.closest(
+    'fieldset,.application-field,[data-testid="field"],.field',
+  );
+  const associated = field?.querySelector(
+    "legend,label,.application-label,.ashby-application-form-question-title",
+  );
+  if (associated) return text(associated.textContent);
+  for (
+    let parent = info?.box;
+    parent && parent !== doc.body;
+    parent = parent.parentElement
+  ) {
+    if (parent.previousElementSibling?.matches("label"))
+      return text(parent.previousElementSibling.textContent);
+    if (parent.querySelector(":scope > label"))
+      return text(parent.querySelector(":scope > label").textContent);
+  }
+  return "";
+}
+function popup(node, info) {
+  const doc = node.ownerDocument,
+    linked = doc.getElementById(
+      node.getAttribute("aria-controls") || node.getAttribute("aria-owns"),
+    );
+  if (linked) return linked;
+  if (info.kind === "pinpoint") {
+    const input = node.querySelector("input"),
+      related =
+        input &&
+        doc.getElementById(
+          input.getAttribute("aria-controls") ||
+            input.getAttribute("aria-owns"),
         );
-        if (box?.getAttribute("data-testid") === "location")
-          return node.matches(linkedAutocomplete)
-            ? null
-            : { kind: "rippling-location", box, input: node };
-        if (box && node.getAttribute("role") === "combobox")
-          return { kind: "rippling-search", box, input: node };
-      }
-      if (
-        /\.rippling-ats\.com$/.test(host) &&
-        node.closest(".Select") &&
-        doc.getElementById(node.id + "_label")
-      )
-        return {
-          kind: "rippling-legacy",
-          box: node.closest(".Select"),
-          input: node,
-        };
-      if (
-        /(^|\.)greenhouse\.io$/.test(host) &&
-        !node.id.endsWith("_search") &&
-        node.closest(".select2-container")
-      )
-        return {
-          kind: "greenhouse-legacy",
-          box: node.closest(".select2-container"),
-          input: node,
-        };
-      if (
-        host === "jobs.ashbyhq.com" &&
-        JobsAshbyControls?.isAutocomplete(node)
-      )
-        return {
-          kind: "ashby-autocomplete",
-          box:
-            node.closest("fieldset,.ashby-application-form-field-entry") ||
-            node.parentElement,
-          input: node,
-        };
-      if (/(^|\.)lever\.co$/.test(host) && node.parentElement) {
-        const box = node.parentElement;
-        const backing = box.querySelector(
-          ':scope > input[type="hidden"][name="selectedLocation"]',
-        );
-        if (
-          (backing ||
-            (box.matches(".application-field") && leverPopup(node))) &&
-          box.querySelectorAll(':scope > input:not([type="hidden"])').length ===
-            1
-        )
-          return { kind: "lever-autocomplete", box, input: node, backing };
-      }
-      if (
-        /(^|\.)seek\.com\.au$/.test(host) &&
-        node.matches('input[data-automation="current-location2"]') &&
-        !node.matches(linkedAutocomplete)
-      )
-        return { kind: "seek-location", box: node.parentElement, input: node };
-      return null;
-    }
-    const isControl = (node) => !!details(node);
-    function find(scope) {
-      const nodes = [
-        ...(scope?.querySelectorAll?.(
-          ".react-select__control,.react-select__placeholder,.react-select__single-value,input",
-        ) || []),
-      ];
-      if (isControl(scope)) nodes.unshift(scope);
-      return [...new Set(nodes.filter(isControl))];
-    }
-    function record(node) {
-      if (!states.has(node)) {
-        const entry = { revision: 0, writing: false };
-        node.addEventListener("input", () => {
-          if (!entry.writing) {
-            entry.revision++;
-            entry.committed = null;
-            entry.attempted = null;
-            entry.query = undefined;
-            entry.options = undefined;
-          }
-        });
-        states.set(node, entry);
-      }
-      return states.get(node);
-    }
-    function label(node, info = details(node)) {
-      if (info?.kind === "pinpoint") {
-        const local =
-          pinpointQuestion(node) ||
-          text(info.input?.getAttribute("aria-label"));
-        if (local) return local;
-      }
-      const declared = ripplingFieldLabel(node);
-      if (declared) return declared;
-      const doc = node.ownerDocument;
-      const ids = text(node.getAttribute("aria-labelledby"));
-      const direct = text(
-        ids
-          ? ids
-              .split(" ")
-              .map((id) => doc.getElementById(id)?.textContent || "")
-              .join(" ")
-          : node.getAttribute("aria-label"),
-      );
-      if (direct) return direct;
-      if (info?.kind === "lever-autocomplete") {
-        const heading = info.box.previousElementSibling;
-        if (heading?.matches(".application-label"))
-          return text(heading.textContent);
-      }
-      const nativeLabel = text(
-        [...(node.labels || [])].map((item) => item.textContent).join(" "),
-      );
-      if (nativeLabel) return nativeLabel;
-      if (info?.kind === "rippling-legacy")
-        return text(doc.getElementById(node.id + "_label")?.textContent);
-      const field = info?.box?.closest(
-        'fieldset,.application-field,[data-testid="field"],.field',
-      );
-      const associated = field?.querySelector(
-        "legend,label,.application-label,.ashby-application-form-question-title",
-      );
-      if (associated) return text(associated.textContent);
-      for (
-        let parent = info?.box;
-        parent && parent !== doc.body;
-        parent = parent.parentElement
-      ) {
-        if (parent.previousElementSibling?.matches("label"))
-          return text(parent.previousElementSibling.textContent);
-        if (parent.querySelector(":scope > label"))
-          return text(parent.querySelector(":scope > label").textContent);
-      }
+    return related || info.box.querySelector(".react-select__menu");
+  }
+  if (info.kind === "rippling-search" || info.kind === "rippling-location")
+    return info.box.querySelector("ul");
+  if (info.kind === "rippling-legacy")
+    return info.box.querySelector('.Select-menu-outer [role="listbox"]');
+  if (info.kind === "greenhouse-legacy")
+    return doc
+      .getElementById(node.id + "_search")
+      ?.closest('.select2-drop,[role="listbox"]');
+  if (info.kind === "greenhouse-location")
+    return doc.getElementById("location_autocomplete-items-popup");
+  if (info.kind === "lever-autocomplete") return leverPopup(node);
+  if (info.kind === "seek-location")
+    return node.nextElementSibling?.matches("ul")
+      ? node.nextElementSibling
+      : [...node.parentElement.querySelectorAll("ul")][0] || null;
+  return info.box.querySelector('[role="listbox"]');
+}
+function choices(root, kind) {
+  if (!root) return [];
+  if (kind === "pinpoint")
+    return [...root.querySelectorAll(".react-select__option")];
+  if (
+    kind === "rippling-search" ||
+    kind === "rippling-location" ||
+    kind === "seek-location" ||
+    kind === "greenhouse-location"
+  )
+    return [...root.querySelectorAll("li")];
+  if (kind === "greenhouse-legacy")
+    return [...root.querySelectorAll("li")].filter(
+      (option) => !/no matches found/i.test(option.textContent),
+    );
+  if (kind === "lever-autocomplete")
+    return [...root.querySelectorAll(":scope > div")];
+  return [...root.querySelectorAll('[role="option"]')];
+}
+function explicitValue(node, info) {
+  if (info.backing) {
+    // Lever stores a JSON location, initially {"name":""}. A nonempty
+    // hidden string or search query alone is not a selected location.
+    const label = text(info.input.value);
+    try {
+      const selected = text(JSON.parse(info.backing.value)?.name);
+      return selected && normal(selected) === normal(label) ? label : "";
+    } catch {
       return "";
     }
-    function popup(node, info) {
-      const doc = node.ownerDocument,
-        linked = doc.getElementById(
-          node.getAttribute("aria-controls") || node.getAttribute("aria-owns"),
-        );
-      if (linked) return linked;
-      if (info.kind === "pinpoint") {
-        const input = node.querySelector("input"),
-          related =
-            input &&
-            doc.getElementById(
-              input.getAttribute("aria-controls") ||
-                input.getAttribute("aria-owns"),
-            );
-        return related || info.box.querySelector(".react-select__menu");
-      }
-      if (info.kind === "rippling-search" || info.kind === "rippling-location")
-        return info.box.querySelector("ul");
-      if (info.kind === "rippling-legacy")
-        return info.box.querySelector('.Select-menu-outer [role="listbox"]');
-      if (info.kind === "greenhouse-legacy")
-        return doc
-          .getElementById(node.id + "_search")
-          ?.closest('.select2-drop,[role="listbox"]');
-      if (info.kind === "greenhouse-location")
-        return doc.getElementById("location_autocomplete-items-popup");
-      if (info.kind === "lever-autocomplete") return leverPopup(node);
-      if (info.kind === "seek-location")
-        return node.nextElementSibling?.matches("ul")
-          ? node.nextElementSibling
-          : [...node.parentElement.querySelectorAll("ul")][0] || null;
-      return info.box.querySelector('[role="listbox"]');
-    }
-    function choices(root, kind) {
-      if (!root) return [];
-      if (kind === "pinpoint")
-        return [...root.querySelectorAll(".react-select__option")];
-      if (
-        kind === "rippling-search" ||
-        kind === "rippling-location" ||
-        kind === "seek-location" ||
-        kind === "greenhouse-location"
-      )
-        return [...root.querySelectorAll("li")];
-      if (kind === "greenhouse-legacy")
-        return [...root.querySelectorAll("li")].filter(
-          (option) => !/no matches found/i.test(option.textContent),
-        );
-      if (kind === "lever-autocomplete")
-        return [...root.querySelectorAll(":scope > div")];
-      return [...root.querySelectorAll('[role="option"]')];
-    }
-    function explicitValue(node, info) {
-      if (info.backing) {
-        // Lever stores a JSON location, initially {"name":""}. A nonempty
-        // hidden string or search query alone is not a selected location.
-        const label = text(info.input.value);
-        try {
-          const selected = text(JSON.parse(info.backing.value)?.name);
-          return selected && normal(selected) === normal(label) ? label : "";
-        } catch {
-          return "";
-        }
-      }
-      const marker =
-        info.kind === "pinpoint"
-          ? info.box.querySelector(".react-select__single-value")
-          : info.kind === "rippling-legacy"
-            ? info.box.querySelector(".Select-value-label")
-            : info.kind === "greenhouse-legacy"
-              ? info.box.querySelector(".select2-chosen")
-              : null;
-      if (marker) return text(marker.textContent);
-      // An expanded autocomplete can mark its active suggestion aria-selected
-      // while the input still contains only the query. Never cache that
-      // highlight or use it to acknowledge a click that the page ignored.
-      if (info.input?.matches('[role="combobox"][aria-expanded="true"]'))
-        return "";
-      const selected = choices(popup(node, info), info.kind).filter(
-        (option) => option.getAttribute("aria-selected") === "true",
+  }
+  const marker =
+    info.kind === "pinpoint"
+      ? info.box.querySelector(".react-select__single-value")
+      : info.kind === "rippling-legacy"
+        ? info.box.querySelector(".Select-value-label")
+        : info.kind === "greenhouse-legacy"
+          ? info.box.querySelector(".select2-chosen")
+          : null;
+  if (marker) return text(marker.textContent);
+  // An expanded autocomplete can mark its active suggestion aria-selected
+  // while the input still contains only the query. Never cache that
+  // highlight or use it to acknowledge a click that the page ignored.
+  if (info.input?.matches('[role="combobox"][aria-expanded="true"]')) return "";
+  const selected = choices(popup(node, info), info.kind).filter(
+    (option) => option.getAttribute("aria-selected") === "true",
+  );
+  return selected.length === 1 &&
+    (!info.input ||
+      normal(info.input.value) === normal(selected[0].textContent))
+    ? text(selected[0].textContent)
+    : "";
+}
+function value(node) {
+  const info = details(node);
+  if (!info) return "";
+  if (info.kind === "ashby-autocomplete") {
+    const current = JobsAshbyControls?.selection(node);
+    if (current != null) return current;
+  }
+  const entry = record(node),
+    explicit = explicitValue(node, info);
+  if (info.backing) return explicit;
+  if (explicit) {
+    // A real selected option can disappear when its popup closes. Retain
+    // that observation for this exact control/value, until another input.
+    entry.committed = {
+      box: info.box,
+      question: label(node, info),
+      url: node.ownerDocument.location.href,
+      raw: info.input?.value,
+      label: explicit,
+    };
+    return explicit;
+  }
+  return entry.committed &&
+    entry.committed.url === node.ownerDocument.location.href &&
+    entry.committed.box === info.box &&
+    entry.committed.question === label(node, info) &&
+    entry.committed.raw === info.input?.value
+    ? entry.committed.label
+    : "";
+}
+function cachedOptions(node) {
+  const entry = states.get(node),
+    info = details(node);
+  return entry?.box === info?.box &&
+    entry.question === label(node, info) &&
+    entry.url === node.ownerDocument.location.href
+    ? entry.options
+    : undefined;
+}
+function describe(node) {
+  const info = details(node);
+  if (!info) return null;
+  const question = label(node, info),
+    evidence = [node, info.input, info.box].filter(Boolean),
+    leverTitle =
+      info.kind === "lever-autocomplete" &&
+      info.box.previousElementSibling?.matches(".application-label")
+        ? info.box.previousElementSibling
+        : null;
+  const required =
+    evidence.some(
+      (item) =>
+        item.hasAttribute("required") ||
+        item.getAttribute("aria-required") === "true",
+    ) ||
+    /\*\s*$/.test(question) ||
+    !!leverTitle?.querySelector(".required") ||
+    (!!leverTitle && /[✱＊]\s*$/.test(question));
+  const requiredKnown =
+    required ||
+    evidence.some((item) => item.getAttribute("aria-required") === "false") ||
+    /\(optional\)\s*$/i.test(question) ||
+    // Lever marks required titles; an unmarked declared title is optional.
+    !!leverTitle;
+  const extras =
+    info.kind === "greenhouse-legacy"
+      ? [node.ownerDocument.getElementById(node.id + "_search")]
+      : [];
+  const group = [
+    node,
+    popup(node, info),
+    ...(info.kind === "ashby-autocomplete"
+      ? node.parentElement.querySelectorAll(':scope > button[type="button"]')
+      : info.box.querySelectorAll('input,button,[role="combobox"]')),
+    ...extras,
+  ].filter(
+    (item, index, all) =>
+      item &&
+      all.indexOf(item) === index &&
+      (item === node || !isControl(item)),
+  );
+  const entry = record(node),
+    chosen = value(node);
+  if (chosen) entry.attempted = null;
+  const pending =
+    !chosen &&
+    ((info.input?.value && info.input.value !== entry.query) ||
+      (entry.attempted?.url === node.ownerDocument.location.href &&
+        entry.attempted?.question === question &&
+        entry.attempted?.box === info.box));
+  return {
+    type: "combobox",
+    // Only a place question may use the location answer policy. The
+    // spelling of the question never determines how the picker operates.
+    component:
+      info.kind.endsWith("-autocomplete") && /\blocation\b/i.test(question)
+        ? info.kind.replace("-autocomplete", "-location")
+        : info.kind,
+    question,
+    value: chosen,
+    required,
+    requiredKnown,
+    readable: true,
+    supported: true,
+    commitState: pending ? "unconfirmed" : undefined,
+    invalid: evidence.some(
+      (item) => item.getAttribute("aria-invalid") === "true",
+    ),
+    disabled: evidence.some(
+      (item) => item.disabled || item.getAttribute("aria-disabled") === "true",
+    ),
+    group,
+    options: cachedOptions(node),
+  };
+}
+function operation(
+  node,
+  info,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    timeout,
+  } = /** @type {{canProceed?: () => boolean, timeout?: number}} */ ({}),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  const entry = record(node),
+    continuing = entry.held?.(),
+    revision = ++entry.revision,
+    doc = node.ownerDocument,
+    url = doc.location.href,
+    question = label(node, info);
+  let expected = info.input?.value,
+    committing = false;
+  const current = () =>
+    entry.revision === revision &&
+    JobsPageActions.live(canProceed) &&
+    doc.location.href === url &&
+    node.isConnected &&
+    info.box.isConnected &&
+    visible(node) &&
+    label(node, info) === question &&
+    !node.disabled &&
+    node.getAttribute("aria-disabled") !== "true" &&
+    info.box.getAttribute("aria-disabled") !== "true" &&
+    (committing ||
+      entry.writing ||
+      !info.input ||
+      info.input.value === expected);
+  return {
+    node,
+    info,
+    entry,
+    doc,
+    question,
+    url,
+    timeout: timeout ?? 3000,
+    // Background tabs can throttle both debounce timers and rendering.
+    searchTimeout: timeout ?? (doc.hidden ? 8000 : 3000),
+    wasOpen: !continuing && menuOpen(node, info),
+    current,
+    written() {
+      expected = info.input?.value;
+      entry.query = expected;
+    },
+    commit() {
+      committing = true;
+    },
+  };
+}
+const wait = (op, read, timeout = op.timeout) =>
+  waitWhileCurrent(op.doc, read, op.current, timeout);
+function action(kind, node, run) {
+  return performControlAction(kind, () => node, run);
+}
+function mouse(node) {
+  return action("click", node, () => {
+    const view = node.ownerDocument.defaultView;
+    for (const type of ["mouseover", "mousedown", "mouseup", "click"])
+      JobsPageActions.dispatch(
+        node,
+        new view.MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          view,
+        }),
       );
-      return selected.length === 1 &&
-        (!info.input ||
-          normal(info.input.value) === normal(selected[0].textContent))
-        ? text(selected[0].textContent)
-        : "";
-    }
-    function value(node) {
-      const info = details(node);
-      if (!info) return "";
-      if (info.kind === "ashby-autocomplete") {
-        const current = JobsAshbyControls?.selection(node);
-        if (current != null) return current;
+  });
+}
+function click(node) {
+  return (
+    node &&
+    action("click", node, () => {
+      JobsPageActions.click(node);
+      return node;
+    })
+  );
+}
+async function write(
+  op,
+  node,
+  answer,
+  { blur = true, ashby = false, minimal = false } = {},
+) {
+  if (!node || !op.current()) return null;
+  op.entry.writing = true;
+  try {
+    const result = await action("text", node, async () => {
+      if (ashby) {
+        if (node.value && node.value === op.entry.query) {
+          if (
+            node.value === answer &&
+            node.getAttribute("aria-expanded") === "true"
+          )
+            return node;
+          await writeText(node, "", {
+            blur: false,
+            change: false,
+            canProceed: op.current,
+          });
+        }
+        if (
+          !node.isConnected ||
+          node.disabled ||
+          node.readOnly ||
+          !text(answer) ||
+          text(node.value)
+        )
+          return null;
+        if (!writeValue(node, answer)) return null;
+        if (node.getAttribute("role") !== "combobox") node.blur();
+        return node;
       }
-      const entry = record(node),
-        explicit = explicitValue(node, info);
-      if (info.backing) return explicit;
-      if (explicit) {
-        // A real selected option can disappear when its popup closes. Retain
-        // that observation for this exact control/value, until another input.
-        entry.committed = {
+      return writeText(node, answer, {
+        blur,
+        keyboard: !minimal,
+        click: !minimal,
+        change: !minimal,
+        canProceed: op.current,
+      });
+    });
+    op.written();
+    return result;
+  } finally {
+    op.entry.writing = false;
+  }
+}
+function key(node, keyName, type) {
+  const view = node.ownerDocument.defaultView;
+  const options =
+    keyName === "ArrowDown"
+      ? { key: keyName, code: keyName, keyCode: 40, view, bubbles: true }
+      : {
+          key: "Enter",
+          code: "Enter",
+          keyCode: 13,
+          charCode: 13,
+          which: 13,
+          bubbles: true,
+          cancelable: true,
+        };
+  JobsPageActions.dispatch(node, new view.KeyboardEvent(type, options));
+}
+// Each kind opens its list once: a click (Pinpoint), ArrowDown (Rippling's
+// legacy select), or typing the search (the location and Select2 kinds).
+async function observe(op, answer) {
+  const { node, info, doc } = op;
+  if (!op.current()) return [];
+  const previous =
+    info.kind === "lever-autocomplete"
+      ? new Set(choices(popup(node, info), info.kind))
+      : null;
+  if (info.kind === "pinpoint") {
+    const liveOptions = () =>
+      choices(popup(node, info), info.kind).filter(visible);
+    const open = liveOptions();
+    if (open.length) return open;
+    await mouse(
+      node.querySelector(
+        ".react-select__placeholder,.react-select__single-value",
+      ) || node,
+    );
+    if (
+      op.current() &&
+      !popup(node, info) &&
+      info.input?.matches('[role="combobox"][aria-expanded="false"]')
+    ) {
+      info.input.focus({ preventScroll: true });
+      if (op.current() && !popup(node, info))
+        key(info.input, "ArrowDown", "keydown");
+    }
+    return (
+      (await wait(op, () => {
+        const options = liveOptions();
+        return options.length ? options : null;
+      })) || []
+    );
+  }
+  if (info.kind === "rippling-legacy") {
+    node.focus();
+    key(node, "ArrowDown", "keydown");
+    return choices(await wait(op, () => popup(node, info)), info.kind);
+  }
+  if (
+    !(await write(op, node, answer, {
+      blur: !["lever-autocomplete", "seek-location"].includes(info.kind),
+      ashby: info.kind === "ashby-autocomplete",
+      minimal: info.kind === "seek-location",
+    }))
+  )
+    return [];
+  if (info.kind === "greenhouse-legacy") {
+    const search = await wait(op, () =>
+      doc.getElementById(node.id + "_search"),
+    );
+    if (!search || !(await write(op, search, answer))) return [];
+    op.search = search;
+    return (
+      (await wait(op, () => {
+        const found = choices(popup(node, info), info.kind);
+        return found.length ? found : null;
+      })) || []
+    );
+  }
+  if (info.kind === "lever-autocomplete") {
+    if (!popup(node, info)) return [];
+    // Keydown debounces the search; old result nodes remain until it runs.
+    // Only the replacement results belong to this query.
+    return (
+      (await wait(op, () => {
+        const root = popup(node, info);
+        const options = choices(root, info.kind).filter(availableOption);
+        return options.length &&
+          visible(root) &&
+          options.every((option) => !previous.has(option))
+          ? options
+          : null;
+      })) || []
+    );
+  }
+  // A mounted list or a disabled loading row is not a search result.
+  // Re-read the linked popup on every mutation, including replacement.
+  return (
+    (await wait(
+      op,
+      () => {
+        const root = popup(node, info);
+        const loading =
+          '[aria-busy="true"],[data-loading]:not([data-loading="false"])';
+        if (!root || root.matches(loading) || root.querySelector(loading))
+          return null;
+        const found = choices(root, info.kind).filter(availableOption);
+        return found.length ? found : null;
+      },
+      op.searchTimeout,
+    )) || []
+  );
+}
+const enabled = (option) =>
+  !option.closest('[aria-disabled="true"],[disabled]');
+const availableOption = (option) =>
+  enabled(option) && visible(option) && !!text(option.textContent);
+
+function menuOpen(node, info) {
+  if ((info.input || node).getAttribute("aria-expanded") === "true")
+    return true;
+  const list = popup(node, info);
+  return !!list && visible(list);
+}
+async function dismissSearch(op) {
+  if (op.wasOpen) return;
+  const { node, info } = op;
+  const ownQuery = !!op.entry.query && node.value === op.entry.query;
+  await dismissOptionPopup(
+    op.search || info.input || node,
+    op.current,
+    () => menuOpen(node, info),
+    ownQuery && !op.search,
+  );
+}
+async function select(op, option) {
+  if (!op.current() || !option?.isConnected) return null;
+  const { info, node } = op,
+    chosen = text(option.textContent);
+  const beforePopup = popup(node, info),
+    wasVisible = !!beforePopup && visible(beforePopup),
+    wasExpanded = node.getAttribute("aria-expanded") === "true";
+  op.commit();
+  op.entry.writing = true;
+  try {
+    if (
+      [
+        "pinpoint",
+        "rippling-legacy",
+        "greenhouse-legacy",
+        "lever-autocomplete",
+      ].includes(info.kind)
+    )
+      await mouse(option);
+    else click(option);
+    if (info.kind === "greenhouse-legacy" && op.search)
+      for (const type of ["keydown", "keypress", "keyup"])
+        key(op.search, "Enter", type);
+  } finally {
+    op.entry.writing = false;
+  }
+  const committed = () => {
+    if (
+      node.getAttribute("aria-invalid") === "true" ||
+      info.box.getAttribute("aria-invalid") === "true"
+    )
+      return false;
+    const selected = normal(explicitValue(node, info)) === normal(chosen);
+    if (selected || info.backing) return selected;
+    const root = popup(node, info),
+      closed =
+        (wasExpanded && node.getAttribute("aria-expanded") === "false") ||
+        (wasVisible && (!root || !root.isConnected || !visible(root)));
+    return info.input && normal(info.input.value) === normal(chosen) && closed;
+  };
+  op.entry.attempted = {
+    box: info.box,
+    question: op.question,
+    url: op.url,
+  };
+  if (!(await wait(op, committed))) return null;
+  op.entry.attempted = null;
+  op.entry.committed = {
+    box: info.box,
+    question: op.question,
+    url: op.url,
+    raw: info.input?.value,
+    label: chosen,
+  };
+  return node;
+}
+async function run(
+  node,
+  answer,
+  {
+    info = details(node),
+    canProceed = /** @type {() => boolean} */ (() => true),
+    replace = false,
+    timeout,
+    readOnly = false,
+    menu,
+    pick,
+  } = /** @type {{info?: ReturnType<typeof details>, canProceed?: () => boolean, replace?: boolean, timeout?: number, readOnly?: boolean, menu?: {blocked: (node: Element) => boolean, release: null | ((active: () => boolean) => Promise<void>)}, pick?: (labels: string[], observation?: {query: string}) => string | null}} */ ({}),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (!node || !info || typeof answer !== "string") return null;
+  await refresh(node, { canProceed });
+  const op = operation(node, info, { canProceed, timeout });
+  if (!op.current()) return null;
+  if (describe(node)?.commitState === "unconfirmed" && !replace) return null;
+  if (value(node) && !readOnly) {
+    if (
+      pick
+        ? pick([value(node)]) === value(node)
+        : normal(value(node)) === normal(answer)
+    )
+      return node;
+    if (!replace) return null;
+  }
+  function offered(options, query) {
+    const available = options.filter(availableOption),
+      labels = available.map((option) => text(option.textContent));
+    const unambiguous =
+      labels.every(Boolean) &&
+      new Set(labels.map(normal)).size === labels.length;
+    Object.assign(op.entry, {
+      options: unambiguous
+        ? labels.map((label) => ({ value: label, label }))
+        : [],
+      box: info.box,
+      question: op.question,
+      url: op.url,
+    });
+    const chosen = readOnly ? null : pick ? pick(labels, { query }) : answer;
+    const matches = available.filter(
+      (option) => normal(option.textContent) === normal(chosen),
+    );
+    return matches.length === 1 ? matches[0] : null;
+  }
+  let committed = null,
+    held = false;
+  try {
+    // The chooser already saw this control's list. Use its live option before
+    // typing the selected label as a new query, which can change the results.
+    if (
+      !readOnly &&
+      cachedOptions(node)?.length &&
+      (!info.input || info.input.value === op.entry.query)
+    ) {
+      const selected = offered(
+        choices(popup(node, info), info.kind),
+        op.entry.query || "",
+      );
+      if (selected) {
+        committed = await select(op, selected);
+        return committed;
+      }
+    }
+    const options = await observe(op, answer);
+    if (!op.current()) return null;
+    const selected = offered(options, answer);
+    if (readOnly) {
+      if (
+        op.entry.options.length &&
+        !op.wasOpen &&
+        menu?.blocked(node) &&
+        menuOpen(node, info)
+      ) {
+        held = true;
+        op.entry.held = op.current;
+        menu.release = async (active) => {
+          if (op.entry.held === op.current) delete op.entry.held;
+          if (active()) await dismissSearch(op);
+        };
+      }
+      return op.entry.options;
+    }
+    if (selected) committed = await select(op, selected);
+    return committed;
+  } finally {
+    if (!held && !committed) await dismissSearch(op);
+  }
+}
+
+async function chooseFrom(node, pick, { query = "", ...options } = {}) {
+  return run(node, query, { ...options, pick });
+}
+async function readOptions(
+  node,
+  canProceed = /** @type {() => boolean} */ (() => true),
+  context = {},
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  const info = details(node);
+  if (!info || !JobsPageActions.live(canProceed)) return [];
+  if (value(node)) return cachedOptions(node) || [];
+  // The responsive select shares this widget's choices. Read it without
+  // opening competing menus. Writes still use the live desktop list.
+  if (info.kind === "pinpoint" && info.box.matches(".react-select")) {
+    const mirror = info.box.nextElementSibling;
+    if (mirror?.matches("select.hide-at-sm-block") && !mirror.disabled) {
+      const labels = [...mirror.options]
+        .filter((o) => o.value && enabled(o))
+        .map((o) => text(o.textContent));
+      if (
+        labels.length &&
+        labels.every(Boolean) &&
+        new Set(labels.map(normal)).size === labels.length
+      ) {
+        const options = labels.map((label) => ({ value: label, label }));
+        Object.assign(record(node), {
+          options,
           box: info.box,
           question: label(node, info),
           url: node.ownerDocument.location.href,
-          raw: info.input?.value,
-          label: explicit,
-        };
-        return explicit;
-      }
-      return entry.committed &&
-        entry.committed.url === node.ownerDocument.location.href &&
-        entry.committed.box === info.box &&
-        entry.committed.question === label(node, info) &&
-        entry.committed.raw === info.input?.value
-        ? entry.committed.label
-        : "";
-    }
-    function cachedOptions(node) {
-      const entry = states.get(node),
-        info = details(node);
-      return entry?.box === info?.box &&
-        entry.question === label(node, info) &&
-        entry.url === node.ownerDocument.location.href
-        ? entry.options
-        : undefined;
-    }
-    function describe(node) {
-      const info = details(node);
-      if (!info) return null;
-      const question = label(node, info),
-        evidence = [node, info.input, info.box].filter(Boolean),
-        leverTitle =
-          info.kind === "lever-autocomplete" &&
-          info.box.previousElementSibling?.matches(".application-label")
-            ? info.box.previousElementSibling
-            : null;
-      const required =
-        evidence.some(
-          (item) =>
-            item.hasAttribute("required") ||
-            item.getAttribute("aria-required") === "true",
-        ) ||
-        /\*\s*$/.test(question) ||
-        !!leverTitle?.querySelector(".required") ||
-        (!!leverTitle && /[✱＊]\s*$/.test(question));
-      const requiredKnown =
-        required ||
-        evidence.some(
-          (item) => item.getAttribute("aria-required") === "false",
-        ) ||
-        /\(optional\)\s*$/i.test(question) ||
-        // Lever marks required titles; an unmarked declared title is optional.
-        !!leverTitle;
-      const extras =
-        info.kind === "greenhouse-legacy"
-          ? [node.ownerDocument.getElementById(node.id + "_search")]
-          : [];
-      const group = [
-        node,
-        popup(node, info),
-        ...(info.kind === "ashby-autocomplete"
-          ? node.parentElement.querySelectorAll(
-              ':scope > button[type="button"]',
-            )
-          : info.box.querySelectorAll('input,button,[role="combobox"]')),
-        ...extras,
-      ].filter(
-        (item, index, all) =>
-          item &&
-          all.indexOf(item) === index &&
-          (item === node || !isControl(item)),
-      );
-      const entry = record(node),
-        chosen = value(node);
-      if (chosen) entry.attempted = null;
-      const pending =
-        !chosen &&
-        ((info.input?.value && info.input.value !== entry.query) ||
-          (entry.attempted?.url === node.ownerDocument.location.href &&
-            entry.attempted?.question === question &&
-            entry.attempted?.box === info.box));
-      return {
-        type: "combobox",
-        // Only a place question may use the location answer policy. The
-        // spelling of the question never determines how the picker operates.
-        component:
-          info.kind.endsWith("-autocomplete") && /\blocation\b/i.test(question)
-            ? info.kind.replace("-autocomplete", "-location")
-            : info.kind,
-        question,
-        value: chosen,
-        required,
-        requiredKnown,
-        readable: true,
-        supported: true,
-        commitState: pending ? "unconfirmed" : undefined,
-        invalid: evidence.some(
-          (item) => item.getAttribute("aria-invalid") === "true",
-        ),
-        disabled: evidence.some(
-          (item) =>
-            item.disabled || item.getAttribute("aria-disabled") === "true",
-        ),
-        group,
-        options: cachedOptions(node),
-      };
-    }
-    function visible(node) {
-      if (
-        !node.isConnected ||
-        node.closest('[hidden],[inert],[aria-hidden="true"]')
-      )
-        return false;
-      for (let item = node; item?.nodeType === 1; item = item.parentElement) {
-        const style = node.ownerDocument.defaultView.getComputedStyle(item);
-        if (style.display === "none" || style.visibility === "hidden")
-          return false;
-      }
-      return true;
-    }
-    function operation(
-      node,
-      info,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        timeout,
-      } = /** @type {{canProceed?: () => boolean, timeout?: number}} */ ({}),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      const entry = record(node),
-        revision = ++entry.revision,
-        doc = node.ownerDocument,
-        url = doc.location.href,
-        question = label(node, info);
-      let expected = info.input?.value,
-        committing = false;
-      const current = () =>
-        entry.revision === revision &&
-        JobsPageActions.live(canProceed) &&
-        doc.location.href === url &&
-        node.isConnected &&
-        info.box.isConnected &&
-        visible(node) &&
-        label(node, info) === question &&
-        !node.disabled &&
-        node.getAttribute("aria-disabled") !== "true" &&
-        info.box.getAttribute("aria-disabled") !== "true" &&
-        (committing ||
-          entry.writing ||
-          !info.input ||
-          info.input.value === expected);
-      return {
-        node,
-        info,
-        entry,
-        doc,
-        question,
-        url,
-        timeout: timeout ?? 3000,
-        // Background tabs can throttle both debounce timers and rendering.
-        searchTimeout: timeout ?? (doc.hidden ? 8000 : 3000),
-        wasOpen: node.getAttribute("aria-expanded") === "true",
-        current,
-        written() {
-          expected = info.input?.value;
-          entry.query = expected;
-        },
-        commit() {
-          committing = true;
-        },
-      };
-    }
-    async function wait(op, read, timeout = op.timeout) {
-      const found = await JobsDOMWait.until(
-        () => (op.current() ? read() : { cancelled: true }),
-        { root: op.doc, timeout },
-      );
-      return op.current() && !found?.cancelled ? found : null;
-    }
-    function action(kind, node, run) {
-      return performControlAction(kind, () => node, run);
-    }
-    function mouse(node) {
-      return action("click", node, () => {
-        const view = node.ownerDocument.defaultView;
-        for (const type of ["mouseover", "mousedown", "mouseup", "click"])
-          JobsPageActions.dispatch(
-            node,
-            new view.MouseEvent(type, {
-              bubbles: true,
-              cancelable: true,
-              view,
-            }),
-          );
-      });
-    }
-    function click(node) {
-      return (
-        node &&
-        action("click", node, () => {
-          JobsPageActions.click(node);
-          return node;
-        })
-      );
-    }
-    async function write(
-      op,
-      node,
-      answer,
-      { blur = true, ashby = false, minimal = false } = {},
-    ) {
-      if (!node || !op.current()) return null;
-      op.entry.writing = true;
-      try {
-        const result = await action("text", node, async () => {
-          if (ashby) {
-            if (node.value && node.value === op.entry.query) {
-              if (node.value === answer) return node;
-              await writeText(node, "", {
-                blur: false,
-                change: false,
-                canProceed: op.current,
-              });
-            }
-            if (
-              !node.isConnected ||
-              node.disabled ||
-              node.readOnly ||
-              !text(answer) ||
-              text(node.value)
-            )
-              return null;
-            if (!writeValue(node, answer)) return null;
-            if (node.getAttribute("role") !== "combobox") node.blur();
-            return node;
-          }
-          return writeText(node, answer, {
-            blur,
-            keyboard: !minimal,
-            click: !minimal,
-            change: !minimal,
-            canProceed: op.current,
-          });
         });
-        op.written();
-        return result;
-      } finally {
-        op.entry.writing = false;
+        return options;
       }
     }
-    function key(node, keyName, type) {
-      const view = node.ownerDocument.defaultView;
-      const options =
-        keyName === "ArrowDown"
-          ? { key: keyName, code: keyName, keyCode: 40, view, bubbles: true }
-          : {
-              key: "Enter",
-              code: "Enter",
-              keyCode: 13,
-              charCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true,
-            };
-      JobsPageActions.dispatch(node, new view.KeyboardEvent(type, options));
-    }
-    // Each kind opens its list once: a click (Pinpoint), ArrowDown (Rippling's
-    // legacy select), or typing the search (the location and Select2 kinds).
-    async function observe(op, answer) {
-      const { node, info, doc } = op;
-      if (!op.current()) return [];
-      const previous =
-        info.kind === "lever-autocomplete"
-          ? new Set(choices(popup(node, info), info.kind))
-          : null;
-      if (info.kind === "pinpoint") {
-        const liveOptions = () =>
-          choices(popup(node, info), info.kind).filter(visible);
-        const open = liveOptions();
-        if (open.length) return open;
-        await mouse(
-          node.querySelector(
-            ".react-select__placeholder,.react-select__single-value",
-          ) || node,
-        );
-        if (
-          op.current() &&
-          !popup(node, info) &&
-          info.input?.matches('[role="combobox"][aria-expanded="false"]')
-        ) {
-          info.input.focus({ preventScroll: true });
-          if (op.current() && !popup(node, info))
-            key(info.input, "ArrowDown", "keydown");
-        }
-        return (
-          (await wait(op, () => {
-            const options = liveOptions();
-            return options.length ? options : null;
-          })) || []
-        );
-      }
-      if (info.kind === "rippling-legacy") {
-        node.focus();
-        key(node, "ArrowDown", "keydown");
-        return choices(await wait(op, () => popup(node, info)), info.kind);
-      }
-      if (
-        !(await write(op, node, answer, {
-          blur: !["lever-autocomplete", "seek-location"].includes(info.kind),
-          ashby: info.kind === "ashby-autocomplete",
-          minimal: info.kind === "seek-location",
-        }))
-      )
-        return [];
-      if (info.kind === "greenhouse-legacy") {
-        const search = await wait(op, () =>
-          doc.getElementById(node.id + "_search"),
-        );
-        if (!search || !(await write(op, search, answer))) return [];
-        op.search = search;
-        return (
-          (await wait(op, () => {
-            const found = choices(popup(node, info), info.kind);
-            return found.length ? found : null;
-          })) || []
-        );
-      }
-      if (info.kind === "lever-autocomplete") {
-        if (!popup(node, info)) return [];
-        // Keydown debounces the search; old result nodes remain until it runs.
-        // Only the replacement results belong to this query.
-        return (
-          (await wait(op, () => {
-            const root = popup(node, info);
-            const options = choices(root, info.kind).filter(availableOption);
-            return options.length &&
-              visible(root) &&
-              options.every((option) => !previous.has(option))
-              ? options
-              : null;
-          })) || []
-        );
-      }
-      // A mounted list or a disabled loading row is not a search result.
-      // Re-read the linked popup on every mutation, including replacement.
-      return (
-        (await wait(
-          op,
-          () => {
-            const root = popup(node, info);
-            const loading =
-              '[aria-busy="true"],[data-loading]:not([data-loading="false"])';
-            if (!root || root.matches(loading) || root.querySelector(loading))
-              return null;
-            const found = choices(root, info.kind).filter(availableOption);
-            return found.length ? found : null;
-          },
-          op.searchTimeout,
-        )) || []
-      );
-    }
-    const enabled = (option) =>
-      !option.closest('[aria-disabled="true"],[disabled]');
-    const availableOption = (option) =>
-      enabled(option) && visible(option) && !!text(option.textContent);
-
-    // Dismiss only a popup opened by this transaction, while we still own
-    // its query. A person's edit or a focus change ends that ownership.
-    function dismissSearch(op) {
-      const { node, doc, entry } = op;
-      if (
-        op.wasOpen ||
-        !entry.query ||
-        node.value !== entry.query ||
-        doc.activeElement !== node ||
-        node.getAttribute("aria-expanded") !== "true" ||
-        !op.current()
-      )
-        return;
-      JobsPageActions.dispatch(
-        node,
-        new doc.defaultView.KeyboardEvent("keydown", {
-          key: "Escape",
-          code: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      if (op.current() && doc.activeElement === node) node.blur();
-    }
-    async function select(op, option) {
-      if (!op.current() || !option?.isConnected) return null;
-      const { info, node } = op,
-        chosen = text(option.textContent);
-      const beforePopup = popup(node, info),
-        wasVisible = !!beforePopup && visible(beforePopup),
-        wasExpanded = node.getAttribute("aria-expanded") === "true";
-      op.commit();
-      op.entry.writing = true;
-      try {
-        if (
-          [
-            "pinpoint",
-            "rippling-legacy",
-            "greenhouse-legacy",
-            "lever-autocomplete",
-          ].includes(info.kind)
-        )
-          await mouse(option);
-        else click(option);
-        if (info.kind === "greenhouse-legacy" && op.search)
-          for (const type of ["keydown", "keypress", "keyup"])
-            key(op.search, "Enter", type);
-      } finally {
-        op.entry.writing = false;
-      }
-      const committed = () => {
-        if (
-          node.getAttribute("aria-invalid") === "true" ||
-          info.box.getAttribute("aria-invalid") === "true"
-        )
-          return false;
-        const selected = normal(explicitValue(node, info)) === normal(chosen);
-        if (selected || info.backing) return selected;
-        const root = popup(node, info),
-          closed =
-            (wasExpanded && node.getAttribute("aria-expanded") === "false") ||
-            (wasVisible && (!root || !root.isConnected || !visible(root)));
-        return (
-          info.input && normal(info.input.value) === normal(chosen) && closed
-        );
-      };
-      op.entry.attempted = {
-        box: info.box,
-        question: op.question,
-        url: op.url,
-      };
-      if (!(await wait(op, committed))) return null;
-      op.entry.attempted = null;
-      op.entry.committed = {
-        box: info.box,
-        question: op.question,
-        url: op.url,
-        raw: info.input?.value,
-        label: chosen,
-      };
-      return node;
-    }
-    async function run(
-      node,
-      answer,
-      {
-        info = details(node),
-        canProceed = /** @type {() => boolean} */ (() => true),
-        replace = false,
-        timeout,
-        readOnly = false,
-        pick,
-      } = /** @type {{info?: ReturnType<typeof details>, canProceed?: () => boolean, replace?: boolean, timeout?: number, readOnly?: boolean, pick?: (labels: string[], observation?: {query: string}) => string | null}} */ ({}),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (!node || !info || typeof answer !== "string") return null;
-      await refresh(node, { canProceed });
-      const op = operation(node, info, { canProceed, timeout });
-      if (!op.current()) return null;
-      if (describe(node)?.commitState === "unconfirmed" && !replace)
-        return null;
-      if (value(node) && !readOnly) {
-        if (
-          pick
-            ? pick([value(node)]) === value(node)
-            : normal(value(node)) === normal(answer)
-        )
-          return node;
-        if (!replace) return null;
-      }
-      function offered(options, query) {
-        const available = options.filter(availableOption),
-          labels = available.map((option) => text(option.textContent));
-        const unambiguous =
-          labels.every(Boolean) &&
-          new Set(labels.map(normal)).size === labels.length;
-        Object.assign(op.entry, {
-          options: unambiguous
-            ? labels.map((label) => ({ value: label, label }))
-            : [],
-          box: info.box,
-          question: op.question,
-          url: op.url,
-        });
-        const chosen = readOnly
-          ? null
-          : pick
-            ? pick(labels, { query })
-            : answer;
-        const matches = available.filter(
-          (option) => normal(option.textContent) === normal(chosen),
-        );
-        return matches.length === 1 ? matches[0] : null;
-      }
-      // The chooser already saw this control's list. Use its live option before
-      // typing the selected label as a new query, which can change the results.
-      if (
-        !readOnly &&
-        cachedOptions(node)?.length &&
-        (!info.input || info.input.value === op.entry.query)
-      ) {
-        const selected = offered(
-          choices(popup(node, info), info.kind),
-          op.entry.query || "",
-        );
-        if (selected) return select(op, selected);
-      }
-      let committed = null;
-      try {
-        const options = await observe(op, answer);
-        if (!op.current()) return null;
-        const selected = offered(options, answer);
-        if (readOnly) return op.entry.options;
-        if (selected) committed = await select(op, selected);
-        return committed;
-      } finally {
-        // A probe only needs the popup to stay open when it has choices
-        // to reuse. An empty probe would otherwise hide sibling questions.
-        if (!committed && (!readOnly || !op.entry.options?.length))
-          dismissSearch(op);
-      }
-    }
-
-    async function chooseOptions(node, pick, { query = "", ...options } = {}) {
-      return run(node, query, { ...options, pick });
-    }
-    async function readOptions(
-      node,
-      canProceed = /** @type {() => boolean} */ (() => true),
-      context = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      const info = details(node);
-      if (!info || !JobsPageActions.live(canProceed)) return [];
-      if (value(node)) return cachedOptions(node) || [];
-      // The responsive select shares this widget's choices. Read it without
-      // opening competing menus. Writes still use the live desktop list.
-      if (info.kind === "pinpoint" && info.box.matches(".react-select")) {
-        const mirror = info.box.nextElementSibling;
-        if (mirror?.matches("select.hide-at-sm-block") && !mirror.disabled) {
-          const labels = [...mirror.options]
-            .filter((o) => o.value && enabled(o))
-            .map((o) => text(o.textContent));
-          if (
-            labels.length &&
-            labels.every(Boolean) &&
-            new Set(labels.map(normal)).size === labels.length
-          ) {
-            const options = labels.map((label) => ({ value: label, label }));
-            Object.assign(record(node), {
-              options,
-              box: info.box,
-              question: label(node, info),
-              url: node.ownerDocument.location.href,
-            });
-            return options;
-          }
-        }
-      }
-      const query = context.answer || "";
-      if (
-        !["pinpoint", "rippling-legacy", "rippling-search"].includes(
-          info.kind,
-        ) &&
-        !query
-      )
-        return [];
-      return (
-        (await run(node, query, {
-          readOnly: true,
-          canProceed,
-          timeout: context.timeout,
-        })) || []
-      );
-    }
-    // Every entrance (a binding, a known answer, AI, remote review)
-    // ends here: record what was asked and what the control holds afterwards.
-
-    // The only public component transaction. Selection belongs to the caller;
-    // this component exposes page facts, commits the selection and reads it back.
-    async function chooseFrom(node, pick, options = {}) {
-      return chooseOptions(node, pick, options);
-    }
-    async function refresh(node, options) {
-      if (details(node)?.kind === "ashby-autocomplete")
-        await JobsAshbyControls?.refresh(node, options);
-    }
-    JobsLegacySelectControls = Object.freeze({
-      refresh,
-      find,
-      isControl,
-      describe,
-      value,
-      cachedOptions,
-      readOptions,
-      chooseFrom,
-    });
-  })();
+  }
+  const query = context.answer || "";
+  if (
+    !["pinpoint", "rippling-legacy", "rippling-search"].includes(info.kind) &&
+    !query
+  )
+    return [];
+  return (
+    (await run(node, query, {
+      readOnly: true,
+      menu: context.menu,
+      canProceed,
+      timeout: context.timeout,
+    })) || []
+  );
 }
+async function refresh(node, options) {
+  if (details(node)?.kind === "ashby-autocomplete")
+    await JobsAshbyControls?.refresh(node, options);
+}
+export const JobsLegacySelectControls = Object.freeze({
+  refresh,
+  find,
+  isControl,
+  describe,
+  value,
+  cachedOptions,
+  readOptions,
+  chooseFrom,
+});

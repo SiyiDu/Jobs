@@ -1,31 +1,12 @@
 import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "../tests/helpers/runtime-source.mjs";
-const baselineFile = process.argv[2] || null,
-  root = new URL("../", import.meta.url);
-const names = [
-  "page-actions",
-  "platform-config",
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "form-pipeline",
-  "operation-context",
-  "review-presenter",
-  "ai-review",
-  "automatic-fill",
-];
+import { formSource } from "../tests/helpers/fixture.mjs";
+const baselineFile = process.argv[2] || null;
 const versions = {
-  current: await Promise.all(
-    names.map((name) =>
-      readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    ),
-  ),
-  baseline: baselineFile ? [await fs.readFile(baselineFile, "utf8")] : [],
+  current: await formSource([], {
+    start: ["initializeReviewPresenter", "initializeAiReview"],
+  }),
+  baseline: baselineFile ? await fs.readFile(baselineFile, "utf8") : "",
 };
 const fixture =
   "<form>" +
@@ -56,15 +37,15 @@ async function sample(version) {
   };
   w.__structuralScans = 0;
   try {
-    for (const source of versions[version])
-      w.eval(
-        version === "baseline"
-          ? source.replace(
-              "function scan() {",
-              "function scan() {globalThis.__structuralScans++;",
-            )
-          : source,
-      );
+    const source = versions[version];
+    w.eval(
+      version === "baseline"
+        ? source.replace(
+            "function scan() {",
+            "function scan() {globalThis.__structuralScans++;",
+          )
+        : source,
+    );
     const result = await w.JobsAutomatic.advance({
       root: w.document.querySelector("form"),
       profile,
@@ -101,7 +82,7 @@ for (let i = 0; i < 3; i++)
 await fs.mkdir(new URL("../.qa", import.meta.url), { recursive: true });
 await fs.writeFile(
   new URL("../.qa/page-source.js", import.meta.url),
-  versions.current.join("\n"),
+  versions.current,
 );
 await fs.writeFile(
   new URL("../.qa/page-run-performance.json", import.meta.url),

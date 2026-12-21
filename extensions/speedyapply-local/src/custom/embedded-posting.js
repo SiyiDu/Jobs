@@ -1,7 +1,7 @@
 import { JobsJobMatch } from "./job-match.js";
 import { publicJobUrl } from "./public-job-url.js";
 
-function framePosting(value) {
+function framePosting(value, receipt = false) {
   const key = JobsJobMatch.key(value);
   if (!key) return null;
   const [host, kind, board, id] = JSON.parse(key);
@@ -10,7 +10,8 @@ function framePosting(value) {
   const frame = new URL(value);
   if (
     frame.protocol !== "https:" ||
-    !/^\/embed\/job_app\/?$/.test(frame.pathname) ||
+    (!/^\/embed\/job_app\/?$/.test(frame.pathname) &&
+      !(receipt && /^\/embed\/job_app\/confirmation\/?$/.test(frame.pathname))) ||
     !/^[a-z0-9_-]+$/i.test(board) ||
     !/^\d+$/.test(id) ||
     frame.searchParams.getAll("for").length !== 1 ||
@@ -22,11 +23,11 @@ function framePosting(value) {
 
 // Chrome's current frame tree is the evidence, never a content-message hint.
 // Several widgets for one posting (apply/social) are fine; two postings are not.
-export async function embeddedPosting(sender) {
+export async function embeddedPosting(sender, receipt = false) {
   if (!sender.tab?.id || !(sender.frameId > 0) || !sender.documentId)
     return null;
   try {
-    const posting = framePosting(sender.url);
+    const posting = framePosting(sender.url, receipt);
     if (!posting) return null;
     const frames = await chrome.scripting.executeScript({
       target: { tabId: sender.tab.id, allFrames: true },
@@ -46,7 +47,7 @@ export async function embeddedPosting(sender) {
     if (!current || !top || top.result?.url !== sender.tab.url) return null;
     const postings = new Set(
       frames
-        .map((frame) => framePosting(frame.result?.url))
+        .map((frame) => framePosting(frame.result?.url, receipt))
         .filter((value) => value?.kind === posting.kind)
         .map((value) => value.key),
     );

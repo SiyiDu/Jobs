@@ -81,7 +81,7 @@ export function captureCorpus({
   profile,
   review = false,
   platform = "unknown",
-  build = "unbuilt",
+  build = "unknown",
   company = "",
   step = "",
 }) {

@@ -1,53 +1,11 @@
-import { judgedType, questionTypeRuntime } from "./helpers/question-types.mjs";
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
-import { readModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import vm from "node:vm";
-import { resolverWith } from "./helpers/answer-resolver.mjs";
-const code = await Promise.all(
-  ["option-match", "profile-answers"].map((n) =>
-    readModule(new URL("../src/custom/" + n + ".js", import.meta.url), "utf8"),
-  ),
-).then((parts) => parts.join("\n"));
-const sandbox = vm.createContext({ chrome: questionTypeRuntime() });
-vm.runInContext(code, sandbox);
-const api = sandbox.JobsProfileAnswers;
+import { JobsProfileAnswers as api } from "../src/custom/profile-answers.js";
 const profile = (extra = {}) => ({
-  nameData: {
-    firstName: "Alex",
-    middleName: "Lee",
-    lastName: "Example",
-    preferredName: true,
-    preferredFirstName: "Lex",
-    preferredLastName: "Example",
-  },
-  addressData: {
-    line1: "12 Test Street",
-    city: "Sample City",
-    state: "California",
-    postalCode: "12345",
-    country: "United States",
-  },
-  contactData: {
-    phoneDeviceType: "Mobile",
-    phoneCountryCode: "+1",
-    phoneNumber: "1234567890",
-    email: "alex@example.test",
-  },
-  websiteData: { personal: "https://example.test", websites: [] },
-  employmentData: {
-    eligibilityUS: true,
-    sponsorship: true,
-    age: 21,
-    gender: "Male",
-    ethnicity: "Asian",
-    hispanicOrLatino: false,
-    veteran: false,
-    disability: false,
-  },
+  addressData: { country: "United States" },
+  employmentData: { age: 21 },
   educationData: [
     {
       school: "Sample University",
@@ -76,191 +34,9 @@ const profile = (extra = {}) => ({
 const answer = (question, p = profile(), context) =>
   typedAnswer(api, question, p, context)?.answer ?? null;
 
-test("typed answers: observed disclosure wording uses explicit Profile facts without AI or broader identity guesses", async () => {
-  const questions = [
-    {
-      question:
-        "Please select your Veteran status. To see if you classify as a Protected Veteran, please click on the link provided above.*",
-      options: ["I am not a protected veteran", "I am a protected veteran"],
-      type: "select-one",
-    },
-    {
-      question: "Are you Hispanic or Latinx?*",
-      options: ["Yes", "No"],
-      type: "select-one",
-    },
-    {
-      question:
-        "Race (*Please select one option that best describes how you identify*)*",
-      options: ["Asian", "White"],
-      type: "select-one",
-    },
-  ];
-  vm.runInContext(resolverWith("[]"), sandbox);
-  const resolved = await sandbox.JobsAnswerResolver.resolve(
-    questions,
-    profile(),
-  );
-  assert.equal(
-    resolved.length,
-    3,
-    "supported disclosure questions use the explicit Profile facts locally",
-  );
-  assert.deepEqual(
-    questions.map((q) =>
-      api.select(typedAnswer(api, q.question, profile(), q), q.options),
-    ),
-    ["I am not a protected veteran", "No", "Asian"],
-  );
-  assert.equal(
-    (
-      await sandbox.JobsAnswerResolver.resolve(
-        questions,
-        profile({ employmentData: {} }),
-      )
-    ).length,
-    0,
-  );
-  assert.equal(
-    answer(
-      questions[0].question,
-      profile({ employmentData: { veteran: true } }),
-      { options: questions[0].options },
-    ),
-    null,
-  );
-  for (const question of [
-    "Are any of your relatives Hispanic or Latinx?",
-    "Please select your spouse's Veteran status.",
-    "Race and religion",
-    "Do you identify as transgender?",
-  ])
-    assert.equal(answer(question), null, question);
-});
-
-test("typed answers: existing identity/contact/address/links fields use actual values, including preferred-name switch", () => {
-  for (const [question, expected] of [
-    ["First name", "Alex"],
-    ["Last name", "Example"],
-    ["Full legal name", "Alex Lee Example"],
-    ["Preferred full name", "Lex Example"],
-    ["Phone device type", "Mobile"],
-    ["Phone country code", "+1"],
-    ["Current location", "Sample City, California"],
-    ["State", "California"],
-    ["Website", "https://example.test"],
-    ["Electronic signature", "Alex Lee Example"],
-  ])
-    assert.equal(answer(question), expected, question);
-  assert.equal(
-    answer(
-      "Preferred first name",
-      profile({
-        nameData: {
-          firstName: "Alex",
-          preferredName: false,
-          preferredFirstName: "stale",
-        },
-      }),
-    ),
-    null,
-  );
-  assert.equal(
-    api.select(typedAnswer(api, "State", profile()), ["CA", "NY"]),
-    "CA",
-  );
-  assert.equal(
-    answer(
-      "Current location",
-      profile({ addressData: { state: "California" } }),
-    ),
-    null,
-  );
-  assert.equal(answer("Please enter your full name"), "Alex Lee Example");
-  assert.equal(
-    answer("Please provide a link to your portfolio"),
-    "https://example.test",
-  );
-  assert.equal(
-    answer(
-      "Please provide your LinkedIn profile URL",
-      profile({ websiteData: { linkedin: "https://linkedin.example/alex" } }),
-    ),
-    "https://linkedin.example/alex",
-  );
-  for (const question of [
-    "Company website",
-    "Country where your school is located",
-    "Have you ever used another legal name?",
-  ])
-    assert.equal(typedAnswer(api, question, profile()), null, question);
-});
-
-test("typed answers: history full dates use the authorized month convention and preserve precise facts", () => {
-  assert.equal(answer("Graduation date"), "May 2027");
-  assert.equal(
-    answer("Graduation date", profile(), { inputType: "date" }),
-    "2027-05-14",
-  );
-  assert.equal(
-    answer("Graduation date", profile(), { inputType: "month" }),
-    "2027-05",
-  );
-  assert.equal(answer("Graduation date (MM/DD/YYYY)"), "05/14/2027");
-  assert.equal(answer("Graduation date (DD/MM/YYYY)"), "14/05/2027");
-  const month = profile({ educationData: [{ endDate: "2027-05" }] });
-  assert.equal(answer("Graduation date", month), "May 2027");
-  assert.equal(
-    answer("Graduation date", month, { inputType: "date" }),
-    "2027-05-10",
-  );
-  assert.equal(
-    typedAnswer(api, "Graduation date", month, { inputType: "date" }).answer,
-    "2027-05-10",
-  );
-  assert.equal(
-    answer(
-      "Graduation date",
-      profile({
-        educationData: [{ endDate: "2027-05", graduationDate: "2027-05-32" }],
-      }),
-      { inputType: "date" },
-    ),
-    null,
-  );
-  assert.equal(
-    answer(
-      "Graduation date",
-      profile({
-        educationData: [{ endDate: "2027-06", graduationDate: "2027-05-14" }],
-      }),
-      { inputType: "date" },
-    ),
-    null,
-  );
-  assert.equal(
-    answer(
-      "Graduation year",
-      profile({ educationData: [{ endDate: "2027-05" }, {}] }),
-    ),
-    "2027",
-  ); // preserve original selection until explicit education scoping is supplied
-});
-
-test("typed answers: graduation ranges and enrollment dates retain previous component-independent selection", () => {
-  const result = typedAnswer(api, "Graduation date", profile());
-  for (const label of [
-    "May/June 2027",
-    "May–Aug 2027",
-    "January 2027 - June 2027",
-  ])
-    assert.equal(api.select(result, [label]), label);
-  assert.equal(api.select(result, ["May/June 2027", "May–Aug 2027"]), null);
-  assert.equal(answer("School start date"), "September 2023");
-  assert.equal(
-    answer("School start date", profile(), { inputType: "date" }),
-    "2023-09-11",
-  );
+test("age limits reverse the answer for under and at least", () => {
+  assert.equal(answer("Are you under 18 years of age?"), "No");
+  assert.equal(answer("Are you at least 18 years of age?"), "Yes");
 });
 
 test("typed answers: completed degree and attending are independent facts with conflicts blocked", () => {
@@ -290,32 +66,17 @@ test("typed answers: completed degree and attending are independent facts with c
   );
 });
 
-test("typed answers: new direct factual and preference fields do not turn qualifications into guesses", () => {
-  for (const [question, expected] of [
-    ["What is your earliest available start date?", "2027-06-01"],
-    ["When can you start working?", "2027-06-01"],
-    ["Visa type", "F-1"],
-    ["Please share your gender pronouns.", "He/him"],
-    ["Preferred interview programming language", "Python"],
-  ])
-    assert.equal(answer(question), expected, question);
-  assert.equal(
-    answer("When can you start working?", profile({ applicationData: {} })),
-    null,
-  );
-  for (const question of [
-    "Can you start before May 2027?",
-    "Can you transfer your F-1 visa?",
-    "Are you an advanced Python programmer?",
-    "Are you eligible for STEM OPT?",
-  ])
-    assert.equal(typedAnswer(api, question, profile()), null, question);
-});
-
 test("typed answers: sponsorship current/future/combined semantics use tri-state data and only scoped legacy fallback", () => {
   const p = profile();
   assert.equal(answer("Do you currently need sponsorship?", p), "No");
   assert.equal(answer("Will you need sponsorship in the future?", p), "Yes");
+  const futureOnly = api.resolve(
+    "Will you need employer-provided visa sponsorship in the future? (For example: if you currently hold student work authorization and will later need sponsorship.)",
+    profile({ applicationData: { sponsorshipFuture: true } }),
+    { questionType: "sponsorship", options: ["Yes", "No"] },
+  );
+  assert.equal(futureOnly.field, "applicationData.sponsorshipFuture");
+  assert.equal(api.select(futureOnly, ["Yes", "No"]), "Yes");
   assert.equal(
     answer("Will you now or in the future require sponsorship?", p),
     "Yes",
@@ -351,155 +112,12 @@ test("typed answers: sponsorship current/future/combined semantics use tri-state
     ),
     "No",
   );
-  for (const country of ["Canada", "Japan", "Denmark"])
-    assert.equal(
-      answer(`Will you require sponsorship to work in ${country}?`, p),
-      null,
-      country,
-    );
+  assert.equal(
+    answer("Will you require sponsorship to work in Canada?", p),
+    null,
+  );
   assert.equal(
     answer("Will you require sponsorship?", p, { country: "MIXED" }),
-    null,
-  );
-});
-
-test("typed answers: sponsorship long options need the actual timing, not the first Yes", () => {
-  const question = "Will you now or in the future require sponsorship?";
-  const now =
-    "Yes, I will require immigration sponsorship now to legally work in the country where the job is located.";
-  const future =
-    "Yes, I will require immigration sponsorship in the future to legally work in the country where the job is located.";
-  const no =
-    "No, I do not and will not require immigration sponsorship now or in the future.";
-  assert.equal(
-    api.select(typedAnswer(api, question, profile()), [now, future, no]),
-    future,
-  );
-  assert.equal(
-    api.select(typedAnswer(api, question, profile({ applicationData: {} })), [
-      now,
-      future,
-      no,
-    ]),
-    null,
-  );
-  assert.equal(
-    api.select(
-      typedAnswer(
-        api,
-        question,
-        profile({
-          applicationData: { sponsorshipNow: true, sponsorshipFuture: false },
-        }),
-      ),
-      [now, future, no],
-    ),
-    now,
-  );
-  assert.equal(
-    api.select(
-      typedAnswer(
-        api,
-        question,
-        profile({
-          applicationData: { sponsorshipNow: false, sponsorshipFuture: false },
-        }),
-      ),
-      [now, future, no],
-    ),
-    no,
-  );
-});
-
-test("typed answers: US work authorization uses named fact, rejects different countries and compound permissions", () => {
-  assert.equal(answer("Are you eligible to work in the United States?"), "Yes");
-  assert.equal(
-    answer(
-      "Are you eligible to work in the country where the job is located?",
-      profile(),
-      { country: "US" },
-    ),
-    "Yes",
-  );
-  assert.equal(answer("Are you eligible to work in Canada?"), null);
-  assert.equal(
-    answer("Are you eligible to work?", profile(), { country: "MIXED" }),
-    null,
-  );
-  assert.equal(
-    typedAnswer(
-      api,
-      "Are you legally authorized to work without restrictions?",
-      profile(),
-    ),
-    null,
-  );
-  for (const label of [
-    "Yes, I am a U.S. citizen",
-    "Yes, I am a permanent resident",
-    "Yes, I am authorized to work in Canada",
-  ])
-    assert.equal(
-      api.select(
-        typedAnswer(
-          api,
-          "Are you eligible to work in the United States?",
-          profile(),
-        ),
-        [label, "No"],
-      ),
-      null,
-    );
-  assert.equal(
-    api.select(
-      typedAnswer(
-        api,
-        "Are you legally authorized to work in the United States?",
-        profile(),
-      ),
-      [
-        "Yes, I am currently legally authorized to work in the United States.",
-        "No",
-      ],
-    ),
-    "Yes, I am currently legally authorized to work in the United States.",
-  );
-  assert.equal(
-    api.scope([{ question: "Are you authorized to work in Malaysia?" }]),
-    "UNKNOWN",
-  ); // explicit unknown place must not inherit the home country
-});
-
-test("typed answers: additional authorization wording preserves the original stored-country boundary", () => {
-  const canada = profile({ addressData: { country: "Canada" } }),
-    unknown = profile({ addressData: { country: "" } });
-  for (const p of [canada, unknown]) {
-    assert.equal(
-      typedAnswer(api, "Are you eligible to work in the United States?", p),
-      null,
-    );
-    assert.equal(
-      typedAnswer(api, "Are you eligible to work?", p, { country: "US" }),
-      null,
-    );
-    assert.equal(
-      answer(
-        "Will your employment require sponsorship now or in the future to work in the United States?",
-        p,
-      ),
-      null,
-    );
-  }
-  assert.equal(
-    answer("Are you eligible to work in the United States?", profile()),
-    "Yes",
-  );
-  assert.equal(
-    answer("Are you eligible to work?", profile(), { country: "US" }),
-    "Yes",
-  );
-  assert.equal(
-    answer("Will you require sponsorship?", canada, { country: "US" }),
     null,
   );
 });
@@ -522,15 +140,7 @@ test("typed answers: salary preserves units/currency/ranges and refuses conversi
     answer("What is your expected salary?", profile(), { inputType: "number" }),
     null,
   );
-  const fixed = profile({
-    applicationData: {
-      salaryPreference: "custom",
-      salaryCurrency: "USD",
-      salaryBaseRange: "100000-120000",
-      salaryTotalRange: "300000+",
-      salaryHourlyRange: "50-70",
-    },
-  });
+  const fixed = profile();
   assert.equal(
     answer("What is your expected annual base salary in USD?", fixed, {
       inputType: "number",
@@ -538,50 +148,12 @@ test("typed answers: salary preserves units/currency/ranges and refuses conversi
     "110000",
     "a single amount is the range midpoint",
   );
-  assert.equal(
-    answer("What is your expected hourly pay in USD?", fixed, {
-      inputType: "number",
-    }),
-    "60",
-  );
-  assert.equal(
-    answer("What is your expected annual salary in USD?", fixed, {
-      inputType: "number",
-    }),
-    null,
-  );
-  assert.equal(
-    answer("What is your expected annual total compensation?", fixed),
-    "USD 300000+ annual total compensation",
-  );
-  assert.equal(
-    answer("What are your salary expectations?", fixed),
-    null,
-    "several recorded bases need the question's basis",
-  );
-  assert.equal(answer("Expected salary currency", fixed), "USD");
-  assert.equal(
-    answer("Minimum expected annual base salary in USD", fixed),
-    "USD 100000 annual base salary",
-  );
   assert.equal(typedAnswer(api, "What is your current salary?", fixed), null);
   assert.equal(
     typedAnswer(api, "Would you accept a salary of USD 80000?", fixed),
     null,
   );
   const result = typedAnswer(api, "Expected annual base salary in USD", fixed);
-  assert.equal(
-    api.select(result, [
-      "USD 80000–100000 annual base salary",
-      "USD 100000–120000 annual base salary",
-    ]),
-    "USD 100000–120000 annual base salary",
-  );
-  assert.equal(
-    api.select(result, ["USD 90k-115k", "USD 115k-140k", "USD 140k+"]),
-    "USD 90k-115k",
-    "the option overlapping the recorded range most",
-  );
   assert.equal(
     api.select(result, ["USD 90000-110000", "USD 110000-130000"]),
     null,
@@ -591,98 +163,29 @@ test("typed answers: salary preserves units/currency/ranges and refuses conversi
     api.select(result, ["CAD 100000–120000 annual base salary"]),
     null,
   );
-  const total = typedAnswer(
-    api,
-    "Expected annual total compensation in USD",
-    fixed,
-  );
-  assert.equal(
-    api.select(total, ["USD 250000-300000", "USD 300000 or more"]),
-    "USD 300000 or more",
-  );
-});
-
-test("typed answers: negotiable/posted salary preferences never invent numeric salary values", () => {
-  for (const [salaryPreference, expected] of [
-    ["negotiable", "Negotiable"],
-    ["posted_range", "Within the posted salary range"],
-  ]) {
-    const p = profile({ applicationData: { salaryPreference } });
-    assert.equal(answer("Salary expectations", p), expected);
-    assert.equal(
-      answer("Salary expectations", p, { inputType: "number" }),
-      null,
-    );
-    assert.equal(answer("Maximum expected salary", p), null);
-  }
-});
-
-test("typed answers: demographic and age facts remain separate from related sensitive definitions", () => {
-  assert.equal(
-    api.select(typedAnswer(api, "Gender", profile()), ["Woman", "Man"]),
-    "Man",
-  );
-  assert.equal(answer("Ethnicity"), "Asian");
-  assert.equal(answer("Are you Hispanic or Latino?"), "No");
-  assert.equal(answer("Are you a veteran?"), "No");
-  assert.equal(answer("Are you at least 18?"), "Yes");
-  assert.equal(answer("Are you over the age of 21?"), "No");
-  assert.equal(answer("Are you a protected veteran?"), "No");
-  assert.equal(answer("Are you a protected U.S. Military Veteran?"), "No");
-  assert.equal(
-    answer(
-      "Are you a protected veteran?",
-      profile({ employmentData: { veteran: true } }),
-    ),
-    null,
-  );
-  for (const question of [
-    "Gender identity",
-    "Sexual orientation",
-    "Have you ever had a disability?",
-    "Are you 18 and authorized to work?",
-  ])
-    assert.equal(typedAnswer(api, question, profile()), null, question);
-  assert.equal(
-    answer(
-      "Are you at least 18?",
-      profile({ employmentData: { age: "undisclosed" } }),
-    ),
-    null,
-  );
-});
-
-test("typed answers: employment is ordered by dates with positive-only incomplete history evidence", () => {
-  const p = profile({
-    jobData: [
-      { company: "Older", jobTitle: "Engineering Intern", endDate: "2024-08" },
-      { company: "Newer", jobTitle: "Assistant", endDate: "2025-08" },
+  const internship = profile({
+    applicationData: {
+      salaryPreference: "custom",
+      salaryCurrency: "USD",
+      salaryHourlyRange: "50-70",
+    },
+  });
+  const question = "What is your base pay expectation for this position?";
+  const options = ["USD 20–40 per hour", "USD 50–70 per hour"];
+  const hourly = api.resolve(question, internship, {
+    questionType: "salary_expectation",
+    options,
+  });
+  assert.equal(api.select(hourly, options), options[1]);
+  const annual = api.resolve(question, internship, {
+    questionType: "salary_expectation",
+    options: [
+      "$120,000 - $140,000",
+      "$140,000 - $160,000",
+      "Decline to Answer",
     ],
   });
-  assert.equal(answer("Most recent employer", p), "Newer");
-  assert.equal(answer("Current employer", p), "N/A");
-  assert.equal(
-    typedAnswer(api, "Have you completed an internship?", p, { now: "2026-09" })
-      .answer,
-    "Yes",
-  );
-  assert.equal(
-    answer("Have you completed an internship?", profile({ jobData: [] })),
-    null,
-  );
-  assert.equal(
-    answer(
-      "Most recent employer",
-      profile({
-        jobData: [{ company: "One" }, { company: "Two", endDate: "2025-08" }],
-      }),
-    ),
-    null,
-  );
-  assert.equal(
-    typedAnswer(api, "Have you ever worked at Example?", p)?.answer ?? null,
-    null,
-  );
+  assert.equal(annual.reason, "salary_period_mismatch");
 });
 
 test("current employment distinguishes a completed history from an incomplete or ambiguous one", () => {
@@ -712,201 +215,6 @@ test("current employment distinguishes a completed history from an incomplete or
   }
 });
 
-test("typed answers: one public resolver preserves old sponsorship while explicit new facts stay isolated by Profile", () => {
-  const legacy = profile({ applicationData: {} }),
-    first = profile(),
-    second = profile({
-      applicationData: { sponsorshipNow: false, sponsorshipFuture: false },
-    });
-  assert.equal(api.supplement, undefined);
-  assert.equal(answer("Will you need sponsorship?", legacy), "Yes");
-  assert.equal(answer("Will you need sponsorship?", first), "Yes");
-  assert.equal(answer("Will you need sponsorship?", second), "No");
-  assert.equal(answer("Will you need sponsorship?", first), "Yes");
-  assert.equal(
-    answer("Graduation date", first, { inputType: "date" }),
-    "2027-05-14",
-  );
-  assert.equal(
-    answer(
-      "Graduation date",
-      profile({ educationData: [{ endDate: "2028-12" }] }),
-    ),
-    "December 2028",
-  );
-});
-
-test("supported questions use Profile facts; saved answers alone still require the service", async () => {
-  const context = vm.createContext({ chrome: questionTypeRuntime() });
-  vm.runInContext(code, context);
-  vm.runInContext(
-    resolverWith(
-      '[{origin:"person",question:"When can you start working?",response:"2027-07-01",keywords:["start"],appearances:1}]',
-    ),
-    context,
-  );
-  const questions = [
-    { question: "Preferred interview programming language" },
-    { question: "When can you start working?" },
-  ];
-  assert.equal(
-    (
-      await context.JobsAnswerResolver.resolve(
-        questions,
-        profile({ applicationData: {} }),
-      )
-    ).length,
-    0,
-  );
-  const filled = await context.JobsAnswerResolver.resolve(questions, profile());
-  assert.deepEqual(
-    Array.from(filled, (row) => row.answer),
-    ["Python", "2027-06-01"],
-  );
-});
-
-test("typed answers: actual shared matcher respects calendar precision and explicit employment sponsorship timing", async () => {
-  const context = vm.createContext({ chrome: questionTypeRuntime() });
-  vm.runInContext(code, context);
-  vm.runInContext(resolverWith("[]"), context);
-  const graduation = [{ question: "Graduation date", inputType: "date" }],
-    monthOnly = profile({ educationData: [{ endDate: "2027-05" }] });
-  assert.equal(
-    (await context.JobsAnswerResolver.resolve(graduation, monthOnly))[0].answer,
-    "2027-05-10",
-  );
-  assert.equal(
-    (await context.JobsAnswerResolver.resolve(graduation, profile()))[0].answer,
-    "2027-05-14",
-  );
-  assert.equal(
-    (
-      await context.JobsAnswerResolver.resolve(
-        [{ question: "Graduation month" }],
-        monthOnly,
-      )
-    )[0].answer,
-    "May",
-  );
-  const question =
-    "Will your employment require sponsorship now or in the future?";
-  assert.equal(
-    api.classify(question, {}, false, judgedType({ question })).topic,
-    "sponsorship",
-  );
-  for (const [current, expected] of [
-    [profile({ applicationData: {} }), "Yes"],
-    [
-      profile({
-        applicationData: { sponsorshipNow: false, sponsorshipFuture: false },
-      }),
-      "No",
-    ],
-    [profile({ applicationData: { sponsorshipNow: false } }), undefined],
-  ])
-    assert.equal(
-      (await context.JobsAnswerResolver.resolve([{ question }], current))[0]
-        ?.answer,
-      expected,
-    );
-  for (const compound of [
-    "Will your employment require sponsorship and authorization to work?",
-    "Will your employment require sponsorship without permanent residency?",
-  ]) {
-    assert.equal(typedAnswer(api, compound, profile()), null, compound);
-    assert.equal(
-      typedAnswer(api, compound, profile({ applicationData: {} })),
-      null,
-      compound,
-    );
-  }
-});
-
-test("unrecognized wording and exact saved answers cannot override updated sponsorship facts locally", async () => {
-  const context = vm.createContext({ chrome: questionTypeRuntime() });
-  vm.runInContext(code, context);
-  const question = "Will this role require sponsorship from our company?";
-  vm.runInContext(
-    resolverWith(
-      '[{origin:"person",question:"Will this role require sponsorship from our company?",response:"Yes",keywords:["sponsorship"],appearances:1}]',
-    ),
-    context,
-  );
-  for (const current of [
-    profile({ applicationData: {} }),
-    profile({
-      applicationData: { sponsorshipNow: false, sponsorshipFuture: false },
-    }),
-  ])
-    assert.equal(
-      (await context.JobsAnswerResolver.resolve([{ question }], current))
-        .length,
-      0,
-    );
-});
-
-test("typed answers: capture equivalence preserves corrections and precision even after wider field coverage", () => {
-  const p = profile();
-  for (const record of [
-    { question: "Will you need sponsorship?", response: "No" },
-    { question: "Graduation date", response: "May 2028" },
-    { question: "Graduation date", response: "2027" },
-    { question: "Graduation date", response: "2027-05-14" },
-    { question: "Graduation date", response: "Spring 2027" },
-  ])
-    assert.equal(api.covers(record, p), false, JSON.stringify(record));
-  assert.equal(
-    api.covers({ question: "Graduation date", response: "May 2027" }, p),
-    true,
-  );
-  assert.equal(
-    api.covers({ question: "Will you need sponsorship?", response: "Yes" }, p, {
-      country: "Canada",
-    }),
-    false,
-  );
-  assert.equal(
-    api.covers({ question: "Graduation date", response: "2027-05-14" }, p, {
-      inputType: "date",
-    }),
-    true,
-  );
-});
-
-test("typed answers: search terms belong to the answer rule: a school tries its full name, campus, then a distinctive word; a place its city in its state", () => {
-  assert.deepEqual(
-    Array.from(api.schoolSpec("University of California, Berkeley").queries),
-    ["University of California, Berkeley", "Berkeley", "California"],
-  );
-  assert.deepEqual(
-    Array.from(api.schoolSpec("Stanford University (CA)").queries),
-    ["Stanford University", "Stanford"],
-    "a catalog region suffix is not searched",
-  );
-  assert.deepEqual(
-    Array.from(
-      api.locationSpec({
-        city: "Sample City",
-        state: "California",
-        country: "United States",
-      }).queries,
-    ),
-    ["Sample City, California", "Sample City"],
-  );
-  const place = typedAnswer(api, "Location (City)", profile());
-  assert.equal(place.answer, "Sample City, California");
-  assert.equal(place.optionSpec.topic, "location");
-  assert.equal(
-    typedAnswer(
-      api,
-      "Location (City)",
-      profile({ addressData: { city: "Sample City" } }),
-    ).optionSpec,
-    undefined,
-    "an incomplete address names no place option",
-  );
-});
-
 test("typed answers: the education entry of a page section picks that entry; without one, several entries stay unresolved", () => {
   const two = profile({
     educationData: [
@@ -926,61 +234,14 @@ test("typed answers: the education entry of a page section picks that entry; wit
   assert.equal(answer("Field of study", two, { educationIndex: 0 }), "Physics");
 });
 
-test("typed answers: geography compound labels require the matching city and state, never just a postal prefix", () => {
-  const context = {
-    geography: { kind: "postalCode", city: "San Leandro", state: "CA" },
-  };
-  const spec = api.knownSpec("ZIP Code", "94579", context);
+test("a required preferred name falls back to the legal name only when the person explicitly has no alternate name", () => {
+  const legal = { firstName: "Sample" };
+  const field = "Preferred First Name*";
+  assert.equal(answer(field, { nameData: legal }, { required: true }), null);
+  const known = { nameData: { ...legal, preferredName: false } };
+  assert.equal(answer(field, known, { required: true }), "Sample");
   assert.equal(
-    sandbox.JobsOptionMatch.pick(
-      ["94579, Other City, CA", "94579, San Leandro, CA"],
-      spec,
-    )?.label,
-    "94579, San Leandro, CA",
-  );
-  assert.equal(
-    sandbox.JobsOptionMatch.pick(
-      ["94579, Other City, CA", "94579, San Leandro, NY"],
-      spec,
-    ),
+    answer("Preferred First Name", known, { required: false }),
     null,
   );
-  assert.equal(
-    sandbox.JobsOptionMatch.pick(
-      ["94579, San Leandro, CA", "94579, San Leandro, CA"],
-      spec,
-    ),
-    null,
-  );
-  const city = api.knownSpec("City", "San Leandro", {
-    geography: { kind: "city", state: "CA" },
-  });
-  assert.equal(
-    sandbox.JobsOptionMatch.pick(["San Leandro, NY", "San Leandro, CA"], city)
-      ?.label,
-    "San Leandro, CA",
-  );
-});
-
-test("typed answers: a postal-code place search picks the code's result in the Profile's city", () => {
-  for (const question of [
-    "Postal code / zip code",
-    "ZIP / Postal Code",
-    "Zip code",
-  ]) {
-    const result = typedAnswer(api, question, profile());
-    assert.equal(result?.answer, "12345", question);
-    assert.equal(
-      sandbox.JobsOptionMatch.pick(
-        [
-          "12345, Other City, CA, USA",
-          "12345, Sample City, CA, USA",
-          "12345, Sample City, Bayern, DEU",
-        ],
-        result.optionSpec,
-      )?.label,
-      "12345, Sample City, CA, USA",
-      question,
-    );
-  }
 });

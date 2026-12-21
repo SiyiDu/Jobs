@@ -25,13 +25,24 @@ export function reviewModel(
   },
 ) {
   const { reader, root } = own;
+  const pageOrder = JobsPlatformConfig.detect(
+    root.ownerDocument || root,
+  ).pageOrder;
   return (expand = false, render = true) => {
     const rows = own.rows(),
       items = [];
     let unresolved = 0,
       omitted = 0,
       filled = 0;
-    for (const [node, item] of own.items) {
+    const entries = [...own.items];
+    if (pageOrder) {
+      const order = new Map(rows.map((row, i) => [row.node, i]));
+      entries.sort(
+        ([a], [b]) =>
+          (order.get(a) ?? rows.length) - (order.get(b) ?? rows.length),
+      );
+    }
+    for (const [node, item] of entries) {
       const row = rows.find((row) => row.node === node),
         record =
           row && !restingCheckbox(row, item) ? reader.response(row) : null,
@@ -52,7 +63,7 @@ export function reviewModel(
             evidence: [],
             intended: undefined,
             reconfirm: undefined,
-            reviewed: false,
+            committedSignature: undefined,
             needsConfirmation: true,
             userAnswered: false,
             answerOrigin: undefined,
@@ -263,7 +274,8 @@ export function reviewModel(
         ...(item.source === "saved" && item.needsConfirmation
           ? { savedAnswerConfirmation: true }
           : {}),
-        ...(item.source === "employment_review" && unchanged
+        ...(["employment_review", "salary_review"].includes(item.source) &&
+        unchanged
           ? { showReason: true }
           : {}),
         // Only a value that was already there and then changed is news;
@@ -307,7 +319,7 @@ export function reviewModel(
           item.error ||
           (!record && !(item.omitted && !row.public.required)) ||
           (!correctedChoice &&
-            !(item.reviewed || item.userAnswered) &&
+            item.committedSignature !== signature &&
             (item.needsConfirmation || !unchanged))
             ? "pending"
             : "ready",
@@ -380,6 +392,8 @@ export function reviewModel(
           ? "统一检查这些草稿；需修改前面步骤时可先返回。"
           : own.status),
       action: actionOf(own),
+      advanceOnAnswer:
+        own.advanceOnAnswer && !own.summary.length && !own.confirmationError,
       canConfirm: own.canConfirm,
       blockers: [
         ...applicationDialogIssues(dialog),

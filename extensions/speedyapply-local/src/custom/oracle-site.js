@@ -18,12 +18,13 @@ export function oracleJobRoute(value) {
     return null;
   const pattern =
     url.hostname === "careers.oracle.com"
-      ? /^(\/[\w-]+\/sites\/[\w-]+\/job\/\d+)(?:\/(apply)(?:\/(.*))?)?\/?$/i
-      : /^(\/hcmUI\/CandidateExperience\/[^/]+\/sites\/[^/]+\/job\/[^/]+)(?:\/(apply)(?:\/(.*))?)?\/?$/i;
+      ? /^(\/[\w-]+\/sites\/[\w-]+\/job\/\d+)(?:\/((?:easy-)?apply)(?:\/(.*))?)?\/?$/i
+      : /^(\/hcmUI\/CandidateExperience\/[^/]+\/sites\/[^/]+\/(?:job\/[^/]+|jobs\/preview\/\d+))(?:\/((?:easy-)?apply)(?:\/(.*))?)?\/?$/i;
   const match = url.pathname.match(pattern);
   return (
     match && {
-      postingUrl: url.origin + match[1],
+      postingUrl:
+        url.origin + match[1].replace(/\/jobs\/preview\/(?=\d+$)/i, "/job/"),
       applying: !!match[2],
       step: (match[3] || "").replace(/\/$/, ""),
     }
@@ -112,4 +113,50 @@ export async function oracleAnswerPosting(pageUrl) {
     // Offline or expired postings can still use this tab's matching metadata.
     return null;
   }
+}
+
+export const oracleApplyNotice = {
+  find: 'button,[role="button"]',
+  name: "OK",
+  match: (button) => {
+    // Oracle can show a pre-application notice on the posting URL.
+    for (
+      let node = button.parentElement;
+      node && node !== button.ownerDocument.body;
+      node = node.parentElement
+    ) {
+      const text = node.textContent.replace(/\s+/g, " ").trim();
+      if (text.length > 600) break;
+      if (
+        /^before you apply/i.test(text) &&
+        /resume and job application contain accurate and identical information/i.test(
+          text,
+        ) &&
+        /you will not be able to edit after submission/i.test(text)
+      )
+        return true;
+    }
+    return false;
+  },
+};
+
+// Only the history reconciler can attest to a page with no input rows.
+const verifiedTimelines = new WeakMap();
+export function verifyOracleTimeline(region) {
+  verifiedTimelines.set(region, region.textContent);
+}
+export function oracleTimelineReady(root, visible) {
+  const regions = [...root.querySelectorAll('[role="region"]')].filter(
+    (region) => visible(region) && region.querySelector(".beautiful-timeline"),
+  );
+  return (
+    regions.length > 0 &&
+    regions.every(
+      (region) =>
+        verifiedTimelines.get(region) === region.textContent &&
+        !region.querySelector(
+          ".save-btn, timeline-form-inline input, [aria-invalid=true]",
+        ),
+    )
+  );
 }

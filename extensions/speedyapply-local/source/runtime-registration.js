@@ -9,7 +9,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
     if (!postingHint && !(await JobsTabProfiles.candidate(tab))) return;
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: !postingHint },
-      files: ["custom/runtime-bundle.js"],
+      files: ["startup/load-content.js"],
     });
   })().catch(() => {});
 });

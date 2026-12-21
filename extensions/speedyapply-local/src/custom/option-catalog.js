@@ -1,3 +1,5 @@
+import { text, normalizedText } from "./field-context.js";
+
 // Field answers accept up to 5,000 options. Expose a complete catalog or none.
 export const MAX_FIELD_OPTIONS = 5000;
 
@@ -7,6 +9,36 @@ export function catalogOptions(labels, normalize) {
   const keys = normalize ? labels.map(normalize) : labels;
   if (new Set(keys).size !== labels.length) return [];
   return labels.map((label) => ({ value: label, label }));
+}
+
+export const optionLabels = (nodes) =>
+  (nodes ?? []).map((option) => text(option.textContent));
+
+// Each control owns its cache. A reused trigger can move to another field
+// without changing its URL, or (for menus) into a new host with the same label.
+export function createOptionCache(question, host = undefined) {
+  const cache = new WeakMap();
+  function cachedOptions(node) {
+    const entry = cache.get(node);
+    return entry &&
+      entry.url === node.ownerDocument.location.href &&
+      entry.question === question(node) &&
+      entry.host === host?.(node)
+      ? entry.options
+      : undefined;
+  }
+  function rememberOptions(node, labels) {
+    const options = catalogOptions(labels, normalizedText);
+    if (options.length)
+      cache.set(node, {
+        url: node.ownerDocument.location.href,
+        question: question(node),
+        host: host?.(node),
+        options,
+      });
+    return options;
+  }
+  return { cachedOptions, rememberOptions };
 }
 
 // option.disabled is false inside a disabled optgroup. Both the visible

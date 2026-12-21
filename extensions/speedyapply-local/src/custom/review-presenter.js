@@ -1,11 +1,9 @@
 import { createPageReview } from "./page-review.js";
 import { JobsOperator, claimAgentOperator } from "./operator-state.js";
 import { continuation } from "./continuation.js";
-export var JobsReviewPresenter;
-let initialized = false;
+export let JobsReviewPresenter;
 export function initializeReviewPresenter() {
-  if (initialized) return;
-  initialized = true;
+  if (JobsReviewPresenter) return;
   if (globalThis.__jobsReviewPresenter) {
     JobsReviewPresenter = globalThis.__jobsReviewPresenter;
     return;

@@ -1,15 +1,7 @@
-import { readWithDependencies } from "./runtime-source.mjs";
-import fs from "node:fs/promises";
+import { formSource } from "./fixture.mjs";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource(["icims-controls"]);
 
-const modules = await Promise.all(
-  ["dom-wait", "control-fields", "icims-controls"].map((name) =>
-    readWithDependencies(
-      new URL("../../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
 export function icimsFixture({
   labels = ["Alabama", "California"],
   searchedLabels = labels,
@@ -43,7 +35,7 @@ export function icimsFixture({
     list = doc.querySelector("#state-menu ul"),
     trace = [],
     diagnostics = [];
-  for (const code of modules) w.eval(code);
+  w.eval(pageSource);
   const until = w.JobsDOMWait.until;
   let writesInFlight = 0,
     responsePending = false;

@@ -1,8 +1,10 @@
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
+import { navigationEnabled } from "../../../src/custom/platform-navigation.js";
 
 // A declaration names a platform control, never an inferred Apply/Submit.
 // Pick the visible copy: career sites often keep a second mobile header hidden.
-export function jobsStepControl(declaration, root = document) {
+/** @param {Document | Element} root */
+export function jobsStepControl(declaration, root = document, unique = false) {
   if (!declaration) return null;
   const { find, name, shadow, match } =
     typeof declaration === "string" ? { find: declaration } : declaration;
@@ -21,10 +23,7 @@ export function jobsStepControl(declaration, root = document) {
       })()
     : Array.from(root.querySelectorAll(find));
   const reader = JobsControlFields.create(document);
-  const available = (node) =>
-    reader.visible(node) &&
-    !node.disabled &&
-    !node.matches('[disabled],[aria-disabled="true"]');
+  const available = (node) => reader.visible(node) && navigationEnabled(node);
   const targets = shadow
     ? nodes
         .filter(available)
@@ -32,21 +31,26 @@ export function jobsStepControl(declaration, root = document) {
           ...(host.shadowRoot?.querySelectorAll(shadow) || []),
         ])
     : nodes;
-  return (
-    targets.find(
-      (node) =>
-        available(node) &&
-        (!match || match(node)) &&
-        (!name ||
-          (
-            node.getAttribute("aria-label") ||
-            node.value ||
-            node.textContent ||
-            ""
-          )
-            .trim()
-            .replace(/\s+/g, " ")
-            .toLowerCase() === name.toLowerCase()),
-    ) || null
-  );
+  const matches = (node) =>
+    available(node) &&
+    (!match || match(node)) &&
+    (!name ||
+      (node.getAttribute("aria-label") || node.value || node.textContent || "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .toLowerCase() === name.toLowerCase());
+  if (
+    shadow &&
+    declaration.backgroundHost &&
+    document.visibilityState === "hidden" &&
+    document.readyState === "complete" &&
+    nodes.length === 1 &&
+    !nodes[0].shadowRoot?.querySelector(shadow) &&
+    navigationEnabled(nodes[0]) &&
+    declaration.backgroundHost(nodes[0])
+  )
+    return nodes[0];
+  if (!unique) return targets.find(matches) || null;
+  const candidates = targets.filter(matches);
+  return candidates.length === 1 ? candidates[0] : null;
 }

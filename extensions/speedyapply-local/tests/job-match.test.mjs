@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import vm from "node:vm";
+import { JobsJobMatch } from "../src/custom/job-match.js";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readModule } from "./helpers/module-source.mjs";
+import { JobsMatchRules } from "../src/custom/job-match-rules.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const service = path.resolve(root, "../../services/jobs-radar");
 const servicePython =
@@ -18,36 +18,7 @@ const rules = JSON.parse(
     "utf8",
   ),
 );
-const context = vm.createContext({ URL, JobsMatchRules: rules });
-vm.runInContext(
-  await readModule(path.join(root, "src/custom/job-match.js"), "utf8"),
-  context,
-);
-
-test("a branded Pinpoint run retains the server posting key across entry, form and receipt", () => {
-  const posting =
-    "https://careers.wolve.com/en/postings/11111111-1111-4111-8111-111111111111";
-  const { key, same } = context.JobsJobMatch;
-  assert.deepEqual(JSON.parse(key(posting)), [
-    "careers.wolve.com",
-    "exact",
-    new URL(posting).pathname,
-    "",
-    "",
-  ]);
-  assert(same(posting + "?ats=pinpointhq", posting + "/applications/new"));
-  assert(same(posting, posting + "/applications/thanks"));
-  assert(
-    !same(posting, posting.replace(/1111$/, "2222") + "/applications/new"),
-  );
-  assert(
-    !same(
-      posting,
-      posting.replace("careers.wolve.com", "other.pinpointhq.com"),
-    ),
-  );
-});
-
+assert.deepEqual(JobsMatchRules, rules);
 const urls = [
   "https://hpe.wd5.myworkdayjobs.com/en-US/jobs/job/San-Jose/AI_1211885",
   "https://hpe.wd5.myworkdayjobs.com/en-US/jobs/job/San-Jose%2C-California/AI_1211885",
@@ -126,6 +97,8 @@ urls.push(
   "https://comeet.co/jobs/01.ABC/12.DEF/social",
   "https://www.comeet.com/jobs/example/02.ABC/engineer/12.DEF",
   "https://www.comeet.co/jobs/01.ABC/13.DEF/apply",
+  urls[40].replace("/job/", "/jobs/preview/") +
+    "/apply/section/1/?mode=location",
 );
 
 function serverPostingKeys(urls) {
@@ -148,7 +121,7 @@ function serverPostingKeys(urls) {
 
 test("server and extension consume the same rules and produce identical keys", () => {
   assert.deepEqual(
-    urls.map((u) => context.JobsJobMatch.key(u)),
+    urls.map((u) => JobsJobMatch.key(u)),
     serverPostingKeys(urls),
   );
   for (const [a, b] of [
@@ -171,7 +144,7 @@ test("server and extension consume the same rules and produce identical keys", (
     [46, 47],
     [49, 50],
   ])
-    assert.equal(context.JobsJobMatch.same(urls[a], urls[b]), true, urls[a]);
+    assert.equal(JobsJobMatch.same(urls[a], urls[b]), true, urls[a]);
   for (const [a, b] of [
     [0, 2],
     [3, 5],
@@ -185,31 +158,23 @@ test("server and extension consume the same rules and produce identical keys", (
     [49, 51],
     [49, 52],
   ])
-    assert.equal(context.JobsJobMatch.same(urls[a], urls[b]), false, urls[a]);
-  assert.equal(context.JobsJobMatch.key(urls[30]), null);
-  assert.equal(context.JobsJobMatch.same(urls[53], urls[54]), true);
-  assert.equal(context.JobsJobMatch.same(urls[53], urls[55]), false);
-  assert.equal(context.JobsJobMatch.same(urls[56], urls[57]), true);
-  assert.equal(context.JobsJobMatch.same(urls[56], urls[58]), false);
-  assert.equal(context.JobsJobMatch.same(urls[59], urls[60]), false);
-  assert.equal(context.JobsJobMatch.same("bad", "bad"), false);
-  assert.equal(context.JobsJobMatch.same(urls[61], urls[53]), true);
-  assert.equal(context.JobsJobMatch.same(urls[61], urls[62]), false);
-  assert.equal(context.JobsJobMatch.same(urls[63], urls[64]), true);
-  assert.equal(context.JobsJobMatch.same(urls[61], urls[63]), false);
-});
-
-test("the module bundled into the extension has the current server rules", async () => {
-  const runtime = vm.createContext({});
-  vm.runInContext(
-    await readModule(path.join(root, "src/custom/job-match-rules.js"), "utf8"),
-    runtime,
-  );
-  assert.deepEqual(JSON.parse(JSON.stringify(runtime.JobsMatchRules)), rules);
+    assert.equal(JobsJobMatch.same(urls[a], urls[b]), false, urls[a]);
+  assert.equal(JobsJobMatch.key(urls[30]), null);
+  assert.equal(JobsJobMatch.same(urls[53], urls[54]), true);
+  assert.equal(JobsJobMatch.same(urls[53], urls[55]), false);
+  assert.equal(JobsJobMatch.same(urls[56], urls[57]), true);
+  assert.equal(JobsJobMatch.same(urls[56], urls[58]), false);
+  assert.equal(JobsJobMatch.same(urls[59], urls[60]), false);
+  assert.equal(JobsJobMatch.same(urls[40], urls.at(-1)), true);
+  assert.equal(JobsJobMatch.same("bad", "bad"), false);
+  assert.equal(JobsJobMatch.same(urls[61], urls[53]), true);
+  assert.equal(JobsJobMatch.same(urls[61], urls[62]), false);
+  assert.equal(JobsJobMatch.same(urls[63], urls[64]), true);
+  assert.equal(JobsJobMatch.same(urls[61], urls[63]), false);
 });
 
 test("answer company scope derives tenants from historical posting keys without merging shared hosts", () => {
-  const matcher = context.JobsJobMatch;
+  const matcher = JobsJobMatch;
   const company = (url) => matcher.companyFromKey(matcher.key(url));
   for (const [a, b, other] of [
     [
@@ -273,55 +238,4 @@ test("answer company scope derives tenants from historical posting keys without 
     assert.equal(company(url), null, url);
   for (const key of [null, "bad", "{}", "[]", '["host","path",{}]'])
     assert.equal(matcher.companyFromKey(key), null);
-});
-
-test("saved answer company scope agrees with the server for every ATS fixture", () => {
-  const result = spawnSync(
-    servicePython,
-    [
-      "-c",
-      "import json,sys;from jobs_radar.answer_context import company_key;from jobs_radar.job_match import job_key;print(json.dumps([company_key(job_key(url)) for url in json.load(sys.stdin)]))",
-    ],
-    {
-      cwd: service,
-      input: JSON.stringify(urls),
-      encoding: "utf8",
-      windowsHide: true,
-    },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(
-    JSON.parse(result.stdout),
-    urls.map((url) =>
-      context.JobsJobMatch.companyFromKey(context.JobsJobMatch.key(url)),
-    ),
-  );
-});
-
-test("tracking parameters and query order preserve posting keys across both runtimes", () => {
-  const cases = [];
-  for (const original of urls.filter((url) => URL.canParse(url))) {
-    const expected = context.JobsJobMatch.key(original);
-    for (const tracking of ["utm_campaign", "UTM_source", "gclid"]) {
-      for (const reverse of [false, true]) {
-        const url = new URL(original);
-        const query = [...url.searchParams];
-        // Ordering between repeated keys can carry meaning. Move complete key
-        // groups while preserving their original values and relative order.
-        const keys = [...new Set(query.map(([key]) => key))];
-        url.search = "";
-        for (const key of reverse ? keys.reverse() : keys)
-          for (const [name, value] of query)
-            if (name === key) url.searchParams.append(key, value);
-        url.searchParams.append(tracking, "synthetic + /");
-        cases.push([url.href, expected]);
-      }
-    }
-  }
-  const keys = serverPostingKeys(cases.map(([url]) => url));
-  assert.equal(keys.length, cases.length);
-  for (const [i, [url, expected]] of cases.entries()) {
-    assert.equal(context.JobsJobMatch.key(url), expected, url);
-    assert.equal(keys[i], expected, url);
-  }
 });

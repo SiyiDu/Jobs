@@ -79,6 +79,31 @@ export function ultiproPosting(url) {
   );
 }
 
+// Registration embeds the application path in private state. Reconstruct
+// only the same tenant's public posting, never forward the supplied URL.
+export function ultiproRegistrationPosting(page) {
+  const tenant = page?.pathname.match(
+    /^\/([a-z0-9-]+)\/AuthCode\/Register\/?$/i,
+  )?.[1];
+  if (!tenant || page.username || page.password) return "";
+  const states = page.searchParams.getAll("state");
+  if (states.length !== 1) return "";
+  const match = states[0].match(
+    /^returnUrl=\/([a-z0-9-]+)\/JobBoard\/([a-f0-9-]+)\/OpportunityApply\?opportunityId=([a-f0-9-]+)\|ta=([a-z0-9-]+)$/i,
+  );
+  // UKG uppercases the account tenant but preserves the original posting
+  // path in returnUrl. Keep that spelling for the exact public job key.
+  if (
+    !match ||
+    match[1].toLowerCase() !== tenant.toLowerCase() ||
+    match[4].toLowerCase() !== tenant.toLowerCase()
+  )
+    return "";
+  return ultiproPosting(
+    `${page.origin}/${match[1]}/JobBoard/${match[2]}/OpportunityDetail?opportunityId=${match[3]}`,
+  );
+}
+
 // Auth URLs contain opaque state. Only compare their digests within this tab.
 export async function ultiproAuthDigest(url) {
   const bytes = await crypto.subtle.digest(

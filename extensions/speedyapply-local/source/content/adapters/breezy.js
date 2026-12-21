@@ -1,4 +1,8 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import {
+  profileFields,
+  consentField,
+  disclosureFields,
+} from "../shared/profile-fields.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
@@ -6,22 +10,21 @@ import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
   jobsUploadResume,
   jobsWaitForCssNodes,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
-import { jobsFormatFullName } from "../shared/profile-format.js";
 import { jobsTrackSubmitAttempt } from "../shared/response-capture.js";
 // Each Breezy section runs as one page pipeline: the first declares Profile
 // facts, history and disclosures; every section then gets the rules (veteran
 // status and the questionnaire), AI for remaining required answers, review
 // and navigation to the next section.
 async function breezyRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   return jobsWaitForCssNodes(JobsPlatformConfig.structure.breezy.root).then(
@@ -47,42 +50,16 @@ async function breezyRunApplication({
       let fill = (current) => breezyFillApplication(profile, current);
       while (root.isConnected && !context?.isInvalid) {
         const before = shape();
-        const next = [
-          ...root.querySelectorAll(JobsPlatformConfig.structure.breezy.next),
-        ].filter(reader.visible);
-        const submit = [
-          ...root.querySelectorAll(JobsPlatformConfig.structure.breezy.submit),
-        ].filter(reader.visible);
-        const action =
-          next.length === 1
-            ? navigationAction(autofillSettings, "next")
-            : navigationAction(
-                autofillSettings,
-                submit.length === 1 ? "submit" : undefined,
-              );
-        const target =
-          action === "next"
-            ? next[0]
-            : action === "submit"
-              ? submit[0]
-              : undefined;
         const done = await JobsAutomatic.advance({
           root,
           profile,
-          action,
-          stopBefore:
-            next.length === 1
-              ? "next"
-              : submit.length === 1
-                ? "submit"
-                : undefined,
-          target,
+          ...jobsFormNavigation("breezy", root, autofillSettings),
           setMessage,
           canProceed: () => !context?.isInvalid,
           fill,
         });
         fill = undefined;
-        if (!done || action !== "next") return;
+        if (!done || JobsAutomatic.state(root)?.navigation !== "next") return;
         const changed = await JobsDOMWait.until(
           () => !root.isConnected || context?.isInvalid || shape() !== before,
           { root, timeout: 5000 },
@@ -96,6 +73,7 @@ async function breezyRunApplication({
   );
 }
 async function breezyFillApplication(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   // A required summary takes the Profile's work history.
@@ -107,21 +85,9 @@ async function breezyFillApplication(profile, canProceed = () => true) {
       : null;
   await section(`contact`, () =>
     JobsFormPipeline.bind([
-      {
-        name: "name",
-        find: `input[name='cName']`,
-        answer: jobsFormatFullName(profile.nameData),
-      },
-      {
-        name: "email",
-        find: `input[name='cEmail']`,
-        answer: profile.contactData.email,
-      },
-      {
-        name: "phone",
-        find: `input[name='cPhoneNumber']`,
-        answer: profile.contactData.phoneNumber,
-      },
+      person.fullName(`input[name='cName']`),
+      person.email(`input[name='cEmail']`),
+      person.phone(`input[name='cPhoneNumber']`),
       {
         name: "address",
         find: `input[name='cAddress']`,
@@ -151,11 +117,7 @@ async function breezyFillApplication(profile, canProceed = () => true) {
     breezyFillDisclosures(profile.employmentData),
   );
   await JobsFormPipeline.bind([
-    {
-      name: "gdpr-agreement",
-      find: `input[name='gdprAgreement']`,
-      topic: "consent",
-    },
+    consentField("gdpr-agreement", `input[name='gdprAgreement']`),
   ]);
   return employment || education;
 }
@@ -215,7 +177,9 @@ async function breezyUploadResume(
     if (result === `attached`) return true;
     if (result !== `stopped`)
       setMessage(
-        result === `failed` ? `resume-upload-failed` : `resume-upload-timeout`,
+        result === `failed`
+          ? `resume-upload-failed`
+          : `resume-save-unconfirmed`,
       );
   } catch {
     if (!context?.isInvalid) setMessage(`resume-upload-failed`);
@@ -305,25 +269,12 @@ async function breezyFillHistory(
       })),
   });
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function breezyFillDisclosures(employment) {
-  const eeo = JobsProfileAnswers.eeoSpec;
+  const disclose = disclosureFields(employment);
   await JobsFormPipeline.bind([
-    {
-      name: "race",
-      find: `input[id^='race_']`,
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "gender",
-      find: `input[id^='gender_']`,
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "disability",
-      find: `input[id^='disability_']`,
-      answer: eeo(`disability`, employment),
-    },
+    disclose("race", `input[id^='race_']`),
+    disclose("gender", `input[id^='gender_']`),
+    disclose("disability", `input[id^='disability_']`),
   ]);
 }
 async function breezyTrackApplication(record = true) {

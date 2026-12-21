@@ -1,10 +1,10 @@
+import { consentField } from "../shared/profile-fields.js";
+import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import { jobsWatchReceiptRoute } from "../shared/response-capture.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import {
   jobsWaitForXPathNodes,
@@ -15,26 +15,22 @@ import {
 // and review. The review page's job is recorded once
 // the post-apply page confirms it.
 async function indeedRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   const site = `${location.protocol}//${location.hostname.replace(`smartapply.`, ``)}`;
   let attempt;
+  if (autofillSettings.saveApplications)
+    jobsWatchReceiptRoute(context, (url) =>
+      /(?:^|\/)post-apply(?:\/|$)/.test(url.pathname) ? attempt : null,
+    );
   const page = async (url) => {
-    if (url.pathname.includes(`post-apply`)) {
-      if (attempt && autofillSettings.saveApplications)
-        await jobsSaveApplicationRecord({
-          ...attempt,
-          jobsSyncProof: "ats_confirmation",
-        });
-      attempt = undefined;
-      return;
-    }
     if (url.pathname.includes(`/form/review`)) {
       attempt = indeedReadAttempt(site);
-      if (!attempt || !autofillSettings.autoSubmit) return;
+      if (!attempt || navigationAction(autofillSettings, "submit") !== "submit")
+        return;
       const root = JobsPlatformConfig.root(document, "indeed");
       if (!root) return;
       const profile = await getProfile();
@@ -73,11 +69,10 @@ async function indeedRunApplication({
       fill: () =>
         url.pathname.includes(`/demographic-questions/`) &&
         JobsFormPipeline.bind([
-          {
-            name: "agree",
-            find: `//label[contains(${jobsLowercaseXPath(`.`)}, 'agree')]//input`,
-            topic: "consent",
-          },
+          consentField(
+            "agree",
+            `//label[contains(${jobsLowercaseXPath(`.`)}, 'agree')]//input`,
+          ),
         ]),
     });
   };

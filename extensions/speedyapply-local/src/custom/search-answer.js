@@ -26,6 +26,15 @@ function countrySuffix(value) {
   return regionNames.has(JobsOptionMatch.normalize(value));
 }
 
+// A menu can load after the answer was requested. Translate only complete
+// binary labels, keeping the original query and preferring an exact match.
+const binaryLabels = new Map([
+  ["yes", "是"],
+  ["no", "否"],
+  ["是", "Yes"],
+  ["否", "No"],
+]);
+
 // A search query is bound to the current field. The existing component then finds an
 // equivalent offered label and commits it through the same guarded writer.
 export function searchAnswerSpec(answer, field, profile = {}, component = "") {
@@ -53,6 +62,8 @@ export function searchAnswerSpec(answer, field, profile = {}, component = "") {
   if (field.type !== "search-choice") return null;
   const query = answer.value;
   const literal = { tiers: [[query]], query, strict: true };
+  const equivalent = binaryLabels.get(JobsOptionMatch.loose(query));
+  if (equivalent) return { ...literal, tiers: [[query], [equivalent]] };
   const parts = query.split(",").map((part) => part.trim());
   if (![2, 3].includes(parts.length) || !parts.every(Boolean)) return literal;
 

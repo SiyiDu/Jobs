@@ -3,9 +3,6 @@ upstream/
 src/upstream/
 dist/
 releases/
-.build-*/
-.build-publish.lock
-.build-update.lock
 artifacts/
 .private/
 *.zip

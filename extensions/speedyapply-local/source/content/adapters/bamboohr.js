@@ -1,68 +1,40 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
+import { runSinglePage } from "../shared/single-page.js";
+import {
+  profileFields,
+  addressFields,
+  disclosureFields,
+} from "../shared/profile-fields.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsWaitForConfirmation,
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWatchCssPresence,
-} from "../shared/dom-controls.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 import { jobsFormatStreetAddress } from "../shared/profile-format.js";
 // The BambooHR form runs as one page pipeline: declared Profile facts and
 // disclosures, then the rules (veteran status and the custom questions), AI
 // for remaining required answers, review and navigation.
-async function bamboohrRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  ctx: context,
-}) {
-  jobsWatchCssPresence(
-    JobsPlatformConfig.structure.bamboohr.root,
-    async () => {
+async function bamboohrRunApplication(options) {
+  return runSinglePage(options, {
+    track: () => {
       void jobsReportJobTitle(bamboohrReadApplication().jobTitle);
-      const profile = await getProfile(),
-        root = document.querySelector(
-          JobsPlatformConfig.structure.bamboohr.root,
-        );
-      await JobsFormPipeline.settled(root);
-      await jobsMountManualAnswerControls(context, [
-        [`//textarea[not(@aria-hidden='true')]`, `../preceding-sibling::div`],
-      ]);
-      autofillSettings.saveApplications &&
-        jobsWaitForConfirmation("bamboohr").then(() => {
-          (setMessage(null), bamboohrRecordApplication());
-        });
-      await JobsAutomatic.advance({
-        root,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        target:
-          jobsFindXPath(JobsPlatformConfig.structure.bamboohr.submitXPath) ||
-          undefined,
-        fill: (current) => bamboohrFillApplication(profile, current),
-      });
     },
-    undefined,
-    () => setMessage(null),
-  );
+    prepare: (root, canProceed) =>
+      JobsFormPipeline.settled(root, { canProceed }),
+    onAbsent: () => options.setMessage(null),
+    fill: bamboohrFillApplication,
+    manualControls: [
+      [`//textarea[not(@aria-hidden='true')]`, `../preceding-sibling::div`],
+    ],
+  });
 }
 function bamboohrMenu(name) {
   return `//select[@name='${name}']/preceding-sibling::div//*[self::button and @data-menu-id or @role='button' and @aria-haspopup='true']`;
 }
 async function bamboohrFillApplication(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  const address = profile.addressData,
-    answers = JobsProfileAnswers;
+  const address = profile.addressData;
+  const geo = addressFields(address);
   // The state is a menu for countries with regions, otherwise a text box;
   // it is replaced once the country is chosen.
   const stateMenu = () => jobsFindXPath(bamboohrMenu("state.value"));
@@ -70,26 +42,11 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
     !stateMenu() && document.querySelector(`input[name='state.value']`);
   await section(`contact`, () =>
     JobsFormPipeline.bind([
-      {
-        name: "first-name",
-        find: `#firstName`,
-        answer: profile.nameData.firstName,
-      },
-      {
-        name: "last-name",
-        find: `#lastName`,
-        answer: profile.nameData.lastName,
-      },
-      { name: "email", find: `#email`, answer: profile.contactData.email },
-      {
-        name: "phone",
-        find: `#phone`,
-        answer: profile.contactData.phoneNumber,
-      },
-      {
-        name: "country",
-        find: bamboohrMenu("countryId.value"),
-        answer: answers.countrySpec(address.country),
+      person.firstName(`#firstName`),
+      person.lastName(`#lastName`),
+      person.email(`#email`),
+      person.phone(`#phone`),
+      geo.country(bamboohrMenu("countryId.value"), {
         after: () =>
           JobsFormPipeline.settled(
             document.querySelector(
@@ -97,34 +54,18 @@ async function bamboohrFillApplication(profile, canProceed = () => true) {
             ) || document.body,
             { canProceed },
           ),
-      },
-      {
-        name: "state",
-        find: stateMenu,
-        answer: answers.regionSpec(address.state, address.country),
-      },
-      { name: "state-text", find: stateText, answer: address.state },
+      }),
+      geo.state(stateMenu),
+      geo.stateText(stateText),
       {
         name: "street",
         find: `[name='streetAddress.value']`,
         answer: jobsFormatStreetAddress(address),
       },
-      { name: "city", find: `[name='city.value']`, answer: address.city },
-      {
-        name: "postal-code",
-        find: `[name='zip.value']`,
-        answer: address.postalCode,
-      },
-      {
-        name: "website",
-        find: `#websiteUrl`,
-        answer: profile.websiteData.personal,
-      },
-      {
-        name: "linkedin",
-        find: `#linkedinUrl`,
-        answer: profile.websiteData.linkedin,
-      },
+      geo.city(`[name='city.value']`),
+      geo.postalCode(`[name='zip.value']`),
+      person.website(`#websiteUrl`),
+      person.linkedin(`#linkedinUrl`),
       {
         name: "school",
         find: `#educationInstitutionName`,
@@ -152,40 +93,22 @@ function bamboohrReadApplication() {
     /^(https:\/\/[^/]+\.bamboohr\.com\/careers)(?:\/(\d+))?/,
   );
   return {
-    jobsSyncProof: "ats_confirmation",
     jobTitle,
     jobLink: match && match[2] ? `${match[1]}/${match[2]}` : ``,
     companyLink: match ? match[1] : ``,
   };
 }
-async function bamboohrRecordApplication() {
-  jobsSaveApplicationRecord(bamboohrReadApplication());
-}
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function bamboohrFillDisclosures(employment) {
-  const eeo = JobsProfileAnswers.eeoSpec;
+  const disclose = disclosureFields(employment);
   await JobsFormPipeline.bind([
-    {
-      name: "gender",
-      find: bamboohrMenu(`genderId`),
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "race",
-      find: bamboohrMenu(`ethnicityId`),
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "disability",
-      find: bamboohrMenu(`disabilityId`),
-      answer: eeo(`disability`, employment),
-    },
+    disclose("gender", bamboohrMenu(`genderId`)),
+    disclose("race", bamboohrMenu(`ethnicityId`)),
+    disclose("disability", bamboohrMenu(`disabilityId`)),
   ]);
 }
 
 export {
   bamboohrRunApplication,
   bamboohrFillApplication,
-  bamboohrRecordApplication,
   bamboohrFillDisclosures,
 };

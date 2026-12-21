@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, grayscale } from "pdf-lib";
+import { PDFDocument, StandardFonts, grayscale } from "../pdf-lib.js";
 
 // Render in the extension worker. Keep the page bundle free of PDF utilities.
 // A glyph the built-in font cannot represent fails the upload rather than

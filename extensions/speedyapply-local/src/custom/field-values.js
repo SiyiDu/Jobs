@@ -128,6 +128,40 @@ export function nativeChoices(node, scope) {
       scope.contains(other),
   );
 }
+// Native radios can share a name without a fieldset or ARIA group.
+// Look just before the first option or its list, within a single field.
+function nativeRadioPrompt(group, ctx) {
+  if (group.length < 2 || !group[0].name) return "";
+  const scope = ctx.root();
+  const first = group[0];
+  let branch = first;
+  while (branch !== scope && branch.parentElement) {
+    const block = branch.parentElement;
+    if (block.matches("form,body")) break;
+    if (group.every((option) => block.contains(option))) {
+      const prompt = branch.previousElementSibling;
+      if (prompt) {
+        if (
+          !prompt.matches(
+            "label,p,span,div,h1,h2,h3,h4,h5,h6,[role=heading]",
+          ) ||
+          (prompt.control && !group.includes(prompt.control)) ||
+          prompt.querySelector(controlSelector + ",button,a[href]") ||
+          !ctx.visible(prompt) ||
+          Array.from(block.querySelectorAll(controlSelector)).some(
+            (node) => node.type !== "hidden" && !group.includes(node),
+          )
+        )
+          return "";
+        return ctx.textOnly(prompt).slice(0, 700);
+      }
+      if (block.matches("fieldset,[role=radiogroup]")) break;
+    }
+    branch = block;
+  }
+  return "";
+}
+
 function radioField(node, choice, ctx) {
   const { root, platform, visible, id, labelled, question, titleSelector } =
     ctx;
@@ -150,11 +184,71 @@ function radioField(node, choice, ctx) {
       node.parentElement?.parentElement;
     label = text(common?.querySelector(titleSelector)?.textContent || label);
   }
+  if (!choice && (!label || options.some((option) => option.label === label)))
+    label = nativeRadioPrompt(group, ctx) || label;
   const supported =
     options.length > 0 &&
     options.every((option) => option.label) &&
     new Set(options.map((option) => option.value)).size === options.length;
   return { group, options, value, label, supported };
+}
+
+const checkboxSelector = 'input[type="checkbox"],[role="checkbox"]';
+const generatedHeading = (value) =>
+  /^[a-z_][\w.-]*[-_.]\d+[-_.]\d+$/i.test(value) ||
+  /^(?:questions?|questionnaire|group|field)[-_.]\d+$/i.test(value);
+
+// A checkbox group can expose a generated key as its accessible name.
+// Recover the prompt only within a block shared by multiple choices.
+function checkboxPrompt(node, parent, ctx) {
+  const scope = ctx.root();
+  function promptBefore(branch) {
+    const prompt = branch.previousElementSibling;
+    if (
+      !prompt?.matches('label,p,span,div,h1,h2,h3,h4,h5,h6,[role="heading"]') ||
+      (prompt.hasAttribute("for") &&
+        prompt.htmlFor !== branch.id &&
+        prompt.htmlFor !== parent?.id &&
+        prompt.htmlFor !== parent?.getAttribute("aria-label")) ||
+      prompt.querySelector(controlSelector + ",button,a[href],label[for]") ||
+      !ctx.visible(prompt)
+    )
+      return "";
+    const value = ctx.textOnly(prompt);
+    return generatedHeading(value) ? "" : value;
+  }
+  for (
+    let block = node.parentElement;
+    block && block !== scope && !block.matches("form,body");
+    block = block.parentElement
+  ) {
+    const peers = block.querySelectorAll(checkboxSelector);
+    if (peers.length < 2) {
+      if (block === parent) break;
+      continue;
+    }
+    if (
+      block.querySelector(
+        'input:not([type="checkbox"],[type="hidden"]),select,textarea,[role="combobox"],[role="radiogroup"]',
+      )
+    )
+      break;
+    let branch = peers[0];
+    while (branch.parentElement !== block) branch = branch.parentElement;
+    const inner = promptBefore(branch);
+    if (inner) return inner;
+    // Only unwrap the same list. Never borrow a prompt from another group.
+    const outer = block.parentElement;
+    if (
+      outer &&
+      outer !== scope &&
+      !outer.matches("form,body") &&
+      (outer.childElementCount === 2 || outer === parent)
+    )
+      return promptBefore(block);
+    break;
+  }
+  return "";
 }
 
 function checkboxField(node, kind, ctx) {
@@ -171,18 +265,28 @@ function checkboxField(node, kind, ctx) {
       .filter(Boolean)
       .join(","),
   );
-  const heading = text(
+  let heading = text(
     parent?.querySelector(titleSelector)?.textContent ||
       (parent && labelled(parent)),
   );
-  const option = labelled(node) || text(node.textContent);
+  if (!heading || generatedHeading(heading))
+    heading = checkboxPrompt(node, parent, ctx) || heading;
+  const option =
+    labelled(node) || text(node.textContent) || adjacentCaption(node);
   // Each checkbox remains one boolean answer; never flatten a set into
   // an ambiguous string or reuse an option label under another question.
   let label =
     heading && option && heading !== option
       ? heading + " — " + option
       : heading || option;
-  return { value, label };
+  // A bare group key gives no meaning to the individual yes/no choices.
+  return {
+    value,
+    label,
+    supported:
+      !generatedHeading(heading) ||
+      parent.querySelectorAll(checkboxSelector).length < 2,
+  };
 }
 
 function selectField(node, platform) {
@@ -283,7 +387,7 @@ function readValue(
   } else if (kind === "select-one" || kind === "select-multiple") {
     ({ options, value } = selectField(node, platform));
   } else if (kind === "checkbox" || kind === "custom-checkbox") {
-    ({ value, label } = checkboxField(node, kind, ctx));
+    ({ value, label, supported } = checkboxField(node, kind, ctx));
   } else if (kind === "file") {
     value = node.files?.length ? "[attached]" : "";
     supported = false;

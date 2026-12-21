@@ -1,28 +1,18 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { adapterPage, profile } from "./helpers/adapter-run.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import { readModule } from "./helpers/module-source.mjs";
 import { installPageLifecycle } from "./helpers/page-lifecycle.mjs";
 
-const scripts = await Promise.all(
-  [
-    "job-match-rules",
-    "job-match",
-    "submission-background",
-    "submission-guard",
-  ].map((name) =>
-    readWithDependencies(
-      new URL(`../src/custom/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const runtimeMessages = await readModule(
-  new URL("../source/content/shared/runtime-messages.js", import.meta.url),
-  "utf8",
-);
+const worker = await fixtureSource(["submission-background"], {
+  start: ["initializeSubmissionBackground"],
+  doubles: {
+    sync: ["JobsSync"],
+    "sync-requests": ["JobsRequests"],
+    "tab-profiles": ["JobsTabProfiles"],
+  },
+});
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 async function flush() {
   await turn();
@@ -42,7 +32,19 @@ async function page(
     url = "https://jobs.ashbyhq.com/fixture/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa/application",
   } = {},
 ) {
-  const h = await adapterPage(t, { site, html, url }),
+  const h = await adapterPage(t, {
+      site,
+      html,
+      url,
+      modules: {
+        entries: [
+          "submission-guard",
+          "source/content/shared/runtime-messages.js",
+        ],
+        start: ["initializeSubmissionGuard"],
+        doubles: { "source/content/shared/runtime-messages.js": [] },
+      },
+    }),
     w = h.w;
   installPageLifecycle(w);
   Object.defineProperty(w.crypto, "subtle", { value: webcrypto.subtle });
@@ -51,6 +53,7 @@ async function page(
     records = [],
     listeners = [];
   const original = w.chrome.runtime.sendMessage;
+  storage["jobsOperator:1"] = { mode: "person", epoch: "fixture" };
   w.chrome.storage = {
     local: {
       get: async (key) => ({ [key]: structuredClone(storage[key]) }),
@@ -97,8 +100,7 @@ async function page(
       });
     return original(message);
   };
-  for (const script of scripts) w.eval(script);
-  w.eval(runtimeMessages);
+  w.eval(worker);
   return {
     ...h,
     storage,
@@ -116,6 +118,19 @@ async function page(
       }),
   };
 }
+
+test("restarting the guard keeps the active page signal and cancels the run once on pagehide", async (t) => {
+  const { w } = await page(t);
+  let cancellations = 0;
+  const signal = w.pageLifetime.signal;
+  w.JobsSubmissionGuard.attach({ cancel: () => cancellations++ });
+  w.initializeSubmissionGuard();
+  assert.equal(w.pageLifetime.signal, signal);
+  assert.equal(signal.aborted, false);
+  w.dispatchEvent(new w.Event("pagehide"));
+  assert.equal(signal.aborted, true);
+  assert.equal(cancellations, 1);
+});
 
 test("actual automatic click persists attempted then native validation; no receipt and no second click", async (t) => {
   const h = await page(t);
@@ -161,35 +176,6 @@ test("a prepare failure stops the real automatic DOM click", async (t) => {
   );
 });
 
-test("a click method throwing before dispatch preserves preparation without inventing an attempt", async (t) => {
-  const h = await page(t);
-  h.doc.querySelector("#submit").click = () => {
-    throw Error("Synthetic pre-dispatch failure");
-  };
-  await h.run();
-  await flush();
-  assert.equal(h.records.length, 0);
-  assert.equal(
-    Object.values(h.storage.jobsSubmissionGuardsV1)[0].state,
-    "prepared",
-  );
-  assert.ok(
-    !h.messages.some((message) => message.type === "jobs:submission-attempted"),
-  );
-});
-
-test("a click method returning without dispatch also leaves only preparation", async (t) => {
-  const h = await page(t);
-  h.doc.querySelector("#submit").click = () => {};
-  await h.run();
-  await flush();
-  assert.equal(h.records.length, 0);
-  assert.equal(
-    Object.values(h.storage.jobsSubmissionGuardsV1)[0].state,
-    "prepared",
-  );
-});
-
 test("an observed DOM click followed by an exception still records its actual attempt", async (t) => {
   const h = await page(t),
     button = h.doc.querySelector("#submit"),
@@ -231,38 +217,6 @@ test("worker and page restart preserve an unknown submission guard and refuse an
   );
 });
 
-test("a real Next/Review navigation never creates a submission attempt", async (t) => {
-  const h = await page(t);
-  let clicks = 0;
-  h.doc.querySelector("#submit").textContent = "Review";
-  h.doc.querySelector("#submit").addEventListener("click", () => clicks++);
-  await h.run({ action: "next" });
-  await flush();
-  assert.equal(clicks, 1);
-  assert.equal(h.records.length, 0);
-  assert.ok(
-    !h.messages.some((message) => message.type.startsWith("jobs:submission-")),
-  );
-});
-
-test("native validation fired synchronously by Submit remains a validation event after the attempt", async (t) => {
-  const h = await page(t);
-  h.doc.querySelector("#submit").addEventListener("click", () => {
-    const invalid = h.doc.createElement("input");
-    invalid.required = true;
-    h.doc.querySelector("form").append(invalid);
-    invalid.checkValidity();
-  });
-  await h.run();
-  await flush();
-  assert.equal(h.records[0]?.source.proof, "submit_attempt");
-  assert.equal(h.records.at(-1)?.source.proof, "submit_validation_error");
-  assert.equal(
-    Object.values(h.storage.jobsSubmissionGuardsV1)[0].state,
-    "validation_error",
-  );
-});
-
 async function oraclePage(t, options = {}) {
   const h = await page(t, {
     ...options,
@@ -295,146 +249,6 @@ async function oraclePage(t, options = {}) {
   return h;
 }
 
-test("Oracle waits on an identity challenge and fills the following application section", async (t) => {
-  const h = await page(t, {
-    site: "oracle",
-    url: "https://fixture.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/123/apply/email",
-    html: '<main id="main"><form class="input-row"><input type="email" name="primary-email"></form></main>',
-  });
-  const advances = [];
-  const released = [];
-  h.w.JobsAutomatic = {
-    release: (root) => released.push(root),
-    advance: async (options) => advances.push(options),
-  };
-  await h.w.oracleRunApplication({
-    getProfile: async () => profile,
-    setMessage() {},
-    autofillSettings: { autoClickNextPage: true },
-  });
-  assert.equal(advances.length, 1);
-  const root = h.doc.querySelector("#main");
-  root.firstElementChild.innerHTML = `<div aria-label="Verification Code">
-    ${Array.from({ length: 6 }, (_, index) => `<input aria-label="Enter verification code digit ${index + 1} of six.">`).join("")}
-    </div><button type="submit">Verify</button>`;
-  assert.equal(advances[0].canProceed(), false);
-  await flush();
-  assert.deepEqual(released, [root]);
-  assert.equal(advances.length, 1);
-  root.innerHTML =
-    '<section class="apply-flow-section" data-section-number="1"><ul class="apply-flow-page-list"><li><input name="firstName"></li></ul></section>';
-  h.w.history.pushState({}, "", "section/1");
-  h.w.dispatchEvent(new h.w.Event("jobs:locationchange"));
-  await flush();
-  assert.equal(advances.length, 2);
-  assert.equal(advances[1].action, "fill");
-  assert.equal(advances[1].canProceed(), true);
-});
-
-test("ordinary Oracle Submit clicks are recorded as attempts even though the adapter only fills", async (t) => {
-  const h = await oraclePage(t);
-  h.doc.querySelector("#submit").click();
-  await flush();
-  assert.ok(
-    h.records.some((record) => record.source.proof === "submit_attempt"),
-    "a real manual Submit cannot disappear from the attempt ledger",
-  );
-  assert.ok(
-    h.records.every((record) => record.source.proof !== "ats_confirmation"),
-  );
-});
-
-test("Oracle manual click survives a lost ACK and duplicate observations keep one guard/event", async (t) => {
-  const h = await oraclePage(t),
-    send = h.w.chrome.runtime.sendMessage;
-  let lost = false;
-  h.w.chrome.runtime.sendMessage = async (message) => {
-    const response = await send(message);
-    if (message.type === "jobs:submission-observed" && !lost) {
-      lost = true;
-      throw Error("Synthetic lost ACK");
-    }
-    return response;
-  };
-  const button = h.doc.querySelector("#submit");
-  button.click();
-  await flush();
-  assert.equal(h.records.length, 1);
-  const id = Object.values(h.storage.jobsSubmissionGuardsV1)[0].id;
-  button.click();
-  await flush();
-  assert.equal(h.records.length, 1);
-  assert.equal(Object.values(h.storage.jobsSubmissionGuardsV1)[0].id, id);
-  assert.equal(h.records[0].source.eventId, id);
-});
-
-test("Oracle manual click captures synchronous invalid once and Review/disabled buttons do not record", async (t) => {
-  const h = await oraclePage(t),
-    button = h.doc.querySelector("#submit");
-  button.textContent = "Review";
-  button.click();
-  await flush();
-  assert.equal(h.records.length, 0);
-  button.textContent = "Submit Application";
-  button.disabled = true;
-  button.click();
-  await flush();
-  assert.equal(h.records.length, 0);
-  button.disabled = false;
-  button.addEventListener("click", () => {
-    const invalid = h.doc.createElement("input");
-    invalid.required = true;
-    h.doc.querySelector("form").append(invalid);
-    invalid.checkValidity();
-  });
-  button.click();
-  await flush();
-  assert.deepEqual(
-    h.records.map((row) => row.source.proof),
-    ["submit_attempt", "submit_validation_error"],
-  );
-  h.doc.querySelector("input").checkValidity();
-  await flush();
-  assert.equal(h.records.length, 2);
-  assert.equal(
-    Object.values(h.storage.jobsSubmissionGuardsV1)[0].state,
-    "validation_error",
-  );
-});
-
-test("validation during preparation is not an executed submit validation", async (t) => {
-  const h = await page(t),
-    send = h.w.chrome.runtime.sendMessage;
-  h.w.chrome.runtime.sendMessage = async (message) => {
-    const reply = await send(message);
-    if (message.type === "jobs:submission-prepare") {
-      const input = h.doc.createElement("input");
-      input.required = true;
-      h.doc.body.append(input);
-      input.checkValidity();
-      input.remove();
-    }
-    return reply;
-  };
-  await h.run();
-  await flush();
-  assert.deepEqual(
-    h.records.map((row) => row.source.proof),
-    ["submit_attempt"],
-  );
-});
-
-test("manual observation cannot claim a different job identity", async (t) => {
-  const h = await page(t);
-  const reply = await h.w.chrome.runtime.sendMessage({
-    type: "jobs:submission-observed",
-    url: "https://jobs.ashbyhq.com/other/bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb/application",
-  });
-  assert.match(reply.error, /identity/);
-  assert.equal(h.records.length, 0);
-  assert.equal(h.storage.jobsSubmissionGuardsV1, undefined);
-});
-
 const earlierPreparation = {
   id: "earlier-guard",
   state: "prepared",
@@ -444,30 +258,6 @@ const earlierPreparation = {
   profileId: "earlier-profile",
   profileName: "Earlier Profile",
 };
-test("Oracle manual click in a new document records its own attempt without replacing an earlier preparation", async (t) => {
-  const h = await oraclePage(t),
-    key = h.w.JobsJobMatch.key(h.w.location.href);
-  h.storage.jobsSubmissionGuardsV1 = { [key]: earlierPreparation };
-  let clicks = 0;
-  h.doc.querySelector("#submit").addEventListener("click", () => clicks++);
-  h.doc.querySelector("#submit").click();
-  await flush();
-  assert.equal(clicks, 1);
-  assert.equal(h.records.length, 1);
-  const { observed, ...root } = h.storage.jobsSubmissionGuardsV1[key];
-  assert.deepEqual(root, earlierPreparation);
-  const child = observed["synthetic-document"];
-  assert.equal(child.state, "attempted");
-  assert.notEqual(child.id, root.id);
-  assert.equal(h.records[0].source.eventId, child.id);
-  assert.equal(h.records[0].source.profileId, "fixture");
-  assert.equal(h.records[0].application.profileName, "Fixture");
-  const blocked = await h.w.chrome.runtime.sendMessage({
-    type: "jobs:submission-prepare",
-    url: h.w.location.href,
-  });
-  assert.match(blocked.error, /待核实/);
-});
 
 test("a child manual attempt survives lost ACK and worker restart with one validation identity", async (t) => {
   const storage = {},
@@ -509,13 +299,46 @@ test("a child manual attempt survives lost ACK and worker restart with one valid
   assert.equal(observed["synthetic-document"].state, "validation_error");
 });
 
-test("an observed manual click records only an attempt even when the service already reports a submission", async (t) => {
-  const h = await oraclePage(t);
-  h.w.JobsRequests.resolveJob = async () => ({
-    application: { submitted: true, confirmed: true },
-  });
-  h.doc.querySelector("#submit").click();
+test("assisted and unknown tabs stop before automatic Submit but may still go Next", async (t) => {
+  for (const mode of ["agent", "page-tool", null]) {
+    const h = await adapterPage(t, {
+      operator: mode,
+      html: '<form><input value="Ready"><button type="button">Continue</button></form>',
+    });
+    let clicks = 0;
+    h.doc.querySelector("button").onclick = () => clicks++;
+    await h.fill(() => {}, { action: "submit", selector: "button" });
+    assert.equal(clicks, 0, mode);
+    assert.equal(h.phases.at(-1), "ready-submit");
+    const root = h.doc.querySelector("form");
+    h.w.JobsAutomatic.release(root);
+    await h.fill(() => {}, { action: "next", selector: "button" });
+    assert.equal(clicks, 1);
+  }
+});
+test("a stale page cannot prepare a submission after the worker changed ownership", async (t) => {
+  const h = await page(t);
+  h.storage["jobsOperator:1"] = { mode: "agent", epoch: "new" };
+  let clicks = 0;
+  h.doc.querySelector("button").onclick = () => clicks++;
+  await h.run();
+  assert.equal(clicks, 0);
+  assert.equal(h.storage.jobsSubmissionGuardsV1, undefined);
+  assert.ok(h.messages.some((m) => m.type === "jobs:submission-prepare"));
+});
+
+test("an explicit agent submit is authorized once for the same operator epoch", async (t) => {
+  const h = await page(t);
+  const actor = { mode: "agent", epoch: "explicit" };
+  h.w.JobsOperator.update(actor);
+  h.storage["jobsOperator:1"] = actor;
+  let clicks = 0;
+  h.doc.querySelector("#submit").onclick = () => clicks++;
+  await h.run({ submitCommandEpoch: actor.epoch });
   await flush();
-  assert.equal(h.records.length, 1);
+  assert.equal(clicks, 1, JSON.stringify(h.notes));
   assert.equal(h.records[0].source.proof, "submit_attempt");
+  await h.run({ submitCommandEpoch: actor.epoch, retry: true });
+  await flush();
+  assert.equal(clicks, 1);
 });

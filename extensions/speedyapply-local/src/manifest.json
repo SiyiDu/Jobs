@@ -9,12 +9,23 @@
     "128": "icon/128.png"
   },
   "permissions": [
+    "identity",
     "storage",
     "unlimitedStorage",
     "tabs",
+    "tabGroups",
+    "webNavigation",
     "alarms",
     "scripting",
-    "sidePanel"
+    "sidePanel",
+    "webRequest"
   ],
+  "oauth2": {
+    "client_id": "626935359902-grkkja3ht4dbrjr1u0fnovra7go3rm2u.apps.googleusercontent.com",
+    "scopes": [
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/pubsub"
+    ]
+  },
   "host_permissions": ["https://*/*"]
 }

@@ -1,4 +1,4 @@
-import { format, parse } from "date-fns";
+import { format, parse } from "../../../src/date-fns.js";
 import { historyDate } from "../../../src/custom/history-date.js";
 export function jobsFormatProfileMonth(value, pattern) {
   // History adapters share this formatter for month-only and full-date fields.

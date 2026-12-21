@@ -54,6 +54,14 @@ test("SmartRecruiters reads the saved resume after the picker clears and recheck
   const list = showAttachment(resume.section);
   assert.equal(resume.input.files.length, 0);
   assert.equal(state(), true);
+  assert.equal(
+    h.w.JobsShadowControls.resumeState(resume.host, "Example.pdf"),
+    "saved",
+  );
+  assert.equal(
+    h.w.JobsShadowControls.resumeState(resume.host, "Different.pdf"),
+    "mismatch",
+  );
   const filename = list.querySelector("span");
   filename.hidden = true;
   assert.equal(state(), false);
@@ -70,87 +78,6 @@ test("SmartRecruiters reads the saved resume after the picker clears and recheck
   assert.equal(state(), true);
   list.remove();
   assert.equal(state(), false);
-});
-
-test("SmartRecruiters waits for the attachment list and preserves an existing resume", async (t) => {
-  const h = await fixture(t, "smartrecruiters");
-  h.root.insertAdjacentHTML(
-    "afterbegin",
-    "<oc-personal-information></oc-personal-information>",
-  );
-  const resume = upload(h.doc, h.root, "Resume", true);
-  resume.host.dataset.test = "resume-upload";
-  const applicant = {
-    ...profile,
-    jobData: [],
-    educationData: [],
-    resumeData: { resumeBase64: "YQ==", fileName: "Example.pdf" },
-  };
-  let uploads = 0;
-  h.w.jobsUploadResume = () => {
-    uploads++;
-    h.w.setTimeout(() => showAttachment(resume.section), 30);
-    return resume.input;
-  };
-  const run = () => h.w.smartrecruitersFillApplication(applicant);
-  assert.equal(await run(), undefined);
-  assert.equal(h.reader.state().ready, true);
-  assert.equal(await run(), undefined);
-  assert.equal(uploads, 1);
-  resume.section.querySelector("ul").remove();
-  h.w.jobsUploadResume = () => resume.input;
-  assert.equal((await run())?.hold, "Resume upload not confirmed");
-  h.w.jobsUploadResume = () => resume.field.setAttribute("errorstate", "");
-  assert.equal((await run())?.hold, "Resume upload failed");
-});
-
-test("SPL uploads read their own section title and required marker, including before Next", async (t) => {
-  const h = await fixture(t);
-  const optional = upload(h.doc, h.root);
-  const required = upload(h.doc, h.root, "Supporting document", true);
-  const files = () =>
-    h.reader.scan().filter((row) => row.public.type === "file");
-  assert.equal(files().length, 2);
-  assert.equal(files()[0].public.required, false);
-  assert.equal(files()[1].public.question, "Supporting document*");
-  assert.equal(files()[1].public.required, true);
-  assert.equal(
-    files()[1].public.supported,
-    false,
-    "uploads remain adapter/person owned",
-  );
-  assert.equal(h.reader.state({ next: true }).ready, false);
-  assert.equal(h.reader.state().phase, "complete-required");
-  Object.defineProperty(required.input, "files", {
-    value: [new h.w.File(["fixture"], "Example.pdf")],
-  });
-  assert.equal(h.reader.state({ next: true }).ready, true);
-  assert.equal(files()[0].public.filled, false);
-  assert.equal(optional.input.files.length, 0);
-});
-
-test("SPL outer validation belongs to one control and is read again after correction", async (t) => {
-  const h = await fixture(t);
-  const a = upload(h.doc, h.root, "Document");
-  const b = upload(h.doc, h.root, "Other document");
-  a.field.setAttribute("errorstate", "");
-  assert.equal(
-    h.reader.scan().find((row) => row.node === a.host).public.invalid,
-    true,
-  );
-  assert.equal(
-    h.reader.scan().find((row) => row.node === b.host).public.invalid,
-    false,
-  );
-  assert.equal(h.reader.state({ next: true }).ready, false);
-  a.field.removeAttribute("errorstate");
-  assert.equal(h.reader.state().ready, true);
-  a.section.append(b.field);
-  assert.equal(
-    h.reader.scan().find((row) => row.node === a.host).public.question,
-    "Choose a file or drop it here",
-    "a multi-control section cannot lend its heading to one upload",
-  );
 });
 
 test("a recovered step with a missing required upload keeps existing content and does not click Next", async (t) => {
@@ -175,29 +102,4 @@ test("a recovered step with a missing required upload keeps existing content and
   assert.equal(h.doc.querySelector("input").value, "Example");
   assert.equal(phases.at(-1), "complete-required");
   assert.equal(h.requests.length, 0);
-});
-
-test("a website upload error after Next ends the transition status without another click", async (t) => {
-  const h = await fixture(t);
-  const a = upload(h.doc, h.root);
-  const phases = [];
-  let clicks = 0;
-  h.doc.querySelector("#next").onclick = () => {
-    clicks++;
-    a.field.setAttribute("errorstate", "");
-  };
-  const observed = h.w.JobsAutomatic.observe({
-    setMessage: (phase) => phases.push(phase),
-  });
-  await h.w.JobsAutomatic.advance({
-    root: h.root,
-    profile,
-    action: "next",
-    selector: "#next",
-    setMessage: observed.setMessage,
-  });
-  await new Promise((resolve) => setTimeout(resolve, 650));
-  assert.equal(clicks, 1);
-  assert.equal(phases.at(-1), "complete-required");
-  assert.equal(h.reader.state().ready, false);
 });

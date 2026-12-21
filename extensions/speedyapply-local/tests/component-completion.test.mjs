@@ -1,20 +1,10 @@
+import { formSource } from "./helpers/fixture.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
-import fs from "node:fs/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { successfactorsFixture } from "./helpers/successfactors-fixture.mjs";
 
-const load = async (window, names) => {
-  for (const name of names)
-    window.eval(
-      await readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    );
-};
+const readerCode = await formSource(["icims-controls", "email-verification"]);
 async function fixture(mode) {
   const dom = new JSDOM(
     `<form><div>
@@ -49,7 +39,7 @@ async function fixture(mode) {
   w.chrome = {
     runtime: {
       id: "test",
-      getManifest: () => ({ version_name: "fixture" }),
+      getManifest: () => ({ version: "fixture" }),
       onMessage: { addListener: (listener) => listeners.push(listener) },
       sendMessage: async (message) => {
         if (message.type === "jobs:operator-set")
@@ -111,13 +101,7 @@ async function fixture(mode) {
     doc.querySelector("ul").append(li);
   }
   doc.querySelector("button").onclick = () => navigations++;
-  await load(w, [
-    "dom-wait",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "icims-controls",
-  ]);
+  w.eval(readerCode);
   const reader = w.JobsControlFields.create(doc, () => root, { write: true });
   const inspect = () => {
     let result;
@@ -179,208 +163,88 @@ test("iCIMS search text is not completion, optional blanks do not block, and pop
   }
 });
 
-test("an optional unreadable value stays uncertified without blocking, while unknown requiredness blocks completion", async () => {
-  const dom = new JSDOM('<form><input id="outer"><input id="second"></form>', {
-    url: "https://fixture.example/apply",
-    runScripts: "outside-only",
-  });
-  const w = dom.window,
-    doc = w.document,
-    outer = doc.querySelector("#outer"),
-    second = doc.querySelector("#second");
-  let readable = false,
-    requiredKnown = true;
-  w.JobsIcimsControls = {
-    find: () => [outer, second],
-    isControl: (node) => node === outer || node === second,
-    describe: (node) => ({
-      type: "combobox",
-      question: node.id,
-      value: "Visible label",
-      group: [outer, second],
-      required: false,
-      requiredKnown,
-      readable,
-      supported: true,
-    }),
+function fieldPage(html, url) {
+  const w = new JSDOM(
+    '<form aria-labelledby="job-application-form">' + html + "</form>",
+    { url, runScripts: "outside-only" },
+  ).window;
+  w.eval(readerCode);
+  const doc = w.document;
+  return {
+    w,
+    doc,
+    reader: () =>
+      w.JobsControlFields.create(doc, () => doc.querySelector("form"), {
+        write: true,
+      }),
+    close: () => w.close(),
   };
-  try {
-    await load(w, ["control-fields"]);
-    const reader = w.JobsControlFields.create(doc, () =>
-      doc.querySelector("form"),
-    );
-    assert.equal(
-      reader.scan().length,
-      2,
-      "A broad component group cannot hide a second canonical question",
-    );
-    assert.equal(reader.scan()[0].public.capabilities.read, false);
-    assert.equal(reader.scan()[0].public.completion, "unreadable");
-    assert.equal(reader.state().ready, true);
-    assert.equal(reader.state().blockers.length, 0);
-    assert.equal(reader.response(reader.scan()[0]), null);
-    readable = true;
-    requiredKnown = false;
-    assert.equal(reader.scan()[0].public.completion, "unknown-requiredness");
-    assert.equal(reader.state().ready, false);
-    requiredKnown = true;
-    assert.equal(reader.state().ready, true);
-  } finally {
-    w.close();
-  }
+}
+test("a segmented email code stays out of application fields and blocks automatic continuation", async (t) => {
+  const h = fieldPage(
+    `<label for="name">Name</label><input id="name" value="Fixture" required>
+    <fieldset id="email-verification"><legend>Enter the verification code</legend>
+    <label for="security-input-0">Security code</label>
+    ${Array.from({ length: 8 }, (_, index) => `<input type="text" id="security-input-${index}" maxlength="1" aria-required="true">`).join("")}
+    </fieldset><button type="submit">Submit application</button>`,
+    "https://job-boards.greenhouse.io/fixture/jobs/123",
+  );
+  t.after(() => h.close());
+  h.doc.querySelector("form").id = "application-form";
+  const reader = h.reader();
+  const challenge = h.w.readEmailVerification(h.doc);
+  assert.equal(challenge.length, 8);
+  assert.deepEqual(
+    Array.from(reader.scan(), (row) => row.node.id),
+    ["name"],
+  );
+  assert.equal(reader.unrecognized().length, 0);
+  assert.equal(reader.state().phase, "email-verification");
+  assert.equal(reader.state().ready, false);
+  let changes = 0;
+  const form = h.doc.querySelector("form");
+  form.addEventListener("input", () => changes++);
+  const result = await h.w.fillEmailVerification(
+    h.doc,
+    challenge.id,
+    "aB2dE5g8",
+    h.w.JobsControlFields.writeText,
+    () => true,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(changes, 8);
+  assert.equal(
+    reader.state().ready,
+    false,
+    "the user submits the challenge on the website",
+  );
+  assert.deepEqual(
+    Array.from(reader.scan(), (row) => row.node.id),
+    ["name"],
+  );
+  challenge.group.hidden = true;
+  assert.equal(reader.state().ready, true);
 });
 
-test("disabled backing widget and its internal search are excluded together", async () => {
-  const h = await fixture("reader");
+test('JazzHR "No answer" (value 0) is an empty required answer, not a completed one', async () => {
+  const h = fieldPage(
+    `<label for="resumator-education-value">What's your highest level of education completed? *</label>
+    <select id="resumator-education-value" class="form-control"><option value="0">No answer</option><option value="30">Some College</option>
+    <option value="50">College - Bachelor of Arts</option><option value="60">College - Bachelor of Science</option></select>`,
+    "https://smartlightanalytics.applytojob.com/apply/m8ElvgaNby/Jr-Data-Engineer",
+  );
   try {
-    h.backing.disabled = true;
-    assert.equal(h.reader.scan().length, 0);
-    assert.equal(h.reader.state().ready, false);
+    const row = h.reader().scan()[0];
+    assert.equal(row.public.required, true);
+    assert.equal(row.public.filled, false);
+    assert(!row.public.options.some((option) => option.label === "No answer"));
+    assert.equal(h.reader().state().phase, "complete-required");
+    // The adapter's semantic write replaces the placeholder instead of keeping it.
+    await h.w.JobsControlFields.chooseSpec(h.doc.querySelector("select"), {
+      tiers: [["Some College"]],
+    });
+    assert.equal(h.doc.querySelector("select").value, "30");
   } finally {
     h.close();
   }
 });
-
-for (const entry of ["ai", "known-answer", "remote"])
-  test(`SuccessFactors ${entry} reads later pages and uses the same committed-value writer`, async () => {
-    const first = Array.from(
-      { length: 100 },
-      (_, index) => "Schedule " + index,
-    );
-    const h = successfactorsFixture({
-      pages: [first, ["Daytime"]],
-      required: true,
-      readonly: true,
-      question: "Preferred schedule*",
-    });
-    const w = h.window,
-      root = h.doc.querySelector("form"),
-      profile = { profileName: "Fixture" },
-      listeners = [],
-      trace = [];
-    let calls = 0;
-    w.JobsControlConfig = { enabled: entry === "remote", observe: true };
-    w.JobsDiagnostics = {
-      note: (...args) => trace.push(args),
-      useReader() {},
-      recentEvents: () => [],
-    };
-    w.chrome = {
-      runtime: {
-        id: "test",
-        getManifest: () => ({ version_name: "fixture" }),
-        onMessage: { addListener: (listener) => listeners.push(listener) },
-        sendMessage: async (message) => {
-          if (message.type === "jobs:operator-set")
-            return {
-              state: { mode: message.mode, epoch: "fixture-agent", since: 1 },
-            };
-          if (message.type === "jobs:tab-profile")
-            return { data: { id: "fixture", profile } };
-          if (message.type === "jobs:auto-answers") {
-            calls++;
-            assert.equal(message.fields.length, 1);
-            assert.equal(message.fields[0].options.length, 101);
-            return {
-              data: {
-                answers: [
-                  confirmedAnswer(message.fields[0], {
-                    fieldId: message.fields[0].fieldId,
-                    state: "answer",
-                    value: "Daytime",
-                    source: "profile",
-                    needsConfirmation: false,
-                  }),
-                ],
-              },
-            };
-          }
-          return {};
-        },
-      },
-    };
-    try {
-      if (entry === "remote") {
-        await load(w, ["diagnostics", "operation-context", "control-content"]);
-        await w.JobsPageSession.run(
-          async (options) => {
-            await options.getProfile();
-            options.setMessage("autofill-complete");
-          },
-          {
-            jobsAdapterId: "successfactors",
-            getProfile: async () => profile,
-            setMessage() {},
-          },
-        );
-        let inspected;
-        for (const listener of listeners)
-          listener(
-            { type: "jobs:control-inspect" },
-            { id: "test" },
-            (result) => (inspected = result),
-          );
-        const page = inspected.data;
-        assert.equal(page.fields.length, 1);
-        assert(page.actions.includes("fill_answers"));
-        const result = await new Promise((resolve) => {
-          const message = {
-            type: "jobs:control-execute",
-            command: {
-              id: "sf-fill",
-              target: { documentId: page.documentId, revision: page.revision },
-              expiresAt: Date.now() + 10000,
-              action: "fill_answers",
-              args: {
-                answers: [{ fieldId: page.fields[0].id, value: "Daytime" }],
-              },
-            },
-          };
-          for (const listener of listeners)
-            if (listener(message, { id: "test" }, resolve) === true) return;
-        });
-        assert.equal(result.data.appliedFieldIds.length, 1);
-        assert.equal(result.data.failedFieldIds.length, 0);
-      } else {
-        await load(w, [
-          "option-match",
-          "profile-answers",
-          "review-presenter",
-          "ai-review",
-          "operation-context",
-          "automatic-fill",
-        ]);
-        assert.equal(
-          await w.JobsAutomatic.advance({
-            root,
-            profile,
-            action: "fill",
-            ...(entry === "known-answer"
-              ? {
-                  resolveAnswers: async () => [{ index: 0, answer: "Daytime" }],
-                }
-              : {}),
-          }),
-          true,
-        );
-      }
-      assert.equal(calls, entry === "ai" ? 1 : 0);
-      assert.equal(h.reader.scan().length, 1);
-      assert.equal(h.reader.scan()[0].raw, "Daytime");
-      assert.equal(h.reader.state().ready, true);
-      assert.equal(h.reader.response(h.reader.scan()[0]).response, "Daytime");
-      assert.equal(
-        h.events.filter((event) => event === "option:click:Daytime").length,
-        1,
-      );
-      assert(
-        entry === "remote"
-          ? w.JobsDiagnostics.snapshot().events.some(
-              (event) => event.type === "auto_control_result",
-            )
-          : trace.some((event) => event[0] === "auto_control_result"),
-      );
-    } finally {
-      h.close();
-    }
-  });

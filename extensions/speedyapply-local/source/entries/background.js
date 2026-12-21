@@ -1,62 +1,50 @@
 import "../../src/custom/draft-background.js";
 import { initializeAutoCloseBackground } from "../../src/custom/auto-close-background.js";
-import { initializeOptionMatch } from "../../src/custom/option-match.js";
-import { initializeProfileAnswers } from "../../src/custom/profile-answers.js";
-import "../../src/custom/response-contract.js";
-import { initializeDocumentStore } from "../../src/custom/document-store.js";
-import { initializeJobMatchRules } from "../../src/custom/job-match-rules.js";
-import { initializeJobMatch } from "../../src/custom/job-match.js";
-import { initializeAvailabilityRules } from "../../src/custom/availability-rules.js";
 import "../../src/custom/posting-probe-background.js";
+import { initializeAvailabilityRedirects } from "../../src/custom/availability-redirect-background.js";
 import { initializeSync } from "../../src/custom/sync.js";
-
-import { initializeResponseScope } from "../../src/custom/response-scope.js";
-import { initializeManagementModel } from "../../src/custom/management-model.js";
-import { initializeManagementSync } from "../../src/custom/management-sync.js";
+import {
+  initializeManagementSync,
+  JobsManagementSync,
+} from "../../src/custom/management-sync.js";
+import { initializeJobGroups } from "../../src/custom/job-groups.js";
 import { initializeTabProfiles } from "../../src/custom/tab-profiles.js";
+import { initializeGmail } from "../../src/custom/gmail-background.js";
 import { initializeAutomaticBackground } from "../../src/custom/automatic-background.js";
 import "../../src/custom/review-background.js";
 import "../../src/custom/review-recovery-background.js";
 import "../../src/custom/ashby-commit-background.js";
+import "../../src/custom/ixl-location-background.js";
+import "../../src/custom/entry-popup-background.js";
 import "../../src/custom/panel-background.js";
-import { initializeControlConfig } from "../../src/custom/control-config.js";
 import { initializeEventLogBackground } from "../../src/custom/event-log-background.js";
 import { initializeCorpusBackground } from "../../src/custom/corpus-background.js";
 import { initializeControlBackground } from "../../src/custom/control-background.js";
 import { initializeDiagnosticsBackground } from "../../src/custom/diagnostics-background.js";
 import { initializeSubmissionBackground } from "../../src/custom/submission-background.js";
 import { initializeConsoleBackground } from "../../src/custom/console-background.js";
-import "../../source/background-api.js";
+import "../background-api.js";
 import { initializeApplicationRuns } from "../../src/custom/application-run.js";
 import { initializeSignInMemory } from "../sign-in-memory-background.js";
 import { initializeOperatorBackground } from "../../src/custom/operator-background.js";
-import "../../source/runtime-registration.js";
-import "../../src/custom/runtime-version.js";
+import "../runtime-registration.js";
+import "../../src/custom/reconnect-background.js";
+
 initializeOperatorBackground();
 initializeApplicationRuns();
 initializeSignInMemory();
-initializeOptionMatch();
-initializeProfileAnswers();
-
-initializeDocumentStore();
-initializeJobMatchRules();
-initializeJobMatch();
-initializeAvailabilityRules();
+initializeAvailabilityRedirects();
 initializeSync();
-
-initializeResponseScope();
-initializeManagementModel();
 initializeManagementSync();
 initializeTabProfiles();
+initializeJobGroups();
+initializeGmail();
 initializeAutomaticBackground();
-initializeControlConfig();
 initializeEventLogBackground();
 initializeCorpusBackground();
 initializeControlBackground();
-import "../../src/custom/reconnect-background.js";
 initializeDiagnosticsBackground();
 initializeSubmissionBackground();
 initializeAutoCloseBackground();
 initializeConsoleBackground();
-import { JobsManagementSync } from "../../src/custom/management-sync.js";
 void JobsManagementSync.sync();

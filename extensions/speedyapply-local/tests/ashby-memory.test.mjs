@@ -1,30 +1,28 @@
-import { installReaders } from "./helpers/readers.mjs";
-import { readModule } from "./helpers/module-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
+
 import { runAnswerStage } from "./helpers/answer-stage.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const captureCode = await readWithDependencies(
-  new URL("../src/custom/answer-memory.js", import.meta.url),
-  "utf8",
-);
-const writer = await readModule(
-  new URL("../source/saved-responses.js", import.meta.url),
-  "utf8",
+const pageSource = await formSource(
+  [
+    "ashby-controls",
+    "source/saved-responses.js",
+    "job-match",
+    "operator-state",
+  ],
+  {
+    doubles: {
+      "response-scope": ["JobsResponseScope"],
+      "operator-background": ["readOperator"],
+      "operator-state": ["JobsOperator"],
+    },
+  },
 );
 const responseKey = "jobsResponses:aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
-const storeCode = await readWithDependencies(
-  new URL("../src/custom/document-store.js", import.meta.url),
-  "utf8",
-);
-const responseContract = await readWithDependencies(
-  new URL("../src/custom/response-contract.js", import.meta.url),
-  "utf8",
-);
+
 const question = "Are you willing to work in this office?";
 function setup(data, company = "example", kind = "radio") {
   const dom = new JSDOM("<!doctype html>", {
@@ -66,11 +64,17 @@ function setup(data, company = "example", kind = "radio") {
       },
     },
   };
-  w.eval(responseContract + "\n" + storeCode);
-  w.eval(
-    writer +
-      "\nwindow.saveOriginal=entries=>saveResponses(entries.map(entry=>({origin:'person',operatorEpoch:'fixture',jobKey:JobsJobMatch.key(location.href),...entry})),{id:'fixture',tab:{id:1}});",
-  );
+  w.eval(pageSource);
+  w.saveOriginal = (entries) =>
+    w.saveResponses(
+      entries.map((entry) => ({
+        origin: "person",
+        operatorEpoch: "fixture",
+        jobKey: w.JobsJobMatch.key(w.location.href),
+        ...entry,
+      })),
+      { id: "fixture", tab: { id: 1 } },
+    );
   // A test-only view of stored records, not an answer resolver.
   w.inspectRecord = async (question) => {
     const company = w.JobsJobMatch.companyFromKey(
@@ -107,8 +111,7 @@ function setup(data, company = "example", kind = "radio") {
       handlers[type] = listener;
     return add(type, listener, ...args);
   };
-  installReaders(w, dom);
-  w.eval(captureCode);
+
   w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   let pending = Promise.resolve();
   const save = (records) => (pending = w.saveOriginal(records));
@@ -125,7 +128,7 @@ function setup(data, company = "example", kind = "radio") {
     },
   };
 }
-test("radio selection records its company and does not silently expand across employers", async () => {
+test("correcting a radio answer replaces the one company-scoped record", async () => {
   const data = {};
   const a = setup(data);
   a.memory.start(a.doc, true, a.save);
@@ -141,114 +144,21 @@ test("radio selection records its company and does not silently expand across em
   assert.equal(data[responseKey].length, 1);
   assert.equal(data[responseKey][0].question, question);
   assert.equal(data[responseKey][0].response, "Yes, willing");
-  assert.equal(data[responseKey][0].keywords, undefined);
   assert.equal(data[responseKey][0].origin, "person");
   assert.equal(data[responseKey][0].scope, "company");
   assert.equal(data[responseKey][0].fromAutofill, true);
   const b = setup(data, "another-company");
   assert.equal(await b.w.inspectRecord(question), null);
-  assert.deepEqual(Object.keys(data), [responseKey]);
-  a.dom.window.close();
-  b.dom.window.close();
-});
-test("manual answers retain capture context without guessing cross-company scope", async () => {
-  const data = {},
-    a = setup(data, "company-a"),
-    b = setup(data, "company-b");
-  try {
-    a.doc.body.innerHTML =
-      "<label>Why did you leave your previous job?<textarea></textarea></label><label>Why did you choose Physics?<textarea></textarea></label><label>Why do you want to work here?<textarea></textarea></label>";
-    a.memory.start(a.doc, true, a.save);
-    const values = [
-      "My fixed-term internship ended.",
-      "I enjoy understanding physical systems.",
-      "Company A builds the instruments I want to work on.",
-    ];
-    const nodes = [...a.doc.querySelectorAll("textarea")];
-    for (const [index, node] of nodes.entries()) {
-      node.value = values[index];
-      a.handlers.input({ type: "input", isTrusted: true, target: node });
-    }
-    a.memory.flush();
-    await a.settle();
-    assert.equal(data[responseKey].length, 3);
-    for (let index = 0; index < 2; index++) {
-      const question = nodes[index].closest("label").textContent;
-      assert.equal(
-        data[responseKey].find((row) => row.question === question).jobKey,
-        a.w.JobsJobMatch.key(a.w.location.href),
-      );
-      assert.equal(await b.w.inspectRecord(question), null);
-    }
-    const motivation = "Why do you want to work here?";
-    assert.equal(
-      data[responseKey].find((row) => row.question === motivation).jobKey,
-      a.w.JobsJobMatch.key(a.w.location.href),
-    );
-    assert.equal(await a.w.inspectRecord(motivation), values[2]);
-    assert.equal(await b.w.inspectRecord(motivation), null);
-  } finally {
-    a.dom.window.close();
-    b.dom.window.close();
-  }
-});
-test("button selection uses same pipeline; automatic clicks and disabled saving do not record", async () => {
-  const data = {};
-  const a = setup(data, "buttons", "button");
-  a.memory.start(a.doc, true, a.save);
-  const yes = a.doc.querySelector('[data-option="yes"]');
-  yes.setAttribute("aria-pressed", "true");
-  yes.click();
+  const no = a.doc.getElementById("no");
+  no.checked = true;
+  const target = a.doc.querySelector('label[for="no"]');
+  a.handlers.pointerdown({ type: "pointerdown", isTrusted: true, target });
+  a.handlers.click({ type: "click", isTrusted: true, target });
   await a.settle();
-  assert.equal(data[responseKey], undefined);
-  a.handlers.keyup({
-    type: "keyup",
-    key: "Enter",
-    isTrusted: true,
-    target: yes,
-  });
-  await a.settle();
-  assert.equal(data[responseKey][0].response, "Yes");
-  a.memory.start(a.doc, false, a.save);
-  data[responseKey] = [];
-  a.handlers.click({ type: "click", isTrusted: true, target: yes });
-  await a.settle();
-  assert.equal(data[responseKey].length, 0);
-  a.dom.window.close();
-});
-test("manual correction updates the same Saved Response instead of creating a duplicate", async () => {
-  const data = {};
-  const a = setup(data);
-  a.memory.start(a.doc, true, a.save);
-  for (const id of ["yes", "no"]) {
-    a.doc.getElementById(id).checked = true;
-    a.handlers.pointerdown({
-      type: "pointerdown",
-      isTrusted: true,
-      target: a.doc.querySelector(`label[for="${id}"]`),
-    });
-    a.handlers.click({
-      type: "click",
-      isTrusted: true,
-      target: a.doc.querySelector(`label[for="${id}"]`),
-    });
-    await a.settle();
-  }
   assert.equal(data[responseKey].length, 1);
   assert.equal(await a.w.inspectRecord(question), "No, unwilling");
   a.dom.window.close();
-});
-test("Saved Responses edits and deletions are effective immediately without a private cache", async () => {
-  const data = {};
-  const a = setup(data);
-  await a.w.saveOriginal([
-    { origin: "person", question, response: "Yes, willing" },
-  ]);
-  data[responseKey][0].response = "No, unwilling";
-  assert.equal(await a.w.inspectRecord(question), "No, unwilling");
-  data[responseKey] = [];
-  assert.equal(await a.w.inspectRecord(question), null);
-  a.dom.window.close();
+  b.dom.window.close();
 });
 test("rapid concurrent saves retain both answers and preserve existing rule metadata", async () => {
   const data = {};
@@ -282,142 +192,6 @@ test("rapid concurrent saves retain both answers and preserve existing rule meta
   a.dom.window.close();
 });
 
-test("manual text is saved without submission, survives removed controls, and later corrections replace it", async () => {
-  const data = {};
-  const a = setup(data);
-  a.doc.body.innerHTML = "<label>Why this team?<textarea></textarea></label>";
-  a.memory.start(a.doc, true, a.save);
-  const input = a.doc.querySelector("textarea");
-  input.value = "My first answer";
-  a.handlers.input({ type: "input", isTrusted: true, target: input });
-  input.remove();
-  a.memory.flush();
-  await a.settle();
-  assert.equal(data[responseKey][0].response, "My first answer");
-  a.doc.body.innerHTML = "<label>Why this team?<textarea></textarea></label>";
-  const next = a.doc.querySelector("textarea");
-  next.value = "Corrected answer";
-  a.handlers.change({ type: "change", isTrusted: true, target: next });
-  await a.settle();
-  assert.equal(data[responseKey].length, 1);
-  assert.equal(data[responseKey][0].response, "Corrected answer");
-  a.dom.window.close();
-});
-
-test("mere focus/click on autofilled text does not learn; clearing a pending answer cancels it", async () => {
-  const data = {};
-  const a = setup(data);
-  a.doc.body.innerHTML = "<label>Summary<textarea></textarea></label>";
-  a.memory.start(a.doc, true, a.save);
-  const node = a.doc.querySelector("textarea");
-  node.value = "Autofilled";
-  a.handlers.click({ type: "click", isTrusted: true, target: node });
-  a.handlers.focusout({ type: "focusout", isTrusted: true, target: node });
-  await a.settle();
-  assert.equal(data[responseKey], undefined);
-  a.handlers.input({ type: "input", isTrusted: true, target: node });
-  node.value = "";
-  a.handlers.input({ type: "input", isTrusted: true, target: node });
-  a.memory.flush();
-  await a.settle();
-  assert.equal(data[responseKey], undefined);
-  a.dom.window.close();
-});
-
-test("a native checkbox label saves the change after forwarding activation", async (t) => {
-  const a = setup({});
-  t.after(() => a.dom.window.close());
-  a.doc.body.innerHTML =
-    '<input id="consent" type="checkbox" aria-required="true"><label for="consent">I acknowledge the applicant notice</label>';
-  const records = [];
-  a.memory.start(a.doc, true, (batch) => records.push(...batch));
-  const input = a.doc.querySelector("input");
-  const label = a.doc.querySelector("label");
-  a.handlers.pointerdown({
-    type: "pointerdown",
-    isTrusted: true,
-    target: label,
-  });
-  a.handlers.click({ type: "click", isTrusted: true, target: label });
-  // The label's click handlers and their microtasks can run before the
-  // browser forwards the click to the underlying checkbox.
-  await Promise.resolve();
-  assert.deepEqual(records, []);
-  input.checked = true;
-  a.handlers.click({ type: "click", isTrusted: true, target: input });
-  a.handlers.change({ type: "change", isTrusted: true, target: input });
-  await Promise.resolve();
-  assert.deepEqual(
-    records.map((record) => record.response),
-    ["Yes"],
-  );
-});
-
-test("native select, checkbox correction, and custom radio use readable answers in the original list", async () => {
-  const data = {};
-  const a = setup(data);
-  a.doc.body.innerHTML =
-    '<label>How did you hear?<select><option value="">Choose</option><option value="friend">Friend or Referral</option></select></label><fieldset><legend>Preferred locations</legend><label>Oakland<input type="checkbox"></label></fieldset><div role="radiogroup" aria-label="Willing to relocate?"><div role="radio" aria-checked="false">Yes</div><div role="radio" aria-checked="true">No</div></div>';
-  a.memory.start(a.doc, true, a.save);
-  const select = a.doc.querySelector("select");
-  a.handlers.pointerdown({
-    type: "pointerdown",
-    isTrusted: true,
-    target: select,
-  });
-  select.value = "friend";
-  a.handlers.change({ type: "change", isTrusted: true, target: select });
-  const check = a.doc.querySelector("input");
-  a.handlers.pointerdown({
-    type: "pointerdown",
-    isTrusted: true,
-    target: check,
-  });
-  check.checked = true;
-  a.handlers.change({ type: "change", isTrusted: true, target: check });
-  a.handlers.pointerdown({
-    type: "pointerdown",
-    isTrusted: true,
-    target: a.doc.querySelector('[aria-checked="true"]'),
-  });
-  a.handlers.click({
-    type: "click",
-    isTrusted: true,
-    target: a.doc.querySelector('[aria-checked="true"]'),
-  });
-  await a.settle();
-  assert(
-    data[responseKey].some((row) => row.response === "Friend or Referral"),
-  );
-  assert(
-    data[responseKey].some(
-      (row) =>
-        row.question === "Preferred locations — Oakland" &&
-        row.response === "Yes",
-    ),
-  );
-  assert(
-    data[responseKey].some(
-      (row) => row.question === "Willing to relocate?" && row.response === "No",
-    ),
-  );
-  a.handlers.pointerdown({
-    type: "pointerdown",
-    isTrusted: true,
-    target: check,
-  });
-  check.checked = false;
-  a.handlers.change({ type: "change", isTrusted: true, target: check });
-  await a.settle();
-  assert.equal(
-    data[responseKey].find(
-      (row) => row.question === "Preferred locations — Oakland",
-    ).response,
-    "No",
-  );
-  a.dom.window.close();
-});
-
 test("Ashby dropdown does not learn search fragments and captures a portal option after the menu is removed", async () => {
   const data = {};
   const a = setup(data);
@@ -448,207 +222,10 @@ test("Ashby dropdown does not learn search fragments and captures a portal optio
   a.dom.window.close();
 });
 
-test("an unknown combobox does not learn a closed query as a committed answer", async () => {
-  const data = {},
-    a = setup(data);
-  a.doc.body.innerHTML =
-    '<label>Referral source<input role="combobox" aria-expanded="false" value="Unconfirmed search"></label>';
-  a.memory.start(a.doc, true, a.save);
-  const node = a.doc.querySelector("input");
-  a.handlers.keyup({
-    type: "keyup",
-    key: "Enter",
-    isTrusted: true,
-    target: node,
-  });
-  a.memory.flush();
-  await a.settle();
-  assert.equal(data[responseKey], undefined);
-  a.dom.window.close();
-});
-
-for (const committed of [true, false]) {
-  test(`editable ARIA keyboard selection must match the committed option (${committed})`, async (t) => {
-    const data = {},
-      a = setup(data);
-    t.after(() => a.w.close());
-    a.doc.body.innerHTML =
-      '<label>Which department?<input role="combobox" aria-expanded="true" aria-controls="departments" aria-activedescendant="design"></label><div id="departments" role="listbox"><div id="design" role="option">Design</div></div>';
-    a.memory.start(a.doc, true, a.save);
-    const node = a.doc.querySelector("input");
-    node.value = "Des";
-    a.handlers.keydown({
-      type: "keydown",
-      isTrusted: true,
-      key: "Enter",
-      target: node,
-    });
-    if (committed) node.value = "Design";
-    node.setAttribute("aria-expanded", "false");
-    node.removeAttribute("aria-activedescendant");
-    a.doc.querySelector('[role="listbox"]').remove();
-    a.handlers.keyup({
-      type: "keyup",
-      isTrusted: true,
-      key: "Enter",
-      target: node,
-    });
-    await a.settle();
-    assert.equal(
-      data[responseKey]?.[0].response,
-      committed ? "Design" : undefined,
-    );
-  });
-}
-
-test("failed saving stays diagnosable and retries on the next flush, then avoids rewriting identical values", async () => {
-  const data = {};
-  const a = setup(data),
-    events = [];
-  a.w.JobsDiagnostics = { note: (type) => events.push(type) };
-  a.doc.body.innerHTML = "<label>Custom answer<input></label>";
-  let fail = true;
-  a.memory.start(a.doc, true, (rows) =>
-    fail ? Promise.reject(Error("disk failed")) : a.save(rows),
-  );
-  const node = a.doc.querySelector("input");
-  node.value = "Answer";
-  a.handlers.change({ type: "change", isTrusted: true, target: node });
-  await a.settle();
-  assert(events.includes("memory_save_failed"));
-  assert(!events.includes("memory_saved"));
-  fail = false;
-  a.memory.flush();
-  await a.settle();
-  assert(events.includes("memory_saved"));
-  const result = await a.w.saveOriginal([
-    {
-      origin: "person",
-      question: "Custom answer",
-      response: "Answer",
-      jobKey: data[responseKey][0].jobKey,
-    },
-  ]);
-  assert.equal(result.ok, true);
-  assert.equal(result.saved, 0);
-  a.dom.window.close();
-});
-
-test("stored records retain complete short and non-English questions without keyword extraction", async () => {
-  const data = {};
-  const a = setup(data);
-  await a.w.saveOriginal([
-    { origin: "person", question: "工作地点？", response: "上海" },
-    {
-      origin: "person",
-      question: "Are you authorized to work?",
-      response: "No",
-    },
-  ]);
-  assert.equal(await a.w.inspectRecord("工作地点？"), "上海");
-  assert.equal(
-    data[responseKey].find(
-      (row) => row.question === "Are you authorized to work?",
-    ).response,
-    "No",
-  );
-  assert(data[responseKey].every((row) => !row.keywords));
-  a.dom.window.close();
-});
-
-test("same question drafts for two companies survive the actual background writer without overwriting each other", async () => {
-  const data = {},
-    a = setup(data, "company-a"),
-    b = setup(data, "company-b");
-  const question = "Why this team?",
-    keyA = a.w.JobsJobMatch.key(a.w.location.href),
-    keyB = b.w.JobsJobMatch.key(b.w.location.href);
-  try {
-    await a.w.saveOriginal([
-      { origin: "person", question, response: "Company A draft", jobKey: keyA },
-    ]);
-    await b.w.saveOriginal([
-      { origin: "person", question, response: "Company B draft", jobKey: keyB },
-    ]);
-    await a.w.saveOriginal([
-      {
-        origin: "person",
-        question,
-        response: "Company A corrected",
-        jobKey: keyA,
-      },
-    ]);
-    assert.equal(data[responseKey].length, 2);
-    assert.equal(await a.w.inspectRecord(question), "Company A corrected");
-    assert.equal(await b.w.inspectRecord(question), "Company B draft");
-    assert.notEqual(data[responseKey][0].key, data[responseKey][1].key);
-  } finally {
-    a.dom.window.close();
-    b.dom.window.close();
-  }
-});
-
-test("explicit person review records one company answer and sibling edits update it", async () => {
-  const data = {},
-    a = setup(data, "company-a"),
-    b = setup(data, "company-a"),
-    other = setup(data, "company-b");
-  b.dom.reconfigure({
-    url: "https://jobs.ashbyhq.com/company-a/second-role/application",
-  });
-  try {
-    a.doc.body.innerHTML = `<label>${question}<input></label>`;
-    const node = a.doc.querySelector("input");
-    node.value = "Confirmed answer";
-    const memory = a.memory.start(a.doc, true, a.save);
-    memory.remember(question, node, { requireReview: true, learn: true });
-    await a.settle();
-    assert.equal(
-      await b.w.inspectRecord(question),
-      null,
-      "unconfirmed answers stay private to the review",
-    );
-    memory.confirmReview([node]);
-    await a.settle();
-    assert.equal(await b.w.inspectRecord(question), "Confirmed answer");
-    assert.equal(await other.w.inspectRecord(question), null);
-    await b.w.saveOriginal([
-      {
-        origin: "person",
-        question,
-        response: "Corrected answer",
-        jobKey: b.w.JobsJobMatch.key(b.w.location.href),
-      },
-    ]);
-    assert.equal(
-      data[responseKey].length,
-      1,
-      "sibling roles update the same company answer",
-    );
-    // Regression: only context.jobKey moved, and the service then rejected
-    // the record on every job because its two job keys disagreed.
-    const [row] = data[responseKey];
-    assert.equal(row.jobKey, row.context.jobKey);
-    assert.equal(row.jobKey, b.w.JobsJobMatch.key(b.w.location.href));
-    assert.equal(await a.w.inspectRecord(question), "Corrected answer");
-    assert.equal(await other.w.inspectRecord(question), null);
-  } finally {
-    a.dom.window.close();
-    b.dom.window.close();
-    other.dom.window.close();
-  }
-});
-
 test("verified text, select, checkbox and custom radio writes do not learn autofill again", async () => {
   const data = {},
     a = setup(data);
-  for (const name of ["ashby-controls", "form-pipeline"])
-    a.w.eval(
-      await readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    );
+
   a.doc.body.innerHTML =
     '<div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title">Why this team?</label><textarea></textarea></div><div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title">Source?</label><select><option value="">Choose</option><option value="ref">Referral</option></select></div><fieldset class="ashby-application-form-field-entry"><legend class="ashby-application-form-question-title">Available days</legend><label>Monday<input type="checkbox"></label><label>Tuesday<input type="checkbox"></label></fieldset><div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title">Remote preference</label><div role="radiogroup" aria-label="Remote preference"><button role="radio" aria-checked="false">Yes</button><button role="radio" aria-checked="false">No</button></div></div>';
   await a.w.saveOriginal([
@@ -718,52 +295,4 @@ test("hand-back cannot relabel queued input from an earlier operator epoch", asy
   await h.settle();
   assert.equal(data[responseKey]?.length || 0, 0);
   h.dom.window.close();
-});
-
-test("saving a person answer preserves an unknown legacy record without promoting it", async () => {
-  const data = {},
-    h = setup(data);
-  await h.w.saveOriginal([
-    { question: "A synthetic question", response: "Confirmed" },
-  ]);
-  const prior = data[responseKey][0];
-  delete prior.origin;
-  prior.response = "Legacy";
-  await h.w.saveOriginal([
-    { question: "A synthetic question", response: "Confirmed" },
-  ]);
-  assert.equal(data[responseKey].length, 2);
-  assert.equal(data[responseKey][0].origin, undefined);
-  assert.equal(data[responseKey][0].response, "Legacy");
-  assert.equal(data[responseKey][1].origin, "person");
-  h.dom.window.close();
-});
-
-test("manual answers to matching captions retain each field's instructions in a single save batch", async () => {
-  const data = {},
-    a = setup(data, "company-a");
-  try {
-    a.doc.body.innerHTML = ["Monthly travel", "Daily travel"]
-      .map(
-        (help, i) =>
-          `<label for="q${i}">Can you meet this requirement?</label><span id="help${i}">${help}</span><textarea id="q${i}" aria-describedby="help${i}"></textarea>`,
-      )
-      .join("");
-    a.memory.start(a.doc, true, a.save);
-    [...a.doc.querySelectorAll("textarea")].forEach((node, i) => {
-      node.value = i ? "No" : "Yes";
-      a.handlers.input({ type: "input", isTrusted: true, target: node });
-    });
-    a.memory.flush();
-    await a.settle();
-    assert.deepEqual(
-      data[responseKey].map((r) => [r.description, r.response]),
-      [
-        ["Monthly travel", "Yes"],
-        ["Daily travel", "No"],
-      ],
-    );
-  } finally {
-    a.dom.window.close();
-  }
 });

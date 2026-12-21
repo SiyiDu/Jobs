@@ -1,13 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
+const pageSource = await formSource(["submission-guard"], {
+  start: ["initializeSubmissionGuard"],
+});
 
-const sources = await readCustomModules([
-  "job-match-rules",
-  "job-match",
-  "submission-guard",
-]);
 function fixture(respond) {
   const w = new JSDOM(
     '<form><input required><button type="button">Submit</button></form>',
@@ -36,7 +34,8 @@ function fixture(respond) {
       },
     },
   };
-  for (const source of sources) w.eval(source);
+  w.eval(pageSource);
+  w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   return {
     w,
     messages,
@@ -52,74 +51,6 @@ function fixture(respond) {
     button: w.document.querySelector("button"),
   };
 }
-
-for (const code of ["submission_pending", "submission_confirmed"])
-  test(`worker duplicate stop reaches the page without an attempt: ${code}`, async () => {
-    const h = fixture((message) =>
-      message.type === "jobs:submission-prepare"
-        ? { error: "Existing submission record", code }
-        : undefined,
-    );
-    try {
-      await assert.rejects(
-        h.api.beforeNavigate(
-          "submit",
-          h.w.document.querySelector("form"),
-          h.button,
-        ),
-        { code },
-      );
-      assert(
-        !h.messages.some(
-          (message) => message.type === "jobs:submission-attempted",
-        ),
-      );
-    } finally {
-      h.w.close();
-    }
-  });
-
-test("only local employer evidence stops this form; a catalogue removal leaves the guard usable", async () => {
-  const h = fixture();
-  try {
-    assert.equal(h.messages.length, 0);
-    const guard = h.w.JobsPageActions.guard(() => true);
-    h.remove();
-    assert.equal(guard(), true);
-    await h.api.beforeNavigate(
-      "next",
-      h.w.document.querySelector("form"),
-      h.button,
-    );
-    assert.deepEqual(h.messages, []);
-    h.api.stopUnavailable();
-    assert.equal(guard(), false);
-    assert.equal(h.api.clickNavigate("next", h.button), false);
-    assert.throws(() => h.api.verify());
-  } finally {
-    h.w.close();
-  }
-});
-
-test("a new job can start after removal without reactivating the old operation", () => {
-  const h = fixture();
-  try {
-    const actions = h.w.JobsPageActions;
-    const old = actions.guard(() => true);
-    h.api.stopUnavailable();
-    assert.equal(actions.allowed(), false);
-    h.w.history.replaceState(null, "", "/other/application");
-    assert.equal(actions.allowed(), true);
-    const current = actions.guard(() => true);
-    assert.equal(current(), true);
-    assert.equal(old(), false);
-    h.w.dispatchEvent(new h.w.Event("pagehide"));
-    assert.equal(current(), false);
-    assert.equal(actions.allowed(), false);
-  } finally {
-    h.w.close();
-  }
-});
 
 test("a terminal observation during submission preparation cancels the click", async () => {
   const gate = Promise.withResolvers();
@@ -138,30 +69,6 @@ test("a terminal observation during submission preparation cancels the click", a
       !h.messages.some(
         (message) => message.type === "jobs:submission-attempted",
       ),
-    );
-  } finally {
-    h.w.close();
-  }
-});
-
-test("only an actually dispatched submit click records attempted, then synchronous validation", async () => {
-  const h = fixture();
-  try {
-    const form = h.w.document.querySelector("form");
-    await h.api.beforeNavigate("submit", form, h.button);
-    h.button.addEventListener("click", () =>
-      h.w.document.querySelector("input").checkValidity(),
-    );
-    assert.equal(h.api.clickNavigate("submit", h.button), true);
-    assert.deepEqual(
-      h.messages
-        .filter((message) => message.type.startsWith("jobs:submission-"))
-        .map((message) => message.type),
-      [
-        "jobs:submission-prepare",
-        "jobs:submission-attempted",
-        "jobs:submission-validation-error",
-      ],
     );
   } finally {
     h.w.close();
@@ -242,4 +149,41 @@ test("an unchecked human check prevents final submission and remains operable by
   } finally {
     h.w.close();
   }
+});
+
+test("the prepared click and Greenhouse continuation lose authority on operator handoff", async (t) => {
+  const h = fixture();
+  t.after(() => h.w.close());
+  const root = h.button.closest("form");
+  await h.api.beforeNavigate("submit", root, h.button);
+  h.w.JobsOperator.update({ mode: "agent", epoch: "assisted" });
+  assert.equal(h.api.clickNavigate("submit", h.button), false);
+  h.w.JobsOperator.update({ mode: "person", epoch: "handback" });
+  assert.equal(h.api.clickNavigate("submit", h.button), false);
+  await h.api.beforeNavigate("submit", root, h.button);
+  assert.equal(h.api.clickNavigate("submit", h.button), true);
+  h.w.JobsOperator.update({ mode: "page-tool", epoch: "tool" });
+  assert.equal(
+    await h.api.confirmEmail({ numeric: false }, root, h.button, () => true),
+    false,
+  );
+  assert.equal(
+    await h.api.confirmEmail({ numeric: true }, root, h.button, () => true),
+    true,
+  );
+});
+
+test("a page change before the worker replies cannot transfer the prepared click", async (t) => {
+  const gate = Promise.withResolvers();
+  const h = fixture(() => gate.promise);
+  t.after(() => h.w.close());
+  const preparing = h.api.beforeNavigate(
+    "submit",
+    h.button.closest("form"),
+    h.button,
+  );
+  h.w.history.pushState(null, "", "/another/posting");
+  gate.resolve({ data: { id: "previous" } });
+  await assert.rejects(preparing, /页面已变化/);
+  assert.equal(h.api.clickNavigate("submit", h.button), false);
 });

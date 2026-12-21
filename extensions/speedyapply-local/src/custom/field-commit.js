@@ -62,6 +62,8 @@ export function fieldCommit({ ctx, component, read, replacement, plainText }) {
       (typeof value !== "string" || /[\s|]/.test(value) || !URL.canParse(value))
     )
       throw Error("网址栏只接受一个完整 URL。");
+    if (kind === "number" && /^(?:yes|no|true|false)$/i.test(String(value).trim()))
+      throw Error("This field requires a number");
     if (row.integer && !/^-?\d+$/.test(value))
       throw Error("This field accepts a whole number only");
     controlNote(
@@ -245,6 +247,18 @@ export function fieldCommit({ ctx, component, read, replacement, plainText }) {
         // element, a site-normalized value or an operator edit is not ours.
         if (
           wrote &&
+          // A server error can persist after correcting a malformed URL
+          // default. Keep reporting it, but don't put the prose back.
+          !(
+            row.public.invalid &&
+            node.autocomplete === "url" &&
+            previous === node.defaultValue &&
+            /\s/.test(previous.trim()) &&
+            previous.includes("@") &&
+            /linkedin\.com\/in\//i.test(previous) &&
+            /^https?:\/\//i.test(value) &&
+            URL.canParse(value)
+          ) &&
           previous !== value &&
           node.value === value &&
           after.node === node &&

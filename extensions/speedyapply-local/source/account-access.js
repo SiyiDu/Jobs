@@ -1,4 +1,6 @@
+import { ns2CareerPage } from "../src/custom/successfactors-entry.js";
 import { sameAvatureAccountPage } from "../src/custom/avature-site.js";
+import { eightfoldCandidateEmailPage } from "../src/custom/eightfold-site.js";
 import {
   ultiproHostedOrigin,
   ultiproHostedStep,
@@ -21,8 +23,20 @@ const domains = [
   "careers.tiktok.com",
   "lifeattiktok.com",
   "dayforcehcm.com",
-  "careers.mantech.com",
 ];
+
+export function canReadAccountEmail(sender) {
+  return (
+    sender.frameId === 0 &&
+    !!sender.documentId &&
+    sender.url === sender.tab?.url &&
+    eightfoldCandidateEmailPage(sender.url) &&
+    (sender.origin === undefined ||
+      sender.origin === new URL(sender.url).origin) &&
+    (!sender.documentLifecycle || sender.documentLifecycle === "active")
+  );
+}
+
 export function canReadAccount(sender, hostedSource = "") {
   try {
     const page = new URL(sender.url),
@@ -47,6 +61,11 @@ export function canReadAccount(sender, hostedSource = "") {
           (!sender.documentLifecycle ||
             sender.documentLifecycle === "active") &&
           sameAvatureAccountPage(page.href, tab.href)) ||
+          (sender.frameId === 0 &&
+            page.href === tab.href &&
+            (!sender.documentLifecycle ||
+              sender.documentLifecycle === "active") &&
+            ns2CareerPage(page)) ||
           domains.some(
             (domain) =>
               page.hostname === domain || page.hostname.endsWith("." + domain),

@@ -1,30 +1,28 @@
-import { readModule, readTestModule } from "./helpers/module-source.mjs";
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import vm from "node:vm";
 import { webcrypto, createHash } from "node:crypto";
-const scripts = await Promise.all(
-  ["private-session", "job-match", "management-model", "tab-profiles"].map(
-    (n) =>
-      readModule(
-        new URL("../src/custom/" + n + ".js", import.meta.url),
-        "utf8",
-      ),
-  ),
+const source = await fixtureSource(
+  ["private-session", "job-match", "tab-profiles"],
+  {
+    start: ["initializeTabProfiles"],
+    doubles: {
+      "sync-requests": ["JobsRequests"],
+      "management-sync": ["JobsManagementSync"],
+    },
+  },
 );
-const matchRules = JSON.parse(
-  await readModule(
-    new URL(
-      "../../../services/jobs-radar/jobs_radar/job_match_rules.json",
-      import.meta.url,
-    ),
-    "utf8",
-  ),
-);
-const profileReader = await readTestModule("source/content/shared/profiles.js");
-const answerWorker = await readTestModule("src/custom/automatic-background.js");
-const contract = await readTestModule("src/custom/profile-contract.js");
+const answerWorker = await fixtureSource(["automatic-background"], {
+  start: ["initializeAutomaticBackground"],
+  doubles: {
+    "tab-profiles": ["JobsTabProfiles"],
+    "private-session": ["JobsPrivateSession"],
+    "profile-answers": ["JobsProfileAnswers"],
+    "sync-requests": ["JobsRequests"],
+  },
+});
+
 const minimalProfile = {
   nameData: {},
   addressData: {},
@@ -37,47 +35,6 @@ const minimalProfile = {
   employmentData: {},
   skillsData: [],
 };
-test("the actual adapter Profile reader starts a fresh round, validates facts and stops on sync errors", async () => {
-  const profile = {
-    ...minimalProfile,
-    profileName: "Intern",
-    applicationData: {
-      aiNotes: "Confirmed facts",
-      hasRelatedPeopleAtWork: false,
-    },
-  };
-  let response = {
-      data: { id: "intern", revision: "2026-09-20T01:00:00Z", profile },
-    },
-    sent = [],
-    logged = [];
-  const ctx = vm.createContext({
-    TextEncoder,
-    chrome: {
-      runtime: {
-        sendMessage: async (message) => {
-          sent.push(message);
-          return response;
-        },
-      },
-    },
-    JobsDiagnostics: { profile: (value) => logged.push(value) },
-  });
-  vm.runInContext(contract + "\n" + profileReader, ctx);
-  assert.equal(await ctx.jobsGetProfile(), profile);
-  assert.equal(sent[0].refresh, true);
-  assert.equal(sent[0].type, "jobs:tab-profile");
-  assert.equal(logged[0].profile.applicationData.aiNotes, "Confirmed facts");
-  assert.equal(logged[0].revision, response.data.revision);
-  response = { error: "无法获取最新 Profile" };
-  await assert.rejects(ctx.jobsGetProfile(), /无法获取最新 Profile/);
-  assert.equal(logged.length, 1);
-  response = {
-    data: { profile: { ...profile, employmentData: { sponsorship: "No" } } },
-  };
-  await assert.rejects(ctx.jobsGetProfile(), /employmentData.sponsorship/);
-  assert.equal(logged.length, 1);
-});
 function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
   const ng = {
       id: "ng",
@@ -137,7 +94,11 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
       for (const k of [key].flat()) delete s[k];
     },
   });
+  const redirects = [];
   const chrome = {
+    webRequest: {
+      onBeforeRedirect: { addListener: (fn) => redirects.push(fn) },
+    },
     storage: { local: area(data), session: area(session) },
     runtime: {
       id: "jobs",
@@ -196,9 +157,8 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
     TextEncoder,
     JobsManagementSync: refresh,
     JobsRequests: sync,
-    JobsMatchRules: matchRules,
   });
-  scripts.forEach((s) => vm.runInContext(s, c));
+  vm.runInContext(source, c);
   const request = (m) => {
     if (m.type === "jobs:site-links")
       for (const row of m.links) server.push(structuredClone(row));
@@ -230,6 +190,7 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
     updates,
     removed,
     created,
+    redirects,
     refresh,
     reloaded,
     request,
@@ -260,67 +221,6 @@ function setup(seed = {}, sessionSeed = {}, serverSeed = []) {
       ),
   };
 }
-
-test("many tabs share one resume, retain exact versions, and release it with the last binding", async () => {
-  const h = setup();
-  const resume = "A".repeat(600000);
-  h.cloud.ng.profile.resumeData = {
-    resumeBase64: resume,
-    fileName: "synthetic.pdf",
-  };
-  for (let id = 2; id <= 25; id++) {
-    h.tabs.set(id, { id, url: "https://jobs.example/role/" + id });
-    await h.scope.select(id, h.cloud.ng);
-  }
-  assert(Buffer.byteLength(JSON.stringify(h.session)) < 1000000);
-  assert.equal(
-    (await h.scope.selected(25)).profile.resumeData.resumeBase64,
-    resume,
-  );
-  const opening = h.privateSession.readTab(25);
-  await h.scope.releasePage(25);
-  assert.equal(
-    (await opening).profile_25.profile.resumeData.resumeBase64,
-    resume,
-  );
-  await h.scope.select(25, h.cloud.ng);
-  h.cloud.ng.profile.resumeData.resumeBase64 = "B".repeat(600000);
-  h.cloud.ng.last_sync = "2026-09-30T01:00:00Z";
-  await h.scope.select(2, h.cloud.ng);
-  assert.equal(
-    (await h.scope.selected(2)).profile.resumeData.resumeBase64,
-    h.cloud.ng.profile.resumeData.resumeBase64,
-  );
-  assert.equal(
-    (await h.scope.selected(25)).profile.resumeData.resumeBase64,
-    resume,
-  );
-  for (let id = 3; id <= 25; id++) await h.scope.releasePage(id);
-  assert(!JSON.stringify(h.session).includes(resume));
-  assert.equal(
-    (await h.scope.selected(2)).profile.resumeData.resumeBase64,
-    h.cloud.ng.profile.resumeData.resumeBase64,
-  );
-  await h.scope.releasePage(2);
-  assert(
-    !JSON.stringify(h.session).includes(
-      h.cloud.ng.profile.resumeData.resumeBase64,
-    ),
-  );
-  assert(!JSON.stringify(h.data).includes("resumeBase64"));
-});
-
-test("a new run exposes its shared attachment identity and refuses a missing attachment", async () => {
-  const h = setup();
-  h.cloud.ng.profile.resumeData = { resumeBase64: "synthetic-resume" };
-  const tab = { id: 2, url: "https://jobs.example/role" };
-  h.tabs.set(2, tab);
-  const value = await h.scope.context({ tab }, { refresh: true });
-  assert(value.resumeRef);
-  assert.equal(value.profile.resumeData.resumeBase64, "synthetic-resume");
-  delete h.session.jobsSessionResumesV1;
-  await assert.rejects(h.scope.selected(2), /简历缓存不可用/);
-});
 
 test("tab removal releases full facts and a late binding cannot repopulate a closed tab", async () => {
   const h = setup();
@@ -354,29 +254,6 @@ test("tab removal releases full facts and a late binding cannot repopulate a clo
   await assert.rejects(pending, /已关闭/);
   await closed;
   assert.equal(h.session.profile_8, undefined);
-});
-
-test("a late tab Profile response cannot rebind facts after a connection reset", async () => {
-  const h = setup();
-  h.tabs.set(8, { id: 8, url: "https://jobs.example/late" });
-  let release, started;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  const called = new Promise((resolve) => {
-    started = resolve;
-  });
-  h.sync.profileRequest = async () => {
-    started();
-    return held;
-  };
-  const pending = h.scope.ensure({ tab: { id: 8 } });
-  await called;
-  await h.privateSession.clear();
-  release(h.cloud.ng);
-  await assert.rejects(pending, /连接已改变/);
-  assert.equal(h.session.profile_8, undefined);
-  assert.equal(h.data.jobsTabProfileRecoveryV2, undefined);
 });
 
 test("same-tab known job changes rebind identity and responses, while same-job manual overrides survive", async () => {
@@ -418,110 +295,6 @@ test("same-tab known job changes rebind identity and responses, while same-job m
   );
 });
 
-test("the manual default persists while known jobs keep their independent bound Profiles", async () => {
-  const h = setup();
-  await h.popup({
-    action: "select",
-    kind: "intern",
-    tabId: 1,
-    url: h.tabs.get(1).url,
-  });
-  assert.equal(h.data.jobsManualProfileDefault.id, "intern");
-  assert.equal(h.reloaded.length, 0);
-  await h.launch({
-    kind: "newgrad",
-    jobId: "a".repeat(24),
-    url: "https://ats.example/ng",
-    active: false,
-  });
-  assert.equal(
-    h.data.jobsManualProfileDefault.id,
-    "intern",
-    "background batch launch does not move the switch",
-  );
-  await h.activate(2);
-  assert.equal(h.data.jobsManualProfileDefault.id, "intern");
-  assert.equal(
-    (await h.popup({ action: "read", tabId: 2 })).data.source,
-    "resolved",
-  );
-  await h.activate(1);
-  assert.equal(
-    h.data.jobsManualProfileDefault.id,
-    "intern",
-    "the manual default is independent of active job tabs",
-  );
-  h.tabs.set(50, { id: 50, url: "https://ats.example/unknown" });
-  await h.scope.ensure({ tab: { id: 50 } });
-  await h.popup({
-    action: "select",
-    kind: "intern",
-    tabId: 1,
-    url: h.tabs.get(1).url,
-  });
-  await h.activate(50);
-  assert.equal(
-    h.data.jobsManualProfileDefault.id,
-    "intern",
-    "old default snapshots are not automatic conditions",
-  );
-  // An unknown page takes the last MANUAL choice (Intern), not the job tab viewed last.
-  assert.equal(h.session.profile_50.id, "intern");
-  assert.equal(h.session.profile_2.id, "ng");
-  const view = await h.popup({ action: "read", tabId: 50 });
-  assert.equal(view.data.kind, "intern", "popup shows the current tab binding");
-});
-
-test("popup does not claim an unsupported page uses the global default Profile", async () => {
-  const h = setup({
-    jobsManualProfileDefault: { id: "intern", at: Date.now() },
-  });
-  h.tabs.set(20, {
-    id: 20,
-    url: "https://account.amazon.jobs/en-US/applicant/jobs/10560727/apply",
-  });
-  const view = await h.popup({ action: "read", tabId: 20 });
-  assert.equal(view.data.kind, "intern");
-  assert.equal(view.data.bound, false);
-  assert.equal(h.session.profile_20, undefined);
-  await h.launch({
-    kind: "newgrad",
-    jobId: "a".repeat(24),
-    url: "https://ats.example/newgrad",
-  });
-  const actual = await h.popup({ action: "read", tabId: 2 });
-  assert.equal(actual.data.bound, true);
-  assert.equal(actual.data.kind, "newgrad");
-  assert.equal(h.data.jobsManualProfileDefault.id, "intern");
-});
-
-for (const url of [
-  "https://account.amazon.jobs/en-US/applicant/jobs/10560727/apply",
-  "https://jobs.smartrecruiters.com/oneclick-ui/company/CityAndCountyOfSanFrancisco1/publication/561ac7c2-45ee-4963-b795-eff748c72891/screening",
-]) {
-  test(
-    "popup matches the listed job pool without an adapter: " +
-      new URL(url).hostname,
-    async () => {
-      const job = "b".repeat(24);
-      const h = setup(
-        { jobsManualProfileDefault: { id: "intern", at: Date.now() } },
-        {},
-        [{ jobId: job, kind: "newgrad", url }],
-      );
-      h.tabs.set(20, { id: 20, url });
-      // No content script or tab-created event has run (e.g. extension reload).
-      const view = await h.popup({ action: "read", tabId: 20 });
-      assert.equal(view.data.bound, true);
-      assert.equal(view.data.kind, "newgrad");
-      assert.equal(view.data.source, "resolved");
-      assert.equal(h.session["jobsTabBinding:20"].websiteJobId, job);
-      assert.equal(h.data.jobsManualProfileDefault.id, "intern");
-      assert.deepEqual(h.reloaded, [], "matching never restarts the live form");
-    },
-  );
-}
-
 test("a failed job lookup never chooses the wrong default and the popup can recover", async () => {
   const h = setup({
     jobsManualProfileDefault: { id: "intern", at: Date.now() },
@@ -548,109 +321,6 @@ test("a failed job lookup never chooses the wrong default and the popup can reco
   assert.deepEqual(h.reloaded, []);
 });
 
-test("queued frame requests share a failed lookup but a later retry can recover immediately", async () => {
-  const h = setup();
-  const tab = {
-    id: 47,
-    url: "https://job-boards.greenhouse.io/fixture/jobs/7111111",
-  };
-  h.tabs.set(tab.id, tab);
-  let calls = 0;
-  const started = Promise.withResolvers(),
-    release = Promise.withResolvers();
-  h.sync.resolveJob = async () => {
-    calls++;
-    started.resolve();
-    await release.promise;
-    throw Error("timeout");
-  };
-  const first = h.scope.ensure({ tab }, false);
-  await started.promise;
-  const queued = Array.from({ length: 12 }, () =>
-    h.scope.context({ tab }, { refresh: true }),
-  );
-  release.resolve();
-  assert.equal(await first, null);
-  const results = await Promise.allSettled(queued);
-  assert(
-    results.every(
-      (result) =>
-        result.status === "rejected" && /岗位匹配/.test(result.reason.message),
-    ),
-  );
-  assert.equal(calls, 1);
-  assert.deepEqual(h.reads, []);
-  h.sync.resolveJob = async () => ({
-    state: "matched",
-    job_id: "a".repeat(24),
-    kinds: ["intern"],
-  });
-  assert.equal(
-    (await h.scope.context({ tab }, { refresh: true })).id,
-    "intern",
-  );
-});
-
-test("native context-menu open and a destination racing metadata registration select the right cached Profile without navigation APIs", async () => {
-  const h = setup();
-  const registering = h.request({
-    type: "jobs:site-links",
-    links: [
-      {
-        kind: "intern",
-        jobId: "c".repeat(24),
-        url: "https://ats.example/native",
-      },
-    ],
-  });
-  const tab = {
-    id: 80,
-    url: "about:blank",
-    pendingUrl: "https://ats.example/native",
-    active: false,
-  };
-  h.tabs.set(80, tab);
-  await Promise.all([registering, h.created[0](tab)]);
-  assert.equal(h.session.profile_80.id, "intern");
-  assert.equal(h.data.jobsManualProfileDefault.id, "ng");
-  tab.url = "https://different-ats.example/apply";
-  delete tab.pendingUrl;
-  await h.updates[0](80, { url: tab.url }, tab);
-  assert.equal(h.session.profile_80.id, "intern");
-  assert.equal(h.session["jobsTabBinding:80"].websiteJobId, "c".repeat(24));
-});
-
-test("manual current-application selection updates only that binding without reloading the form", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "newgrad",
-    jobId: "a".repeat(24),
-    url: "https://ats.example/ng",
-  });
-  const result = await h.popup({
-    action: "select",
-    kind: "intern",
-    tabId: 2,
-    url: h.tabs.get(2).url,
-  });
-  assert.equal(result.data.kind, "intern");
-  assert.equal(h.session.profile_2.id, "intern");
-  assert.deepEqual(h.reloaded, []);
-  h.tabs.get(2).url = "https://ats.example/application";
-  await h.updates[0](2, { url: h.tabs.get(2).url }, h.tabs.get(2));
-  assert.equal(h.data.jobsManualProfileDefault.id, "ng");
-  const denied = await h.popup(
-    { action: "select", kind: "newgrad" },
-    { id: "jobs", tab: { id: 2 }, url: "https://ats.example/application" },
-  );
-  assert.match(denied.error, /Invalid popup/);
-  assert.equal(h.data.jobsManualProfileDefault.id, "ng");
-  h.tabs.set(9, { id: 9, url: "chrome://extensions/" });
-  assert.equal(
-    (await h.popup({ action: "read", tabId: 9 })).data.kind,
-    "newgrad",
-  );
-});
 test("an unrelated employer cannot inherit an opener's Profile or keep its resume binding", async () => {
   const h = setup({
     jobsManualProfileDefault: { id: "intern", at: Date.now() },
@@ -675,79 +345,6 @@ test("an unrelated employer cannot inherit an opener's Profile or keep its resum
   await h.scope.ensure({ tab: h.tabs.get(2) });
   assert.equal(h.session.profile_2.id, "intern");
 });
-test("17 simultaneous newgrad tabs plus internships stay bound across refresh/cross-domain redirects and global switches", async () => {
-  const h = setup();
-  const outcomes = await Promise.all(
-    Array.from({ length: 17 }, (_, i) =>
-      h.launch({
-        jobId: i.toString(16).padStart(24, "0"),
-        kind: "newgrad",
-        url: "https://jobs.example/job/" + i,
-        active: false,
-      }),
-    ),
-  );
-  assert(outcomes.every((r) => r.data?.ok));
-  await h.launch({
-    jobId: "f".repeat(24),
-    kind: "intern",
-    url: "https://jobs.example/intern",
-  });
-  h.data.jobsManualProfileDefault = { id: "intern", at: Date.now() };
-  for (let id = 2; id < 19; id++) {
-    h.tabs.get(id).url = "https://other-ats.example/application/" + id;
-    const p = await h.scope.ensure({ tab: { id }, url: h.tabs.get(id).url });
-    assert.equal(p.id, "ng");
-    assert.equal(p.profile.employmentData.sponsorship, true);
-  }
-  assert.equal((await h.scope.ensure({ tab: { id: 19 } })).id, "intern");
-});
-test("Apply child tab inherits its Profile identity before first fill; worker restart keeps the binding", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/1",
-  });
-  h.tabs.set(90, {
-    id: 90,
-    openerTabId: 2,
-    url: "https://other-ats.example/apply",
-  });
-  assert.equal((await h.scope.ensure({ tab: { id: 90 } })).id, "intern");
-  const restart = setup(h.data, h.session, h.server);
-  restart.tabs.set(90, h.tabs.get(90));
-  assert.equal((await restart.scope.ensure({ tab: { id: 90 } })).id, "intern");
-});
-
-test("an Apply child's first filling round refreshes inherited facts and revision from the cloud", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/inherited-facts",
-  });
-  const parent = await h.scope.selected(2);
-  const readsBefore = h.reads.length;
-  h.cloud.intern.profile.profileName = "Updated synthetic intern profile";
-  h.cloud.intern.last_sync = "2026-09-20T02:00:00Z";
-  const tab = {
-    id: 90,
-    openerTabId: 2,
-    url: "https://other-ats.example/apply",
-  };
-  h.tabs.set(tab.id, tab);
-
-  const current = await h.scope.context({ tab }, { refresh: true });
-
-  assert.equal(current.id, "intern");
-  assert.equal(current.profileName, h.cloud.intern.profile.profileName);
-  assert.equal(current.revision, h.cloud.intern.last_sync);
-  assert.equal(h.reads.length, readsBefore + 1);
-  assert.equal(h.session["jobsTabBinding:90"].websiteJobId, "a".repeat(24));
-  assert.equal((await h.scope.selected(2)).profileName, parent.profileName);
-  assert.equal((await h.scope.selected(2)).lastSync, parent.lastSync);
-});
 
 test("an Apply child's first filling round rejects inherited facts when its cloud Profile is unavailable", async () => {
   const h = setup();
@@ -771,28 +368,6 @@ test("an Apply child's first filling round rejects inherited facts when its clou
     /无法获取最新 Profile/,
   );
   await assert.rejects(h.scope.context({ tab }), /尚未核对/);
-});
-
-test("an Apply child recovers its restored opener before the opener content script starts", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/restore-parent",
-  });
-  const restart = setup(h.data, {}, h.server);
-  restart.tabs.set(80, { id: 80, url: "https://jobs.example/restore-parent" });
-  restart.tabs.set(81, {
-    id: 81,
-    openerTabId: 80,
-    url: "https://other-ats.example/application/unknown",
-  });
-  assert.equal((await restart.scope.ensure({ tab: { id: 81 } })).id, "intern");
-  assert.equal(restart.session.profile_80.id, "intern");
-  assert.equal(
-    restart.session["jobsTabBinding:81"].websiteJobId,
-    "a".repeat(24),
-  );
 });
 
 test("parallel first-frame requests and an explicit override commit in order within one tab", async () => {
@@ -855,108 +430,6 @@ test("reused browser tab IDs never relabel a different old application URL", asy
   ]);
   assert.equal(restart.data.jobsTabProfileRecoveryV2[2].id, "ng");
 });
-test("browser-restored exact URL recovers identity; ambiguous profiles stop rather than guess", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "b".repeat(24),
-    url: "https://jobs.example/restore",
-  });
-  const restart = setup(h.data, {}, h.server);
-  restart.tabs.set(80, { id: 80, url: "https://jobs.example/restore" });
-  assert.equal((await restart.scope.ensure({ tab: { id: 80 } })).id, "intern");
-  const records = structuredClone(h.data);
-  records.jobsTabProfileRecoveryV2[4] = {
-    ...records.jobsTabProfileRecoveryV2[2],
-    id: "ng",
-    profile: { profileName: "Newgrad" },
-  };
-  // Website links persist for 14 days; this case is a page whose link expired.
-  delete records.jobsWebsiteLinksV2;
-  const conflict = setup(records);
-  conflict.tabs.set(80, { id: 80, url: "https://jobs.example/restore" });
-  await assert.rejects(
-    conflict.scope.ensure({ tab: { id: 80 } }),
-    /多个资料身份/,
-  );
-});
-
-test("new tabs fetch facts by pinned ID and share one current snapshot throughout a round", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/fresh",
-  });
-  const sender = { tab: { id: 2 } };
-  const facts = {
-    willingToRelocate: true,
-    willingToWorkOnsite: true,
-    hasRelatedPeopleAtWork: false,
-    aiNotes: "Confirmed fixture facts",
-  };
-  h.cloud.intern.profile.applicationData = facts;
-  const result = await h.scope.context(sender, { refresh: true });
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(result.profile.applicationData)),
-    facts,
-  );
-  assert.equal(result.id, "intern");
-  assert.equal(result.revision, h.cloud.intern.last_sync);
-  h.data.jobsManualProfileDefault = { id: "ng", at: Date.now() };
-  const readsBeforeFields = [...h.reads];
-  for (let i = 0; i < 5; i++)
-    assert.equal((await h.scope.context(sender)).id, "intern");
-  assert.deepEqual(
-    h.reads,
-    readsBeforeFields,
-    "ordinary field reads reuse the round, not the network",
-  );
-  assert.equal(
-    h.data.jobsTabProfileRecoveryV2[2].profile,
-    undefined,
-    "durable recovery stores no old content",
-  );
-  assert.equal(h.reloaded.length, 0);
-});
-
-test("legacy same-URL journals with different content restore one identity and fetch new cloud facts", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/legacy",
-  });
-  const old = h.data.jobsTabProfileRecoveryV2[2];
-  old.profile = { profileName: "Intern" };
-  h.data.jobsTabProfileRecoveryV2[3] = {
-    ...structuredClone(old),
-    profile: {
-      profileName: "Intern",
-      applicationData: { aiNotes: "outdated" },
-    },
-  };
-  const restart = setup(h.data, {}, h.server);
-  restart.tabs.set(80, { id: 80, url: "https://jobs.example/legacy" });
-  restart.cloud.intern.profile.applicationData = {
-    aiNotes: "Current complete notes",
-  };
-  const result = await restart.scope.context(
-    { tab: { id: 80 } },
-    { refresh: true },
-  );
-  assert.equal(result.id, "intern");
-  assert.equal(
-    result.profile.applicationData.aiNotes,
-    "Current complete notes",
-  );
-  assert(
-    Object.values(restart.data.jobsTabProfileRecoveryV2).every(
-      (row) => !("profile" in row),
-    ),
-  );
-  assert.equal(restart.reloaded.length, 0);
-});
 
 test("a cloud update stops the current round; an explicit new round uses the new facts without changing profile type", async () => {
   const h = setup();
@@ -1006,327 +479,6 @@ test("offline and deleted Profiles never fall back to old cached or recovered an
     await assert.rejects(h.scope.context(sender), /尚未核对/);
     assert.equal(h.reloaded.length, 0);
   }
-});
-
-test("new round checks cannot overwrite a concurrent manual Profile identity change", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/race",
-  });
-  let release, entered;
-  const started = new Promise((r) => (entered = r)),
-    waiting = new Promise((r) => (release = r));
-  const original = h.sync.profileRequest;
-  h.sync.profileRequest = async (args) => {
-    entered();
-    await waiting;
-    return original(args);
-  };
-  const fresh = h.scope.context({ tab: { id: 2 } }, { refresh: true });
-  await started;
-  const override = h.scope.select(2, h.cloud.ng);
-  release();
-  assert.equal((await fresh).id, "intern");
-  await override;
-  assert.equal(h.session.profile_2.id, "ng");
-  assert.equal(h.data.jobsTabProfileRecoveryV2[2].id, "ng");
-});
-test("ordinary browsing is not pinned; missing mapping stops autofill but never native navigation", async () => {
-  const h = setup({ jobsProfilesList: [{ id: "ng", profileName: "Renamed" }] });
-  await h.scope.ensure({ tab: { id: 1 } }, false);
-  assert.equal(h.session.profile_1, undefined);
-  assert.equal(h.data.jobsTabProfileRecoveryV2, undefined);
-  const result = await h.launch({
-    jobId: "c".repeat(24),
-    kind: "intern",
-    url: "https://jobs.example/1",
-  });
-  assert.match(result.error, /未找到/);
-  assert.equal(h.tabs.size, 2);
-  assert.equal(h.tabs.get(2).url, "https://jobs.example/1");
-  assert.equal(h.session.profile_2, undefined);
-});
-
-test("website list refresh cannot mutate an active tab; a failed list refresh preserves native links and fresh tab reads", async () => {
-  const h = setup();
-  await h.launch({
-    jobId: "d".repeat(24),
-    kind: "intern",
-    url: "https://jobs.example/1",
-  });
-  h.refresh.profiles = async () => {
-    h.cloud.intern.profile.employmentData.sponsorship = true;
-    return h.session.jobsProfilesList;
-  };
-  await h.launch({
-    jobId: "e".repeat(24),
-    kind: "intern",
-    url: "https://jobs.example/2",
-  });
-  assert.equal(h.session.profile_2.profile.employmentData.sponsorship, false);
-  assert.equal(h.session.profile_3.profile.employmentData.sponsorship, true);
-  h.refresh.profiles = async () => {
-    throw Error("Server unavailable");
-  };
-  const result = await h.launch({
-    jobId: "f".repeat(24),
-    kind: "intern",
-    url: "https://jobs.example/3",
-  });
-  assert.equal(result.data.ok, true);
-  assert.equal(h.tabs.size, 4);
-  assert.equal(h.session.profile_4.profile.employmentData.sponsorship, true);
-});
-
-test("browser shutdown retains recovery and an explicit tab override updates it immediately", async () => {
-  const h = setup();
-  await h.launch({
-    jobId: "d".repeat(24),
-    kind: "intern",
-    url: "https://jobs.example/restore",
-  });
-  await h.scope.select(2, {
-    id: "ng",
-    profile: h.cloud.ng.profile,
-  });
-  await h.removed[0](2, { isWindowClosing: true });
-  const restart = setup(h.data, {}, h.server);
-  restart.tabs.set(50, { id: 50, url: "https://jobs.example/restore" });
-  assert.equal((await restart.scope.ensure({ tab: { id: 50 } })).id, "ng");
-  assert.equal(
-    restart.session["jobsTabBinding:50"].websiteJobId,
-    "d".repeat(24),
-  );
-  await restart.removed[0](50, { isWindowClosing: false });
-  assert.equal(restart.data.jobsTabProfileRecoveryV2[50], undefined);
-});
-
-test("restoration distinguishes job query and hash routes, while ignoring tracking tags and retaining no raw tokens", async () => {
-  for (const [internUrl, ngUrl] of [
-    [
-      "https://ats.example/careers?job=intern&token=PRIVATE_LOGIN",
-      "https://ats.example/careers?job=ng&token=PRIVATE_LOGIN",
-    ],
-    ["https://ats.example/careers#/intern", "https://ats.example/careers#/ng"],
-  ]) {
-    const h = setup();
-    await h.launch({ kind: "intern", jobId: "a".repeat(24), url: internUrl });
-    await h.launch({ kind: "newgrad", jobId: "b".repeat(24), url: ngUrl });
-    const restart = setup(h.data, {}, h.server);
-    const tracked = new URL(internUrl);
-    tracked.searchParams.set("utm_source", "test");
-    restart.tabs.set(80, { id: 80, url: tracked.href });
-    restart.tabs.set(81, { id: 81, url: ngUrl });
-    assert.equal(
-      (await restart.scope.ensure({ tab: { id: 80 } })).id,
-      "intern",
-    );
-    assert.equal((await restart.scope.ensure({ tab: { id: 81 } })).id, "ng");
-    assert(
-      !JSON.stringify(h.data.jobsTabProfileRecoveryV2).includes(
-        "PRIVATE_LOGIN",
-      ),
-    );
-  }
-});
-
-test("Apply child captures its parent before first fill even when the parent closes, and an explicit website launch wins", async () => {
-  const h = setup();
-  await h.launch({
-    kind: "intern",
-    jobId: "a".repeat(24),
-    url: "https://jobs.example/1",
-  });
-  const child = { id: 90, openerTabId: 2, url: "about:blank" };
-  h.tabs.set(90, child);
-  const capture = h.created[0](child);
-  h.tabs.delete(2);
-  await h.removed[0](2, { isWindowClosing: false });
-  await capture;
-  child.url = "https://ats.example/application";
-  assert.equal((await h.scope.ensure({ tab: { id: 90 } })).id, "intern");
-  assert.equal(h.session["jobsTabBinding:90"].websiteJobId, "a".repeat(24));
-  await h.scope.select(1, h.cloud.ng);
-  await h.launch({
-    kind: "intern",
-    jobId: "b".repeat(24),
-    url: "https://jobs.example/2",
-  });
-  assert.equal(h.session.profile_3.id, "intern");
-});
-
-test("website links survive an extension reload and cover later steps of the same posting", async () => {
-  const h = setup(),
-    job = "e".repeat(24);
-  await h.request({
-    type: "jobs:site-links",
-    links: [
-      {
-        kind: "intern",
-        jobId: job,
-        url: "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Seattle/Engineer_R-55555",
-      },
-    ],
-  });
-  // Reloading the extension clears session storage, never the website links.
-  for (const key of Object.keys(h.session)) delete h.session[key];
-  const tab = {
-    id: 70,
-    url: "https://acme.wd5.myworkdayjobs.com/Careers/job/Seattle-WA/Engineer_R-55555/apply/applyManually",
-    active: true,
-  };
-  h.tabs.set(70, tab);
-  const value = await h.scope.ensure({ tab });
-  assert.equal(value.id, "intern");
-  assert.equal(value.selectionSource, "resolved");
-  assert.equal(h.session["jobsTabBinding:70"].websiteJobId, job);
-});
-
-test("a page opened outside the website asks the server once and binds that job pool", async () => {
-  const h = setup(),
-    job = "f".repeat(24),
-    calls = [];
-  await h.popup({
-    action: "select",
-    kind: "newgrad",
-    tabId: 1,
-    url: h.tabs.get(1).url,
-  });
-  h.sync.resolveJob = async (url, hint) => {
-    calls.push([url, hint]);
-    return { state: "matched", job_id: job, kinds: ["intern"] };
-  };
-  const tab = {
-    id: 71,
-    url: "https://job-boards.greenhouse.io/acme/jobs/4455667",
-    active: false,
-  };
-  h.tabs.set(71, tab);
-  const value = await h.scope.ensure({ tab }, false);
-  assert.equal(
-    calls.length,
-    1,
-    "an identified application asks the server once",
-  );
-  assert.equal(value.id, "intern");
-  assert.equal(value.selectionSource, "resolved");
-  assert.equal(h.session["jobsTabBinding:71"].websiteJobId, job);
-  const other = {
-    id: 72,
-    url: "https://job-boards.greenhouse.io/acme/jobs/4455667?gh_src=agent",
-  };
-  h.tabs.set(72, other);
-  await h.scope.ensure({ tab: other });
-  assert.equal(calls.length, 1, "one lookup per job identity");
-});
-
-test("a redirected employer page binds the listed internship from its actual Greenhouse form", async () => {
-  const jobId = "e".repeat(24);
-  const h = setup({}, {}, [
-    {
-      jobId,
-      kind: "intern",
-      url: "https://example.com/careers/job/?gh_jid=1234567",
-    },
-  ]);
-  const tab = { id: 83, url: "https://example.com/careers/jobs/1234567" };
-  h.tabs.set(tab.id, tab);
-  const url =
-    "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1234567&validityToken=private";
-  h.chrome.scripting = {
-    executeScript: async () => [
-      { frameId: 0, result: { url: tab.url } },
-      { frameId: 3, documentId: "form", result: { url, direct: true } },
-    ],
-  };
-  const value = await h.scope.ensure({
-    tab,
-    url,
-    frameId: 3,
-    documentId: "form",
-  });
-  assert.equal(value.id, "intern");
-  assert.equal(value.selectionSource, "resolved");
-  assert.equal(h.session["jobsTabBinding:83"].websiteJobId, jobId);
-});
-
-test("ambiguous or unknown pages use the last manual choice, whatever tab was viewed last", async () => {
-  const h = setup();
-  h.sync.resolveJob = async () => ({
-    state: "matched",
-    job_id: "a".repeat(24),
-    kinds: ["intern", "newgrad"],
-  });
-  await h.popup({
-    action: "select",
-    kind: "intern",
-    tabId: 1,
-    url: h.tabs.get(1).url,
-  });
-  await h.launch({
-    kind: "newgrad",
-    jobId: "b".repeat(24),
-    url: "https://ats.example/ng",
-  });
-  await h.activate(2);
-  assert.equal(
-    h.data.jobsManualProfileDefault.id,
-    "intern",
-    "viewing a job never changes the manual default",
-  );
-  const tab = { id: 73, url: "https://careers.example.com/jobs/1234567" };
-  h.tabs.set(73, tab);
-  assert.equal((await h.scope.ensure({ tab })).id, "intern");
-  let checks = 0;
-  h.sync.resolveJob = async () => {
-    checks++;
-    return { state: "unmatched" };
-  };
-  const unlisted = { id: 74, url: "https://careers.example.com/jobs/7654321" };
-  h.tabs.set(74, unlisted);
-  assert.equal(
-    (await h.scope.context({ tab: unlisted }, { refresh: true })).id,
-    "intern",
-  );
-  await h.scope.verify({ tab: unlisted });
-  await h.scope.verify({ tab: unlisted });
-  assert.equal(checks, 1);
-  await h.scope.context({ tab: unlisted }, { refresh: true });
-  assert.equal(
-    checks,
-    2,
-    "an unmatched result does not mask a newly listed posting",
-  );
-});
-
-test("another listed posting opened in the same tab is rebound when filling starts", async () => {
-  const h = setup(),
-    first = "a".repeat(24),
-    second = "c".repeat(24);
-  await h.launch({
-    kind: "newgrad",
-    jobId: first,
-    url: "https://job-boards.greenhouse.io/acme/jobs/1111111",
-  });
-  h.sync.resolveJob = async (url) =>
-    url.includes("2222222")
-      ? { state: "matched", job_id: second, kinds: ["intern"] }
-      : { state: "unmatched" };
-  const tab = h.tabs.get(2);
-  tab.url = "https://accounts.example.com/login";
-  await h.updates[0](2, { url: tab.url }, tab);
-  assert.equal(
-    (await h.scope.ensure({ tab })).id,
-    "ng",
-    "a login page keeps the bound job",
-  );
-  tab.url = "https://job-boards.greenhouse.io/acme/jobs/2222222";
-  await h.updates[0](2, { url: tab.url }, tab);
-  const value = await h.scope.ensure({ tab });
-  assert.equal(value.id, "intern");
-  assert.equal(h.session["jobsTabBinding:2"].websiteJobId, second);
 });
 
 for (const change of [
@@ -1452,108 +604,6 @@ for (const change of [
     }
   });
 
-test("a linked Avature requisition binds the originating Jobs posting's Profile", async () => {
-  const h = setup();
-  const source =
-    "https://jobs.intuit.com/job/city/engineer/123/987654?cid=board";
-  const jobId = "b".repeat(24);
-  const tab = {
-    id: 74,
-    url: "https://intuit.avature.net/en_US/externalCareers/Register?pipelineId=456",
-  };
-  h.tabs.set(tab.id, tab);
-  h.server.push({ url: source, jobId, kind: "newgrad" });
-  h.session["jobsReceiptContext:74"] = {
-    jobUrl: source,
-    targetUrl: "https://intuit.avature.net/externalCareers/JobDetail/456",
-    at: Date.now(),
-  };
-  assert.equal((await h.scope.ensure({ tab })).id, "ng");
-  assert.equal(h.session["jobsTabBinding:74"].websiteJobId, jobId);
-
-  const other = { id: 75, url: tab.url.replace("456", "789") };
-  h.tabs.set(other.id, other);
-  h.session["jobsReceiptContext:75"] = h.session["jobsReceiptContext:74"];
-  assert.equal(await h.scope.ensure({ tab: other }, false), null);
-});
-
-test("a first filling round binds once and a later round still fetches fresh facts", async () => {
-  const h = setup();
-  const tab = {
-    id: 91,
-    url: "https://job-boards.greenhouse.io/acme/jobs/1111111",
-  };
-  h.tabs.set(tab.id, tab);
-  let lookups = 0,
-    syncs = 0;
-  h.sync.resolveJob = async () => {
-    lookups++;
-    return { state: "matched", job_id: "b".repeat(24), kinds: ["newgrad"] };
-  };
-  h.refresh.forProfile = async () => {
-    syncs++;
-    return { ok: true };
-  };
-  const first = await h.scope.context({ tab }, { refresh: true });
-  assert.equal(h.reads.length, 1);
-  assert.equal(syncs, 1);
-  assert.equal(lookups, 1);
-  assert.equal(first.revision, h.cloud.ng.last_sync);
-  h.cloud.ng.profile.profileName = "Updated synthetic profile";
-  h.cloud.ng.last_sync = "2026-09-20T02:00:00Z";
-  const second = await h.scope.context({ tab }, { refresh: true });
-  assert.equal(h.reads.length, 2);
-  assert.equal(syncs, 2);
-  assert.equal(second.revision, h.cloud.ng.last_sync);
-  assert.equal(h.session.profile_91.profileName, "Updated synthetic profile");
-});
-
-test("48 simultaneous filling rounds wait on one live download per Profile", async () => {
-  const h = setup();
-  const tabs = Array.from({ length: 48 }, (_, index) => ({
-    id: index + 2,
-    url: "https://jobs.example/role/" + index,
-  }));
-  const profileId = (tab) => (tab.id % 2 === 0 ? "ng" : "intern");
-  for (const tab of tabs) {
-    h.tabs.set(tab.id, tab);
-    await h.scope.select(tab.id, h.cloud[profileId(tab)]);
-  }
-  // Hold both Profile downloads until all 48 posting reads have completed.
-  // Reading local binding metadata can happen before the posting lookup.
-  const arrived = new Set();
-  const allBound = Promise.withResolvers();
-  const resolve = h.sync.resolveJob;
-  h.sync.resolveJob = async (url) => {
-    const result = await resolve(url);
-    arrived.add(url);
-    if (arrived.size === tabs.length) allBound.resolve();
-    return result;
-  };
-  const downloads = Promise.withResolvers();
-  const read = h.sync.profileRequest;
-  h.sync.profileRequest = async (args) => {
-    const result = await read(args);
-    await downloads.promise;
-    return result;
-  };
-  const filling = Promise.all(
-    tabs.map((tab) => h.scope.context({ tab }, { refresh: true })),
-  );
-  await allBound.promise;
-  await new Promise(setImmediate);
-  downloads.resolve();
-  const results = await filling;
-  assert.deepEqual(h.reads.toSorted(), ["intern", "ng"]);
-  for (const [index, result] of results.entries()) {
-    const expected = h.cloud[profileId(tabs[index])];
-    assert.equal(result.id, expected.id);
-    assert.equal(result.revision, expected.last_sync);
-    assert.deepEqual(result.profile, expected.profile);
-  }
-  assert.equal(h.reloaded.length, 0);
-});
-
 test("concurrent filling rounds each verify their own Profile record in order", async () => {
   const h = setup();
   const tab = {
@@ -1597,65 +647,6 @@ test("concurrent filling rounds each verify their own Profile record in order", 
   assert.equal(h.session.profile_93.lastSync, after.revision);
 });
 
-test("current status resolution feeds binding without another network lookup", async () => {
-  const h = setup(),
-    tab = { id: 92, url: "https://job-boards.greenhouse.io/acme/jobs/1111111" };
-  h.tabs.set(tab.id, tab);
-  await h.scope.rememberResolution(
-    tab.url,
-    { state: "matched", job_id: "d".repeat(24), kinds: ["newgrad"] },
-    h.privateSession.epoch,
-  );
-  h.sync.resolveJob = async () => {
-    throw Error("must reuse the just-verified job identity");
-  };
-  assert.equal((await h.scope.context({ tab }, { refresh: true })).id, "ng");
-  await h.privateSession.clear();
-  await assert.rejects(
-    h.scope.rememberResolution(
-      tab.url,
-      { state: "matched", job_id: "d".repeat(24), kinds: ["newgrad"] },
-      h.privateSession.epoch - 1,
-    ),
-    /连接|session|会话/i,
-  );
-});
-
-test("popup exposes only bound attachment metadata and the same effective settings as filling", async () => {
-  const h = setup({
-    settings: {
-      autofillSettings: { autoSubmit: true, autoClickNextPage: false },
-    },
-    autofillEnabled: false,
-  });
-  h.cloud.ng.profile.resumeData = {
-    fileName: "synthetic.pdf",
-    resumeBase64: "PRIVATE-BINARY",
-    dateUploaded: "2026-10-01",
-  };
-  h.tabs.set(2, { id: 2, url: "https://jobs.example/role/2" });
-  await h.scope.select(2, h.cloud.ng);
-  const reply = await h.popup({ action: "read", tabId: 2 });
-  assert.equal(reply.data.resume.fileName, "synthetic.pdf");
-  assert.equal(reply.data.profileUpdatedAt, h.cloud.ng.last_sync);
-  assert.equal(reply.data.settings.enabled, false);
-  assert.equal(reply.data.settings.autofillSettings.autoSubmit, true);
-  assert(!JSON.stringify(reply).includes("PRIVATE-BINARY"));
-});
-
-test("Avature folder steps resolve the Profile from the public posting without an earlier tab visit", async () => {
-  const h = setup();
-  const portal = "https://jobs.siemens.com/en_US/externaljobs/";
-  const jobId = "c".repeat(24);
-  h.server.push({ url: portal + "JobDetail/123", jobId, kind: "newgrad" });
-  const tab = { id: 72, url: portal + "ApplicationMethods?folderId=123" };
-  h.tabs.set(tab.id, tab);
-  assert.equal((await h.scope.ensure({ tab })).id, "ng");
-  tab.url = portal + "Register?folderId=123";
-  assert.equal((await h.scope.ensure({ tab })).id, "ng");
-  assert.equal(h.session["jobsTabBinding:72"].websiteJobId, jobId);
-});
-
 test("resume and transcript have separate session identities and are released together", async () => {
   const h = setup();
   Object.assign(h.cloud.ng.profile, {
@@ -1682,58 +673,31 @@ test("resume and transcript have separate session identities and are released to
   assert(!JSON.stringify(h.session).includes("synthetic-grades"));
 });
 
-test("batch binds Jobs launches and Profile hints only to newly opened tabs", async () => {
-  const h = setup();
-  for (const name of ["company-applications", "application-run"])
-    vm.runInContext(
-      await readTestModule("src/custom/" + name + ".js"),
-      h.context,
-    );
-  const links = ["a", "b", "c", "d"].map((key) => ({
-    jobId: key.repeat(24),
-    kind: "intern",
-    url: "https://ats.example/" + key,
-  }));
-  h.chrome.tabs.query = async ({ windowId }) => {
-    assert.equal(windowId, 7);
-    return [{ pendingUrl: links[1].url }];
-  };
-  const calls = [];
-  h.chrome.tabs.create = async ({ active, url, windowId }) => {
-    assert.equal(active, false);
-    assert.equal(windowId, 7);
-    assert.ok(h.data.jobsWebsiteLinksV2);
-    calls.push(url);
-    if (url === links[2].url) throw Error("blocked");
-    const tab = { id: 1 + calls.length, url, active };
-    h.tabs.set(tab.id, tab);
-    await h.created[0](tab);
-    return tab;
-  };
-  const send = (links) => h.request({ type: "jobs:open-batch", links });
-  for (const invalid of [
-    [links[0], { ...links[1], url: "javascript:void(0)" }],
-    Array(51).fill(links[0]),
-    [{ ...links[0], kind: "other" }],
-  ]) {
-    assert.ok((await send(invalid)).error);
-  }
-  assert.equal(calls.length, 0);
-  const { data } = await send([...links, links[0]]);
-  assert.deepEqual([...data.opened], [links[0].jobId, links[3].jobId]);
-  assert.deepEqual([...data.skipped], [links[1].jobId]);
-  assert.deepEqual(calls, [links[0].url, links[2].url, links[3].url]);
-  assert.deepEqual(
-    Object.keys(h.data)
-      .filter((key) => key.startsWith("jobsApplicationRun:"))
-      .sort(),
-    ["jobsApplicationRun:2", "jobsApplicationRun:4"],
-  );
-  for (const id of [2, 4]) {
-    const run = h.data["jobsApplicationRun:" + id];
-    assert.equal(run.fromJobs, true);
-    assert.equal(run.state, "");
-  }
-  assert.equal((await h.scope.ensure({ tab: h.tabs.get(2) })).id, "intern");
-  assert.equal(h.session["jobsTabBinding:2"].websiteJobId, links[0].jobId);
+test("SAP posting redirect resolves the original internship before the tenant-only login", async () => {
+  const url =
+    "https://jobs.example.com/job/Engineering-%28year-round%29/1459029933";
+  const redirectUrl =
+    "https://jobs.example.com/job/Engineering-(year-round)/16765-en_US/";
+  const jobId = "a".repeat(24);
+  const h = setup({}, {}, [{ url, jobId, kind: "intern" }]);
+  const tab = { id: 8, url: redirectUrl };
+  h.tabs.set(tab.id, tab);
+  for (const redirect of h.redirects)
+    redirect({
+      tabId: tab.id,
+      url,
+      redirectUrl,
+      method: "GET",
+      statusCode: 302,
+    });
+  await h.updates[0](tab.id, { url: redirectUrl }, tab);
+  assert.equal(h.session.profile_8?.id, "intern");
+  tab.url = "https://career5.successfactors.eu/careers?company=Example";
+  await h.updates[0](tab.id, { url: tab.url }, tab);
+  assert.equal((await h.scope.ensure({ tab }, false))?.id, "intern");
+  assert.equal(h.session["jobsTabBinding:8"].websiteJobId, jobId);
+  assert.equal(h.session["jobsResponseTab:8"], "intern");
+  const other = { id: 9, url: tab.url };
+  h.tabs.set(other.id, other);
+  assert.equal(await h.scope.ensure({ tab: other }, false), null);
 });

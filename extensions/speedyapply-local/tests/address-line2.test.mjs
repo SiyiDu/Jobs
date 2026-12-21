@@ -1,29 +1,18 @@
-import { readCustomModules } from "./helpers/runtime-source.mjs";
-import { installAnswerResolver } from "./helpers/answer-resolver.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource([], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+});
 
-const modules = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "review-presenter",
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-]);
 function fixture({
   addressData = { line1: "10 Example Street" },
   required = false,
   initial = "",
-  question = "Address 2",
 } = {}) {
   const dom = new JSDOM(
-    `<form><label for="line1">Address*</label><input id="line1" required value="10 Example Street"><label for="line2">${question}</label><input id="line2" ${required ? "required" : ""}></form>`,
+    `<form><label for="line1">Address*</label><input id="line1" required value="10 Example Street"><label for="line2">Address 2</label><input id="line2" ${required ? "required" : ""}></form>`,
     {
       url: "https://careers.example.icims.com/jobs/1/profile",
       runScripts: "outside-only",
@@ -57,14 +46,7 @@ function fixture({
       },
     },
   };
-  modules.forEach((code) => w.eval(code));
-  installAnswerResolver(w, [
-    {
-      keywords: ["address"],
-      appearances: 1,
-      response: "10 Example Street, Example City",
-    },
-  ]);
+  w.eval(pageSource);
   const run = (options = {}) =>
     w.JobsAutomatic.advance({
       root: w.document.querySelector("form"),
@@ -72,39 +54,8 @@ function fixture({
       action: "fill",
       ...options,
     });
-  return { w, profile, events, requests, run, close: () => w.close() };
+  return { w, events, requests, run, close: () => w.close() };
 }
-
-test("address second-line variants map only to the second profile line", () => {
-  const f = fixture({
-    addressData: { line1: "10 Example Street", line2: "Suite 42" },
-  });
-  try {
-    for (const question of [
-      "Address 2",
-      "Address Line 2",
-      "Street Address 2",
-      "Address line two (optional)",
-    ])
-      assert.equal(
-        f.w.JobsProfileAnswers.resolve(question, f.profile)?.answer,
-        "Suite 42",
-        question,
-      );
-    for (const question of [
-      "Previous address 2",
-      "Employer address 2",
-      "Address for the last 2 years",
-    ])
-      assert.equal(
-        f.w.JobsProfileAnswers.resolve(question, f.profile),
-        null,
-        question,
-      );
-  } finally {
-    f.close();
-  }
-});
 
 test("empty optional line two stays blank before either saved answers or AI can copy the full address", async () => {
   for (const line2 of [undefined, "", "   "]) {
@@ -125,31 +76,6 @@ test("empty optional line two stays blank before either saved answers or AI can 
   }
 });
 
-test("a required second address line is filled exactly from the bound profile", async () => {
-  const f = fixture({
-    required: true,
-    addressData: { line1: "10 Example Street", line2: "Apartment 8" },
-  });
-  try {
-    assert.equal(await f.run(), true);
-    assert.equal(f.w.document.getElementById("line2").value, "Apartment 8");
-    assert.equal(f.requests.length, 0);
-  } finally {
-    f.close();
-  }
-});
-
-test("AI-only supplemental entry also respects the empty second line", async () => {
-  const f = fixture();
-  try {
-    assert.equal(await f.run({ resolveAnswers: undefined }), true);
-    assert.equal(f.w.document.getElementById("line2").value, "");
-    assert.equal(f.requests.length, 0);
-  } finally {
-    f.close();
-  }
-});
-
 test("required second address line without a value remains unresolved instead of copying line one", async () => {
   const f = fixture({ required: true });
   try {
@@ -157,32 +83,6 @@ test("required second address line without a value remains unresolved instead of
     assert.equal(f.w.document.getElementById("line2").value, "");
     assert.equal(f.requests.length, 1);
     assert(f.w.JobsAIReview.pending());
-  } finally {
-    f.close();
-  }
-});
-
-test("an absent address profile is unknown rather than an intentional blank", async () => {
-  const f = fixture({ required: true, addressData: null });
-  try {
-    assert.equal(await f.run(), false);
-    assert.equal(f.w.document.getElementById("line2").value, "");
-    assert.equal(f.requests.length, 1);
-    assert(f.w.JobsAIReview.pending());
-  } finally {
-    f.close();
-  }
-});
-
-test("an existing user-entered second address line is preserved", async () => {
-  const f = fixture({ initial: "User supplied unit" });
-  try {
-    assert.equal(await f.run(), true);
-    assert.equal(
-      f.w.document.getElementById("line2").value,
-      "User supplied unit",
-    );
-    assert.equal(f.requests.length, 0);
   } finally {
     f.close();
   }

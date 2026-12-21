@@ -1,37 +1,55 @@
+import { build } from "esbuild";
 import { Script } from "node:vm";
 import { buildPackage } from "../../scripts/build.mjs";
 import { after } from "node:test";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { discardCandidate } from "../../scripts/package-state.mjs";
 let pending;
 export async function nativePackage() {
   const stage = process.env.JOBS_ROUTING_PACKAGE_DIR;
-  if (!stage) return (pending ||= buildPackage());
-  const manifest = JSON.parse(
-    await fs.readFile(path.join(stage, "manifest.json"), "utf8"),
-  );
-  return { stage, buildId: manifest.version_name };
+  if (stage) return { stage };
+  return (pending ||= buildPackage());
 }
 after(async () => {
-  if (!pending) return;
-  const candidate = await pending.catch(() => null);
-  if (candidate)
-    await discardCandidate(
-      fileURLToPath(new URL("../../", import.meta.url)),
-      candidate.stage,
-    );
+  const pkg = await pending?.catch(() => null);
+  if (pkg) await fs.rm(pkg.stage, { recursive: true, force: true });
 });
 
-export async function packagedScript(filename, { module = false } = {}) {
+async function moduleFixture(stage, filename) {
+  // JSDOM has no extension module loader. Link the installed module
+  // in memory, resolving shared contracts relative to the extension root.
+  return (
+    await build({
+      entryPoints: [path.resolve(stage, filename)],
+      preserveSymlinks: true,
+      bundle: true,
+      write: false,
+      plugins: [
+        {
+          name: "extension-root",
+          setup(builder) {
+            builder.onResolve(
+              { filter: /\/services\/jobs-radar\/contracts\// },
+              ({ path: spec }) => ({
+                path: path.resolve(
+                  stage,
+                  spec.slice(spec.indexOf("services/")),
+                ),
+              }),
+            );
+          },
+        },
+      ],
+    })
+  ).outputFiles[0].text;
+}
+
+export async function packagedScript(filename, { esm = false } = {}) {
   const { stage } = await nativePackage();
-  const source = await fs.readFile(path.join(stage, filename), "utf8");
-  // The diagnostics bundle is self-contained and uses top-level await.
-  const script = new Script(
-    module ? `(async () => {"use strict";\n${source}\n})()` : source,
-    { filename },
-  );
+  const source = esm
+    ? await moduleFixture(stage, filename)
+    : await fs.readFile(path.join(stage, filename), "utf8");
+  const script = new Script(source, { filename });
   return (dom) => script.runInContext(dom.getInternalVMContext());
 }
 

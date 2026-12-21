@@ -1,75 +1,39 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runSinglePage } from "../shared/single-page.js";
+import { profileFields } from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsWaitForConfirmation,
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWaitForCssNodes,
-} from "../shared/dom-controls.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 // The Gusto form runs as one page pipeline: declared Profile facts, then the
 // rules, AI for remaining required answers, review and navigation.
-async function gustoRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  ctx: context,
-}) {
-  jobsWaitForCssNodes(JobsPlatformConfig.structure.gusto.root).then(
-    async ([form]) => {
+async function gustoRunApplication(options) {
+  const { autofillSettings } = options;
+  runSinglePage(options, {
+    track: () => {
       void jobsReportJobTitle(gustoReadApplication().jobTitle);
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//textarea[@id='job_applicant_additional_information']`,
-          `../preceding-sibling::label`,
-        ],
-        [
-          `//input[contains(@name, 'custom_form') and contains(@name, '[text]') and @type='text' and not(contains(@placeholder, 'optional'))]`,
-          `../../label`,
-        ],
-      ]);
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.gusto.submit,
-        fill: () => gustoFillApplication(profile),
-      });
     },
-  );
+    fill: gustoFillApplication,
+    manualControls: [
+      [
+        `//textarea[@id='job_applicant_additional_information']`,
+        `../preceding-sibling::label`,
+      ],
+      [
+        `//input[contains(@name, 'custom_form') and contains(@name, '[text]') and @type='text' and not(contains(@placeholder, 'optional'))]`,
+        `../../label`,
+      ],
+    ],
+  });
   autofillSettings.saveApplications &&
-    jobsWaitForConfirmation("gusto").then(() => gustoRecordApplication());
+    jobsWatchConfirmation("gusto", gustoReadApplication);
 }
 async function gustoFillApplication(profile) {
+  const person = profileFields(profile);
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `#job_applicant_first_name`,
-      answer: profile.nameData.firstName,
-    },
-    {
-      name: "last-name",
-      find: `#job_applicant_last_name`,
-      answer: profile.nameData.lastName,
-    },
-    {
-      name: "email",
-      find: `#job_applicant_email`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone",
-      find: `#job_applicant_phone`,
-      answer: profile.contactData.phoneNumber,
-    },
+    person.firstName(`#job_applicant_first_name`),
+    person.lastName(`#job_applicant_last_name`),
+    person.email(`#job_applicant_email`),
+    person.phone(`#job_applicant_phone`),
   ]);
   profile.resumeData?.resumeBase64 &&
     jobsUploadResume(profile.resumeData, `#job_applicant_resume`);
@@ -80,7 +44,6 @@ function gustoReadApplication() {
     ),
     company = /** @type {HTMLAnchorElement} */ (jobsFindXPath(`//li[1]//a`));
   return {
-    jobsSyncProof: "ats_confirmation",
     jobTitle: posting?.textContent || ``,
     jobLink:
       posting?.href ||
@@ -91,8 +54,5 @@ function gustoReadApplication() {
     companyLink: company?.href || ``,
   };
 }
-async function gustoRecordApplication() {
-  await jobsSaveApplicationRecord(gustoReadApplication());
-}
 
-export { gustoRunApplication, gustoFillApplication, gustoRecordApplication };
+export { gustoRunApplication, gustoFillApplication };

@@ -1,9 +1,8 @@
 import fs from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { JSDOM } from "jsdom";
-import { readWithDependencies } from "../tests/helpers/runtime-source.mjs";
-const root = new URL("../", import.meta.url),
-  baselineFile = process.argv[2] || null;
+import { readerSource as current } from "./reader-source.mjs";
+const baselineFile = process.argv[2] || null;
 const fixture =
   "<form>" +
   Array.from(
@@ -12,11 +11,7 @@ const fixture =
       `<label>Question ${index}<input id="field-${index}" required></label>`,
   ).join("") +
   "</form>";
-const prior = baselineFile ? [await fs.readFile(baselineFile, "utf8")] : [];
-const current = await readWithDependencies(
-  new URL("../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
+const prior = baselineFile ? await fs.readFile(baselineFile, "utf8") : "";
 function sample(version) {
   const dom = new JSDOM(fixture, {
       url: "https://fixture.test/apply",
@@ -25,15 +20,14 @@ function sample(version) {
     w = dom.window;
   w.__benchStructuralScans = 0;
   try {
-    for (const code of version === "baseline" ? prior : [current])
-      w.eval(
-        version === "baseline"
-          ? code.replace(
-              "function scan() {",
-              "function scan() {globalThis.__benchStructuralScans++;",
-            )
-          : code,
-      );
+    w.eval(
+      version === "baseline"
+        ? prior.replace(
+            "function scan() {",
+            "function scan() {globalThis.__benchStructuralScans++;",
+          )
+        : current,
+    );
     const api = w.JobsControlFields,
       root = w.document.querySelector("form"),
       started = performance.now();

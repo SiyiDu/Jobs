@@ -487,7 +487,35 @@ async function reportJobTitle(url, title, hint, verify) {
     : { ok: false, reason: "not_accepted" };
 }
 
+async function decideReceipt(notice) {
+  const epoch = JobsPrivateSession.epoch;
+  const { token, disabled } = await serial(read);
+  JobsPrivateSession.assertCurrent(epoch);
+  if (disabled || !token) return false;
+  return readJson(
+    "/api/extension/receipt-decision",
+    {
+      method: "POST",
+      credentials: "omit",
+      headers: {
+        ...CLIENT_PROTOCOL_HEADERS,
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({ notice }),
+    },
+    epoch,
+    12000,
+    0,
+    async (response) => {
+      await checkRecoveryPause(response, epoch);
+      return response.ok && (await response.json()).confirmed === true;
+    },
+  );
+}
+
 export const JobsRequests = Object.freeze({
+  decideReceipt,
   resolveJob,
   profileRequest,
   corpusRequest,

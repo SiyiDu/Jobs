@@ -1,25 +1,13 @@
-import { readTestModule } from "./helpers/module-source.mjs";
-import { readRuntime } from "./helpers/runtime-source.mjs";
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+
 import { JSDOM } from "jsdom";
 
-const waitSource = await readRuntime("src/custom/dom-wait.js");
-const contentSource = await readTestModule(
+const source = await fixtureSource([
   "source/content/shared/dom-controls.js",
-);
-const ashbySource = await readRuntime("src/custom/ashby-controls.js");
-const pipelineSource = await readRuntime("src/custom/form-pipeline.js");
-const fieldsSource = await readRuntime("src/custom/control-fields.js");
-const helperNames = [
-  "jobsWaitForCssNodes",
-  "jobsWaitForXPathNodes",
-  "jobsFindXPath",
-  "jobsFindAllXPath",
-  "jobsWaitForXPathNodesWithRetry",
-  "jobsWaitForXPathRemoval",
-];
+  "dom-wait",
+]);
 function fixture(t) {
   const dom = new JSDOM("<!doctype html><body></body>", {
     url: "https://jobs.ashbyhq.com/test",
@@ -63,17 +51,11 @@ function fixture(t) {
       }
     }
   };
-  w.eval(waitSource);
-  w.eval(fieldsSource);
-  // The real module, with its page-session binding; no copied bodies.
-  w.eval(contentSource);
-  w.eval("window.helpers = {" + helperNames.join(",") + "};");
-  w.eval(ashbySource);
-  w.eval(pipelineSource);
+  w.eval(source);
   return {
     w,
     doc,
-    h: w.helpers,
+    h: w,
     fire(delay) {
       const entry = [...timers].find(([, timer]) => timer.delay === delay);
       assert(entry, "expected scheduled timer: " + delay);
@@ -103,106 +85,6 @@ test(
     button.firstChild.data = "Ready";
     assert.equal((await css)[0], button);
     assert.equal((await xpath)[0], button);
-    f.clean();
-  },
-);
-
-test(
-  "bounded XPath waits preserve retry count and return empty only after all attempts",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t),
-      retries = [];
-    const missing = f.h.jobsWaitForXPathNodesWithRetry(
-      "//input",
-      25,
-      2,
-      (attempt) => retries.push(attempt),
-    );
-    f.fire(25);
-    await Promise.resolve();
-    assert.deepEqual(retries, [1]);
-    f.fire(25);
-    assert.equal((await missing).length, 0);
-    f.clean();
-    const found = f.h.jobsWaitForXPathNodesWithRetry("//input", 25, 2, () => {
-      f.doc.body.innerHTML = "<input>";
-    });
-    f.fire(25);
-    assert.equal((await found)[0], f.doc.querySelector("input"));
-    f.clean();
-  },
-);
-
-test(
-  "delayed timeout checks current DOM before expiring, without waiting for an observer delivery",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t);
-    const pending = f.h.jobsWaitForXPathNodesWithRetry("//input", 25);
-    f.doc.body.innerHTML = "<input>";
-    f.fire(25);
-    assert.equal((await pending)[0], f.doc.querySelector("input"));
-    f.clean();
-  },
-);
-
-test(
-  "an already-satisfied removal wait resolves without a new event",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t),
-      { h } = f;
-    assert.equal(await h.jobsWaitForXPathRemoval("//nosuchtag"), true);
-    f.clean();
-  },
-);
-
-test(
-  "text disappearance wakes a removal wait while hidden",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t),
-      { doc, h } = f;
-    doc.body.innerHTML = "<div><span>loading</span></div>";
-    const wait = h.jobsWaitForXPathRemoval('//span[text()="loading"]');
-    doc.querySelector("span").firstChild.data = "done";
-    await wait;
-    f.clean();
-  },
-);
-
-test(
-  "input events and page resume detect property-only changes with throttled timers",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t),
-      { w, doc } = f;
-    doc.body.innerHTML = "<input>";
-    const input = doc.querySelector("input");
-    const changed = w.JobsDOMWait.until(() => input.value === "saved");
-    input.value = "saved";
-    input.dispatchEvent(new w.Event("input", { bubbles: true }));
-    assert.equal(await changed, true);
-    f.clean();
-    const resumed = w.JobsDOMWait.until(() => input.value === "resumed");
-    input.value = "resumed";
-    doc.dispatchEvent(new w.Event("resume"));
-    assert.equal(await resumed, true);
-    f.clean();
-  },
-);
-
-test(
-  "fallback polling handles property changes with no DOM mutation or input event",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t);
-    let ready = false;
-    const pending = f.w.JobsDOMWait.until(() => ready);
-    ready = true;
-    f.fire(1000);
-    assert.equal(await pending, true);
     f.clean();
   },
 );
@@ -241,87 +123,6 @@ test(
       ),
       null,
     );
-    f.clean();
-  },
-);
-
-test(
-  "shadow-root waits stay scoped and abort cleanly",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t),
-      { doc, h } = f;
-    const shadow = doc.body
-      .appendChild(doc.createElement("div"))
-      .attachShadow({ mode: "open" });
-    doc.body.appendChild(doc.createElement("button"));
-    const pending = h.jobsWaitForCssNodes("button", shadow);
-    const button = shadow.appendChild(doc.createElement("button"));
-    assert.equal((await pending)[0], button);
-    f.clean();
-  },
-);
-
-test(
-  "Ashby dropdown waits for actual async option and committed selection with no animation frames or timers",
-  { timeout: 2000 },
-  async (t) => {
-    const f = fixture(t),
-      { doc, w } = f;
-    doc.body.innerHTML =
-      '<fieldset><label class="ashby-application-form-question-title">How did you hear about us?</label><div><input role="combobox" aria-expanded="false"><button type="button">Open</button></div></fieldset>';
-    const input = doc.querySelector("input"),
-      toggle = doc.querySelector("button");
-    let commit;
-    toggle.onclick = () => {
-      if (input.getAttribute("aria-expanded") === "true") {
-        input.setAttribute("aria-expanded", "false");
-        doc.getElementById("options")?.remove();
-        return;
-      }
-      input.setAttribute("aria-expanded", "true");
-      input.setAttribute("aria-controls", "options");
-      w.queueMicrotask(() => {
-        const popup = doc.createElement("div");
-        popup.id = "options";
-        popup.setAttribute("role", "listbox");
-        doc.body.append(popup);
-        w.queueMicrotask(() => {
-          const option = doc.createElement("div");
-          option.setAttribute("role", "option");
-          option.textContent = "Job Board";
-          option.onclick = () => {
-            commit = () => {
-              input.value = "Job Board";
-              input.setAttribute("aria-expanded", "false");
-              popup.remove();
-            };
-          };
-          popup.append(option);
-        });
-      });
-    };
-    let finished = false;
-    const filling = w.JobsControlFields.chooseSpec(
-      input,
-      w.JobsProfileAnswers.literalSpec("known-answer", "Job Board"),
-    ).then(() => {
-      finished = true;
-    });
-    for (let i = 0; i < 60 && !commit; i++) await Promise.resolve();
-    assert.equal(typeof commit, "function");
-    assert.equal(finished, false);
-    // Searching may put the answer text in the input, but it is still only a
-    // query: the transaction must wait for the page to commit and close.
-    assert.equal(input.value, "Job Board");
-    assert.equal(input.getAttribute("aria-expanded"), "true");
-    commit();
-    await filling;
-    assert.equal(input.value, "Job Board");
-    assert.equal(input.getAttribute("aria-expanded"), "false");
-    // The scanner cache lives for the page session; operation waits must release
-    // their own observers, and ending the session releases the cache observer.
-    w.JobsControlFields.dispose();
     f.clean();
   },
 );

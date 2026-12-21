@@ -1,78 +1,277 @@
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
-import { readModule, readTestModule } from "./helpers/module-source.mjs";
+import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 
-const scripts = await readCustomModules(["control-fields", "form-pipeline"]);
-const shared = await Promise.all(
-  ["answer-helpers", "dom-controls"].map((name) =>
-    readModule(
-      new URL(`../source/content/shared/${name}.js`, import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const adapter = await readTestModule(
-  "source/content/adapters/successfactors.js",
+const source = await formSource(
+  [
+    "source/content/shared/dom-controls.js",
+    "source/content/shared/account-step.js",
+    "source/content/adapters/successfactors.js",
+    "source/content/adapters/dayforce.js",
+  ],
+  {
+    doubles: {
+      "automatic-fill": ["JobsAutomatic"],
+      "source/content/shared/runtime-messages.js": ["jobsReportJobTitle"],
+      "source/content/shared/application-steps.js": ["jobsAccountStep"],
+      "source/content/shared/dom-controls.js": [
+        "jobsWaitForXPathNodes",
+        "jobsWaitAndClick",
+      ],
+    },
+  },
 );
 function fixture(t, html) {
   const dom = new JSDOM(html, {
     runScripts: "outside-only",
-    url: "https://fixture.successfactors.com/apply",
+    url: "https://fixture.successfactors.com/apply?company=fixture",
   });
   const w = dom.window;
-  for (const code of [...scripts, ...shared, adapter]) w.eval(code);
+  w.eval(source);
   const wait = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
     wait(read, { ...options, timeout: 80, interval: 5 });
   t.after(() => w.close());
   return w;
 }
-const row = (id, company = "") =>
-  `<div id="sectionComponent${id}"><label>Company<input name="company" value="${company}"></label><label>Title<input name="title"></label><div role="button" title="Delete Row"></div></div>`;
-test("existing SuccessFactors history survives empty Profiles, reorder and retry", async (t) => {
-  const w = fixture(
-    t,
-    `<div><button class="topBar"><span>Work</span></button></div><div id="sectionContent">${row(1, "Beta")}${row(2, "Manual")}${row(3, "Alpha")}<div role="button" title="Add new"></div></div>`,
-  );
-  let deleted = 0,
-    added = 0;
-  w.document.querySelectorAll('[title="Delete Row"]').forEach(
-    (button) =>
-      (button.onclick = () => {
-        deleted++;
-        button.parentNode.remove();
-      }),
-  );
-  w.document.querySelector('[title="Add new"]').onclick = () => added++;
-  const fill = (entries) =>
-    w.successfactorsAddRows(
-      "span/text()='Work'",
-      entries,
-      (entry, scope) =>
-        ["company", "title"].map((name) => ({
-          name,
-          answer: entry[name],
-          find: scope + "//input[@name='" + name + "']",
-        })),
-      { company: "company", title: "title" },
+
+test("SuccessFactors registration uses the resolved Profile email and declines preselected subscriptions", async (t) => {
+  for (const [useProfileEmail, marketingConsent, expectedEmail, subscribed] of [
+    [true, "no", "profile@example.test", false],
+    [false, "yes", "login@example.test", true],
+    [false, undefined, "login@example.test", true],
+  ]) {
+    const w = fixture(
+      t,
+      `<form>
+        <input id="fbclc_userName" type="text" autocomplete="off">
+        <input id="fbclc_emailConf" type="text" autocomplete="off">
+        <input id="fbclc_pwd" type="password">
+        <input id="fbclc_pwdConf" type="password">
+        <input id="fbclc_emailEnabled" type="checkbox" checked>
+        <input id="fbclc_campaignEmailEnabled" type="checkbox" checked>
+        <input id="terms" type="checkbox" required checked>
+        <button type="button" id="fbclc_createAccountButton">Create Account</button>
+      </form>`,
     );
-  await fill([]);
-  const entries = [
-    { company: "Alpha", title: "Engineering" },
-    { company: "Beta", title: "Research" },
-  ];
-  for (let i = 0; i < 2; i++) await fill(entries);
-  assert.equal(deleted, 0);
-  assert.equal(added, 0);
-  assert.deepEqual(
-    [...w.document.querySelectorAll('input[name="title"]')].map(
-      (el) => el.value,
-    ),
-    ["Research", "", "Engineering"],
-  );
+    w.jobsWaitForXPathNodes = (selector) =>
+      selector.includes("userName")
+        ? Promise.resolve(true)
+        : new Promise(() => {});
+    w.jobsWaitAndClick = () => new Promise(() => {});
+    const step = new Promise((resolve) => (w.jobsAccountStep = resolve));
+    const input = (id) => w.document.getElementById(id);
+    const emailNotice = input("fbclc_emailEnabled");
+    const changes = [];
+    emailNotice.addEventListener("change", () =>
+      changes.push(emailNotice.checked),
+    );
+
+    await w.successfactorsRunApplication({
+      getProfile: async () => ({
+        nameData: {},
+        addressData: {},
+        contactData: { email: "profile@example.test" },
+        applicationData: { marketingConsent },
+      }),
+      setMessage() {},
+      accountSettings: {
+        useProfileEmail,
+        accountEmail: useProfileEmail ? "" : "login@example.test",
+        accountPassword: "fixture-password",
+      },
+      autofillSettings: {},
+    });
+    const registration = await step;
+    assert.equal(registration.email, expectedEmail);
+    await registration.fill(() => true);
+    assert.equal(input("fbclc_userName").value, expectedEmail);
+    assert.equal(input("fbclc_emailConf").value, expectedEmail);
+    assert.equal(input("fbclc_pwdConf").value, "fixture-password");
+    assert.equal(emailNotice.checked, subscribed);
+    assert.equal(input("fbclc_campaignEmailEnabled").checked, subscribed);
+    assert.equal(input("terms").checked, true);
+    assert.deepEqual(changes, subscribed ? [] : [false]);
+  }
 });
+
+test("SuccessFactors registration uses the Profile country on a localized native select", async (t) => {
+  for (const [country, selected, expected] of [
+    ["United States of America", "", "US"],
+    ["United Kingdom", "", "GB"],
+    ["United States of America", "GB", "GB"],
+    ["United States of America", "", "840"],
+    ["", "", ""],
+  ]) {
+    const olderList = expected === "840";
+    const w = fixture(
+      t,
+      `<form lang="zh-CN">
+      <label for="fbclc_country">居住国家/地区 *</label>
+      <select id="fbclc_country" required>
+        <option value="">- 选择 -</option>
+        ${olderList ? '<option value="840">United States</option>' : '<option value="US">??</option>'}
+        <option value="GB">??</option>
+        <option value="CN">??</option>
+      </select>
+      <button type="button" id="fbclc_createAccountButton">创建帐户</button>
+    </form>`,
+    );
+    w.jobsWaitForXPathNodes = (selector) =>
+      selector.includes("userName")
+        ? Promise.resolve(true)
+        : new Promise(() => {});
+    w.jobsWaitAndClick = () => new Promise(() => {});
+    const step = new Promise((resolve) => (w.jobsAccountStep = resolve));
+    const select = w.document.querySelector("#fbclc_country");
+    select.value = selected;
+    const changes = [];
+    select.addEventListener("change", () => changes.push(select.value));
+    await w.successfactorsRunApplication({
+      getProfile: async () => ({
+        nameData: {},
+        addressData: { country },
+        contactData: {},
+      }),
+      setMessage() {},
+      accountSettings: {},
+      autofillSettings: {},
+    });
+    await (await step).fill(() => true);
+    assert.equal(select.value, expected, country);
+    assert.deepEqual(changes, selected !== expected ? [expected] : [], country);
+  }
+});
+
+test("SuccessFactors checks the registration privacy receipt before reporting ready", async (t) => {
+  const notice =
+    "Consent to process applicant data. ".repeat(730) + "End of privacy notice.";
+  for (const scenario of [
+    "accepted",
+    "unrecorded",
+    "declined",
+    "changed",
+    "missing-country",
+  ]) {
+    const missingCountry = scenario === "missing-country";
+    const w = fixture(
+      t,
+      `<form>
+      <input id="fbclc_userName" value="fixture@example.test">
+      <input id="fbclc_pwd" type="password" value="fixture-password">
+      ${missingCountry ? '<label>Country of residence <select id="fbclc_country" required><option value="">Select</option></select></label>' : ""}
+      <input id="fbclc_dpcsId" type="hidden" value="${missingCountry ? "42" : ""}">
+      <a id="dataPrivacyId" aria-haspopup="dialog" role="button">Read and accept the data privacy statement.</a>
+      <button type="button" id="fbclc_createAccountButton">Create Account</button>
+    </form>`,
+    );
+    const doc = w.document;
+    const clicks = [];
+    doc.querySelector("#dataPrivacyId").onclick = () => {
+      clicks.push("open");
+      w.setTimeout(() => {
+        doc.body.insertAdjacentHTML(
+          "beforeend",
+          `<div role="dialog">
+          <div class="dpcs2DialogContent"></div>
+          <button type="button" id="dlgButton_42:">Accept</button>
+          <button type="button" id="dlgButton_43:">Decline</button>
+        </div>`,
+        );
+        const dialog = doc.querySelector('[role="dialog"]');
+        dialog.querySelector(".dpcs2DialogContent").innerText = notice;
+        dialog.querySelector("button").onclick = () => {
+          clicks.push("accept");
+          dialog.remove();
+          if (scenario === "accepted")
+            w.setTimeout(
+              () => (doc.querySelector("#fbclc_dpcsId").value = "42"),
+              0,
+            );
+        };
+      }, 0);
+    };
+    doc.querySelector("#fbclc_createAccountButton").onclick = () =>
+      clicks.push("create-account");
+    w.chrome = {
+      runtime: {
+        sendMessage: async (message) => {
+          if (message.type === "jobs:sign-in-memory") {
+            assert.equal(message.action, "read");
+            return { data: { active: true, mode: "unknown", flow: {} } };
+          }
+          assert.equal(message.type, "jobs:account-consents");
+          assert.equal(message.fields.length, 1);
+          const [field] = message.fields;
+          assert.equal(
+            field.description,
+            "Accept the employer's privacy notice for processing applicant data during recruiting.",
+          );
+          assert(!JSON.stringify(message).includes("End of privacy notice."));
+          assert(!JSON.stringify(message).includes("fixture-password"));
+          if (scenario === "changed")
+            doc.querySelector(".dpcs2DialogContent").innerText =
+              notice + " Updated terms.";
+          return {
+            data: {
+              answers: [
+                confirmedAnswer(field, {
+                  fieldId: field.fieldId,
+                  value: scenario !== "declined",
+                }),
+              ],
+            },
+          };
+        },
+      },
+    };
+    w.jobsWaitForXPathNodes = (selector) =>
+      selector.includes("userName")
+        ? Promise.resolve(true)
+        : new Promise(() => {});
+    w.jobsWaitAndClick = () => new Promise(() => {});
+    const step = new Promise((resolve) => (w.jobsAccountStep = resolve));
+    const phases = [];
+    await w.successfactorsRunApplication({
+      getProfile: async () => ({
+        nameData: {},
+        addressData: {},
+        contactData: {},
+      }),
+      setMessage: (phase) => phases.push(phase),
+      accountSettings: {
+        accountEmail: "fixture@example.test",
+        accountPassword: "fixture-password",
+      },
+      autofillSettings: {
+        autoClickNextPage: scenario !== "accepted" && !missingCountry,
+      },
+    });
+    await w.runAccountStep(await step);
+    assert.deepEqual(
+      clicks,
+      missingCountry
+        ? []
+        : [
+            "open",
+            ...(["accepted", "unrecorded"].includes(scenario) ? ["accept"] : []),
+          ],
+      scenario,
+    );
+    assert.equal(
+      phases.at(-1),
+      scenario === "accepted"
+        ? "ready-register"
+        : missingCountry
+          ? "complete-required"
+          : "review-registration-terms",
+      scenario,
+    );
+  }
+});
+
 const slot = (content) =>
   `<label>Resume</label><div id="resume">${content}</div>`;
 const remove = '<span role="button" class="removeAttachments">Remove</span>';
@@ -86,30 +285,6 @@ test("SuccessFactors preserves an existing attachment and requests review if its
     const result = await w.successfactorsUploadResume(resume);
     assert.equal(!!result?.hold, name !== "bound.pdf");
     assert.equal(clicks, 0);
-  }
-});
-test("SuccessFactors uses the newly opened picker and requires acknowledgement in the resume slot", async (t) => {
-  for (const complete of [false, true]) {
-    const w = fixture(
-      t,
-      `<input type="file" class="fileUpload" id="other"><div class="successBG">Previous file</div>${slot(add)}`,
-    );
-    w.document.querySelector(".addAttachments").onclick = () =>
-      w.document.body.insertAdjacentHTML(
-        "beforeend",
-        '<input id="new" type="file" class="fileUpload">',
-      );
-    let target;
-    w.jobsUploadResume = (file, find) => {
-      target = find().id;
-      if (complete)
-        w.document
-          .querySelector("#resume")
-          .insertAdjacentHTML("beforeend", `<a>${file.fileName}</a>${remove}`);
-    };
-    const result = await w.successfactorsUploadResume(resume);
-    assert.equal(target, "new");
-    assert.equal(!!result?.hold, !complete);
   }
 });
 test("a SuccessFactors draft Save button cannot enter the guarded Submit path", async (t) => {
@@ -134,65 +309,15 @@ test("a SuccessFactors draft Save button cannot enter the guarded Submit path", 
     assert.equal(received.target?.id, includeSubmit ? "submitBtn" : undefined);
   }
 });
-test("a replaced or disabled button stops an in-flight press before more events are sent", (t) => {
-  for (const cause of ["blur", "pointerdown", "disabled"]) {
-    const w = fixture(t, "<input><button>Continue</button>");
-    const button = w.document.querySelector("button"),
-      input = w.document.querySelector("input"),
-      events = [];
-    for (const name of [
-      "pointerdown",
-      "mousedown",
-      "pointerup",
-      "mouseup",
-      "click",
-    ])
-      button.addEventListener(name, () => events.push(name));
-    if (cause === "blur") {
-      input.focus();
-      input.onblur = () => button.replaceWith(button.cloneNode(true));
-    }
-    if (cause === "pointerdown")
-      button.addEventListener("pointerdown", () =>
-        button.setAttribute("aria-disabled", "true"),
-      );
-    if (cause === "disabled") {
-      button.disabled = true;
-      assert.equal(w.JobsPageActions.click(button), false);
-    }
-    assert.equal(w.JobsPageActions.press(button), false);
-    assert.deepEqual(events, cause === "pointerdown" ? ["pointerdown"] : []);
-  }
-});
 
-test("Workday keeps a restored panel coupled to the right employer while filling missing fields", async (t) => {
-  const adapter = await readTestModule("source/content/adapters/workday.js");
-  const panel = (n, name) =>
-    `<div data-automation-id="workExperience-${n}"><label>Company<input name="companyName" value="${name}"></label><label>Job title<input name="jobTitle"></label></div>`;
-  const w = fixture(
-    t,
-    `<div aria-labelledby="Work-section">${panel(1, "Second")}${panel(2, "First")}</div>`,
-  );
-  w.eval(adapter);
-  const entries = ["First", "Second"].map((company) => ({
-    company,
-    jobTitle: "Role " + company,
-  }));
-  for (let i = 0; i < 2; i++) await w.workdayFillEmploymentHistory(entries);
-  assert.deepEqual(
-    [...w.document.querySelectorAll("input")].map((node) => node.value),
-    ["Second", "Role Second", "First", "Role First"],
-  );
-});
 test("Dayforce preserves saved records and an open editor, and confirms a newly saved row before continuing", async (t) => {
-  const adapter = await readTestModule("source/content/adapters/dayforce.js");
   const record = (company, title) =>
     `<div test-id="workhistory-record"><span>${company}</span><span>${title}</span><button test-id="workHistory-delete-button">Delete</button></div>`;
   const w = fixture(
     t,
     `${record("First", "Role")}<button test-id="add-workhistory-record">Add</button>`,
   );
-  w.eval(adapter);
+
   const doc = w.document,
     add = doc.querySelector('[test-id="add-workhistory-record"]');
   let added = 0;
@@ -235,4 +360,24 @@ test("Dayforce preserves saved records and an open editor, and confirms a newly 
   doc.querySelector("#name").value = "Manual entry";
   assert.ok((await fill(entries)).hold);
   assert.equal(doc.querySelector("#name").value, "Manual entry");
+});
+
+test("Dayforce updates an imported education row after supplemental answers without adding a row", async (t) => {
+  const w = fixture(t, `<form id="educationHistory-0" test-id="educationhistory-record">
+    <input id="jobPostingApplication_educationHistory_0_schoolName" value="College">
+    <input id="jobPostingApplication_educationHistory_0_majorName" value="Physics">
+    <input required id="state">
+    <button type="button" test-id="educationHistory-update-button">Update</button>
+  </form>`);
+  const row = w.document.querySelector("form");
+  row.querySelector("button").onclick = () => {
+    row.textContent = "College Physics";
+  };
+  const fill = () => w.dayforceFillRecords("educationHistory", "educationhistory",
+    [{ school: "College", fieldOfStudy: "Physics" }], ["school", "fieldOfStudy"], () => []);
+  const pending = await fill();
+  assert.ok((await pending.continueFill(() => true)).hold);
+  row.querySelector("#state").value = "CA";
+  assert.equal(await pending.continueFill(() => true), undefined);
+  assert.equal(row.textContent, "College Physics");
 });

@@ -2,6 +2,8 @@ import { fillRules } from "./fill-rules.js";
 import { fillSupplement, needsSupplement } from "./fill-supplement.js";
 import { isTranscript } from "./application-documents.js";
 import { shape } from "./automatic-field-policy.js";
+import { JobsPlatformConfig } from "./platform-config.js";
+import { JobsControlFields } from "./control-fields.js";
 
 // One set of rules and pending decisions for the lifetime of this form.
 // A new pass may discover dependent questions; it cannot approve or navigate.
@@ -37,6 +39,7 @@ export function createFillPass(
     return null;
   }
   const fields = {
+    pageOrder: JobsPlatformConfig.detect(root.ownerDocument || root).pageOrder,
     canFill,
     book,
     reader,
@@ -52,7 +55,7 @@ export function createFillPass(
     operation,
     unchanged,
   };
-  const { fillByRules, unruled, resolveOpenedMenus } = fillRules({
+  const { fillByRules, planRules, unruled, resolveOpenedMenus } = fillRules({
     ...fields,
     resolveAnswers,
     onRecognized: (ms) => {
@@ -69,7 +72,10 @@ export function createFillPass(
     toCard,
   });
 
-  async function resolve(settleOptions) {
+  async function resolve(settleOptions, include = null) {
+    const needsAnswer = include
+      ? (row) => include(row) && pending(row)
+      : pending;
     let prepared;
     // Bounded dependency waves; large forms may need several batches but
     // known Profile answers do not consume the provider's 30-field limit.
@@ -80,28 +86,56 @@ export function createFillPass(
       flow.move("scanning");
       assertCurrent();
       await waitForLoad();
-      const written = await fillByRules();
+      const written = await fillByRules(include);
       assertCurrent();
       flow.move("scanning");
       if (written) continue;
       const rows = reader.scan();
+      // A rejected Profile value or an uncommitted selection needs a real
+      // editor. Asking the provider for the same fact won't commit it.
+      if (fields.pageOrder) {
+        for (const row of rows) {
+          const field = row.public;
+          if (
+            (include && !include(row)) ||
+            !field.supported ||
+            field.type === "file" ||
+            field.dependencyBlocked ||
+            !JobsControlFields.blocksCompletion(field) ||
+            !canFill(row.node, field)
+          )
+            continue;
+          const record = book.peek(row.node);
+          if (record?.card) continue;
+          if (
+            field.commitState === "unconfirmed" ||
+            (field.invalid && field.filled) ||
+            record?.state === "abstained" ||
+            record?.state === "decided"
+          ) {
+            leave(row, "control_failure", {
+              reason: "网页未接受原来的答案，请在这里重新选择或填写。",
+            });
+          }
+        }
+      }
       note(
         "auto_fields_scanned",
         null,
         JSON.stringify({
           fields: rows.length,
-          candidates: rows.filter(pending).length,
+          candidates: rows.filter(needsAnswer).length,
           round,
         }),
       );
-      if (needsReview() && !rows.some(pending)) {
+      if (needsReview() && !rows.some(needsAnswer)) {
         await employment.reconcileResumeEmployment();
         break;
       }
       const settled = await reader.settle({
         ...settleOptions(),
         canProceed: current,
-        pending,
+        pending: needsAnswer,
         signal: operation.signal,
         onWaiting,
       });
@@ -116,7 +150,7 @@ export function createFillPass(
         prepared = settled.state.ready ? settled : null;
         break;
       }
-      const candidates = settled.state.rows.filter(pending);
+      const candidates = settled.state.rows.filter(needsAnswer);
       const transcript = candidates.find(isTranscript);
       if (transcript) {
         await attachTranscript(transcript);
@@ -126,7 +160,7 @@ export function createFillPass(
         note("auto_fields_discovered", null, String(candidates.length));
         continue;
       }
-      if (!rows.some(pending))
+      if (!rows.some(needsAnswer))
         note("auto_fields_discovered", null, String(candidates.length));
       await supplement(candidates);
     }
@@ -135,6 +169,7 @@ export function createFillPass(
   }
   return {
     resolve,
+    planRules,
     waitForLoad,
     pending,
     get recognitionMs() {

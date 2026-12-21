@@ -2,12 +2,13 @@
 // and original writer with hidden/focus-unavailable scheduling; no real ATS.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readCustomModules } from "../tests/helpers/runtime-source.mjs";
+import { formSource } from "../tests/helpers/fixture.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.argv[2] || "playwright-core");
-const source = (
-  await readCustomModules(["control-fields", "workday-controls", "ai-review"])
-).join("\n");
+const source = await formSource(["workday-controls"], {
+  start: ["initializeAiReview"],
+  doubles: { "review-presenter": ["JobsReviewPresenter"] },
+});
 const browser = await chromium.launch({
   executablePath: process.argv[3],
   headless: true,

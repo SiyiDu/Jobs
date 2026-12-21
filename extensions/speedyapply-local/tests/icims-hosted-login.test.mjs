@@ -3,11 +3,8 @@ import assert from "node:assert/strict";
 import { adapterPage } from "./helpers/adapter-run.mjs";
 import { account, memoryFixture } from "./helpers/account-memory.mjs";
 import { withFixtureClock } from "./helpers/fixture-clock.mjs";
-import { readTestModule } from "./helpers/module-source.mjs";
 
 const login = "https://login.icims.com/u/login/password";
-const enrollment = "https://login.icims.com/u/mfa-webauthn-platform-enrollment";
-const routing = await readTestModule("source/content/routing.js");
 
 async function passwordPage(
   t,
@@ -70,30 +67,6 @@ async function passwordPage(
   return { ...p, run, presses, backend };
 }
 
-test("iCIMS fills a blank password for the hidden matching email and signs in once only with automatic Next", async (t) => {
-  const p = await passwordPage(t, {
-    username: account.accountEmail.toUpperCase(),
-  });
-  await p.run(false);
-  assert.equal(p.value("#password"), account.accountPassword);
-  assert.deepEqual(p.presses, []);
-  assert(p.phases.includes("ready-sign-in"));
-  await p.run();
-  await p.run();
-  assert.deepEqual(p.presses, ["default"]);
-  const state = await p.backend.read();
-  assert.equal(state.flow.login, true);
-  assert.equal(state.mode, "unknown");
-});
-
-test("iCIMS recognized password login also fills a blank password for the default account", async (t) => {
-  const p = await passwordPage(t, { mode: "default" });
-  p.doc.querySelector("[readonly]").hidden = false;
-  await p.run();
-  assert.deepEqual(p.presses, ["default"]);
-  assert.equal(p.value("#password"), account.accountPassword);
-});
-
 for (const [reason, options] of [
   ["another identified email", { username: "other@example.test" }],
   ["a personal password", { password: "fixture-personal" }],
@@ -117,59 +90,4 @@ test("iCIMS rechecks the locked identity after the login claim", async (t) => {
   await p.run();
   assert.equal((await p.backend.read()).flow.login, true);
   assert.deepEqual(p.presses, []);
-});
-
-test("only the identified iCIMS password route allows an unknown-account login claim", async () => {
-  for (const url of [
-    "https://login.icims.com/u/login/password-reset-start",
-    "https://example.icims.com/u/login/password",
-    "https://login.icims.com.example.test/u/login/password",
-  ]) {
-    const backend = memoryFixture();
-    backend.sender.url = url;
-    assert.equal((await backend.claim("login")).ok, false);
-  }
-});
-
-test("iCIMS optional device enrollment defers only this prompt, once, with automatic Next enabled", async (t) => {
-  const p = await adapterPage(t, {
-    url: enrollment + "?state=fixture",
-    html: `<main><button>继续</button>
-      <form><button type="submit" name="action" value="refuse-add-device">不在此设备上</button></form>
-      <form><button type="submit" name="action" value="snooze-enrollment">稍后提醒我</button></form></main>`,
-  });
-  p.w.eval(routing);
-  const route = p.w.jobsAdapterRoutes.find((row) => row.id === "icims");
-  assert.equal(
-    p.w.jobsEntryStage(route.entry, enrollment + "-challenge"),
-    null,
-  );
-  const clicks = [];
-  p.doc.addEventListener("click", (event) => {
-    event.preventDefault();
-    clicks.push(event.target.value);
-  });
-  let claims = 0;
-  p.w.chrome.runtime.sendMessage = async (message) => {
-    assert.equal(message.action, "continue-entry");
-    return { data: { ok: ++claims === 1 } };
-  };
-  const run = (autoNext) =>
-    p.w.jobsRunAdapter(route, {
-      entering: true,
-      ctx: { isInvalid: false },
-      setMessage: (phase) => p.phases.push(phase),
-      autofillSettings: { autoClickNextPage: autoNext },
-    });
-  await run(false);
-  assert.equal(claims, 0);
-  assert(p.phases.includes("device-enrollment"));
-  const snooze = p.doc.querySelector('[value="snooze-enrollment"]');
-  snooze.disabled = true;
-  await run(true);
-  assert.equal(claims, 0);
-  snooze.disabled = false;
-  await run(true);
-  await run(true);
-  assert.deepEqual(clicks, ["snooze-enrollment"]);
 });

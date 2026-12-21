@@ -1,37 +1,17 @@
-import { fixtureAnswers, explicitReply } from "./fixture-provider.mjs";
-import { readWithDependencies } from "./runtime-source.mjs";
+import { explicitReply } from "./fixture-provider.mjs";
 import { withQuestionTypes } from "./question-types.mjs";
-const scripts = await Promise.all(
-  [
-    "answer-memory",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) =>
-    readWithDependencies(
-      new URL("../../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-const loaded = new WeakSet();
 const transports = new WeakMap();
 // Old component fixtures now exercise the sole runtime answer stage. Only the
 // Profile/provider transport is replaced; resolution and writing are real.
 export function runAnswerStage(w, options) {
   w.chrome ||= {};
   w.chrome.runtime ||= {};
-  if (!loaded.has(w)) {
-    scripts.forEach((code) => w.eval(code));
-    loaded.add(w);
-  }
+  w.initializeReviewPresenter();
+  w.initializeAiReview();
   const current = w.chrome?.runtime?.sendMessage;
   const installed = transports.get(w);
   const old =
     installed && installed.wrapped === current ? installed.previous : current;
-  w.chrome ||= {};
-  w.chrome.runtime ||= {};
   w.chrome.runtime.sendMessage = withQuestionTypes(async (message) =>
     message.type === "jobs:tab-profile"
       ? { data: { id: "fixture", profile: options.profile } }

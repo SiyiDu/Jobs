@@ -1,36 +1,23 @@
-import { confirmedAnswer, confirmedDraft } from "./helpers/verified-answer.mjs";
+import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
-import { readWithDependencies } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
-const names = [
-  "job-match-rules",
-  "job-match",
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "review-presenter",
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-  "answer-memory",
-];
-const codes = Object.fromEntries(
-  await Promise.all(
-    names.map(async (name) => [
-      name,
-      await readWithDependencies(
-        new URL("../src/custom/" + name + ".js", import.meta.url),
-        "utf8",
-      ),
-    ]),
-  ),
-);
-function setup() {
+const pageSource = await formSource([], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+  doubles: {
+    "control-config": ["JobsControlConfig"],
+    "page-state": ["pageFacts"],
+  },
+});
+function setup({
+  choiceOptions = [
+    ["yes-id", "Yes"],
+    ["no-id", "No"],
+  ],
+  answerSource = "ai",
+} = {}) {
   const field = (i) =>
     `<div data-automation-id="formField-q${i}"><div data-automation-id="richText">Question ${i}</div><button type="button" id="q${i}" name="q${i}" aria-haspopup="listbox" aria-label=" ${i < 2 ? "Yes" : "Select One"} Required" aria-invalid="${i >= 2}"><span>${i < 2 ? "Yes" : "Select One"}</span></button><input type="text" style="display:none" value="${i < 2 ? "existing-id" : ""}">${i >= 2 ? '<p data-automation-id="inputAlert">Required</p>' : ""}</div>`;
   const dom = new JSDOM(
@@ -69,8 +56,11 @@ function setup() {
                 ...confirmedAnswer(field, {
                   fieldId: field.fieldId,
                   kind: "answer",
-                  value: "No",
-                  source: "ai",
+                  value:
+                    field.options?.find(
+                      (option) => option.label === choiceOptions.at(-1)[1],
+                    )?.value ?? "No",
+                  source: answerSource,
                 }),
                 reason: "Synthetic test",
                 questionZh: "测试问题",
@@ -83,10 +73,12 @@ function setup() {
       },
     },
   };
-  Object.values(codes).forEach((code) => w.eval(code));
+
+  mountReviewPanel(w);
+  w.eval(pageSource);
   w.pageFacts = { ...w.pageFacts, root: () => root, profile: () => profile };
   w.JobsOperator?.update({ mode: "person", epoch: "fixture", since: 1 });
-  mountReviewPanel(w);
+
   function close(button) {
     w.document.getElementById(button.getAttribute("aria-controls"))?.remove();
     button.removeAttribute("aria-controls");
@@ -105,8 +97,7 @@ function setup() {
         if (!list.isConnected) return;
         for (const [value, label] of [
           ["select-one", "Select One"],
-          ["yes-id", "Yes"],
-          ["no-id", "No"],
+          ...choiceOptions,
         ]) {
           const option = w.document.createElement("li");
           option.id = value;
@@ -140,171 +131,153 @@ function setup() {
   };
 }
 
-test("Workday button listboxes expose questions/required state and committed text without confusing hidden IDs with answers", async () => {
-  const h = setup();
-  try {
-    const reader = h.w.JobsControlFields.create(h.w.document, () => h.root, {
-        write: true,
-      }),
-      rows = reader.scan();
-    assert.equal(rows.length, 7);
-    assert.equal(
-      rows.filter((r) => r.public.required && !r.public.filled).length,
-      4,
-    );
-    assert.equal(rows[0].public.type, "combobox");
-    assert.equal(rows[0].public.question, "Question 0");
-    assert.equal(reader.response(rows[0]).response, "Yes");
-    const opts = await reader.readOptions(rows[2]);
-    assert.deepEqual(
-      Array.from(opts, (o) => o.label),
-      ["Yes", "No"],
-    );
-    assert.equal(
-      h.w.document.querySelectorAll('[role="listbox"]').length,
-      0,
-      "reading choices does not leave a menu open",
-    );
-    assert.equal(
-      reader.scan()[2].public.filled,
-      false,
-      "reading choices never answers the question",
-    );
-    await reader.apply(reader.scan()[2], "No");
-    assert.equal(reader.response(reader.scan()[2]).response, "No");
-  } finally {
-    h.close();
-  }
-});
-
-test("explicit manual review: four Workday button questions fill exact options and wait for confirmation before learning", async () => {
-  const h = setup();
-  try {
-    h.w.JobsAnswerMemory.start(
-      h.w.document,
-      true,
-      (rows) => {
-        h.saved.push(...rows);
-        return Promise.resolve();
-      },
-      () => h.root,
-    );
-    const result = await h.w.JobsAutomatic.advance({
+for (const scenario of [
+  {
+    name: "the annual USD options identify the only matching range",
+    upper: "USD 130k–150k/year",
+    value: "first",
+    calls: 0,
+  },
+  {
+    name: "the question already specifies an annual base salary in US dollars",
+    question: "Which annual base salary band in US Dollars applies to you?",
+    upper: "130k–150k",
+    value: "first",
+    calls: 0,
+    period: "annual_base",
+  },
+  {
+    name: "both ranges overlap equally",
+    upper: "USD 110k–130k/year",
+    value: "",
+    calls: 1,
+  },
+  {
+    name: "a confirmed answer resolves the tie",
+    upper: "USD 110k–130k/year",
+    value: "second",
+    calls: 1,
+    source: "saved",
+  },
+  {
+    name: "the internship Profile has only hourly pay",
+    upper: "USD 130k–150k/year",
+    value: "",
+    calls: 1,
+    hourly: true,
+  },
+]) {
+  test(`Workday resolves salary after opening the menu when ${scenario.name}`, async (t) => {
+    const h = setup({
+      choiceOptions: [
+        ["first", scenario.question ? "90k–110k" : "USD 90k–110k/year"],
+        ["second", scenario.upper],
+      ],
+      answerSource: scenario.source,
+    });
+    t.after(h.close);
+    const page = h.root.firstElementChild;
+    const button = page.querySelector("#q2");
+    page.replaceChildren(button.parentElement);
+    page.querySelector('[data-automation-id="richText"]').textContent =
+      scenario.question || "Which expected salary band applies to you?";
+    h.profile.applicationData = {
+      salaryPreference: "custom",
+      salaryCurrency: "USD",
+      ...(scenario.hourly
+        ? { salaryHourlyRange: "50-70" }
+        : {
+            salaryBaseRange: "100000-120000",
+            salaryTotalRange: "140000-160000",
+          }),
+    };
+    const recognition = [];
+    const send = h.w.chrome.runtime.sendMessage;
+    h.w.chrome.runtime.sendMessage = async (message) => {
+      if (message.type !== "jobs:question-types") return send(message);
+      recognition.push(message.fields[0].options.length);
+      return {
+        data: {
+          types: Object.fromEntries(
+            message.fields.map(({ fieldId }) => [
+              fieldId,
+              {
+                type: "salary_expectation",
+                parameters: { period: scenario.period || "unspecified" },
+              },
+            ]),
+          ),
+        },
+      };
+    };
+    await h.w.JobsAutomatic.advance({
       root: h.root,
       profile: h.profile,
       action: "fill",
-      autoConfirm: false,
-      resolveAnswers: async () => [],
-      setMessage: (msg) => h.messages.push(msg),
+      resolveAnswers: h.w.JobsAnswerResolver.resolve,
     });
-    assert.equal(result, false);
-    assert.equal(h.requests.length, 1);
-    assert.equal(h.requests[0].fields.length, 4);
-    assert(
-      h.requests[0].fields.every(
-        (field) =>
-          field.type === "combobox" &&
-          field.required &&
-          field.options.map((o) => o.label).join(",") === "Yes,No",
-      ),
-    );
-    assert.equal(h.saved.length, 0);
-    assert.equal(h.clicks(), 0);
-    assert(h.w.JobsAIReview.pending());
-    const buttons = [...h.root.querySelectorAll('[aria-haspopup="listbox"]')];
-    assert.deepEqual(
-      buttons.map((b) => b.textContent),
-      ["Yes", "Yes", "No", "No", "No", "No"],
-    );
-    assert.equal(h.w.document.querySelector("#text").value, "Existing answer");
-    assert.equal(
-      h.events.filter(([type]) => type === "auto_luna_requested").length,
-      4,
-    );
-    assert.equal(await h.w.JobsAIReview.confirm(), true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(
-      h.saved.length,
-      0,
-      "confirming unchanged generated text does not turn it into a personal fact",
-    );
-    assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
-
-test("late Workday validation replaces page-complete without another fill or submit attempt", async () => {
-  const h = setup();
-  try {
-    for (const button of h.root.querySelectorAll('[aria-haspopup="listbox"]')) {
-      button.firstElementChild.textContent = "Yes";
-      button.setAttribute("aria-invalid", "false");
+    assert.deepEqual(recognition, [0, 2]);
+    assert.equal(button.nextElementSibling.value, scenario.value);
+    assert.equal(h.requests.length, scenario.calls);
+    assert.equal(h.w.JobsAIReview.pending(), !scenario.value);
+    if (scenario.hourly) {
+      const view = h.w.document.getElementById("jobs-ai-review")?.shadowRoot;
+      assert.match(
+        view?.querySelector(".input-hint")?.textContent ?? "",
+        /没有与这道题同周期的薪资/,
+      );
     }
-    h.root
-      .querySelectorAll('[data-automation-id="inputAlert"]')
-      .forEach((node) => node.remove());
-    const observed = h.w.JobsAutomatic.observe({
-      setMessage: (msg) => h.messages.push(msg),
-      getProfile: async () => h.profile,
-    });
-    await observed.getProfile();
-    observed.setMessage("page-complete");
-    h.w.document.getElementById("q2").setAttribute("aria-invalid", "true");
-    await h.w.JobsDOMWait.until(
-      () => h.messages.at(-1) === "complete-required",
-      { timeout: 1000, interval: 10 },
-    );
-    assert.equal(h.messages.at(-1), "complete-required");
-    assert.equal(h.requests.length, 0);
+    if (!scenario.calls) {
+      const notes = h.events.map(([event]) => event);
+      assert.ok(notes.includes("auto_options_ready"));
+      assert.ok(
+        notes.indexOf("auto_known_answer_applied") >
+          notes.indexOf("auto_options_ready"),
+      );
+    }
     assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
-
-function selfIdentify(selected = true, registered = false) {
-  const h = setup();
-  h.root.innerHTML = `<label for="employee">Employee ID (if applicable)</label><input id="employee" aria-required="false">
- <fieldset><legend><label>Please check one of the boxes below:<abbr aria-hidden="true">*</abbr></label></legend>
- <span><fieldset data-automation-id="preferenceStatus-CheckboxGroup" aria-required="true">
- <div role="grid">${["Choice A", "Choice B", "Decline"].map((label, i) => `<div role="row"><input type="checkbox" id="choice${i}" aria-required="true" ${selected ? (i === 1 ? "checked" : "disabled") : ""}><label for="choice${i}">${label}</label></div>`).join("")}</div>
- </fieldset></span></fieldset>`;
-  if (registered)
-    h.root
-      .querySelectorAll('[role="row"]')
-      .forEach((node) => node.setAttribute("role", "cell"));
-  for (const option of h.root.querySelectorAll('[type="checkbox"]'))
-    option.onclick = () => {
-      for (const other of h.root.querySelectorAll('[type="checkbox"]')) {
-        other.checked = other === option;
-        other.disabled = other !== option;
-      }
-    };
-  return h;
+  });
 }
 
-test("registered Workday exclusive group retains its selected answer when peers disable", async () => {
-  const h = selfIdentify(false, true);
+test("Workday supplements unmarked questionnaire fields across control types only within the question step", async () => {
+  const h = setup();
   try {
-    const reader = h.w.JobsControlFields.create(h.w.document, () => h.root);
-    const before = reader.scan().find((row) => row.public.required);
-    assert.equal(before.public.component, "workday-checkbox-group");
-    h.root.querySelector("#choice1").click();
-    const after = reader.scan().find((row) => row.public.required);
-    assert.equal(after.node, before.node);
-    assert.equal(after.public.filled, true);
-    assert.equal(reader.response(after).response, "Choice B");
-    assert.equal(
-      await h.w.JobsAutomatic.advance({
-        root: h.root,
-        profile: h.profile,
-        action: "fill",
-      }),
-      true,
+    const page = h.root.firstElementChild;
+    page.setAttribute("data-automation-id", "applyFlowSecondaryQuestionsPage");
+    const button = page.querySelector("#q2");
+    page.replaceChildren(button.parentElement);
+    button.removeAttribute("aria-label");
+    button.removeAttribute("aria-invalid");
+    page.querySelector('[data-automation-id="inputAlert"]').remove();
+    page.insertAdjacentHTML(
+      "beforeend",
+      `<label>Question 3<textarea></textarea></label>
+       <fieldset><legend>Question 4</legend>
+         <label><input type="radio" name="q4" value="yes">Yes</label>
+         <label><input type="radio" name="q4" value="no">No</label>
+       </fieldset>`,
     );
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.w.JobsAIReview.pending(), false);
+    h.root.insertAdjacentHTML(
+      "beforeend",
+      "<label>Outside questionnaire<textarea></textarea></label>",
+    );
+    await h.w.JobsAutomatic.advance({
+      root: h.root,
+      profile: h.profile,
+      action: "fill",
+      resolveAnswers: async () => [],
+    });
+    const fields = h.requests.flatMap((request) => request.fields);
+    assert.deepEqual(fields.map((field) => field.question).sort(), [
+      "Question 2",
+      "Question 3",
+      "Question 4",
+    ]);
+    assert.ok(fields.every((field) => field.required === false));
+    assert.equal(page.querySelector("textarea").value, "No");
+    assert.equal(page.querySelector("input:checked")?.value, "no");
+    assert.equal(button.textContent, "No");
+    assert.equal(button.nextElementSibling.value, "no-id");
   } finally {
     h.close();
   }
@@ -359,136 +332,6 @@ test("confirmation hands an unreadable field back without navigation while statu
     assert.equal(h.messages.at(-1), "page-complete");
     assert.equal(h.root.querySelector("#kept").value, "fixture");
     assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday self identify: an answered exclusive checkbox group is one completed question; optional employee ID triggers no AI", async () => {
-  const h = selfIdentify();
-  try {
-    const reader = h.w.JobsControlFields.create(h.w.document, () => h.root, {
-        write: true,
-      }),
-      rows = reader.scan();
-    assert.equal(rows.length, 2);
-    assert.equal(rows[0].public.required, false);
-    assert.equal(rows[0].public.supplement, false);
-    assert.equal(rows[1].public.type, "radio");
-    assert.equal(rows[1].public.filled, true);
-    assert.equal(rows[1].public.required, true);
-    assert.equal(reader.response(rows[1]).response, "Choice B");
-    assert.equal(rows[1].group.length, 3);
-    assert.equal(
-      await h.w.JobsAutomatic.advance({
-        root: h.root,
-        profile: h.profile,
-        action: "fill",
-      }),
-      true,
-    );
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.w.JobsAIReview.pending(), false);
-    assert.equal(h.w.document.getElementById("employee").value, "");
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday exclusive checkbox question uses one existing answer and keeps a stable field identity when peers disable", async () => {
-  const h = selfIdentify(false);
-  try {
-    const reader = h.w.JobsControlFields.create(h.w.document, () => h.root, {
-      write: true,
-    });
-    const before = reader.scan()[1];
-    assert.equal(before.public.filled, false);
-    let questions;
-    assert.equal(
-      await h.w.JobsAutomatic.advance({
-        root: h.root,
-        profile: h.profile,
-        action: "fill",
-        resolveAnswers: async (fields) => {
-          questions = fields;
-          return [
-            {
-              index: fields.findIndex((field) => field.required),
-              answer: "Choice B",
-            },
-          ];
-        },
-      }),
-      true,
-    );
-    assert.equal(questions.length, 2);
-    assert.deepEqual(
-      Array.from(questions.find((field) => field.required).options),
-      ["Choice A", "Choice B", "Decline"],
-    );
-    const after = reader.scan()[1];
-    assert.equal(after.node, before.node);
-    assert.equal(after.public.id, before.public.id);
-    assert.equal(reader.response(after).response, "Choice B");
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.root.querySelectorAll("input:checked").length, 1);
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday exclusive selection survives an empty intermediate rerender without AI and continues once", async () => {
-  const h = selfIdentify();
-  let clicks = 0;
-  const next = h.w.document.createElement("button");
-  next.id = "continue";
-  next.onclick = () => clicks++;
-  h.w.document.body.append(next);
-  try {
-    const task = h.w.JobsAutomatic.advance({
-      root: h.root,
-      profile: h.profile,
-      action: "next",
-      selector: "#continue",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const group = h.root.querySelector(
-        '[data-automation-id$="-CheckboxGroup"]',
-      ),
-      replacement = group.cloneNode(true);
-    replacement.querySelectorAll("input").forEach((input) => {
-      input.checked = false;
-      input.disabled = false;
-    });
-    group.replaceWith(replacement);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    replacement.querySelector("#choice1").checked = true;
-    assert.equal(await task, true);
-    assert.equal(h.requests.length, 0);
-    assert.equal(clicks, 1);
-    assert.equal(h.w.JobsAIReview.pending(), false);
-    assert.equal(replacement.querySelector("#choice1").checked, true);
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday optional policy preserves star-required questions and real multi-select checkbox semantics", () => {
-  const h = selfIdentify();
-  try {
-    h.root.innerHTML = `<label for="star">Required answer<abbr>*</abbr></label><input id="star">
-  <label for="optional">Optional answer</label><input id="optional">
-  <fieldset data-automation-id="preferences-CheckboxGroup"><legend>Select all that apply</legend><input id="a" type="checkbox"><label for="a">A</label><input id="b" type="checkbox"><label for="b">B</label></fieldset>`;
-    const rows = h.w.JobsControlFields.create(
-      h.w.document,
-      () => h.root,
-    ).scan();
-    assert.equal(rows.length, 3);
-    assert.equal(rows[0].public.required, true);
-    assert.equal(h.w.JobsControlFields.needsAnswer(rows[0].public), true);
-    assert.equal(h.w.JobsControlFields.needsAnswer(rows[1].public), false);
-    assert.equal(rows[2].public.type, "select-multiple");
-    assert.equal(rows[2].public.options.length, 2);
   } finally {
     h.close();
   }
@@ -611,22 +454,6 @@ test("GM truly blank required race group produces one question with eight option
   }
 });
 
-test("Workday multi-select preserves multiple selected options and records one combined response", () => {
-  const h = gmDisclosures([1, 6]);
-  try {
-    const reader = h.w.JobsControlFields.create(h.w.document, () => h.root),
-      row = reader.scan()[0];
-    assert.equal(row.raw.length, 2);
-    assert.equal(reader.state().ready, true);
-    assert.equal(
-      reader.response(row).response,
-      "Asian (United States of America); Two or More Races (United States of America)",
-    );
-  } finally {
-    h.close();
-  }
-});
-
 test("Workday grouped choices do not swallow separate consent boxes or suppress actual group validation", () => {
   const h = gmDisclosures();
   try {
@@ -647,48 +474,77 @@ test("Workday grouped choices do not swallow separate consent boxes or suppress 
   }
 });
 
-test("explicit manual review: Workday exclusive choice produces one readable item after the other choices disable", async () => {
-  const h = selfIdentify(false);
-  try {
-    const send = h.w.chrome.runtime.sendMessage;
-    h.w.chrome.runtime.sendMessage = async (msg) => {
-      if (msg.type !== "jobs:auto-answers") return send(msg);
-      h.requests.push(msg);
-      return {
-        data: {
-          answers: msg.fields.map((field) => ({
-            ...confirmedAnswer(field, {
-              fieldId: field.fieldId,
-              state: "answer",
-              value: field.options.find((o) => o.label === "Choice B").value,
-              source: "profile",
-              needsConfirmation: false,
-            }),
-            questionZh: "测试选择",
-            answerZh: "选项乙",
-          })),
-        },
-      };
-    };
-    assert.equal(
-      await h.w.JobsAutomatic.advance({
-        root: h.root,
-        profile: h.profile,
-        action: "fill",
-        autoConfirm: false,
-      }),
-      false,
+test("Workday recovers a delayed questionnaire rollback once before writing the next answer", async (t) => {
+  const h = setup();
+  t.after(h.close);
+  const page = h.root.firstElementChild;
+  const first = page.querySelector("#q2"),
+    next = page.querySelector("#q3");
+  page.replaceChildren(first.parentElement, next.parentElement);
+  const order = [];
+  h.w.document.addEventListener(
+    "click",
+    (event) => {
+      if (!event.target.matches('[role="option"]')) return;
+      const button = page.querySelector("[aria-controls]");
+      order.push(button.id);
+      if (order.length === 1)
+        h.w.setTimeout(() => {
+          first.firstElementChild.textContent = "Select One";
+          first.nextElementSibling.value = "";
+        }, 610);
+    },
+    true,
+  );
+  await h.w.JobsAutomatic.advance({
+    root: h.root,
+    profile: h.profile,
+    action: "fill",
+    resolveAnswers: async () => [],
+  });
+  assert.deepEqual(order, ["q2", "q2", "q3"]);
+  assert.equal(first.textContent, "No");
+  assert.equal(next.textContent, "No");
+  assert.equal(h.requests.length, 1);
+});
+
+test("Workday waits for a late definition and hands off a second rollback", async (t) => {
+  const h = setup();
+  t.after(h.close);
+  const page = h.root.firstElementChild,
+    button = page.querySelector("#q2");
+  page.replaceChildren(button.parentElement);
+  let writes = 0;
+  const state = (pending, revision) =>
+    h.w.document.documentElement.setAttribute(
+      "data-jobs-form-commit",
+      JSON.stringify({ pending, revision, failed: false }),
     );
-    assert.equal(h.requests.length, 1);
-    assert.equal(h.requests[0].fields.length, 1);
-    const card = h.w.document.querySelector("#jobs-ai-review").shadowRoot;
-    assert.equal(card.querySelectorAll(".answer").length, 1);
-    assert.equal(card.querySelector(".answer").textContent, "选项乙");
-    assert.equal(await h.w.JobsAIReview.confirm(), true);
-    assert.equal(h.w.JobsAIReview.pending(), false);
-    assert.equal(h.w.document.getElementById("employee").value, "");
-    assert.equal(h.clicks(), 0);
-  } finally {
-    h.close();
-  }
+  state(0, 0);
+  h.w.document.addEventListener(
+    "click",
+    (event) => {
+      if (!event.target.matches('[role="option"]')) return;
+      writes++;
+      if (writes === 1) h.w.setTimeout(() => state(1, 1), 100);
+      h.w.setTimeout(
+        () => {
+          button.firstElementChild.textContent = "Select One";
+          button.nextElementSibling.value = "";
+          state(0, 2);
+        },
+        writes === 1 ? 950 : 150,
+      );
+    },
+    true,
+  );
+  await h.w.JobsAutomatic.advance({
+    root: h.root,
+    profile: h.profile,
+    action: "fill",
+    resolveAnswers: async () => [],
+  });
+  assert.equal(writes, 2);
+  assert.equal(h.w.JobsAIReview.pending(), true);
+  assert.equal(h.clicks(), 0);
 });

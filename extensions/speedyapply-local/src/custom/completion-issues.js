@@ -1,6 +1,19 @@
 // During extension updates an open document can still publish the older card format.
 export const pendingReviewItem = (item) => item.reviewState !== "ready";
 
+// A manual shortcut only. Both the page and the local draft must be blank.
+export function canFillNA(item, draft) {
+  const editor = item.editor;
+  return (
+    pendingReviewItem(item) &&
+    item.empty !== false &&
+    (editor?.kind === "textarea" ||
+      (editor?.kind === "text" && (editor.inputType || "text") === "text")) &&
+    !String(editor.value ?? "").trim() &&
+    !String(draft ?? "").trim()
+  );
+}
+
 export const completionIssueLabels = Object.freeze({
   "required-empty": "必填未答",
   invalid: "网页校验没过",
@@ -177,13 +190,48 @@ export const confirmLabels = Object.freeze({
   submit: "确认并提交",
 });
 
+// Keep the manual action for reviewing existing drafts or recovering a failed step.
+export function answerProgress(data) {
+  if (!data?.advanceOnAnswer || !data.canConfirm) return "";
+  const pending = data.items.filter(pendingReviewItem);
+  if (!pending.length || pending.some((item) => !item.editor || !item.empty))
+    return "";
+  return (
+    {
+      fill: "答完后自动检查网页",
+      next: "答完并通过校验后自动进入下一页",
+      submit: "答完并通过校验后自动提交",
+    }[data.action] || ""
+  );
+}
+
+// A scope change can be saved on its own only for a valid page answer.
+export const pendingScope = (editor, globalScope) =>
+  editor?.valid === true &&
+  globalScope != null &&
+  globalScope !== (editor.scope === "global");
+
 // Every surface sends the version of the editor the person actually saw.
 export function reviewAnswer(
   item,
   value,
   version,
-  { acceptCurrent = false, scopeOnly = false, globalScope = false } = {},
+  {
+    acceptCurrent = false,
+    scopeOnly = false,
+    globalScope = false,
+    data = undefined,
+    advance = true,
+    hasDraft = /** @type {(item: any) => boolean} */ (() => false),
+  } = {},
 ) {
+  const continueAction =
+    !scopeOnly &&
+    advance &&
+    data?.advanceOnAnswer &&
+    !data.items.some((other) => other.id !== item.id && hasDraft(other))
+      ? data.action
+      : undefined;
   const keepBlank =
     !scopeOnly &&
     item.canKeepBlank &&
@@ -191,8 +239,9 @@ export function reviewAnswer(
   return {
     value,
     version: keepBlank ? item.editor.version : version,
-    ...(acceptCurrent || keepBlank ? { acceptCurrent: true } : {}),
+    ...(acceptCurrent || scopeOnly || keepBlank ? { acceptCurrent: true } : {}),
     ...(scopeOnly ? { scopeOnly: true } : {}),
+    ...(continueAction ? { continueAction } : {}),
     ...(!keepBlank && globalScope ? { scope: "global" } : {}),
   };
 }

@@ -49,6 +49,7 @@ export interface SyncState {
     string,
     {
       payload: EventPayload;
+      launchUrl?: string;
       tabId: number;
       documentId?: string;
       at: number;

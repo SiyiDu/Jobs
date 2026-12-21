@@ -1,8 +1,12 @@
 import { avatureFolderPage } from "./avature-site.js";
 import { JobsJobMatch } from "./job-match.js";
-import { brandedOraclePosting } from "./oracle-site.js";
+import { brandedOraclePosting, oracleJobRoute } from "./oracle-site.js";
 import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
-import { ultiproHostedOrigin, ultiproHostedStep } from "./ultipro-account.js";
+import {
+  ultiproHostedOrigin,
+  ultiproHostedStep,
+  ultiproRegistrationPosting,
+} from "./ultipro-account.js";
 const sensitive =
   /secret|credential|token|session|^sid$|auth|^code$|^(?:api[-_]?)?key$|^sig(?:nature)?$|pass(?:word|code)?$|e-?mail|^nonce$|^state$|ticket|jwt|otp|phone/i;
 const postingToken = (url, name) =>
@@ -59,8 +63,11 @@ export function publicPageUrl(value) {
 export function publicJobUrl(value) {
   const url = new URL(value);
   return (
+    ultiproRegistrationPosting(url) ||
     avatureFolderPage(url.href)?.jobUrl ||
     brandedOraclePosting(url) ||
+    (/\/jobs\/preview\/\d+(?:\/|$)/i.test(url.pathname) &&
+      oracleJobRoute(url.href)?.postingUrl) ||
     pinpointBrandedJobUrl(url.href) ||
     cleanJobUrl(url)
   );

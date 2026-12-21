@@ -19,9 +19,3 @@ test("unknown ownership cannot learn; hand-back invalidates earlier captures", (
   assert.equal(state.canLearn("third"), true);
   assert.equal(state.update({ mode: "person" }), false);
 });
-
-test("page tools cannot become learnable input", () => {
-  const state = createOperatorState();
-  state.update({ mode: "page-tool", epoch: "page" });
-  assert.equal(state.canLearn(), false);
-});

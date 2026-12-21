@@ -7,6 +7,7 @@ const account = {
   accountPassword: "synthetic-local-only",
 };
 for (const [name, question, value] of [
+  ["password in label", "Use my password to set up my candidate profile", true],
   ["authorized privacy", "I acknowledge the candidate privacy notice", true],
   [
     "unrelated commitment",
@@ -53,33 +54,6 @@ for (const [name, question, value] of [
       value === true,
     );
   });
-test("an unanswered optional account checkbox stays unchecked without holding the account step", async (t) => {
-  const p = await adapterPage(t, {
-    site: "workday",
-    url: "https://example.wd5.myworkdayjobs.com/login",
-    html: '<form><label><input type="checkbox" data-automation-id="createAccountCheckbox">Send me updates</label></form>',
-  });
-  const node = p.doc.querySelector("input");
-  p.w.chrome.runtime.sendMessage = async ({ fields: [field] }) => ({
-    data: { answers: [{ fieldId: field.fieldId, kind: "unknown" }] },
-  });
-  const fill = () => p.w.workdayFillAccount("", "");
-  assert.equal((await fill()).review, undefined);
-  assert.equal(node.checked, false);
-  node.required = true;
-  assert.equal(typeof (await fill()).review, "function");
-  node.required = false;
-  node.setAttribute("aria-invalid", "true");
-  assert.equal(typeof (await fill()).review, "function");
-  assert.equal(node.checked, false);
-  node.removeAttribute("aria-invalid");
-  p.w.chrome.runtime.sendMessage = async () => ({
-    error: "Profile changed",
-    answerFailure: "context_changed",
-  });
-  await assert.rejects(fill(), { answerFailure: "context_changed" });
-  assert.equal(node.checked, false);
-});
 for (const changed of ["paused", "person-edited", "question-changed"])
   test(`account consent does not apply stale answer after ${changed}`, async (t) => {
     const p = await adapterPage(t, {

@@ -1,0 +1,69 @@
+<!-- Reduced structural captures of the Candidate Experience editor.
+     No applicant values, labels from uploaded documents, executable
+     bindings, site scripts or generated identifiers. Text slots in
+     saved cards are populated with synthetic values by the replay. -->
+<div class="apply-flow-block apply-flow-block--work-and-education-timeline">
+  <div class="apply-flow-block__region" role="region" aria-label="Work and Education History Required">
+    <h3 class="apply-flow-block__title">Work and Education History</h3>
+    <div class="apply-flow-block__form-list">
+      <div>
+        <button type="button" id="timeline-add-experience-button" class="work-and-education-timeline-add-button timeline-work-add-button apply-flow-profile-item-button apply-flow-profile-item-button--add">ADD EXPERIENCE</button>
+        <button type="button" id="timeline-add-education-button" class="work-and-education-timeline-add-button timeline-education-add-button apply-flow-profile-item-button apply-flow-profile-item-button--add">ADD EDUCATION</button>
+      </div>
+      <beautiful-timeline>
+        <div class="beautiful-timeline">
+          <div class="beautiful-timeline__column beautiful-timeline__column--left"></div>
+          <div class="beautiful-timeline__years">2035</div>
+          <div class="beautiful-timeline__column beautiful-timeline__column--right"></div>
+        </div>
+      </beautiful-timeline>
+    </div>
+  </div>
+</div>
+<template id="editor">
+  <timeline-form-inline>
+    <div class="standard-apply-flow-timeline-form">
+      <div class="timeline-form-content">
+        <form>
+          <timeline-form-builder class="timeline-form-dialog__content"></timeline-form-builder>
+          <div class="timeline-form-footer">
+            <div class="app-dialog__buttons-bar">
+              <button type="button" class="button app-dialog__footer-button cancel-btn">CANCEL</button>
+              <button class="button app-dialog__footer-button save-btn"></button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </timeline-form-inline>
+</template>
+<template id="work">
+  <div class="input-row input-row--text"><label class="input-row__label input-row__label--required" for="employer">Employer Name</label><input class="input-row__control" id="employer" name="employerName" aria-required="true" aria-invalid="false"></div>
+  <div class="input-row input-row--text"><label class="input-row__label" for="title">Job Title</label><input class="input-row__control" id="title" name="jobTitle" aria-invalid="false"></div>
+  <div class="input-row input-row--text"><label class="input-row__label" for="achievements">Achievements</label><textarea aria-hidden="true" tabindex="-1"></textarea><textarea id="achievements" name="achievements" class="input-row__control input-row__control--autoheight"></textarea></div>
+</template>
+<template id="education">
+  <div class="input-row input-row--text"><label class="input-row__label input-row__label--required" for="degree">Degree</label><div class="cx-select-container"><input class="cx-select-input" type="text" role="combobox" name="contentItemId" id="degree" aria-expanded="false" aria-controls="degree-listbox" aria-required="true" aria-invalid="false"></div></div>
+  <div class="input-row input-row--text"><label class="input-row__label" for="major">Major</label><input class="input-row__control" id="major" name="major" aria-invalid="false"></div>
+  <div class="input-row input-row--text"><label class="input-row__label" for="school">School</label><textarea id="school" class="input-row__control input-row__control--autoheight" name="educationalEstablishment"></textarea></div>
+</template>
+<template id="date-pair">
+  <div class="input-row">
+    <label class="input-row__label"></label>
+    <div class="cx-select-container"><input type="text" class="cx-select-input" role="combobox" aria-label="Month" aria-expanded="false"></div>
+    <div class="cx-select-container"><input type="text" class="cx-select-input" role="combobox" aria-label="Year" aria-expanded="false"></div>
+  </div>
+</template>
+<template id="card">
+  <beautiful-timeline-item>
+    <div class="beautiful-timeline-item beautiful-timeline-item--level0" role="group" tabindex="0">
+      <div class="beautiful-timeline-item__content">
+        <div class="beautiful-timeline-item__info">
+          <span class="beautiful-timeline-item__title"></span>
+          <span class="beautiful-timeline-item__subtitle"></span>
+          <span class="oj-helper-hidden-accessible"></span>
+        </div>
+      </div>
+    </div>
+  </beautiful-timeline-item>
+</template>

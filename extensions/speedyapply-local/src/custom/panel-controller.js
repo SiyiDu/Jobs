@@ -27,12 +27,14 @@ export function createPanelController(api, changed) {
         url: owner.url || "",
         job: result?.job,
         text:
+          result?.observation?.text ||
           result?.status?.text ||
           (result?.review
             ? "等待你确认答案"
             : result?.loading
               ? "正在加载申请页面…"
-              : "暂未收到本页状态"),
+              : "当前页面尚未识别为可处理的申请页"),
+        observedPhase: result?.observation?.phase,
         status: result?.status,
         review: result?.review,
         operator: result?.operator,

@@ -6,17 +6,22 @@ import {
   leverReceiptJobUrl,
   ashbyApplicationJobUrl,
   ashbyReceiptPosting,
+  bamboohrPostingUrl,
   workdayApplicationLanding,
   workdayReceiptMatchesAttempt,
   oracleCandidateRoute,
   receiptMatchesAttempt,
+  pinpointReceiptJobUrl,
+  paylocityReceiptJobUrl,
   RECEIPT_WINDOW_MS,
 } from "./receipt-sites.js";
+import { platformStructure } from "./platform-structure.js";
 import { JobsJobMatch } from "./job-match.js";
 import { oracleJobRoute } from "./oracle-site.js";
 import {
   greenhouseCareerPostingHint,
   greenhouseHostedRoot,
+  isGreenhouseHostedRedirect,
 } from "./greenhouse-hosted-form.js";
 
 const excluded =
@@ -45,6 +50,14 @@ function visible(node) {
 export function receiptVisible(node) {
   return visible(node) && !node.closest(excluded);
 }
+function receiptComponent(doc, selector) {
+  return [...doc.querySelectorAll(selector)].find(receiptVisible);
+}
+
+function componentReceipt(doc, selector) {
+  return receiptComponent(doc, selector) ? { url: doc.URL, quote: "" } : null;
+}
+
 function text(node, allowed = receiptVisible) {
   if (!allowed(node) || node.closest("textarea,input,select,option")) return "";
   return [...node.childNodes]
@@ -60,12 +73,28 @@ function text(node, allowed = receiptVisible) {
     .trim();
 }
 
-// A hosted Greenhouse form can be replaced by a receipt without a redirect.
-// The posting title in the receipt must still belong to the visible job.
+export { text as receiptText, visible as receiptMarkerVisible };
+
 export function greenhouseHostedReceipt(doc) {
   if (!greenhouseCareerPostingHint(doc.URL)) return null;
+  if (doc.querySelector(greenhouseHostedRoot)) return null;
+  if (isGreenhouseHostedRedirect(doc.URL)) {
+    const heading = doc.querySelector(
+      ".heading--container h2.layout-container__title",
+    );
+    if (!/^Thank You For Applying[.!]?$/i.test(text(heading))) return null;
+    const panel = heading.closest(".heading--container");
+    for (const paragraph of panel.querySelectorAll("p")) {
+      const quote = text(paragraph).match(
+        /^Your application has been received\.(?=\s|$)/i,
+      )?.[0];
+      if (quote) return { url: doc.URL, quote };
+    }
+    return null;
+  }
+  // An inline receipt's posting title must still match the visible job.
   const heading = doc.querySelector("div.gh-apply-form.is-success > h2");
-  if (!heading || doc.querySelector(greenhouseHostedRoot)) return null;
+  if (!heading) return null;
   const quote = text(heading);
   if (!/^Application submitted[.!]?$/i.test(quote)) return null;
   const title = text(doc.querySelector("h1"), visible);
@@ -75,28 +104,35 @@ export function greenhouseHostedReceipt(doc) {
     : null;
 }
 
-function workdayLandingNotice(doc) {
-  const heading = "h1,h2,h3,h4,[role='heading']";
-  const congratulations = /^Congratulations[.!]?$/i;
-  const allowed = (node) =>
-    receiptVisible(node) &&
-    !node.closest('[data-automation-id="jobPostingDescription"],form');
-  for (const node of doc.querySelectorAll(
-    `${heading},p,[role='status'],[data-automation-id]`,
-  )) {
-    const label = node.textContent.trim();
-    if (!acceptance.test(label) && !congratulations.test(label)) continue;
-    const message = text(node, allowed);
-    const quote = message.match(acceptance)?.[0];
-    if (quote) return { url: doc.URL, quote };
-    if (
-      node.matches(heading) &&
-      congratulations.test(doc.title.trim()) &&
-      congratulations.test(message)
-    )
-      return { url: doc.URL, quote: message };
-  }
-  return null;
+// CXS renders this icon in the guest submission popup. The same icon
+// container holds the employer logo in ordinary sign-in and account views.
+const workdayGuestReceiptIcon =
+  '[data-automation-id="popUpDialog"] [data-automation-id="signInContent"] ' +
+  '[data-automation-id="auth_form_img_container"] svg.wd-icon-check-circle';
+
+// After sign-in Workday may show search results instead of the receipt.
+export function workdayCandidateHome(doc) {
+  if (!doc.location.search || !workdayApplicationLanding(new URL(doc.URL)))
+    return null;
+  const shown = (selector) =>
+    [...doc.querySelectorAll(selector)].filter(visible);
+  if (
+    !shown("#accountSettingsButton").length ||
+    !shown('[data-automation-id="jobSearchPage"]').length ||
+    shown('[role="dialog"],[aria-modal="true"],input[type="password"]').length
+  )
+    return null;
+  const buttons = shown(
+    'button[data-automation-id="navigationItem-Candidate Home"]',
+  );
+  const button = buttons[0];
+  return buttons.length === 1 &&
+    !button.disabled &&
+    !button.form &&
+    button.getAttribute("aria-disabled") !== "true" &&
+    !button.closest("[data-jobs-ui],[data-jobs-owner]")
+    ? button
+    : null;
 }
 
 // Candidate Home can contain several applications. The status and submission
@@ -105,7 +141,11 @@ export function workdayReceipt(doc, jobUrl, attemptedAt) {
   if (!/(^|\.)myworkday(?:jobs|site)\.com$/.test(doc.location.hostname))
     return null;
   if (doc.location.search && workdayApplicationLanding(new URL(doc.URL)))
-    return workdayLandingNotice(doc);
+    return [...doc.querySelectorAll(workdayGuestReceiptIcon)].some(
+      receiptVisible,
+    )
+      ? { url: doc.URL, quote: "" }
+      : null;
   if (!/\/userHome\/?$/i.test(doc.location.pathname)) return null;
   const key = jobUrl && JobsJobMatch.key(jobUrl);
   let matchingRows = 0;
@@ -138,14 +178,16 @@ export function workdayReceipt(doc, jobUrl, attemptedAt) {
       .filter((cell) => !cell.querySelector("a[href]"))
       .map((cell) => text(cell, visible));
     const statuses = cells.filter((value) =>
-      ["Application Received", "Under Consideration"].includes(value),
+      /^(?:Application Received|Under Consideration|Application Under Review)$/i.test(
+        value,
+      ),
     );
     if (statuses.length !== 1) continue;
     const quote = statuses[0];
     const submitted = cells[cells.indexOf(quote) + 1];
     // Some sites only show the explicit receipt badge, without a date column.
     if (
-      (quote === "Under Consideration" || submitted !== undefined) &&
+      (!/^Application Received$/i.test(quote) || submitted !== undefined) &&
       !dates.has(submitted)
     )
       continue;
@@ -181,6 +223,9 @@ export function oracleProfileReceipt(doc, jobUrl, attemptedAt) {
   if (!page?.profile || (jobUrl && !receiptMatchesAttempt(doc.URL, jobUrl)))
     return null;
   const job = jobUrl && oracleCandidateRoute(jobUrl);
+  const toast = oracleProfileToast(doc);
+  // Wake the worker with the toast. Its live recheck supplies the attempted job.
+  if (toast && !job) return toast;
   const dateOf = (time) => new Date(time).toLocaleDateString("en-US");
   const now = Date.now();
   const dates = new Set([
@@ -212,7 +257,7 @@ export function oracleProfileReceipt(doc, jobUrl, attemptedAt) {
     if (tile.closest(listSelector) && allowed(tile)) rows.add(tile);
   }
   let receipt = null;
-  let toast = oracleProfileToast(doc);
+  let needsMatchingRow = false;
   for (const row of rows) {
     const links = postingLinks(row).map((link) =>
       oracleCandidateRoute(link.href),
@@ -240,8 +285,9 @@ export function oracleProfileReceipt(doc, jobUrl, attemptedAt) {
     const recent =
       applied.length === 1 &&
       dates.has(applied[0].slice(1).map(Number).join("/"));
-    // A generic toast cannot override a conflicting current application.
-    if (recent || matchesJob) toast = null;
+    // A toast alone suffices until the dashboard shows a current or target row.
+    if (recent || matchesJob) needsMatchingRow = true;
+    if (job && !matchesJob) continue;
     if (
       !recent ||
       links.length > 1 ||
@@ -251,11 +297,26 @@ export function oracleProfileReceipt(doc, jobUrl, attemptedAt) {
     if (links.length && tileId && links[0].id !== tileId) continue;
     const id = links[0]?.id || tileId;
     if (!/^\d+$/.test(id) || (job && id !== job.id)) continue;
+    const controls = Array.from(
+      row.querySelectorAll('button,[role="button"],[aria-haspopup]'),
+      (node) => text(node, allowed),
+    );
+    if (toast) {
+      if (
+        receipt ||
+        controls.some((label) =>
+          /^(?:Status(?:\s*:)?\s*Unconfirmed|Confirm(?: application)?)[\s\uE000-\uF8FF]*$/i.test(
+            label,
+          ),
+        )
+      )
+        return null;
+      receipt = toast;
+      continue;
+    }
     let status;
-    for (const node of row.querySelectorAll(
-      'button,[role="button"],[aria-haspopup]',
-    )) {
-      status = text(node, allowed).match(oracleAcceptedStatus)?.[1];
+    for (const label of controls) {
+      status = label.match(oracleAcceptedStatus)?.[1];
       if (status) break;
     }
     if (!status) continue;
@@ -267,7 +328,7 @@ export function oracleProfileReceipt(doc, jobUrl, attemptedAt) {
     };
     if (!job) break;
   }
-  return receipt || toast;
+  return needsMatchingRow ? receipt : toast;
 }
 
 // These are complete acceptance statements, not arbitrary occurrences of
@@ -293,39 +354,59 @@ export function rememberAshbyForm(doc) {
 }
 
 export function ashbySubmissionReceipt(doc) {
-  if (doc.location?.hostname !== "jobs.ashbyhq.com") return null;
   const posting = ashbyReceiptPosting(doc.URL);
   if (!posting) return null;
-  const captured = ashbyFormMetadata.get(doc);
-  const metadata = captured?.posting === posting ? captured : null;
-  const container = ".ashby-application-form-success-container";
   const excluded =
     ".ashby-job-posting-description,.ashby-application-form-field-entry,.ashby-application-form-failure-container,.ashby-application-form-blocked-application-container";
-  for (const node of doc.querySelectorAll(
-    `h2,${container},${container} :is(h1,h3,p,div,[role='status'])`,
-  )) {
-    const success = node.closest(container);
-    if (!ashbyApplicationJobUrl(doc.URL) && !metadata && !success) continue;
-    const quote = text(
-      node,
-      (element) =>
-        receiptVisible(element) &&
-        !element.closest(excluded) &&
-        (node !== success || element.tagName !== "H2"),
-    );
-    const statement = quote.replace(/^Success[!.]\s*/i, "");
-    // Employers can wrap the acceptance sentence in their own message.
-    const accepted = success
-      ? statement.split(/(?<=[.!?])\s+/).find((part) => acceptance.test(part))
-      : statement.match(acceptance)?.[0];
-    if (!accepted || (!success && accepted !== statement)) continue;
+  // Ashby renders this component for the successful submission state. The
+  // employer's message inside it can contain arbitrary wording and links.
+  const node = Array.from(
+    doc.querySelectorAll(".ashby-application-form-success-container"),
+  ).find((element) => receiptVisible(element) && !element.closest(excluded));
+  if (!node) return null;
+  const captured = ashbyFormMetadata.get(doc);
+  const metadata = captured?.posting === posting ? captured : null;
+  return {
+    node,
+    url: doc.URL,
+    quote:
+      text(node.querySelector(":scope > h2")) || "Ashby application success",
+    fromApplicationForm: !!metadata,
+    jobTitle: metadata?.jobTitle || "",
+    companyName: metadata?.companyName || "",
+  };
+}
+
+export function bamboohrSubmissionReceipt(doc) {
+  if (!bamboohrPostingUrl(doc.URL)) return null;
+  const interactive = doc.querySelectorAll(
+    'form#job-application-form,button[data-bi-id="careers-site-apply-button"]',
+  );
+  if ([...interactive].some(visible)) return null;
+  const allowed = (node) => receiptVisible(node) && !node.closest("form");
+  for (const node of doc.querySelectorAll("p")) {
+    const quote = text(node, allowed);
+    const heading = node.previousElementSibling;
+    if (/^您的申请已成功提交[。.]?$/.test(quote)) {
+      // The localized Fabric receipt groups its heading and body in one box.
+      if (
+        !node.matches('[data-fabric-component="BodyText"]') ||
+        !heading?.matches('h2[data-fabric-component="Headline"]') ||
+        !/^谢谢[！!。]?$/.test(text(heading, allowed))
+      )
+        continue;
+    } else if (
+      !/^Your application (?:has been|was) (?:successfully )?submitted(?: successfully)?[.!]?$/i.test(
+        quote,
+      )
+    )
+      continue;
     return {
       node,
       url: doc.URL,
-      quote: accepted === statement ? quote : accepted,
-      fromApplicationForm: !!metadata,
-      jobTitle: metadata?.jobTitle || "",
-      companyName: metadata?.companyName || "",
+      quote,
+      jobTitle: text(doc.querySelector("h1") || doc.querySelector("h3")),
+      companyName: "",
     };
   }
   return null;
@@ -339,6 +420,10 @@ export function icimsReceiptFrame(doc, jobUrl = icimsReceiptJobUrl(doc.URL)) {
   return child?.documentElement && icimsReceiptJobUrl(child.URL) === jobUrl
     ? child
     : null;
+}
+
+export function icimsSubmissionComponent(doc) {
+  return receiptComponent(doc, ".iCIMS_JobContent .iCIMS_SuccessMessage");
 }
 
 function icimsReceiptQuote(doc, selector, pattern) {
@@ -387,23 +472,18 @@ export function detectReceiptEvidence(doc) {
     }
   }
   if (site === "janestreet") {
-    const heading = doc.querySelector("#thanks-modal h4");
-    return text(heading) === "Thank you for your application."
-      ? { url: doc.location.href, quote: text(heading) }
-      : null;
+    return componentReceipt(doc, "#thanks-modal");
   }
+  if (site === "pinpoint" && pinpointReceiptJobUrl(doc.URL))
+    return componentReceipt(doc, platformStructure.pinpoint.confirmation);
+  if (site === "comeet")
+    return componentReceipt(doc, platformStructure.comeet.confirmation);
   if (site === "eightfold") {
-    for (const node of doc.querySelectorAll(
-      "#form-submission-success-message,[data-test-id='success-form']",
-    )) {
-      const quote = text(node);
-      if (
-        quote &&
-        quote.length <= 500 &&
-        !/\b(?:not|error|failed|unable|draft)\b/i.test(quote)
-      )
-        return { url: doc.location.href, quote };
-    }
+    const result = componentReceipt(
+      doc,
+      platformStructure.eightfold.confirmation,
+    );
+    if (result) return result;
   }
   for (const node of doc.querySelectorAll(
     "h1,h2,h3,h4,p,[role='status'],[role='alert'],[role='dialog']",
@@ -435,20 +515,28 @@ export function detectReceiptEvidence(doc) {
 }
 
 export function detectRoutedReceiptEvidence(doc, jobUrl) {
+  if (bamboohrPostingUrl(jobUrl)) {
+    const receipt = bamboohrSubmissionReceipt(doc);
+    if (!receipt) return null;
+    const { node, ...evidence } = receipt;
+    return evidence;
+  }
   if (icimsReceiptJobUrl(doc.URL)) {
     const frame = icimsReceiptFrame(doc, jobUrl);
-    const read = (selector, pattern) =>
-      icimsReceiptQuote(doc, selector, pattern) ||
-      (frame && icimsReceiptQuote(frame, selector, pattern));
     // The success receipt and the standing status can appear together.
-    const confirmation = read(".iCIMS_SuccessMessage", acceptance);
-    const quote =
-      confirmation ||
-      read(
+    const confirmation =
+      icimsSubmissionComponent(doc) ||
+      (frame && icimsSubmissionComponent(frame));
+    const submitted = (root) =>
+      icimsReceiptQuote(
+        root,
         ".iCIMS_SystemMessage",
         /^You are currently submitted to this job\.?$/i,
       );
-    return quote
+    const quote = confirmation
+      ? ""
+      : submitted(doc) || (frame && submitted(frame));
+    return confirmation || quote
       ? {
           url: doc.location.href,
           quote,
@@ -459,78 +547,44 @@ export function detectRoutedReceiptEvidence(doc, jobUrl) {
       : null;
   }
   if (new URL(jobUrl).hostname.endsWith(".breezy.hr")) {
-    for (const node of doc.querySelectorAll(".application-confirmed p")) {
-      const quote = text(node).match(acceptance)?.[0].trim();
-      if (quote)
-        return { url: doc.location.href, quote, jobTitle: "", companyName: "" };
-    }
-    return null;
+    return componentReceipt(doc, ".application-confirmed:not(.red) i.fa-check");
   }
-  if (jazzhrPosting(doc.location.href)?.confirmation) {
-    const heading = [...doc.querySelectorAll('h1,h2,h3,[role="heading"]')].find(
-      (node) =>
-        receiptVisible(node) &&
-        /^Your application has been received\.$/i.test(node.textContent.trim()),
+  if (jazzhrPosting(doc.URL)?.confirmation)
+    return componentReceipt(doc, ".page-body.success");
+  if (pinpointReceiptJobUrl(doc.URL))
+    return componentReceipt(doc, platformStructure.pinpoint.confirmation);
+  if (paylocityReceiptJobUrl(doc.URL))
+    return componentReceipt(
+      doc,
+      ".success-form-subheading img[src$='/ApplicationSuccess.png']",
     );
-    return heading
-      ? {
-          url: doc.location.href,
-          quote: heading.textContent.trim(),
-          jobTitle: "",
-          companyName: "",
-        }
-      : null;
-  }
   if (new URL(jobUrl).hostname === "jobs.smartrecruiters.com") {
-    const container = doc.querySelector("oc-success-page-content");
-    const heading = container?.querySelector(
-      '[data-test="success-page-confirmation"]',
+    const heading = receiptComponent(
+      doc,
+      `${platformStructure.smartrecruiters.confirmation} [data-test="success-page-confirmation"]`,
     );
-    if (
-      !heading ||
-      !visible(heading) ||
-      !/^Application submitted!$/i.test(heading.textContent.trim())
-    )
-      return null;
+    if (!heading) return null;
+    const container = heading.closest(
+      platformStructure.smartrecruiters.confirmation,
+    );
+    // Older English results can fill missing display metadata. The component
+    // proves acceptance independently of the employer or language.
     for (const node of container.querySelectorAll("p")) {
-      const match = node.textContent
-        .replace(/\s+/g, " ")
-        .trim()
-        .match(
-          /^(Your application for (.+) at (.+) has been submitted successfully\.)(?:\s|$)/,
-        );
-      if (!match || !visible(node)) continue;
-      return {
-        url: doc.location.href,
-        quote: match[1],
-        jobTitle: match[2],
-        companyName: match[3],
-      };
-    }
-    return null;
-  }
-  if (new URL(jobUrl).hostname === "jobs.dayforcehcm.com") {
-    for (const node of doc.querySelectorAll('h1,h2,h3,[role="heading"]')) {
-      const match = node.textContent
-        .replace(/\s+/g, " ")
-        .trim()
-        .match(
-          /^(Congratulations, your application has been submitted\.)(?:\s|$)/i,
-        );
-      if (!match || !visible(node)) continue;
-      const title = [...doc.querySelectorAll("h1")].find(
-        (heading) => heading !== node && visible(heading),
+      const match = text(node).match(
+        /^Your application for (.+) at (.+) has been submitted successfully\.(?:\s|$)/,
       );
+      if (!match) continue;
       return {
-        url: doc.location.href,
-        // The confirmation number is unnecessary for acceptance or attribution.
-        quote: match[1],
-        jobTitle: title?.textContent.replace(/\s+/g, " ").trim() || "",
-        companyName: "",
+        url: doc.URL,
+        quote: "",
+        jobTitle: match[1],
+        companyName: match[2],
       };
     }
-    return null;
+    return { url: doc.URL, quote: "" };
   }
+  if (new URL(jobUrl).hostname === "jobs.dayforcehcm.com")
+    return componentReceipt(doc, platformStructure.dayforce.confirmation);
   // Observed Amazon summary: a completion heading and a separate paragraph
   // explicitly naming the submitted Job ID. A URL or heading alone is not proof.
   if (![...doc.querySelectorAll("h1.submission-complete")].some(visible))

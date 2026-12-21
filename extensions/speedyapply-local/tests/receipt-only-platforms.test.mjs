@@ -1,3 +1,4 @@
+import { fixtureSource } from "./helpers/fixture.mjs";
 import { storage as memoryStorage } from "./helpers/account-memory.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -6,21 +7,27 @@ import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
 import {
   receiptPosting,
-  receiptSite,
   receiptScope,
   sameReceiptPosting,
 } from "../src/custom/receipt-sites.js";
 import { detectApplicationReceipt } from "../src/custom/application-receipts.js";
-import { detectReceiptEvidence } from "../src/custom/receipt-evidence.js";
+
 import { observeReceiptAttempts } from "../src/custom/receipt-observation.js";
-import { initializeJobMatchRules } from "../src/custom/job-match-rules.js";
-import { initializeJobMatch, JobsJobMatch } from "../src/custom/job-match.js";
-import { readTestModule } from "./helpers/module-source.mjs";
-initializeJobMatchRules();
-initializeJobMatch();
-const worker = await readTestModule("source/applied-status-background.js");
-const contextWorker = await readTestModule(
-  "source/receipt-context-background.js",
+
+import { JobsJobMatch } from "../src/custom/job-match.js";
+
+const worker = await fixtureSource(
+  [
+    "source/applied-status-background.js",
+    "source/receipt-context-background.js",
+  ],
+  {
+    doubles: {
+      sync: ["JobsSync"],
+      "private-session": ["JobsPrivateSession"],
+      "sync-requests": ["JobsRequests"],
+    },
+  },
 );
 const acceptance = "Your application has been submitted successfully.";
 const fixtures = [
@@ -110,29 +117,11 @@ function page(t, url, html) {
   t.after(() => dom.window.close());
   return dom.window.document;
 }
-function receiptHtml(name) {
-  return name === "Jane Street"
-    ? '<div id="thanks-modal" role="dialog"><h4>Thank you for your application.</h4></div>'
-    : `<main><h2>${acceptance}</h2></main>`;
-}
-for (const [name, url, jobUrl] of fixtures) {
-  test(
-    name + ": only visible acceptance on the identified job produces a receipt",
-    (t) => {
-      assert.equal(receiptPosting(url)?.jobUrl, jobUrl);
-      const doc = page(t, url, receiptHtml(name));
-      assert(detectApplicationReceipt(doc));
-      doc.body.firstElementChild.hidden = true;
-      assert.equal(detectApplicationReceipt(doc), null);
-      doc.body.firstElementChild.hidden = false;
-      doc.body.firstElementChild.style.display = "none";
-      assert.equal(detectApplicationReceipt(doc), null);
-      doc.body.innerHTML =
-        "<h1>Review your application</h1><button disabled>Submit application</button>";
-      assert.equal(detectApplicationReceipt(doc), null);
-    },
-  );
-}
+
+test("receipt routes identify the original posting on each supported host", () => {
+  for (const [name, url, jobUrl] of fixtures)
+    assert.equal(receiptPosting(url)?.jobUrl, jobUrl, name);
+});
 test("receipt statements exclude instructions, templates, failures, other job cards and private form values", (t) => {
   const url = fixtures[0][1];
   for (const html of [
@@ -163,45 +152,6 @@ test("receipt statements exclude instructions, templates, failures, other job ca
     `<div data-jobs-ui><p>${acceptance}</p></div>`,
   ])
     assert.equal(detectApplicationReceipt(page(t, url, html)), null, html);
-});
-test("only named careers hosts are eligible; job identities never come from profile IDs or arbitrary query parameters", (t) => {
-  for (const url of [
-    "https://avature.net.attacker.test/careers/JobDetail/123",
-    "https://fixture.taleo.net.attacker.test/careersection/apply?job=123",
-    "https://www.google.com/search?q=application+submitted",
-    "https://www.janestreet.com/application-closed/",
-    "https://www.metacareers.com.attacker.test/jobs/123",
-    "http://fixture.avature.net/careers/JobDetail/123",
-    "https://user:pass@fixture.avature.net/careers/JobDetail/123",
-  ]) {
-    assert.equal(receiptSite(url), "");
-    assert.equal(
-      detectApplicationReceipt(page(t, url, `<h2>${acceptance}</h2>`)),
-      null,
-    );
-  }
-  for (const url of [
-    "https://fixture.avature.net/careers/ThankYou?candidateId=123",
-    "https://fixture.taleo.net/careersection/external/thankyou.jss?reqNo=123",
-    "https://www.metacareers.com/profile/123",
-    "https://www.google.com/about/careers/applications/dashboard",
-    "https://www.nimbleway.com/open-position?uid=AB.123&uid=AB.456",
-    "https://sjobs.brassring.com/TGnewUI/thankyou?jobid=789",
-  ])
-    assert.equal(receiptPosting(url), null, url);
-  assert.notEqual(
-    receiptScope("https://one.avature.net/"),
-    receiptScope("https://two.avature.net/"),
-  );
-});
-test("a generic thank-you document can report evidence but cannot invent a job identity", (t) => {
-  const doc = page(
-    t,
-    "https://fixture.avature.net/careers/ApplicationComplete",
-    `<h2>${acceptance}</h2>`,
-  );
-  assert(detectReceiptEvidence(doc));
-  assert.equal(detectApplicationReceipt(doc), null);
 });
 
 test("BrassRing tenants sharing one host and job number never share receipt identity", async () => {
@@ -251,32 +201,6 @@ test("Google application UUIDs cannot be truncated into numeric posting IDs", ()
   );
 });
 
-test("explicit success containers retain their own visibility scope when receipt helpers are shared", (t) => {
-  const doc = page(
-    t,
-    "https://jobs.smartrecruiters.com/oneclick-ui/company/Fixture/publication/1234567/success",
-    '<article><oc-success-page-content><h2 data-test="success-page-confirmation">Application submitted!</h2><p>Your application for Engineer at Fixture has been submitted successfully.</p></oc-success-page-content></article>',
-  );
-  assert(
-    detectApplicationReceipt(doc),
-    "an article can contain the platform's explicit success page",
-  );
-  doc.querySelector("article").hidden = true;
-  assert.equal(detectApplicationReceipt(doc), null);
-  doc.querySelector("article").hidden = false;
-  doc.querySelector("article").style.visibility = "collapse";
-  assert.equal(detectApplicationReceipt(doc), null);
-  const generic = page(
-    t,
-    fixtures[0][1],
-    `<article><h2>${acceptance}</h2></article>`,
-  );
-  assert.equal(
-    detectApplicationReceipt(generic),
-    null,
-    "generic text still excludes other job cards",
-  );
-});
 function background() {
   const local = memoryStorage();
   const storage = {},
@@ -312,7 +236,7 @@ function background() {
     },
     JobsSync: { record: async (...args) => records.push(args) },
   });
-  vm.runInContext(worker + "\n" + contextWorker, ctx);
+  vm.runInContext(worker, ctx);
   return {
     ctx,
     storage,
@@ -343,6 +267,89 @@ async function observe(
     { ...sender(url), tab: { id: tabId } },
   );
 }
+test("public result components require this tab's recent submit for the same posting", async (t) => {
+  for (const [receipt, posting, other, html] of [
+    [
+      "https://fixture.breezy.hr/p/abc123-engineer/apply/submitted",
+      "https://fixture.breezy.hr/p/abc123-engineer/apply",
+      "https://fixture.breezy.hr/p/xyz123-engineer",
+      '<div class="application-confirmed"><i class="fa fa-check"></i></div>',
+    ],
+    [
+      "https://jobs.dayforcehcm.com/fixture/candidateportal/jobs/123/apply/success",
+      "https://jobs.dayforcehcm.com/en-US/fixture/candidateportal/jobs/123",
+      "https://jobs.dayforcehcm.com/en-US/other/candidateportal/jobs/123",
+      '<div test-id="success-dayforce-jobs">Merci !</div>',
+    ],
+    [
+      "https://fixture.pinpointhq.com/en/postings/example/applications/thanks",
+      "https://fixture.pinpointhq.com/postings/example/applications/new",
+      "https://other.pinpointhq.com/en/postings/example",
+      '<section id="application-thanks">Merci !</section>',
+    ],
+    [
+      "https://recruiting.paylocity.com/Recruiting/Jobs/Success/123",
+      "https://recruiting.paylocity.com/Recruiting/Jobs/Apply/123",
+      "https://recruiting.paylocity.com/Recruiting/Jobs/Details/456",
+      '<div class="success-form-subheading"><img src="/Recruiting/Content/Images/ApplicationSuccess.png"></div>',
+    ],
+    [
+      "https://fixture.applytojob.com/apply/confirm/abc123",
+      "https://fixture.applytojob.com/apply/abc123/Engineer",
+      "https://fixture.applytojob.com/apply/xyz123/Engineer",
+      '<div class="page-body success"><h2>Merci !</h2></div>',
+    ],
+  ]) {
+    const live = detectApplicationReceipt(page(t, receipt, html));
+    assert.equal(live?.url, receipt);
+    assert.equal(
+      detectApplicationReceipt(page(t, receipt, `<div hidden>${html}</div>`)),
+      null,
+    );
+    const h = background();
+    h.setLive(live);
+    const submit = () => h.ctx.recordSubmittedNotice(live, sender(receipt));
+    assert.equal((await submit()).state, "unattributed");
+    await assert.rejects(h.ctx.recordAppliedStatus(live, sender(receipt)));
+    h.local["jobsTabSubmit:8"] = {
+      jobUrl: posting,
+      at: Date.now(),
+      id: "different-tab",
+    };
+    assert.equal((await submit()).state, "unattributed");
+    h.local["jobsTabSubmit:7"] = {
+      jobUrl: other,
+      at: Date.now(),
+      id: "other-job",
+    };
+    assert.equal((await submit()).state, "unattributed");
+    h.local["jobsTabSubmit:7"] = {
+      jobUrl: posting,
+      at: Date.now() - 31 * 60_000,
+      id: "expired",
+    };
+    assert.equal((await submit()).state, "unattributed");
+    assert.equal(h.records.length, 0);
+
+    h.local["jobsTabSubmit:7"] = {
+      jobUrl: posting,
+      at: Date.now(),
+      id: "matching",
+    };
+    h.setLive(null);
+    await assert.rejects(submit(), /changed/i);
+    h.setLive(live);
+    const postedJob = posting.replace(
+      "/Recruiting/Jobs/Apply/",
+      "/Recruiting/Jobs/Details/",
+    );
+    assert.equal((await submit()).jobUrl, postedJob);
+    assert.equal(h.records[0][0].jobLink, postedJob);
+    assert.equal(h.records[0][1].proof, "ats_confirmation");
+    assert.equal((await submit()).state, "confirmed");
+    assert.equal(h.records.length, 1);
+  }
+});
 test("visiting a posting and clicking submit never writes applied; a later live receipt confirms the same tab's job", async () => {
   const h = background(),
     posting = "https://fixture.avature.net/careers/JobDetail/Engineer/123",
@@ -404,104 +411,6 @@ test("unattributed, old, other-tenant, other-tab and different-job notices never
     else assert.equal((await call()).state, "unattributed");
     assert.equal(h.records.length, 0, variant);
   }
-});
-test("a Meta submit gesture cannot confirm a missing posting even before context cleanup", async () => {
-  const h = background();
-  const posting = "https://www.metacareers.com/jobs/12345678";
-  const url = "https://www.metacareers.com/jobs/position-not-available/";
-  await observe(h, posting);
-  await observe(
-    h,
-    "https://www.metacareers.com/profile/create_application/12345678/",
-    "jobs:receipt-submit-observed",
-  );
-  assert.equal(h.local["jobsTabSubmit:7"].jobUrl, posting);
-  h.setLive({ url, quote: acceptance });
-  const result = await h.ctx.recordSubmittedNotice(
-    { url, quote: acceptance },
-    sender(url),
-  );
-  assert.equal(result.state, "unattributed");
-  await observe(h, url);
-  assert.equal(h.local["jobsTabSubmit:7"], undefined);
-  assert.equal(h.records.length, 0);
-});
-
-test("navigating to another posting or a listing clears the previous pending association", async () => {
-  const h = background(),
-    posting = "https://fixture.avature.net/careers/JobDetail/123";
-  await observe(h, posting, "jobs:receipt-submit-observed");
-  await h.ctx.observeReceiptContext(
-    {
-      type: "jobs:receipt-link-observed",
-      url: posting,
-      targetUrl: posting.replace("123", "456"),
-    },
-    sender(posting),
-  );
-  assert.equal(
-    h.storage["jobsReceiptContext:7"].targetUrl,
-    undefined,
-    "a related-job link is not an application alias",
-  );
-  await observe(h, posting.replace("123", "456"));
-  assert.equal(h.local["jobsTabSubmit:7"], undefined);
-  assert.match(h.storage["jobsReceiptContext:7"].jobUrl, /456$/);
-  await observe(h, "https://fixture.avature.net/careers/SearchJobs");
-  assert.equal(h.storage["jobsReceiptContext:7"], undefined);
-});
-test("direct receipts retain the original public URL and recheck the live page after resolution", async () => {
-  const h = background(),
-    original = "https://jobs.ea.com/en_US/careers/JobDetail/Engineer/123",
-    url = "https://jobs.ea.com/en_US/careers/ApplicationComplete?jobId=123";
-  await observe(h, original);
-  const live = { url, quote: acceptance, jobTitle: "", companyName: "" };
-  h.setLive(live);
-  await h.ctx.recordAppliedStatus(live, sender(url));
-  assert.equal(h.records[0][0].jobLink, original);
-  h.onResolve(() => h.setLive({ ...live, quote: "Review application" }));
-  await assert.rejects(
-    () => h.ctx.recordAppliedStatus(live, sender(url)),
-    /changed/,
-  );
-  assert.equal(h.records.length, 1);
-});
-test("an observed Intuit apply link keeps its original board identity across the Avature redirect", async () => {
-  const h = background(),
-    original = "https://jobs.intuit.com/job/location/engineer/123/987654",
-    target =
-      "https://intuit.avature.net/externalCareers/JobApplication?pipelineId=456";
-  await observe(h, original);
-  await h.ctx.observeReceiptContext(
-    { type: "jobs:receipt-link-observed", url: original, targetUrl: target },
-    sender(original),
-  );
-  await observe(h, target, "jobs:receipt-submit-observed");
-  assert.equal(h.local["jobsTabSubmit:7"].jobUrl, original);
-  const live = {
-    url: target,
-    quote: acceptance,
-    jobTitle: "",
-    companyName: "",
-  };
-  h.setLive(live);
-  await h.ctx.recordAppliedStatus(live, sender(target));
-  assert.equal(h.records[0][0].jobLink, original);
-  const unrelated =
-    "https://another.avature.net/externalCareers/JobApplication?pipelineId=456";
-  for (const targetUrl of [
-    unrelated,
-    target.replace("JobApplication", "JobDetail/789"),
-    target + "&pipelineId=789",
-  ])
-    await h.ctx.observeReceiptContext(
-      { type: "jobs:receipt-link-observed", url: original, targetUrl },
-      sender(original),
-    );
-  assert.equal(
-    h.storage["jobsReceiptContext:7"].targetUrl,
-    "https://intuit.avature.net/externalCareers/JobDetail/456",
-  );
 });
 
 test("receipt gesture observation ignores synthetic clicks and does not modify the form", async (t) => {

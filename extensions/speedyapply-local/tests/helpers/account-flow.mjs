@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { functionBlock, readModule } from "./module-source.mjs";
 import { adapterPage } from "./adapter-run.mjs";
 import { account, url, memoryFixture } from "./account-memory.mjs";
-const step = functionBlock(
-  await readModule(
-    new URL("../../source/content/adapters/workday.js", import.meta.url),
-    "utf8",
-  ),
-  "workdayAccountStep",
-);
 export const chooser =
   '<button data-automation-id="GoogleSignInButton">Google</button><button data-automation-id="LinkedInSignInButton">LinkedIn</button><button data-automation-id="SignInWithEmailButton">Email</button>';
 export const login =
@@ -43,7 +35,6 @@ export async function accountPage(
     url,
     html: '<main id="account">' + html + "</main>",
   });
-  p.w.eval(step);
   const controller = new p.w.AbortController();
   p.w.jobsBindLifecycle(controller.signal);
   p.w.JobsOperator.update({ mode: "person", epoch: "person-1" });
@@ -106,12 +97,19 @@ export async function accountPage(
     fire("click", node);
     node.click();
   };
+  let opened;
   const start = () =>
     p.w.workdayRunApplication({
       ctx,
       accountSettings: options.account || account,
       autofillSettings: { autoClickNextPage: autoNext },
-      setMessage: (phase) => p.phases.push(phase),
+      setMessage: (phase, meta) => {
+        p.phases.push(phase);
+        options.onChoice?.(meta?.signInChoice);
+      },
+      onMailOpened: (handler) => {
+        opened = handler;
+      },
       getProfile:
         options.getProfile || (() => assert.fail("no Profile on login")),
     });
@@ -136,6 +134,7 @@ export async function accountPage(
     show,
     select,
     humanClick,
+    mailOpened: () => opened?.(),
     start,
     run,
   };

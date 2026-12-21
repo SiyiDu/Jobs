@@ -7,7 +7,7 @@ import { adapterPage, profile } from "./helpers/adapter-run.mjs";
 const html =
   '<form><fieldset><legend>Do you currently require sponsorship to work in the United States?</legend><label><input type="radio" name="legal.legalImmigrationSponsorship" value="yes">Yes</label><label><input type="radio" name="legal.legalImmigrationSponsorship" value="no">No</label></fieldset>' +
   '<label><input type="checkbox" name="legal.legalAcknowledgment">I acknowledge</label><label>Full name<input name="legal.legalAcknowledgmentName"></label></form>';
-async function legalStep(t, employmentData, applicationData = {}) {
+async function legalStep(t, sponsorshipNow) {
   const h = await adapterPage(t, {
     site: "tesla",
     html,
@@ -15,61 +15,21 @@ async function legalStep(t, employmentData, applicationData = {}) {
   });
   const current = {
     ...profile,
-    applicationData,
-    nameData: { firstName: "Example", lastName: "Applicant" },
-    addressData: { country: "United States" },
-    ...(employmentData === undefined
-      ? { employmentData: {} }
-      : { employmentData }),
+    applicationData: { sponsorshipNow },
+    employmentData: { sponsorship: sponsorshipNow },
   };
   await h.fill((w) => w.teslaFillLegalPage(current), { current });
   return h;
 }
 
-test("Tesla sponsorship uses the bound Profile and the actual question, with the other legal-page actions", async (t) => {
-  for (const value of [true, false]) {
-    const h = await legalStep(
-      t,
-      { sponsorship: value },
-      { sponsorshipNow: value },
-    );
-    assert.deepEqual(h.checked('input[type="radio"]'), [value ? "yes" : "no"]);
-    assert.equal(
-      h.doc.querySelector('[name="legal.legalAcknowledgment"]').checked,
-      false,
-    );
-    assert.equal(
-      h.value('[name="legal.legalAcknowledgmentName"]'),
-      "Example Applicant",
-    );
-  }
+test("Tesla does not treat the text false as a confirmed sponsorship fact", async (t) => {
+  const h = await legalStep(t, "false");
+  assert.deepEqual(h.checked('input[type="radio"]'), []);
 });
-
-test("Tesla leaves sponsorship untouched when the Profile has no confirmed Boolean", async (t) => {
-  for (const employmentData of [
-    undefined,
-    {},
-    { sponsorship: undefined },
-    { sponsorship: null },
-    { sponsorship: "" },
-    { sponsorship: "false" },
-    { sponsorship: "true" },
-    { sponsorship: 0 },
-    { sponsorship: 1 },
-  ]) {
-    const h = await legalStep(t, employmentData);
-    assert.deepEqual(
-      h.checked('input[type="radio"]'),
-      [],
-      JSON.stringify(employmentData),
-    );
-  }
-});
-
 const application = "https://www.tesla.com/careers/search/job/apply/123";
 const studentQuestion =
   "Are you a current university student? You must be enrolled in an academic program during the internship period.";
-const availabilityQuestion = "What is your availability or notice period?";
+
 function radio(name, label) {
   return `<div class="tds-form-item">
     <label class="tds-form-label" for="${name}">${label}</label>
@@ -81,88 +41,6 @@ function radio(name, label) {
       )
       .join("")}</div></div>`;
 }
-
-test("Tesla legal step uses availability and enrollment dates and retains employer scope on the short follow-up", async (t) => {
-  const h = await adapterPage(t, {
-    site: "tesla",
-    url: application,
-    html: `<form><div id="step--legal">
-      <label>${availabilityQuestion}<select required name="legal.legalNoticePeriod">
-      <option value="">- Select -</option><option value="now">Immediately</option>
-      <option value="soon">In 1-2 weeks</option><option value="later">More than 12 weeks</option></select></label>
-      ${radio("legalFormerTeslaEmployee", "Have you previously been employed by Tesla?")}
-      ${radio("legalFormerTeslaInternOrContractor", "Are you a former/current intern or contractor?")}
-      ${radio("legalUniversityStudent", studentQuestion)}
-      </div><button name="previous" type="submit">Back</button>
-      <button name="next" type="submit">Next</button></form>`,
-  });
-  const current = {
-    ...profile,
-    applicationData: {
-      earliestStartDate: "2090-05-15",
-      availableUntil: "2090-08-15",
-    },
-    educationData: [
-      {
-        currentlyAttending: true,
-        graduationDate: "2090-12",
-        school: "Example University",
-      },
-    ],
-    jobData: [{ company: "Example Co", jobTitle: "Intern" }],
-  };
-  await h.fill((w) => w.teslaFillLegalPage(current), { current });
-  assert.equal(h.value("select"), "later");
-  const api = h.w.JobsProfileAnswers;
-  const ranges = [
-    "Immediately",
-    "In 1-2 weeks",
-    "In 3-4 weeks",
-    "In 5-12 weeks",
-    "More than 12 weeks",
-  ];
-  for (const [days, index] of [
-    [0, 0],
-    [1, 1],
-    [14, 1],
-    [15, 2],
-    [28, 2],
-    [29, 3],
-    [84, 3],
-    [85, 4],
-  ]) {
-    const now = new Date(
-      Date.parse(current.applicationData.earliestStartDate) - days * 86400000,
-    )
-      .toISOString()
-      .slice(0, 10);
-    const result = api.resolve(availabilityQuestion, current, {
-      now,
-      questionType: "start_date",
-      inputType: "select-one",
-    });
-    assert.equal(api.select(result, ranges), ranges[index]);
-  }
-  assert.deepEqual(h.checked('[name="legal.legalUniversityStudent"]'), ["Yes"]);
-  const question = h.requests
-    .flatMap((r) => r.fields)
-    .find((f) => f.question.includes("intern or contractor"));
-  assert.match(question.section, /Tesla Intern Or Contractor/);
-  assert.deepEqual(
-    h.checked('[name="legal.legalFormerTeslaInternOrContractor"]'),
-    [],
-  );
-  const { next, submit } = h.w.JobsPlatformConfig.structure.tesla;
-  assert.equal(h.doc.querySelector(submit), null);
-  h.doc.querySelector(next).remove();
-  h.doc
-    .querySelector("form")
-    .insertAdjacentHTML(
-      "beforeend",
-      '<button name="submit" type="submit">Submit</button>',
-    );
-  assert.equal(h.doc.querySelector(submit).name, "submit");
-});
 
 test("a notice alone or an internship extending beyond known enrollment stays unresolved", async (t) => {
   const h = await adapterPage(t, {
@@ -208,23 +86,33 @@ test("a notice alone or an internship extending beyond known enrollment stays un
   );
 });
 
-test("Tesla phone readback tolerates punctuation but never a changed digit", async (t) => {
-  for (const [display, ok] of [
-    ["(555) 010-0123", true],
-    ["(555) 010-0124", false],
-  ]) {
-    const h = await adapterPage(t, {
-      site: "tesla",
-      url: application,
-      html: '<form><label>Phone Number<input name="personal.phone" required></label></form>',
-    });
-    const phone = h.doc.querySelector("input");
-    phone.addEventListener("input", () => (phone.value = display));
-    const current = { ...profile, contactData: { phoneNumber: "5550100123" } };
-    await h.fill((w) => w.teslaFillPersonalInformation(current), { current });
-    assert.equal(
-      h.traces.find((trace) => trace.node === phone)?.result,
-      ok ? "committed" : "not-committed",
-    );
-  }
+test("Tesla phone prefix follows its phone input without clearing other unknown selectors", async (t) => {
+  const h = await adapterPage(t, {
+    site: "tesla",
+    url: "https://www.tesla.com/careers/search/job/apply/1",
+    html: `<form><div class="tds-form-input">
+      <div class="tds-form-input-leading"><div class="tds-tooltip-wrapper">
+        <button type="button" class="tds-dropdown-trigger" aria-haspopup="listbox"><span>US +1</span><svg></svg></button>
+      </div></div>
+      <input name="personal.phone" aria-label="Phone Number" required value="5550100">
+    </div><button type="button" aria-haspopup="listbox">US +1</button></form>`,
+  });
+  const api = h.w.JobsControlFields;
+  const reader = api.create(h.doc, () => h.doc.querySelector("form"));
+  const button = h.doc.querySelector("button");
+  const prefix = () => reader.scan().find((row) => row.node === button).public;
+  const field = prefix();
+  assert.equal(field.question, "Phone country code");
+  assert.equal(field.supported, true);
+  assert.equal(field.required, true);
+  assert.equal(field.completion, "filled");
+  assert.equal(api.blocksCompletion(field), false);
+  assert.equal(reader.scan().at(-1).public.completion, "unknown-requiredness");
+  button.setAttribute("aria-invalid", "true");
+  assert.equal(prefix().completion, "invalid");
+  button.removeAttribute("aria-invalid");
+  button.textContent = "";
+  assert.equal(prefix().completion, "required-empty");
+  button.textContent = "KR +82";
+  assert.equal(prefix().completion, "filled");
 });

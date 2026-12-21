@@ -1,78 +1,32 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { runSinglePage } from "../shared/single-page.js";
+import { profileFields } from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
-import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
-import {
-  jobsWaitForConfirmation,
-  jobsFindXPath,
-  jobsUploadResume,
-  jobsWaitForXPathNodes,
-} from "../shared/dom-controls.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
+import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 // The Dover form runs as one page pipeline: declared Profile facts, then the
 // rules, AI for remaining required answers, review and navigation.
-async function doverRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  ctx: context,
-}) {
-  jobsWaitForXPathNodes(JobsPlatformConfig.structure.dover.rootXPath).then(
-    async ([form]) => {
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [
-          `//div[contains(text(),'Apply')]/following-sibling::form//textarea[not(@aria-hidden='true')]`,
-          `ancestor::*[contains(@class, 'MuiBox-root')][1]`,
-        ],
-      ]);
-      await doverTrackApplication(
-        setMessage,
-        Boolean(autofillSettings.saveApplications),
-      );
-      await JobsAutomatic.advance({
-        root: form,
-        profile,
-        setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.dover.submit,
-        fill: () => doverFillApplication(profile),
-      });
-    },
-  );
+function doverRunApplication(options) {
+  return runSinglePage(options, {
+    manualControls: [
+      [
+        `//div[contains(text(),'Apply')]/following-sibling::form//textarea[not(@aria-hidden='true')]`,
+        `ancestor::*[contains(@class, 'MuiBox-root')][1]`,
+      ],
+    ],
+    track: (record) => doverTrackApplication(record, options.doverCompany),
+    fill: doverFillApplication,
+  });
 }
 async function doverFillApplication(profile) {
+  const person = profileFields(profile);
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `[name='firstName']`,
-      answer: profile.nameData.firstName,
-    },
-    {
-      name: "last-name",
-      find: `[name='lastName']`,
-      answer: profile.nameData.lastName,
-    },
-    {
-      name: "linkedin",
-      find: `[name='linkedinUrl']`,
-      answer: profile.websiteData.linkedin,
-    },
-    {
-      name: "email",
-      find: `[name='email']`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone",
-      find: `[name='phoneNumber']`,
-      answer: profile.contactData.phoneNumber,
-    },
+    person.firstName(`[name='firstName']`),
+    person.lastName(`[name='lastName']`),
+    person.linkedin(`[name='linkedinUrl']`),
+    person.email(`[name='email']`),
+    person.phone(`[name='phoneNumber']`),
   ]);
   profile.resumeData?.resumeBase64 &&
     jobsUploadResume(
@@ -81,7 +35,7 @@ async function doverFillApplication(profile) {
       true,
     );
 }
-async function doverTrackApplication(setMessage, record = true) {
+async function doverTrackApplication(record = true, company = "") {
   const titleUrl = location.href;
   const heading = jobsFindXPath(
       `//a[img]/../following-sibling::div[1]/div | //img/../following-sibling::div[1]/div`,
@@ -91,11 +45,14 @@ async function doverTrackApplication(setMessage, record = true) {
       jobsFindXPath(`//a[@href='https://dover.com']/following::a[1]`)
     );
   // The receipt names the job in its title once the page has rendered.
-  if (record)
+  if (record && !company)
     await JobsDOMWait.until(() => document.title.includes(` at `), {
       timeout: 2000,
     });
-  const companyName = document.title.split(` at `).pop()?.trim(),
+  const companyName =
+      company ||
+      document.title.match(/^Apply for .+ at (.+)$/i)?.[1]?.trim() ||
+      "",
     jobTitle = heading?.textContent || ``;
   let companyLink = ``;
   if (logo?.href) companyLink = logo.href;
@@ -109,15 +66,11 @@ async function doverTrackApplication(setMessage, record = true) {
     )?.[1] || ``;
   void jobsReportJobTitle(jobTitle, titleUrl);
   if (!record) return;
-  jobsWaitForConfirmation("dover").then(() => {
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyLink,
-      companyName,
-    });
-    setMessage(null);
+  jobsWatchConfirmation("dover", {
+    jobTitle,
+    jobLink,
+    companyLink,
+    companyName,
   });
 }
 export { doverRunApplication, doverFillApplication, doverTrackApplication };

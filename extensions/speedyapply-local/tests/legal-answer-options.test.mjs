@@ -1,25 +1,8 @@
 import { typedAnswer } from "./helpers/typed-answer.mjs";
 // Raw questions exercise shared recognition, fact reading and option selection.
-import { readModule, readTestModule } from "./helpers/module-source.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import vm from "node:vm";
-
-const c = vm.createContext({});
-vm.runInContext(
-  (await Promise.all(
-    ["option-match", "profile-answers"].map((n) =>
-      readModule(
-        new URL("../src/custom/" + n + ".js", import.meta.url),
-        "utf8",
-      ),
-    ),
-  ).then((parts) => parts.join("\n"))) +
-    "\n" +
-    (await readTestModule("src/custom/answer-resolver.js")),
-  c,
-);
+import { JobsProfileAnswers as api } from "../src/custom/profile-answers.js";
 const old = {
   addressData: { country: "United States" },
   employmentData: { eligibilityUS: true, sponsorship: true },
@@ -35,10 +18,7 @@ const versions = [
   ],
 ];
 const resolve = (question, options, profile) => ({
-  answer: c.JobsProfileAnswers.select(
-    typedAnswer(c.JobsProfileAnswers, question, profile, { options }),
-    options,
-  ),
+  answer: api.select(typedAnswer(api, question, profile, { options }), options),
 });
 
 for (const [version, profile] of versions) {
@@ -121,5 +101,51 @@ test("typed answers: timed sponsorship options still distinguish now, future and
     resolve("Do you currently require sponsorship?", [now, "No"], old).answer,
     null,
     "untimed legacy facts cannot answer a now-only question",
+  );
+});
+
+const decideTyped = (question, veteran, options) => {
+  const row = typedAnswer(
+    api,
+    question,
+    { employmentData: { veteran } },
+    { options },
+  );
+  return { ...row, answer: api.select(row, options) };
+};
+const answer = (veteran, options) =>
+  decideTyped("Veteran status", veteran, options);
+
+test("typed answers: ordinary veteran aliases never establish protected veteran status from singular or plural option text", () => {
+  for (const protectedLabel of [
+    "I am a protected veteran",
+    "I identify as a protected veteran",
+    "I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF PROTECTED VETERAN",
+    "I identify as one or more of the classifications of protected veterans listed above",
+  ]) {
+    const result = answer(true, [
+      "I am a veteran",
+      protectedLabel,
+      "I am not a protected veteran",
+      "Prefer not to say",
+    ]);
+    assert.equal(result.answer, null);
+    assert.equal(result.reason, "protected_veteran_status_unconfirmed");
+    assert.equal(
+      answer(false, [
+        protectedLabel,
+        "I am not a protected veteran",
+        "Prefer not to say",
+      ]).answer,
+      "I am not a protected veteran",
+    );
+  }
+  assert.equal(
+    answer(true, [
+      "I am a veteran",
+      "I identify as one or more classifications of protected veterans",
+      "Prefer not to say",
+    ]).answer,
+    null,
   );
 });

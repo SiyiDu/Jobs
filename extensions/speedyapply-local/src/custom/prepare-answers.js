@@ -8,6 +8,33 @@ import { stableStringify } from "./stable-value.js";
 
 const choicesKey = (options) =>
   stableStringify(options.map(({ label }) => label).sort());
+
+function optionsBecameAvailable(row, previousShape) {
+  if (!row.public.options?.length) return false;
+  // Controls can report either no options property or an empty list while
+  // closed. Keep the known fact when that is the only difference.
+  return [undefined, []].some(
+    (options) =>
+      shape({ ...row, public: { ...row.public, options } }) === previousShape,
+  );
+}
+
+export function bindKnownAnswer(field, row, hint) {
+  const value = hint?.matchValue;
+  if (!value || !field.options.length || !isChoiceType(field.type)) return;
+  if (hint.shape !== shape(row) && !optionsBecameAvailable(row, hint.shape))
+    return;
+  const values = [value].flat();
+  if (
+    !values.length ||
+    values.length > 500 ||
+    !values.every((v) => typeof v === "string" && v.trim() && v.length <= 500)
+  )
+    return;
+  if (field.type === "select-multiple") field.matchValue = values;
+  else if (values.length === 1) field.matchValue = values[0];
+}
+
 // A search can replace its candidates while writing the model's chosen label.
 // Re-answer that new list in the next batch; never replay an unchanged failed click.
 export function handleAnswerWriteFailure(
@@ -59,13 +86,28 @@ export function handleAnswerWriteFailure(
 // Capture a bounded batch from current controls, after reading exact choices.
 export async function prepareAnswerBatch(
   candidates,
-  { book, reader, binding, operation, current, assertCurrent, leave, note },
+  {
+    book,
+    reader,
+    binding,
+    operation,
+    current,
+    assertCurrent,
+    menu,
+    leave: handOff,
+    note,
+  },
 ) {
+  // Explicit handoffs (including files without a review card) are terminal.
+  const leave = (row, reason, options = {}) => {
+    book.entry(row).aiTried = true;
+    handOff(row, reason, options);
+  };
   let submitted = [];
   for (let row of candidates) {
+    if (menu?.release) break;
     const record = book.entry(row),
       observedChoices = record.choiceRetry === shape(row);
-    record.aiTried = true;
     record.choiceRetry = null;
     // A decided value that is gone again is the person's to check.
     if (book.peek(row.node).state === "decided") {
@@ -94,11 +136,17 @@ export async function prepareAnswerBatch(
     ) {
       await binding();
       options = await operation.write(() =>
-        reader.readOptions(row, current, book.peek(row.node)?.hint || {}),
+        reader.readOptions(row, current, {
+          ...book.peek(row.node)?.hint,
+          menu,
+        }),
       );
-      row = reader.scan().find((item) => item.node === row.node);
+      // Finish the blocking choice alone. Earlier rows remain eligible.
+      if (menu?.release) submitted = [];
+      const node = row.node;
+      row = reader.scan().find((item) => item.node === node);
       if (!row || row.public.filled) {
-        note("auto_answer_obsolete", row?.node, "options_changed");
+        note("auto_answer_obsolete", node, "options_changed");
         continue;
       }
     }
@@ -125,10 +173,6 @@ export async function prepareAnswerBatch(
       leave(row, "No exact options");
       continue;
     }
-    if (isChoiceType(row.public.type)) {
-      record.choiceAttempts ||= new Set();
-      record.choiceAttempts.add(choicesKey(options));
-    }
     const field = {
       fieldId: row.public.id,
       question: row.public.question,
@@ -142,17 +186,7 @@ export async function prepareAnswerBatch(
       description: "",
       ...answerContextForRow(row),
     };
-    const matchValue = record.hint?.matchValue;
-    if (
-      matchValue &&
-      matchValue.length <= 500 &&
-      record.hint.shape === shape(row) &&
-      options.length >= 2 &&
-      options.length <= 60 &&
-      isChoiceType(field.type) &&
-      field.type !== "select-multiple"
-    )
-      Object.assign(field, { matchValue });
+    bindKnownAnswer(field, row, record.hint);
     const documentDraft = isDraftField(row);
     const request = documentDraft ? documentField(row, field) : field;
     // A long upload caption plus its instructions must not invalidate the batch.
@@ -171,15 +205,23 @@ export async function prepareAnswerBatch(
   submitted = submitted.filter((item) => {
     const row = fresh.find((candidate) => candidate.node === item.row.node);
     if (row && !row.public.filled && shape(row) === item.shape) return true;
-    if (row && !row.public.filled) book.entry(row).aiTried = false;
     note(
       "auto_answer_obsolete",
-      row?.node,
+      item.row.node,
       row?.public.filled ? "already_filled" : "control_changed",
     );
     return false;
   });
-  for (const item of submitted.slice(30)) book.entry(item.row).aiTried = false;
+  // A menu can temporarily hide unrelated controls. Only count questions
+  // that survived both rescans and fit in this batch.
   submitted = submitted.slice(0, 30);
+  for (const { row, field } of submitted) {
+    const record = book.entry(row);
+    record.aiTried = true;
+    if (isChoiceType(row.public.type)) {
+      record.choiceAttempts ||= new Set();
+      record.choiceAttempts.add(choicesKey(field.options));
+    }
+  }
   return submitted;
 }

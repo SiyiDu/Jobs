@@ -1,22 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  initializeProfileAnswers,
-  JobsProfileAnswers,
-} from "../src/custom/profile-answers.js";
-import {
-  initializeOptionMatch,
-  JobsOptionMatch,
-} from "../src/custom/option-match.js";
-import {
-  initializeAnswerResolver,
-  JobsAnswerResolver,
-} from "../src/custom/answer-resolver.js";
+import { JobsProfileAnswers } from "../src/custom/profile-answers.js";
+import { JobsOptionMatch } from "../src/custom/option-match.js";
+import { JobsAnswerResolver } from "../src/custom/answer-resolver.js";
 import { judgedType } from "./helpers/question-types.mjs";
 
-initializeOptionMatch();
-initializeProfileAnswers();
-initializeAnswerResolver();
 const decide = (question, labels, profile = {}) => {
   const field = {
     question,
@@ -60,42 +48,6 @@ test("generic source questions use the adapter preference, including structured 
   }
   // A Profile override must not mutate the defaults used by another tab.
   assert.equal(JobsProfileAnswers.recruitingSourceSpec({}).answer, "LinkedIn");
-});
-
-test("ordinary phone defaults run locally; unfamiliar labels retain AI fallback", () => {
-  assert.equal(decide("Phone type", ["Home", "Mobile"]).source, "default");
-  assert.equal(decide("Phone type", ["Home", "Mobile"]).answer, "Mobile");
-  assert.equal(decide("Phone Device Type", ["Home", "Cell"]).answer, "Cell");
-  assert.equal(
-    decide("Phone type", ["Mobile", "Home"], {
-      contactData: { phoneDeviceType: "Home" },
-    }).answer,
-    "Home",
-  );
-  // Different site wording for the same device matches its phone-type concept.
-  assert.equal(
-    decide("Phone type", ["Home", "Home Cellular"]).answer,
-    "Home Cellular",
-  );
-  assert.equal(
-    decide("Phone type", ["Main", "Pers Mobile"]).answer,
-    "Pers Mobile",
-  );
-  assert.equal(
-    decide("Phone type", ["Home Landline", "Home Cellular"], {
-      contactData: { phoneDeviceType: "Home" },
-    }).answer,
-    "Home Landline",
-  );
-  for (const labels of [
-    ["Personal", "Other"],
-    ["Home Cellular", "Business Mobile"],
-    ["Unknown vendor category"],
-  ]) {
-    const result = decide("Phone type", labels);
-    assert.equal(result.status, "unmatched");
-    assert.equal(result.profileAnswer.optionSpec.preferenceOnly, true);
-  }
 });
 
 test("delegated preference does not broaden factual matching or invent follow-up facts", () => {

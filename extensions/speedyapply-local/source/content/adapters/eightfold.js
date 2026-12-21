@@ -1,13 +1,23 @@
+import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import {
+  profileFields,
+  addressFields,
+  disclosureFields,
+  consentField,
+  signatureField,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { controlVisibility } from "../../../src/custom/control-visibility.js";
 import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+  eightfoldAuthEmail,
+  eightfoldVisibleAuth,
+} from "../../../src/custom/eightfold-site.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
   jobsIgnoredKeywordXPathPredicate,
   jobsKeywordXPathPredicate,
@@ -15,28 +25,27 @@ import {
 } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
   jobsClick,
   jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitAndClick,
   jobsWaitForXPathNodes,
+  jobsWaitForXPathRemoval,
   jobsWatchCssPresence,
 } from "../shared/dom-controls.js";
 import { jobsAccountStep } from "../shared/application-steps.js";
-import { jobsFormatFullName } from "../shared/profile-format.js";
 // A question's text box, found by its label's keywords.
 function eightfoldTextByLabel(keywords, ignore = []) {
   const label = `//div[(contains(@class, 'body-question-label') or contains(@class, 'apply-question-label-container')) and ${jobsKeywordXPathPredicate({ keywords, appearances: 1 })} ${jobsIgnoredKeywordXPathPredicate({ ignore })}]`;
   return `${label}/following-sibling::div//*[self::textarea or (self::input and not(@type="file") and not(@role="combobox")) and not(ancestor::*[contains(@class, 'select-module') or contains(@class, 'checkBoxGroup') or @role='radiogroup'])]`;
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function eightfoldFillAlternateApplication(profile) {
+  const person = profileFields(profile);
+  const disclose = disclosureFields(profile.employmentData);
   const lower = jobsLowercaseXPath(`@data-test-id`),
-    answers = JobsProfileAnswers,
     name = profile.nameData,
-    address = profile.addressData;
+    geo = addressFields(profile.addressData);
   const combobox = (test) => `//div[${test}]//input[@role='combobox']`,
     input = (id) => `//input[contains(@data-test-id, '${id}')]`;
   const eeo = (field) =>
@@ -44,83 +53,53 @@ async function eightfoldFillAlternateApplication(profile) {
       `contains(${lower}, '${field}') and not(contains(${lower}, 'transgender'))`,
     );
   await JobsFormPipeline.bind([
-    { name: "first-name", find: input(`firstname`), answer: name.firstName },
-    { name: "last-name", find: input(`lastname`), answer: name.lastName },
-    { name: "email", find: input(`email`), answer: profile.contactData.email },
-    {
-      name: "phone-country",
-      find: combobox(`contains(${lower}, 'phone-country')`),
-      answer: answers.countrySpec(address.country),
-    },
-    {
-      name: "phone",
-      find: input(`phone`),
-      answer: profile.contactData.phoneNumber,
-    },
+    person.firstName(input(`firstname`)),
+    person.lastName(input(`lastname`)),
+    person.email(input(`email`)),
+    person.phoneCountry(combobox(`contains(${lower}, 'phone-country')`)),
+    person.phone(input(`phone`)),
     // The state list is loaded for the chosen country.
-    {
-      name: "country",
-      find: combobox(
+    geo.country(
+      combobox(
         `contains(${lower}, 'country') and not(contains(${lower}, 'phone'))`,
       ),
-      answer: answers.countrySpec(address.country),
-      after: (node, canProceed) =>
-        JobsFormPipeline.settled(node.closest(`form`) || document.body, {
-          canProceed,
-        }),
-    },
-    {
-      name: "state",
-      find: combobox(`contains(${lower}, 'state')`),
-      answer: answers.regionSpec(address.state, address.country),
-    },
-    { name: "city", find: input(`city`), answer: address.city },
+      {
+        after: (node, canProceed) =>
+          JobsFormPipeline.settled(node.closest(`form`) || document.body, {
+            canProceed,
+          }),
+      },
+    ),
+    geo.state(combobox(`contains(${lower}, 'state')`)),
+    geo.city(input(`city`)),
     {
       name: "preferred-name",
       find: input(`preferredName`),
       answer: name.preferredName && name.preferredFirstName,
     },
-    { name: "address", find: input(`address`), answer: address.line1 },
-    { name: "address2", find: input(`address2`), answer: address.line2 },
-    { name: "zip", find: input(`zip`), answer: address.postalCode },
-    {
-      name: "portfolio",
-      find: input(`portfolio`),
-      answer: profile.websiteData.personal,
-    },
-    {
-      name: "disability",
-      find: eeo(`disability`),
-      answer: answers.eeoSpec(`disability`, profile.employmentData),
-    },
-    {
-      name: "gender",
-      find: eeo(`gender`),
-      answer: answers.eeoSpec(`gender`, profile.employmentData),
-    },
-    {
-      name: "ethnicity",
-      find: eeo(`ethnicity`),
-      answer: answers.eeoSpec(`ethnicity`, profile.employmentData),
-    },
-    {
-      name: "consent",
-      find: `//input[@type='checkbox' and contains(${jobsLowercaseXPath(`@id`)}, 'consent')]`,
-      topic: "consent",
-    },
-    {
-      name: "agree",
-      find: `//input[@type='checkbox' and contains(${jobsLowercaseXPath(`@id`)}, 'agree') and not(contains(${jobsLowercaseXPath(`@id`)}, 'consent'))]`,
-      topic: "consent",
-    },
-    {
-      name: "signature",
-      find: `//input[contains(${lower}, 'signature') and not(@type='checkbox')]`,
-      answer: jobsFormatFullName(name),
-    },
+    geo.address1(input(`address`), { name: "address" }),
+    geo.address2(input(`address2`)),
+    geo.postalCode(input(`zip`), { name: "zip" }),
+    person.website(input(`portfolio`), { name: "portfolio" }),
+    disclose("disability", eeo(`disability`)),
+    disclose("gender", eeo(`gender`)),
+    disclose("ethnicity", eeo(`ethnicity`)),
+    consentField(
+      "consent",
+      `//input[@type='checkbox' and contains(${jobsLowercaseXPath(`@id`)}, 'consent')]`,
+    ),
+    consentField(
+      "agree",
+      `//input[@type='checkbox' and contains(${jobsLowercaseXPath(`@id`)}, 'agree') and not(contains(${jobsLowercaseXPath(`@id`)}, 'consent'))]`,
+    ),
+    signatureField(
+      "signature",
+      `//input[contains(${lower}, 'signature') and not(@type='checkbox')]`,
+      name,
+    ),
   ]);
 }
-async function eightfoldTrackAlternateApplication(setMessage, record = true) {
+async function eightfoldTrackAlternateApplication(record = true) {
   const jobTitle =
     jobsFindXPath(`//div[contains(@class, 'jobCartPositionName')]`)
       ?.textContent || ``;
@@ -141,79 +120,38 @@ async function eightfoldTrackAlternateApplication(setMessage, record = true) {
     : jobLink.match(/^https?:\/\/[^/]+/)?.[0] || ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("eightfold").then(() => {
-    setMessage(null);
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyLink,
-      companyName,
-    });
+  jobsWatchConfirmation("eightfold", {
+    jobTitle,
+    jobLink,
+    companyLink,
+    companyName,
   });
 }
 async function eightfoldFillApplication(profile) {
-  const answers = JobsProfileAnswers,
-    address = profile.addressData,
+  const person = profileFields(profile);
+  const geo = addressFields(profile.addressData),
     testid = (id) => `input[data-testid='${id}']`;
   const labelled = (keyword) =>
     `//div[contains(@class, 'apply-question-label-container') and contains(${jobsLowercaseXPath(`.`)}, '${keyword}')]/following-sibling::div`;
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: testid(`common-text-input-first-name-input`),
-      answer: profile.nameData.firstName,
-    },
-    {
-      name: "last-name",
-      find: testid(`common-text-input-last-name-input`),
-      answer: profile.nameData.lastName,
-    },
-    {
-      name: "email",
-      find: testid(`common-text-input-postion-apply-input-email`),
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone",
-      find: testid(`common-text-input-phone-input`),
-      answer: profile.contactData.phoneNumber,
-    },
+    person.firstName(testid(`common-text-input-first-name-input`)),
+    person.lastName(testid(`common-text-input-last-name-input`)),
+    person.email(testid(`common-text-input-postion-apply-input-email`)),
+    person.phone(testid(`common-text-input-phone-input`)),
     // The state list is loaded for the chosen country.
-    {
-      name: "country",
-      find: `${labelled(`country`)}//input[@role='combobox']`,
-      answer: answers.countrySpec(address.country),
+    geo.country(`${labelled(`country`)}//input[@role='combobox']`, {
       after: (node, canProceed) =>
         JobsFormPipeline.settled(node.closest(`form`) || document.body, {
           canProceed,
         }),
-    },
-    {
-      name: "state",
-      find: `${labelled(`state`)}//input[not(@type='hidden')]`,
-      answer: answers.regionSpec(address.state, address.country),
-    },
-    {
-      name: "address",
-      find: eightfoldTextByLabel([`address`, `street`], [`email`]),
-      answer:
-        address.line1 &&
-        `${address.line1}${address.line2 ? `, ${address.line2}` : ``}`,
-    },
-    {
-      name: "city",
-      find: eightfoldTextByLabel([`city`]),
-      answer: address.city,
-    },
-    {
-      name: "postal-code",
-      find: eightfoldTextByLabel([`post`, `zip`]),
-      answer: address.postalCode,
-    },
+    }),
+    geo.state(`${labelled(`state`)}//input[not(@type='hidden')]`),
+    geo.street(eightfoldTextByLabel([`address`, `street`], [`email`])),
+    geo.city(eightfoldTextByLabel([`city`])),
+    geo.postalCode(eightfoldTextByLabel([`post`, `zip`])),
   ]);
 }
-async function eightfoldTrackApplication(setMessage, record = true) {
+async function eightfoldTrackApplication(record = true) {
   const jobTitle =
     document.querySelector(`.apply-position-title`)?.textContent || ``;
   const page = new URL(window.location.href),
@@ -223,57 +161,96 @@ async function eightfoldTrackApplication(setMessage, record = true) {
       : ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("eightfold").then(() => {
-    setMessage(null);
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyLink,
-    });
+  jobsWatchConfirmation("eightfold", {
+    jobTitle,
+    jobLink,
+    companyLink,
   });
 }
+// The privacy and resume dialogs reuse the same confirm button identifier.
+const privacyDialog = "//*[contains(@class,'privacyAgreementDialog-')]";
+function watchApplicationPrivacy(profile) {
+  if (!profile.applicationData?.defaultAnswers?.includes("terms")) return;
+  const confirm =
+    '[class*="privacyAgreementDialog-"] button[data-test-id="confirm-upload-resume"]:not(:disabled)';
+  jobsWatchCssPresence(confirm, ([button]) => {
+    if (!button.form && button.getClientRects().length) jobsClick(confirm);
+  });
+}
+
+function watchCandidateAuthentication(context, account, settings, report) {
+  const { visible } = controlVisibility(document);
+  let lastModal, lastEmail;
+  const inspect = () => {
+    const modal = eightfoldVisibleAuth(document);
+    const field = modal?.querySelector(eightfoldAuthEmail);
+    const email = field && visible(field) && !field.disabled ? field : null;
+    if (modal === lastModal && email === lastEmail) return;
+    const wasOpen = !!lastModal;
+    lastModal = modal;
+    lastEmail = email;
+    if (!modal) {
+      if (wasOpen) report(null);
+      return;
+    }
+    report("application-sign-in");
+    if (!email || !account?.accountEmail) return;
+    // Fill the current email control. Continue can lead to a password, a code
+    // or registration, so the visitor decides whether to press the button.
+    void jobsAccountStep({
+      ...accountCredentials(account),
+      credentialFields: eightfoldAuthEmail,
+      kind: "identify",
+      fill: (canProceed, onFields, writeOptions) =>
+        jobsFillAccount([accountFields(account).email(() => email)], {
+          canProceed,
+          onFields,
+          ...writeOptions,
+        }),
+      canProceed: () =>
+        eightfoldVisibleAuth(document) === modal &&
+        modal.querySelector(eightfoldAuthEmail) === email &&
+        visible(email) &&
+        !email.disabled,
+      settings,
+      report,
+      ctx: context,
+    });
+  };
+  const observer = new MutationObserver(inspect);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: [
+      "hidden",
+      "inert",
+      "aria-hidden",
+      "class",
+      "style",
+      "disabled",
+    ],
+  });
+  context.onInvalidated(() => observer.disconnect());
+  inspect();
+}
+
 // Each Eightfold form runs as one page pipeline: the resume first, declared
 // Profile facts, then the rules (the questions, disclosures and source), AI
 // for remaining required answers, review and navigation.
 async function eightfoldRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  accountSettings: accountSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
+  accountSettings,
   ctx: context,
 }) {
-  // The career site's own sign-in asks for the email first. What follows it
-  // (a password, or a new account's consent) is not declared, so the person
-  // presses Continue.
-  if (accountSettings?.accountEmail)
-    jobsWatchCssPresence(
-      "#candidate-auth-v2-modal #auth-entry-email-input",
-      () =>
-        jobsAccountStep({
-          email: accountSettings.accountEmail,
-          password: accountSettings.accountPassword,
-          version: accountSettings.accountVersion || 0,
-          credentialFields:
-            "#username,#password,#email,#auth-entry-email-input",
-          kind: "identify",
-          fill: (canProceed, onFields, writeOptions) =>
-            jobsFillAccount(
-              [
-                {
-                  find: "#auth-entry-email-input",
-                  value: accountSettings.accountEmail,
-                },
-              ],
-              { canProceed, onFields, ...writeOptions },
-            ),
-          settings: autofillSettings,
-          report: setMessage,
-          ctx: context,
-        }),
-      undefined,
-      () => setMessage(null),
-    );
+  watchCandidateAuthentication(
+    context,
+    accountSettings,
+    autofillSettings,
+    setMessage,
+  );
   const dropzone = `//div[contains(@class,'upload-resume-modal')]//div[@data-test-id='upload-resume-component-dropzone']`;
   jobsWaitForXPathNodes(dropzone).then(async () => {
     const profile = await getProfile();
@@ -283,7 +260,9 @@ async function eightfoldRunApplication({
       `//div[@data-test-id='upload-resume-component-dropzone']//input`,
       true,
     );
-    await jobsWaitAndClick(`button[data-test-id='confirm-upload-resume']`);
+    await jobsWaitAndClick(
+      `[class*='upload-resume-modal'] button[data-test-id='confirm-upload-resume']`,
+    );
   });
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.eightfold.rootXPath).then(
     async ([main]) => {
@@ -311,7 +290,6 @@ async function eightfoldRunApplication({
         ],
       ]);
       await eightfoldTrackApplication(
-        setMessage,
         Boolean(autofillSettings.saveApplications),
       );
       await JobsAutomatic.advance({
@@ -326,6 +304,9 @@ async function eightfoldRunApplication({
   jobsWaitForXPathNodes(JobsPlatformConfig.structure.eightfold.formXPath).then(
     async ([form]) => {
       const profile = await getProfile();
+      watchApplicationPrivacy(profile);
+      await jobsWaitForXPathRemoval(privacyDialog);
+      if (!form.isConnected) return;
       const resume = form.querySelector(
         'span[class*="upload-resume-dropzone"] input[type="file"]',
       );
@@ -353,8 +334,9 @@ async function eightfoldRunApplication({
       if (progress())
         await JobsDOMWait.until(() => !progress(), { timeout: 60000 });
       await JobsFormPipeline.settled(form);
+      await jobsWaitForXPathRemoval(privacyDialog);
+      if (!form.isConnected) return;
       await eightfoldTrackAlternateApplication(
-        setMessage,
         Boolean(autofillSettings.saveApplications),
       );
       await JobsAutomatic.advance({

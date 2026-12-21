@@ -1,18 +1,22 @@
-import { build } from "esbuild";
+import { fixtureSource } from "./fixture.mjs";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
-const code = (
-  await build({
-    stdin: {
-      contents:
-        'import "./src/custom/panel-background.js"; import "./src/custom/review-background.js"; import {initializeJobMatchRules} from "./src/custom/job-match-rules.js"; import {initializeJobMatch} from "./src/custom/job-match.js"; import {initializeSync} from "./src/custom/sync.js"; import {initializeAvailabilityRules} from "./src/custom/availability-rules.js"; import {initializeConsoleBackground} from "./src/custom/console-background.js"; initializeJobMatchRules(); initializeJobMatch(); initializeAvailabilityRules(); initializeSync(); initializeConsoleBackground();',
-      resolveDir: new URL("../../", import.meta.url).pathname,
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-  })
-).outputFiles[0].text;
+const code = await fixtureSource(
+  [
+    "panel-background",
+    "review-background",
+    "sync",
+    "console-background",
+    "auto-close-background",
+  ],
+  {
+    start: [
+      "initializeSync",
+      "initializeConsoleBackground",
+      "initializeAutoCloseBackground",
+    ],
+  },
+);
 export const event = () => {
   const handlers = new Set();
   return {
@@ -80,7 +84,11 @@ export function panelWorker({
     storage: {
       local: {
         get: async (key) =>
-          structuredClone(key === null ? local : { [key]: local[key] }),
+          structuredClone(
+            key === null
+              ? local
+              : Object.fromEntries([key].flat().map((k) => [k, local[k]])),
+          ),
         getKeys: async () => Object.keys(local),
         remove: async (keys) => {
           for (const key of [keys].flat()) delete local[key];

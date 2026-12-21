@@ -1,3 +1,13 @@
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
+import {
+  addressFields,
+  profileFields,
+  consentField,
+  historyFields,
+  disclosureFields,
+  signatureField,
+} from "../shared/profile-fields.js";
+import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { awaitUpload } from "../../../src/custom/upload-completion.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
@@ -12,7 +22,7 @@ import {
   jobsClick,
   jobsFindAllXPath,
   jobsFindXPath,
-  jobsStepNavigation,
+  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForCssNodes,
   jobsWaitForXPathNodes,
@@ -44,30 +54,37 @@ async function phenomOptionsLoaded(selectXPath) {
 // status, prior employment and the question steps), AI for remaining
 // required answers, review and navigation. The review step submits.
 async function phenomRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
-  const run = async (fill) => {
+  const run = async (fill, reviewNodes) => {
     const profile = await getProfile();
     await JobsFormPipeline.settled(pageFacts.root() || document.body);
+    if (
+      reviewNodes &&
+      !reviewNodes.some(JobsControlFields.create(document).visible)
+    )
+      return;
+    const navigation = jobsFormNavigation(
+      "phenom",
+      pageFacts.root(),
+      autofillSettings,
+    );
     await JobsAutomatic.advance({
       profile,
       setMessage,
-      ...jobsStepNavigation(
-        autofillSettings,
-        JobsPlatformConfig.structure.phenom.next,
-        JobsPlatformConfig.structure.phenom.submit,
-      ),
+      ...navigation,
+      review: !!reviewNodes && navigation.stopBefore === "submit",
       fill: fill && ((canProceed) => fill(profile, canProceed)),
     });
   };
-  const step = (names, fill) => {
+  const step = (names, fill, review = false) => {
     for (const name of names)
       jobsWaitForXPathNodes(
         `//form//div[contains(${jobsLowercaseXPath(`@class`)}, '${name.toLowerCase()}')]`,
-      ).then(() => run(fill));
+      ).then((nodes) => run(fill, review ? nodes : null));
   };
   jobsWaitForCssNodes(JobsPlatformConfig.structure.phenom.submit).then(
     async () =>
@@ -112,9 +129,10 @@ async function phenomRunApplication({
     ],
     phenomFillDisclosuresAndAgreements,
   );
-  step([`applicationReview-step`, `summary-step`], null);
+  step([`applicationReview-step`, `summary-step`], null, true);
 }
 async function phenomFillPersonalInformation(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   if (profile.resumeData?.resumeBase64) {
     const input = /** @type {HTMLInputElement|null} */ (
       jobsFindXPath(
@@ -164,6 +182,7 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
   const name = profile.nameData,
     address = profile.addressData,
     answers = JobsProfileAnswers;
+  const geo = addressFields(address);
   const state = `//select[contains(@id, 'region') or contains(@id, 'state') or contains(@id, 'territory')]`,
     preferred = !!(
       name.preferredName &&
@@ -172,27 +191,15 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
     );
   await JobsFormPipeline.bind([
     // The state list is loaded for the chosen country.
-    {
-      name: "country",
-      find: `//select[contains(@id, 'country') and not(contains(@id, 'PhoneCode'))]`,
-      answer: answers.countrySpec(address.country),
-      after: () => address.state && phenomOptionsLoaded(state),
-    },
-    {
+    geo.country(
+      `//select[contains(@id, 'country') and not(contains(@id, 'PhoneCode'))]`,
+      { after: () => address.state && phenomOptionsLoaded(state) },
+    ),
+    person.phoneCountry(`//select[contains(@id, 'countryPhoneCode')]`, {
       name: "phone-code",
-      find: `//select[contains(@id, 'countryPhoneCode')]`,
-      answer: answers.countrySpec(address.country),
-    },
-    {
-      name: "first-name",
-      find: `//input[contains(@id, 'firstName')]`,
-      answer: name.firstName,
-    },
-    {
-      name: "last-name",
-      find: `//input[contains(@id, 'lastName')]`,
-      answer: name.lastName,
-    },
+    }),
+    person.firstName(`//input[contains(@id, 'firstName')]`),
+    person.lastName(`//input[contains(@id, 'lastName')]`),
     {
       name: "use-preferred-name",
       find: `//select[contains(@id, 'preferredName')]`,
@@ -213,56 +220,22 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
       find: `//input[contains(@id, 'preferredLastName')]`,
       answer: preferred && name.preferredLastName,
     },
-    {
-      name: "state",
-      find: state,
-      answer: answers.regionSpec(address.state, address.country),
-    },
-    {
-      name: "address1",
-      find: `//input[contains(@id, 'addressLine1') or @id='address']`,
-      answer: address.line1,
-    },
-    {
-      name: "address2",
-      find: `//input[contains(@id, 'addressLine2')]`,
-      answer: address.line2,
-    },
-    {
-      name: "city",
-      find: `//input[contains(@id, 'city')]`,
-      answer: address.city,
-    },
-    {
-      name: "postal-code",
-      find: `//input[contains(@id, 'postalCode') or contains(@id, 'zip')]`,
-      answer: address.postalCode,
-    },
-    {
-      name: "email",
-      find: `//input[contains(@id, 'email')]`,
-      answer: profile.contactData.email,
-    },
-    {
+    geo.state(state),
+    geo.address1(`//input[contains(@id, 'addressLine1') or @id='address']`),
+    geo.address2(`//input[contains(@id, 'addressLine2')]`),
+    geo.city(`//input[contains(@id, 'city')]`),
+    geo.postalCode(
+      `//input[contains(@id, 'postalCode') or contains(@id, 'zip')]`,
+    ),
+    person.email(`//input[contains(@id, 'email')]`),
+    person.phoneType(`//select[contains(@id, 'deviceType')]`, {
       name: "device-type",
-      find: `//select[contains(@id, 'deviceType')]`,
-      answer: answers.phoneTypeSpec(profile.contactData.phoneDeviceType),
-    },
-    {
-      name: "phone",
-      find: `//input[contains(@id, 'phoneNumber')]`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "source",
-      find: `//select[contains(@id, 'source') or contains(@id, 'applicantSource')]`,
-      answer: answers.recruitingSourceSpec(profile),
-    },
-    {
-      name: "linkedin",
-      find: `//input[contains(@id, 'linkedIn')]`,
-      answer: profile.websiteData.linkedin,
-    },
+    }),
+    person.phone(`//input[contains(@id, 'phoneNumber')]`),
+    person.source(
+      `//select[contains(@id, 'source') or contains(@id, 'applicantSource')]`,
+    ),
+    person.linkedin(`//input[contains(@id, 'linkedIn')]`),
     ...[
       `emailAgreement`,
       `smsOptIn`,
@@ -270,47 +243,36 @@ async function phenomFillPersonalInformation(profile, canProceed = () => true) {
       `noticeAgreement`,
       `privacy`,
       `notice`,
-    ].map((id) => ({
-      name: id,
-      find: `//input[contains(${jobsLowercaseXPath(`@id`)}, '${id.toLowerCase()}')]`,
-      topic: "consent",
-    })),
+    ].map((id) =>
+      consentField(
+        id,
+        `//input[contains(${jobsLowercaseXPath(`@id`)}, '${id.toLowerCase()}')]`,
+      ),
+    ),
   ]);
 }
 async function phenomFillExperiencePage(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   await section(`employment`, () =>
     phenomAddEntries(
       `experienceData`,
       profile.jobData,
-      (entry, item) => [
-        {
-          name: "title",
-          find: `${item}//input[contains(@id, 'title')]`,
-          answer: entry.jobTitle,
-        },
-        {
-          name: "company",
-          find: `${item}//input[contains(@id, 'companyName')]`,
-          answer: entry.company,
-        },
-        {
-          name: "location",
-          find: `${item}//input[contains(@id, 'location')]`,
-          answer: entry.location,
-        },
-        {
-          name: "description",
-          find: `${item}//textarea[contains(${jobsLowercaseXPath(`@id`)}, 'description')]`,
-          answer: entry.description,
-        },
-        {
-          name: "current",
-          find: `${item}//input[contains(@id, 'currentlyWorkHere')]`,
-          checked: entry.currentlyWorkHere === true ? true : undefined,
-        },
-      ],
+      (entry, item) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.title(`${item}//input[contains(@id, 'title')]`),
+          recordFields.company(`${item}//input[contains(@id, 'companyName')]`),
+          recordFields.location(`${item}//input[contains(@id, 'location')]`),
+          recordFields.description(
+            `${item}//textarea[contains(${jobsLowercaseXPath(`@id`)}, 'description')]`,
+          ),
+          recordFields.current(
+            `${item}//input[contains(@id, 'currentlyWorkHere')]`,
+          ),
+        ];
+      },
       canProceed,
     ),
   );
@@ -318,41 +280,23 @@ async function phenomFillExperiencePage(profile, canProceed = () => true) {
     phenomAddEntries(
       `educationData`,
       profile.educationData,
-      async (entry, item) => {
-        // Options load late; then the shared rules pick one exact option.
-        await phenomOptionsLoaded(
-          `${item}//select[contains(@id, 'fieldOfStudy')]`,
-        );
-        await phenomOptionsLoaded(`${item}//select[contains(@id, 'degree')]`);
+      (entry, item) => {
+        const recordFields = historyFields(entry);
         return [
-          {
-            name: "school",
-            find: `${item}//input[contains(@id, 'Institution') or contains(@id, 'schoolName')]`,
-            answer: entry.school,
-          },
-          {
-            name: "gpa",
-            find: `${item}//input[contains(@id, 'gradeAverage') or contains(@id, 'overall')]`,
-            answer: entry.gpa,
-          },
-          {
-            name: "field-of-study",
-            find: `${item}//select[contains(@id, 'fieldOfStudy')]`,
-            answer: JobsProfileAnswers.literalSpec(
-              "known-answer",
-              entry.fieldOfStudy,
-            ),
-          },
-          {
+          recordFields.school(
+            `${item}//input[contains(@id, 'Institution') or contains(@id, 'schoolName')]`,
+          ),
+          recordFields.gpa(
+            `${item}//input[contains(@id, 'gradeAverage') or contains(@id, 'overall')]`,
+          ),
+          recordFields.majorOption(
+            `${item}//select[contains(@id, 'fieldOfStudy')]`,
+            { name: "field-of-study" },
+          ),
+          recordFields.major(`${item}//input[contains(@id, 'program')]`, {
             name: "program",
-            find: `${item}//input[contains(@id, 'program')]`,
-            answer: entry.fieldOfStudy,
-          },
-          {
-            name: "degree",
-            find: `${item}//select[contains(@id, 'degree')]`,
-            answer: JobsProfileAnswers.degreeSpec(entry),
-          },
+          }),
+          recordFields.degreeOption(`${item}//select[contains(@id, 'degree')]`),
         ];
       },
       canProceed,
@@ -367,11 +311,7 @@ async function phenomFillExperiencePage(profile, canProceed = () => true) {
       find: `//textarea[contains(@id, 'skills')] | //input[contains(@id, 'skills')]`,
       answer: profile.skillsData?.join(`, `),
     },
-    {
-      name: "linkedin",
-      find: `//input[contains(@label, 'LinkedIn')]`,
-      answer: profile.websiteData.linkedin,
-    },
+    person.linkedin(`//input[contains(@label, 'LinkedIn')]`),
   ]);
 }
 async function phenomFillPreferencesPage(profile, canProceed = () => true) {
@@ -382,6 +322,7 @@ async function phenomFillPreferencesPage(profile, canProceed = () => true) {
       `languageData`,
       profile.languageData,
       async (entry, item) => {
+        const recordFields = historyFields(entry);
         const language = `${item}//select[contains(@id, '.language')]`,
           lower = jobsLowercaseXPath(`@id`);
         await phenomOptionsLoaded(language);
@@ -402,14 +343,7 @@ async function phenomFillPreferencesPage(profile, canProceed = () => true) {
           ? JobsProfileAnswers.languageSpec(entry.proficiency)
           : null;
         return [
-          {
-            name: "language",
-            find: language,
-            answer: JobsProfileAnswers.literalSpec(
-              "known-answer",
-              entry.language,
-            ),
-          },
+          recordFields.language(language),
           {
             name: "native",
             find: `${item}//input[contains(@id, 'native')]`,
@@ -453,7 +387,29 @@ async function phenomAddEntries(
 ) {
   const section = `//fieldset[contains(@id, '${name}')]`,
     add = `${section}//button[contains(@id, 'add-${name}')]`;
-  if (!jobsFindXPath(section)) return;
+  const root = jobsFindXPath(section);
+  if (!root) return;
+  if (name === "experienceData" || name === "educationData") {
+    const path = `${section}//fieldset[contains(@id, '${name}') and contains(@id, '[')]`;
+    const item = (index) => `(${path})[${index + 1}]`;
+    const rows = () => jobsFindAllXPath(path);
+    return fillBoundHistoryRows({
+      entries,
+      rows,
+      root,
+      canProceed,
+      add: () => jobsClick(add, true),
+      bindings: (entry, index) => bindings(entry, item(index)),
+      prepare: async (row) => {
+        if (name !== "educationData") return;
+        for (const key of ["fieldOfStudy", "degree"]) {
+          const select = `${item(rows().indexOf(row))}//select[contains(@id, '${key}')]`;
+          if (row.isConnected && canProceed() && jobsFindXPath(select))
+            await phenomOptionsLoaded(select);
+        }
+      },
+    });
+  }
   for (
     let index = 0;
     index < entries.length && JobsPageActions.live(canProceed);
@@ -471,54 +427,36 @@ async function phenomAddEntries(
     await JobsFormPipeline.bind(await bindings(entries[index], item));
   }
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 async function phenomFillDisclosuresAndAgreements(profile) {
-  const eeo = JobsProfileAnswers.eeoSpec,
-    employment = profile.employmentData;
+  const disclose = disclosureFields(profile.employmentData);
   const both =
     jobsFindXPath(`//select[contains(@id, 'ethnicity')]`) &&
     jobsFindXPath(`//select[contains(@id, 'race')]`);
   await JobsFormPipeline.bind([
-    {
-      name: "disability",
-      find: `//select[contains(@id, 'disabilities')]`,
-      answer: eeo(`disability`, employment),
-    },
-    {
-      name: "gender",
-      find: `//select[contains(@id, 'gender')]`,
-      answer: eeo(`gender`, employment),
-    },
-    {
-      name: "hispanic",
-      find: `//select[contains(@id, 'hispanicOrLatino') or contains(@id, 'hispanicLatino')]`,
-      answer: eeo(`hispanic`, employment),
-    },
+    disclose("disability", `//select[contains(@id, 'disabilities')]`),
+    disclose("gender", `//select[contains(@id, 'gender')]`),
+    disclose(
+      "hispanic",
+      `//select[contains(@id, 'hispanicOrLatino') or contains(@id, 'hispanicLatino')]`,
+    ),
     ...(both
       ? [
-          {
+          disclose("hispanic", `//select[contains(@id, 'ethnicity')]`, {
             name: "ethnicity",
-            find: `//select[contains(@id, 'ethnicity')]`,
-            answer: eeo(`hispanic`, employment),
-          },
-          {
-            name: "race",
-            find: `//select[contains(@id, 'race')]`,
-            answer: eeo(`race`, employment),
-          },
+          }),
+          disclose("race", `//select[contains(@id, 'race')]`),
         ]
       : [
-          {
-            name: "ethnicity",
-            find: `//select[contains(@id, 'race') or contains(@id, 'ethnicity')]`,
-            answer: eeo(`ethnicity`, employment),
-          },
+          disclose(
+            "ethnicity",
+            `//select[contains(@id, 'race') or contains(@id, 'ethnicity')]`,
+          ),
         ]),
-    {
-      name: "esignature",
-      find: `//input[contains(@id, 'esignatureName')]`,
-      answer: profile.nameData.firstName + ` ` + profile.nameData.lastName,
-    },
+    signatureField(
+      "esignature",
+      `//input[contains(@id, 'esignatureName')]`,
+      profile.nameData,
+    ),
     ...[
       `app_Declaration`,
       `agreementCheck`,
@@ -527,16 +465,14 @@ async function phenomFillDisclosuresAndAgreements(profile) {
       `arbitrationAgree`,
       `signature`,
       `acceptAgreement`,
-    ].map((id) => ({
-      name: id,
-      find: `//input[contains(@id, '${id}') and @type='checkbox']`,
-      topic: "consent",
-    })),
-    {
-      name: "disability-choice",
-      find: `//input[contains(${jobsLowercaseXPath(`@id`)}, 'disability') and (@type='radio' or @type='checkbox')]`,
-      answer: eeo(`disability`, employment),
-    },
+    ].map((id) =>
+      consentField(id, `//input[contains(@id, '${id}') and @type='checkbox']`),
+    ),
+    disclose(
+      "disability",
+      `//input[contains(${jobsLowercaseXPath(`@id`)}, 'disability') and (@type='radio' or @type='checkbox')]`,
+      { name: "disability-choice" },
+    ),
   ]);
 }
 async function phenomTrackApplication(record = true) {

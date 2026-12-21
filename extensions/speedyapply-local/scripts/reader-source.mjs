@@ -4,16 +4,11 @@ const directory = new URL("../src/custom/", import.meta.url);
 // Only inert readers/components are loaded. No ATS route, network bridge,
 // submission flow, AI request or page runtime is executed offline.
 const entry = `
-import { initializePageActions } from "./page-actions.js";
-import { initializeDomWait } from "./dom-wait.js";
-import { initializeOptionMatch } from "./option-match.js";
-import { JobsProfileAnswers,initializeProfileAnswers } from "./profile-answers.js";
-import { JobsControlFields, JobsPlatformConfig, initializeReaders } from "./readers.js";
-initializePageActions();
-initializeDomWait();
-initializeOptionMatch();
-initializeProfileAnswers();
-initializeReaders();
+import { JobsProfileAnswers } from "./profile-answers.js";
+import { JobsControlFields, observeFormControls } from "./control-fields.js";
+import { JobsPlatformConfig } from "./platform-config.js";
+
+observeFormControls(document);
 Object.assign(globalThis,{ JobsControlFields, JobsPlatformConfig, JobsProfileAnswers });
 `;
 const bundle = await build({

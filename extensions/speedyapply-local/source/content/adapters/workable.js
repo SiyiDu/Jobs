@@ -1,74 +1,77 @@
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
+import { profileFields, historyFields } from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
+import { jobsWatchSteps } from "../shared/step-watcher.js";
+import { fillHistoryEditors } from "../shared/history-editor.js";
+import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
+import { JobsTextDateControls } from "../../../src/custom/text-date-controls.js";
+import { educationHistory } from "../../../src/custom/education-history.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { JobsDiagnostics } from "../../../src/custom/diagnostics.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
-  jobsClick,
-  jobsUploadResume,
-  jobsWatchXPathPresence,
+  jobsEnsureResume,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 // Each Workable form runs as one page pipeline: declared Profile facts and
 // history sections, then the rules, AI for remaining required answers,
 // review and navigation.
 async function workableRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
-  jobsWatchXPathPresence(
-    JobsPlatformConfig.structure.workable.rootXPath,
-    async (form) => {
+  const posting = location.pathname;
+  let tracking = false;
+  jobsWatchSteps(
+    "workable",
+    async (form, live) => {
+      const current = () => live() && location.pathname === posting;
+      if (!current()) return;
       const profile = await getProfile();
+      if (!current()) return;
       await jobsMountManualAnswerControls(context, [
         [`//form[@data-ui='application-form']//textarea`, `ancestor::label[1]`],
       ]);
-      await workableTrackApplication(
-        Boolean(autofillSettings.saveApplications),
-      );
+      if (!current()) return;
+      if (!tracking) {
+        tracking = true;
+        await workableTrackApplication(
+          Boolean(autofillSettings.saveApplications),
+        );
+      }
+      if (!current()) return;
       await JobsAutomatic.advance({
         root: form,
         profile,
         setMessage,
-        ...navigationStep(autofillSettings, "submit"),
-        selector: JobsPlatformConfig.structure.workable.submit,
-        fill: (current) => workableFillApplication(profile, current),
+        canProceed: current,
+        ...jobsFormNavigation("workable", form, autofillSettings, "submit"),
+        fill: (go) => workableFillApplication(profile, go, form),
       });
     },
-    () => setMessage(null),
+    context,
+    (error) => reportFailure(setMessage, error),
   );
 }
-async function workableFillApplication(profile, canProceed = () => true) {
+async function workableFillApplication(
+  profile,
+  canProceed = () => true,
+  root = document,
+) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const address = profile.addressData;
   await section(`contact`, () =>
     JobsFormPipeline.bind([
-      {
-        name: "first-name",
-        find: `#firstname`,
-        answer: profile.nameData.firstName,
-      },
-      {
-        name: "last-name",
-        find: `#lastname`,
-        answer: profile.nameData.lastName,
-      },
-      { name: "email", find: `#email`, answer: profile.contactData.email },
-      {
-        name: "phone",
-        find: `[name='phone']`,
-        answer: profile.contactData.phoneNumber,
-      },
+      person.firstName(`#firstname`),
+      person.lastName(`#lastname`),
+      person.email(`#email`),
+      person.phone(`[name='phone']`),
       {
         name: "address",
         find: `#address`,
@@ -76,64 +79,117 @@ async function workableFillApplication(profile, canProceed = () => true) {
       },
     ]),
   );
+  // An unsaved optional history editor blocks navigation, not the independent
+  // resume picker. Keep the editor hold even when the upload succeeds.
+  const history = await workableFillHistory(profile, canProceed, root, section);
+  if (profile.resumeData?.resumeBase64 && JobsPageActions.live(canProceed)) {
+    const findPicker = () => root.querySelector(`input[data-ui='resume']`);
+    const picker = findPicker();
+    const pickerScope = picker?.parentElement;
+    const attachment = await jobsEnsureResume(
+      profile.resumeData,
+      picker,
+      canProceed,
+      (visible) =>
+        workableResumeName(findPicker()?.parentElement ?? pickerScope, visible),
+    );
+    return history || attachment;
+  }
+  return history;
+}
+function workableResumeName(scope, visible) {
+  // Workable splits the displayed name for truncation. Its preview and delete
+  // controls expose the full filename in the same attachment group.
+  if (!scope) return null;
+  for (const preview of scope.querySelectorAll(
+    'a[href][aria-label^="view "]',
+  )) {
+    if (!visible(preview)) continue;
+    const name = preview
+      .getAttribute("aria-label")
+      .slice("view ".length)
+      .trim();
+    const group = preview.closest('[role="group"]');
+    if (!name || !group || !scope.contains(group)) continue;
+    const remove = [
+      ...group.querySelectorAll('button[aria-label^="delete "]'),
+    ].find(
+      (button) =>
+        button.getAttribute("aria-label").slice("delete ".length).trim() ===
+          name && visible(button),
+    );
+    if (remove) return name;
+  }
+  return null;
+}
+async function workableFillHistory(profile, canProceed, root, section) {
   const education = await section(`education`, () =>
     workableAddEntries(
       `education`,
       profile.educationData,
-      (entry) => [
-        { name: "school", find: `#school`, answer: entry.school },
-        {
-          name: "field-of-study",
-          find: `#field_of_study`,
-          answer: entry.fieldOfStudy,
-        },
-        { name: "degree", find: `#degree`, answer: entry.degree },
-        {
-          name: "start-date",
-          find: `input[name='start_date']`,
-          answer: entry.startDate && workableFormatMonth(entry.startDate),
-        },
-        {
-          name: "end-date",
-          find: `input[name='end_date']`,
-          answer: entry.endDate && workableFormatMonth(entry.endDate),
-        },
-      ],
+      (entry) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.school(`#school`),
+          recordFields.major(`#field_of_study`, { name: "field-of-study" }),
+          recordFields.degree(`#degree`),
+          {
+            name: "start-date",
+            find: `input[name='start_date']`,
+            answer: entry.startDate && workableFormatMonth(entry.startDate),
+          },
+          {
+            name: "end-date",
+            find: `input[name='end_date']`,
+            // Workable caps attendance at this month. A projected graduation
+            // is not the end of an ongoing enrollment.
+            answer: educationHistory(entry).attendanceEnd?.slice(0, 7),
+          },
+        ];
+      },
       canProceed,
+      root,
     ),
   );
-  if (education?.hold) return education;
+  if (education === null || education?.hold)
+    return (
+      education || { hold: "education entry was not saved", manualReview: true }
+    );
   const experience = await section(`experience`, () =>
     workableAddEntries(
       `experience`,
       profile.jobData,
-      (entry) => [
-        { name: "title", find: `#title`, answer: entry.jobTitle },
-        { name: "company", find: `#company`, answer: entry.company },
-        { name: "location", find: `#location`, answer: entry.location },
-        { name: "summary", find: `#summary`, answer: entry.description },
-        {
-          name: "start-date",
-          find: `input[name='start_date']`,
-          answer: entry.startDate && workableFormatMonth(entry.startDate),
-        },
-        {
-          name: "end-date",
-          find: `input[name='end_date']`,
-          answer: entry.endDate && workableFormatMonth(entry.endDate),
-        },
-        {
-          name: "current",
-          find: `input[name='current']`,
-          checked: entry.currentlyWorkHere === true ? true : undefined,
-        },
-      ],
+      (entry) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.title(`#title`),
+          recordFields.company(`#company`),
+          recordFields.location(`#location`),
+          recordFields.description(`#summary`, { name: "summary" }),
+          {
+            name: "start-date",
+            find: `input[name='start_date']`,
+            answer: entry.startDate && workableFormatMonth(entry.startDate),
+          },
+          {
+            name: "end-date",
+            find: `input[name='end_date']`,
+            answer: entry.endDate && workableFormatMonth(entry.endDate),
+          },
+          recordFields.current(`input[name='current']`),
+        ];
+      },
       canProceed,
+      root,
     ),
   );
-  if (experience?.hold) return experience;
-  profile.resumeData?.resumeBase64 &&
-    jobsUploadResume(profile.resumeData, `input[data-ui='resume']`);
+  if (experience === null || experience?.hold)
+    return (
+      experience || {
+        hold: "experience entry was not saved",
+        manualReview: true,
+      }
+    );
 }
 // Structure: one inline section per Profile entry, opened with the page's
 // add button and closed with its save button.
@@ -142,53 +198,53 @@ async function workableAddEntries(
   entries,
   bindings,
   canProceed = () => true,
+  root = document,
 ) {
-  const button = (kind) =>
-    document.querySelector(`[data-ui='${name}'] button[data-ui='${kind}']`);
-  const scope = document.querySelector(`[data-ui='${name}']`);
+  const scope = root.querySelector(`[data-ui='${name}']`);
   if (!scope) return;
-  for (const entry of entries) {
-    if (button(`save-section`))
-      return { hold: `${name} entry is still being edited` };
-    if (!JobsPageActions.live(canProceed) || !button(`add-section`)) break;
-    jobsClick(`[data-ui='${name}'] button[data-ui='add-section']`);
-    if (
-      !(await JobsDOMWait.until(() => button(`save-section`), {
-        timeout: 5000,
-      }))
-    ) {
-      JobsDiagnostics?.note(`auto_repeat_section_failed`, null, name);
-      return { hold: `${name} editor did not open` };
-    }
-    // The absent -> present Save transition confirms Add opened a new entry.
-    // The persistent section alone is not an entry identity.
-    if (
-      !JobsPageActions.live(canProceed) ||
-      !JobsFormPipeline.beginEntry(scope)
-    )
-      return { hold: `${name} filling stopped` };
-    await JobsFormPipeline.bind(
-      bindings(entry).map((binding) => ({
-        ...binding,
-        find: () => scope.querySelector(binding.find),
-      })),
-    );
-    if (!JobsPageActions.live(canProceed))
-      return { hold: `${name} filling stopped` };
-    jobsClick(`[data-ui='${name}'] button[data-ui='save-section']`);
-    if (
-      !(await JobsDOMWait.until(() => !button(`save-section`), {
-        timeout: 5000,
-      }))
-    )
-      return { hold: `${name} entry was not saved` };
-    // Closing the editor precedes Workable's debounced dirty-state reset.
-    // Let that section settle before another editor can capture stale flags,
-    // including after the last entry, before the pipeline reaches navigation.
-    await JobsFormPipeline.quiet(scope, { interval: 300 });
-    if (!JobsPageActions.live(canProceed))
-      return { hold: `${name} filling stopped` };
-  }
+  const button = (kind) => scope.querySelector(`button[data-ui='${kind}']`);
+  const summaries = () => {
+    const cards = scope.querySelectorAll("article,li,[role=listitem]");
+    const rows = cards.length
+      ? [...cards].filter(
+          (row) =>
+            ![...cards].some((other) => other !== row && other.contains(row)),
+        )
+      : [...scope.children].filter(
+          (row) =>
+            !row.matches("button") &&
+            !row.querySelector("button[data-ui=add-section]"),
+        );
+    return rows;
+  };
+  return fillHistoryEditors({
+    name,
+    entries,
+    bindings,
+    root: scope,
+    cards: summaries,
+    canProceed: () => canProceed() && root.contains(scope),
+    add: () => button("add-section"),
+    editor: () => button("save-section"),
+    scope: () => scope,
+    save: (button) => button,
+    validate(field, node) {
+      if (!["start-date", "end-date"].includes(field.name) || !field.answer)
+        return;
+      if (
+        field.name === "end-date" &&
+        scope.querySelector("input[name=current]:checked")
+      )
+        return true;
+      return (
+        !!node &&
+        node.getAttribute("aria-invalid") !== "true" &&
+        (JobsTextDateControls.facts(node)?.value ?? node.value) === field.answer
+      );
+    },
+    // The last editor's dirty-state notification can outlive its DOM.
+    afterSave: () => JobsFormPipeline.quiet(scope, { interval: 300 }),
+  });
 }
 function workableFormatMonth(monthValue) {
   // Keep semantic precision; the native/month widget owns its display format.
@@ -215,15 +271,12 @@ async function workableTrackApplication(record = true) {
       ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("workable").then(() =>
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-      companyLink,
-      companyName,
-    }),
-  );
+  jobsWatchConfirmation("workable", {
+    jobTitle,
+    jobLink,
+    companyLink,
+    companyName,
+  });
 }
 export {
   workableRunApplication,

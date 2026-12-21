@@ -1,21 +1,6 @@
-import { readWithDependencies } from "./runtime-source.mjs";
+import { formSource } from "./fixture.mjs";
 import { JSDOM } from "jsdom";
-
-const custom = (name) =>
-  readWithDependencies(
-    new URL("../../src/custom/" + name + ".js", import.meta.url),
-    "utf8",
-  );
-const sources = await Promise.all(
-  [
-    "dom-wait",
-    "option-match",
-    "profile-answers",
-    "control-fields",
-    "successfactors-controls",
-    "form-pipeline",
-  ].map(custom),
-);
+const pageSource = await formSource(["successfactors-controls"]);
 
 // Paged DOM model of the SuccessFactors linkage: numeric input ID,
 // (ID + 1):page divs, repeated (ID + 1):_listSelect lists and 3-level scroller.
@@ -119,7 +104,7 @@ export function successfactorsFixture({
   input.blur = () => {
     events.push("input:blur");
   };
-  for (const source of sources) window.eval(source);
+  window.eval(pageSource);
   return {
     dom,
     window,

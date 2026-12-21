@@ -1,20 +1,21 @@
+import { fillHistoryEditors } from "../shared/history-editor.js";
+import {
+  profileFields,
+  addressFields,
+  historyFields,
+  skillsField,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
-import { navigationStep } from "../../../src/custom/autofill-settings.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
 import { pageFacts } from "../../../src/custom/page-state.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
-import { JobsPageActions } from "../../../src/custom/page-actions.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
-import {
-  jobsWaitForConfirmation,
   jobsClick,
-  jobsFindXPath,
+  jobsFormNavigation,
   jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
@@ -22,9 +23,9 @@ import {
 // drawers and skills, then the rules, AI for remaining required answers,
 // review and navigation. The last step submits from the review page.
 async function seekRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
 }) {
   const current = (name) =>
     `//ol//li//button[@tabindex='0' and @aria-current='step' and contains(., '${name}')]`;
@@ -36,16 +37,13 @@ async function seekRunApplication({
       await JobsAutomatic.advance({
         profile,
         setMessage,
-        ...(last
-          ? {
-              ...navigationStep(autofillSettings, "submit"),
-              selector: JobsPlatformConfig.structure.seek.submit,
-              review: true,
-            }
-          : {
-              ...navigationStep(autofillSettings, "next"),
-              selector: JobsPlatformConfig.structure.seek.next,
-            }),
+        ...jobsFormNavigation(
+          "seek",
+          pageFacts.root(),
+          autofillSettings,
+          last ? "submit" : "next",
+        ),
+        review: last,
         fill: fill && ((canProceed) => fill(profile, canProceed)),
       });
     });
@@ -58,6 +56,7 @@ async function seekRunApplication({
   );
 }
 async function seekFillDocumentsPage(profile) {
+  const person = profileFields(profile);
   const answers = JobsProfileAnswers;
   // Personal details open as an editable panel only when Seek lacks them.
   const save = document.querySelector(
@@ -65,31 +64,15 @@ async function seekFillDocumentsPage(profile) {
   );
   if (save) {
     await JobsFormPipeline.bind([
-      {
-        name: "first-name",
-        find: `input#firstName`,
-        answer: profile.nameData.firstName,
-      },
-      {
-        name: "last-name",
-        find: `input#lastName`,
-        answer: profile.nameData.lastName,
-      },
-      {
-        name: "location",
-        find: `input[data-automation="current-location2"]`,
-        answer: answers.locationSpec(profile.addressData),
-      },
-      {
+      person.firstName(`input#firstName`),
+      person.lastName(`input#lastName`),
+      addressFields(profile.addressData).location(
+        `input[data-automation="current-location2"]`,
+      ),
+      person.phoneCountry(`select#countryCallingCode`, {
         name: "calling-code",
-        find: `select#countryCallingCode`,
-        answer: answers.countrySpec(profile.addressData.country),
-      },
-      {
-        name: "phone",
-        find: `input#phoneNumber`,
-        answer: profile.contactData.phoneNumber,
-      },
+      }),
+      person.phone(`input#phoneNumber`),
     ]);
     jobsClick(`button[data-testid='save-personal-details']`);
   }
@@ -130,51 +113,48 @@ async function seekFillProfilePage(profile, canProceed = () => true) {
   );
   await section(`skills`, () => seekFillSkills(profile.skillsData));
 }
-// Structure: each Profile entry is edited in a drawer opened from its row
-// (or the add button) and closed with the drawer's save button.
-async function seekEditInDrawer(open, drawer, save, bindings) {
-  jobsClick(...open);
-  const panel = await JobsDOMWait.until(() => document.querySelector(drawer), {
-    timeout: 5000,
+// Never open an existing drawer by position. Reserve matching cards and
+// leave incomplete/ambiguous summaries for the applicant.
+async function seekEditInDrawer(name, entries, canProceed, bindings) {
+  if (!entries?.length) return;
+  const work = name === "experience";
+  const section = work ? "career-history" : "education";
+  const find = (key) => document.querySelector(`[data-automation='${key}']`);
+  const list = await JobsDOMWait.until(
+    () => !canProceed() || find(section + "-section"),
+    { timeout: 5000 },
+  );
+  if (!list || !canProceed()) return;
+  return fillHistoryEditors({
+    name,
+    entries,
+    bindings,
+    root: document,
+    canProceed: () => canProceed() && list.isConnected,
+    cards: () =>
+      list.querySelectorAll(
+        `[data-automation='${work ? "read-role" : "read-qualification"}']`,
+      ),
+    add: () => find(work ? "add-role" : "add-education"),
+    editor: () => find(section + "-form-drawer"),
+    save: (panel) =>
+      panel.querySelector(`[data-automation='${section}-save-button']`),
   });
-  if (!panel) throw Error(`Drawer did not open: ${drawer}`);
-  await JobsFormPipeline.bind(bindings);
-  jobsClick(save);
-  await JobsDOMWait.until(() => !panel.isConnected, { timeout: 5000 });
 }
 async function seekFillEmploymentHistory(
   employmentEntries,
   canProceed = () => true,
 ) {
   const date = JobsProfileAnswers.datePartSpec;
-  await JobsDOMWait.until(
-    () => document.querySelector(`[data-automation='career-history-section']`),
-    { timeout: 5000 },
-  );
-  for (
-    let index = 0;
-    index < employmentEntries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    const entry = employmentEntries[index],
-      row = `(//div[@data-automation='career-history-section']//ul//li//div[@data-automation='read-role'])[${index + 1}]`;
-    await seekEditInDrawer(
-      jobsFindXPath(row)
-        ? [`${row}//button`, true]
-        : [`[data-automation='add-role']`],
-      `[data-automation='career-history-form-drawer']`,
-      `[data-automation='career-history-save-button']`,
-      [
-        {
-          name: "title",
-          find: `input[data-automation='role-title']`,
-          answer: entry.jobTitle,
-        },
-        {
-          name: "company",
-          find: `input[data-automation='company-name']`,
-          answer: entry.company,
-        },
+  return seekEditInDrawer(
+    "experience",
+    employmentEntries,
+    canProceed,
+    (entry) => {
+      const recordFields = historyFields(entry);
+      return [
+        recordFields.title(`input[data-automation='role-title']`),
+        recordFields.company(`input[data-automation='company-name']`),
         {
           name: "start-month",
           find: `select#from-month`,
@@ -203,49 +183,33 @@ async function seekFillEmploymentHistory(
               ? true
               : undefined,
         },
-        {
-          name: "achievements",
-          find: `textarea[data-automation='career-history-achievements']`,
-          answer: entry.description,
-        },
-      ],
-    );
-  }
+        recordFields.description(
+          `textarea[data-automation='career-history-achievements']`,
+          { name: "achievements" },
+        ),
+      ];
+    },
+  );
 }
 async function seekFillEducationHistory(
   educationEntries,
   canProceed = () => true,
 ) {
   const date = JobsProfileAnswers.datePartSpec;
-  await JobsDOMWait.until(
-    () => document.querySelector(`[data-automation='education-section']`),
-    { timeout: 5000 },
-  );
-  for (
-    let index = 0;
-    index < educationEntries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    const entry = educationEntries[index],
-      row = `(//div[@data-automation='education-section']//ul//li//div[@data-automation='read-qualification'])[${index + 1}]`;
-    const { graduated, end } = educationHistory(entry);
-    await seekEditInDrawer(
-      jobsFindXPath(row)
-        ? [`${row}//button`, true]
-        : [`[data-automation='add-education']`],
-      `[data-automation='education-form-drawer']`,
-      `[data-automation='education-save-button']`,
-      [
-        {
+  return seekEditInDrawer(
+    "education",
+    educationEntries,
+    canProceed,
+    (entry) => {
+      const recordFields = historyFields(entry);
+      const { graduated, end } = educationHistory(entry);
+      return [
+        recordFields.major(`input[data-automation='qualification']`, {
           name: "qualification",
-          find: `input[data-automation='qualification']`,
-          answer: entry.fieldOfStudy,
-        },
-        {
+        }),
+        recordFields.school(`input[data-automation='institute']`, {
           name: "institute",
-          find: `input[data-automation='institute']`,
-          answer: entry.school,
-        },
+        }),
         {
           name: "completed",
           find: `input#completed`,
@@ -265,9 +229,9 @@ async function seekFillEducationHistory(
           answer:
             graduated !== undefined && end ? date(end, "year") : undefined,
         },
-      ],
-    );
-  }
+      ];
+    },
+  );
 }
 // Skills are free-text tags added in their own drawer.
 async function seekFillSkills(skills) {
@@ -283,11 +247,7 @@ async function seekFillSkills(skills) {
   );
   if (!drawer) return;
   const [added] = await JobsFormPipeline.bind([
-    {
-      name: "skills",
-      find: () => drawer,
-      answers: skills.map(JobsProfileAnswers.skillSpec).filter(Boolean),
-    },
+    skillsField(() => drawer, skills),
   ]);
   jobsClick(
     added
@@ -304,13 +264,10 @@ async function seekTrackApplication(record = true) {
       )?.[1] || ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("seek").then(() =>
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink,
-    }),
-  );
+  jobsWatchConfirmation("seek", {
+    jobTitle,
+    jobLink,
+  });
 }
 
 export {

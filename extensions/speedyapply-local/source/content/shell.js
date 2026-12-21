@@ -1,26 +1,40 @@
 import { statusMessages } from "./status-messages.js";
-import { eightfoldPostingHint } from "../../src/custom/availability-context.js";
+import {
+  bamboohrCareersList,
+  careerPuckPosting,
+  careersPath,
+  eightfoldPostingHint,
+  redirectMissingQuote,
+} from "../../src/custom/availability-context.js";
+import { puckNavigation } from "../../src/custom/posting-evidence.js";
 import { avatureMethodChooser } from "../../src/custom/avature-site.js";
 import { JobsSubmissionGuard } from "../../src/custom/submission-guard.js";
 import { JobsPlatformConfig } from "../../src/custom/platform-config.js";
 import { JobsOperator } from "../../src/custom/operator-state.js";
 import { JobsPageSession } from "../../src/custom/control-content.js";
+import { revealField } from "../../src/custom/field-location.js";
 import {
   readEmailVerification,
   watchEmailVerification,
 } from "../../src/custom/email-verification.js";
 import { JobsAvailability } from "../../src/custom/job-availability.js";
+import { eightfoldVisibleAuth } from "../../src/custom/eightfold-site.js";
+import { leverReturn } from "../../src/custom/receipt-decision.js";
 import { JobsAppliedStatus } from "../../src/custom/applied-status.js";
-import { greenhouseHostedReceipt } from "../../src/custom/receipt-evidence.js";
+import {
+  greenhouseHostedReceipt,
+  receiptText,
+} from "../../src/custom/receipt-evidence.js";
+import { isGreenhouseHostedRedirect } from "../../src/custom/greenhouse-hosted-form.js";
+import { jobsCaptureMarker } from "./shared/response-capture.js";
 import { jobsAdapterRoutes, jobsRunAdapter } from "./routing.js";
-import { jobsEntryStage } from "./shared/application-steps.js";
+import {
+  jobsEmptyPosting,
+  jobsEntryStage,
+} from "./shared/application-steps.js";
 import { isSignInPage } from "../../src/custom/sign-in-credit.js";
 import { jobsGetProfile } from "./shared/profiles.js";
-import {
-  jobsJobTitle,
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "./shared/runtime-messages.js";
+import { jobsJobTitle, jobsReportJobTitle } from "./shared/runtime-messages.js";
 import { JobsJobMatch } from "../../src/custom/job-match.js";
 import {
   ultiproAuthReferrer,
@@ -39,11 +53,12 @@ import {
 import {
   receiptSite,
   isCandidateReceiptPage,
+  isWorkdayReceipt,
   leverReceiptJobUrl,
 } from "../../src/custom/receipt-sites.js";
 
 const postingHeading =
-  '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"]';
+  '[data-automation-id="jobPostingHeader"],[data-automation-id="jobTitleHeading"],#job-description-mount-point .job-description-title,#job-application-mount-point .ja__title-job-title';
 const descriptionSelector =
   '[data-automation-id="jobPostingDescription"],.jobs-description,.job-description,.iCIMS_JobContent,[itemprop="description"]';
 const metadataSelector = `title,h1,${postingHeading},${descriptionSelector},script[type="application/ld+json"]`;
@@ -87,12 +102,14 @@ export function lifecycle() {
 export function statusPresenter(context, { canFill = true } = {}) {
   const id = crypto.randomUUID();
   const panel = {
+    signal: context.signal,
     available: undefined,
     active: true,
     last: null,
     run: "",
     onRun: null,
     onSignInRetry: null,
+    signInChoice: null,
     writingVerification: false,
     transport: Promise.resolve(),
   };
@@ -104,12 +121,13 @@ export function statusPresenter(context, { canFill = true } = {}) {
     historicalConfirmed = false,
     outcomeUrl = location.href;
   let submissionWait;
+  const workday = /[.]myworkday(?:jobs|site)[.]com$/.test(location.hostname);
   const stopSubmissionWait = () => {
     if (!submissionWait) return;
     window.clearTimeout(submissionWait.timer);
     submissionWait = undefined;
   };
-  const watchSubmissionWait = (phase) => {
+  const watchSubmissionWait = (phase, remaining) => {
     const url = location.href;
     if (phase === "submitting" && submissionWait?.url === url) return;
     stopSubmissionWait();
@@ -120,17 +138,22 @@ export function statusPresenter(context, { canFill = true } = {}) {
           submissionWait = undefined;
           if (panel.active && location.href === url)
             void present("submission-unconfirmed");
-        }, submissionConfirmationWaitMs),
+        }, remaining),
       };
   };
   const verification = () =>
-    panel.available || statusGroup(terminal) === "submitted"
+    panel.available ||
+    (workday && isWorkdayReceipt(location.href)) ||
+    statusGroup(terminal) === "submitted"
       ? null
       : readEmailVerification(document);
   const accountOnly = () =>
+    (workday && isWorkdayReceipt(location.href)) ||
     avatureMethodChooser(document) ||
+    eightfoldVisibleAuth(document) ||
     [
       "choose-sign-in",
+      "choose-apple",
       "choose-google",
       "choose-linkedin",
       "account-verification",
@@ -163,7 +186,7 @@ export function statusPresenter(context, { canFill = true } = {}) {
     ownCredentials &&
     current === "own-credentials" &&
     isSignInPage();
-  const { publish, listener } = statusMessages(panel, {
+  const { publish, listener, dispose } = statusMessages(panel, {
     id,
     verification,
     fillable,
@@ -176,6 +199,8 @@ export function statusPresenter(context, { canFill = true } = {}) {
   // The worker drops a tab's status when its URL changes, including SPA steps
   // such as Workday's move to Candidate Home after Submit. Re-announce it.
   const relocated = () => {
+    if (panel.active && isWorkdayReceipt(location.href))
+      restoreSubmissionStatus(context, present);
     if (panel.active && panel.available) void JobsAvailability?.refresh?.();
     if (panel.active && panel.last)
       return present(
@@ -230,12 +255,14 @@ export function statusPresenter(context, { canFill = true } = {}) {
   chrome.storage?.onChanged?.addListener(memoryChanged);
   context.onInvalidated(() => {
     panel.active = false;
+    dispose();
     stopSubmissionWait();
     chrome.runtime.onMessage.removeListener(listener);
     window.removeEventListener("jobs:locationchange", relocated);
     chrome.storage?.onChanged?.removeListener(memoryChanged);
   });
   let current = "";
+  let revealFrame;
   // Why a reported phase stopped: a code from the status catalog's list for
   // that phase, or the reporter's own sentence. The last cause given for a
   // phase stands, also when that phase is announced again without one, until
@@ -246,8 +273,10 @@ export function statusPresenter(context, { canFill = true } = {}) {
     {
       reannounce = false,
       ownCredentials: own = undefined,
+      signInChoice = undefined,
       jobUrl = undefined,
       reportedUrl = location.href,
+      attemptedAt = undefined,
       receiptSaved = value === "previously-confirmed",
       reason = undefined,
       detail = undefined,
@@ -298,6 +327,13 @@ export function statusPresenter(context, { canFill = true } = {}) {
       outcomeUrl = location.href;
       if (reannounce) value = "preparing";
     }
+    // A Workday redirect keeps the original submission deadline.
+    const remaining =
+      attemptedAt == null
+        ? submissionConfirmationWaitMs
+        : attemptedAt + submissionConfirmationWaitMs - Date.now();
+    if (value === "submitting" && remaining <= 0)
+      value = "submission-unconfirmed";
     const deliveryPhase = value;
     if (value === "receipt-unsaved") value = "confirmed";
     else if (
@@ -338,8 +374,13 @@ export function statusPresenter(context, { canFill = true } = {}) {
       if (value === "confirmed" && jobUrl) receiptJob = jobUrl;
     }
     if (terminal) value = terminal;
+    const loginEnded = current === "signing-in" && value === "idle";
+    const entering = current !== value;
+    if (entering || !reannounce) panel.signInChoice = signInChoice;
     current = value || "";
-    watchSubmissionWait(current);
+    if (loginEnded && isWorkdayReceipt(location.href))
+      restoreSubmissionStatus(context, present);
+    watchSubmissionWait(current, remaining);
     const historyOnly =
       historicalConfirmed &&
       [
@@ -354,11 +395,13 @@ export function statusPresenter(context, { canFill = true } = {}) {
       ].includes(current);
     if (historyOnly) value = "previously-confirmed";
     const known = isPhase(value);
-    const blockers = [
+    const listsFields = [
       "ai-review",
       "human-verification",
       "review-unconfirmed",
       "complete-required",
+      "registration-incomplete",
+      "review-registration-terms",
       "form-error",
       "application-dialog",
       "complete-manually",
@@ -366,9 +409,34 @@ export function statusPresenter(context, { canFill = true } = {}) {
       "plugin-error",
       "site-error",
       "submission-error",
-    ].includes(value)
-      ? JobsPageSession?.blockers?.() || []
-      : [];
+    ].includes(value);
+    const blockers = listsFields ? JobsPageSession?.blockers?.() || [] : [];
+    if (entering) {
+      if (revealFrame != null) window.cancelAnimationFrame(revealFrame);
+      // A background tab may not paint until it is selected. Resolve the
+      // live control then, and never repeat on a panel refresh or keystroke.
+      if (
+        blockers.length ||
+        [
+          "ai-review",
+          "human-verification",
+          "human-verification-submit",
+          "email-verification",
+        ].includes(value)
+      ) {
+        const url = location.href;
+        revealFrame = window.requestAnimationFrame?.(() => {
+          revealFrame = undefined;
+          if (!panel.active || current !== value || location.href !== url)
+            return;
+          revealField(
+            value === "email-verification"
+              ? { node: verification()?.group }
+              : JobsPageSession?.attentionTarget?.(value),
+          );
+        });
+      }
+    }
     const cause = causes.get(value);
     // A count of the listed questions, unless the reporter named another
     // cause (the AI service did not answer).
@@ -397,6 +465,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
       text = `之前已投递成功；当前页面：${text}`;
     return publish(text, {
       // The phase key lets every surface group pages; text stays display-only.
+      ...(panel.signInChoice
+        ? { signInMethods: panel.signInChoice.methods }
+        : {}),
       phase: known ? value : value ? "message" : "idle",
       blockers,
       ...(statusGroup(value) === "submitted"
@@ -424,6 +495,9 @@ export function statusPresenter(context, { canFill = true } = {}) {
   };
   present.signInRetry = (handler) => {
     panel.onSignInRetry = handler;
+  };
+  present.mailOpened = (handler) => {
+    panel.onMailOpened = handler;
   };
   present.availability = (data) => {
     if (data.url && data.url !== location.href) return;
@@ -486,7 +560,12 @@ export function extractJob(doc = document) {
 // observation. Only a server acknowledgement deduplicates a title report.
 async function syncJobDetails(context, requireHeading = false) {
   const task = metadataSync.then(async () => {
-    if (context.isInvalid || ultiproHostedOrigin(location.href)) return;
+    if (
+      context.isInvalid ||
+      ultiproHostedOrigin(location.href) ||
+      leverReturn(location.href)
+    )
+      return;
     const details = extractJob();
     if (requireHeading && !details.observedTitle) return;
     if (
@@ -520,7 +599,15 @@ async function send(message) {
 // source and auto-start setting decide whether a new application starts.
 async function applicationState(config, entering) {
   const message = { type: "jobs:application-run" };
-  const read = await send({ ...message, action: "read", form: !entering });
+  const read = await send({
+    ...message,
+    action: "read",
+    form: !entering,
+    entryOrigin:
+      document.referrer && URL.canParse(document.referrer)
+        ? new URL(document.referrer).origin
+        : "",
+  });
   if (read?.state) return read;
   if (!read?.fromJobs || config?.autofillSettings?.autoStart === false)
     return { state: "ready" };
@@ -555,9 +642,36 @@ export async function startPage(
     /(^|\.)linkedin\.com$/.test(location.hostname) &&
     location.pathname.startsWith("/jobs/");
   const context = existingContext || lifecycle();
+  if (bamboohrCareersList(location)) {
+    const url = location.href;
+    const navigation = /** @type {PerformanceNavigationTiming | undefined} */ (
+      performance.getEntriesByType("navigation")[0]
+    );
+    if (
+      window === window.top &&
+      navigation?.redirectCount > 0 &&
+      navigation.responseStatus === 200
+    ) {
+      const result = await send({ type: "jobs:bamboohr-list-redirect" }).catch(
+        () => null,
+      );
+      if (result?.postingUrl && !context.isInvalid && location.href === url)
+        void JobsAvailability?.observeRedirect(
+          statusPresenter(context, { canFill: false }).availability,
+          {
+            url,
+            postingUrl: result.postingUrl,
+            code: "redirect_job_missing",
+            quote: redirectMissingQuote,
+          },
+        );
+    }
+    return true;
+  }
   // A receipt-capable URL can also be the posting itself. Observe both
   // outcomes there without starting a filling session or loading a Profile.
   const candidateReceipt = isCandidateReceiptPage(location.href);
+  const hostedRedirect = isGreenhouseHostedRedirect(location.href);
   // Some sites reuse an active entry or form URL for their inline receipt.
   // On those routes the receipt needs visible evidence before it owns startup.
   const structuredForm =
@@ -570,13 +684,15 @@ export async function startPage(
   if (
     receiptOnly ||
     candidateReceipt ||
+    hostedRedirect ||
     (!route &&
       !linkedIn &&
       (receiptSite(location.href) || greenhouseHostedReceipt(document)))
   ) {
     const present = statusPresenter(context, { canFill: false });
     JobsAppliedStatus?.attach(present);
-    if (candidateReceipt) restoreSubmissionStatus(context, present);
+    if (candidateReceipt || hostedRedirect)
+      restoreSubmissionStatus(context, present);
     else if (receiptSite(location.href))
       JobsAvailability?.attach(present.availability);
     return true;
@@ -593,6 +709,19 @@ export async function startPage(
     return false;
   }
   if (!route && !linkedIn) {
+    if (leverReturn(location.href)) {
+      JobsAppliedStatus?.attach(statusPresenter(context, { canFill: false }));
+      // This page has no posting of its own. Keep the original tab metadata.
+      return true;
+    }
+    // The redirect lands on a listing with no posting key or form adapter.
+    const navigation = puckNavigation(document);
+    if (navigation && careerPuckPosting(new URL(location.href), navigation)) {
+      JobsAvailability?.attach(
+        statusPresenter(context, { canFill: false }).availability,
+      );
+      return true;
+    }
     // Recognized posting identities can report public metadata before an
     // application adapter exists. Generic URL fallbacks are not posting proof.
     const key = JobsJobMatch.key(location.href);
@@ -601,6 +730,19 @@ export async function startPage(
         statusPresenter(context, { canFill: false }).availability,
       );
       await syncJobDetails(context, true).catch(() => {});
+    } else if (
+      key &&
+      location.protocol === "https:" &&
+      careersPath(location.pathname)
+    ) {
+      const url = location.href;
+      JobsAvailability?.watchEntry?.(
+        () =>
+          !context.isInvalid &&
+          location.href === url &&
+          !jobsAdapterRoutes.some(formRoute),
+        () => statusPresenter(context, { canFill: false }).availability,
+      );
     }
     // Keep watching for a late adapter marker; metadata does not start a form.
     return false;
@@ -625,7 +767,11 @@ export async function startPage(
     context.onInvalidated(() => observer.disconnect());
   }
   if (!hosted) {
-    JobsAvailability?.attach(present.availability, () => formRoute(route));
+    JobsAvailability?.attach(
+      present.availability,
+      () => formRoute(route),
+      () => formRoute(route) && jobsEmptyPosting(route.entry),
+    );
     JobsAppliedStatus?.attach(present);
   }
   JobsPageSession?.attachStatus?.(present);
@@ -672,7 +818,11 @@ export async function startPage(
       return true;
     }
     const entryUrl = location.href;
-    const { state: run, entryAt } = await applicationState(config, entering);
+    const {
+      state: run,
+      entryAt,
+      doverCompany,
+    } = await applicationState(config, entering);
     if (context.isInvalid) return true;
     context.run = run;
     if (context.announcedRun && context.announcedRun !== run) {
@@ -713,6 +863,8 @@ export async function startPage(
       );
       return true;
     }
+    if (route.id === "workday" && config.autofillSettings?.autoClickNextPage)
+      JobsAppliedStatus?.followWorkday?.(context.signal);
     const localAccount = config.accountSettings?.canReadLocal
       ? /** @type {{autofillAccount?:{accountPassword?:string,accountVersion?:number}}} */ (
           await chrome.storage.local.get("autofillAccount")
@@ -721,6 +873,7 @@ export async function startPage(
     const options = {
       ctx: context,
       setMessage: present,
+      onMailOpened: present.mailOpened,
       autofillSettings: config.autofillSettings,
       accountSettings: {
         ...config.accountSettings,
@@ -733,6 +886,7 @@ export async function startPage(
       jobsRecovery: recovery,
       entering,
       entryStage,
+      doverCompany,
       formPage: formRoute(route) && !entering,
       ...(entryAt ? { entryAt, entryUrl } : {}),
       restart,
@@ -758,13 +912,20 @@ function restoreSubmissionStatus(context, present) {
       if (!context.isInvalid && statusUrl === location.href && prior?.applied) {
         if (prior.confirmed)
           present(
-            isCandidateReceiptPage(statusUrl)
+            isCandidateReceiptPage(statusUrl) ||
+              isGreenhouseHostedRedirect(statusUrl)
               ? "confirmed"
               : "previously-confirmed",
             { receiptSaved: true },
           );
-        else if (["", "preparing", "idle"].includes(present.phase()))
-          present("submission-unconfirmed");
+        else if (
+          ["", "preparing", "idle", "awaiting-transition"].includes(
+            present.phase(),
+          )
+        )
+          present(prior.attemptedAt ? "submitting" : "submission-unconfirmed", {
+            attemptedAt: prior.attemptedAt,
+          });
       }
     })
     .catch(() => {});
@@ -933,10 +1094,8 @@ export function watchPage() {
 }
 function installLinkedInTracking(context) {
   if (!/(^|\.)linkedin\.com$/.test(location.hostname)) return;
-  let recorded = false;
   const selector = '[role="alert"],h2,h3';
   const observer = new MutationObserver(async (records) => {
-    if (recorded) return;
     // Inspect changed confirmation nodes only. LinkedIn changes unrelated feed
     // content frequently; those changes must not rescan every heading/alert.
     const candidates = new Set();
@@ -959,7 +1118,7 @@ function installLinkedInTracking(context) {
       (node) =>
         node.isConnected &&
         /^(?:your application was sent|application submitted)$/i.test(
-          node.textContent.trim(),
+          receiptText(node),
         ),
     );
     if (!proof) return;
@@ -967,13 +1126,11 @@ function installLinkedInTracking(context) {
       location.pathname.match(/\/jobs\/view\/(\d+)/)?.[1] ||
       new URL(location.href).searchParams.get("currentJobId");
     if (!id) return;
-    recorded = true;
-    observer.disconnect();
-    await jobsSaveApplicationRecord({
+    const saved = await jobsCaptureMarker(proof, {
       jobTitle: extractJob().title,
       jobLink: "https://www.linkedin.com/jobs/view/" + id + "/",
-      jobsSyncProof: "ats_confirmation",
     });
+    if (saved) observer.disconnect();
   });
   observer.observe(document.documentElement, {
     childList: true,

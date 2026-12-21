@@ -1,3 +1,4 @@
+import { DECISION_WINDOW_MS, receiptNotice } from "./receipt-decision.js";
 import { stableStringify } from "./stable-value.js";
 import { JobsPlatformConfig } from "./platform-config.js";
 import { JobsDiagnostics } from "./diagnostics.js";
@@ -13,14 +14,18 @@ import {
   icimsReceiptFrame,
   oracleProfileReceipt,
   workdayReceipt,
+  workdayCandidateHome,
 } from "./receipt-evidence.js";
 import {
   isOracleProfileReceipt,
+  isWorkdayReceipt,
+  publicSuccessRoute,
   receiptRequiresAttempt,
+  workdayCompletionPath,
 } from "./receipt-sites.js";
 import { observeReceiptAttempts } from "./receipt-observation.js";
 
-export var JobsAppliedStatus;
+export let JobsAppliedStatus;
 export function detectAppliedStatus(doc = document) {
   if (!doc?.location) return null;
   // Routes without a complete posting URL use the matching submit attempt.
@@ -59,15 +64,21 @@ export function detectSubmittedNotice(
     : greenhouseHostedReceipt(doc) || workdayReceipt(doc, jobUrl, attemptedAt);
 }
 
-let initialized = false;
+function detectWorkdayCompletion() {
+  return workdayCompletionPath.test(location.pathname) &&
+    isWorkdayReceipt(location.href)
+    ? { url: location.href, quote: "", workdayCompletion: true }
+    : null;
+}
+
 export function initializeAppliedStatus() {
-  if (initialized || window !== window.top) return;
-  initialized = true;
+  if (JobsAppliedStatus || window !== window.top) return;
   observeReceiptAttempts();
   const icims = /\.icims\.(?:com|eu)$/.test(location.hostname);
   let show,
     message,
     messageUrl,
+    messageJobUrl,
     pending = false,
     scheduled = false,
     stopped = false,
@@ -80,17 +91,71 @@ export function initializeAppliedStatus() {
     noticeRetryPending = false;
   let receiptFrame;
   let receiptSaved = false;
-  function present(value, saved = false) {
+  function present(value, saved = false, jobUrl = undefined) {
     receiptSaved = saved;
     message = value;
     messageUrl = location.href;
-    show?.(value, { receiptSaved });
+    messageJobUrl = jobUrl;
+    show?.(value, { receiptSaved, jobUrl });
+  }
+  let workdayRun,
+    checkedLanding = "",
+    checkedCompletion = "",
+    followedLanding = "";
+  let observedUrl = location.href,
+    previousUrl = "";
+  async function checkWorkdayLanding() {
+    const url = location.href;
+    const run = workdayRun;
+    if (
+      !run ||
+      run.aborted ||
+      checkedLanding === url ||
+      followedLanding === url
+    )
+      return;
+    const button = workdayCandidateHome(document);
+    if (!button) return;
+    checkedLanding = url;
+    try {
+      // A site root has no job key. Only this tab's recent same-site
+      // submission can authorize following its Candidate Home button.
+      const reply = await chrome.runtime.sendMessage({
+        type: "jobs:application-status",
+        url,
+      });
+      const prior = reply?.data;
+      if (
+        stopped ||
+        run.aborted ||
+        location.href !== url ||
+        !prior?.applied ||
+        prior.confirmed ||
+        followedLanding === url ||
+        detectSubmittedNotice() ||
+        workdayCandidateHome(document) !== button
+      )
+        return;
+      followedLanding = url;
+      show?.(prior.attemptedAt ? "submitting" : "submission-unconfirmed", {
+        attemptedAt: prior.attemptedAt,
+      });
+      button.click();
+    } catch {
+      checkedLanding = "";
+    }
   }
   async function scanNotice() {
     if (stopped || noticePending) return;
-    const found = detectSubmittedNotice();
+    const found = detectSubmittedNotice() || detectWorkdayCompletion();
     const identity = found ? stableStringify(found) : "";
-    if (!found || notice === identity) return;
+    if (!found) return checkWorkdayLanding();
+    if (notice === identity) return;
+    const completion = "workdayCompletion" in found;
+    if (completion) {
+      if (checkedCompletion === found.url) return;
+      checkedCompletion = found.url;
+    }
     noticePending = true;
     try {
       const reply = await chrome.runtime.sendMessage({
@@ -101,13 +166,19 @@ export function initializeAppliedStatus() {
       if (reply?.error || !data?.ok) throw Error("not_acknowledged");
       // Dashboards may show older, unrelated applications with this status.
       const toast = "oracleToast" in found;
-      if (("candidateRow" in found || toast) && data.state === "unattributed")
+      if (
+        ("candidateRow" in found ||
+          toast ||
+          completion ||
+          publicSuccessRoute(found.url)) &&
+        data.state === "unattributed"
+      )
         return;
       // The worker has already rechecked the live toast before writing. It may
       // disappear during persistence without leaving this profile document.
       if (
         stopped ||
-        (toast
+        (toast || completion
           ? location.href !== found.url
           : stableStringify(detectSubmittedNotice()) !== identity)
       )
@@ -121,8 +192,8 @@ export function initializeAppliedStatus() {
           "网站显示已提交；本标签页没有可对应的提交记录，请在投递管理核对",
         );
       else {
-        JobsPageSession?.confirmed();
-        present("confirmed", true);
+        JobsPageSession?.confirmed("confirmed", data.jobUrl)?.();
+        present("confirmed", true, data.jobUrl);
       }
     } catch {
       // Retried on the next page change, focus or reconnect.
@@ -134,12 +205,100 @@ export function initializeAppliedStatus() {
       }
     }
   }
+  let attemptKey,
+    attempt,
+    decisionTimer,
+    deciding = false;
+  const checked = new Set();
+  function candidateNotice() {
+    if (
+      stopped ||
+      receiptSaved ||
+      publicSuccessRoute(location.href) ||
+      detectAppliedStatus() ||
+      detectSubmittedNotice() ||
+      detectWorkdayCompletion()
+    )
+      return "";
+    return receiptNotice(document);
+  }
+  async function considerDecision() {
+    decisionTimer = undefined;
+    if (
+      !attempt ||
+      deciding ||
+      stopped ||
+      Date.now() - attempt.at > DECISION_WINDOW_MS
+    )
+      return;
+    const url = location.href,
+      quote = candidateNotice();
+    const identity = JSON.stringify([attempt.id, url, quote]);
+    if (!quote || checked.has(identity) || checked.size >= 3) return;
+    checked.add(identity);
+    deciding = true;
+    try {
+      const { data } = await chrome.runtime.sendMessage({
+        type: "jobs:submitted-notice-observed",
+        decision: true,
+        attemptId: attempt.id,
+        url,
+        quote,
+      });
+      if (
+        data?.jobUrl &&
+        url === location.href &&
+        candidateNotice() === quote
+      ) {
+        JobsPageSession?.confirmed("confirmed", data.jobUrl)?.();
+        present("confirmed", true, data.jobUrl);
+      }
+    } catch {
+      // Keep the submission guard pending if the worker goes away.
+    } finally {
+      deciding = false;
+      scheduleDecision();
+    }
+  }
+  function scheduleDecision() {
+    if (
+      attempt &&
+      !deciding &&
+      !decisionTimer &&
+      !stopped &&
+      !receiptSaved &&
+      Date.now() - attempt.at <= DECISION_WINDOW_MS
+    )
+      decisionTimer = setTimeout(considerDecision, 850);
+  }
+  async function armDecision() {
+    if (
+      isWorkdayReceipt(location.href) ||
+      isOracleProfileReceipt(location.href) ||
+      receiptSaved
+    )
+      return;
+    try {
+      const reply = await chrome.runtime.sendMessage({
+        type: "jobs:receipt-window",
+      });
+      if (reply?.data?.attempt?.id && reply.data.attempt.id !== attempt?.id)
+        checked.clear();
+      attemptKey = reply?.data?.key;
+      attempt = reply?.data?.attempt;
+      scheduleDecision();
+    } catch {
+      /* no connected worker */
+    }
+  }
   async function scan() {
+    scheduleDecision();
     void scanNotice();
     if (stopped) return;
     const found = detectAppliedStatus();
     if (!found) return;
-    const explicitReceipt = !found.previouslyApplied;
+    const explicitReceipt =
+      !("previouslyApplied" in found && found.previouslyApplied);
     const identity = stableStringify(found);
     if (seen !== identity) {
       seen = identity;
@@ -200,11 +359,26 @@ export function initializeAppliedStatus() {
   }
   function schedule(force = false) {
     if (stopped) return;
+    if (observedUrl !== location.href) {
+      previousUrl = observedUrl;
+      observedUrl = location.href;
+      notice = "";
+      checkedCompletion = "";
+    }
+    if (force) {
+      checkedLanding = "";
+      checkedCompletion = "";
+    }
     if (icims) syncReceiptFrame();
     if (scheduled) return;
     // Attempt persistence can finish while an unattributed reply is in flight.
     // Remember that wakeup instead of waiting for another page/focus event.
-    if (noticePending && (force || isOracleProfileReceipt(location.href)))
+    if (
+      noticePending &&
+      (force ||
+        isOracleProfileReceipt(location.href) ||
+        isWorkdayReceipt(location.href))
+    )
       noticeRetryPending = true;
     if (pending && force) retryPending = true;
     if (
@@ -221,10 +395,14 @@ export function initializeAppliedStatus() {
     });
   }
   JobsAppliedStatus = {
+    followWorkday(signal) {
+      workdayRun = signal;
+      schedule(true);
+    },
     attach(presenter) {
       show = presenter;
       if (message && messageUrl === location.href)
-        show(message, { receiptSaved });
+        show(message, { receiptSaved, jobUrl: messageJobUrl });
     },
   };
   const observer = new MutationObserver((records) => {
@@ -277,7 +455,33 @@ export function initializeAppliedStatus() {
   const retry = () => schedule(true);
   for (const event of ["focus", "online", "pageshow", "jobs:locationchange"])
     window.addEventListener(event, retry);
+  const visibilityChanged = () => {
+    if (document.visibilityState === "visible") retry();
+  };
+  document.addEventListener("visibilitychange", visibilityChanged);
+  // A receipt can become visible through CSS without another DOM mutation.
+  const rendered = (event) => {
+    if (
+      !(event.target instanceof Element) ||
+      event.target.closest("[data-jobs-ui],[data-jobs-owner]") ||
+      (event.type === "transitionend" &&
+        !["opacity", "visibility", "display", "content-visibility"].includes(
+          event.propertyName,
+        ))
+    )
+      return;
+    schedule();
+  };
+  for (const event of ["animationend", "transitionend"])
+    document.addEventListener(event, rendered, true);
   const changed = (changes, area) => {
+    if (
+      area === "local" &&
+      (attemptKey
+        ? changes[attemptKey]
+        : Object.keys(changes).some((key) => key.startsWith("jobsTabSubmit:")))
+    )
+      void armDecision();
     if (
       (area === "local" && changes.jobsSyncV1) ||
       (["local", "session"].includes(area) &&
@@ -295,21 +499,54 @@ export function initializeAppliedStatus() {
       sender.tab
     )
       return;
+    if (request.decision) {
+      reply({
+        url: location.href,
+        quote: candidateNotice(),
+        referrerOrigin: document.referrer
+          ? new URL(document.referrer).origin
+          : "",
+        navigationType: /** @type {PerformanceNavigationTiming|undefined} */ (
+          performance.getEntriesByType?.("navigation")?.[0]
+        )?.type,
+      });
+      return;
+    }
+    const completion = request.workdayCompletion && detectWorkdayCompletion();
     reply(
       request.type === "jobs:applied-status-check"
         ? detectAppliedStatus()
-        : detectSubmittedNotice(document, request.jobUrl, request.attemptedAt),
+        : request.workdayCompletion
+          ? completion && {
+              ...completion,
+              previousUrl,
+              referrer: document.referrer,
+              navigationType:
+                /** @type {PerformanceNavigationTiming|undefined} */ (
+                  performance.getEntriesByType?.("navigation")?.[0]
+                )?.type,
+            }
+          : detectSubmittedNotice(
+              document,
+              request.jobUrl,
+              request.attemptedAt,
+            ),
     );
   });
   window.addEventListener("pagehide", (event) => {
     if (event.persisted) return;
     stopped = true;
+    if (decisionTimer) clearTimeout(decisionTimer);
     observer.disconnect();
     frameObserver.disconnect();
     document.removeEventListener("load", frameLoaded, true);
+    document.removeEventListener("visibilitychange", visibilityChanged);
+    for (const event of ["animationend", "transitionend"])
+      document.removeEventListener(event, rendered, true);
     chrome.storage.onChanged.removeListener(changed);
     for (const event of ["focus", "online", "pageshow", "jobs:locationchange"])
       window.removeEventListener(event, retry);
   });
   void scan();
+  void armDecision();
 }

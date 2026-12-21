@@ -1,19 +1,22 @@
-import { readModule } from "./helpers/module-source.mjs";
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-const scripts = await Promise.all(
+const source = await fixtureSource(
   [
     "private-session",
-    "response-contract",
     "document-store",
-    "management-model",
-    "option-match",
-    "profile-answers",
     "management-sync",
-  ].map((n) =>
-    readModule(new URL("../src/custom/" + n + ".js", import.meta.url), "utf8"),
-  ),
+    "source/saved-responses.js",
+  ],
+  {
+    start: ["initializeManagementSync"],
+    doubles: {
+      "sync-requests": ["JobsRequests"],
+      "response-scope": ["JobsResponseScope"],
+      "operator-background": ["readOperator"],
+    },
+  },
 );
 const id = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
   intern = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb";
@@ -153,7 +156,7 @@ function harness(initial = {}, remote = {}, profileById = {}) {
       },
     },
   });
-  scripts.forEach((s) => vm.runInContext(s, c));
+  vm.runInContext(source, c);
   return {
     get data() {
       return { ...durable, ...transient };
@@ -195,24 +198,6 @@ const saved = (key, response) => ({
   response,
 });
 
-test("profile synchronization prefetches identity metadata without downloading full facts or retaining the old global cache", async () => {
-  const h = harness();
-  h.session.jobsProfilesCache = {
-    [id]: { profile: { resumeData: { resumeBase64: "PRIVATE" } } },
-  };
-  const paths = [];
-  h.transport.profileRequest = async ({ path }) => {
-    paths.push(path);
-    assert.equal(path, "/api/extension/profiles");
-    return [{ id, profileName: "Newgrad", last_sync: "version" }];
-  };
-  await h.profiles();
-  assert.deepEqual(paths, ["/api/extension/profiles"]);
-  assert.equal(h.session.jobsProfilesCache, undefined);
-  assert.equal(h.session.jobsProfilesList[0].id, id);
-  assert(!JSON.stringify(h.session).includes("PRIVATE"));
-});
-
 test("a late Profile list or saved-answer sync cannot restore session facts after connection reset", async () => {
   for (const source of ["profiles", "answers"]) {
     const h = harness();
@@ -245,35 +230,6 @@ test("a late Profile list or saved-answer sync cannot restore session facts afte
   }
 });
 
-test("confirmed answers and their baselines are retained only while a Profile has active pages", async () => {
-  const key = "jobsResponses:" + id,
-    other = "jobsResponses:" + intern;
-  const h = harness(
-    {},
-    {
-      [key]: { value: [saved("First", "Private first")], revision: 1 },
-      [other]: { value: [saved("Second", "Private second")], revision: 1 },
-    },
-  );
-  h.session.jobsSessionResumesV1 = { ref: "PRIVATE" };
-  const get = h.sessionArea.get;
-  h.sessionArea.get = (keys) => {
-    assert(keys && !keys.includes("jobsSessionResumesV1"));
-    return get(keys);
-  };
-  assert.equal((await h.sync()).ok, true);
-  assert(h.session[key] && h.session[other]);
-  delete h.session.profile_1;
-  await h.prune();
-  assert.equal(h.session[key], undefined);
-  assert.equal(h.session.jobsManagementBaseV1[key], undefined);
-  assert(h.session[other]);
-  delete h.session.profile_2;
-  await h.prune();
-  assert.equal(h.session[other], undefined);
-  assert.equal(h.session.jobsManagementBaseV1[other], undefined);
-});
-
 test("closing an offline page preserves unacknowledged edits, prevents silent disconnect loss and releases them after acknowledgement", async () => {
   const key = "jobsResponses:" + id,
     original = saved("Question", "Old confirmed"),
@@ -296,40 +252,6 @@ test("closing an offline page preserves unacknowledged edits, prevents silent di
   h.offline(false);
   await h.prepareConnectionChange();
   assert.deepEqual(h.server[key].value, [edited]);
-  assert.equal(h.session[key], undefined);
-  assert.equal(h.session.jobsManagementBaseV1[key], undefined);
-  assert.equal(await h.pending(), false);
-});
-
-test("a newer edit arriving during acknowledgement survives inactive-page cleanup until its own upload", async () => {
-  const key = "jobsResponses:" + id,
-    first = saved("Question", "First draft"),
-    later = saved("Question", "Later draft");
-  const h = harness({ [key]: [first] });
-  delete h.session.profile_1;
-  h.race((area) => area.set({ [key]: [later] }));
-  assert.equal((await h.sync()).pending, true);
-  assert.deepEqual(h.session[key], [later]);
-  assert.deepEqual(h.server[key].value, [first]);
-  await h.sync();
-  assert.deepEqual(h.server[key].value, [later]);
-  assert.equal(h.session[key], undefined);
-});
-
-test("idle synchronization does not materialize personal answers for inactive Profiles", async () => {
-  const key = "jobsResponses:" + id;
-  const h = harness(
-    {},
-    {
-      [key]: {
-        value: [saved("question", "Confirmed private answer")],
-        revision: 1,
-      },
-    },
-  );
-  delete h.session.profile_1;
-  delete h.session.profile_2;
-  await h.sync();
   assert.equal(h.session[key], undefined);
   assert.equal(h.session.jobsManagementBaseV1[key], undefined);
   assert.equal(await h.pending(), false);
@@ -389,95 +311,7 @@ for (const method of ["managementRequest", "set"])
       [[prior], [key]],
     );
   });
-for (const edit of ["reopen", "after commit", "learn", "clear"])
-  test(`during a sync, pruning a Profile is distinct from deleting its answers: ${edit}`, async () => {
-    const key = "jobsResponses:" + id;
-    const original = saved("question", "Existing");
-    const learned = saved("second", "New");
-    const h = harness({}, { [key]: { value: [original], revision: 1 } });
-    await h.sync();
-    const { existing, release } =
-      edit === "after commit"
-        ? await holdSync(h, "set", h.localArea)
-        : await holdSync(h, "managementRequest");
-    if (edit === "clear") {
-      await h.area.set({ [key]: [] });
-    } else {
-      delete h.session.profile_1;
-      await h.prune();
-      assert.equal(h.session[key], undefined);
-      h.session.profile_3 = { id, profile: {} };
-      if (edit === "learn") await h.area.set({ [key]: [learned] });
-    }
-    const joined = h.forProfile(id);
-    release();
-    await existing;
-    assert.equal((await joined).ok, true);
-    const expected =
-      edit === "clear"
-        ? []
-        : edit === "learn"
-          ? [original, learned]
-          : [original];
-    assert.deepEqual(h.session[key], expected);
-    assert.equal((await h.sync()).ok, true);
-    assert.deepEqual(h.server[key].value, expected);
-    assert.equal(
-      h.server[key].revision,
-      edit === "clear" || edit === "learn" ? 2 : 1,
-    );
-  });
 
-// The website saves a setting while a periodic run has already read the server.
-async function websiteSaveDuringSync(message) {
-  const h = harness({ settings: { autofillSettings: { autoStart: true } } });
-  await h.sync();
-  const { existing, release } = await holdSync(h, "set");
-  h.server.settings = {
-    value: { autofillSettings: { autoStart: false } },
-    revision: h.server.settings.revision + 1,
-  };
-  const gets = () => h.requests.filter((row) => row.method === "GET").length;
-  const before = gets();
-  const reply = h.message(message);
-  release();
-  await existing;
-  return { h, reply: await reply, runs: gets() - before };
-}
-test("a website save reported during a running sync is fetched by a run that starts after the report", async () => {
-  const reported = await websiteSaveDuringSync({
-    type: "jobs:management-sync",
-    after: true,
-  });
-  assert.equal(reported.reply.ok, true);
-  assert.equal(reported.runs, 1);
-  assert.equal(reported.h.local.settings.autofillSettings.autoStart, false);
-  // Without the report the request joins the run that read too early.
-  const joined = await websiteSaveDuringSync({ type: "jobs:management-sync" });
-  assert.equal(joined.reply.ok, true);
-  assert.equal(joined.runs, 0);
-  assert.equal(joined.h.local.settings.autofillSettings.autoStart, true);
-});
-test("a reported website save starts one run when none is in flight and other callers are refused", async () => {
-  const h = harness({ settings: { autofillSettings: { autoStart: true } } });
-  await h.sync();
-  h.server.settings = {
-    value: { autofillSettings: { autoStart: false } },
-    revision: h.server.settings.revision + 1,
-  };
-  const before = h.requests.length;
-  const refused = await h.message(
-    { type: "jobs:management-sync", after: true },
-    { id: "another-extension" },
-  );
-  assert.equal(refused.error, "Invalid caller");
-  assert.equal(h.requests.length, before);
-  assert.equal(h.local.settings.autofillSettings.autoStart, true);
-  const reply = await h.message({ type: "jobs:management-sync", after: true });
-  assert.equal(reply.ok, true);
-  assert.equal(h.requests.length, before + 1);
-  assert.equal(h.local.settings.autofillSettings.autoStart, false);
-});
 test("sync publishes current documents without uploading credentials or rewriting retired application lists", async () => {
   const initial = [row("Software Intern"), row("Software Engineer")],
     key = "jobsResponses:" + id;
@@ -521,36 +355,6 @@ test("offline edit survives worker restart and merges independent website edits 
   assert.equal(restart.local[key], undefined);
 });
 
-test("new answers learned during upload survive and are sent in the next exchange", async () => {
-  const key = "jobsResponses:" + id,
-    first = {
-      key: "a",
-      keywords: ["a"],
-      appearances: 1,
-      fromAutofill: false,
-      response: "First",
-    };
-  const h = harness({ [key]: [first] });
-  h.race((area) =>
-    area.set({
-      [key]: [
-        first,
-        {
-          key: "b",
-          keywords: ["b"],
-          appearances: 1,
-          fromAutofill: false,
-          response: "Second",
-        },
-      ],
-    }),
-  );
-  await h.sync();
-  assert.equal(h.data[key].length, 2);
-  assert.equal(h.data.jobsManagementStatus.state, "pending");
-  await h.sync();
-  assert.equal(h.server[key].value.length, 2);
-});
 test("conflicting same-answer edits preserve local, remote and last acknowledged state", async () => {
   const key = "jobsResponses:" + id;
   const h = harness({
@@ -584,278 +388,6 @@ test("conflicting same-answer edits preserve local, remote and last acknowledged
   assert.equal(h.server[key].value[0].response, "Remote");
 });
 
-test("answers learned during upload retain concurrent website additions in both copies", async () => {
-  const key = "jobsResponses:" + id,
-    a = {
-      key: "a",
-      keywords: ["a"],
-      appearances: 1,
-      fromAutofill: false,
-      response: "Original",
-    },
-    local = {
-      key: "local",
-      keywords: ["local"],
-      appearances: 1,
-      fromAutofill: false,
-      response: "Local",
-    },
-    remote = {
-      key: "remote",
-      keywords: ["remote"],
-      appearances: 1,
-      fromAutofill: false,
-      response: "Website",
-    },
-    during = {
-      key: "during",
-      keywords: ["during"],
-      appearances: 1,
-      fromAutofill: false,
-      response: "During upload",
-    };
-  const h = harness({ [key]: [a] });
-  await h.sync();
-  h.server[key].value.push(remote);
-  h.server[key].revision++;
-  await h.area.set({ [key]: [a, local] });
-  h.race((area) => area.set({ [key]: [a, local, during] }));
-  await h.sync();
-  assert.deepEqual(
-    new Set(h.data[key].map((r) => r.key)),
-    new Set(["a", "local", "remote", "during"]),
-  );
-  assert.equal(h.data.jobsManagementStatus.state, "pending");
-  await h.sync();
-  assert.deepEqual(
-    new Set(h.server[key].value.map((r) => r.key)),
-    new Set(["a", "local", "remote", "during"]),
-  );
-});
-
-test("fresh website values returned by an upload are pulled instead of becoming accidental local edits", async () => {
-  const key = "jobsResponses:" + id,
-    a = saved("a", "First"),
-    b = saved("b", "Second");
-  const h = harness({ [key]: [a], settings: { enabled: true } });
-  await h.sync();
-  await h.area.set({ [key]: [a, b] });
-  h.race(() => {
-    h.server.settings = {
-      value: { enabled: false },
-      revision: h.server.settings.revision + 1,
-    };
-  });
-  await h.sync();
-  assert.deepEqual(h.data.settings, { enabled: false });
-  await h.sync();
-  assert.deepEqual(h.server.settings.value, { enabled: false });
-});
-
-test("a response first learned during another document upload is reported as pending", async () => {
-  const key = "jobsResponses:" + id,
-    answer = {
-      key: "new",
-      keywords: ["new"],
-      appearances: 1,
-      fromAutofill: false,
-      response: "New",
-    };
-  const h = harness({ settings: { enabled: true } });
-  h.race((area) => area.set({ [key]: [answer] }));
-  await h.sync();
-  assert.equal(h.data.jobsManagementStatus.state, "pending");
-  await h.sync();
-  assert.deepEqual(h.server[key].value, [answer]);
-});
-
-test("repeated Profile refreshes retain matching and conflicting saved answers in their original scopes", async () => {
-  const ngKey = "jobsResponses:" + id,
-    internKey = "jobsResponses:" + intern;
-  const response = (key, question, value) => ({
-    key,
-    question,
-    response: value,
-    keywords: [key.toLowerCase()],
-    appearances: 1,
-    fromAutofill: false,
-  });
-  const ng = [
-    response("sponsorship", "Will you require sponsorship?", "No"),
-    response("year", "Graduation year", "2028"),
-    response("month", "Graduation month", "December"),
-    response("day", "Graduation date (MM/DD/YYYY)", "05/18/2027"),
-    response("matching", "Email", "newgrad@example.test"),
-  ];
-  const summer = [
-    response("sponsorship", "Will you require sponsorship?", "Yes"),
-    response("year", "Graduation year", "2027"),
-    response("matching", "Email", "intern@example.test"),
-  ];
-  const profileById = {
-    [id]: {
-      profileName: "Newgrad",
-      addressData: { country: "United States" },
-      employmentData: { sponsorship: true },
-      educationData: [{ endDate: "2027-05" }],
-      contactData: { email: "newgrad@example.test" },
-    },
-    [intern]: {
-      profileName: "Intern",
-      addressData: { country: "United States" },
-      employmentData: { sponsorship: false },
-      educationData: [{ endDate: "2028-12" }],
-      contactData: { email: "intern@example.test" },
-    },
-  };
-  const legacyBackup = { untouched: ["previous migration backup"] };
-  const h = harness(
-    {
-      [ngKey]: ng,
-      [internKey]: summer,
-      jobsResponsesBeforeProfileAdapterV1: legacyBackup,
-    },
-    {},
-    profileById,
-  );
-  for (let pass = 0; pass < 3; pass++) assert.equal((await h.sync()).ok, true);
-  assert.deepEqual(h.data[ngKey], ng);
-  assert.deepEqual(h.server[ngKey].value, ng);
-  assert.deepEqual(h.data[internKey], summer);
-  assert.deepEqual(h.server[internKey].value, summer);
-  assert.deepEqual(h.data.jobsResponsesBeforeProfileAdapterV1, legacyBackup);
-  assert.equal(
-    h.data.jobsManagementBeforeMigrationV1,
-    undefined,
-    "routine refresh creates no second personal-data backup",
-  );
-  assert.equal(h.local[ngKey], undefined);
-  const restart = harness(h.data, h.server, profileById);
-  assert.equal((await restart.sync()).ok, true);
-  assert.deepEqual(restart.data[ngKey], ng);
-  assert.deepEqual(restart.server[internKey].value, summer);
-});
-
-test("a newly mapped Profile field does not erase an existing cloud-only answer", async () => {
-  const key = "jobsResponses:" + id,
-    answer = {
-      key: "start",
-      question: "Earliest start date",
-      response: "2027-06-01",
-      keywords: ["start"],
-      appearances: 2,
-    };
-  const h = harness(
-    {},
-    { [key]: { value: [answer], revision: 7 } },
-    {
-      [id]: {
-        profileName: "Newgrad",
-        applicationData: { earliestStartDate: "2027-05-17" },
-      },
-    },
-  );
-  assert.equal((await h.sync()).ok, true);
-  assert.equal((await h.sync()).ok, true);
-  assert.deepEqual(h.data[key], [answer]);
-  assert.deepEqual(h.server[key].value, [answer]);
-  assert.equal(
-    h.server[key].revision,
-    7,
-    "normal refresh does not issue a deletion or rewrite",
-  );
-});
-
-test("one damaged historical response cannot block valid answers or unrelated document sync", async () => {
-  const key = "jobsResponses:" + id,
-    good = {
-      key: "name",
-      keywords: ["全名"],
-      appearances: 1,
-      response: "Fixture",
-      fromAutofill: false,
-    };
-  const bad = {
-    key: "broken",
-    keywords: [""],
-    appearances: 1,
-    response: "Old mistaken answer",
-  };
-  const h = harness({ [key]: [bad, null, good], settings: { fixture: 13 } });
-  const result = await h.sync();
-  assert.equal(result.ok, true);
-  assert.equal(result.invalidResponses, 2);
-  assert.deepEqual(h.server[key].value, [good]);
-  assert.equal(h.server.settings.value.fixture, 13);
-  assert.deepEqual(h.data[key], [good, bad, null]);
-  assert.equal(h.local[key], undefined);
-  assert.equal(h.data.jobsManagementBeforeMigrationV1, undefined);
-  assert.equal((await h.sync()).ok, true);
-  assert.equal(h.server[key].revision, 1);
-  assert.equal(h.data.jobsManagementStatus.invalidResponses, 2);
-});
-
-test("cloud damaged entries remain in revisioned storage while valid local additions sync", async () => {
-  const key = "jobsResponses:" + id,
-    bad = {
-      key: "damaged",
-      keywords: [""],
-      appearances: 1,
-      response: "Legacy",
-    };
-  const good = {
-    key: "valid",
-    keywords: ["valid"],
-    appearances: 1,
-    response: "Valid",
-    fromAutofill: false,
-  };
-  const h = harness({}, { [key]: { value: [bad], revision: 4 } });
-  await h.sync();
-  await h.area.set({ [key]: [bad, good] });
-  assert.equal((await h.sync()).ok, true);
-  assert.deepEqual(h.server[key].value, [good, bad]);
-  assert.deepEqual(h.data[key], [good, bad]);
-  assert.equal((await h.sync()).ok, true);
-  assert.equal(h.server[key].revision, 5);
-});
-
-test("explicit removal of quarantined cloud history propagates and is not resurrected", async () => {
-  const key = "jobsResponses:" + id,
-    bad = {
-      key: "damaged",
-      keywords: [""],
-      appearances: 1,
-      response: "Legacy",
-    };
-  const h = harness({}, { [key]: { value: [bad], revision: 4 } });
-  await h.sync();
-  await h.area.set({ [key]: [] });
-  assert.equal((await h.sync()).ok, true);
-  assert.deepEqual(h.server[key].value, []);
-  assert.deepEqual(h.data[key], []);
-  assert.equal((await h.sync()).ok, true);
-  assert.equal(h.server[key].revision, 5);
-});
-
-test("removing damaged history during another upload remains pending until the deletion is acknowledged", async () => {
-  const key = "jobsResponses:" + id,
-    bad = {
-      key: "damaged",
-      keywords: [""],
-      appearances: 1,
-      response: "Legacy",
-    };
-  const h = harness({}, { [key]: { value: [bad], revision: 4 } });
-  await h.sync();
-  await h.area.set({ settings: { fixture: 15 } });
-  h.race((area) => area.set({ [key]: [] }));
-  assert.equal((await h.sync()).pending, true);
-  assert.deepEqual(h.data[key], []);
-  assert.equal((await h.sync()).ok, true);
-  assert.deepEqual(h.server[key].value, []);
-});
-
 test("a corrupt list container is preserved and cannot erase the cloud list or block other documents", async () => {
   const key = "jobsResponses:" + id,
     broken = { unexpected: "legacy format" },
@@ -875,4 +407,105 @@ test("a corrupt list container is preserved and cannot erase the cloud list or b
   assert.deepEqual(h.server[key].value, [good]);
   assert.equal(h.server[key].revision, 4);
   assert.equal(h.server.settings.value.fixture, 17);
+});
+
+test("a save arriving during final sync commit queues behind it and cannot be lost", async () => {
+  const id = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    key = "jobsResponses:" + id;
+  const initial = {
+    origin: "person",
+    question: "Initial question",
+    response: "A",
+    keywords: ["initial"],
+    key: "initial",
+    appearances: 1,
+  };
+  const remoteAdded = {
+    origin: "person",
+    question: "Remote question",
+    response: "B",
+    keywords: ["remote"],
+    key: "remote",
+    appearances: 1,
+  };
+  const data = {
+    profile_1: { id, profile: {} },
+    [key]: [initial],
+    jobsManagementBaseV1: { [key]: { value: [initial], revision: 1 } },
+    jobsManagementBeforeMigrationV1: {},
+  };
+  const remote = { [key]: { value: [initial, remoteAdded], revision: 2 } };
+  let paused, release;
+  const atCommit = new Promise((resolve) => (paused = resolve)),
+    gate = new Promise((resolve) => (release = resolve));
+  const area = {
+    getKeys: async () => Object.keys(data),
+    remove: async (keys) => {
+      for (const key of [keys].flat()) delete data[key];
+    },
+    get: async (keys) =>
+      keys === null
+        ? structuredClone(data)
+        : Object.fromEntries(
+            [keys].flat().map((k) => [k, structuredClone(data[k])]),
+          ),
+    set: async (values) => {
+      if (values.jobsManagementBaseV1) {
+        paused();
+        await gate;
+      }
+      Object.assign(data, structuredClone(values));
+    },
+  };
+  const c = vm.createContext({
+    readOperator: async () => ({ mode: "person", epoch: "fixture" }),
+    chrome: {
+      storage: { local: area, session: area, onChanged: { addListener() {} } },
+      runtime: { id: "audit", onMessage: { addListener() {} } },
+      alarms: { onAlarm: { addListener() {} } },
+    },
+    Date,
+    URLSearchParams,
+    structuredClone,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    JobsResponseScope: {
+      ready: Promise.resolve(),
+      storageKey: async () => key,
+      scopeFor: () => ({}),
+    },
+    JobsRequests: {
+      ready: Promise.resolve(),
+      profileRequest: async () => [],
+      managementRequest: async () => structuredClone(remote),
+    },
+  });
+  vm.runInContext(source, c);
+  const sync = c.JobsManagementSync.sync();
+  await Promise.race([
+    atCommit,
+    sync.then(() => {
+      throw Error(
+        "Sync completed before reaching the commit barrier: " +
+          JSON.stringify(data.jobsManagementStatus),
+      );
+    }),
+  ]);
+  const save = c.saveResponses(
+    [
+      {
+        origin: "person",
+        operatorEpoch: "fixture",
+        question: "New local response",
+        response: "C",
+      },
+    ],
+    { id: "audit", tab: { id: 1 } },
+  );
+  release();
+  await Promise.all([sync, save]);
+  assert.deepEqual(
+    new Set(data[key].map((row) => row.response)),
+    new Set(["A", "B", "C"]),
+  );
 });

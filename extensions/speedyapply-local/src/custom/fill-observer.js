@@ -1,11 +1,20 @@
 import { pageFacts } from "./page-state.js";
 import { fieldDecision } from "./field-ledger.js";
 import {
+  editingAnotherField,
+  revealField,
+  rowContains,
+  watchFieldCommits,
+} from "./field-location.js";
+import {
   applicationDialogIssues,
   completionIssues,
 } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
-import { watchHumanVerification } from "./human-verification.js";
+import {
+  pendingVerificationWidget,
+  watchHumanVerification,
+} from "./human-verification.js";
 import {
   navigationAction,
   effectiveAutofillSettings,
@@ -162,6 +171,8 @@ export function observeFill(options, { owners, note, needsReview }) {
       refreshTimer,
       verifyingSubmission = false,
       completionKey = "";
+    let pending = [],
+      watching = true;
     const refresh = () => {
       if (checkFailure()) return;
       if (!active || !reader.visible(root) || location.href !== url) {
@@ -169,7 +180,11 @@ export function observeFill(options, { owners, note, needsReview }) {
         return;
       }
       if (ownedRun || needsReview()) return;
+      if (commits.editing()) return;
       const state = reader.state({ review: lastRun?.review });
+      pending = state.rows.filter((row) =>
+        JobsControlFields.blocksCompletion(row.public),
+      );
       if (state.busy) {
         clearTimeout(errorTimer);
         errorTimer = null;
@@ -225,9 +240,14 @@ export function observeFill(options, { owners, note, needsReview }) {
         }
         return;
       }
+      if (
+        retainRunFailure(lastRun, state.phase) !== state.phase &&
+        page.phase === lastRun?.phase
+      )
+        return;
       const next =
         state.phase === "page-complete"
-          ? state.rows.length || lastRun?.review
+          ? state.rows.length || lastRun?.review || state.completedSummary
             ? page.phase === "autofill-complete"
               ? page.phase
               : readyPhase(lastRun)
@@ -244,7 +264,10 @@ export function observeFill(options, { owners, note, needsReview }) {
       if (next !== page.phase || nextKey !== completionKey) {
         completionKey = nextKey;
         page.phase = next;
-        options.setMessage(next);
+        options.setMessage(
+          next,
+          next === lastRun?.phase ? lastRun.phaseMetadata : undefined,
+        );
       }
     };
     // Coalesce passive DOM/input updates; active readiness stays immediate.
@@ -255,6 +278,34 @@ export function observeFill(options, { owners, note, needsReview }) {
         refresh();
       }, 100);
     };
+    const commits = watchFieldCommits(
+      root,
+      (node) => {
+        if (needsReview() || ownedRun) return;
+        // A text field may already have left the live blocker list while typing.
+        const phase = page.phase;
+        queueMicrotask(() => {
+          if (
+            !watching ||
+            ownedRun ||
+            needsReview() ||
+            location.href !== url ||
+            !root.isConnected
+          )
+            return;
+          refresh();
+          if (
+            !watching ||
+            page.phase !== phase ||
+            pending.some((row) => rowContains(row, node))
+          )
+            return;
+          const next = pending[0] || { node: pendingVerificationWidget(root) };
+          if (!editingAnotherField(root, node, next)) revealField(next);
+        });
+      },
+      (node) => pending.find((row) => rowContains(row, node)),
+    );
     const stopVerification = watchHumanVerification(root, scheduleRefresh);
     const stopDialog = JobsPlatformConfig.watchApplicationDialog?.(
       root,
@@ -270,9 +321,11 @@ export function observeFill(options, { owners, note, needsReview }) {
     root.addEventListener("input", scheduleRefresh, true);
     root.addEventListener("change", scheduleRefresh, true);
     stopWatching = () => {
+      watching = false;
       clearTimeout(errorTimer);
       clearTimeout(refreshTimer);
       observer.disconnect();
+      commits.stop();
       stopVerification();
       stopDialog?.();
       root.removeEventListener("input", scheduleRefresh, true);
@@ -319,7 +372,8 @@ export function observeFill(options, { owners, note, needsReview }) {
       if (transitionPhases.has(page.phase) && stoppedPhases.has(message))
         return;
       // Adapter reports update status; adapters start their own steps.
-      publish(retainRunFailure(lastRun, message), metadata);
+      const next = retainRunFailure(lastRun, message);
+      publish(next, next === message ? metadata : lastRun?.phaseMetadata);
     },
   };
   owner.publish = publish;

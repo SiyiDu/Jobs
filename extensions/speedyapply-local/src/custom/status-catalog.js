@@ -8,7 +8,17 @@
 // person does, naming the button; it repeats neither the badge, nor the
 // person's own settings, nor what the plugin will do next. Statuses the person
 // handles the same way share one sentence.
+// Only steps the person can perform on the site belong in entry routing.
+export const manualEntryPhases = Object.freeze({
+  "device-enrollment": ["attention", "在网页选是否设快捷登录"],
+  "choose-application-method": ["attention", "在网页选申请方式"],
+  "application-email": ["attention", "在网页确认申请邮箱，点「Start」继续"],
+  "unsupported-fields": ["attention", "有题插件填不了，手动填"],
+});
+/** @typedef {keyof typeof manualEntryPhases} ManualEntryPhase */
+
 const phases = {
+  ...manualEntryPhases,
   idle: ["idle", "等待申请表出现"],
   "autofill-off": ["idle", "自动填写已关闭"],
   "ready-to-start": ["idle", "点「开始」"],
@@ -16,25 +26,43 @@ const phases = {
   paused: ["attention", "已暂停，点「继续」"],
   "company-queued": ["idle", "等同公司的上一份投完"],
   "application-handoff": ["idle", "已转到新标签页"],
+  "application-entry-sign-in": [
+    "attention",
+    "在职位页点「Apply」，登录后继续申请",
+  ],
+  "application-entry-unrecognized": ["attention", "当前职位页未识别到申请入口"],
+  "application-sign-in": ["attention", "等待在网页登录后继续申请"],
+  "application-page-missing": [
+    "error",
+    "网站显示找不到此页面（Page not found）",
+  ],
+  "site-temporary-unavailable": ["error", "招聘网站暂时不可用"],
   "signing-in": ["working", "正在登录"],
   registering: ["working", "正在注册"],
   "opening-email-login": ["working", "正在打开邮箱登录"],
-  "device-enrollment": ["attention", "在网页选是否设快捷登录"],
-  "choose-sign-in": ["attention", "在网页选登录方式"],
-  "choose-google": ["attention", "上次用 Google，在网页点 Google 登录"],
-  "choose-linkedin": ["attention", "上次用 LinkedIn，在网页点 LinkedIn 登录"],
+  "choose-sign-in": ["attention", "选择登录方式"],
+  "choose-google": ["attention", "选择登录方式 · 上次用 Google"],
+  "choose-linkedin": ["attention", "选择登录方式 · 上次用 LinkedIn"],
+  "choose-apple": ["attention", "选择登录方式 · 上次用 Apple"],
   "unknown-account": ["attention", "不确定有没有账号，在网页登录或注册"],
   "manual-account": ["attention", "你已接手登录"],
   "waiting-application-entry": ["working", "等待申请入口出现"],
   "opening-application": ["working", "正在打开申请表"],
-  "choose-application-method": ["attention", "在网页选申请方式"],
-  "application-email": ["attention", "在网页确认申请邮箱，点「Start」继续"],
   "job-unavailable": ["attention", "岗位已失效"],
   // The click was made and no application page followed within the entry
   // wait: the page did not react, or it opened one the plugin does not follow.
-  "entry-claimed": ["attention", "已记录过申请入口，本次未再点击"],
-  "entry-opened": ["attention", "点了 Apply 没等到申请页，在网页打开"],
-  "entry-unavailable": ["attention", "没找到 Apply 入口，在网页打开申请"],
+  "entry-cookie": ["attention", "在网页选择接受或拒绝 Cookie，选完会自动继续"],
+  "entry-retry": ["working", "申请页还没打开，正在重试"],
+  "entry-menu": [
+    "attention",
+    "申请菜单没有展开，手动点 Apply now 并选择普通申请",
+  ],
+  "entry-claimed": [
+    "attention",
+    "检查其他标签页有没有申请表，没打开就手动点 Apply",
+  ],
+  "entry-opened": ["attention", "点 Apply 后没有跳转，手动打开申请表"],
+  "entry-unavailable": ["attention", "没找到可用的申请按钮，手动打开申请表"],
   "identifying-account": ["working", "正在提交邮箱"],
   "ready-identify": ["ready", "点「Next」"],
   "ready-account": ["ready", "在网页点继续"],
@@ -59,7 +87,7 @@ const phases = {
   "create-account": ["ready", "点「Create Account」"],
   "registration-incomplete": [
     "attention",
-    "注册信息没填全，补全后点「Create Account」",
+    "检查注册信息和密码，补全后在网页继续",
   ],
   "review-registration-terms": ["attention", "确认条款后在网页继续"],
   "review-icims-profile-update": [
@@ -94,9 +122,23 @@ const phases = {
   "application-dialog": ["attention", "先处理网页上的弹窗"],
   // The person or agent took over a field; Next/Submit is theirs as well.
   "complete-manually": ["attention", "你已接手本页"],
-  "unsupported-fields": ["attention", "有题插件填不了，手动填"],
   "human-verification": ["attention", "在网页完成人机验证"],
   "email-verification": ["attention", "填入邮箱验证码"],
+  "mail-wait-code": ["working", "正在等 Gmail 验证码"],
+  "mail-wait-link": ["working", "正在等 Workday 验证链接"],
+  "mail-filling": ["working", "正在填入验证码"],
+  "mail-opening": ["working", "正在后台打开验证链接"],
+  "mail-filled": ["attention", "验证码已填入，在原页确认"],
+  "mail-pressed": ["working", "已点击确认，等待网页响应"],
+  "mail-check": ["attention", "网页未确认，检查验证码和页面提示"],
+  "mail-opened": ["attention", "验证链接已打开，回原页检查登录状态"],
+  "mail-wait-retry": ["working", "正在重新查询 Gmail"],
+  "mail-query-error": ["attention", "Gmail 查询失败，手动检查邮箱"],
+  "mail-timeout": ["attention", "未匹配到本次验证邮件，检查邮箱或重新发送"],
+  "mail-manual": ["attention", "无法确定对应邮件，手动验证"],
+  "mail-account": ["attention", "投递邮箱与 Gmail 不匹配，手动验证"],
+  "mail-error": ["attention", "自动验证未完成，在原页检查"],
+  "mail-auth": ["attention", "在「邮箱验证」重新连接 Gmail，或手动验证"],
   "human-verification-submit": ["attention", "在网页完成人机验证"],
   "profile-unavailable": ["attention", "Profile 不可用，重新选一个"],
   "submission-unconfirmed": ["attention", "上次提交没确认，先在网页核实"],
@@ -106,7 +148,6 @@ const phases = {
   "submission-error": ["error", "网站拒绝了提交，看网页提示"],
   // The file was sent and the page has not shown it as attached.
   "resume-save-unconfirmed": ["attention", "网页还没显示简历，看是否已上传"],
-  "resume-upload-timeout": ["attention", "网页还没显示简历，看是否已上传"],
   "resume-upload-failed": ["error", "简历上传失败，在网页手动上传"],
   confirmed: ["submitted", "投递成功"],
   "previously-confirmed": ["submitted", "之前已投递成功"],
@@ -125,10 +166,21 @@ const aiUnavailable = { ai_unavailable: "AI 服务没回应，点「准备本页
 const stepStops = {
   history_review: "有已填的经历条目，核对后继续",
   history_pending: "经历条目还没保存，在网页检查",
+  history_pending_education: "教育经历未确认保存，请检查 Education",
+  history_pending_experience: "工作经历未确认保存，请检查 Experience",
+  history_pending_skills: "技能未确认保存，请检查 Skills",
+  history_pending_languages: "语言未确认保存，请检查 Languages",
+  history_review_education: "请核对 Education 中已有的学历记录",
+  history_review_experience: "请核对 Experience 中已有的工作记录",
+  history_review_skills: "请核对 Skills 中已有的技能",
+  history_review_languages: "请核对 Languages 中已有的语言",
   section_stopped: "经历条目没填完，在网页补全",
   resume_review: "核对网页上的简历附件",
 };
 const reasonTexts = {
+  "application-entry-sign-in": {
+    yc: "在职位页点「Apply to role」，登录 YC 后继续申请",
+  },
   "plugin-error": {
     ...aiUnavailable,
     ...stepStops,
@@ -205,8 +257,6 @@ export const statusColors = Object.freeze({
   submitted: "success",
   idle: "default",
 });
-// Groups in which the page waits for the person.
-export const waitingGroups = Object.freeze(["error", "attention", "ready"]);
 
 export const isPhase = (phase) =>
   Object.hasOwn(phases, phase) || /^stopped-/.test(phase || "");
@@ -248,7 +298,9 @@ export const savedUnavailable = (state) =>
     "reported",
   ].includes(state);
 
-export function availabilityView() {
+export function availabilityView(state = "") {
+  if (state === "unmatched")
+    return { message: "岗位已失效，Jobs 里未找到同一岗位", canRestore: false };
   return { message: phases["job-unavailable"][1], canRestore: false };
 }
 

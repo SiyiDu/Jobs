@@ -1,6 +1,18 @@
+const hidden = '[hidden],[inert],[aria-hidden="true"]';
+
+// Menu items are evaluated within their own DOM tree. The scanner below
+// also checks shadow hosts and native visibility across tree boundaries.
+export function visibleInTree(node) {
+  if (!node?.isConnected || node.closest(hidden)) return false;
+  for (let item = node; item?.nodeType === 1; item = item.parentElement) {
+    const style = node.ownerDocument.defaultView.getComputedStyle(item);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
 export function controlVisibility(doc) {
-  const visible = (node) =>
-    rendered(node, '[hidden],[inert],[aria-hidden="true"]');
+  const visible = (node) => rendered(node, hidden);
   function rendered(node, excluded = "[hidden],[inert]") {
     if (!node.isConnected || node.closest(excluded)) return false;
     for (

@@ -1,5 +1,19 @@
+import { fillHistoryEditors } from "../shared/history-editor.js";
+import {
+  accountCredentials,
+  accountFields,
+  registrationFields,
+} from "../shared/account-fields.js";
+import {
+  profileFields,
+  consentField,
+  addressFields,
+  historyFields,
+  disclosureFields,
+  skillsField,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { educationHistory } from "../../../src/custom/education-history.js";
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
@@ -11,20 +25,17 @@ import {
   ultiproHostedStep,
 } from "../../../src/custom/ultipro-account.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
-import { format, parse } from "date-fns";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { format, parse } from "../../../src/date-fns.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
   jobsClick,
   jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitAndClick,
   jobsWaitForXPathNodes,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
 import { jobsProfileWebsiteEntries } from "../shared/profile-format.js";
 function ultiproMonthYearParts(monthValue) {
@@ -36,10 +47,10 @@ function ultiproMonthYearParts(monthValue) {
 // status and the other questions), AI for remaining required answers, review
 // and navigation. Sign-in and registration take the saved account.
 async function ultiproRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  accountSettings: accountSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
+  accountSettings,
   ctx: context,
 }) {
   if (ultiproHostedOrigin(location.href))
@@ -49,13 +60,12 @@ async function ultiproRunApplication({
       setMessage,
       context,
     );
+  const credentialFields =
+    "#Email,#Password,#ConfirmPassword,.username input,.passphrase input";
   jobsWaitForXPathNodes(`//form[@id='register_form']`).then(async () =>
     jobsAccountStep({
-      email: accountSettings.accountEmail,
-      password: accountSettings.accountPassword,
-      credentialFields:
-        "#Email,#Password,#ConfirmPassword,.username input,.passphrase input",
-      version: accountSettings.accountVersion || 0,
+      ...accountCredentials(accountSettings),
+      credentialFields,
       kind: "create-account",
       fill: async (canProceed, onFields, writeOptions) =>
         ultiproFillRegistration(
@@ -72,11 +82,8 @@ async function ultiproRunApplication({
   );
   jobsWaitForXPathNodes(`//form[contains(@class, 'auth-form')]`).then(() =>
     jobsAccountStep({
-      email: accountSettings.accountEmail,
-      password: accountSettings.accountPassword,
-      credentialFields:
-        "#Email,#Password,#ConfirmPassword,.username input,.passphrase input",
-      version: accountSettings.accountVersion || 0,
+      ...accountCredentials(accountSettings),
+      credentialFields,
       fill: (canProceed, onFields, writeOptions) =>
         ultiproFillLogin(accountSettings, canProceed, onFields, writeOptions),
       settings: autofillSettings,
@@ -84,41 +91,59 @@ async function ultiproRunApplication({
       ctx: context,
     }),
   );
-  jobsWaitForXPathNodes(JobsPlatformConfig.structure.ultipro.rootXPath).then(
-    async ([root]) => {
-      const profile = await getProfile();
-      await jobsMountManualAnswerControls(context, [
-        [`//textarea`, `preceding-sibling::label`],
-      ]);
-      // The submit button lives in its own shadow root.
-      const submit = document
-        .querySelector(JobsPlatformConfig.structure.ultipro.submitHost)
-        ?.shadowRoot?.querySelector(`button`);
-      const navigated = await JobsAutomatic.advance({
+  // UKG mounts a hidden shell before the application is usable. Resolve the
+  // live root again after loading the Profile, as the shell can be replaced.
+  const waitForForm = () =>
+    JobsDOMWait.until(() => JobsPlatformConfig.root(document, "ultipro"), {
+      signal: context?.signal,
+    });
+  waitForForm().then(async (initial) => {
+    if (!initial || context?.signal?.aborted) return;
+    const profile = await getProfile();
+    const person = profileFields(profile);
+    const root = await waitForForm();
+    if (!root || context?.signal?.aborted) return;
+    // UKG collects contact details separately after hosted authentication.
+    // This step has no credentials and must never inherit application submit.
+    if (root.id === "registrationDetailsForm")
+      return JobsAutomatic.advance({
         root,
         profile,
         setMessage,
-        action: navigationAction(
-          autofillSettings,
-          submit ? "submit" : undefined,
-        ),
-        stopBefore: submit ? `submit` : undefined,
-        target: submit || undefined,
-        fill: (current) => ultiproFillApplication(profile, current),
+        action: "fill",
+        stopBefore: "create-account",
+        fill: () =>
+          JobsFormPipeline.bind([
+            person.firstName('input[name="firstName"]'),
+            person.lastName('input[name="lastName"]'),
+            person.phone('input[name="phoneNumber"]'),
+            consentField(
+              "privacy",
+              JobsPlatformConfig.structure.ultipro.privacy,
+            ),
+          ]),
       });
-      // Submitting asks whether to continue without further attachments.
-      if (
-        navigated &&
-        navigationAction(autofillSettings, "submit") === "submit"
-      )
-        jobsWaitAndClick(`button[data-automation='attachments-modal-yes']`);
-    },
-  );
-  jobsWaitForConfirmation("ultipro").then(() =>
-    ultiproRecordApplication(Boolean(autofillSettings.saveApplications)),
+    await jobsMountManualAnswerControls(context, [
+      [`//textarea`, `preceding-sibling::label`],
+    ]);
+    const navigated = await JobsAutomatic.advance({
+      root,
+      profile,
+      setMessage,
+      ...jobsFormNavigation("ultipro", root, autofillSettings),
+      fill: (current) => ultiproFillApplication(profile, current),
+    });
+    // Submitting asks whether to continue without further attachments.
+    if (navigated && JobsAutomatic.state(root)?.navigation === "submit")
+      jobsWaitAndClick(`button[data-automation='attachments-modal-yes']`);
+  });
+  jobsWatchConfirmation("ultipro", () =>
+    ultiproReadApplication(Boolean(autofillSettings.saveApplications)),
   );
 }
 async function ultiproRunHostedAccount(account, settings, report, ctx) {
+  const loginFields = accountFields(account);
+
   const kind = ultiproHostedStep(location.href);
   if (!kind || !account.canReadLocal) return report("sign-in-yours");
   const signup = kind === "create-account";
@@ -145,9 +170,7 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
   if (!root || ctx?.isInvalid) return;
   return jobsAccountStep({
     kind,
-    email: account.accountEmail,
-    password: account.accountPassword,
-    version: account.accountVersion || 0,
+    ...accountCredentials(account),
     credentialFields: `${form} ${identity},${form} ${password}`,
     button: `${form} ${button}`,
     switchToCreateAccount: signup ? undefined : registrationLink,
@@ -168,14 +191,8 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
     fill: (canProceed, onFields, writeOptions) =>
       jobsFillAccount(
         [
-          {
-            find: () => root.querySelector(identity),
-            value: account.accountEmail,
-          },
-          {
-            find: () => root.querySelector(password),
-            value: account.accountPassword,
-          },
+          loginFields.email(() => root.querySelector(identity)),
+          loginFields.password(() => root.querySelector(password)),
         ],
         { canProceed, onFields, ...writeOptions },
       ),
@@ -185,7 +202,7 @@ async function ultiproRunHostedAccount(account, settings, report, ctx) {
     ctx,
   });
 }
-async function ultiproRecordApplication(record = true) {
+function ultiproReadApplication(record = true) {
   const heading = document.querySelector(`h1`)?.textContent;
   const jobTitle = heading?.includes(`You applied for`)
     ? heading.replace(/^You applied for /, ``)
@@ -199,12 +216,11 @@ async function ultiproRecordApplication(record = true) {
     ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  await jobsSaveApplicationRecord({
-    jobsSyncProof: "ats_confirmation",
+  return {
     jobTitle,
     jobLink: ``,
     companyLink,
-  });
+  };
 }
 async function ultiproFillRegistration(
   accountSettings,
@@ -213,26 +229,17 @@ async function ultiproFillRegistration(
   onFields = undefined,
   writeOptions = {},
 ) {
+  const details = registrationFields(profile);
+  const loginFields = accountFields(accountSettings);
+
   return jobsFillAccount(
     [
-      {
-        find: `#FirstName`,
-        value: profile.nameData.firstName,
-        credential: false,
-      },
-      {
-        find: `#FamilyName`,
-        value: profile.nameData.lastName,
-        credential: false,
-      },
-      { find: `#Email`, value: accountSettings.accountEmail },
-      { find: `#Password`, value: accountSettings.accountPassword },
-      { find: `#ConfirmPassword`, value: accountSettings.accountPassword },
-      {
-        find: `#PhoneNumber`,
-        value: profile.contactData.phoneNumber,
-        credential: false,
-      },
+      details.firstName(`#FirstName`),
+      details.lastName(`#FamilyName`),
+      loginFields.email(`#Email`),
+      loginFields.password(`#Password`),
+      loginFields.password(`#ConfirmPassword`),
+      details.phone(`#PhoneNumber`),
     ],
     { canProceed, onFields, ...writeOptions },
   );
@@ -243,116 +250,103 @@ async function ultiproFillLogin(
   onFields = undefined,
   writeOptions = {},
 ) {
+  const loginFields = accountFields(accountSettings);
+
   return jobsFillAccount(
     [
-      {
-        find: `//*[contains(@class, 'username')]//input`,
-        value: accountSettings.accountEmail,
-      },
-      {
-        find: `//*[contains(@class, 'passphrase')]//input`,
-        value: accountSettings.accountPassword,
-      },
+      loginFields.email(`//*[contains(@class, 'username')]//input`),
+      loginFields.password(`//*[contains(@class, 'passphrase')]//input`),
     ],
     { canProceed, onFields, ...writeOptions },
   );
 }
+// The translated section heading and action change together. Keep selectors
+// tied to that section so the resume attachment cannot target the parser.
+function ultiproSection(title, localTitle) {
+  const heading = `//h2[contains(text(),'${title}') or normalize-space(.)='${localTitle}']`;
+  return {
+    region: `${heading}/../../following-sibling::div[1]`,
+    action: (label, localLabel) =>
+      `${heading}/following-sibling::span[3]//button[@aria-label='${label}' or @aria-label='${localLabel}']`,
+  };
+}
 async function ultiproFillApplication(profile, canProceed = () => true) {
+  const person = profileFields(profile);
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
-  const address = profile.addressData,
-    answers = JobsProfileAnswers;
+  const geo = addressFields(profile.addressData);
   await section(`contact`, () =>
     JobsFormPipeline.bind([
       // The state list is loaded for the chosen country.
-      {
-        name: "country",
-        find: `#Country`,
-        answer: answers.countrySpec(address.country),
+      geo.country(`#Country`, {
         after: () =>
           JobsFormPipeline.settled(
             document.querySelector(`#OpportunityApply`) || document.body,
             { canProceed },
           ),
-      },
-      { name: "address1", find: `#AddressLine1`, answer: address.line1 },
-      { name: "address2", find: `#AddressLine2`, answer: address.line2 },
-      { name: "city", find: `#City`, answer: address.city },
-      {
-        name: "state",
-        find: `#State`,
-        answer: answers.regionSpec(address.state, address.country),
-      },
-      { name: "postal-code", find: `#PostalCode`, answer: address.postalCode },
-      {
-        name: "phone",
-        find: `#Phone`,
-        answer: profile.contactData.phoneNumber,
-      },
+      }),
+      geo.address1(`#AddressLine1`),
+      geo.address2(`#AddressLine2`),
+      geo.city(`#City`),
+      geo.state(`#State`),
+      geo.postalCode(`#PostalCode`),
+      person.phone(`#Phone`),
     ]),
   );
   await section(`employment`, () =>
     ultiproAddEntries(
-      `Work Experience`,
-      `Add Experience`,
+      ["Work Experience", "工作经验"],
+      ["Add Experience", "添加工作经验"],
       profile.jobData,
-      (entry, item) => [
-        {
-          name: "title",
-          find: `${item}//input[@data-automation='job-title-textbox']`,
-          answer: entry.jobTitle,
-        },
-        {
-          name: "company",
-          find: `${item}//input[@data-automation='company-textbox']`,
-          answer: entry.company,
-        },
-        {
-          name: "location",
-          find: `${item}//input[@data-automation='location-textbox']`,
-          answer: entry.location,
-        },
-        ...ultiproMonthBindings(item, `from`, entry.startDate),
-        ...(entry.endDate && !entry.currentlyWorkHere
-          ? ultiproMonthBindings(item, `to`, entry.endDate)
-          : []),
-        {
-          name: "description",
-          find: `${item}//textarea[@data-automation='description-textarea']`,
-          answer: entry.description,
-        },
-      ],
+      (entry, item) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.title(
+            `${item}//input[@data-automation='job-title-textbox']`,
+          ),
+          recordFields.company(
+            `${item}//input[@data-automation='company-textbox']`,
+          ),
+          recordFields.location(
+            `${item}//input[@data-automation='location-textbox']`,
+          ),
+          ...ultiproMonthBindings(item, `from`, entry.startDate),
+          ...(entry.endDate && !entry.currentlyWorkHere
+            ? ultiproMonthBindings(item, `to`, entry.endDate)
+            : []),
+          recordFields.description(
+            `${item}//textarea[@data-automation='description-textarea']`,
+          ),
+        ];
+      },
       canProceed,
     ),
   );
   await section(`education`, () =>
     ultiproAddEntries(
-      `Education`,
-      `Add Education`,
+      ["Education", "教育信息"],
+      ["Add Education", "添加教育信息"],
       profile.educationData,
-      (entry, item) => [
-        {
-          name: "school",
-          find: `${item}//input[@data-automation='school-textbox']`,
-          answer: entry.school,
-        },
-        {
-          name: "degree",
-          find: `${item}//input[@data-automation='degree-textbox']`,
-          answer: entry.degree,
-        },
-        {
-          name: "major",
-          find: `${item}//select[@data-automation='major-dropdown']`,
-          answer: answers.literalSpec("known-answer", entry.fieldOfStudy),
-        },
-        ...ultiproMonthBindings(item, `from`, entry.startDate),
-        ...ultiproMonthBindings(
-          item,
-          `to`,
-          educationHistory(entry).attendanceEnd,
-        ),
-      ],
+      (entry, item) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.school(
+            `${item}//input[@data-automation='school-textbox']`,
+          ),
+          recordFields.degree(
+            `${item}//input[@data-automation='degree-textbox']`,
+          ),
+          recordFields.majorOption(
+            `${item}//select[@data-automation='major-dropdown']`,
+          ),
+          ...ultiproMonthBindings(item, `from`, entry.startDate),
+          ...ultiproMonthBindings(
+            item,
+            `to`,
+            educationHistory(entry).attendanceEnd,
+          ),
+        ];
+      },
       canProceed,
     ),
   );
@@ -364,7 +358,7 @@ async function ultiproFillApplication(profile, canProceed = () => true) {
       profile.resumeData?.resumeBase64 &&
       jobsUploadResume(
         profile.resumeData,
-        `//h2[contains(text(),'Documents')]/../../following-sibling::div//input[@data-automation='upload-file-input']`,
+        `${ultiproSection("Documents", "文档").region}//input[@data-automation='upload-file-input']`,
         true,
       ),
   );
@@ -374,12 +368,9 @@ async function ultiproFillApplication(profile, canProceed = () => true) {
   );
 }
 async function ultiproFillApplicationSource(profile) {
+  const person = profileFields(profile);
   await JobsFormPipeline.bind([
-    {
-      name: "source",
-      find: `//select[@data-automation='applicant-source-dropdown']`,
-      answer: JobsProfileAnswers.recruitingSourceSpec(profile),
-    },
+    person.source(`//select[@data-automation='applicant-source-dropdown']`),
   ]);
 }
 // A month field is a month list and a year box.
@@ -399,17 +390,15 @@ function ultiproMonthBindings(item, edge, date) {
       ]
     : [];
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 // A declined answer the list cannot take uses the question's decline box.
 async function ultiproFillDisclosures(employment) {
-  const eeo = JobsProfileAnswers.eeoSpec,
-    select = (name) => `//select[@data-automation='${name}']`;
+  const disclose = disclosureFields(employment);
+  const select = (name) => `//select[@data-automation='${name}']`;
   const withDecline = async (name, topic, decline) => {
-    const spec = eeo(topic, employment),
-      [selected] = await JobsFormPipeline.bind([
-        { name: topic, find: select(name), answer: spec },
-      ]);
-    if (!selected && spec?.declined)
+    const binding = disclose(topic, select(name));
+    if (topic === "veteran" && !binding.answer?.declined) return;
+    const [selected] = await JobsFormPipeline.bind([binding]);
+    if (!selected && binding.answer?.declined)
       await JobsFormPipeline.bind([
         {
           name: `${topic}-decline`,
@@ -430,46 +419,41 @@ async function ultiproFillDisclosures(employment) {
     `ethnic-origin-decline-checkbox`,
   );
   await JobsFormPipeline.bind([
-    {
-      name: "race",
-      find: () =>
-        ((race) =>
-          race && JobsControlFields.create(document).visible(race)
-            ? race
-            : null)(jobsFindXPath(select(`country-questions-race`))),
-      answer: eeo(`race`, employment),
-    },
+    disclose("race", () =>
+      ((race) =>
+        race && JobsControlFields.create(document).visible(race) ? race : null)(
+        jobsFindXPath(select(`country-questions-race`)),
+      ),
+    ),
   ]);
   // An ordinary veteran answer is the rules'; a declined one uses the decline box.
-  if (eeo(`veteran`, employment)?.declined)
-    await withDecline(
-      `country-questions-us-federal-contractor`,
-      `veteran`,
-      `us-federal-contractor-question-decline-checkbox`,
-    );
+  await withDecline(
+    `country-questions-us-federal-contractor`,
+    `veteran`,
+    `us-federal-contractor-question-decline-checkbox`,
+  );
   await JobsFormPipeline.bind([
-    {
-      name: "disability",
-      find: `//input[@data-automation='disability-status-yes' or @data-automation='disability-status-no' or @data-automation='disability-status-decline']`,
-      answer: eeo(`disability`, employment),
-    },
+    disclose(
+      "disability",
+      `//input[@data-automation='disability-status-yes' or @data-automation='disability-status-no' or @data-automation='disability-status-decline']`,
+    ),
   ]);
 }
 // Structure: the Links editor is opened when it is empty; each link row is
 // added at the top with the Add Link button.
 async function ultiproFillWebsites(websites) {
-  const links = jobsProfileWebsiteEntries(websites),
-    header = `//h2[contains(text(),'Links')]/following-sibling::span/following-sibling::span/following-sibling::span`;
-  const region = `//h2[contains(text(),'Links')]/../../following-sibling::div`;
+  const links = jobsProfileWebsiteEntries(websites);
+  const { region, action } = ultiproSection("Links", "链接");
+  const edit = action("Edit Links", "编辑链接");
   if (
     !links.length ||
-    jobsFindXPath(`${header}//button[@aria-label='Edit Links']`) === null ||
+    !jobsFindXPath(edit) ||
     jobsFindXPath(
       `${region}//ul[contains(@class, 'listtype') and count(li) > 0]`,
     ) !== null
   )
     return;
-  jobsClick(`${header}//button[@aria-label='Edit Links']`, true);
+  jobsClick(edit, true);
   if (
     !(await JobsDOMWait.until(
       () =>
@@ -495,7 +479,7 @@ async function ultiproFillWebsites(websites) {
     ]);
     if (index < links.length - 1) {
       const previous = row(`url-textbox`);
-      jobsClick(`${header}//button[@aria-label='Add Link']`, true);
+      jobsClick(action("Add Link", "添加链接"), true);
       if (
         !(await JobsDOMWait.until(() => row(`url-textbox`) !== previous, {
           timeout: 5000,
@@ -508,8 +492,8 @@ async function ultiproFillWebsites(websites) {
 }
 // Skills are free-text tags added in the Skills editor.
 async function ultiproFillSkills(skills) {
-  const region = `//h2[contains(text(),'Skills')]/../../following-sibling::div`;
-  const edit = `//h2[contains(text(),'Skills')]/following-sibling::span/following-sibling::span/following-sibling::span//button[@aria-label='Edit Skills']`;
+  const { region, action } = ultiproSection("Skills", "技能");
+  const edit = action("Edit Skills", "编辑技能");
   if (
     !skills?.length ||
     !jobsFindXPath(edit) ||
@@ -524,62 +508,48 @@ async function ultiproFillSkills(skills) {
     { timeout: 5000 },
   );
   if (!editor) return;
-  await JobsFormPipeline.bind([
-    {
-      name: "skills",
-      find: () => editor,
-      answers: skills.map(JobsProfileAnswers.skillSpec).filter(Boolean),
-    },
-  ]);
+  await JobsFormPipeline.bind([skillsField(() => editor, skills)]);
   const save = editor.querySelector(`[data-automation="save-button"]`);
   if (save) JobsPageActions.click(save);
 }
 // Structure: each Profile entry is added at the top of its section and
 // edited in its dialog, which closes when saved.
 async function ultiproAddEntries(
-  title,
-  button,
+  [title, localTitle],
+  [button, localButton],
   entries,
   bindings,
   canProceed = () => true,
 ) {
-  const add = `//h2[contains(text(),'${title}')]/following-sibling::span/following-sibling::span/following-sibling::span//button[@aria-label='${button}']`;
-  const list = `//h2[contains(text(),'${title}')]/../../following-sibling::div//ul[contains(@class, 'listtype')]`;
-  if (
-    jobsFindXPath(add) === null ||
-    jobsFindXPath(`${list}[count(li) > 0]`) !== null
-  )
-    return;
-  for (
-    let index = 0;
-    index < entries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    jobsClick(add, true);
-    if (
-      !(await JobsDOMWait.until(
-        () => jobsFindXPath(`${list}[count(li)=${index + 1}]`),
-        { timeout: 5000 },
-      ))
-    )
-      break;
-    const item = `${list}//li[1]`;
-    await JobsFormPipeline.bind(bindings(entries[index], item));
-    jobsClick(`${item}//button[@data-automation='save-button']`, true);
-    await JobsDOMWait.until(
-      () =>
-        jobsFindXPath(
-          `${item}//div[contains(@class, 'dialogBox') and not(contains(@class, 'in'))]`,
-        ),
-      { timeout: 5000 },
+  const { region, action } = ultiproSection(title, localTitle);
+  const add = action(button, localButton);
+  const list = `${region}//ul[contains(@class, 'listtype')]`;
+  const root = jobsFindXPath(region);
+  if (!(root instanceof Element) || !jobsFindXPath(add)) return;
+  const cards = () => root.querySelectorAll("ul[class*=listtype] > li");
+  const editor = () =>
+    [...cards()].find(
+      (row) =>
+        row.querySelector("[data-automation='save-button']") &&
+        !row.querySelector(".dialogBox:not(.in)"),
     );
-  }
+  return fillHistoryEditors({
+    name: title === "Education" ? "education" : "experience",
+    entries,
+    canProceed,
+    root,
+    cards,
+    editor,
+    add: () => jobsFindXPath(add),
+    save: (open) => open.querySelector("[data-automation='save-button']"),
+    bindings: (entry, open) =>
+      bindings(entry, `(${list}/li)[${[...cards()].indexOf(open) + 1}]`),
+  });
 }
 
 export {
   ultiproMonthYearParts,
   ultiproRunApplication,
-  ultiproRecordApplication,
   ultiproFillRegistration,
   ultiproFillLogin,
   ultiproFillApplication,

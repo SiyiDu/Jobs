@@ -1,7 +1,6 @@
 import {
-  avatureFolderPage,
-  avatureFolderHosts,
-  avatureFolderLink,
+  avatureCustomHosts,
+  avaturePage,
   avaturePipelinePage,
 } from "./avature-site.js";
 import {
@@ -48,22 +47,10 @@ function parsed(value) {
   }
 }
 
-// Hosted careers portals use jobId, independently of folder account access.
-function hostedAvatureDetail(url) {
-  if (!url?.hostname.endsWith(".avature.net") || url.port) return null;
-  if (
-    [...url.searchParams.keys()].some((k) =>
-      /^(jobId|folderId|pipelineId)$/i.test(k),
-    )
-  )
-    return null;
-  return url.pathname.match(/^(\/careers\/)JobDetail\/(?:[^/]+\/)?(\d+)\/?$/i);
-}
-
 export function avatureCareerPosting(value) {
-  if (avatureFolderPage(value)?.step === "detail") return true;
+  const page = avaturePage(value);
+  if (page?.step === "detail" && page.key !== "pipelineId") return true;
   const url = parsed(value);
-  if (hostedAvatureDetail(url)) return true;
   return (
     url?.origin === "https://jobs.intuit.com" &&
     /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?job\/[^/]+\/[^/]+\/\d+\/\d+\/?$/i.test(
@@ -72,24 +59,24 @@ export function avatureCareerPosting(value) {
   );
 }
 
+export function avatureCareerMethods(value) {
+  const page = avaturePage(value);
+  return page?.key === "jobId" && page.step === "applicationmethods"
+    ? page.id
+    : null;
+}
+
 // The branded posting ID and the ATS requisition are in different namespaces.
 // Only an observed Apply control can link them.
 export function avatureCareerApplyLink(source, target) {
-  if (avatureFolderPage(source)?.step === "detail")
-    return avatureFolderLink(source, target, "applicationmethods");
-  const from = parsed(source);
-  const detail = hostedAvatureDetail(from);
-  if (detail) {
-    const to = parsed(target);
-    if (
-      to?.origin !== from.origin ||
-      to.pathname.replace(/\/$/, "") !== detail[1] + "ApplicationMethods"
-    )
-      return false;
-    const ids = [...to.searchParams].filter(([key]) =>
-      /^(jobId|folderId|pipelineId)$/i.test(key),
+  const from = avaturePage(source);
+  if (from?.step === "detail" && from.key !== "pipelineId") {
+    const to = avaturePage(target);
+    return (
+      to?.portal === from.portal &&
+      to.id === from.id &&
+      (to.step === "applicationmethods" || to.step === "login")
     );
-    return ids.length === 1 && ids[0][0] === "jobId" && ids[0][1] === detail[2];
   }
   return (
     avatureCareerPosting(source) &&
@@ -150,8 +137,35 @@ export function icimsReceiptJobUrl(value) {
   return url.origin + url.pathname.replace(/\/$/, "");
 }
 
-// These Workday destinations omit the posting ID. They share the original
-// tab's submit attempt; the URL alone never proves successful submission.
+export function pinpointReceiptJobUrl(value) {
+  const posting = pinpointPosting(value);
+  return posting?.thanks && (posting.hosted || posting.branded)
+    ? posting.jobUrl
+    : "";
+}
+
+function paylocityPosting(value) {
+  const url = parsed(value);
+  if (url?.origin !== "https://recruiting.paylocity.com") return null;
+  const match = url.pathname.match(
+    /^\/Recruiting\/Jobs\/(Details|Apply|Success)\/(\d+)(?:\/[^/]+)?\/?$/i,
+  );
+  return match
+    ? {
+        jobUrl: url.origin + "/Recruiting/Jobs/Details/" + match[2],
+        success: match[1].toLowerCase() === "success",
+      }
+    : null;
+}
+
+export function paylocityReceiptJobUrl(value) {
+  const posting = paylocityPosting(value);
+  return posting?.success ? posting.jobUrl : "";
+}
+
+// The completion route can attest a transition from an application form.
+// Candidate Home still needs a receipt in its content.
+export const workdayCompletionPath = /\/jobTasks\/completed\/application\/?$/i;
 export const workdayReceiptPath =
   /\/(?:userHome|jobTasks\/completed\/application)\/?$/i;
 // Signed-out applicants can land on the career site root before sign-in.
@@ -197,7 +211,7 @@ export function oracleCandidateRoute(value) {
   const url = parsed(value);
   if (!url || !/\.oraclecloud\.com$/.test(url.hostname)) return null;
   const path = url.pathname.match(
-    /^\/hcmUI\/CandidateExperience\/[^/]+\/sites\/([^/]+)\/(?:(my-profile)|job\/(\d+)(?:\/apply(?:\/.*)?)?)\/?$/i,
+    /^\/hcmUI\/CandidateExperience\/[^/]+\/sites\/([^/]+)\/(?:(my-profile)|(?:job|jobs\/preview)\/(\d+)(?:\/(?:easy-)?apply(?:\/.*)?)?)\/?$/i,
   );
   return path
     ? {
@@ -224,8 +238,8 @@ export function receiptSite(value) {
     p = url.pathname;
   if (
     /(^|\.)avature\.net$/.test(h) ||
-    avatureFolderHosts.includes(h) ||
-    ["jobs.ea.com", "jobs.intuit.com", "careers.mantech.com"].includes(h)
+    Object.hasOwn(avatureCustomHosts, h) ||
+    ["jobs.ea.com", "jobs.intuit.com"].includes(h)
   )
     return "avature";
   if (/(^|\.)taleo\.net$/.test(h) && p.startsWith("/careersection/"))
@@ -286,13 +300,17 @@ export function receiptPosting(value) {
   let id = "",
     jobUrl = "";
   if (site === "avature") {
-    if (avatureFolderHosts.includes(url.hostname)) {
-      const folder = avatureFolderPage(value);
-      return folder
+    const page = avaturePage(value);
+    if (
+      page?.key === "folderId" ||
+      page?.step === "login" ||
+      avatureCustomHosts[url.hostname] === "externaljobs"
+    ) {
+      return page
         ? {
             site,
-            id: folder.id,
-            jobUrl: folder.jobUrl,
+            id: page.id,
+            jobUrl: page.jobUrl,
             scope: receiptScope(value),
           }
         : null;
@@ -410,8 +428,29 @@ export function sameReceiptPosting(a, b) {
       !!left.scope &&
       left.scope === right.scope &&
       left.id === right.id) ||
-    sameJazzhrPosting(a, b)
+    sameJazzhrPosting(a, b) ||
+    sameDayforcePosting(a, b)
   );
+}
+
+export function dayforcePosting(value) {
+  const url = parsed(value);
+  if (url?.origin !== "https://jobs.dayforcehcm.com") return null;
+  const match = url.pathname.match(
+    /^(\/(?:[a-z]{2}-[a-z]{2}\/)?([^/]+\/[^/]+\/jobs\/\d+))(\/apply(?:\/(?:manualApplication|success))?)?\/?$/i,
+  );
+  return match
+    ? {
+        jobUrl: url.origin + match[1],
+        pathWithoutLocale: match[2],
+        success: match[3]?.toLowerCase() === "/apply/success",
+      }
+    : null;
+}
+
+export function sameDayforcePosting(a, b) {
+  const path = dayforcePosting(a)?.pathWithoutLocale;
+  return !!path && path === dayforcePosting(b)?.pathWithoutLocale;
 }
 
 // JazzHR keeps its public posting token when navigating to /apply/confirm/.
@@ -452,10 +491,23 @@ export function sameJazzhrPosting(a, b) {
     !!left && !!right && left.origin === right.origin && left.id === right.id
   );
 }
+export function bamboohrPostingUrl(value) {
+  const url = parsed(value);
+  const id = url?.pathname.match(/^\/careers\/(\d+)\/?$/)?.[1];
+  return id && url.hostname.endsWith(".bamboohr.com")
+    ? url.origin + "/careers/" + id
+    : "";
+}
+
 // Receipt-only support does not start an autofill adapter or read a Profile.
 // Keep posting attribution separate from whether the page shows acceptance.
 export function receiptJobUrl(value) {
-  const routed = breezyReceiptJobUrl(value) || icimsReceiptJobUrl(value);
+  const routed =
+    bamboohrPostingUrl(value) ||
+    breezyReceiptJobUrl(value) ||
+    icimsReceiptJobUrl(value) ||
+    pinpointReceiptJobUrl(value) ||
+    paylocityReceiptJobUrl(value);
   if (routed) return routed;
   const posting = receiptPosting(value);
   if (posting) return posting.jobUrl;
@@ -469,11 +521,8 @@ export function receiptJobUrl(value) {
     );
     if (url.hostname === "jobs.smartrecruiters.com" && smart)
       return url.origin + smart[1];
-    const dayforce = url.pathname.match(
-      /^(\/(?:[a-z]{2}-[a-z]{2}\/)?[^/]+\/[^/]+\/jobs\/\d+)\/apply\/success\/?$/i,
-    );
-    if (url.hostname === "jobs.dayforcehcm.com" && dayforce)
-      return url.origin + dayforce[1];
+    const dayforce = dayforcePosting(value);
+    if (dayforce?.success) return dayforce.jobUrl;
     const match = url.pathname.match(
       /^\/[a-z]{2}-[A-Z]{2}\/applicant\/jobs\/(\d+)\/summary\/?$/,
     );
@@ -492,6 +541,17 @@ export function receiptJobUrl(value) {
   return "";
 }
 
+// These result pages display their success component even on a public GET.
+export function publicSuccessRoute(value) {
+  return (
+    !!breezyReceiptJobUrl(value) ||
+    !!dayforcePosting(value)?.success ||
+    !!pinpointReceiptJobUrl(value) ||
+    !!paylocityReceiptJobUrl(value) ||
+    !!jazzhrPosting(value)?.confirmation
+  );
+}
+
 // This terminal redirect has no posting ID and cannot confirm a prior click.
 export function isUnavailableReceiptPage(value) {
   return (
@@ -505,7 +565,7 @@ export function isUnavailableReceiptPage(value) {
 export function receiptRequiresAttempt(value) {
   if (isUnavailableReceiptPage(value)) return false;
   return (
-    !!jazzhrPosting(value)?.confirmation ||
+    publicSuccessRoute(value) ||
     (!!receiptSite(value) && !receiptPosting(value))
   );
 }
@@ -521,6 +581,35 @@ export function receiptMatchesAttempt(value, jobUrl) {
     return (
       !jazzhrPosting(jobUrl)?.confirmation && sameJazzhrPosting(value, jobUrl)
     );
+  const breezy = breezyReceiptJobUrl(value);
+  if (breezy) {
+    const job = parsed(jobUrl);
+    return (
+      !!job &&
+      job.origin + job.pathname.replace(/\/$/, "").replace(/\/apply$/, "") ===
+        breezy
+    );
+  }
+  if (dayforcePosting(value)?.success)
+    return (
+      !dayforcePosting(jobUrl)?.success && sameDayforcePosting(value, jobUrl)
+    );
+  const pinpoint = pinpointReceiptJobUrl(value);
+  if (pinpoint) {
+    const page = pinpointPosting(value),
+      job = pinpointPosting(jobUrl);
+    return (
+      !!job &&
+      !job.thanks &&
+      page.id === job.id &&
+      new URL(pinpoint).origin === new URL(job.jobUrl).origin
+    );
+  }
+  const paylocity = paylocityReceiptJobUrl(value);
+  if (paylocity) {
+    const job = paylocityPosting(jobUrl);
+    return !!job && !job.success && paylocity === job.jobUrl;
+  }
   const scope = receiptScope(value);
   return (
     !!scope &&

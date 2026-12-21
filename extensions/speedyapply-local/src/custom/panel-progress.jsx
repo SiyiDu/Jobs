@@ -17,8 +17,9 @@ import {
   outsideIssues,
   readCompletionIssues,
 } from "./completion-issues.js";
-import { statusColors, statusGroup, statusLabels } from "./status-catalog.js";
-import { jobLabel } from "./console-model.js";
+import { jobLabel, queueGroup, queueLabels } from "./console-model.js";
+import { DeferButton, focusPage } from "./panel-pages.jsx";
+import { statusGroup, statusLabels, statusColors } from "./status-catalog.js";
 import { validEmailVerificationCode } from "./email-verification.js";
 
 // What the plugin does once the page is filled, from the person's settings.
@@ -91,8 +92,9 @@ function VerificationInput({ length, numeric, fill }) {
 /**
  * @typedef {object} PanelState
  * @property {string} text
+ * @property {string} [observedPhase]
  * @property {{data?: {items: any[], blockers?: any[]}}} [review]
- * @property {{canFill?: boolean, canRetrySignIn?: boolean, dismissible?: boolean,
+ * @property {{canFill?: boolean, canRetrySignIn?: boolean, signInMethods?: string[], dismissible?: boolean,
  *   canRestore?: boolean, verification?: {id: string, length: number, numeric?: boolean},
  *   phase?: string, blockers?: any[], run?: string}} [status]
  * @property {{mode:string}} [operator]
@@ -109,6 +111,7 @@ function VerificationInput({ length, numeric, fill }) {
 // A live review owns its questions and the page's remaining items.
 export function PanelProgress({
   onState = undefined,
+  pages = [],
   settings = undefined,
   children = undefined,
 }) {
@@ -119,8 +122,11 @@ export function PanelProgress({
   const [error, setError] = useState("");
   const container = useRef(null);
   const review = state.review?.data;
+  const current = pages.find((row) => row.tabId === state.tabId);
   const verification = state.status?.verification;
-  const group = review ? "attention" : statusGroup(state.status?.phase || "");
+  const group = review
+    ? "attention"
+    : statusGroup(state.observedPhase || state.status?.phase || "");
   const left = review
     ? // Older page scripts omit reviewState; the card shows those as pending.
       review.items.filter(pendingReviewItem).length +
@@ -142,6 +148,17 @@ export function PanelProgress({
     title: state.title,
     url: state.url,
   });
+  const choosing = !agent && !!state.status?.signInMethods?.length;
+  const deferButton = !agent && current && group !== "submitted" && (
+    <DeferButton
+      key={current.tabId}
+      row={current}
+      onDeferred={(next) => {
+        if (next) void focusPage(next);
+      }}
+    />
+  );
+  const deferred = current && queueGroup(current) === "deferred";
   useEffect(() => {
     const view = createReviewView();
     view.attach(container.current, container.current, () => {});
@@ -174,13 +191,23 @@ export function PanelProgress({
           </div>
         )}
         <div className="panel-status-line">
-          {state.status || review ? (
-            <Chip size="sm" variant="soft" color={statusColors[group]}>
-              {statusLabels[group]}
+          {state.status || review || agent ? (
+            <Chip
+              size="sm"
+              variant="soft"
+              color={agent ? "accent" : statusColors[group]}
+            >
+              {agent
+                ? queueLabels.agent
+                : deferred
+                  ? queueLabels.deferred
+                  : statusLabels[group]}
             </Chip>
           ) : null}
           <p id="jobs-panel-status" role="status" className="popup-detail">
-            {review && state.status?.phase !== "email-verification"
+            {review &&
+            !verification &&
+            !state.status?.phase?.startsWith("mail-")
               ? left
                 ? `还差 ${left} 项`
                 : "已答完，确认后继续"
@@ -188,12 +215,43 @@ export function PanelProgress({
           </p>
           {group === "working" && <Spinner size="sm" aria-hidden="true" />}
         </div>
-        {group === "working" && nextStep(settings) && (
-          <p className="popup-hint panel-next">{nextStep(settings)}</p>
-        )}
+        {!choosing && deferButton}
+        {group === "working" &&
+          !state.status?.phase?.startsWith("mail-") &&
+          nextStep(settings) && (
+            <p className="popup-hint panel-next">{nextStep(settings)}</p>
+          )}
       </Card.Header>
       <Card.Content className="panel-task-body">
-        {verification && (
+        {choosing && (
+          <>
+            <div className="panel-sign-in" role="group" aria-label="登录方式">
+              {state.status.signInMethods.map((method) => (
+                <Button
+                  key={method}
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => void act("sign-in:" + method)}
+                >
+                  {
+                    {
+                      email: "Email",
+                      google: "Google",
+                      apple: "Apple",
+                      linkedin: "LinkedIn",
+                    }[method]
+                  }
+                </Button>
+              ))}
+            </div>
+            {state.status.signInMethods.includes("email") && (
+              <p className="popup-hint">
+                选 Email 后，下次自动进入邮箱登录。
+              </p>
+            )}
+          </>
+        )}
+        {verification && state.status?.phase !== "mail-pressed" && (
           <VerificationInput
             key={`${state.tabId}:${verification.id}`}
             length={verification.length}
@@ -203,9 +261,6 @@ export function PanelProgress({
         )}
         {agent && (
           <div className="panel-operator">
-            <Chip size="sm" variant="soft" color="accent">
-              AI 正在操作
-            </Chip>
             <span className="popup-hint">AI 写的答案不会记为你的回答</span>
             <Button
               size="sm"
@@ -245,10 +300,12 @@ export function PanelProgress({
           </div>
         )}
         <div ref={container} id="jobs-panel-review" />
-        {(runAction ||
+        {((choosing && deferButton) ||
+          runAction ||
           state.status?.canFill ||
           state.status?.canRetrySignIn) && (
           <div className="panel-actions">
+            {choosing && deferButton}
             {runAction && (
               <Button
                 size="sm"

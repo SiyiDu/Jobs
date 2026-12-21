@@ -2,7 +2,7 @@ import { applicationRun } from "./application-run.js";
 import { effectiveAutofillSettings } from "./autofill-settings.js";
 import { JobsSync } from "./sync.js";
 import { JobsPrivateSession } from "./private-session.js";
-import { readPanelRecord } from "./panel-state.js";
+import { receiptRunUrl, readPanelRecord } from "./panel-state.js";
 import { savedUnavailable } from "./status-catalog.js";
 
 const enabled = async () => {
@@ -15,16 +15,30 @@ const enabled = async () => {
   );
 };
 
-export async function autoCloseApplication(tabId, url) {
+export async function autoCloseApplication(
+  tabId,
+  url,
+  documentId = undefined,
+  postingUrl = undefined,
+) {
   const tab = await chrome.tabs.get(tabId);
   if (tab.url !== url || tab.pendingUrl || !(await enabled())) return null;
-  const application = await applicationRun(tabId, url, "read");
+  const application = await applicationRun(
+    tabId,
+    postingUrl || (await receiptRunUrl(tabId, url, documentId)),
+    "read",
+  );
   return application.fromJobs ? application : null;
 }
 
-async function current(message, sender) {
+async function current(message, sender, postingUrl) {
   const tab = sender.tab;
-  const application = await autoCloseApplication(tab.id, message.url);
+  const application = await autoCloseApplication(
+    tab.id,
+    message.url,
+    message.sourceDocumentId,
+    postingUrl,
+  );
   if (!application) return null;
   const status = await readPanelRecord(tab.id, "status");
   if (
@@ -101,8 +115,7 @@ export async function handleAutoClose(message, sender) {
 async function closeCurrent(message, sender) {
   const id = sender.tab.id;
   const epoch = JobsPrivateSession.epoch;
-  const outcome = await current(message, sender);
-  if (!outcome) return { state: "ineligible" };
+  let postingUrl;
   if (message.reason === "unavailable") {
     const receipt = await JobsSync.availabilityStatus(message.url, sender);
     if (
@@ -110,8 +123,11 @@ async function closeCurrent(message, sender) {
       (receipt.state === "pending" && !receipt.event_id)
     )
       return { state: "pending" };
+    postingUrl = receipt.postingUrl;
   }
-  const latest = await current(message, sender);
+  const outcome = await current(message, sender, postingUrl);
+  if (!outcome) return { state: "ineligible" };
+  const latest = await current(message, sender, postingUrl);
   if (
     !latest ||
     latest.application !== outcome.application ||

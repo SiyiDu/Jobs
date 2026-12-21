@@ -4,6 +4,7 @@ import { reviewSelection, reviewDisposition } from "./automatic-flow.js";
 import { JobsAIReview } from "./ai-review.js";
 import { JobsAnswerMemory } from "./answer-memory.js";
 import { JobsFormPipeline } from "./form-pipeline.js";
+import { JobsPlatformConfig } from "./platform-config.js";
 
 // The ledger owns decisions. The review presents their shape and accepts
 // only visible, unchanged answers, including after a dependent field appeared.
@@ -11,6 +12,9 @@ export function createFillReview(
   { root, book, reader, operation, drafts, employment, flow, setMessage, note },
   { autoConfirm, onReviewCheck },
 ) {
+  const defer =
+    autoConfirm ||
+    JobsPlatformConfig.detect(root.ownerDocument || root).pageOrder === true;
   function toCard(row, options = {}) {
     book.entry(row).card = {
       shape: reviewShape(row),
@@ -25,11 +29,13 @@ export function createFillReview(
     JobsAIReview.add(root, reader, row, {
       ...options,
       profileStamp: operation.reviewScope(),
-      defer: autoConfirm,
+      defer,
     });
   }
   const leave = (row, reason, options = {}) => {
-    if (optionalBlank(row.public)) return book.omit(row, reason, reason);
+    // A locally optional input can still identify the entry being saved.
+    if (!options.editorPending && optionalBlank(row.public))
+      return book.omit(row, reason, reason);
     if (!book.leave(row, reason)) return;
     // A file has no text response. Keep it on the page checklist, where
     // a manual upload can resolve it without a stale answer card.

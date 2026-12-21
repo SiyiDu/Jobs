@@ -1,42 +1,62 @@
-import { navigationAction } from "../../../src/custom/autofill-settings.js";
+import {
+  accountCredentials,
+  accountFields,
+  registrationFields,
+} from "../shared/account-fields.js";
+import {
+  historyFields,
+  profileFields,
+  addressFields,
+  disclosureFields,
+  signatureField,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import { fillHistoryRows } from "../shared/history-rows.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
-import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
+import { JobsDOMWait, waitWhileCurrent } from "../../../src/custom/dom-wait.js";
 import { JobsPageActions } from "../../../src/custom/page-actions.js";
+import { visibleInTree } from "../../../src/custom/control-visibility.js";
+import { requestAccountConsent } from "../../../src/custom/account-consent.js";
+import { matchesAnswerRequest } from "../../../src/custom/answer-proof.js";
+import { text } from "../../../src/custom/field-context.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import { jobsAccountStep } from "../shared/application-steps.js";
+import { jobsStepControl } from "../shared/step-control.js";
 import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+  registrationRoute,
+  successFactorsRegistration,
+} from "../../../src/custom/successfactors-entry.js";
+import { jobsAccountStep } from "../shared/application-steps.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import {
-  jobsWaitForConfirmation,
   jobsFindAllXPath,
   jobsFillAccount,
   jobsFindXPath,
   jobsUploadResume,
   jobsWaitAndClick,
   jobsWaitForXPathNodes,
+  jobsFormNavigation,
 } from "../shared/dom-controls.js";
-import {
-  jobsFormatFullName,
-  jobsFormatProfileMonth,
-} from "../shared/profile-format.js";
+import { jobsFormatProfileMonth } from "../shared/profile-format.js";
+
+const registrationCountrySelector = "select#fbclc_country";
+const registrationNotificationIds = [
+  "fbclc_emailEnabled",
+  "fbclc_campaignEmailEnabled",
+];
+
 async function successfactorsFillLogin(
   accountSettings,
   canProceed = () => true,
   onFields = undefined,
   writeOptions = {},
 ) {
+  const loginFields = accountFields(accountSettings);
+
   return jobsFillAccount(
-    [
-      { find: `#username`, value: accountSettings.accountEmail },
-      { find: `#password`, value: accountSettings.accountPassword },
-    ],
+    [loginFields.email(`#username`), loginFields.password(`#password`)],
     { canProceed, onFields, ...writeOptions },
   );
 }
@@ -47,46 +67,140 @@ async function successfactorsFillRegistration(
   onFields = undefined,
   writeOptions = {},
 ) {
-  const country = JobsProfileAnswers.countrySpec(profile.addressData.country);
+  const loginFields = accountFields(accountSettings);
+  const details = registrationFields(profile);
+
+  const residence = profile.addressData?.country;
+  const country = JobsProfileAnswers.countrySpec(residence);
+  const residenceSelect = document.querySelector(registrationCountrySelector);
+  const code = JobsProfileAnswers.country(residence, { exact: true });
+  // The registration dropdown uses ISO values even when its labels are localized.
+  const residenceSpec =
+    residenceSelect && country && code
+      ? { ...country, nativeOptionValue: code === "UK" ? "GB" : code }
+      : country;
+  // These optional SAP subscriptions may already be checked by the site.
+  const notificationOptOuts =
+    profile.applicationData?.marketingConsent === "no"
+      ? registrationNotificationIds.map((id) => ({
+          find: `form:has(#fbclc_createAccountButton) input[type="checkbox"]#${id}[checked]:not(:required, [aria-required="true"])`,
+          checked: false,
+        }))
+      : [];
   return jobsFillAccount(
     [
-      {
-        find: `//input[contains(@id,'userName')]`,
-        value: accountSettings.accountEmail,
-      },
-      {
-        find: `//input[contains(@id,'emailConf')]`,
-        value: accountSettings.accountEmail,
-      },
-      {
-        find: `//input[contains(@id,'pwd')]`,
-        value: accountSettings.accountPassword,
-      },
-      {
-        find: `//input[contains(@id,'pwdConf')]`,
-        value: accountSettings.accountPassword,
-      },
-      {
-        find: `//input[contains(@id,'fName')]`,
-        value: profile.nameData.firstName,
-        credential: false,
-      },
-      {
-        find: `//input[contains(@id,'lName')]`,
-        value: profile.nameData.lastName,
-        credential: false,
-      },
-      {
-        find: `//input[contains(@id,'phoneNumber')]`,
-        value: profile.contactData.phoneNumber,
-        credential: false,
-      },
+      loginFields.email(`//input[contains(@id,'userName')]`),
+      loginFields.email(`//input[contains(@id,'emailConf')]`),
+      loginFields.password(`//input[contains(@id,'pwd')]`),
+      loginFields.password(`//input[contains(@id,'pwdConf')]`),
+      details.firstName(`//input[contains(@id,'fName')]`),
+      details.lastName(`//input[contains(@id,'lName')]`),
+      details.phone(`//input[contains(@id,'phoneNumber')]`),
       { find: `//select[contains(@id,'ituCode')]`, spec: country },
-      { find: `//select[contains(@id,'country')]`, spec: country },
+      {
+        find: () =>
+          residenceSelect || jobsFindXPath(`//select[contains(@id,'country')]`),
+        spec: residenceSpec,
+      },
+      ...notificationOptOuts,
     ],
     { canProceed, onFields, ...writeOptions },
   );
 }
+
+const privacyReceipt = (root) => {
+  const input = root.querySelector('input#fbclc_dpcsId[type="hidden"]');
+  return input instanceof HTMLInputElement ? input : null;
+};
+const privacyTrigger = '#dataPrivacyId[aria-haspopup="dialog"]';
+const privacyDialog = '[role="dialog"]:has(.dpcs2DialogContent)';
+const activePrivacyDialogs = () =>
+  [...document.querySelectorAll(privacyDialog)].filter(visibleInTree);
+const successfactorsRegistrationConsent = {
+  pending(root) {
+    const receipt = privacyReceipt(root);
+    const trigger = root.querySelector(privacyTrigger);
+    return (
+      !!receipt &&
+      !!trigger &&
+      (activePrivacyDialogs().length > 0 ||
+        (!receipt.value.trim() && visibleInTree(trigger)))
+    );
+  },
+  async complete(root, canProceed) {
+    const receipt = privacyReceipt(root);
+    const trigger = root.querySelector(privacyTrigger);
+    if (!receipt || !trigger) return;
+    const country = () => {
+      const select = root.querySelector(registrationCountrySelector);
+      return select instanceof HTMLSelectElement ? select.value : "";
+    };
+    const residence = country();
+    const live = () =>
+      JobsPageActions.live(canProceed) &&
+      privacyReceipt(root) === receipt &&
+      root.querySelector(privacyTrigger) === trigger &&
+      country() === residence;
+    const recorded = () => !!receipt.value.trim() && !activePrivacyDialogs().length;
+    if (!live()) return;
+    if (receipt.value.trim()) return recorded();
+    if (
+      !activePrivacyDialogs().length &&
+      (!visibleInTree(trigger) || !JobsPageActions.click(trigger))
+    )
+      return;
+    const read = () => {
+      const dialogs = activePrivacyDialogs();
+      if (dialogs.length !== 1) return null;
+      const [dialog] = dialogs;
+      const content = dialog.querySelector(".dpcs2DialogContent");
+      const notice =
+        content instanceof HTMLElement ? text(content.innerText) : "";
+      const accept = jobsStepControl(
+        { find: 'button[type="button"][id^="dlgButton_"]', name: "Accept" },
+        dialog,
+        true,
+      );
+      return notice && accept ? { dialog, notice, accept } : null;
+    };
+    const shown = await waitWhileCurrent(document, read, live, 5000);
+    if (live() && recorded()) return true;
+    if (!shown) return;
+    // Send the consent action; keep the full notice in the page for the recheck.
+    const field = {
+      fieldId: receipt.id,
+      question: text(trigger.textContent),
+      description:
+        "Accept the employer's privacy notice for processing applicant data during recruiting.",
+      type: "checkbox",
+      required: true,
+      options: [],
+    };
+    if (!field.question) return;
+    const answer = await requestAccountConsent(field);
+    if (!live()) return;
+    if (recorded()) return true;
+    if (
+      answer?.kind !== "answer" ||
+      answer.value !== true ||
+      !matchesAnswerRequest(answer, field) ||
+      receipt.value.trim()
+    )
+      return;
+    const current = read();
+    if (
+      current?.dialog !== shown.dialog ||
+      current.accept !== shown.accept ||
+      current.notice !== shown.notice ||
+      text(trigger.textContent) !== field.question ||
+      !JobsPageActions.click(current.accept)
+    )
+      return;
+    // The site's Accept handler records the agreement for this registration.
+    return !!(await waitWhileCurrent(document, recorded, live, 5000));
+  },
+};
+
 // A field's input: the paged list inside its container, or its text box.
 function successfactorsList(container) {
   return `${container}//div[contains(@id, 'selectContainer')]//input[not(@disabled)]`;
@@ -115,44 +229,41 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
     successfactorsAddRows(
       `(contains(${jobsLowercaseXPath(`span/text()`)}, 'work') or contains(${jobsLowercaseXPath(`span/text()`)}, 'employment')) and not(contains(${jobsLowercaseXPath(`span/text()`)}, 'within'))`,
       profile.jobData,
-      (entry, row) => [
-        {
-          name: "company",
-          find: successfactorsText(
-            field(row, `contains(., 'Company') or contains(., 'Employer')`),
-          ),
-          answer: entry.company,
-        },
-        {
-          name: "title",
-          find: successfactorsText(
-            field(row, `contains(., 'Title') or contains(., 'Position')`),
-          ),
-          answer: entry.jobTitle,
-        },
-        {
-          name: "location",
-          find: successfactorsText(
-            field(row, `contains(., 'Location') or contains(., 'City')`),
-          ),
-          answer: entry.location,
-        },
-        {
-          name: "start",
-          find: successfactorsDate(
-            field(
-              row,
-              `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+      (entry, row) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.company(
+            successfactorsText(
+              field(row, `contains(., 'Company') or contains(., 'Employer')`),
             ),
           ),
-          answer: iso(entry.startDate),
-        },
-        {
-          name: "end",
-          find: successfactorsDate(field(row, `contains(., 'End')`)),
-          answer: entry.currentlyWorkHere ? undefined : iso(entry.endDate),
-        },
-      ],
+          recordFields.title(
+            successfactorsText(
+              field(row, `contains(., 'Title') or contains(., 'Position')`),
+            ),
+          ),
+          recordFields.location(
+            successfactorsText(
+              field(row, `contains(., 'Location') or contains(., 'City')`),
+            ),
+          ),
+          {
+            name: "start",
+            find: successfactorsDate(
+              field(
+                row,
+                `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+              ),
+            ),
+            answer: iso(entry.startDate),
+          },
+          {
+            name: "end",
+            find: successfactorsDate(field(row, `contains(., 'End')`)),
+            answer: entry.currentlyWorkHere ? undefined : iso(entry.endDate),
+          },
+        ];
+      },
       { company: "company", jobTitle: "title" },
       canProceed,
     ),
@@ -161,68 +272,63 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
     successfactorsAddRows(
       `contains(${jobsLowercaseXPath(`span/text()`)}, 'education')`,
       profile.educationData,
-      (entry, row) => [
-        // One decision over the complete paged list.
-        {
-          name: "degree",
-          find: successfactorsList(field(row, `contains(., 'Degree')`)),
-          answer: answers.degreeSpec(entry),
-        },
-        {
-          name: "school",
-          find: successfactorsText(
-            field(
-              row,
-              `contains(${lower}, 'institution') or contains(${lower}, 'school') or contains(${lower}, 'university')`,
+      (entry, row) => {
+        const recordFields = historyFields(entry);
+        return [
+          // One decision over the complete paged list.
+          recordFields.degreeOption(
+            successfactorsList(field(row, `contains(., 'Degree')`)),
+          ),
+          recordFields.school(
+            successfactorsText(
+              field(
+                row,
+                `contains(${lower}, 'institution') or contains(${lower}, 'school') or contains(${lower}, 'university')`,
+              ),
             ),
           ),
-          answer: entry.school,
-        },
-        {
-          name: "major",
-          find: successfactorsList(
-            field(
-              row,
-              `contains(${lower}, 'major') or contains(${lower}, 'program') or contains(${lower}, 'study')`,
+          recordFields.majorOption(
+            successfactorsList(
+              field(
+                row,
+                `contains(${lower}, 'major') or contains(${lower}, 'program') or contains(${lower}, 'study')`,
+              ),
             ),
           ),
-          answer: answers.literalSpec("known-answer", entry.fieldOfStudy),
-        },
-        {
-          name: "gpa",
-          find: successfactorsText(field(row, `contains(., 'GPA')`)),
-          answer: entry.gpa,
-        },
-        {
-          name: "start",
-          find: successfactorsDate(
-            field(
-              row,
-              `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+          recordFields.gpa(
+            successfactorsText(field(row, `contains(., 'GPA')`)),
+          ),
+          {
+            name: "start",
+            find: successfactorsDate(
+              field(
+                row,
+                `contains(., 'Begin') or contains(., 'From') or contains(., 'Start Date')`,
+              ),
             ),
-          ),
-          answer: iso(entry.startDate),
-        },
-        {
-          name: "end",
-          find: successfactorsDate(
-            field(row, `contains(., 'End') or contains(., 'Graduation')`),
-          ),
-          answer: iso(entry.graduationDate || entry.endDate),
-        },
-        {
-          name: "graduation-year",
-          find: successfactorsList(
-            field(row, `contains(., 'Graduation Year')`),
-          ),
-          answer:
-            entry.endDate &&
-            answers.literalSpec(
-              "known-answer",
-              jobsFormatProfileMonth(entry.endDate, `yyyy`),
+            answer: iso(entry.startDate),
+          },
+          {
+            name: "end",
+            find: successfactorsDate(
+              field(row, `contains(., 'End') or contains(., 'Graduation')`),
             ),
-        },
-      ],
+            answer: iso(entry.graduationDate || entry.endDate),
+          },
+          {
+            name: "graduation-year",
+            find: successfactorsList(
+              field(row, `contains(., 'Graduation Year')`),
+            ),
+            answer:
+              entry.endDate &&
+              answers.literalSpec(
+                "known-answer",
+                jobsFormatProfileMonth(entry.endDate, `yyyy`),
+              ),
+          },
+        ];
+      },
       { school: "school", fieldOfStudy: "major" },
       canProceed,
     ),
@@ -231,20 +337,21 @@ async function successfactorsFillApplication(profile, canProceed = () => true) {
     successfactorsAddRows(
       `contains(span/text(), 'Language')`,
       profile.languageData,
-      (entry, row) => [
-        {
-          name: "language",
-          find: successfactorsList(field(row, `contains(., 'Language')`)),
-          answer: answers.literalSpec("known-answer", entry.language),
-        },
-        ...[`Speaking`, `Reading`, `Writing`, `Fluency`, `Level`].map(
-          (skill) => ({
-            name: skill.toLowerCase(),
-            find: field(row, `contains(${lower}, '${skill.toLowerCase()}')`),
-            answer: answers.languageSpec(entry.proficiency, entry),
-          }),
-        ),
-      ],
+      (entry, row) => {
+        const recordFields = historyFields(entry);
+        return [
+          recordFields.language(
+            successfactorsList(field(row, `contains(., 'Language')`)),
+          ),
+          ...[`Speaking`, `Reading`, `Writing`, `Fluency`, `Level`].map(
+            (skill) =>
+              recordFields.languageLevel(
+                field(row, `contains(${lower}, '${skill.toLowerCase()}')`),
+                { name: skill.toLowerCase() },
+              ),
+          ),
+        ];
+      },
       { language: "language" },
       canProceed,
     ),
@@ -306,12 +413,12 @@ async function successfactorsUploadResume(resume, canProceed = () => true) {
   return result && live() ? undefined : review;
 }
 async function successfactorsFillPersonalInformation(profile) {
+  const person = profileFields(profile);
   const profileSection = `//button[contains(span/text(), 'Profile') and contains(@class, 'topBar')]/../following-sibling::div[contains(@id, 'sectionContent')]`;
   const field = (caption) =>
     `${profileSection}//label[${caption}]/following-sibling::div[@class='fieldComponentInput']`;
   const name = profile.nameData,
-    address = profile.addressData,
-    answers = JobsProfileAnswers;
+    geo = addressFields(profile.addressData);
   // The state is a paged list for countries with regions, otherwise a text box.
   const stateList = () =>
     jobsFindXPath(
@@ -328,59 +435,23 @@ async function successfactorsFillPersonalInformation(profile) {
           ? name.preferredFirstName
           : name.firstName,
     },
-    {
-      name: "first-name",
-      find: `input[name="firstName"]`,
-      answer: name.firstName,
-    },
-    {
-      name: "last-name",
-      find: `input[name="lastName"]`,
-      answer: name.lastName,
-    },
-    {
-      name: "country",
-      find: field(`contains(., 'Country')`),
-      answer: answers.countrySpec(address.country),
-    },
-    { name: "address", find: `input[name="address"]`, answer: address.line1 },
-    {
-      name: "address2",
-      find: `input[name="custAddress"]`,
-      answer: address.line2,
-    },
-    { name: "city", find: `input[name="city"]`, answer: address.city },
-    {
-      name: "state",
-      find: stateList,
-      answer: answers.regionSpec(address.state, address.country),
-    },
-    {
-      name: "state-text",
-      find: () => !stateList() && document.querySelector(`input[name="state"]`),
-      answer: address.state,
-    },
-    { name: "zip", find: `input[name="zip"]`, answer: address.postalCode },
-    {
-      name: "email",
-      find: `input[name="contactEmail"]`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone-country",
-      find: field(`contains(${jobsLowercaseXPath(`.`)}, 'phone country')`),
-      answer: answers.countrySpec(address.country),
-    },
-    {
-      name: "cell-phone",
-      find: `input[name="cellPhone"]`,
-      answer: profile.contactData.phoneNumber,
-    },
-    {
-      name: "home-phone",
-      find: `input[name="homePhone"]`,
-      answer: profile.contactData.phoneNumber,
-    },
+    person.firstName(`input[name="firstName"]`),
+    person.lastName(`input[name="lastName"]`),
+    geo.country(field(`contains(., 'Country')`)),
+    geo.address1(`input[name="address"]`, { name: "address" }),
+    geo.address2(`input[name="custAddress"]`),
+    geo.city(`input[name="city"]`),
+    geo.state(stateList),
+    geo.stateText(
+      () => !stateList() && document.querySelector(`input[name="state"]`),
+    ),
+    geo.postalCode(`input[name="zip"]`, { name: "zip" }),
+    person.email(`input[name="contactEmail"]`),
+    person.phoneCountry(
+      field(`contains(${jobsLowercaseXPath(`.`)}, 'phone country')`),
+    ),
+    person.phone(`input[name="cellPhone"]`, { name: "cell-phone" }),
+    person.phone(`input[name="homePhone"]`, { name: "home-phone" }),
   ]);
 }
 async function successfactorsAddRows(
@@ -430,9 +501,9 @@ async function successfactorsAddRows(
       })),
   });
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 // Age, work authorization, sponsorship and veteran status are the rules'.
 async function successfactorsFillJobQuestions(profile) {
+  const person = profileFields(profile);
   const lower = jobsLowercaseXPath(`.`);
   const section = `//button[(contains(${lower}, 'specific') or (contains(${lower}, 'job') and contains(${lower}, 'questions'))) and contains(@class, 'topBar')]/../following-sibling::div[contains(@id, 'sectionContent')]`;
   if (!jobsFindXPath(section)) return;
@@ -440,43 +511,24 @@ async function successfactorsFillJobQuestions(profile) {
     `${section}//label[${caption}]/following-sibling::div[@class='fieldComponentInput']`;
   const list = (caption) =>
     `${field(caption)}//div[contains(@id, 'selectContainer')]//input[not(@type='hidden')]`;
-  const eeo = JobsProfileAnswers.eeoSpec,
-    employment = profile.employmentData;
+  const disclose = disclosureFields(profile.employmentData);
   await JobsFormPipeline.bind([
-    {
-      name: "source",
-      find: list(
+    person.source(
+      list(
         `contains(${lower}, 'source') or (contains(${lower}, 'hear') and contains(${lower}, 'about') and (contains(${lower}, 'this') or contains(${lower}, 'us')))`,
       ),
-      answer: JobsProfileAnswers.recruitingSourceSpec(profile),
-    },
-    {
-      name: "ethnicity",
-      find: list(`contains(${lower}, 'ethnicity')`),
-      answer: eeo(`ethnicity`, employment),
-    },
-    {
-      name: "race",
-      find: list(`contains(${lower}, 'race')`),
-      answer: eeo(`race`, employment),
-    },
-    {
-      name: "disability",
-      find: list(`contains(${lower}, 'disability')`),
-      answer: eeo(`disability`, employment),
-    },
-    {
-      name: "signature",
-      find: successfactorsText(
+    ),
+    disclose("ethnicity", list(`contains(${lower}, 'ethnicity')`)),
+    disclose("race", list(`contains(${lower}, 'race')`)),
+    disclose("disability", list(`contains(${lower}, 'disability')`)),
+    signatureField(
+      "signature",
+      successfactorsText(
         field(`contains(., 'Signature') or contains(., 'Full Name')`),
       ),
-      answer: jobsFormatFullName(profile.nameData),
-    },
-    {
-      name: "gender",
-      find: list(`contains(${lower}, 'gender')`),
-      answer: eeo(`gender`, employment),
-    },
+      profile.nameData,
+    ),
+    disclose("gender", list(`contains(${lower}, 'gender')`)),
   ]);
 }
 async function successfactorsTrackApplication(record = true) {
@@ -490,32 +542,46 @@ async function successfactorsTrackApplication(record = true) {
       )?.href || ``;
   void jobsReportJobTitle(jobTitle);
   if (!record) return;
-  jobsWaitForConfirmation("successfactors").then(() =>
-    jobsSaveApplicationRecord({
-      jobsSyncProof: "ats_confirmation",
-      jobTitle,
-      jobLink: ``,
-      companyLink,
-    }),
-  );
+  jobsWatchConfirmation("successfactors", {
+    jobTitle,
+    jobLink: ``,
+    companyLink,
+  });
 }
 // The SuccessFactors application runs as one page pipeline: declared
 // Profile facts, history and disclosures, then the rules, AI for remaining
 // required answers, review and navigation. Sign-in and registration take
 // the saved account.
 async function successfactorsRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  accountSettings: accountSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
+  accountSettings,
   ctx: context,
 }) {
-  jobsWaitForXPathNodes(`//input[@id='username']`).then(() =>
-    jobsAccountStep({
-      email: accountSettings.accountEmail,
-      password: accountSettings.accountPassword,
-      version: accountSettings.accountVersion || 0,
+  jobsWaitForXPathNodes(`//input[@id='username']`).then(() => {
+    const registration = jobsStepControl(
+      successFactorsRegistration,
+      document,
+      true,
+    );
+    const page = new URL(location.href);
+    const registrationUrl = registration
+      ? registrationRoute(page, registration.href)
+      : "";
+    return jobsAccountStep({
+      canProceed: () =>
+        !registrationUrl ||
+        (jobsStepControl(successFactorsRegistration, document, true) ===
+          registration &&
+          registrationRoute(page, registration.href) === registrationUrl),
+      ...accountCredentials(accountSettings),
       credentialFields: "#username,#password",
+      switchToCreateAccount: registration
+        ? successFactorsRegistration
+        : undefined,
+      registrationUrl,
+      separateRegistrationEntry: !!registration,
       kind: document.querySelector("#password") ? "sign-in" : "reset",
       button: {
         find: 'form:has(#username) button,form:has(#username) [role="button"],form:has(#username) input[type="submit"]',
@@ -531,21 +597,28 @@ async function successfactorsRunApplication({
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
-    }),
-  );
-  jobsWaitForXPathNodes(`//input[contains(@id,'userName')]`).then(async () =>
-    jobsAccountStep({
-      email: accountSettings.accountEmail,
-      password: accountSettings.accountPassword,
-      version: accountSettings.accountVersion || 0,
+    });
+  });
+  jobsWaitForXPathNodes(`//input[contains(@id,'userName')]`).then(async () => {
+    const url = location.href;
+    const profile = await getProfile();
+    if (context?.isInvalid || location.href !== url) return;
+    // The startup account lookup can finish before this application binds its
+    // Profile. Use the same resolved facts for the login identity and fields.
+    const registrationAccount = accountSettings.useProfileEmail
+      ? { ...accountSettings, accountEmail: profile.contactData.email }
+      : accountSettings;
+    return jobsAccountStep({
+      ...accountCredentials(registrationAccount),
       kind: "create-account",
       button: "#fbclc_createAccountButton",
+      registrationConsent: successfactorsRegistrationConsent,
       credentialFields:
         'input[id*="userName"],input[id*="emailConf"],input[id*="pwd"]',
-      fill: async (canProceed, onFields, writeOptions) =>
+      fill: (canProceed, onFields, writeOptions) =>
         successfactorsFillRegistration(
-          await getProfile(),
-          accountSettings,
+          profile,
+          registrationAccount,
           canProceed,
           onFields,
           writeOptions,
@@ -553,8 +626,8 @@ async function successfactorsRunApplication({
       settings: autofillSettings,
       report: setMessage,
       ctx: context,
-    }),
-  );
+    });
+  });
   // The application's sections are expanded before filling.
   jobsWaitAndClick(`//a[contains(@class, "expandCollapseTxt")]`, true).then(
     async () => {
@@ -562,18 +635,10 @@ async function successfactorsRunApplication({
       await successfactorsTrackApplication(
         Boolean(autofillSettings.saveApplications),
       );
-      const submit = jobsFindXPath(
-        JobsPlatformConfig.structure.successfactors.submitXPath,
-      );
       await JobsAutomatic.advance({
         profile,
         setMessage,
-        action: navigationAction(
-          autofillSettings,
-          submit ? "submit" : undefined,
-        ),
-        stopBefore: submit ? `submit` : undefined,
-        target: submit || undefined,
+        ...jobsFormNavigation("successfactors", null, autofillSettings),
         fill: (current) => successfactorsFillApplication(profile, current),
       });
     },

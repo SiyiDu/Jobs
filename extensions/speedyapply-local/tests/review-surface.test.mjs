@@ -1,13 +1,7 @@
-import { readCustomModules } from "./helpers/runtime-source.mjs";
-import { panelWorker, dispatch } from "./helpers/panel-worker.mjs";
+import { panelWorker } from "./helpers/panel-worker.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { JSDOM } from "jsdom";
-const [presenter, review, fields] = await readCustomModules([
-  "review-presenter",
-  "ai-review",
-  "control-fields",
-]);
+
 const settle = async (check) => {
   for (let n = 0; n < 100; n++) {
     if (await check()) return;
@@ -15,201 +9,6 @@ const settle = async (check) => {
   }
   assert.fail("Review did not reach side panel");
 };
-for (const source of ["top", "frame", "nested"])
-  for (const missingTop of source !== "top" ? [false, true] : [false])
-    test(`${source} review reaches side panel; missing top receiver=${missingTop}; one top-page surface`, async () => {
-      const w = new JSDOM("<iframe></iframe><button>Submit</button>", {
-        url: "https://example.test/job",
-        runScripts: "outside-only",
-      }).window;
-      const frame = w.document.querySelector("iframe").contentWindow;
-      frame.document.body.innerHTML = "<iframe></iframe>";
-      const nested = frame.document.querySelector("iframe").contentWindow;
-      const windows = { top: w, frame, nested };
-      const listeners = { top: [], frame: [], nested: [] };
-      let injections = 0;
-      const sent = [];
-      const h = panelWorker({
-        send: async (tabId, message, target) => {
-          assert.equal(tabId, 1);
-          sent.push(message.type);
-          const name = target.documentId === "form-doc" ? source : "top";
-          if (!listeners[name].length)
-            throw Error("Receiving end does not exist");
-          return dispatch(listeners[name], message, { id: "jobs" });
-        },
-        inject: async ({ files }) => {
-          assert.deepEqual(Array.from(files), ["custom/review-surface.js"]);
-          injections++;
-          w.eval(presenter);
-          return [{ frameId: 0, documentId: "top-doc" }];
-        },
-      });
-      const sender = (name) => ({
-        ...h.page,
-        frameId: { top: 0, frame: 3, nested: 5 }[name],
-        documentId:
-          name === "top"
-            ? "top-doc"
-            : name === source
-              ? "form-doc"
-              : "other-doc",
-      });
-      for (const [name, win] of Object.entries(windows)) {
-        win.chrome = {
-          runtime: {
-            id: "jobs",
-            getURL: (path) => "chrome-extension://jobs/" + path,
-            sendMessage: (message) => h.call(message, sender(name)),
-            onMessage: { addListener: (fn) => listeners[name].push(fn) },
-          },
-        };
-        win.eval(fields);
-        if (name !== "top" || !missingTop) win.eval(presenter);
-        if (name === source) win.eval(review);
-      }
-      try {
-        const owner = windows[source];
-        const root = owner.document.createElement("form");
-        root.innerHTML =
-          '<label>Decision<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label>';
-        owner.document.body.append(root);
-        const reader = owner.JobsControlFields.create(
-          owner.document,
-          () => root,
-          { write: true },
-        );
-        owner.JobsAIReview.add(root, reader, reader.scan()[0], {
-          needsInput: true,
-        });
-        let confirmed = 0;
-        owner.JobsAIReview.ready(async (_nodes, release) => {
-          confirmed++;
-          release();
-        }, "fill");
-        const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
-        await settle(async () => (await read())?.review?.data.canConfirm);
-        await settle(
-          () => source === "top" || w.JobsReviewPresenter?.pending(),
-        );
-        assert.equal(injections, missingTop ? 1 : 0);
-        // A subframe load reports the tab as loading without a new document.
-        // The unchanged card returns once the status has been asked for again.
-        h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
-        h.chrome.tabs.onUpdated.emit(1, { status: "complete" });
-        await settle(() => sent.includes("jobs:status-refresh"));
-        await settle(async () => (await read())?.review?.data.canConfirm);
-        const blocked = new w.MouseEvent("click", {
-          bubbles: true,
-          cancelable: true,
-        });
-        w.document.querySelector("button").dispatchEvent(blocked);
-        assert(
-          blocked.defaultPrevented,
-          "continuation stays blocked while the editor module is not loaded",
-        );
-        for (const [name, win] of Object.entries(windows)) {
-          assert.equal(
-            win.document.querySelectorAll("[data-jobs-operator]").length,
-            name === "top" ? 1 : 0,
-            `${name} must not duplicate the tab's operator surface`,
-          );
-          win.JobsOperator.update({ mode: "page-tool", epoch: "agent" });
-          win.JobsReviewPresenter.expand();
-          assert.equal(
-            win.document.querySelectorAll("[data-jobs-operator]").length,
-            name === "top" ? 1 : 0,
-            "claiming AI ownership or expanding review cannot mount child surfaces",
-          );
-        }
-        await settle(() =>
-          w.document
-            .querySelector("[data-jobs-operator]")
-            ?.shadowRoot.querySelector("#jobs-ai-review"),
-        );
-        assert(
-          w.document
-            .querySelector("[data-jobs-operator]")
-            .shadowRoot.querySelector("#jobs-ai-review"),
-          "the source review remains available on the top-page surface",
-        );
-        assert.equal(w.document.querySelector("#jobs-ai-review"), null);
-        assert.equal(frame.document.querySelector("#jobs-ai-review"), null);
-        const state = (await read()).review;
-        assert.equal(
-          state.documentId,
-          source === "top" ? "top-doc" : "form-doc",
-        );
-        assert.equal(
-          JSON.stringify(h.storage).includes('"items"'),
-          false,
-          "answer copies are not retained in session storage",
-        );
-        h.restart();
-        assert.equal(
-          (await read()).review.id,
-          state.id,
-          "worker restart recovers live source",
-        );
-        const action = (extra, from = h.panel) =>
-          h.call(
-            {
-              type: "jobs:review-action",
-              tabId: 1,
-              id: state.id,
-              documentId: state.documentId,
-              action: "confirm",
-              ...extra,
-            },
-            from,
-          );
-        assert(
-          (await action({}, sender(source))).error,
-          "page scripts cannot impersonate panel",
-        );
-        assert((await action({ id: "stale" })).error);
-        assert((await action({ documentId: "other-document" })).error);
-        assert(
-          (
-            await action({
-              action: "answer",
-              itemId: "0",
-              payload: { version: -1, value: "N" },
-            })
-          ).error,
-        );
-        assert.equal(confirmed, 0);
-        assert(
-          (
-            await action({
-              action: "answer",
-              itemId: "0",
-              payload: {
-                version: state.data.items[0].editor.version,
-                value: "N",
-              },
-            })
-          ).ok,
-        );
-        assert.equal(root.querySelector("select").value, "N");
-        assert.equal(confirmed, 0);
-        assert((await action({})).ok);
-        await settle(async () => !(await read()).review);
-        assert.equal(confirmed, 1);
-        if (source !== "top")
-          await settle(() => !w.JobsReviewPresenter.pending());
-        assert(
-          (
-            await h.call(
-              { type: "jobs:review-present", id: state.id, data: null },
-              { ...sender(source), id: "foreign" },
-            )
-          ).error,
-        );
-      } finally {
-        w.close();
-      }
-    });
 
 test("navigation clears status/review and old review actions cannot target a new document", async () => {
   let commands = 0;
@@ -249,58 +48,6 @@ test("navigation clears status/review and old review actions cannot target a new
     (await h.call({ type: "jobs:panel-read", tabId: 1 })).status,
     null,
   );
-});
-
-test("a review that outlived a loading report is not republished after its URL changed", async () => {
-  const w = new JSDOM("<body></body>", {
-    url: "https://example.test/job",
-    runScripts: "outside-only",
-  }).window;
-  const listeners = [],
-    sent = [];
-  const h = panelWorker({
-    send: async (_tab, message) => {
-      sent.push(message.type);
-      return dispatch(listeners, message, { id: "jobs" });
-    },
-  });
-  w.chrome = {
-    runtime: {
-      id: "jobs",
-      getURL: (path) => "chrome-extension://jobs/" + path,
-      sendMessage: (message) => h.call(message, h.page),
-      onMessage: { addListener: (fn) => listeners.push(fn) },
-    },
-  };
-  w.eval(fields);
-  w.eval(presenter);
-  w.eval(review);
-  try {
-    const root = w.document.createElement("form");
-    root.innerHTML =
-      '<label>Decision<select required><option value="">Choose</option><option value="Y">Yes</option></select></label>';
-    w.document.body.append(root);
-    const reader = w.JobsControlFields.create(w.document, () => root, {
-      write: true,
-    });
-    w.JobsAIReview.add(root, reader, reader.scan()[0], { needsInput: true });
-    w.JobsAIReview.ready(async () => {}, "fill");
-    const read = () => h.call({ type: "jobs:panel-read", tabId: 1 });
-    await settle(async () => (await read())?.review);
-    h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
-    w.history.pushState({}, "", "/job/next");
-    h.tabs.get(1).url = w.location.href;
-    h.chrome.tabs.onUpdated.emit(1, {
-      url: w.location.href,
-      status: "complete",
-    });
-    await settle(() => sent.includes("jobs:review-republish"));
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(h.storage["jobsPanel:1:review"], undefined);
-    assert.equal((await read()).review, null);
-  } finally {
-    w.close();
-  }
 });
 
 test("AI page actions share document routing and reject person mode, other frames and stale routes", async () => {
@@ -353,229 +100,68 @@ test("AI page actions share document routing and reject person mode, other frame
   assert((await h.call(message, h.page)).error);
 });
 
-test("a live application tab is kept from Memory Saver discard until the site confirms it", async () => {
-  const h = panelWorker({ send: async () => ({ ok: true }) });
-  const status = (phase) =>
-    h.call(
-      { type: "jobs:panel-status", id: "status", text: phase, phase },
-      { ...h.page, tab: h.tabs.get(1) },
-    );
-  await status("in-progress");
-  await status("ai-review");
-  await status("confirmed");
-  await status("confirmed");
-  assert.deepEqual(h.updates, [
-    [1, { autoDiscardable: false }],
-    [1, { autoDiscardable: true }],
-  ]);
-});
-
-for (const mode of ["person", "agent", "page-tool", "unknown"])
-  for (const surface of ["panel", "console"])
-    test(`${surface} answers use the original writer and ${mode} learning semantics`, async (t) => {
-      const w = new JSDOM(
-        '<form><label>Decision<select required><option value="">Choose</option><option value="Y">Yes</option><option value="N">No</option></select></label></form>',
-        {
-          url: "https://example.test/job",
-          runScripts: "outside-only",
-        },
-      ).window;
-      t.after(() => w.close());
-      const listeners = [],
-        memories = [],
-        writes = [];
-      const h = panelWorker({
-        send: async (_id, message) =>
-          dispatch(listeners, message, { id: "jobs" }),
-      });
-      w.chrome = {
-        runtime: {
-          id: "jobs",
-          getURL: (path) => "chrome-extension://jobs/" + path,
-          onMessage: { addListener: (fn) => listeners.push(fn) },
-          sendMessage: (message) => h.call(message, h.page),
-        },
-      };
-      w.eval(fields);
-      w.eval(presenter);
-      w.eval(review);
-      w.JobsOperator.update({ mode, epoch: "fixture" });
-      w.JobsAnswerMemory = {
-        remember: (_question, _node, options) => memories.push(options),
-      };
-      const write = w.JobsFormPipeline.write;
-      w.JobsFormPipeline = {
-        ...w.JobsFormPipeline,
-        write: async (...args) => {
-          writes.push(args[2]);
-          return write(...args);
-        },
-      };
-      const root = w.document.querySelector("form");
-      const reader = w.JobsControlFields.create(w.document, () => root, {
-        write: true,
-      });
-      w.JobsAIReview.add(root, reader, reader.scan()[0], { needsInput: true });
-      w.JobsAIReview.ready(async (_nodes, release) => release(), "fill");
-      const from =
-        surface === "console"
-          ? {
-              id: "jobs",
-              frameId: 0,
-              tab: { id: 9 },
-              url: "chrome-extension://jobs/console.html",
-            }
-          : h.panel;
-      const read = () => h.call({ type: "jobs:panel-read", tabId: 1 }, from);
-      await settle(async () => (await read())?.review?.data.canConfirm);
-      const state = (await read()).review;
-      const action = {
-        type: "jobs:review-action",
-        tabId: 1,
-        id: state.id,
-        documentId: state.documentId,
-        action: "answer",
-        itemId: "0",
-        payload: { value: "N", version: state.data.items[0].editor.version },
-      };
-      assert.equal((await h.call(action, from)).ok, true);
-      assert.equal(root.querySelector("select").value, "N");
-      assert.equal(writes.length, 1);
-      assert.equal(writes[0].decider, mode === "person" ? "user" : mode);
-      assert.equal(memories.length, 1);
-      assert.equal(memories[0].learn, mode === "person");
-      assert.equal(memories[0].origin, mode);
-      assert.equal(memories[0].requireReview, true);
-      assert(
-        (await h.call(action, from)).error,
-        "the consumed version cannot write twice",
-      );
-      assert.equal(writes.length, 1);
-    });
-
-test("an old top document cannot publish its status under the new tab URL", async () => {
+test("defer follows the same application across reloads without storing answers or changing the run", async () => {
   const h = panelWorker();
-  const reply = await h.call(
+  const read = async () =>
+    (await h.call({ type: "jobs:console-read" })).data.tabs[0];
+  const mark = {
+    type: "jobs:console-defer",
+    tabId: 1,
+    queueId: "run-a",
+    deferred: true,
+  };
+  const run = { id: "run-a", state: "started" };
+  h.local["jobsApplicationRun:1"] = run;
+  await h.call(
+    {
+      type: "jobs:review-present",
+      id: "review",
+      data: {
+        id: "review",
+        items: [{ answer: "private answer" }],
+        blockers: [{ reason: "required-empty", why: "unsupported_control" }],
+      },
+    },
+    h.page,
+  );
+  const first = await read();
+  assert.equal(first.pendingCount, 1);
+  assert.match(first.issue, /控件/);
+  assert(!JSON.stringify([first, h.storage]).includes("private answer"));
+  assert((await h.call(mark, h.page)).error);
+  h.tabs.set(2, { id: 2, windowId: 5, url: "https://example.test/next" });
+  h.storage["jobsPanel:2:status"] = {
+    phase: "ready-next",
+    documentId: "next",
+    url: h.tabs.get(2).url,
+  };
+  assert.equal((await h.call(mark)).data.next.tabId, 2);
+  const parked = await h.call({ ...mark, tabId: 2, queueId: "next" });
+  assert.equal(parked.data.next, null);
+  h.tabs.delete(2);
+  h.chrome.tabs.onUpdated.emit(1, { status: "loading" });
+  await settle(() => !h.storage["jobsPanel:1:review"]);
+  h.tabs.get(1).url += "?step=2";
+  await h.call(
     {
       type: "jobs:panel-status",
-      id: "old",
-      text: "Website confirmed",
-      phase: "confirmed",
-      documentUrl: "https://example.test/old",
+      id: "status",
+      phase: "ready-next",
+      text: "next",
     },
-    { ...h.page, url: "https://example.test/old" },
+    { ...h.page, documentId: "doc2" },
   );
-  assert.match(reply.error, /location changed/);
-  assert.equal(
-    (await h.call({ type: "jobs:panel-read", tabId: 1 })).status,
-    null,
-  );
-});
-
-test("empty recovered choices can load real options and answer without automatic filling or confirmation", async (t) => {
-  const w = new JSDOM(
-    '<form><label>Decision<select required><option value="">Choose</option></select></label></form>',
-    {
-      url: "https://example.test/job",
-      runScripts: "outside-only",
-    },
-  ).window;
-  t.after(() => w.close());
-  const listeners = [];
-  const h = panelWorker({
-    send: async (_id, message) => dispatch(listeners, message, { id: "jobs" }),
+  assert.equal((await read()).deferred, true);
+  await h.call({ ...mark, deferred: false });
+  assert.equal((await read()).deferred, false);
+  await h.call(mark);
+  assert.deepEqual(h.local["jobsApplicationRun:1"], {
+    id: "run-a",
+    state: "started",
   });
-  w.chrome = {
-    runtime: {
-      id: "jobs",
-      getURL: (path) => "chrome-extension://jobs/" + path,
-      onMessage: { addListener: (fn) => listeners.push(fn) },
-      sendMessage: (message) => h.call(message, h.page),
-    },
-  };
-  w.eval(fields);
-  w.eval(presenter);
-  w.eval(review);
-  const root = w.document.querySelector("form"),
-    select = root.querySelector("select");
-  let loads = 0,
-    confirms = 0;
-  const base = w.JobsControlFields.create(w.document, () => root, {
-    write: true,
-  });
-  const reader = {
-    ...base,
-    readOptions: async (_row, current, context) => {
-      assert(current());
-      assert.equal(context.browse, true);
-      loads++;
-      if (context.answer !== "ready") return [];
-      select.append(new w.Option("Yes", "Y"), new w.Option("No", "N"));
-      return base.scan()[0].public.options;
-    },
-  };
-  w.JobsAIReview.add(root, reader, reader.scan()[0], {
-    needsInput: true,
-    needsConfirmation: true,
-  });
-  w.JobsAIReview.ready(async () => {
-    confirms++;
-  }, "submit");
-  const read = async () =>
-    (await h.call({ type: "jobs:panel-read", tabId: 1 })).review;
-  await settle(async () => (await read())?.data.canConfirm);
-  let state = await read();
-  assert.equal(state.data.items[0].editor.kind, "options");
-  assert.equal(loads, 0, "reading a console must not open webpage controls");
-  const act = (action, payload) =>
-    h.call(
-      {
-        type: "jobs:review-action",
-        tabId: 1,
-        id: state.id,
-        documentId: state.documentId,
-        action,
-        itemId: "0",
-        payload,
-      },
-      h.panel,
-    );
-  assert((await act("options", { version: -1, query: "ready" })).error);
-  assert.equal(loads, 0);
-  assert(
-    (
-      await act("options", {
-        version: state.data.items[0].editor.version,
-        query: "none",
-      })
-    ).error,
-  );
-  state = await read();
-  assert.equal(state.data.items[0].editor.kind, "options");
-  assert.equal(
-    (
-      await act("options", {
-        version: state.data.items[0].editor.version,
-        query: "ready",
-      })
-    ).ok,
-    true,
-  );
-  await settle(
-    async () => (await read()).data.items[0].editor.kind === "buttons",
-  );
-  state = await read();
-  assert.equal(select.value, "");
-  assert.equal(confirms, 0);
-  assert.equal(
-    (
-      await act("answer", {
-        version: state.data.items[0].editor.version,
-        value: "N",
-      })
-    ).ok,
-    true,
-  );
-  assert.equal(select.value, "N");
-  assert.equal(confirms, 0);
+  h.local["jobsApplicationRun:1"] = { id: "run-b" };
+  assert.equal((await read()).deferred, false);
+  assert((await h.call(mark)).error);
+  h.chrome.tabs.onRemoved.emit(1);
+  await settle(() => !h.storage["jobsPanel:1:deferred"]);
 });

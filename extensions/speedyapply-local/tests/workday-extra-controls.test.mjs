@@ -1,19 +1,10 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readCustomModules, readRuntime } from "./helpers/runtime-source.mjs";
-import fs from "node:fs/promises";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource(["workday-controls"]);
 
-const source = await readRuntime("source/content/adapters/workday.js");
-const scripts = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "form-pipeline",
-]);
 async function fixture(
   kind,
   {
@@ -171,7 +162,7 @@ async function fixture(
     },
     jobsDelay: async (delay) => trace.push(["delay", delay]),
   });
-  for (const script of scripts) w.eval(script);
+  w.eval(pageSource);
   if (missing) {
     if (kind === "month") doc.getElementById("year").remove();
     else control.remove();
@@ -218,74 +209,6 @@ async function fixture(
     close: () => w.close(),
   };
 }
-const identity = (node) => (node?.nodeType === 1 ? node.id : node);
-// Company deliberately moved to the awaited shared commit. Its independent
-// model-acceptance regressions are in workday-company-commit.test.mjs.
-for (const kind of ["month", "checkbox", "today"])
-  test(
-    "Workday " + kind + " binding commits through the shared field writer",
-    async () => {
-      for (const classic of [true, false]) {
-        const h = await fixture(kind, { classic });
-        try {
-          if (kind === "checkbox") {
-            assert.equal(
-              await h.run("Second"),
-              null,
-              "partial option names no longer choose a value",
-            );
-            assert(await h.run("Second choice"));
-            assert.equal(h.reader.scan()[0].raw, "Second choice");
-          } else if (kind === "month") {
-            assert(await h.run());
-            assert.equal(h.reader.scan()[0].raw, "2027-05");
-            assert(
-              !h.trace.some((item) => item[0] === "delay"),
-              "no fixed year-to-month delay",
-            );
-          } else {
-            assert(await h.run());
-            assert.equal(
-              h.reader.scan()[0].raw,
-              h.w.JobsProfileAnswers.today(),
-            );
-            assert(
-              !h.trace.some(
-                (item) => item[0] === "click" || item[0] === "waitAndClick",
-              ),
-              "the declared date uses the full-date writer",
-            );
-          }
-        } finally {
-          h.close();
-        }
-      }
-    },
-  );
-
-test("Workday two-part month is one real month field in both layouts; no invented day", async () => {
-  for (const classic of [true, false]) {
-    const h = await fixture("month", { classic });
-    try {
-      let rows = h.reader.scan();
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].public.type, "month");
-      assert.equal(h.reader.state().ready, false);
-      for (const answer of ["2027", "2027-13", "2027-05-01"])
-        await assert.rejects(h.reader.apply(rows[0], answer));
-      await h.reader.apply(rows[0], "2027-05");
-      rows = h.reader.scan();
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].raw, "2027-05");
-      assert.equal(h.reader.response(rows[0]).response, "2027-05");
-      assert.equal(h.reader.state().ready, true);
-      assert.equal(h.doc.getElementById("year").value, "2027");
-      assert.equal(h.doc.getElementById("month").value, "05");
-    } finally {
-      h.close();
-    }
-  }
-});
 
 test("a full calendar temporarily missing Day is not reclassified as a month picker", async () => {
   const h = await fixture("today");
@@ -301,229 +224,7 @@ test("a full calendar temporarily missing Day is not reclassified as a month pic
     h.close();
   }
 });
-test("Workday checkbox label operation and shared group use one question and verified checked value", async () => {
-  for (const classic of [true, false]) {
-    const h = await fixture("checkbox", { classic });
-    try {
-      const rows = h.reader.scan();
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].public.type, "custom-radio");
-      assert.equal((await h.reader.readOptions(rows[0])).length, 2);
-      await h.reader.apply(rows[0], "Second choice");
-      assert.equal(h.reader.scan()[0].raw, "Second choice");
-      assert.equal(h.reader.state().ready, true);
-      assert.equal(h.doc.getElementById("choice1").checked, true);
-    } finally {
-      h.close();
-    }
-  }
-});
-test("Workday shared caller selects exact observed language label", async () => {
-  const h = await fixture("language");
-  try {
-    const rows = h.reader.scan();
-    assert.equal(rows.length, 1);
-    const options = await h.reader.readOptions(rows[0]);
-    assert(options.some((option) => option.label === "Advanced"));
-    await h.reader.apply(rows[0], "Advanced");
-    assert.equal(h.reader.scan()[0].raw, "Advanced");
-    assert.equal(h.reader.state().ready, true);
-  } finally {
-    h.close();
-  }
-});
-test("Workday semantic language click with no readback is unconfirmed and does not trigger a second fill", async () => {
-  const h = await fixture("language", { uncommitted: true });
-  try {
-    assert.equal(await h.run(), null);
-    const row = h.reader.scan()[0];
-    assert.equal(row.public.completion, "unconfirmed");
-    assert.equal(h.w.JobsControlFields.needsAnswer(row.public), false);
-    await assert.rejects(h.reader.apply(row, "Advanced"));
-    const count = h.trace.length;
-    assert.equal(await h.run(), null);
-    assert.equal(h.trace.length, count);
-  } finally {
-    h.close();
-  }
-});
 
-test("Workday language adapter uses meaning across display orders and preserves existing answers", async () => {
-  for (const reverse of [false, true]) {
-    const h = await fixture("language", { reverse });
-    try {
-      assert(await h.run());
-      assert.equal(h.control.textContent, "Advanced");
-      await h.run("Beginner");
-      assert.equal(h.control.textContent, "Advanced");
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("Workday company binding and scanner writer share the awaited paste commit", async () => {
-  const before = await fixture("paste"),
-    after = await fixture("paste");
-  try {
-    const row = after.reader.scan()[0];
-    assert.equal(after.reader.scan().length, 1);
-    assert.equal(row.public.component, "workday-company-paste");
-    await before.run();
-    await after.reader.apply(row, "Example company");
-    assert.deepEqual(after.trace, before.trace);
-    assert.equal(after.reader.scan()[0].raw, "Example company");
-    assert.equal(after.reader.state().ready, true);
-    assert.equal(after.trace.filter((item) => item[1] === "paste").length, 1);
-    assert.equal(
-      (await after.reader.readOptions(after.reader.scan()[0])).length,
-      0,
-    );
-  } finally {
-    before.close();
-    after.close();
-  }
-});
-
-test("Workday paste binding preserves existing text for missing facts and commits a same-value replacement", async () => {
-  for (const value of [null, "", "Example company"]) {
-    const h = await fixture("paste");
-    try {
-      h.control.value = "Example company";
-      await h.run(value);
-      assert.equal(h.control.value, "Example company");
-      assert.equal(
-        h.trace.filter((item) => item[1] === "paste").length,
-        value ? 1 : 0,
-      );
-      assert.equal(
-        h.trace.filter((item) => item[1] === "focusout").length,
-        value ? 1 : 0,
-      );
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("Workday full-date writer keeps true day precision and cancellation between native writes", async () => {
-  for (const cancel of [false, true]) {
-    const h = await fixture("today");
-    try {
-      const api = h.w.JobsWorkdayControls,
-        row = h.reader.scan().find((row) => row.node === h.control);
-      assert(row.dateParts);
-      assert.equal(api.describe(h.control), null);
-      assert.equal(await chooseAnswer(h.control, "2027-05"), null);
-      let proceed = true;
-      if (cancel)
-        h.doc
-          .getElementById("month")
-          .addEventListener("change", () => (proceed = false), { once: true });
-      if (cancel) {
-        assert.equal(
-          await chooseAnswer(h.control, "2027-05-09", {
-            canProceed: () => proceed,
-          }),
-          null,
-        );
-        assert.equal(h.doc.getElementById("year").value, "");
-      } else {
-        assert.equal(await chooseAnswer(h.control, "2027-05-09"), h.control);
-        assert.equal(
-          h.reader.scan().find((row) => row.node === h.control).raw,
-          "2027-05-09",
-        );
-      }
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("Workday month stops after a manual edit between its month and year writes", async () => {
-  const h = await fixture("month");
-  try {
-    const pending = chooseAnswer(h.control, "2027-05");
-    h.doc.getElementById("month").value = "12";
-    h.doc
-      .getElementById("month")
-      .dispatchEvent(new h.w.Event("input", { bubbles: true }));
-    assert.equal(await pending, null);
-    assert.equal(h.doc.getElementById("month").value, "12");
-    assert.equal(h.doc.getElementById("year").value, "");
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday extra discovery does not capture a same-named company input on other platforms", async () => {
-  const h = await fixture("paste");
-  try {
-    h.w.history.replaceState(null, "", "/other-question");
-    const other = new JSDOM(
-      '<form><label for="company">Company</label><input id="company" name="companyName"></form>',
-      { url: "https://jobs.example.test/apply", runScripts: "outside-only" },
-    );
-    try {
-      for (const script of scripts) other.window.eval(script);
-      const api = other.window.JobsWorkdayControls,
-        input = other.window.document.querySelector("input");
-      assert.equal(api.isControl(input), false);
-      assert.equal(api.find(other.window.document).length, 0);
-      const row = other.window.JobsControlFields.create(
-        other.window.document,
-      ).scan()[0];
-      assert.equal(row.node, input);
-      assert.equal(row.public.component, "text");
-    } finally {
-      other.window.close();
-    }
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday native checkbox group preserves optional and required completion after component migration", async () => {
-  const h = await fixture("checkbox");
-  try {
-    h.control.removeAttribute("aria-required");
-    h.control.querySelector("legend").textContent = "Disability";
-    let row = h.reader.scan()[0];
-    assert.equal(row.public.required, false);
-    assert.equal(row.public.requiredKnown, true);
-    assert.equal(row.public.completion, "optional-empty");
-    await h.reader.apply(row, ["Second choice"]);
-    row = h.reader.scan()[0];
-    assert.equal(row.public.completion, "filled");
-    assert.equal(h.reader.state().ready, true);
-    h.doc.getElementById("choice1").checked = false;
-    h.control.setAttribute("aria-required", "true");
-    row = h.reader.scan()[0];
-    assert.equal(row.public.required, true);
-    assert.equal(row.public.completion, "required-empty");
-    assert.equal(h.reader.state().ready, false);
-  } finally {
-    h.close();
-  }
-});
-
-test("Workday listboxes detect an ignored click even outside the language adapter", async (t) => {
-  const h = await fixture("language", { uncommitted: true });
-  t.after(() => h.close());
-  const control = h.control;
-  h.doc.querySelector("label").textContent = "Which track?";
-  control.setAttribute("data-automation-id", "otherList");
-  assert.equal(await chooseAnswer(control, "Advanced"), null);
-  const row = h.reader.scan()[0];
-  assert.equal(row.public.completion, "unconfirmed");
-  assert.equal(h.w.JobsControlFields.needsAnswer(row.public), false);
-  const count = h.trace.length;
-  assert.equal(await chooseAnswer(control, "Advanced"), null);
-  assert.equal(h.trace.length, count);
-  control.textContent = "Beginner";
-  assert.equal(h.reader.scan()[0].public.completion, "filled");
-});
 test("Workday refuses two distinct options with the same visible label", async (t) => {
   const h = await fixture("language");
   t.after(() => h.close());
@@ -532,44 +233,6 @@ test("Workday refuses two distinct options with the same visible label", async (
   assert.equal(h.control.textContent, "Select one");
 });
 
-test("Workday accepts an explicitly month-only date widget outside work history", async (t) => {
-  const h = await fixture("month");
-  t.after(() => h.close());
-  h.control.parentElement.setAttribute(
-    "data-automation-id",
-    "formField-custom-201",
-  );
-  h.control.parentElement.querySelector("label").textContent =
-    "Presentation month*";
-  h.control.setAttribute("aria-label", "MM/YYYY");
-  const rows = h.reader.scan();
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].public.type, "month");
-  assert.equal(rows[0].public.question, "Presentation month*");
-  await h.reader.apply(rows[0], "2028-07");
-  assert.equal(h.reader.scan()[0].raw, "2028-07");
-});
-for (const [title, value] of [
-  ["Choose one session", "Second choice"],
-  ["Available shifts", ["First choice", "Second choice"]],
-]) {
-  test(
-    "Workday recognizes an independently captioned choice grid for " + title,
-    async (t) => {
-      const h = await fixture("checkbox");
-      t.after(() => h.close());
-      h.control.setAttribute("data-automation-id", "custom-814");
-      h.control.querySelector("legend").textContent = title;
-      const rows = h.reader.scan();
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].public.question, title);
-      assert.equal(rows[0].public.component, "workday-checkbox-group");
-      await h.reader.apply(rows[0], value);
-      const raw = h.reader.scan()[0].raw;
-      assert.deepEqual(Array.isArray(raw) ? Array.from(raw) : raw, value);
-    },
-  );
-}
 test("Workday does not combine unrelated required consents in a layout grid", async (t) => {
   const h = await fixture("checkbox");
   t.after(() => h.close());

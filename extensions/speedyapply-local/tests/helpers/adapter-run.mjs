@@ -1,40 +1,58 @@
-import { installReaders } from "./readers.mjs";
-import { fixtureAnswers, explicitReply } from "./fixture-provider.mjs";
-import { readWithDependencies } from "./runtime-source.mjs";
-import { installAnswerResolver } from "./answer-resolver.mjs";
+import { formSource } from "./fixture.mjs";
+import { explicitReply } from "./fixture-provider.mjs";
 import { JSDOM } from "jsdom";
-import { format, parse } from "date-fns";
 import { withQuestionTypes } from "./question-types.mjs";
 
 // The real runtime (rules, controls, components, pipeline, run) and one
 // adapter module in a page. An adapter's fill runs inside one run, exactly as
 // its step does: bindings, then the rules, AI (a fixture reply) and review.
-const read = (path) =>
-  readWithDependencies(new URL("../../" + path, import.meta.url), "utf8");
-const custom = await Promise.all(
-  [
-    "job-match-rules",
-    "job-match",
-    "answer-policy",
-    "form-pipeline",
-    "answer-memory",
-    "review-presenter",
-    "ai-review",
-    "operation-context",
-    "automatic-fill",
-  ].map((name) => read("src/custom/" + name + ".js")),
-);
-const shared = await Promise.all(
-  [
-    "profile-format",
-    "dom-controls",
-    "application-steps",
-    "step-watcher",
-    "answer-helpers",
-    "response-capture",
-  ].map((name) => read("source/content/shared/" + name + ".js")),
-);
 const adapters = new Map();
+function adapterSource(site, { entries = [], start = [], doubles = {} } = {}) {
+  const key = JSON.stringify([site, entries, start, doubles]);
+  if (!adapters.has(key)) {
+    adapters.set(
+      key,
+      formSource(
+        [
+          "source/content/shared/dom-controls.js",
+          "source/content/shared/application-steps.js",
+          "source/content/shared/response-capture.js",
+          "source/content/routing.js",
+          "job-match",
+          "oracle-controls",
+          "workday-controls",
+          "ashby-controls",
+          "shadow-controls",
+          ...(site ? ["source/content/adapters/" + site + ".js"] : []),
+          ...entries,
+        ],
+        {
+          start: [...start, "initializeReviewPresenter", "initializeAiReview"],
+          doubles: {
+            "source/content/shared/dom-controls.js": [
+              "jobsWaitForXPathNodes",
+              "jobsUploadResume",
+            ],
+            "source/content/shared/application-steps.js": ["jobsAccountStep"],
+            "automatic-fill": ["JobsAutomatic"],
+            "control-content": ["JobsPageSession"],
+            "form-pipeline": ["JobsFormPipeline"],
+            "page-state": ["pageFacts"],
+            "source/content/shared/answer-ui.js": [
+              "jobsMountManualAnswerControls",
+            ],
+            "source/content/shared/runtime-messages.js": [
+              "jobsReportJobTitle",
+              "jobsSaveApplicationRecord",
+            ],
+            ...doubles,
+          },
+        },
+      ),
+    );
+  }
+  return adapters.get(key);
+}
 
 export const profile = Object.freeze({
   profileName: "Fixture",
@@ -81,15 +99,15 @@ export async function adapterPage(
     site,
     html,
     url = "https://fixture.invalid/apply",
-    saved = [],
     ai,
     replies = [],
+    modules,
     recordedChoices,
+    operator = "person",
     waitCap = 400,
   } = {},
 ) {
-  if (site && !adapters.has(site))
-    adapters.set(site, await read("source/content/adapters/" + site + ".js"));
+  const source = await adapterSource(site, modules);
   const dom = new JSDOM("<!doctype html><body>" + html + "</body>", {
       url,
       runScripts: "outside-only",
@@ -113,6 +131,7 @@ export async function adapterPage(
       id: "test",
       sendMessage: withQuestionTypes(async (message) => {
         // The run checks the tab's bound Profile before and after writing.
+        if (message.type === "jobs:drafts") return { data: { items: [] } };
         if (message.type === "jobs:tab-profile")
           return { data: { id: "fixture", profile: active } };
         if (message.type === "jobs:auto-answers") {
@@ -150,11 +169,6 @@ export async function adapterPage(
     trace: (node, entry) => traces.push({ node, ...entry }),
     perform: (operation, target, run) => run(),
   };
-  Object.assign(w, { format, parse, recordedChoices });
-  for (const code of [...custom, ...shared]) w.eval(code);
-  installReaders(w, dom);
-  w.jobsBindLifecycle(lifecycle.signal);
-  installAnswerResolver(w, saved);
   Object.defineProperty(w.HTMLElement.prototype, "innerText", {
     get() {
       return this.textContent;
@@ -166,7 +180,10 @@ export async function adapterPage(
     jobsReportJobTitle: async () => false,
     jobsSaveApplicationRecord: async () => {},
   });
-  if (site) w.eval(adapters.get(site));
+  w.recordedChoices = recordedChoices;
+  w.eval(source);
+  if (operator) w.JobsOperator.update({ mode: operator, epoch: "fixture" });
+  w.jobsBindLifecycle(lifecycle.signal);
   // Real pages wait seconds for late options; fixtures settle at once.
   const wait = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (check, options = {}) =>

@@ -3,7 +3,7 @@ import path from "node:path";
 import { build, transform } from "esbuild";
 import { compile } from "@tailwindcss/node";
 
-export async function buildPopup(root, stage, plugins) {
+export async function buildPopup(root, stage) {
   // The side panel and the answer console share one stylesheet.
   for (const name of ["popup", "console"])
     await build({
@@ -18,7 +18,6 @@ export async function buildPopup(root, stage, plugins) {
       minifySyntax: true,
       minifyIdentifiers: false,
       define: { "process.env.NODE_ENV": '"production"' },
-      plugins,
     });
   const input = path.join(root, "src/custom/popup.css");
   const compiler = await compile(await fs.readFile(input, "utf8"), {

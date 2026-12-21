@@ -1,3 +1,12 @@
+import { fillBoundHistoryRows } from "../shared/history-rows.js";
+import { accountCredentials, accountFields } from "../shared/account-fields.js";
+import {
+  historyFields,
+  profileFields,
+  addressFields,
+  disclosureFields,
+} from "../shared/profile-fields.js";
+import { jobsWatchConfirmation } from "../shared/response-capture.js";
 import {
   navigationAction,
   navigationStep,
@@ -14,19 +23,18 @@ import { JobsPageActions } from "../../../src/custom/page-actions.js";
 import { JobsDOMWait } from "../../../src/custom/dom-wait.js";
 import { JobsControlFields } from "../../../src/custom/control-fields.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
-import { inspectIcimsProgress } from "../../../src/custom/icims-progress.js";
+import {
+  inspectIcimsProgress,
+  readIformStep,
+} from "../../../src/custom/icims-progress.js";
 import { accountFieldHolds } from "../../../src/custom/account-observation.js";
 import { icimsPasswordPage } from "../../../src/custom/sign-in-scope.js";
-import {
-  jobsReportJobTitle,
-  jobsSaveApplicationRecord,
-} from "../shared/runtime-messages.js";
+import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import {
-  jobsWaitForConfirmation,
-  jobsClick,
   jobsFillAccount,
   jobsFindXPath,
+  jobsFindAllXPath,
   jobsUploadResume,
   jobsWaitForXPathNodes,
 } from "../shared/dom-controls.js";
@@ -128,6 +136,7 @@ async function icimsFillEducationHistory(
     `contains(text(), 'Education') or contains(text(), 'School')`,
     educationEntries,
     (entry, group) => {
+      const recordFields = historyFields(entry);
       const answers = JobsProfileAnswers,
         date = (id, part) =>
           `${group}//select[contains(@id,'CandProfileFields.${id}_${part === "Day" ? "Date" : part}')]`;
@@ -146,20 +155,15 @@ async function icimsFillEducationHistory(
       };
       const schoolText = `${group}//label[span[text() = 'School']]/../following-sibling::div/input`;
       return [
-        { name: "school", find: schoolText, answer: entry.school },
-        {
-          name: "school-list",
-          find: () =>
+        recordFields.school(schoolText),
+        recordFields.schoolOption(
+          () =>
             !jobsFindXPath(schoolText) &&
             icimsList(group, `CandProfileFields.School`)(),
-          answer: answers.schoolSpec(entry.school),
-        },
+          { name: "school-list" },
+        ),
         // Degree selection cannot short-circuit the later education fields.
-        {
-          name: "degree",
-          find: degreeTrigger,
-          answer: answers.degreeSpec(entry),
-        },
+        recordFields.degreeOption(degreeTrigger),
         {
           name: "graduated",
           find: `${group}//select[contains(@id,'CandProfileFields.IsGraduated')]`,
@@ -169,16 +173,10 @@ async function icimsFillEducationHistory(
               ?.answer,
           ),
         },
-        {
-          name: "major",
-          find: icimsList(group, `CandProfileFields.Major`),
-          answer: answers.literalSpec("known-answer", entry.fieldOfStudy),
-        },
-        {
-          name: "gpa",
-          find: `${group}//input[contains(@id, 'CandProfileFields.GPA')]`,
-          answer: entry.gpa,
-        },
+        recordFields.majorOption(icimsList(group, `CandProfileFields.Major`)),
+        recordFields.gpa(
+          `${group}//input[contains(@id, 'CandProfileFields.GPA')]`,
+        ),
         ...icimsDateBindings(`start`, entry.startDate, (part) =>
           part === `Year`
             ? `${group}//input[contains(@id,'CandProfileFields.EducationStartDate_Year')]`
@@ -205,72 +203,43 @@ async function icimsFillEmploymentHistory(
     `contains(text(), 'Work') or contains(text(), 'Professional')`,
     employmentEntries,
     (entry, group) => {
+      const recordFields = historyFields(entry);
       const input = (caption) =>
         `${group}//label[span[${caption}]]/../following-sibling::div/input`;
       const date = (edge) => (part) =>
         `${group}//label[span[text() = '${edge}']]/../following-sibling::div//label[text()='${part}']/following-sibling::${part === `Year` ? `input` : `select`}`;
       return [
-        {
+        recordFields.company(input(`text() = 'Employer'`), {
           name: "employer",
-          find: input(`text() = 'Employer'`),
-          answer: entry.company,
-        },
-        {
-          name: "title",
-          find: input(`text() = 'Title'`),
-          answer: entry.jobTitle,
-        },
-        {
-          name: "location",
-          find: input(`text() = 'Location' or text() = 'City'`),
-          answer: entry.location,
-        },
+        }),
+        recordFields.title(input(`text() = 'Title'`)),
+        recordFields.location(input(`text() = 'Location' or text() = 'City'`)),
         ...icimsDateBindings(`start`, entry.startDate, date(`Start Date`)),
         ...icimsDateBindings(
           `end`,
           entry.currentlyWorkHere ? null : entry.endDate,
           date(`End Date`),
         ),
-        {
-          name: "description",
-          find: `${group}//label[span[text() = 'Description']]/../following-sibling::div/textarea`,
-          answer: entry.description,
-        },
+        recordFields.description(
+          `${group}//label[span[text() = 'Description']]/../following-sibling::div/textarea`,
+        ),
       ];
     },
     canProceed,
   );
 }
 async function icimsFillContact(profile) {
-  const name = profile.nameData;
+  const person = profileFields(profile);
   await JobsFormPipeline.bind([
-    {
-      name: "first-name",
-      find: `#PersonProfileFields\\.FirstName`,
-      answer: name.firstName,
-    },
-    {
-      name: "preferred-name",
-      find: `//label[contains(text(),'Preferred') and contains(text(), 'Name')]/../following-sibling::div/input`,
-      answer: name.preferredFirstName,
-    },
-    {
-      name: "last-name",
-      find: `#PersonProfileFields\\.LastName`,
-      answer: name.lastName,
-    },
-    {
-      name: "email",
-      find: `#PersonProfileFields\\.Email`,
-      answer: profile.contactData.email,
-    },
-    {
-      name: "phone-type",
-      find: `//select[contains(@id, 'PersonProfileFields.PhoneType')]`,
-      answer: JobsProfileAnswers.phoneTypeSpec(
-        profile.contactData.phoneDeviceType,
-      ),
-    },
+    person.firstName(`#PersonProfileFields\\.FirstName`),
+    person.preferredName(
+      `//label[contains(text(),'Preferred') and contains(text(), 'Name')]/../following-sibling::div/input`,
+    ),
+    person.lastName(`#PersonProfileFields\\.LastName`),
+    person.email(`#PersonProfileFields\\.Email`),
+    person.phoneType(
+      `//select[contains(@id, 'PersonProfileFields.PhoneType')]`,
+    ),
     {
       name: "phone",
       find: `//input[contains(@id, 'PersonProfileFields.PhoneNumber')]`,
@@ -281,6 +250,7 @@ async function icimsFillContact(profile) {
   ]);
 }
 async function icimsFillAddress(address) {
+  const geo = addressFields(address);
   const answers = JobsProfileAnswers,
     field = (id) => `//input[contains(@id, 'PersonProfileFields.${id}')]`;
   await JobsFormPipeline.bind([
@@ -289,21 +259,13 @@ async function icimsFillAddress(address) {
       find: `//select[contains(@id, 'PersonProfileFields.AddressType')]`,
       answer: answers.literalSpec("address_type", address.addressType),
     },
-    { name: "street1", find: field(`AddressStreet1`), answer: address.line1 },
-    { name: "street2", find: field(`AddressStreet2`), answer: address.line2 },
-    { name: "city", find: field(`AddressCity`), answer: address.city },
-    { name: "zip", find: field(`AddressZip`), answer: address.postalCode },
+    geo.address1(field(`AddressStreet1`), { name: "street1" }),
+    geo.address2(field(`AddressStreet2`), { name: "street2" }),
+    geo.city(field(`AddressCity`)),
+    geo.postalCode(field(`AddressZip`), { name: "zip" }),
     // The state list is loaded for the chosen country.
-    {
-      name: "country",
-      find: icimsList(``, `PersonProfileFields.AddressCountry`),
-      answer: answers.countrySpec(address.country),
-    },
-    {
-      name: "state",
-      find: icimsList(``, `PersonProfileFields.AddressState`),
-      answer: answers.regionSpec(address.state, address.country),
-    },
+    geo.country(icimsList(``, `PersonProfileFields.AddressCountry`)),
+    geo.state(icimsList(``, `PersonProfileFields.AddressState`)),
   ]);
 }
 // Structure: numbered history groups; each next one is added from the
@@ -315,31 +277,25 @@ async function icimsAddEntries(
   canProceed = () => true,
 ) {
   if (!jobsFindXPath(`//h2[${title}]|//legend/span[${title}]`)) return;
-  for (
-    let index = 0;
-    index < entries.length && JobsPageActions.live(canProceed);
-    index++
-  ) {
-    const group = (number) =>
-      `//legend/span[contains(text(), '(${number})') and (${title})]/../../..`;
-    if (!jobsFindXPath(group(index + 1))) {
-      jobsClick(
-        `${group(index)}//a[contains(@id, 'Button') and contains(text(), 'Add More')]`,
-        true,
-      );
-      if (
-        !(await JobsDOMWait.until(() => jobsFindXPath(group(index + 1)), {
-          timeout: 5000,
-        }))
-      )
-        break;
-    }
-    await JobsFormPipeline.bind(bindings(entries[index], group(index + 1)));
-  }
+  const labels = `//legend/span[contains(text(), '(') and (${title})]`;
+  const rows = () => jobsFindAllXPath(labels + "/../../..");
+  const group = (index) => `(${labels})[${index + 1}]/../../..`;
+  return fillBoundHistoryRows({
+    entries,
+    rows,
+    canProceed,
+    add: () =>
+      JobsPageActions.click(
+        jobsFindXPath(
+          `${group(rows().length - 1)}//a[contains(@id, 'Button') and contains(text(), 'Add More')]`,
+        ),
+      ),
+    bindings: (entry, index) => bindings(entry, group(index)),
+  });
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 // Veteran status is the rules'.
 async function icimsFillDisclosures(employment) {
+  const disclose = disclosureFields(employment);
   const control = (name) => () => {
     const native =
       document.getElementById(`CandProfileFields.${name}`) ||
@@ -360,19 +316,10 @@ async function icimsFillDisclosures(employment) {
   await JobsDOMWait.until(() => control(`Gender`)() || control(`Race`)(), {
     timeout: 2000,
   });
-  const eeo = JobsProfileAnswers.eeoSpec;
   await JobsFormPipeline.bind([
-    {
-      name: "gender",
-      find: control(`Gender`),
-      answer: eeo(`gender`, employment),
-    },
-    { name: "race", find: control(`Race`), answer: eeo(`race`, employment) },
-    {
-      name: "disability",
-      find: control(`Disability`),
-      answer: eeo(`disability`, employment),
-    },
+    disclose("gender", control(`Gender`)),
+    disclose("race", control(`Race`)),
+    disclose("disability", control(`Disability`)),
   ]);
 }
 // The login frame can gain or lose tracking parameters as it loads, while
@@ -483,12 +430,14 @@ async function icimsIdentifyDetails(getProfile, live) {
 // veteran status and the questions page), AI for remaining required answers,
 // review and navigation. Sign-in pages take the saved account.
 async function icimsRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
-  accountSettings: accountSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
+  accountSettings,
   ctx: context,
 }) {
+  const loginFields = accountFields(accountSettings);
+
   const run = async (fill, navigation) => {
     void jobsReportJobTitle(icimsReadApplication().jobTitle);
     const profile = await getProfile();
@@ -550,19 +499,12 @@ async function icimsRunApplication({
       async () => {
         const root = JobsPlatformConfig.root(document, "icims");
         if (!root) return;
-        const readStep = async () => {
-          const result = await chrome.runtime
-            .sendMessage({ type: "jobs:icims-iform-step" })
-            .catch(() => null);
-          if (result?.data === "next" || result?.data === "submit")
-            return result.data;
-        };
         const { iformContinue, iformSubmitXPath } =
           JobsPlatformConfig.structure.icims;
         const findTarget = () =>
           [...root.querySelectorAll(iformContinue)].at(-1) ||
           jobsFindXPath(iformSubmitXPath, root);
-        return runNumberedStep(root, findTarget, readStep, iformContinue);
+        return runNumberedStep(root, findTarget, readIformStep, iformContinue);
       },
     );
     return;
@@ -592,9 +534,7 @@ async function icimsRunApplication({
     };
     if (!current()) return setMessage("sign-in-yours");
     return jobsAccountStep({
-      email: accountSettings.accountEmail,
-      password: accountSettings.accountPassword,
-      version: accountSettings.accountVersion || 0,
+      ...accountCredentials(accountSettings),
       credentialFields: hosted
         ? `${username},${password}`
         : "#username,#password,#email,#auth-entry-email-input",
@@ -605,14 +545,10 @@ async function icimsRunApplication({
       fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
-            {
-              find: hosted ? lockedUsername : username,
-              value: accountSettings.accountEmail,
-            },
-            {
-              find: hosted ? () => jobsStepControl(password, form) : password,
-              value: accountSettings.accountPassword,
-            },
+            loginFields.email(hosted ? lockedUsername : username),
+            loginFields.password(
+              hosted ? () => jobsStepControl(password, form) : password,
+            ),
           ],
           { canProceed, onFields, ...writeOptions },
         ),
@@ -623,9 +559,7 @@ async function icimsRunApplication({
   });
   jobsWaitForXPathNodes(`//div[contains(@class, 'iCIMS_LoginPage')]`).then(() =>
     jobsAccountStep({
-      email: accountSettings.accountEmail,
-      password: accountSettings.accountPassword,
-      version: accountSettings.accountVersion || 0,
+      ...accountCredentials(accountSettings),
       credentialFields: "#username,#password,#email,#auth-entry-email-input",
       kind: "identify",
       pageKey: icimsIdentifyPageKey,
@@ -634,7 +568,7 @@ async function icimsRunApplication({
       fill: (canProceed, onFields, writeOptions) =>
         jobsFillAccount(
           [
-            { find: `#email`, value: accountSettings.accountEmail },
+            loginFields.email(`#email`),
             ...icimsIdentifyConsents.map((find) => ({
               find,
               topic: "consent",
@@ -671,12 +605,9 @@ async function icimsRunApplication({
       if (registering)
         await jobsFillAccount(
           [
-            { find: () => login, value: accountSettings.accountEmail },
-            { find: () => password, value: accountSettings.accountPassword },
-            {
-              find: () => confirmation,
-              value: accountSettings.accountPassword,
-            },
+            loginFields.email(() => login),
+            loginFields.password(() => password),
+            loginFields.password(() => confirmation),
           ],
           { canProceed: () => form.isConnected && !context?.isInvalid },
         );
@@ -749,9 +680,7 @@ async function icimsRunApplication({
   // The nested IForm owns its own progress; the portal must not overwrite it
   // with a blanket manual-completion status.
   autofillSettings.saveApplications &&
-    jobsWaitForConfirmation("icims").then(async () => {
-      (await icimsRecordApplication(), setMessage(null));
-    });
+    jobsWatchConfirmation("icims", icimsReadApplication);
 }
 function icimsReadApplication() {
   // iCIMS reuses its header on login, profile and confirmation steps. Only
@@ -775,7 +704,6 @@ function icimsReadApplication() {
     board = url.match(/(https:\/\/[^/]+\.icims\.com\/jobs)/)?.[1];
   companyLink ||= board ? `${board}/dashboard` : ``;
   return {
-    jobsSyncProof: "ats_confirmation",
     jobTitle: heading?.textContent || ``,
     jobLink:
       url.match(
@@ -783,9 +711,6 @@ function icimsReadApplication() {
       )?.[1] || ``,
     companyLink,
   };
-}
-async function icimsRecordApplication() {
-  jobsSaveApplicationRecord(icimsReadApplication());
 }
 
 export {
@@ -800,6 +725,5 @@ export {
   icimsAddEntries,
   icimsFillDisclosures,
   icimsRunApplication,
-  icimsRecordApplication,
 };
 import { jobsAccountStep } from "../shared/application-steps.js";

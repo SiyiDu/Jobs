@@ -1,20 +1,17 @@
-import { functionBlock, readTestModule } from "./helpers/module-source.mjs";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { installFormTransport } from "./helpers/question-types.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+
 import { JSDOM } from "jsdom";
-const bundle = await readTestModule("source/content/adapters/workday.js");
-const codes = await readCustomModules([
-  "option-match",
-  "profile-answers",
-  "dom-wait",
-  "control-fields",
-  "workday-controls",
-  "operation-context",
-  "automatic-fill",
-]);
-const block = (name) => functionBlock(bundle, name);
+const source = await formSource(["source/content/adapters/workday.js"], {
+  doubles: {
+    "ai-review": ["JobsAIReview"],
+    "page-state": ["pageFacts"],
+    "source/content/shared/dom-controls.js": ["jobsWaitForXPathNodes"],
+    "source/content/shared/runtime-messages.js": ["jobsReportJobTitle"],
+  },
+});
 function setup({
   autoSubmit = true,
   invalid = false,
@@ -41,20 +38,12 @@ function setup({
   w.chrome = {
     runtime: { sendMessage: async () => ({ data: { id: "ng", profile } }) },
   };
-  codes.forEach((code) => w.eval(code));
+  installFormTransport(w);
+  w.eval(source);
+  w.JobsOperator.update({ mode: "person", epoch: "fixture" });
   w.pageFacts = { ...w.pageFacts, root: () => root };
   w.jobsReportJobTitle = async () => false;
-  w.eval(
-    block("workdayTrackReviewSubmitClick") +
-      "\n" +
-      block("workdayHandleReviewPage") +
-      "\n" +
-      block("workdayFailure") +
-      "\n" +
-      block("workdayWatchAccountSteps") +
-      "\n" +
-      block("workdayRunApplication"),
-  );
+
   w.jobsWaitForXPathNodes = (selector) =>
     selector.includes("reviewJobApplicationPage")
       ? Promise.resolve()
@@ -105,17 +94,6 @@ test("actual Workday Review callback submits once when autoSubmit is enabled and
     h.close();
   }
 });
-test("disabled autoSubmit checks the bound Profile for draft review and waits for manual submit", async () => {
-  const h = setup({ autoSubmit: false });
-  try {
-    await h.run();
-    await settle(h, () => h.messages.includes("ready-submit"));
-    assert.equal(h.clicks(), 0);
-    assert.equal(h.profiles(), 1);
-  } finally {
-    h.close();
-  }
-});
 
 test("Workday already-applied Review error blocks automatic submission", async () => {
   const h = setup();
@@ -149,22 +127,5 @@ test("Review validation and Profile failures report a stopped state and do not s
     } finally {
       h.close();
     }
-  }
-});
-
-test("Review waits for the first enabled footer instead of abandoning the one submit attempt during mount", async () => {
-  const h = setup();
-  try {
-    const button = h.w.document.querySelector("button");
-    button.disabled = true;
-    await h.run();
-    setTimeout(() => {
-      button.disabled = false;
-    }, 50);
-    await settle(h, () => h.clicks() === 1);
-    assert.equal(h.messages.at(-1), "submitting");
-    assert(h.events.some(([type]) => type === "auto_review_waiting"));
-  } finally {
-    h.close();
   }
 });

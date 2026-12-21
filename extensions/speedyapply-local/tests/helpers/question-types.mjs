@@ -70,3 +70,19 @@ export const withGeneratedTypes = (generate) => async (request) =>
   request?.questionTypes
     ? questionTypeReply({ fields: request.questionTypes }).data
     : generate(request);
+
+// Form runs also talk to the worker about checklist state and review recovery.
+// A new synthetic application has neither saved drafts nor a recovered review.
+export function installFormTransport(w) {
+  const send = withQuestionTypes(w.chrome.runtime.sendMessage);
+  w.chrome.runtime.sendMessage = async (message, ...args) => {
+    if (message.type === "jobs:drafts")
+      return { data: { revision: 0, approved: -1, items: [] } };
+    if (
+      message.type === "jobs:review-recovery" ||
+      message.type === "jobs:corpus-page"
+    )
+      return {};
+    return send(message, ...args);
+  };
+}

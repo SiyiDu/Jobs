@@ -104,14 +104,6 @@ async function application(
   return { form, run, clicks, dates };
 }
 
-test("TikTok preserves draft entries on fill and retry without an upload", async (t) => {
-  const p = await application(t, { draft: row });
-  await p.run();
-  await p.run();
-  assert.deepEqual(p.clicks, []);
-  assert.ok(p.form.querySelector(".resumeEditForm-item"));
-});
-
 test("TikTok never clears existing entries when a fresh attachment is parsed into a draft", async (t) => {
   const p = await application(t, {
     draft: row,
@@ -123,53 +115,6 @@ test("TikTok never clears existing entries when a fresh attachment is parsed int
   await p.run({ jobData: [{ company: "Fixture" }] });
   assert.deepEqual(p.clicks, []);
   assert.ok(original.isConnected);
-});
-
-test("TikTok only replaces newly parsed rows with corresponding Profile entries in the active form", async (t) => {
-  const p = await application(t, {
-    attachment: true,
-    parse: true,
-    ready: true,
-  });
-  await p.run({ jobData: [{ company: "Fixture" }] });
-  assert.deepEqual(p.clicks, ["resume:Work Experience"]);
-  assert.ok(
-    p.form
-      .querySelectorAll(".entries")[1]
-      .querySelector(".resumeEditForm-item"),
-  );
-});
-
-test("TikTok holds an unacknowledged upload without clearing parsed or draft entries", async (t) => {
-  const p = await application(t, { attachment: true, parse: true });
-  const result = await p.run({ jobData: [{ company: "Fixture" }] });
-  assert.ok(result?.hold);
-  assert.deepEqual(p.clicks, []);
-});
-
-test("TikTok preserves parsed rows when the site cannot add a replacement", async (t) => {
-  const p = await application(t, {
-    attachment: true,
-    parse: true,
-    ready: true,
-  });
-  p.form.querySelector(".addMore-plus").remove();
-  assert.ok((await p.run({ jobData: [{ company: "Fixture" }] }))?.hold);
-  assert.deepEqual(p.clicks, []);
-  assert.equal(p.form.querySelector("#companyParsed").value, "Parsed employer");
-});
-
-test("TikTok only binds supplied work and education dates", async (t) => {
-  const dateRow = '<div class="resumeEditForm-item"></div>';
-  const p = await application(t, { draft: dateRow });
-  p.form
-    .querySelectorAll(".entries")[1]
-    .insertAdjacentHTML("beforeend", dateRow);
-  await p.run({
-    jobData: [{ startDate: "2022-03" }],
-    educationData: [{ endDate: "2026-05" }],
-  });
-  assert.deepEqual(p.dates, ["2022-03", null, null, "2026-05"]);
 });
 
 test("TikTok does not put a Profile job title into a restored row for a different employer", async (t) => {

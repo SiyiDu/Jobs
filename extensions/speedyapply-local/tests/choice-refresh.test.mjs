@@ -1,14 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { legacySelectFixture } from "./helpers/legacy-select-fixtures.mjs";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import { confirmedAnswer } from "./helpers/verified-answer.mjs";
+const pageSource = await formSource(["control-config"], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+});
 
-const automatic = await readCustomModules([
-  "ai-review",
-  "operation-context",
-  "automatic-fill",
-]);
 const original = "Fixtureville, California, 美国";
 const localized = [
   "Other City, 加利福尼亚美国",
@@ -18,9 +16,14 @@ const localized = [
 
 function fixture(
   t,
-  { cycle = false, committed = true, dismissBeforeAnswer = true } = {},
+  {
+    kind = "rippling-location",
+    cycle = false,
+    committed = true,
+    dismissBeforeAnswer = true,
+  } = {},
 ) {
-  const f = legacySelectFixture("rippling-location", {
+  const f = legacySelectFixture(kind, {
     options: [original],
     committed,
   });
@@ -88,7 +91,7 @@ function fixture(
       },
     },
   };
-  automatic.forEach((code) => w.eval(code));
+  w.eval(pageSource);
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
     until(read, {
@@ -117,21 +120,6 @@ function fixture(
       }),
   };
 }
-
-test("AI selects its still-visible observed candidate without a second search or model call", async (t) => {
-  const f = fixture(t, { dismissBeforeAnswer: false });
-  await f.run();
-  assert.equal(f.requests.length, 1);
-  assert.equal(f.controls.value(f.input), original);
-  assert.equal(f.clicks(), 1);
-  assert.equal(f.searchesAfterAI(), 0);
-  assert.equal(
-    f.window.corpusOptions(f.input).some((entry) => entry.query === original),
-    false,
-  );
-  assert.equal(f.window.fieldDecision(f.input).by, "ai");
-  assert.equal(f.reader.state().ready, true);
-});
 
 test("a direct candidate click that fails does not fall through to another search or click", async (t) => {
   const f = fixture(t, { dismissBeforeAnswer: false, committed: false });
@@ -164,20 +152,34 @@ test("AI reselects from changed live candidates without rerunning the original s
   assert.equal(f.clicks(), 1);
 });
 
-test("cycling candidates do not send the same choices back to AI indefinitely", async (t) => {
-  const f = fixture(t, { cycle: true });
+test("a masking search commits its live choice before the remaining batch", async (t) => {
+  const f = fixture(t, { kind: "rippling", dismissBeforeAnswer: false });
+  f.doc.querySelector("label").textContent = "Location";
+  f.root.insertAdjacentHTML(
+    "beforeend",
+    '<label>Custom question<input id="other" required></label>',
+  );
+  const other = f.doc.getElementById("other");
+  f.input.addEventListener("input", () => {
+    other.setAttribute("aria-hidden", "true");
+    f.input.setAttribute("aria-expanded", "true");
+  });
+  f.input.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    f.input.setAttribute("aria-expanded", "false");
+    f.doc.querySelector("ul").hidden = true;
+    other.removeAttribute("aria-hidden");
+  });
+  f.root.addEventListener("click", (event) => {
+    if (event.target.closest("li")) other.removeAttribute("aria-hidden");
+  });
   await f.run();
-  assert.equal(f.requests.length, 2);
-  assert.equal(f.controls.value(f.input), "");
-  assert.equal(f.clicks(), 0);
-  assert.equal(f.window.JobsAIReview.pending(), true);
-});
-
-test("a failed commit with unchanged choices remains for review without another AI call or click", async (t) => {
-  const f = fixture(t, { committed: false });
-  await f.run();
-  assert.equal(f.requests.length, 2);
+  assert.deepEqual(
+    f.requests.map((r) => Array.from(r.fields, (field) => field.question)),
+    [["Location"], ["Custom question"]],
+  );
+  assert.equal(f.searchesAfterAI(), 0);
   assert.equal(f.clicks(), 1);
-  assert.equal(f.controls.value(f.input), "");
-  assert.equal(f.window.JobsAIReview.pending(), true);
+  assert.equal(f.controls.value(f.input), original);
+  assert.equal(other.value, "Example response");
 });

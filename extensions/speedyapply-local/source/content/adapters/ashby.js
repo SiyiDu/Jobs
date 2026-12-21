@@ -1,19 +1,20 @@
+import { profileFields, disclosureFields } from "../shared/profile-fields.js";
 import { navigationStep } from "../../../src/custom/autofill-settings.js";
 import { JobsPlatformConfig } from "../../../src/custom/platform-config.js";
 import { JobsPageSession } from "../../../src/custom/control-content.js";
 import { JobsAutomatic } from "../../../src/custom/automatic-fill.js";
+import { reportFailure } from "../../../src/custom/automatic-field-policy.js";
 import { JobsAshbyControls } from "../../../src/custom/ashby-controls.js";
 import { JobsFormPipeline } from "../../../src/custom/form-pipeline.js";
-import { JobsProfileAnswers } from "../../../src/custom/profile-answers.js";
 import { jobsReportJobTitle } from "../shared/runtime-messages.js";
 import { rememberAshbyForm } from "../../../src/custom/receipt-evidence.js";
 import { jobsLowercaseXPath } from "../shared/answer-helpers.js";
 import { jobsMountManualAnswerControls } from "../shared/answer-ui.js";
 import { jobsFindXPath, jobsUploadResume } from "../shared/dom-controls.js";
 async function ashbyRunApplication({
-  setMessage: setMessage,
-  getProfile: getProfile,
-  autofillSettings: autofillSettings,
+  setMessage,
+  getProfile,
+  autofillSettings,
   ctx: context,
 }) {
   JobsPageSession?.setAutofill(async () => {
@@ -52,7 +53,7 @@ async function ashbyRunApplication({
         root: jobsLife.root,
         profile,
         canProceed: () => jobsLife.current(),
-        setMessage: setMessage,
+        setMessage,
         ...navigationStep(autofillSettings, "submit"),
         selector: JobsPlatformConfig.structure.ashby.submit,
         fill: (current) => ashbyFillApplication(profile, current),
@@ -60,10 +61,16 @@ async function ashbyRunApplication({
     },
     () => setMessage(null),
     context,
-    () => setMessage(`complete-required`),
+    (error) => reportFailure(setMessage, error),
   );
 }
 async function ashbyFillApplication(profile, canProceed = () => true) {
+  const { nameData, contactData, websiteData } = profile;
+  const person = profileFields({
+    nameData,
+    contactData,
+    websiteData: websiteData ?? {},
+  });
   const section = (name, run) =>
     JobsFormPipeline.section(name, run, { canProceed });
   const label = (keyword) =>
@@ -75,32 +82,13 @@ async function ashbyFillApplication(profile, canProceed = () => true) {
   await section(`contact`, () =>
     JobsFormPipeline.bind(
       [
-        {
-          name: "name",
-          find: () =>
-            document.querySelector(`#_systemfield_name:not([disabled])`),
-          answer: `${profile.nameData.firstName} ${profile.nameData.lastName}`,
-        },
-        {
-          name: "email",
-          find: () => document.querySelector(`#_systemfield_email`),
-          answer: profile.contactData.email,
-        },
-        {
-          name: "phone",
-          find: () => document.querySelector(`[type='tel']`),
-          answer: profile.contactData.phoneNumber,
-        },
-        {
-          name: "linkedin",
-          find: () => link(`linkedin`),
-          answer: profile.websiteData?.linkedin,
-        },
-        {
-          name: "github",
-          find: () => link(`github`),
-          answer: profile.websiteData?.github,
-        },
+        person.fullName(() =>
+          document.querySelector(`#_systemfield_name:not([disabled])`),
+        ),
+        person.email(() => document.querySelector(`#_systemfield_email`)),
+        person.phone(() => document.querySelector(`[type='tel']`)),
+        person.linkedin(() => link(`linkedin`)),
+        person.github(() => link(`github`)),
       ],
       { canProceed },
     ),
@@ -115,32 +103,19 @@ async function ashbyFillApplication(profile, canProceed = () => true) {
       jobsUploadResume(profile.resumeData, `#_systemfield_resume`),
   );
 }
-// One EEO rule for every ATS; this form's own options decide the wording.
 // Veteran status goes through the shared question entrance, which tells
 // ordinary from protected veteran status by the question's own options.
 async function ashbyFillDisclosures(profile, canProceed = () => true) {
+  const disclose = disclosureFields(profile.employmentData);
   const control = (field) =>
     jobsFindXPath(
       `//label[contains(@for,'_systemfield_eeoc_${field}')]/preceding-sibling::span//input`,
     );
-  const eeo = JobsProfileAnswers.eeoSpec;
   await JobsFormPipeline.bind(
     [
-      {
-        name: "gender",
-        find: () => control(`gender`),
-        answer: eeo(`gender`, profile.employmentData),
-      },
-      {
-        name: "race",
-        find: () => control(`race`),
-        answer: eeo(`race`, profile.employmentData),
-      },
-      {
-        name: "disability",
-        find: () => control(`disability_status`),
-        answer: eeo(`disability`, profile.employmentData),
-      },
+      disclose("gender", () => control(`gender`)),
+      disclose("race", () => control(`race`)),
+      disclose("disability", () => control(`disability_status`)),
     ],
     { canProceed },
   );

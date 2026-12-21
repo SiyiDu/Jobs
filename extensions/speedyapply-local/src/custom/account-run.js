@@ -32,7 +32,8 @@ export function canRegisterAccount(mode, flow) {
   );
 }
 // Application facts only. Page replacement and authentication outcomes do not
-// reset these claims; only an explicit switch-to-default action grants a login retry.
+// reset these claims. A Workday activation permits one follow-up login without
+// resetting the rest of the account flow or overriding a person's choice.
 export function changeAccountRun(saved, action, options = {}) {
   const next = { ...emptyAccountRun(), ...saved };
   let ok = true;
@@ -57,7 +58,10 @@ export function changeAccountRun(saved, action, options = {}) {
     if (next.direction && options.kind !== next.direction)
       Object.assign(next, { overridden: true, force: false });
   } else if (action === "provider") {
-    if (next.entry) Object.assign(next, { overridden: true, force: false });
+    // Entry only tries Email. A person completing that same step agrees
+    // with the attempt, even if the first click left the chooser open.
+    if (next.entry && options.provider !== "email")
+      Object.assign(next, { overridden: true, force: false });
   } else if (action === "plan") {
     if (!next.overridden && !next.direction) next.direction = "sign-in";
   } else if (action === "pressed") {
@@ -66,12 +70,18 @@ export function changeAccountRun(saved, action, options = {}) {
   } else if (action === "claim") {
     const flag =
       options.automatic === "switch" ? "switched" : options.automatic;
+    const followUp = flag === "login" && options.afterVerification === true;
     ok =
       ["entry", "switched", "login", "signup", "register"].includes(flag) &&
       !next.overridden &&
-      !next[flag];
+      (followUp
+        ? !next.loginAfterVerification &&
+          !next.pendingPress &&
+          (!next.login || next.loginPressedAt > 0)
+        : !next[flag]);
     if (ok) {
       next[flag] = true;
+      if (followUp) next.loginAfterVerification = true;
       if (flag === "signup") next.direction = "create-account";
       if (["switched", "login"].includes(flag)) next.direction = "sign-in";
       if (flag === "login") next.force = false;

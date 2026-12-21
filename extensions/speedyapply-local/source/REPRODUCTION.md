@@ -53,7 +53,7 @@ Copy an authorized export to the extension's `.qa/corpus/pages.json`, then run
 `npm run corpus:test`. `node scripts/corpus.mjs test .qa/corpus/pages.json
 .qa/corpus/after.json .qa/corpus/before.json` also compares answers/readings.
 `npm run corpus:seed` generates explicitly synthetic bootstrap pages; those are
-implementation checks, not a real-page baseline. `npm test` and `npm run update`
+implementation checks, not a real-page baseline. `npm test` and `npm run verify`
 include the available local corpus. Reports distinguish missing controls,
 unrecognized questions, truncated captures, unrecorded searches, invariant
 failures and independent mapping accuracy (unavailable without labels).

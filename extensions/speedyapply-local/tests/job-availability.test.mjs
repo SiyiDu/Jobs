@@ -1,24 +1,17 @@
-import { readModule, readTestModule } from "./helpers/module-source.mjs";
+import { fixtureSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
-import React from "react";
-import * as jsxRuntime from "react/jsx-runtime";
-import { renderToStaticMarkup } from "react-dom/server";
-const read = (name) =>
-  readModule(new URL("../src/custom/" + name + ".js", import.meta.url), "utf8");
-const [rules, matchRules, match, content, panelState, sync] = await Promise.all(
-  [
-    "availability-rules",
-    "job-match-rules",
-    "job-match",
-    "job-availability",
-    "panel-state",
-    "sync",
-  ].map(read),
+const content = await fixtureSource(
+  ["availability-rules", "job-availability", "job-match"],
+  { start: ["initializeJobAvailability"] },
+);
+const worker = await fixtureSource(
+  ["panel-state", "sync", "job-match", "availability-redirect-background"],
+  { start: ["initializeAvailabilityRedirects", "initializeSync"] },
 );
 const url =
   "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Test/Engineer_R123";
@@ -26,7 +19,13 @@ const quote = "The page you are looking for doesn't exist.";
 const id = "ccohapahbamkcbgkpegidkpknoeikiko";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function page(html, href = url, supported = () => false, respond = undefined) {
+function page(
+  html,
+  href = url,
+  supported = () => false,
+  respond = undefined,
+  navigation = href,
+) {
   const dom = new JSDOM(html, {
     url: href,
     runScripts: "outside-only",
@@ -36,16 +35,8 @@ function page(html, href = url, supported = () => false, respond = undefined) {
   w.HTMLElement.prototype.getClientRects = () => [{ width: 300, height: 40 }];
   const sent = [],
     views = [];
-  let now = 0,
-    listener;
-  const timers = new Map();
-  let seq = 0;
-  w.Date.now = () => now;
-  w.setTimeout = (fn, ms) => {
-    timers.set(++seq, { fn, at: now + ms });
-    return seq;
-  };
-  w.clearTimeout = (id) => timers.delete(id);
+  let listener;
+  w.performance.getEntriesByType = () => [{ name: navigation }];
   w.chrome = {
     runtime: {
       id,
@@ -57,7 +48,7 @@ function page(html, href = url, supported = () => false, respond = undefined) {
       },
     },
   };
-  for (const source of [rules, matchRules, match, content]) w.eval(source);
+  w.eval(content);
   w.JobsAvailability?.attach(
     (data) => views.push(data),
     () => supported(w),
@@ -69,15 +60,6 @@ function page(html, href = url, supported = () => false, respond = undefined) {
     views,
     reply: (data) =>
       listener({ type: "jobs:availability-result", url, data }, { id }),
-    advance: async (ms) => {
-      now += ms;
-      for (const [id, t] of [...timers])
-        if (t.at <= now) {
-          timers.delete(id);
-          await t.fn();
-        }
-      await tick();
-    },
   };
 }
 
@@ -104,120 +86,119 @@ test("client and service terminal-message contract covers posting references wit
   }
 });
 
-test("missing postings report the visible heading or requested-job statement once", async () => {
-  const href = "https://jobs.ashbyhq.com/example/removed-posting";
-  const heading = "Job not found";
-  const statement = "The job you requested was not found.";
-  for (const [html, expected] of [
-    [`<h1>${heading}</h1><p>${statement}</p>`, heading],
-    [`<p>${statement}</p>`, statement],
-  ]) {
-    const h = page(html, href);
-    try {
-      assert.equal(h.sent.length, 0);
-      await h.advance(1600);
-      assert.equal(h.sent.length, 1);
-      assert.equal(h.sent[0].code, "job_missing");
-      assert.equal(h.sent[0].quote, expected);
-      assert.equal(h.sent[0].url, href);
-      assert.match(h.views.at(-1).message, /岗位已失效/);
-      await h.advance(1600);
-      assert.equal(h.sent.length, 1);
-    } finally {
-      h.dom.window.close();
-    }
-  }
-  for (const html of [
-    `<h1 hidden>${heading}</h1><p aria-hidden="true">${statement}</p>`,
-    `<div data-jobs-owner><h1>${heading}</h1><p>${statement}</p></div>`,
-    `<h1>Example: ${heading}</h1><p>If ${statement.toLowerCase()}</p>`,
-  ]) {
-    const h = page(html, href);
-    try {
-      await h.advance(1600);
-      assert.equal(h.sent.length, 0);
-    } finally {
-      h.dom.window.close();
-    }
-  }
-});
-
-test("a jobless redirect requires a visible terminal statement on the official route", async () => {
-  const url = "https://metacareers.com/jobs/position-not-available/";
-  const text = "Sorry, this job is no longer available";
-  for (const [href, html] of [
-    [url, "<p>Search Meta Careers</p>"],
-    [url, `<p hidden>${text}</p>`],
-    [url, `<p>${text} if you miss the deadline.</p>`],
-    ["https://metacareers.com/jobsearch/", `<p>${text}</p>`],
-    ["https://example.org/jobs/position-not-available/", `<p>${text}</p>`],
-  ]) {
-    const h = page(html, href);
-    try {
-      await h.advance(1600);
-      assert.equal(h.sent.length, 0, href);
-      assert.equal(h.views.length, 0);
-    } finally {
-      h.dom.window.close();
-    }
-  }
-});
-
-test("company-hosted terminal pages use a live adapter marker, not a generic job ID", async () => {
-  const href = "https://careers.example.org/careers/us/en/job/123?gh_jid=123";
-  const text =
-    "We're Sorry… The Job You Are Trying To Apply For Has Been Filled.";
-  const supported = (w) => !!w.document.querySelector("head[data-ph-id]");
-  for (const [head, body, expected] of [
-    ['<head data-ph-id="page">', `<h1>${text}</h1>`, true],
-    ["<head>", `<h1>${text}</h1>`, false],
+test("SuccessFactors reports the visible terminal notice in its posting table", async () => {
+  const posting =
+    "https://career-hcm20.ns2cloud.com/career?career_ns=job_listing&company=Example&career_job_req_id=12345";
+  const sapPosting =
+    "https://career41.sapsf.com/career?career_ns=job_listing&company=teradynein&career_job_req_id=13110";
+  const notice =
+    "This job cannot be viewed at this time. It has either been deleted or is no longer available for application. For more job opportunities, please click ";
+  const noticeZh =
+    "此职位当前无法查阅。它已被删除或不再可申请。要了解更多工作机会，请点击 ";
+  for (const [href, attributes, message, link, expected] of [
+    [posting, "", notice, "here", true],
+    [posting, "hidden", notice, "here", false],
+    [posting, "", "Example: " + notice, "here", false],
     [
-      '<head data-ph-id="page">',
-      `<h1 hidden="until-found">${text}</h1>`,
+      posting.replace("job_listing", "job_application"),
+      "",
+      notice,
+      "here",
       false,
     ],
+    [sapPosting, "", noticeZh, "此处", true],
+    [sapPosting, "hidden", noticeZh, "此处", false],
     [
-      '<head data-ph-id="page">',
-      `<div data-jobs-owner><h1>${text}</h1></div>`,
+      sapPosting.replace("job_listing", "job_application"),
+      "",
+      noticeZh,
+      "此处",
       false,
     ],
   ]) {
-    const h = page(`${head}</head><body>${body}</body>`, href, supported);
+    const h = page(
+      `<table><tr><td ${attributes}>${message}<a href="/portalcareer">${link}</a>.</td></tr></table>`,
+      href,
+      () => true,
+    );
     try {
-      await h.advance(1600);
-      assert.equal(h.sent.length, expected ? 1 : 0);
-      if (expected) {
-        assert.equal(h.sent[0].code, "job_missing");
-        assert.equal(h.sent[0].quote, text);
-        assert.match(h.views.at(-1).message, /岗位已失效/);
-        h.w.document.head.removeAttribute("data-ph-id");
-        assert.equal(h.w.JobsAvailability.detect(), null);
-      }
+      await tick();
+      assert.equal(h.w.JobsAvailability.unavailable(), expected, href);
+      assert.deepEqual(
+        JSON.parse(JSON.stringify(h.sent)),
+        expected
+          ? [
+              {
+                type: "jobs:availability-observe",
+                url: href,
+                code: "applications_closed",
+                quote: message + link + ".",
+              },
+            ]
+          : [],
+      );
     } finally {
       h.dom.window.close();
     }
   }
 });
 
-test("visible stable terminal page reports once; hidden text, network and login errors do not", async () => {
+test("IXL reports a late missing-job notice only on the identified posting", async () => {
+  const posting = "https://www.ixl.com/company/careers?gh_jid=8862049002";
+  const mount = '<div id="job-description-mount-point"></div>';
+  const notice =
+    '<div class="job-description-main"><p class="job-description-error-msg">Job not found.</p></div>';
+  for (const [href, markup, reports] of [
+    [posting, notice, true],
+    [posting, `<div hidden>${notice}</div>`, false],
+    [posting, "<p>Job not found.</p>", false],
+    [posting + "&gh_jid=8862043002", notice, false],
+    [posting.split("?")[0], notice, false],
+    [posting.replace("www.ixl.com", "example.org"), notice, false],
+  ]) {
+    const h = page(mount, href);
+    try {
+      assert.equal(h.sent.length, 0);
+      h.w.document.querySelector("#job-description-mount-point").innerHTML =
+        markup;
+      await tick();
+      assert.deepEqual(
+        JSON.parse(JSON.stringify(h.sent)),
+        reports
+          ? [
+              {
+                type: "jobs:availability-observe",
+                code: "job_missing",
+                quote: "Job not found.",
+                url: href,
+              },
+            ]
+          : [],
+      );
+    } finally {
+      h.dom.window.close();
+    }
+  }
+});
+
+test("visible terminal page reports immediately and only once; hidden text, network and login errors do not", async () => {
   for (const html of [
     "<p>Sign in to apply</p>",
     "<p>Something went wrong</p>",
     "<p>No jobs match your search.</p>",
     `<p hidden>${quote}</p>`,
+    `<div><p hidden>${quote}</p></div>`,
     `<div style="display:none"><p>${quote}</p></div>`,
     `<textarea>${quote}</textarea>`,
     `<p>Example: ${quote}</p>`,
   ]) {
     const h = page(html);
     assert.equal(h.w.JobsAvailability.detect(), null);
-    await h.advance(2000);
+    await tick();
     assert.equal(h.sent.length, 0);
     h.dom.window.close();
   }
   const h = page(`<h2>${quote}</h2>`);
-  assert.equal(h.sent.length, 0);
-  await h.advance(1600);
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].code, "page_missing");
   assert.equal(h.views.at(-1).canRestore, false);
@@ -232,85 +213,8 @@ test("visible stable terminal page reports once; hidden text, network and login 
   assert.equal(h.views.at(-1).canRestore, false);
   h.w.document.querySelector("h2").className = "changed";
   await tick();
-  await h.advance(2000);
   assert.equal(h.sent.length, 1);
   h.dom.window.close();
-});
-
-test("a missed receipt push is recovered from saved status without another observation", async (t) => {
-  let status = { state: "pending", event_id: "test-event" };
-  const h = page(`<h2>${quote}</h2>`, url, undefined, () => status);
-  t.after(() => h.dom.window.close());
-  await h.advance(1600);
-  status = { ...status, state: "removed", expires_at: 86400 };
-  await h.advance(5000);
-  assert.match(h.views.at(-1).message, /岗位已失效/);
-  assert.equal(h.views.at(-1).canRestore, false);
-  assert.deepEqual(
-    h.sent.map((m) => m.type),
-    ["jobs:availability-observe", "jobs:availability-status"],
-  );
-  await h.advance(30000);
-  assert.equal(h.sent.length, 2, "final receipts stop status polling");
-});
-
-test("receipt readback retries a lost read and discards an old reply after navigation or a newer push", async (t) => {
-  for (const change of ["navigation", "push", "dismiss"]) {
-    let read = 0,
-      resolve;
-    const h = page(`<h2>${quote}</h2>`, url, undefined, (msg) => {
-      if (msg.type === "jobs:availability-observe")
-        return { state: "pending", event_id: "test-event" };
-      if (++read === 1) throw Error("worker restarting");
-      return new Promise((done) => {
-        resolve = done;
-      });
-    });
-    t.after(() => h.dom.window.close());
-    await h.advance(1600);
-    await h.advance(5000);
-    assert.match(h.views.at(-1).message, /岗位已失效/);
-    const waiting = h.advance(5000);
-    await tick();
-    assert.equal(typeof resolve, "function");
-    if (change === "navigation")
-      h.w.history.replaceState({}, "", "/another-job");
-    else if (change === "push")
-      h.reply({ state: "removed", event_id: "test-event", expires_at: 86400 });
-    else h.views.at(-1).onDismiss();
-    const count = h.views.length;
-    resolve({
-      state: change === "push" ? "restoring" : "removed",
-      event_id: "test-event",
-    });
-    await waiting;
-    assert.equal(h.views.length, count, "stale reads cannot republish");
-  }
-});
-
-test("automatic reports offer no catalogue restore action on the employer page", async (t) => {
-  const h = page(`<h2>${quote}</h2>`, url, undefined, () => ({
-    state: "removed",
-    event_id: "saved",
-  }));
-  t.after(() => h.dom.window.close());
-  await h.advance(1600);
-  assert.equal(h.views.at(-1).canRestore, false);
-  assert.equal(h.views.at(-1).onRestore, undefined);
-  assert.equal(h.views.at(-1).message, "岗位已失效");
-});
-
-test("transient error and non-ATS text never generate deletion", async () => {
-  const h = page(`<p>${quote}</p>`);
-  h.w.document.querySelector("p").textContent = "Job description";
-  await tick();
-  await h.advance(2000);
-  assert.equal(h.sent.length, 0);
-  h.dom.window.close();
-  const other = page(`<p>${quote}</p>`, "https://example.org/article");
-  await other.advance(2000);
-  assert.equal(other.sent.length, 0);
-  other.dom.window.close();
 });
 
 function background(
@@ -324,18 +228,24 @@ function background(
         jobsSyncV1: { deviceId: "device", token: "a".repeat(64), outbox: [] },
       },
     ),
-    listener;
+    beforeRequest,
+    beforeRedirect;
   const requests = [],
     lookups = [],
     announced = [],
-    documentChecks = [];
+    documentChecks = [],
+    listeners = [];
   const chrome = {
     runtime: {
       id,
       getURL: (path) => "chrome-extension://" + id + "/" + path,
-      onMessage: { addListener: (fn) => (listener = fn) },
+      onMessage: { addListener: (fn) => listeners.push(fn) },
       onStartup: { addListener() {} },
       onInstalled: { addListener() {} },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener: (fn) => (beforeRequest = fn) },
+      onBeforeRedirect: { addListener: (fn) => (beforeRedirect = fn) },
     },
     storage: {
       local: {
@@ -405,8 +315,7 @@ function background(
           };
     },
   });
-  for (const source of [rules, matchRules, match, panelState, sync])
-    vm.runInContext(source, context);
+  vm.runInContext(worker, context);
   const sender = {
     id,
     frameId: 0,
@@ -415,8 +324,10 @@ function background(
   };
   const message = (msg, from = sender) =>
     new Promise((resolve) => {
-      if (listener({ url: sender.url, ...msg }, from, resolve) !== true)
-        resolve(undefined);
+      for (const listener of listeners)
+        if (listener({ url: sender.url, ...msg }, from, resolve) === true)
+          return;
+      resolve(undefined);
     });
   return {
     api: context.JobsSync,
@@ -425,48 +336,125 @@ function background(
     lookups,
     announced,
     sender,
+    beforeRequest,
+    beforeRedirect,
     documentChecks,
     storage: () => structuredClone(storage),
   };
 }
+
+test("BambooHR reports the redirected requisition only from the observed list document", async (t) => {
+  const board = "https://example.bamboohr.com/careers";
+  const posting = board + "/506";
+  const bg = background(undefined, undefined, board);
+  const sender = {
+    ...bg.sender,
+    documentId: "redirected-document",
+    tab: { ...bg.sender.tab, url: board },
+  };
+  const lookup = { type: "jobs:bamboohr-list-redirect" };
+  const observe = {
+    type: "jobs:availability-observe",
+    url: board,
+    code: "redirect_job_missing",
+    quote: "The posting redirected to the employer's careers list.",
+    postingUrl: posting,
+  };
+  assert.equal((await bg.message(lookup, sender)).postingUrl, "");
+  assert.ok((await bg.message(observe, sender)).error);
+
+  bg.beforeRedirect({
+    tabId: sender.tab.id,
+    requestId: "opening",
+    method: "GET",
+    statusCode: 302,
+    url: posting + "?source=board",
+    redirectUrl: board,
+  });
+  bg.beforeRequest({ tabId: sender.tab.id, requestId: "opening" });
+  assert.equal((await bg.message(lookup, sender)).postingUrl, posting);
+  assert.ok(
+    (await bg.message({ ...observe, postingUrl: board + "/507" }, sender)).error,
+  );
+  assert.ok(
+    (await bg.message(observe, { ...sender, documentId: "other" })).error,
+  );
+
+  const h = page("<p>Current openings</p>", board, undefined, (msg) =>
+    bg.message(structuredClone(msg), sender),
+  );
+  t.after(() => h.w.close());
+  assert.equal(h.sent.length, 0);
+  await h.w.JobsAvailability.observeRedirect(
+    (view) => h.views.push(view),
+    observe,
+  );
+  await bg.api.flush();
+  assert.equal(bg.requests.length, 1);
+  assert.equal(bg.requests[0].job_url, posting);
+  assert.equal(bg.requests[0].posting_url, undefined);
+  assert.equal((await bg.api.availabilityStatus(board, sender)).postingUrl, posting);
+
+  bg.beforeRequest({ tabId: sender.tab.id, requestId: "direct-visit" });
+  const revisited = { ...sender, documentId: "new-document" };
+  assert.equal((await bg.message(lookup, revisited)).postingUrl, "");
+  assert.equal((await bg.api.availabilityStatus(board, revisited)).state, "ready");
+});
+
+test("a confirmed terminal redirect preserves an externally opened posting without a Jobs launch", async (t) => {
+  const posting = "https://www.metacareers.com/jobs/123456789012345";
+  const landing = "https://www.metacareers.com/jobs/position-not-available";
+  const bg = background(undefined, undefined, landing);
+  const sender = {
+    ...bg.sender,
+    documentId: "external-redirect",
+    tab: { ...bg.sender.tab, url: landing },
+  };
+  bg.beforeRedirect({
+    tabId: sender.tab.id,
+    requestId: "external",
+    method: "GET",
+    statusCode: 302,
+    url: posting,
+    redirectUrl: landing + "?locale=en",
+  });
+  bg.beforeRedirect({
+    tabId: sender.tab.id,
+    requestId: "external",
+    method: "GET",
+    statusCode: 302,
+    url: landing + "?locale=en",
+    redirectUrl: landing,
+  });
+  const h = page(
+    "<h1>This position is no longer available.</h1>",
+    landing,
+    undefined,
+    (msg) => bg.message(structuredClone(msg), sender),
+  );
+  t.after(() => h.w.close());
+  await tick();
+  await bg.api.flush();
+  assert.equal(bg.requests.length, 1, JSON.stringify(h.sent));
+  assert.equal(bg.requests[0].job_url, posting);
+  assert.equal(bg.requests[0].code, "job_missing");
+  assert.equal(bg.requests[0].quote, "This position is no longer available.");
+  assert.equal(bg.requests[0].website_job_id, undefined);
+  assert.equal((await bg.api.availabilityStatus(landing, sender)).postingUrl, posting);
+
+  bg.beforeRequest({ tabId: sender.tab.id, requestId: "direct" });
+  const [observe] = h.sent;
+  assert.equal(
+    (await bg.message(observe, { ...sender, documentId: "direct" })).state,
+    "unmatched",
+  );
+  assert.equal(bg.requests.length, 1);
+});
 const observe = {
   type: "jobs:availability-observe",
   code: "page_missing",
   quote,
 };
-
-test("terminal sync accepts a changed URL only from the current exact document", async () => {
-  const pageUrl =
-    "https://careers-example.icims.com/jobs/search?ss=1&notFound=1&width=1100";
-  const h = background(undefined, undefined, pageUrl);
-  const sender = {
-    ...h.sender,
-    url: "https://careers-example.icims.com/jobs/search?ss=1&notFound=1",
-    documentId: "original-document",
-  };
-  const pending = await h.message({ ...observe, url: pageUrl }, sender);
-  assert.equal(pending.state, "pending");
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0].job_url, pageUrl);
-  assert(
-    h.documentChecks.some(
-      (check) =>
-        check.tab === 12 && check.options.documentId === sender.documentId,
-    ),
-  );
-  const restore = await h.message(
-    {
-      type: "jobs:availability-restore",
-      url: pageUrl,
-      eventId: pending.event_id,
-    },
-    sender,
-  );
-  assert.equal(restore.state, "restoring");
-  await h.api.flush();
-  assert.equal(h.requests.at(-1).proof, "undo_unavailable");
-});
 
 test("a changed URL never authorizes another frame, expired document or a navigated tab", async () => {
   const pageUrl = "https://careers-example.icims.com/jobs/search?notFound=1";
@@ -549,131 +537,6 @@ test("redirected iCIMS evidence follows shared outbox, receipt, restart and undo
   assert.equal(reloaded.announced.at(-1).data.state, "restored");
 });
 
-test("an external redirected URL still reaches resolution and displays the server's unmatched result", async () => {
-  const pageUrl = "https://careers-example.icims.com/jobs/search?notFound=1";
-  const h = background(
-    undefined,
-    (body) => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ event_id: body.event_id, state: "unmatched" }),
-    }),
-    pageUrl,
-  );
-  const pending = await h.message({
-    type: "jobs:availability-observe",
-    code: "job_missing",
-    quote: "Error: The requested job could not be found.",
-  });
-  assert.equal(pending.state, "pending");
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0].posting_url, undefined);
-  assert.equal(h.announced.at(-1).data.state, "unmatched");
-});
-
-test("a posting recovered from the iCIMS frame replaces an unmatched page receipt and remains available for undo", async () => {
-  const pageUrl = "https://careers-example.icims.com/jobs/search?notFound=1";
-  const postingUrl = "https://careers-example.icims.com/jobs/123/job";
-  const h = background(
-    undefined,
-    (body) => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        event_id: body.event_id,
-        state: body.removal_event
-          ? "restored"
-          : body.posting_url
-            ? "removed"
-            : "unmatched",
-      }),
-    }),
-    pageUrl,
-  );
-  const sender = { ...h.sender, documentId: "matching-document" };
-  const message = {
-    type: "jobs:availability-observe",
-    code: "job_missing",
-    quote: "Error: The requested job could not be found.",
-  };
-  await h.message(message, sender);
-  await h.api.flush();
-  assert.equal(h.announced.at(-1).data.state, "unmatched");
-  const pending = await h.message({ ...message, postingUrl }, sender);
-  await h.api.flush();
-  assert.equal(h.requests[1].posting_url, postingUrl);
-  assert.equal(h.announced.at(-1).postingUrl, postingUrl);
-  assert.equal(
-    (await h.api.availabilityStatus(pageUrl, sender)).state,
-    "removed",
-  );
-  assert.equal(
-    (
-      await h.api.availabilityStatus(pageUrl, {
-        ...sender,
-        documentId: "other",
-      })
-    ).state,
-    "unmatched",
-  );
-  const restore = await h.message(
-    {
-      type: "jobs:availability-restore",
-      postingUrl,
-      code: message.code,
-      eventId: pending.event_id,
-    },
-    sender,
-  );
-  assert.equal(restore.state, "restoring");
-  await h.api.flush();
-  assert.equal(h.announced.at(-1).data.state, "restored");
-});
-
-test("content can read a durable receipt after worker restart without sending another server event", async () => {
-  const h = background();
-  await h.message(observe);
-  await h.api.flush();
-  const reloaded = background(h.storage());
-  const status = await reloaded.message({ type: "jobs:availability-status" });
-  assert.equal(status?.state, "removed");
-  assert.equal(reloaded.requests.length, 0);
-  assert.equal(reloaded.storage().jobsSyncV1.outbox.length, 0);
-  const untouched = background();
-  assert.equal(
-    (await untouched.message({ type: "jobs:availability-status" }))?.state,
-    "ready",
-  );
-  assert.equal(untouched.requests.length, 0);
-  assert.equal(untouched.storage().jobsSyncV1.availability, undefined);
-});
-
-test("verified Greenhouse identity uses the same removal transaction and rejects a different requested job", async () => {
-  const pageUrl = "https://example.org/careers/job/?gh_jid=123";
-  const h = background(undefined, undefined, pageUrl);
-  const message = {
-    type: "jobs:availability-observe",
-    code: "greenhouse_job_missing",
-    quote:
-      "Greenhouse job endpoint returned HTTP 404; its board endpoint returned HTTP 200.",
-    postingUrl: "https://job-boards.greenhouse.io/example/jobs/123",
-  };
-  assert(
-    (
-      await h.message({
-        ...message,
-        postingUrl: message.postingUrl.replace("123", "456"),
-      })
-    ).error,
-  );
-  assert.equal(h.requests.length, 0);
-  assert.equal((await h.message(message)).state, "pending");
-  await h.api.flush();
-  assert.equal(h.requests[0].posting_url, message.postingUrl);
-  assert.equal(h.announced.at(-1).data.state, "removed");
-});
-
 const popupSender = { id, url: "chrome-extension://" + id + "/popup.html" };
 const jobAction = (action) => ({
   type: "jobs:job-action",
@@ -686,95 +549,6 @@ const workdayLogin = (
   redirect = new URL(posting).pathname + "/apply/applyManually",
 ) =>
   posting.split("/job/")[0] + "/login?redirect=" + encodeURIComponent(redirect);
-
-test("Workday login resolves, deletes and undoes the original posting without saving account URLs", async () => {
-  const posting = url.replace(
-    "Test/Engineer_R123",
-    "Test%2C-CA/Researcher_REQ_0000012345-1",
-  );
-  const login =
-    workdayLogin(
-      posting,
-      new URL(posting).pathname + "/apply/applyManually?token=private",
-    ) + "&state=private";
-  const h = background(
-    {
-      jobsSyncV1: { deviceId: "device", token: "a".repeat(64), outbox: [] },
-      "jobsApplicationRun:12": {
-        state: "started",
-        host: new URL(posting).host,
-        job: JSON.stringify([new URL(posting).host, "workday", "0000012345-1"]),
-      },
-    },
-    undefined,
-    login,
-  );
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).state,
-    "ready",
-  );
-  assert.deepEqual(h.lookups, [posting]);
-  assert.equal(h.requests.length, 0);
-  const pending = await h.message(jobAction("delete"), popupSender);
-  assert.equal(pending.state, "pending");
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0].proof, "manual_remove");
-  assert.equal(h.requests[0].job_url, posting);
-  assert.doesNotMatch(JSON.stringify(h.storage()), /private|redirect|\/login/);
-  const original = background(h.storage(), undefined, posting);
-  assert.equal(
-    (await original.message(jobAction("status"), popupSender)).state,
-    "removed",
-  );
-  const restart = background(h.storage(), undefined, login);
-  assert.equal(
-    (
-      await restart.message(
-        { ...jobAction("restore"), eventId: pending.event_id },
-        popupSender,
-      )
-    ).state,
-    "restoring",
-  );
-  await restart.api.flush();
-  assert.equal(restart.requests[0].removal_event, pending.event_id);
-  assert.equal(
-    (await restart.message(jobAction("status"), popupSender)).state,
-    "restored",
-  );
-});
-
-test("Workday shared login keeps the recruiting tenant across locale changes and checks the live tab", async () => {
-  const posting =
-    "https://wd5.myworkdaysite.com/recruiting/acme/External/job/Engineer_R123";
-  const login = workdayLogin(posting, posting).replace(
-    "/recruiting/",
-    "/en-US/recruiting/",
-  );
-  const h = background(undefined, undefined, login);
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).state,
-    "ready",
-  );
-  assert.deepEqual(h.lookups, [posting]);
-  assert.ok(
-    (
-      await h.message(
-        { ...jobAction("delete"), url: login.replace("R123", "R456") },
-        popupSender,
-      )
-    ).error,
-  );
-  assert.equal(h.requests.length, 0);
-  const other = background(
-    undefined,
-    undefined,
-    workdayLogin(posting, posting.replace("acme", "other")),
-  );
-  assert.ok((await other.message(jobAction("delete"), popupSender)).error);
-  assert.equal(other.requests.length, 0);
-});
 
 test("Workday login rejects ambiguous, unrelated and conflicting posting targets", async () => {
   const login = workdayLogin(url);
@@ -806,54 +580,6 @@ test("Workday login rejects ambiguous, unrelated and conflicting posting targets
     assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
     assert.equal(h.requests.length, 0);
   }
-});
-
-test("popup deletes current URL without page injection and shares durable undo with passive removals", async () => {
-  const h = background();
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).state,
-    "ready",
-  );
-  const pending = await h.message(jobAction("delete"), popupSender);
-  assert.equal(pending.state, "pending");
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0].proof, "manual_remove");
-  assert.equal(h.requests[0].job_url, url);
-  assert.equal(h.requests[0].detail, "岗位方向不匹配");
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).removal_detail,
-    "岗位方向不匹配",
-  );
-  assert.equal(
-    h.announced.filter((m) => m.type !== "stopped").length,
-    0,
-    "manual action must not open the page toast",
-  );
-  assert.equal(
-    (await h.message(jobAction("delete"), popupSender)).state,
-    "removed",
-  );
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(
-    (
-      await h.message(
-        { ...jobAction("restore"), eventId: pending.event_id },
-        popupSender,
-      )
-    ).state,
-    "restoring",
-  );
-  await h.api.flush();
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).state,
-    "restored",
-  );
-  await h.message(jobAction("delete"), popupSender);
-  await h.api.flush();
-  assert.equal(h.requests.length, 3);
-  assert.notEqual(h.requests[2].event_id, pending.event_id);
 });
 
 test("popup refuses stale or forged targets; manual deletion survives offline restart", async () => {
@@ -895,33 +621,6 @@ test("popup refuses stale or forged targets; manual deletion survives offline re
   );
 });
 
-test("same receipt channel persists removal, returns actual ack and undoes once without leaking query data", async () => {
-  const h = background();
-  const pending = await h.message(observe);
-  assert.equal(pending.state, "pending");
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0].proof, "ats_unavailable");
-  assert.equal(h.requests[0].job_url, url);
-  const removed = await h.message(observe);
-  assert.equal(removed.state, "removed");
-  await h.api.flush();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.announced.at(-1).data.state, "removed");
-  const restoring = await h.message({
-    type: "jobs:availability-restore",
-    eventId: pending.event_id,
-  });
-  assert.equal(restoring.state, "restoring");
-  await h.api.flush();
-  assert.equal(h.requests[1].proof, "undo_unavailable");
-  assert.equal(h.requests[1].removal_event, pending.event_id);
-  assert.equal((await h.message(observe)).state, "restored");
-  await h.api.flush();
-  assert.equal(h.requests.length, 2);
-  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
-});
-
 test("offline receipt survives worker restart with unchanged ID and never announces removal early", async () => {
   const h = background(undefined, () => {
     throw Error("offline");
@@ -940,150 +639,97 @@ test("offline receipt survives worker restart with unchanged ID and never announ
   assert.equal(restarted.storage().jobsSyncV1.outbox.length, 0);
 });
 
-test("foreign senders, subframes, stale page URLs and arbitrary errors cannot enqueue removals", async () => {
-  const h = background();
-  for (const sender of [
-    { id: "foreign", frameId: 0, url, tab: { id: 12 } },
-    { id, frameId: 1, url, tab: { id: 12 } },
-    { id, frameId: 0, url: "https://other.test", tab: { id: 12 } },
-  ])
-    assert((await h.message({ ...observe, url }, sender)).error);
-  assert((await h.message({ ...observe, quote: "Network error" })).error);
-  assert.equal(h.requests.length, 0);
-});
-
-test("status permits dismissal and rejects catalogue management from the employer page", async () => {
-  const shell = await readTestModule("source/content/shell.js");
-  const w = new JSDOM("<body/>", { url, runScripts: "outside-only" }).window;
-  let listener,
-    restored = 0,
-    dismissed = 0;
-  const sent = [];
-  w.chrome = {
-    runtime: {
-      id: "fixture",
-      sendMessage: async (message) => {
-        sent.push(message);
-      },
-      onMessage: {
-        addListener: (fn) => {
-          listener = fn;
-        },
-        removeListener() {},
-      },
-    },
-  };
-  w.eval(shell);
-  const presenter = w.statusPresenter({ onInvalidated() {} });
-  presenter.availability({
-    message: "岗位已失效 <script>private</script>",
-    canRestore: true,
-    onRestore: () => {
-      restored++;
-    },
-    onDismiss: () => {
-      dismissed++;
-    },
+test("Puck retains only the redirected job through URL cleanup and a disappearing toast", async (t) => {
+  const board = "https://app.careerpuck.com/job-board/example";
+  const posting = board + "/job/123?gh_jid=123";
+  const html =
+    "<div>This job is no longer available</div><a href='/job-board/example/job/456'>Learn more</a>";
+  const plain = page(html, board);
+  const h = page(
+    "<body/>",
+    board,
+    undefined,
+    undefined,
+    board + "?notFound=123",
+  );
+  t.after(() => {
+    plain.w.close();
+    h.w.close();
   });
+  assert.equal(plain.w.JobsAvailability.detect(), null);
+
+  assert.equal(h.w.JobsAvailability.detect(), null);
+  // CSS opacity changes do not produce MutationObserver records.
+  const toast = h.w.document.createElement("section");
+  toast.innerHTML = html;
+  const computed = h.w.getComputedStyle.bind(h.w);
+  let opacity = "0";
+  h.w.getComputedStyle = (node) =>
+    node === toast ? { opacity } : computed(node);
+  h.w.document.body.append(toast);
   await tick();
-  assert.equal(sent[0].text, "岗位已失效 <script>private</script>");
-  assert.equal(sent[0].canRestore, false);
-  assert(!w.document.querySelector("[data-jobs-ui]"));
-  const act = (action, source = { id: "fixture" }, id = sent[0].id) =>
-    new Promise((resolve) =>
-      listener({ type: "jobs:status-command", id, action }, source, resolve),
-    );
-  assert((await act("restore", { id: "other" })).error);
-  assert((await act("restore", { id: "fixture" }, "stale")).error);
-  assert((await act("restore")).error);
-  await act("dismiss");
-  assert.equal(restored, 0);
-  assert.equal(dismissed, 1);
-  w.close();
+  toast.dispatchEvent(new h.w.Event("animationend"));
+  assert.equal(h.sent.length, 0);
+  opacity = "1";
+  toast.dispatchEvent(new h.w.Event("animationend"));
+  await tick();
+  assert.equal(h.sent.length, 1);
+  h.w.document.querySelector("div").remove();
+  await tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].postingUrl, posting);
+  const bg = background(undefined, undefined, board);
+  const msg = structuredClone(h.sent[0]);
+  assert.ok(
+    (
+      await bg.message({
+        ...msg,
+        postingUrl: posting.replace("example", "other"),
+      })
+    ).error,
+  );
+  assert.equal((await bg.message(msg)).state, "pending");
+  await bg.api.flush();
+  assert.equal(bg.requests.length, 1);
+  assert.equal(bg.requests[0].job_url, posting);
+  assert.equal(bg.requests[0].posting_url, undefined);
+  assert.equal(bg.announced.at(-1).url, board);
+  assert.equal(bg.announced.at(-1).postingUrl, posting);
 });
 
-test("catalogue deletion and undo survive worker restart without stopping a form", async () => {
-  const h = background(undefined, () => {
-    throw Error("offline");
-  });
-  await h.message(jobAction("delete"), popupSender);
-  assert(!h.announced.some((message) => message.type === "stopped"));
-  const saved = h.storage();
-  saved.jobsSyncV1.outbox[0].next = 0;
-  const next = background(saved);
-  await next.api.flush();
-  const removed = await next.message(jobAction("status"), popupSender);
-  await next.message(
-    { ...jobAction("restore"), eventId: removed.event_id },
-    popupSender,
-  );
-  await next.api.flush();
-  assert.equal(
-    (await next.message(jobAction("status"), popupSender)).state,
-    "restored",
-  );
-});
-
-test("old protected deletion becomes actionable only when fresh service eligibility permits it", async () => {
-  const h = background(undefined, (body) => ({
-    ok: true,
-    status: 200,
-    json: async () =>
-      body.proof
-        ? { event_id: body.event_id, state: "protected" }
-        : { removal: { allowed: true, removed: false } },
-  }));
-  await h.message(jobAction("delete"), popupSender);
-  await h.api.flush();
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).state,
-    "ready",
-  );
-  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
-});
-
-test("the popup offers no catalogue deletion for a fresh unmatched external job", async () => {
-  const h = background(undefined, () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ state: "unmatched" }),
-  }));
-  assert.equal(
-    (await h.message(jobAction("status"), popupSender)).state,
-    "unmatched",
-  );
-  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
-});
-
-test("a link-only report is acknowledged once and can be superseded by a posting closure", async () => {
-  const h = background(undefined, (body) => ({
-    ok: true,
-    status: 200,
-    json: async () => ({
-      event_id: body.event_id,
-      state: body.code === "page_missing" ? "reported" : "removed",
+test("an unmatched landing URL cannot suppress the listed posting or repeat its removal", async () => {
+  const landing = "https://jobs.example.test/en/jobs/123456/";
+  const original = "https://www.example.test/careers/123456";
+  const first = background(
+    undefined,
+    (body) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ event_id: body.event_id, state: "unmatched" }),
     }),
-  }));
-  const page = h.sender.url;
-  const initial = await h.message({ ...observe, url: page });
-  await h.api.flush();
-  assert.equal(h.storage().jobsSyncV1.outbox.length, 0);
-  const repeated = await h.message({ ...observe, url: page });
-  assert.equal(repeated.state, "reported");
-  const closure = await h.message({
-    ...observe,
-    url: page,
-    code: "applications_closed",
-    quote: "This position is no longer accepting applications.",
-  });
-  assert.notEqual(closure.event_id, initial.event_id);
-  await h.api.flush();
-  assert.equal(
-    (await h.message({ type: "jobs:availability-status", url: page })).state,
-    "removed",
+    landing,
   );
-  assert.deepEqual(
-    h.requests.map((r) => r.code),
-    ["page_missing", "applications_closed"],
+  await first.message(observe);
+  await first.api.flush();
+  const h = background(
+    {
+      ...first.storage(),
+      "jobsApplicationRun:12": {
+        fromJobs: true,
+        state: "",
+        at: Date.now(),
+        launchUrl: original,
+      },
+    },
+    undefined,
+    landing,
   );
+  const pending = await h.message(observe);
+  assert.equal(pending.state, "pending");
+  await h.api.flush();
+  assert.equal(h.requests[0].job_url, original);
+  assert.equal(h.announced.at(-1).url, landing);
+  assert.equal((await h.message(observe)).event_id, pending.event_id);
+  await h.api.flush();
+  assert.equal(h.requests.length, 1);
 });

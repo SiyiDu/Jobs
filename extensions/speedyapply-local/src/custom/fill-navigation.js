@@ -1,3 +1,4 @@
+import { JobsOperator, permitsSubmit } from "./operator-state.js";
 import { humanVerification } from "./human-verification.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import {
@@ -6,6 +7,7 @@ import {
 } from "./autofill-settings.js";
 import { captureCorpusPage } from "./corpus-content.js";
 import { JobsPageActions } from "./page-actions.js";
+import { navigationEnabled } from "./platform-navigation.js";
 import { JobsSubmissionGuard } from "./submission-guard.js";
 import { JobsAIReview } from "./ai-review.js";
 import { readyPhase } from "./automatic-field-policy.js";
@@ -45,33 +47,61 @@ export function createFillNavigation(
     allowsNavigation = (_action) => true,
     navigation = undefined,
     verifyNavigation = undefined,
+    submitCommandEpoch = undefined,
     observedOutcome,
     cards,
   },
 ) {
   const { current, assertCurrent } = operation;
+  const operatorEpoch = JobsOperator.read().epoch;
+  const permitted = (step) =>
+    step !== "submit" ||
+    permitsSubmit(JobsOperator.read(), operatorEpoch, submitCommandEpoch);
+  const allowedAction = (step) => (permitted(step) ? step : "fill");
   let hold = null;
   let stopSubmitWatch = () => {};
   const beforeTarget = () =>
     drafts?.beforeTarget(action, review, target, selector);
-  const settleOptions = () => ({
-    review,
-    next: action === "next",
-    selector: action === "fill" ? undefined : selector,
-    target: action === "fill" ? undefined : target,
-    beforeReady,
-  });
+  const settleOptions = () => {
+    // A switch turned off during fill no longer has a navigation target to await.
+    applySwitch();
+    // An unsaved editor may disable Next/Submit until review. Settle the
+    // fields only, then resolve the live target again once the hold clears.
+    const requested = hold ? "fill" : action;
+    // A footer may be remounted while the adapter fills fields. Follow only
+    // the same action. A different stage must go through finish and review.
+    const resolveTarget = () => {
+      const step = resolveNavigation();
+      return step?.action === requested ? step.target : null;
+    };
+    return {
+      review,
+      next: requested === "next",
+      selector: requested === "fill" ? undefined : selector,
+      target: requested === "fill" ? undefined : target,
+      resolveTarget:
+        requested !== "fill" && resolveNavigation && target
+          ? resolveTarget
+          : undefined,
+      beforeReady,
+    };
+  };
   const pendingEmploymentReview = () =>
     employment.pendingEmploymentReview(action, stopBefore);
   let employmentHeldPreparation = false;
   const applySwitch = () => {
-    if (action !== "fill" && !allowsNavigation(action)) {
+    if (
+      action !== "fill" &&
+      (!permitted(action) || !allowsNavigation(action))
+    ) {
       stopBefore = action;
       action = "fill";
     }
   };
+  applySwitch();
   let waitedForVerification = false;
-  const beforeReady = async () => {
+  const beforeReady = async (button) => {
+    if (resolveNavigation && button) target = button;
     await operation.verify({ fresh: false });
     if (await employment.reconcileResumeEmployment()) return;
     if (!(await reader.verify(current)))
@@ -102,10 +132,14 @@ export function createFillNavigation(
         await verifyNavigation(action);
         assertCurrent();
       }
+      applySwitch();
+      if (action === "fill") return;
       await JobsSubmissionGuard?.beforeNavigate(
         action,
         root,
         target || document.querySelector(selector),
+        undefined,
+        submitCommandEpoch,
       );
     }
   };
@@ -168,7 +202,17 @@ export function createFillNavigation(
       return false;
     }
     flow.move("checking");
-    const next = navigation?.();
+    let next = navigation?.();
+    // Some sites mount their footer only after the last field validates.
+    // Wait for the adapter's unique live step, never replay a navigation.
+    if (next?.pendingNavigation && !hold && !book.handedOver() && !confirmed) {
+      await JobsDOMWait.until(
+        () => !current() || !navigation()?.pendingNavigation,
+        { root, signal: controller.signal, timeout: 1500 },
+      );
+      assertCurrent();
+      next = navigation();
+    }
     if (
       next &&
       (action !== next.action ||
@@ -255,12 +299,7 @@ export function createFillNavigation(
   function navigateOnce(settled) {
     const buttons = (
       target ? [target] : [...document.querySelectorAll(selector)]
-    ).filter(
-      (node) =>
-        reader.visible(node) &&
-        !node.disabled &&
-        node.getAttribute("aria-disabled") !== "true",
-    );
+    ).filter((node) => reader.visible(node) && navigationEnabled(node));
     const currentStep = resolveNavigation?.();
     if (
       currentStep &&
@@ -282,7 +321,11 @@ export function createFillNavigation(
     setMessage(action === "submit" ? "submitting" : "awaiting-transition");
     if (
       !(JobsSubmissionGuard
-        ? JobsSubmissionGuard.clickNavigate(action, buttons[0])
+        ? JobsSubmissionGuard.clickNavigate(
+            action,
+            buttons[0],
+            submitCommandEpoch,
+          )
         : JobsPageActions.click(buttons[0]))
     )
       throw Error("Navigation cancelled before click");
@@ -297,7 +340,7 @@ export function createFillNavigation(
       return action;
     },
     get nextAction() {
-      return navigation?.()?.action || action;
+      return allowedAction(navigation?.()?.action || action);
     },
     get review() {
       return review;

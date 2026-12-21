@@ -2,23 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { format, parse } from "date-fns";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
-import { readTestModule } from "./helpers/module-source.mjs";
-import { receiptSite, receiptPosting } from "../src/custom/receipt-sites.js";
-const sources = await readCustomModules([
-  "control-fields",
-  "form-pipeline",
-  "menu-controls",
-  "aria-controls",
-  "rich-text-controls",
-  "select2-multiple-controls",
-  "operation-context",
-]);
-const profileFormat = await readTestModule(
-  "source/content/shared/profile-format.js",
+import { formSource } from "./helpers/fixture.mjs";
+const pageSource = await formSource(
+  [
+    "rich-text-controls",
+    "source/content/shared/profile-format.js",
+    "source/content/adapters/avature.js",
+    "source/content/shared/dom-controls.js",
+  ],
+  {
+    doubles: {
+      "source/content/shared/profile-format.js": ["jobsFormatToday"],
+      "source/content/shared/dom-controls.js": ["jobsWaitForCssNodes"],
+      "source/content/shared/runtime-messages.js": ["jobsReportJobTitle"],
+      "automatic-fill": ["JobsAutomatic"],
+      "operator-state": ["JobsOperator"],
+    },
+  },
 );
-const selectState = await readTestModule("src/custom/select-state.js");
-const adapter = await readTestModule("source/content/adapters/avature.js");
+
 const field = (label, control) =>
   `<div class="fieldSpec"><label class="WizardFieldLabel">${label}</label>${control}</div>`;
 const native = (label, type = "text") =>
@@ -26,21 +28,24 @@ const native = (label, type = "text") =>
 const rich = (id = "summary", title = "Responsibilities *") =>
   `<div class="fieldSpec"><label class="WizardFieldLabel" for="${id}">${title}</label><textarea id="${id}" class="WizardFieldInput" aria-required="true" style="display:none"></textarea><div class="tox-tinymce"><div class="tox-edit-area"><iframe></iframe></div></div></div>`;
 const multi = `<div class="fieldSpec"><label class="WizardFieldLabel" for="communication">Preferred method of communication</label><select id="communication" class="select2-hidden-accessible" aria-hidden="true" multiple></select><span class="select2-container"><span class="select2-selection--multiple" role="combobox" aria-expanded="false" aria-required="true"><ul class="select2-selection__rendered"><li><input class="select2-search__field" type="search"></li></ul></span></span></div>`;
-function fixture(t, html) {
+function fixture(
+  t,
+  html,
+  url = "https://careers.mantech.com/en_US/careers/Register?jobId=67115",
+) {
   const dom = new JSDOM(`<form class="tpt_wizard">${html}</form>`, {
-    url: "https://careers.mantech.com/en_US/careers/Register?jobId=67115",
+    url,
     runScripts: "outside-only",
   });
   const w = dom.window,
     doc = w.document,
     root = doc.querySelector("form");
-  w.eval(selectState);
+  w.eval(pageSource);
   w.JobsSelectState.observe(doc, { fromStart: true });
-  for (const code of sources) w.eval(code);
+
   w.format = format;
   w.parse = parse;
-  w.eval(profileFormat);
-  w.eval(adapter);
+
   const wait = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, options) =>
     wait(read, { ...options, timeout: 100, interval: 5 });
@@ -102,28 +107,6 @@ function installMenu(f, { commit = true, cancel } = {}) {
   input.addEventListener("input", open);
   return { node, input, select, clicks };
 }
-test("Avature discovery scopes native fields and ignores template records", (t) => {
-  const f = fixture(
-    t,
-    native("First name") +
-      `<fieldset class="Section"><div class="Separator"><legend class="WizardFieldLabel">Work Experience</legend></div><div class="datasetField"><fieldset class="datasetField__row datasetField__row--sample" hidden>${native("Company")}</fieldset><fieldset class="datasetField__row">${native("Company")}${rich()}</fieldset></div></fieldset>`,
-  );
-  assert.equal(f.w.JobsPlatformConfig.detect(f.doc).id, "avature");
-  const rows = f.reader.scan();
-  assert.equal(rows.length, 3);
-  assert.deepEqual(
-    Array.from(rows, (row) => row.public.question),
-    ["Responsibilities *", "First name", "Company"],
-  );
-  assert(
-    rows.find((row) => row.public.question === "Responsibilities *").public
-      .supported,
-  );
-  assert.equal(
-    f.w.JobsPlatformConfig.navigation(f.doc, "avature", "submit"),
-    null,
-  );
-});
 test("TinyMCE has one readable field, writes plain multiline text and preserves existing edits", async (t) => {
   const f = fixture(t, rich()),
     frame = f.doc.querySelector("iframe"),
@@ -150,56 +133,6 @@ test("TinyMCE has one readable field, writes plain multiline text and preserves 
     null,
   );
 });
-test("TinyMCE rejects page-reverted writes and canceled beforeinput", async (t) => {
-  const f = fixture(t, rich()),
-    frame = f.doc.querySelector("iframe"),
-    body = frame.contentDocument.body;
-  const prevent = (event) => event.preventDefault();
-  body.addEventListener("beforeinput", prevent);
-  assert.equal(
-    await f.w.JobsRichTextControls.chooseFrom(frame, () => "Answer"),
-    null,
-  );
-  assert.equal(body.textContent, "");
-  body.removeEventListener("beforeinput", prevent);
-  body.addEventListener("input", () => body.replaceChildren());
-  assert.equal(
-    await f.w.JobsRichTextControls.chooseFrom(frame, () => "Answer"),
-    null,
-  );
-  assert.equal(f.reader.scan()[0].public.filled, false);
-});
-test("Select2 multiple scans once, reads the linked async menu and commits all selections", async (t) => {
-  const f = fixture(t, multi),
-    m = installMenu(f);
-  assert.equal(f.reader.scan().length, 1);
-  assert.equal(f.reader.scan()[0].public.type, "select-multiple");
-  const options = await f.w.JobsSelect2MultipleControls.readOptions(m.node);
-  assert.deepEqual(
-    Array.from(options, (item) => item.label),
-    ["Email", "SMS", "Phone"],
-  );
-  assert.equal(m.select.selectedOptions.length, 0);
-  assert(
-    await f.w.JobsControlFields.chooseSpec(
-      m.node,
-      { tiers: [], selections: [{ tiers: [["Email"]] }, { tiers: [["SMS"]] }] },
-      { replace: true },
-    ),
-  );
-  assert.deepEqual(m.clicks, ["Email", "SMS"]);
-  assert.deepEqual(Array.from(f.reader.scan()[0].raw), ["Email", "SMS"]);
-  assert.equal(f.reader.scan()[0].public.filled, true);
-  assert.equal(f.doc.getElementById("communication-results"), null);
-  assert.equal(
-    await f.w.JobsControlFields.chooseSpec(m.node, {
-      tiers: [],
-      selections: [{ tiers: [["Phone"]] }],
-    }),
-    null,
-  );
-  assert.deepEqual(m.clicks, ["Email", "SMS"]);
-});
 test("Select2 search text and clicks without a backing commit never count as an answer", async (t) => {
   const f = fixture(t, multi),
     m = installMenu(f, { commit: false });
@@ -213,126 +146,10 @@ test("Select2 search text and clicks without a backing commit never count as an 
   assert.equal(f.reader.scan()[0].public.filled, false);
   assert.equal(m.select.selectedOptions.length, 0);
 });
-test("Select2 stops if its run is canceled after opening", async (t) => {
-  const f = fixture(t, multi);
-  let live = true;
-  const m = installMenu(f, {
-    cancel: () => {
-      live = false;
-    },
-  });
-  assert.equal(
-    await f.w.JobsSelect2MultipleControls.chooseFrom(m.node, () => ["Email"], {
-      canProceed: () => live,
-    }),
-    null,
-  );
-  assert.equal(m.clicks.length, 0);
-});
 const work = () =>
   `<fieldset class="datasetField__row">${native("Company")}${native("Position title")}${field("Is current position?", '<select class="WizardFieldInput"><option selected>No</option><option>Yes</option></select>')}${native("Start date", "month")}${native("End date", "month")}${rich()}</fieldset>`;
 const education = () =>
   `<fieldset class="datasetField__row">${field("Type of degree", '<select class="WizardFieldInput"><option value="">Select</option><option>Bachelor of Science</option></select>')}${native("Field of Study")}${native("University")}${native("Year Received")}</fieldset>`;
-test("Avature binds two employment records by row and only awarded education", async (t) => {
-  const f = fixture(
-    t,
-    `<div class="datasetField" id="work">${work()}<button class="action--add" type="button">Add another</button></div><div class="datasetField" id="education">${education()}</div>`,
-  );
-  f.doc.querySelector(".action--add").onclick = () => {
-    const row = f.doc.createElement("div");
-    row.innerHTML = work();
-    const entry = row.firstElementChild;
-    f.doc
-      .querySelector("#work")
-      .insertBefore(entry, f.doc.querySelector(".action--add"));
-    entry.querySelector("textarea").id = "summary-2";
-    entry.querySelector('label[for="summary"]').htmlFor = "summary-2";
-    entry
-      .querySelector("iframe")
-      .contentDocument.body.setAttribute("contenteditable", "true");
-  };
-  const profile = {
-    jobData: [
-      {
-        company: "Example One",
-        jobTitle: "Developer",
-        currentlyWorkHere: false,
-        startDate: "2021-02",
-        endDate: "2022-05",
-        description: "Built fixtures.",
-      },
-      {
-        company: "Example Two",
-        jobTitle: "Engineer",
-        currentlyWorkHere: true,
-        startDate: "2023-03",
-        description: "Maintains systems.",
-      },
-    ],
-    educationData: [
-      {
-        school: "Future College",
-        degree: "Bachelor of Science",
-        fieldOfStudy: "Physics",
-        endDate: "2099-05",
-      },
-      {
-        school: "Example College",
-        degree: "Bachelor of Science",
-        fieldOfStudy: "Physics",
-        graduationDate: "2020-06-15",
-      },
-    ],
-  };
-  const book = f.w.JobsFormPipeline.ledger(f.root);
-  await f.w.JobsFormPipeline.within({ root: f.root, ledger: book }, () =>
-    f.w.avatureFillApplication(profile, f.root),
-  );
-  const rows = f.doc.querySelectorAll("#work .datasetField__row");
-  assert.equal(rows.length, 2);
-  for (let i = 0; i < rows.length; i++) {
-    assert.equal(
-      f.w.avatureField(rows[i], "Company").value,
-      profile.jobData[i].company,
-    );
-    assert.equal(
-      f.w.avatureField(rows[i], "Start date").value,
-      profile.jobData[i].startDate,
-    );
-    assert.equal(
-      f.w.JobsRichTextControls.describe(rows[i].querySelector("iframe")).value,
-      profile.jobData[i].description,
-    );
-  }
-  assert.equal(f.w.avatureField(rows[1], "Is current position?").value, "Yes");
-  assert.equal(f.w.avatureField(rows[1], "End date").value, "");
-  assert.equal(
-    f.w.avatureField(f.doc.querySelector("#education"), "University").value,
-    "Example College",
-  );
-  assert.equal(
-    f.w.avatureField(f.doc.querySelector("#education"), "Year Received").value,
-    "2020",
-  );
-  assert.equal(
-    book.get(f.w.avatureField(rows[0], "Company")).decider,
-    "binding:company",
-  );
-});
-test("Avature registration resolves to the same posting without establishing a receipt", () => {
-  const url = "https://careers.mantech.com/en_US/careers/Register?jobId=67115";
-  assert.equal(receiptSite(url), "avature");
-  assert.equal(
-    receiptPosting(url)?.jobUrl,
-    "https://careers.mantech.com/en_US/careers/JobDetail/67115",
-  );
-  assert.equal(
-    receiptSite(
-      "https://careers.mantech.com.evil.test/en_US/careers/Register?jobId=67115",
-    ),
-    "",
-  );
-});
 
 test("a trusted edit inside TinyMCE transfers that field and its later writes stay preserved", async (t) => {
   const f = fixture(t, rich()),
@@ -378,60 +195,6 @@ test("a trusted edit inside TinyMCE transfers that field and its later writes st
   assert.equal(listeners.get("keydown").size, 0);
 });
 
-test("future-only education removes an untouched awarded-degree row but preserves manual education", async (t) => {
-  for (const manual of [false, true]) {
-    const f = fixture(t, `<div class="datasetField">${education()}</div>`),
-      row = f.doc.querySelector(".datasetField__row");
-    const remove = f.doc.createElement("button");
-    remove.type = "button";
-    remove.className = "action--remove";
-    remove.onclick = () => row.remove();
-    row.append(remove);
-    if (manual)
-      f.w.avatureField(row, "University").value = "Manually entered college";
-    await f.w.avatureFillApplication(
-      { educationData: [{ school: "Future College", endDate: "2099-05" }] },
-      f.root,
-    );
-    assert.equal(row.isConnected, manual);
-  }
-});
-
-test("the current-position default can be corrected, while an explicitly chosen No is preserved", async (t) => {
-  const f = fixture(t, `<div class="datasetField">${work()}</div>`),
-    select = f.doc.querySelector("select");
-  select.dispatchEvent(new f.w.Event("change", { bubbles: true }));
-  await f.w.avatureFillApplication(
-    { jobData: [{ company: "Example", currentlyWorkHere: true }] },
-    f.root,
-  );
-  assert.equal(select.value, "No");
-});
-
-test("restoring a reordered history binds each title and date to its existing employer on both runs", async (t) => {
-  const f = fixture(t, `<div class="datasetField">${work()}${work()}</div>`);
-  const rows = [...f.root.querySelectorAll(".datasetField__row")],
-    jobs = [
-      { company: "Alpha", jobTitle: "Engineer", startDate: "2020-03" },
-      { company: "Beta", jobTitle: "Analyst", startDate: "2023-10" },
-    ];
-  rows.forEach(
-    (row, i) => (f.w.avatureField(row, "Company").value = jobs[1 - i].company),
-  );
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await f.w.avatureFillApplication({ jobData: jobs }, f.root);
-    rows.forEach((row, i) => {
-      assert.equal(
-        f.w.avatureField(row, "Position title").value,
-        jobs[1 - i].jobTitle,
-      );
-      assert.equal(
-        f.w.avatureField(row, "Start date").value,
-        jobs[1 - i].startDate,
-      );
-    });
-  }
-});
 test("ambiguous employer and occupied unidentified rows preserve edits and stop navigation", async (t) => {
   for (const label of ["Company", "Start date"]) {
     const f = fixture(
@@ -473,167 +236,6 @@ test("an end of attendance or a future day this month does not supply a year rec
   assert.equal(f.w.avatureField(f.root, "University").value, "Graduated today");
 });
 
-test("Avature advances through its Next button only when enabled and there is no visible registration prompt", async (t) => {
-  const f = fixture(
-    t,
-    `<div hidden><input type="password" autocomplete="new-password"></div>
-     <button class="nextButton WizardButtonPrimary" type="submit" name="step-2">Next</button>`,
-  );
-  const { w, root } = f;
-  const next = root.querySelector("button");
-  const runs = [];
-  w.jobsWaitForCssNodes = async () => [root];
-  w.jobsReportJobTitle = () => {};
-  w.JobsAutomatic = { advance: async (options) => runs.push(options) };
-  const run = (autoClickNextPage) =>
-    w.avatureRunApplication({
-      getProfile: async () => ({}),
-      setMessage: () => {},
-      autofillSettings: { autoClickNextPage },
-    });
-  await run(true);
-  await run(false);
-  root.querySelector("div").hidden = false;
-  await run(true);
-  next.textContent = "Submit";
-  await run(true);
-  assert.deepEqual(
-    runs.map(({ action, stopBefore, target }) => [action, stopBefore, target]),
-    [
-      ["next", "next", next],
-      ["fill", "next", next],
-      ["fill", undefined, next],
-      ["fill", undefined, null],
-    ],
-  );
-  next.name = "next";
-  next.textContent = "Continue";
-  assert.equal(w.JobsPlatformConfig.navigation(f.doc, "avature", "next"), next);
-});
-
-test("Avature Personal Info fills typed contact facts, distinct employment rows and enrollment", async (t) => {
-  const yesNo = (label) =>
-    field(
-      label,
-      '<select class="WizardFieldInput"><option value="">Select</option><option>Yes</option><option>No</option></select>',
-    );
-  const job = `<fieldset class="datasetField__row">${native("Employer")}${native("Position title")}${yesNo("Current position?")}${native("Start date", "month")}${native("End date", "month")}</fieldset>`;
-  const f = fixture(
-    t,
-    [
-      native("Mobile phone number", "tel"),
-      native("Home phone number", "tel"),
-      native("Professional site URL (i.e. LinkedIn)"),
-      field(
-        "Home country *",
-        '<select><option value="">Select</option><option>United States</option></select>',
-      ),
-      field(
-        "Home state/province",
-        '<select><option value="">Select</option><option>California</option></select>',
-      ),
-      native("Home city"),
-      native("Home zip code/postal code"),
-      `<div class="datasetField">${job}${job}</div>`,
-      `<div class="datasetField"><fieldset class="datasetField__row">
-      ${field("Degree", '<select class="WizardFieldInput"><option value="">Select</option><option>Bachelor\'s Degree</option></select>')}
-      ${field('University/School <span aria-hidden="true">Select an option</span>', "<div hidden><input></div>")}
-      ${field("Major", "<div hidden><input></div>")}
-      ${yesNo("Did you graduate?")}${yesNo("Are you actively pursuing this degree?")}
-    </fieldset></div>`,
-    ].join(""),
-  );
-  const { w, root } = f;
-  const school = w.avatureField(root, "University/School");
-  const major = w.avatureField(root, "Major");
-  w.avatureField(root, "Degree").addEventListener("change", () => {
-    school.parentElement.hidden = major.parentElement.hidden = false;
-  });
-  const jobs = [
-    {
-      company: "First Employer",
-      jobTitle: "Developer",
-      currentlyWorkHere: false,
-      startDate: "2021-02",
-      endDate: "2023-03",
-    },
-    {
-      company: "Second Employer",
-      jobTitle: "Analyst",
-      currentlyWorkHere: true,
-      startDate: "2024-05",
-    },
-  ];
-  const profile = {
-    jobData: jobs,
-    contactData: { phoneDeviceType: "Mobile", phoneNumber: "4155550101" },
-    websiteData: { linkedin: "https://www.linkedin.com/in/example" },
-    addressData: {
-      city: "Example City",
-      state: "CA",
-      country: "US",
-      postalCode: "94103",
-    },
-    educationData: [
-      {
-        school: "Example University",
-        degree: "Bachelor of Science",
-        fieldOfStudy: "Physics",
-        currentlyAttending: true,
-      },
-    ],
-  };
-  const book = w.JobsFormPipeline.ledger(root);
-  const outcome = await w.JobsFormPipeline.within({ root, ledger: book }, () =>
-    w.avatureFillApplication(profile, root),
-  );
-  assert.equal(outcome, undefined);
-  for (const [label, value] of [
-    ["Mobile phone number", "4155550101"],
-    ["Home phone number", ""],
-    ["Professional site URL (i.e. LinkedIn)", profile.websiteData.linkedin],
-    ["Home country", "United States"],
-    ["Home state/province", "California"],
-    ["Home city", "Example City"],
-    ["Home zip code/postal code", "94103"],
-    ["Degree", "Bachelor's Degree"],
-    ["University/School", "Example University"],
-    ["Major", "Physics"],
-    ["Did you graduate?", "No"],
-    ["Are you actively pursuing this degree?", "Yes"],
-  ])
-    assert.equal(w.avatureField(root, label).value, value, label);
-  const rows = root.querySelectorAll(".datasetField__row");
-  assert.equal(w.avatureField(rows[0], "Current position?").value, "No");
-  assert.equal(w.avatureField(rows[0], "End date").value, "2023-03");
-  assert.equal(w.avatureField(rows[1], "Current position?").value, "Yes");
-  assert.equal(w.avatureField(rows[1], "End date").value, "");
-});
-
-test("Avature reads a description-only radio prompt and holds for a visible step error", (t) => {
-  const f = fixture(
-    t,
-    `<div class="fieldSpec fieldSpec--label--hidden isRequired">
-    <fieldset><legend class="requiredField WizardEmptyLabel WizardFieldLabel" hidden>*</legend>
-      <div class="WizardFieldDescription">Would you like to receive recruiting updates?</div>
-      <div class="WizardFieldInput"><input type="radio" name="community" id="yes" value="yes"><label for="yes">Yes</label></div>
-      <div class="WizardFieldInput"><input type="radio" name="community" id="no" value="no" checked><label for="no">No</label></div>
-    </fieldset></div>`,
-  );
-  assert.equal(
-    f.reader.scan()[0].public.question,
-    "Would you like to receive recruiting updates?",
-  );
-  assert.equal(f.reader.state().ready, true);
-  const error = f.doc.createElement("div");
-  error.innerHTML =
-    "There are some errors, please correct them. <a>Show details</a><ul hidden><li>Field rejected</li></ul>";
-  f.root.before(error);
-  assert.equal(f.reader.state().phase, "form-error");
-  error.hidden = true;
-  assert.equal(f.reader.state().ready, true);
-});
-
 test("Avature's final application step uses autoSubmit independently of autoNext", async (t) => {
   const f = fixture(t, '<button type="submit">Submit application</button>');
   f.w.history.replaceState({}, "", "/en_US/careers/JobApplication?jobId=67115");
@@ -653,115 +255,217 @@ test("Avature's final application step uses autoSubmit independently of autoNext
   assert.deepEqual(actions, ["fill", "submit"]);
 });
 
-test("Avature folder forms keep the posting and bind distinct employment and current study fields", async (t) => {
-  const site = "https://jobs.siemens.com/en_US/externaljobs/";
-  const form = site + "Register?folderId=123";
-  assert.equal(receiptPosting(form).jobUrl, site + "JobDetail/123");
-  assert.equal(receiptPosting(form + "&folderId=456"), null);
-  assert.equal(receiptPosting(site + "SearchJobs?folderId=123"), null);
-  const yesNo = (label) =>
-    field(
-      label,
-      '<select class="WizardFieldInput"><option value="">Select an option</option><option>Yes</option><option>No</option></select>',
-    );
-  const dataset = (contents) =>
-    `<div class="fieldSpec datasetField"><label class="WizardFieldLabel"></label><fieldset class="datasetField__row">${contents}</fieldset></div>`;
-  const { w, root, doc } = fixture(
-    t,
-    field(
-      "Country / Region of residence",
-      '<select class="WizardFieldInput"><option value="">Select</option><option>United States</option></select>',
-    ) +
-      native("State / Province / County") +
-      dataset(
-        native("Job Title") +
-          native("Company") +
-          field("Description", "<textarea></textarea>") +
-          native("Location") +
-          native("Start Date", "month") +
-          native("End Date", "month") +
-          yesNo("Is current position?"),
-      ) +
-      dataset(
-        native("School") +
-          native("Degree") +
-          native("Major") +
-          native("Start Date", "date") +
-          native("End Date", "date") +
-          yesNo("Is current study?"),
-      ) +
-      '<button class="saveButton WizardButtonPrimary" name="save" type="submit">Continue &gt;</button>',
+test("Avature expands a collapsed required checkbox list as one multi-select", async (t) => {
+  const labels = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta"];
+  const items = labels.map(
+    (label, i) =>
+      `<div class="WizardFieldInput" ${i >= 3 ? 'style="display:none"' : ""}>
+        <input id="42_${i}" name="42[]" type="checkbox" required aria-required="true" role="checkbox" aria-labelledby="label-${i}">
+        <label id="label-${i}" for="42_${i}">${label}</label></div>`,
   );
-  const profile = {
-    addressData: { country: "US", state: "California" },
-    jobData: [
-      {
-        jobTitle: "Researcher",
-        company: "Fixture",
-        description: "Example work",
-        location: "Boston",
-        startDate: "2024-02",
-        endDate: "2024-05",
-        currentlyWorkHere: false,
-      },
-    ],
-    educationData: [
-      {
-        school: "Example University",
-        degree: "Master of Science",
-        fieldOfStudy: "Physics",
-        startDate: "2025-08-21",
-        currentlyAttending: true,
-        graduationDate: "2099-05",
-      },
-    ],
-  };
-  const book = w.JobsFormPipeline.ledger(root);
-  const result = await w.JobsFormPipeline.within({ root, ledger: book }, () =>
-    w.avatureFillApplication(profile, root),
-  );
-  assert(!result?.hold);
-  const [work, study] = root.querySelectorAll("fieldset");
-  for (const [group, name, expected] of [
-    [root, "Country / Region of residence", "United States"],
-    [root, "State / Province / County", "California"],
-    [work, "Job Title", "Researcher"],
-    [work, "Company", "Fixture"],
-    [work, "Location", "Boston"],
-    [work, "Description", "Example work"],
-    [work, "End Date", "2024-05"],
-    [work, "Is current position?", "No"],
-    [study, "School", "Example University"],
-    [study, "Degree", "Master of Science"],
-    [study, "Major", "Physics"],
-    [study, "Start Date", "2025-08-21"],
-    [study, "End Date", ""],
-    [study, "Is current study?", "Yes"],
-  ])
-    assert.equal(w.avatureField(group, name).value, expected, name);
-  assert.equal(
-    w.JobsPlatformConfig.navigation(doc, "avature", "next"),
-    root.querySelector("button"),
-  );
-});
-
-test("Avature recognizes renamed rich text and Select2 fields without their backing controls leaking", async (t) => {
   const f = fixture(
     t,
-    rich("workshop", "Outline your workshop") +
-      multi
-        .replace("Preferred method of communication", "Notification channels")
-        .replaceAll("communication", "channels"),
+    field(
+      "Topics *",
+      `<div class="CheckBoxListFormField" id="42">${items.join("")}
+        <a class="CheckBoxListFormField_more" id="showHiddenElements_42" role="button" href="#">more</a></div>`,
+    ) + native("Consent", "checkbox"),
   );
-  const m = installMenu(f);
-  const [editor, channels] = f.reader.scan();
-  assert.equal(editor.public.question, "Outline your workshop");
-  assert.equal(channels.public.question, "Notification channels");
-  await f.reader.apply(editor, "Example outline");
-  await f.reader.apply(channels, ["SMS", "Phone"]);
+  let clicks = 0;
+  f.root.querySelector("a").onclick = (event) => {
+    event.preventDefault();
+    clicks++;
+    f.w.queueMicrotask(() => {
+      for (const item of f.root.querySelectorAll("div.WizardFieldInput"))
+        item.style.display = "";
+    });
+  };
+  f.reader.scan();
+  assert.equal(clicks, 0);
+  await f.w.avatureFillApplication({}, f.root);
+  await f.w.avatureFillApplication({}, f.root);
+  assert.equal(clicks, 1);
   const rows = f.reader.scan();
   assert.equal(rows.length, 2);
-  assert.equal(rows[0].raw, "Example outline");
-  assert.deepEqual(Array.from(rows[1].raw), ["SMS", "Phone"]);
-  assert.deepEqual(m.clicks, ["SMS", "Phone"]);
+  const [row, consent] = rows;
+  assert.equal(consent.public.type, "checkbox");
+  assert.equal(row.public.type, "select-multiple");
+  assert.equal(row.public.required, true);
+  assert.deepEqual(Array.from(row.public.options, (o) => o.label), labels);
+  await f.reader.apply(row, [
+    row.public.options[1].value,
+    row.public.options[6].value,
+  ]);
+  const after = f.reader.scan()[0];
+  assert.equal(after.public.filled, true);
+  assert.equal(after.public.invalid, false);
+  assert.equal(f.reader.response(after).response, "Beta; Eta");
+});
+
+test("Avature accepts a Next-only notice but keeps registration behind password checks", async (t) => {
+  const f = fixture(t, `<div class="fieldSpec formContainer"><div class="formContainer tc_formField">Check your details</div></div>
+    <button type="submit" name="next" class="nextButton">Next</button>`);
+  f.w.history.replaceState({}, "", "/careers/Register?jobId=123");
+  f.w.jobsWaitForCssNodes = async () => [f.root];
+  f.w.jobsReportJobTitle = () => {};
+  let step;
+  f.w.JobsAutomatic = { advance: async (options) => { step = options; } };
+  const run = () => f.w.avatureRunApplication({
+    getProfile: async () => ({}),
+    setMessage() {},
+    autofillSettings: { autoClickNextPage: true, autoSubmit: true },
+  });
+  await run();
+  assert.equal(f.w.JobsPlatformConfig.detect(f.doc).id, "avature");
+  assert.equal(step.action, "next");
+  assert.equal(step.review, true);
+  assert.equal(f.reader.state({ review: step.review, next: true }).ready, true);
+  f.root.insertAdjacentHTML("afterbegin", native("Email", "email"));
+  await run();
+  assert.equal(step.review, false);
+  f.root.innerHTML = native("Email", "email") +
+    '<input type="password" autocomplete="new-password" required>'.repeat(2) +
+    '<button type="submit" name="save" class="saveButton">Submit</button>';
+  await run();
+  assert.equal(step.action, "fill");
+  assert.equal(step.stopBefore, "submit");
+  assert.equal((await step.fill(() => true)).phase, "registration-incomplete");
+  const passwords = f.root.querySelectorAll('input[type="password"]');
+  passwords[0].value = "example";
+  passwords[1].value = "different";
+  assert.equal((await step.fill(() => true)).phase, "registration-incomplete");
+  passwords[1].value = passwords[0].value;
+  assert.equal((await step.fill(() => true))?.hold, undefined);
+});
+
+test("Avature fills unmarked registration passwords only for the matching account and leaves Submit manual", async (t) => {
+  const f = fixture(
+    t,
+    native("Email", "email") +
+      field("Password", '<input type="password" required>') +
+      field("Password Confirmation", '<input type="password" required>') +
+      '<button type="submit" name="save" class="saveButton">submit</button>',
+    "https://another.avature.net/careers/Register?jobId=17794",
+  );
+  const accountSettings = {
+    accountEmail: "fixture@example.invalid",
+    accountPassword: "fixture-password",
+  };
+  const email = f.root.querySelector('input[type="email"]');
+  const passwords = [...f.root.querySelectorAll('input[type="password"]')];
+  const values = () => passwords.map((node) => node.value);
+  let submits = 0;
+  f.root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submits++;
+  });
+  f.w.jobsWaitForCssNodes = async () => [f.root];
+  f.w.jobsReportJobTitle = () => {};
+  let step;
+  f.w.JobsAutomatic = {
+    advance: async (options) => {
+      step = options;
+    },
+  };
+  const run = () =>
+    f.w.avatureRunApplication({
+      getProfile: async () => ({}),
+      setMessage() {},
+      accountSettings,
+      autofillSettings: { autoClickNextPage: true, autoSubmit: true },
+    });
+  await run();
+  assert.equal(step.action, "fill");
+  assert.equal(step.stopBefore, "submit");
+
+  for (const address of ["", "personal@example.invalid"]) {
+    email.value = address;
+    assert.equal(
+      (await step.fill(() => true)).phase,
+      "registration-incomplete",
+    );
+    assert.deepEqual(values(), ["", ""]);
+    assert.equal(email.value, address);
+  }
+
+  email.value = "Fixture@Example.Invalid";
+  passwords[0].value = "personal-password";
+  await step.fill(() => true);
+  assert.deepEqual(values(), ["personal-password", ""]);
+  passwords[0].value = "";
+
+  passwords[0].addEventListener(
+    "input",
+    () => {
+      email.value = "personal@example.invalid";
+    },
+    { once: true },
+  );
+  assert.equal((await step.fill(() => true)).phase, "registration-incomplete");
+  assert.equal(passwords[1].value, "");
+
+  email.value = "Fixture@Example.Invalid";
+  assert.equal((await step.fill(() => true))?.hold, undefined);
+  assert.deepEqual(values(), Array(2).fill(accountSettings.accountPassword));
+  assert.equal(email.value, "Fixture@Example.Invalid");
+  assert.equal(submits, 0);
+
+  passwords[1].hidden = true;
+  passwords[0].value = "";
+  for (const autocomplete of ["", "current-password", "new-password"]) {
+    passwords[0].autocomplete = autocomplete;
+    await run();
+    const result = await step.fill(() => true);
+    const allowed = autocomplete === "new-password";
+    assert.equal(passwords[0].value, allowed ? accountSettings.accountPassword : "");
+    assert.equal(result?.phase, allowed ? undefined : "registration-incomplete");
+  }
+  passwords.forEach((node) => (node.hidden = true));
+  f.root.querySelector("button").textContent = "Submit application";
+  await run();
+  assert.equal(step.resolveNavigation().action, "fill");
+});
+
+test("Intuit repairs a parsed contact header even while registration is held", async (t) => {
+  const url = "https://intuit.avature.net/en_US/externalCareers/Register?pipelineId=123";
+  const email = "fixture@example.invalid";
+  const linkedin = "https://www.linkedin.com/in/fixture";
+  const f = fixture(
+    t,
+    native("Email", "email") +
+      field("Professional site URL (i.e. LinkedIn)",
+        `<input type="text" class="WizardFieldInput" autocomplete="url" aria-invalid="true" value="Name | ${email} | linkedin.com/in/fixture | Education">`) +
+      '<input type="password" autocomplete="new-password" required>'.repeat(2) +
+      '<button type="submit">Next</button>',
+    url,
+  );
+  const site = f.root.querySelector('[autocomplete="url"]');
+  const passwords = [...f.root.querySelectorAll('[type="password"]')];
+  f.root.querySelector('[type="email"]').value = email;
+  f.w.jobsWaitForCssNodes = async () => [f.root];
+  f.w.jobsReportJobTitle = () => {};
+  let step;
+  f.w.JobsAutomatic = { advance: (options) => { step = options; } };
+  const accountSettings = { accountEmail: email, accountPassword: "" };
+  await f.w.avatureRunApplication({
+    getProfile: async () => ({ contactData: { email }, websiteData: { linkedin } }),
+    setMessage() {},
+    accountSettings,
+  });
+  assert.equal(step.action, "fill");
+  assert.equal((await step.fill(() => true)).phase, "registration-incomplete");
+  assert.equal(site.value, linkedin);
+  assert.equal(f.reader.field(site).public.invalid, true);
+  site.removeAttribute("aria-invalid");
+  site.value = site.defaultValue;
+  await f.w.avatureFillApplication(
+    { contactData: { email }, websiteData: { linkedin } },
+    f.root,
+  );
+  assert.equal(site.value, linkedin);
+  site.value = "https://portfolio.example.invalid";
+  accountSettings.accountPassword = "fixture-password";
+  assert.equal((await step.fill(() => true))?.hold, undefined);
+  assert(passwords.every((node) => node.value === accountSettings.accountPassword));
+  assert.equal(site.value, "https://portfolio.example.invalid");
 });

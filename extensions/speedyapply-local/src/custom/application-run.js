@@ -1,4 +1,10 @@
-import { avatureFolderPage } from "./avature-site.js";
+import { launchPosting } from "./availability-context.js";
+import {
+  avatureFolderPage,
+  avaturePage,
+  siemensSoftwareLink,
+  siemensSoftwarePosting,
+} from "./avature-site.js";
 import {
   applicationStorage,
   pruneApplicationStorage,
@@ -6,18 +12,26 @@ import {
 import { companyApplication } from "./company-applications.js";
 import { signInScope } from "./sign-in-scope.js";
 import { JobsJobMatch } from "./job-match.js";
-import { brandedOraclePosting } from "./oracle-site.js";
+import {
+  brandedOraclePosting,
+  oracleCareersTenantPosting,
+} from "./oracle-site.js";
 import { pinpointBrandedJobUrl } from "./pinpoint-site.js";
 import { JobsBrand } from "./brand.js";
+import { JobsRequests } from "./sync-requests.js";
 import { radancyPosting, phenomApplication } from "./phenom-entry.js";
 import { icimsCareerApplyLink } from "./icims-entry.js";
-import { successFactorsPostingKey } from "./successfactors-entry.js";
+import {
+  successFactorsPosting,
+  successFactorsPostingKey,
+} from "./successfactors-entry.js";
 import {
   avatureCareerApplyLink,
   avatureCareerPosting,
   receiptJobUrl,
   sameReceiptPosting,
   leverReceiptJobUrl,
+  oracleCandidateRoute,
   receiptPosting,
   receiptScope,
 } from "./receipt-sites.js";
@@ -26,6 +40,7 @@ import {
   ultiproHostedStep,
   ultiproPosting,
   ultiproQuickApply,
+  ultiproRegistrationPosting,
 } from "./ultipro-account.js";
 
 // One application per tab: whether it has started, whether the person paused
@@ -35,6 +50,7 @@ import {
 // ends when the tab reaches another employer or closes. A record without a
 // state is an application that has not started.
 const storageKey = (tabId) => "jobsApplicationRun:" + tabId;
+export { storageKey as applicationRunKey };
 const states = { start: "started", resume: "started", pause: "paused" };
 // Only pending operations live here; application state survives extension reloads.
 const pending = new Map();
@@ -50,7 +66,7 @@ function serialize(key, operation) {
   void task.then(release, release);
   return task;
 }
-/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, entry?:{id:string,at:number}, queueScope?:string, fromJobs?:boolean, entered?:string, continuedEntry?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
+/** @typedef {{state:string, company:string, host:string, at:number, id?:string, job?:string, entry?:{id:string,at:number}, queueScope?:string, doverCompany?:string, fromJobs?:boolean, launchUrl?:string, entered?:string, icimsLogin?:boolean, sapReq?:string, siemensReq?:string, oracleSite?:string, postingAttempt?:{count:number,at:number,answered?:"tab"|"form"}, continuedEntry?:string, ukg?:{tabId:number, source:string, entryOrigin?:string, auth?:string}}} ApplicationRecord */
 
 // Dover also serves /job/<uuid>, where the path contains no employer name.
 // Its UUID identifies the posting across branded, generic and legacy links.
@@ -59,6 +75,68 @@ function doverPosting(url) {
     /^https:\/\/(?:jobs\.dover\.com\/|app\.dover\.(?:com|io)\/apply\/)[^/?#]+\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:[/?#]|$)/i,
   )?.[1];
   return id ? "dover:posting:" + id.toLowerCase() : "";
+}
+
+// The same employer can have branded links and /job/ links. Use the
+// public posting's company name, matching the title-based queue on visible tabs.
+async function publicDoverCompany(job) {
+  const id = job.slice("dover:posting:".length);
+  const response = await fetch(
+    "https://app.dover.com/api/v1/inbound/application-portal-job/" + id,
+    {
+      credentials: "omit",
+      redirect: "error",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  if (!response.ok) return "";
+  const data = await response.json();
+  return data?.id === id &&
+    data.is_private === false &&
+    typeof data.client_name === "string"
+    ? data.client_name.trim()
+    : "";
+}
+
+const resolvingDover = new Set();
+function resolveDoverCompany(tabId, record) {
+  const key = storageKey(tabId);
+  const request = key + ":" + record.id;
+  if (resolvingDover.has(request)) return;
+  resolvingDover.add(request);
+  // Fetch concurrently outside the application lock. Admit pending lookups
+  // in request order even if the second posting responds first.
+  const lookup = publicDoverCompany(record.job)
+    .catch(() => publicDoverCompany(record.job))
+    .catch(() => "");
+  void serialize("dover", async () => {
+    const name = await lookup;
+    if (!name) return;
+    await serialize("applications", async () => {
+      const live = /** @type {ApplicationRecord | undefined} */ (
+        (await applicationStorage.get(key))[key]
+      );
+      if (
+        !live ||
+        live.id !== record.id ||
+        live.state !== "started" ||
+        live.job !== record.job ||
+        live.queueScope
+      )
+        return;
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (doverPosting(tab?.url) !== live.job) return;
+      live.doverCompany = name;
+      live.queueScope = "dover:company:" + name.toLowerCase();
+      await applicationStorage.set({ [key]: live });
+      await companyApplication(tabId, live.queueScope, "claim", {
+        application: live.id,
+      });
+    });
+  })
+    .catch(() => {})
+    .finally(() => resolvingDover.delete(request));
 }
 
 async function doverQueueScope(tabId, url, previous) {
@@ -81,6 +159,20 @@ function runJobKey(url) {
 
 function scope(url) {
   const page = new URL(url);
+  // Use the published tenant mapping only inside the run. The board and
+  // receipt ledger keep their own public posting keys.
+  const tenantPosting = oracleCareersTenantPosting(page);
+  if (tenantPosting) return scope(tenantPosting);
+  const oracleSite = oracleCandidateRoute(url)?.site;
+  if (siemensSoftwarePosting(url)) {
+    const company = "https://jobs.siemens.com";
+    return {
+      company,
+      queueScope: company,
+      host: page.host,
+      job: runJobKey(url),
+    };
+  }
   const phenom = phenomApplication(url);
   if (phenom || radancyPosting(url)) {
     const company = "disneycareers.com";
@@ -93,11 +185,7 @@ function scope(url) {
         : runJobKey(url),
     };
   }
-  if (
-    page.origin === "https://intuit.avature.net" ||
-    avatureCareerPosting(url) ||
-    avatureFolderPage(url)
-  ) {
+  if (avaturePage(url) || avatureCareerPosting(url)) {
     const site = receiptScope(url);
     return {
       queueScope: site,
@@ -106,7 +194,7 @@ function scope(url) {
       job: JobsJobMatch.key(receiptPosting(url)?.jobUrl) || "",
     };
   }
-  const ukg = ultiproPosting(url);
+  const ukg = ultiproRegistrationPosting(page) || ultiproPosting(url);
   const lever =
     leverReceiptJobUrl(url) || leverReceiptJobUrl(url, "already-received");
   let key = runJobKey(ukg || lever || url);
@@ -117,7 +205,10 @@ function scope(url) {
   const dayforceTenant =
     /(^|\.)dayforcehcm\.com$/.test(page.hostname) &&
     page.pathname.match(/^\/[^/]+\/([^/]+)\/candidateportal(?:\/|$)/)?.[1];
-  const account = signInScope(url);
+  const account = signInScope(ukg || url);
+  const sapReq =
+    account?.startsWith("successfactors:") &&
+    page.searchParams.get("career_job_req_id");
   const company = key && JobsJobMatch.companyFromKey(key);
   const kind = key && JSON.parse(key)[1];
   const hasJob =
@@ -131,6 +222,8 @@ function scope(url) {
         ? account
         : (key && JobsJobMatch.companyFromKey(key)) ||
           (dayforceTenant ? "dayforce:" + dayforceTenant : page.host),
+    ...(oracleSite ? { oracleSite } : {}),
+    ...(sapReq && /^\d+$/.test(sapReq) ? { sapReq } : {}),
     job: doverPosting(url) || (key && hasJob ? key : ""),
     company:
       (account && account !== "dayforce" ? account : "") ||
@@ -153,6 +246,14 @@ const posting = (url) =>
 // to the first employer it reaches.
 function sameApplication(record, current) {
   if (!record.state) return true;
+  if (
+    record.oracleSite &&
+    current.oracleSite &&
+    record.oracleSite !== current.oracleSite
+  )
+    return false;
+  if (record.sapReq && current.sapReq && record.sapReq !== current.sapReq)
+    return false;
   if (current.job?.startsWith("dover:posting:") && record.job === current.job)
     return true;
   // Jobs on older UKG pages can return to a tenantless URL on their own board.
@@ -162,15 +263,29 @@ function sameApplication(record, current) {
     [record.company, current.company].includes(current.host)
   )
     return true;
-  return record.company && current.company
-    ? record.company === current.company
-    : record.host === current.host ||
-        (!!accountSite(record.host) &&
-          accountSite(record.host) === accountSite(current.host));
+  if (record.company && current.company)
+    return record.company === current.company;
+  // The top page and its form can use different aliases of the same ATS.
+  // Compare their canonical posting keys before falling back to raw hosts.
+  if (record.job && record.job === current.job) return true;
+  return (
+    record.host === current.host ||
+    (!!accountSite(record.host) &&
+      accountSite(record.host) === accountSite(current.host))
+  );
 }
 
 // Only a verified Apply link can carry the run into a different job identity.
 function linkedFormScope(source, target) {
+  if (typeof target === "object") {
+    if (
+      siemensSoftwareLink(source, target.href) &&
+      typeof target.requisition === "string" &&
+      /^\d+$/.test(target.requisition)
+    )
+      return { siemensReq: target.requisition };
+    throw Error("申请入口与岗位不匹配");
+  }
   if (radancyPosting(source) && phenomApplication(target)?.step === "apply")
     return scope(target);
   if (icimsCareerApplyLink(source, target)) return scope(target);
@@ -203,8 +318,31 @@ function differentJob(record, job) {
   const previous = normalizedRunJob(record);
   if (previous === job) return false;
   if (!previous.startsWith('["') || !job.startsWith('["')) return true;
-  const [host, kind, path] = JSON.parse(previous);
-  const [nextHost, nextKind, nextPath] = JSON.parse(job);
+  const before = JSON.parse(previous);
+  const after = JSON.parse(job);
+  const [host, kind, path] = before;
+  const [nextHost, nextKind, nextPath] = after;
+  if (
+    kind === nextKind &&
+    kind === "tiktok" &&
+    accountSite(host) === "tiktok" &&
+    accountSite(nextHost) === "tiktok"
+  )
+    return path !== nextPath;
+  if (kind === nextKind && kind === "workday") {
+    const alias = ([domain, , ...parts]) => {
+      const match = domain.match(
+        /^(?:([^.]+)\.)?(wd\d+)\.myworkday(jobs|site)\.com$/,
+      );
+      if (!match || !!match[1] !== (match[3] === "jobs")) return null;
+      const tenant = match[1] || parts.shift();
+      return tenant && parts.length === 1
+        ? JSON.stringify([match[2], tenant.toLowerCase(), parts[0]])
+        : null;
+    };
+    const identity = alias(before);
+    if (identity && identity === alias(after)) return false;
+  }
   return !(
     kind === "path" &&
     nextKind === "path" &&
@@ -219,6 +357,22 @@ function normalizedRunJob(record) {
   if (kind === "path" && path?.endsWith("/apply/manualApplication"))
     return JobsJobMatch.key(`https://${host}${path}`);
   return record.job;
+}
+
+function launchKey(record) {
+  return normalizedRunJob(record) || JobsJobMatch.key(record.launchUrl);
+}
+
+function verifiedTransition(record, url, keys) {
+  const previous = record.fromJobs && launchKey(record);
+  const current = JobsJobMatch.key(url);
+  return (
+    !!previous &&
+    !!current &&
+    Array.isArray(keys) &&
+    keys.includes(previous) &&
+    keys.includes(current)
+  );
 }
 
 // Older direct Apply claims contain the exact URL key but no posting ID.
@@ -242,7 +396,42 @@ function restorePostingClaim(record) {
     // Leave an unrecognized legacy claim intact.
   }
 }
-/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"|"continue-entry"} action @param {string} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] @param {boolean} [measureEntry] */
+// A tab update can arrive before the destination document reports its
+// referrer. A pending transition must neither erase nor activate the run.
+function accountTransition(record, url, current) {
+  if (!record?.state || record.state === "finished") return "";
+  const page = new URL(url);
+  if (page.protocol !== "https:" || page.port || page.username || page.password)
+    return "";
+  if (
+    page.host === "login.icims.com" &&
+    /^\/u\/(?:login(?:\/(?:identifier|password))?|mfa-webauthn-platform-enrollment)\/?$/.test(
+      page.pathname,
+    ) &&
+    /^[^.]+\.icims\.com$/.test(record.host) &&
+    record.host !== page.host &&
+    record.job?.startsWith('["') &&
+    JSON.parse(record.job)[1] === "icims"
+  )
+    return "icims";
+  const attempt = record.postingAttempt;
+  if (
+    !attempt ||
+    attempt.answered === "form" ||
+    record.company?.startsWith("successfactors:") ||
+    page.searchParams.getAll("career_job_req_id").length > 1 ||
+    (page.searchParams.has("career_job_req_id") && !current.sapReq) ||
+    !current.company?.startsWith("successfactors:") ||
+    !/^\/careers?\/?$/.test(page.pathname) ||
+    page.searchParams.getAll("company").length !== 1 ||
+    !page.searchParams.get("company")?.trim()
+  )
+    return "";
+  const age = Date.now() - attempt.at;
+  return age >= 0 && age < 60000 ? "successfactors" : "";
+}
+
+/** @param {number} tabId @param {string} url @param {"read"|"start"|"pause"|"resume"|"enter"|"continue-entry"} action @param {string | {href:string, requisition:string}} [entryTarget] @param {{origin?:string, digest?:string}} [referrer] @param {boolean} [measureEntry] @param {boolean} [retryPosting] */
 export async function applicationRun(
   tabId,
   url,
@@ -250,11 +439,29 @@ export async function applicationRun(
   entryTarget,
   referrer,
   measureEntry = false,
+  retryPosting = false,
 ) {
   await opening.get(tabId);
-  return serialize("applications", () =>
-    changeApplication(tabId, url, action, entryTarget, referrer, measureEntry),
-  );
+  const read = (keys = undefined) =>
+    serialize("applications", () =>
+      changeApplication(
+        tabId,
+        url,
+        action,
+        entryTarget,
+        referrer,
+        measureEntry,
+        retryPosting,
+        keys,
+      ),
+    );
+  const result = await read();
+  if (!result.verifyPosting) return result;
+  // A cross-entry read must not hold up application state in other tabs.
+  const match = await JobsRequests.resolveJob(url).catch(() => null);
+  if ((await chrome.tabs.get(tabId).catch(() => null))?.url !== url)
+    return { state: "", fromJobs: false, entered: false };
+  return read(match?.identity_job_keys || []);
 }
 async function changeApplication(
   tabId,
@@ -263,6 +470,8 @@ async function changeApplication(
   entryTarget,
   referrer,
   measureEntry,
+  retryPosting,
+  verifiedKeys,
 ) {
   const key = storageKey(tabId);
   const stored = /** @type {ApplicationRecord | undefined} */ (
@@ -289,14 +498,73 @@ async function changeApplication(
     return { state: "", fromJobs: false, entered: false };
   }
   const current = scope(continued || entryOrigin ? ukg.source : url);
+  // Jobsyn redirects to a locale chosen by the portal. Consume the link
+  // only on the matching JobDetail, before comparing the two URL keys.
+  if (stored?.siemensReq) {
+    const folder = avatureFolderPage(url);
+    if (
+      folder?.step === "detail" &&
+      folder.id === stored.siemensReq &&
+      stored.company === current.company
+    ) {
+      Object.assign(stored, current);
+      delete stored.siemensReq;
+    }
+  }
   restorePostingClaim(stored);
+  const transition = accountTransition(stored, url, current);
+  if (transition) {
+    const hostedLogin =
+      transition === "icims" &&
+      stored.icimsLogin &&
+      (!referrer || referrer.origin === "https://login.icims.com");
+    if (!hostedLogin && action === "read" && !referrer)
+      return { state: "", fromJobs: false, entered: false };
+    if (
+      hostedLogin ||
+      (action === "read" && referrer?.origin === "https://" + stored.host)
+    ) {
+      if (transition === "icims") {
+        // The shared login has no employer or job. Keep the original portal
+        // identity so the return trip must match both.
+        stored.icimsLogin = true;
+        Object.assign(current, {
+          host: stored.host,
+          company: stored.company,
+          job: stored.job,
+        });
+      } else {
+        // Public posting numbers and SAP requisition IDs are different.
+        // Consume this handoff once and queue under the destination tenant.
+        Object.assign(stored, {
+          host: current.host,
+          company: current.company,
+          queueScope: current.queueScope,
+        });
+        stored.postingAttempt.answered = "form";
+      }
+    }
+  } else if (stored) delete stored.icimsLogin;
   const newJob = differentJob(stored, current.job);
-  let record =
+  const same =
     stored &&
     !newJob &&
-    (sameApplication(stored, current) || stored.entered === posting(url))
-      ? stored
-      : null;
+    (sameApplication(stored, current) || stored.entered === posting(url));
+  let record = same ? stored : null;
+  if (
+    !record &&
+    stored?.fromJobs &&
+    action === "read" &&
+    launchKey(stored) &&
+    JobsJobMatch.key(url)
+  ) {
+    if (verifiedKeys === undefined) return { verifyPosting: true };
+    if (verifiedTransition(stored, url, verifiedKeys)) {
+      record = Object.assign(stored, current);
+      if (record.state === "finished")
+        await applicationStorage.set({ [key]: record });
+    }
+  }
   if (stored && !record) {
     await applicationStorage.remove(key);
     await companyApplication(tabId, "", "release");
@@ -327,12 +595,15 @@ async function changeApplication(
     current.job === record.job &&
     record.state === "started";
   if (record?.state && record.state !== "finished") {
+    if (record.postingAttempt && measureEntry && action === "read")
+      record.postingAttempt.answered = "form";
     if (measured || action === "pause" || age >= 10000 || age < 0)
       delete record.entry;
     record = {
       ...record,
       id: record.id || crypto.randomUUID(),
       job: normalizedRunJob(record) || current.job,
+      ...(current.sapReq ? { sapReq: current.sapReq } : {}),
       queueScope: dover
         ? current.queueScope
         : record.queueScope || current.queueScope,
@@ -347,14 +618,17 @@ async function changeApplication(
     }
     await applicationStorage.set({ [key]: record });
   }
-  const queue = (resume = false) =>
-    record.queueScope
+  const queue = (resume = false) => {
+    if (dover && !record.queueScope && record.state === "started")
+      resolveDoverCompany(tabId, record);
+    return record.queueScope
       ? companyApplication(tabId, record.queueScope, "claim", {
           paused: record.state === "paused",
           application: record.id,
           resume,
         })
       : { state: record.state === "paused" ? "paused" : "queued" };
+  };
   if (action === "read") {
     const state =
       record?.state && record.state !== "finished"
@@ -364,6 +638,9 @@ async function changeApplication(
       state,
       ...(measured && state === "started" ? { entryAt: entry.at } : {}),
       ...(record?.id ? { id: record.id } : {}),
+      ...(dover && record?.doverCompany
+        ? { doverCompany: record.doverCompany }
+        : {}),
       fromJobs: !!record?.fromJobs,
       entered: !!record?.entered && record.entered === posting(url),
       ...(continued && record?.ukg ? { accountSource: ukg.source } : {}),
@@ -374,11 +651,28 @@ async function changeApplication(
       throw Error("申请尚未开始");
     const claim = action === "enter" ? "entered" : "continuedEntry";
     const job = posting(url);
-    if (record[claim] === job) return { ok: false };
+    const repeated = record[claim] === job;
+    const retryable =
+      retryPosting &&
+      measureEntry &&
+      action === "enter" &&
+      successFactorsPosting.test(url);
+    // Serialize retries with ordinary claims. An older build may have saved
+    // only the claim, before pressing even the menu toggle.
+    const previous = repeated ? record.postingAttempt : undefined;
+    const count = repeated ? (previous?.count ?? 1) : 0;
+    if (previous?.answered && retryable)
+      return { ok: false, answered: previous.answered };
+    if (repeated && (!retryable || count >= 3)) return { ok: false };
+    const now = Date.now();
+    if (previous && now - previous.at < 10000 && now >= previous.at)
+      return { ok: false, waitMs: 10000 - (now - previous.at) };
+    const attempt = retryable ? { count: count + 1, at: now } : undefined;
     await applicationStorage.set({
       [key]: {
         ...record,
         [claim]: job,
+        ...(attempt ? { postingAttempt: attempt } : {}),
         ...(measureEntry && action === "enter" && current.job
           ? { entry: { id: record.id, at: Date.now() } }
           : {}),
@@ -387,7 +681,7 @@ async function changeApplication(
           : {}),
       },
     });
-    return { ok: true };
+    return attempt ? { ok: true, canRetry: attempt.count < 3 } : { ok: true };
   }
   const state = states[action];
   if (!state) throw Error("Unknown application action");
@@ -397,15 +691,18 @@ async function changeApplication(
     action === "resume" &&
     record?.state === "paused" &&
     record.entered === posting(url) &&
-    (successFactorsPostingKey(url) ||
+    (record.postingAttempt ||
+      successFactorsPostingKey(url) ||
       (avatureCareerPosting(url) &&
         new URL(url).hostname.endsWith(".avature.net")))
   ) {
+    delete record.postingAttempt;
     delete record.entered;
     delete record.entry;
   }
   if (record?.state === "finished") {
     delete record.entry;
+    delete record.postingAttempt;
     delete record.entered;
     delete record.continuedEntry;
   }
@@ -426,7 +723,8 @@ async function changeApplication(
   return queue(action !== "pause");
 }
 
-const jobsLaunch = () => ({
+const jobsLaunch = (url) => ({
+  launchUrl: launchPosting(url),
   state: "",
   company: "",
   host: "",
@@ -441,7 +739,8 @@ export function openJobsTab(windowId, url) {
   return serialize("applications", async () => {
     const tab = await chrome.tabs.create({ windowId, active: false, url });
     if (tab.id === undefined) throw Error("未能打开岗位");
-    await applicationStorage.set({ [storageKey(tab.id)]: jobsLaunch() });
+    await applicationStorage.set({ [storageKey(tab.id)]: jobsLaunch(url) });
+    return tab.id;
   });
 }
 
@@ -450,7 +749,6 @@ export function openJobsTab(windowId, url) {
 async function opened(tab) {
   if (tab.id === undefined || tab.openerTabId === undefined) return;
   const parentKey = storageKey(tab.openerTabId);
-  await pending.get("applications")?.catch(() => {});
   const [opener, saved] = await Promise.all([
     chrome.tabs.get(tab.openerTabId).catch(() => null),
     applicationStorage.get(parentKey),
@@ -465,8 +763,12 @@ async function opened(tab) {
       return false;
     }
   })();
+  if (!website && parent?.postingAttempt && parent.state === "started") {
+    parent.postingAttempt.answered = "tab";
+    await applicationStorage.set({ [parentKey]: parent });
+  }
   const record = website
-    ? jobsLaunch()
+    ? jobsLaunch(tab.pendingUrl || tab.url)
     : parent?.state && parent.state !== "finished"
       ? { ...parent, at: Date.now() }
       : null;
@@ -525,7 +827,12 @@ export async function clearSignInAttempts(storage = applicationStorage) {
 
 // A replay may arrive after the run was stored but before the queue was
 // released. Return the same identity and complete both writes in order.
-export async function settleApplication(tabId, url, expectedId = "") {
+export async function settleApplication(
+  tabId,
+  url,
+  expectedId = "",
+  verifiedKeys = undefined,
+) {
   await opening.get(tabId);
   return serialize("applications", async () => {
     const key = storageKey(tabId);
@@ -534,15 +841,21 @@ export async function settleApplication(tabId, url, expectedId = "") {
     );
     if (!record || (expectedId && record.id !== expectedId)) return null;
     const current = scope(url);
-    if (!sameApplication(record, current) || differentJob(record, current.job))
+    const matches =
+      sameApplication(record, current) && !differentJob(record, current.job);
+    if (
+      !matches &&
+      (!verifiedTransition(record, url, verifiedKeys) ||
+        (await chrome.tabs.get(tabId).catch(() => null))?.url !== url)
+    )
       return null;
     const changed = record.state !== "finished";
     const id = record.id || crypto.randomUUID();
-    if (changed || !record.id)
+    if (changed || !record.id || !matches)
       await applicationStorage.set({
         [key]: {
           ...record,
-          ...(!record.state ? current : {}),
+          ...(!record.state || !matches ? current : {}),
           id,
           state: "finished",
         },
@@ -560,8 +873,13 @@ export async function finishApplication(tabId, url) {
 // another requisition variant). Nothing on this page can lead to a valid
 // submission, so end the application before it signs in or fills; its frames
 // restart at the run gate and show the earlier outcome.
-export async function endConfirmedApplication(tabId, url) {
-  if (!(await finishApplication(tabId, url))) return false;
+export async function endConfirmedApplication(
+  tabId,
+  url,
+  verifiedKeys = undefined,
+) {
+  if (!(await settleApplication(tabId, url, "", verifiedKeys))?.changed)
+    return false;
   await chrome.tabs
     .sendMessage(tabId, {
       type: "jobs:application-run-changed",
@@ -596,7 +914,7 @@ export function initializeApplicationRuns() {
   );
   void serialize("applications", pruneApplicationStorage).catch(() => {});
   chrome.tabs.onCreated.addListener((tab) => {
-    const task = opened(tab).catch(() => {});
+    const task = serialize("applications", () => opened(tab)).catch(() => {});
     opening.set(tab.id, task);
     void task.then(() => {
       if (opening.get(tab.id) === task) opening.delete(tab.id);

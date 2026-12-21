@@ -7,6 +7,17 @@ import { matchesAnswerRequest } from "./answer-proof.js";
 import { optionalBlank } from "./completion-issues.js";
 import { stableStringify } from "./stable-value.js";
 
+export async function requestAccountConsent(field) {
+  const [answer] = await requestAnswerBatch({
+    type: "jobs:account-consents",
+    fields: [field],
+  }).catch((error) => {
+    if (error.answerFailure === "context_changed") throw error;
+    return [];
+  });
+  return answer;
+}
+
 // Only the declared checkbox goes to the ordinary answer service. Account
 // inputs, their values, and the surrounding account form are never serialized.
 export async function fillAccountConsent(node, canProceed) {
@@ -45,13 +56,7 @@ export async function fillAccountConsent(node, canProceed) {
   const live = () => canProceed() && node.isConnected && !edited;
   try {
     if (!live()) return;
-    const [answer] = await requestAnswerBatch({
-      type: "jobs:account-consents",
-      fields: [field],
-    }).catch((error) => {
-      if (error.answerFailure === "context_changed") throw error;
-      return [];
-    });
+    const answer = await requestAccountConsent(field);
     if (!live()) return;
     const current = reader.scan().find((item) => item.node === node);
     if (!current || current.public.filled) return;

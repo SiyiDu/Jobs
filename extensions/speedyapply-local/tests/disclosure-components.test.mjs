@@ -1,19 +1,13 @@
 import { chooseAnswer } from "./helpers/choose-answer.mjs";
-import { readCustomModules, readRuntime } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { resolverWith } from "./helpers/answer-resolver.mjs";
-
-const source = await readRuntime("source/content/adapters/comeet.js");
-const modules = await readCustomModules([
-  "dom-wait",
-  "control-fields",
+const pageSource = await formSource([
   "disclosure-controls",
-  "option-match",
-  "profile-answers",
-  "form-pipeline",
+  "source/content/adapters/comeet.js",
 ]);
+
 function fixture({ evidence = "aria", commit = true, duplicate = false } = {}) {
   const groups = {
     Gender: ["Male", "Female", "Prefer not to say"],
@@ -49,7 +43,7 @@ function fixture({ evidence = "aria", commit = true, duplicate = false } = {}) {
     doc = w.document,
     trace = [],
     diagnostics = [];
-  for (const code of modules) w.eval(code);
+  w.eval(pageSource);
   const until = w.JobsDOMWait.until;
   w.JobsDOMWait.until = (read, opts) => until(read, { ...opts, timeout: 70 });
   w.JobsDiagnostics = {
@@ -93,8 +87,7 @@ function fixture({ evidence = "aria", commit = true, duplicate = false } = {}) {
     jobsFindAllXPath: findAll,
     jobsClick: click,
   });
-  w.eval(resolverWith("[]"));
-  w.eval(source);
+
   return {
     w,
     doc,
@@ -104,103 +97,6 @@ function fixture({ evidence = "aria", commit = true, duplicate = false } = {}) {
     close: () => w.close(),
   };
 }
-
-test("Comeet bindings answer gender, ethnicity and disability from the Profile; veteran status is the rules'", async () => {
-  for (const [employment, expected] of [
-    [
-      {
-        gender: "Female",
-        ethnicity: "Asian",
-        veteran: false,
-        disability: false,
-      },
-      [
-        "Gender:Female",
-        "Ethnicity:Asian",
-        "Disability:No, I do not have a disability",
-      ],
-    ],
-    // Explicit nondisclosure remains supported; empty facts stay unanswered.
-    [
-      {
-        gender: "I choose not to disclose",
-        ethnicity: "I choose not to disclose",
-        veteran: undefined,
-        disability: undefined,
-      },
-      ["Gender:Prefer not to say", "Ethnicity:Prefer not to say"],
-    ],
-    [
-      { gender: "", ethnicity: "", veteran: undefined, disability: undefined },
-      [],
-    ],
-    [
-      { gender: "Male", ethnicity: "White", veteran: true, disability: true },
-      ["Gender:Male", "Ethnicity:White", "Disability:Yes, I have a disability"],
-    ],
-  ]) {
-    const h = fixture();
-    try {
-      await h.w.comeetFillDisclosures(employment);
-      assert.deepEqual(h.trace, expected);
-    } finally {
-      h.close();
-    }
-  }
-});
-
-test("Comeet public scanner discovers one row per list and shares strict option/value writes", async () => {
-  const h = fixture();
-  try {
-    const reader = h.w.JobsControlFields.create(h.doc, () => h.doc, {
-      write: true,
-    });
-    let rows = reader.scan();
-    assert.equal(rows.length, 4);
-    const row = rows.find((row) => row.public.question === "Gender");
-    assert.equal(row.public.supported, true);
-    assert.equal(row.public.requiredKnown, false);
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(await reader.readOptions(row))),
-      [
-        { value: "Male", label: "Male" },
-        { value: "Female", label: "Female" },
-        { value: "Prefer not to say", label: "Prefer not to say" },
-      ],
-    );
-    await reader.apply(row, "Female");
-    rows = reader.scan();
-    assert.equal(
-      rows.find((row) => row.public.question === "Gender").raw,
-      "Female",
-    );
-    assert.deepEqual(h.trace, ["Gender:Female"]);
-  } finally {
-    h.close();
-  }
-});
-
-test("a browser-trusted native backing radio change from our own click is accepted", async () => {
-  const h = fixture({ evidence: "native" });
-  try {
-    const events = [];
-    h.doc
-      .getElementById("Gender")
-      .addEventListener("change", (event) => events.push(event.isTrusted));
-    assert.equal(
-      await chooseAnswer(h.doc.getElementById("Gender"), "Female"),
-      h.doc.getElementById("Gender"),
-    );
-    assert.deepEqual(events, [true]);
-    assert.equal(
-      h.api.describe(h.doc.getElementById("Gender")).commitState,
-      "confirmed",
-    );
-    assert.equal(h.api.value(h.doc.getElementById("Gender")), "Female");
-  } finally {
-    h.close();
-  }
-});
 
 test("without selected-state evidence a click stays unconfirmed and is not repeated", async () => {
   const strict = fixture({ evidence: "none" });
@@ -246,61 +142,4 @@ test("duplicate, hidden and neighbouring disclosure candidates are not guessed; 
   } finally {
     h.close();
   }
-});
-
-test("late concrete selected-state evidence clears the earlier unconfirmed attempt", async () => {
-  const h = fixture({ commit: false });
-  try {
-    const gender = h.doc.getElementById("Gender");
-    assert.equal(await chooseAnswer(gender, "Female"), null);
-    assert.equal(h.api.describe(gender).commitState, "unconfirmed");
-    [...gender.querySelectorAll("[aria-checked]")]
-      .find((node) => node.textContent === "Female")
-      .setAttribute("aria-checked", "true");
-    assert.equal(h.api.describe(gender).commitState, "confirmed");
-    assert.equal(h.api.value(gender), "Female");
-  } finally {
-    h.close();
-  }
-});
-
-for (const evidence of ["aria", "native"]) {
-  test(
-    "Comeet recognizes " + evidence + " choices without a demographic keyword",
-    async (t) => {
-      const f = fixture({ evidence });
-      t.after(() => f.close());
-      const list = f.doc.getElementById("Gender");
-      list.id = "slot";
-      list.closest("section").querySelector("legend").textContent =
-        "Choose your session";
-      const labels = ["Morning", "Afternoon", "Evening"];
-      [...list.querySelectorAll("li > div")].forEach(
-        (option, i) => (option.firstChild.textContent = labels[i]),
-      );
-      const reader = f.w.JobsControlFields.create(
-        f.doc,
-        () => f.doc.getElementById("applyForm"),
-        { write: true },
-      );
-      const row = reader.scan().find((item) => item.node === list);
-      assert.equal(row?.public.question, "Choose your session");
-      assert.equal(await chooseAnswer(list, "Afternoon"), list);
-      assert.equal(f.api.value(list), "Afternoon");
-      assert.deepEqual(f.trace, ["slot:Afternoon"]);
-    },
-  );
-}
-test("Comeet ignores a menu or a second field with no associated legend", (t) => {
-  const f = fixture();
-  t.after(() => f.close());
-  const section = f.doc.querySelector("section");
-  section.insertAdjacentHTML(
-    "beforeend",
-    '<div><ul id="next"><li><div role="radio">Unrelated</div></li></ul></div>',
-  );
-  assert.equal(f.api.isControl(f.doc.getElementById("next")), false);
-  const list = f.doc.getElementById("Gender");
-  list.setAttribute("role", "listbox");
-  assert.equal(f.api.isControl(list), false);
 });

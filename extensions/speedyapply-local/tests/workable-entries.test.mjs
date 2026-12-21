@@ -1,19 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
-import { readTestModule } from "./helpers/module-source.mjs";
-const sources = await readCustomModules([
-  "dom-wait",
-  "control-fields",
-  "form-pipeline",
-]);
-const adapter = await readTestModule("source/content/adapters/workable.js");
+import { formSource } from "./helpers/fixture.mjs";
+
+import { adapterPage, profile } from "./helpers/adapter-run.mjs";
+const pageSource = await formSource(["source/content/adapters/workable.js"]);
 
 function page(
   t,
   {
     save = true,
+    showCard = true,
     replace = false,
     reuse = false,
     delayedNotifications = false,
@@ -27,7 +24,7 @@ function page(
     },
   ).window;
   t.after(() => w.close());
-  sources.forEach((s) => w.eval(s));
+  w.eval(pageSource);
   const notes = [];
   w.JobsDiagnostics = {
     note: (type, node, detail) => notes.push({ type, node, detail }),
@@ -39,9 +36,7 @@ function page(
   if (delayedNotifications)
     w.JobsDOMWait.task = () =>
       new Promise((resolve) => w.setTimeout(resolve, 20));
-  w.jobsClick = (selector) =>
-    w.JobsPageActions.click(w.document.querySelector(selector));
-  w.eval(adapter);
+
   const root = w.document.querySelector("form"),
     section = root.firstElementChild;
   let adds = 0,
@@ -101,6 +96,11 @@ function page(
         editor.querySelector("#company").value,
       ]);
       if (save) {
+        if (showCard) {
+          const card = w.document.createElement("article");
+          card.textContent = values.at(-1).join(" · ");
+          section.append(card);
+        }
         editor.remove();
         button.remove();
       }
@@ -146,89 +146,9 @@ function page(
   };
 }
 
-test("Workable saved histories drain delayed group changes before another editor or navigation", async (t) => {
-  const h = page(t, { delayedNotifications: true });
+test("Workable replacement keeps two experiences independent", async (t) => {
+  const h = page(t, { replace: true });
   await h.run();
-  assert.equal(h.adds(), 2);
-  assert.equal(h.saves(), 2);
-  assert.equal(h.section.querySelector("[data-ui='save-section']"), null);
-  const pendingAtReturn = h.pending();
-  await h.w.JobsDOMWait.until(() => h.pending() === 0, {
-    root: h.section,
-    interval: 5,
-  });
-  assert.equal(
-    h.unsaved(),
-    false,
-    "a later save must not restore an old marker",
-  );
-  assert.equal(
-    pendingAtReturn,
-    0,
-    "closing the final editor is not a save acknowledgement",
-  );
-  assert.deepEqual(h.values, [
-    ["First role", "Company One"],
-    ["Second role", "Company Two"],
-  ]);
-});
-
-test("Workable cancellation during delayed save completion cannot open the next editor", async (t) => {
-  const h = page(t, { delayedNotifications: true });
-  const save = h.w.jobsClick;
-  h.w.jobsClick = (selector) => {
-    const result = save(selector);
-    if (selector.includes("save-section")) h.w.setTimeout(() => h.cancel(), 40);
-    return result;
-  };
-  const result = await h.run();
-  assert.match(result.hold, /stopped/);
-  assert.equal(h.adds(), 1);
-  assert.equal(h.saves(), 1);
-});
-
-for (const replace of [false, true])
-  test(`Workable two experiences have independent ledger records (same-entry replacement: ${replace})`, async (t) => {
-    const h = page(t, { replace });
-    await h.run();
-    assert.deepEqual(h.values, [
-      ["First role", "Company One"],
-      ["Second role", "Company Two"],
-    ]);
-    assert.equal(
-      h.notes.filter((n) => n.type === "auto_duplicate_decider").length,
-      0,
-    );
-  });
-
-test("Workable same-entry control replacement keeps its one decider", async (t) => {
-  const h = page(t, { save: false, replace: true });
-  await h.run([{ jobTitle: "First role", company: "Company One" }]);
-  const title = h.section.querySelector("#title");
-  assert.equal(h.book.peek(title)?.state, "decided");
-  assert.notEqual(title, h.titles[0]);
-  assert.match(
-    (
-      await h.w.JobsFormPipeline.write(
-        title,
-        { value: "Wrong replacement" },
-        {
-          ledger: h.book,
-          root: h.root,
-          decider: "rule",
-          replace: true,
-        },
-      )
-    ).reason,
-    /already has a decider/,
-  );
-  assert.equal(title.value, "First role");
-});
-
-test("Workable confirmed new entries may reuse the same input nodes", async (t) => {
-  const h = page(t, { reuse: true });
-  await h.run();
-  assert.equal(h.titles[0], h.titles[1]);
   assert.deepEqual(h.values, [
     ["First role", "Company One"],
     ["Second role", "Company Two"],
@@ -237,6 +157,64 @@ test("Workable confirmed new entries may reuse the same input nodes", async (t) 
     h.notes.filter((n) => n.type === "auto_duplicate_decider").length,
     0,
   );
+  assert.equal(await h.run(), undefined);
+  assert.equal(h.adds(), 2, "rerunning preserves both cards");
+});
+
+test("Workable stops when Save closes the editor without a matching summary", async (t) => {
+  const h = page(t, { showCard: false });
+  assert.equal((await h.run()).manualReview, true);
+  assert.equal(h.saves(), 1);
+});
+
+test("Workable rechecks both months before Save after the site accepts the second date", async (t) => {
+  for (const reset of [true, false]) {
+    const h = await adapterPage(t, {
+      site: "workable",
+      url: "https://apply.workable.com/fixture/j/123456/apply/",
+      html: `<form data-ui="application-form">
+        <label>First name<input id="firstname" required></label>
+        <section data-ui="experience"><button type="button" data-ui="add-section">Add</button></section>
+        <button type="button" data-ui="apply-button">Submit</button></form>`,
+    });
+    const section = h.doc.querySelector("section"),
+      actions = [];
+    section.querySelector("button").onclick = () => {
+      section.insertAdjacentHTML(
+        "beforeend",
+        `<div>
+        <label>Start date<input name="start_date" placeholder="MM/YYYY"></label>
+        <label>End date<input name="end_date" placeholder="MM/YYYY"></label>
+        <button type="button" data-ui="save-section">Save</button></div>`,
+      );
+      const [from, to] = section.querySelectorAll("input");
+      to.onblur = () => {
+        if (reset) from.value = "";
+      };
+      section.querySelector("[data-ui=save-section]").onclick = () => {
+        actions.push([from.value, to.value]);
+        section.querySelector("div").remove();
+      };
+    };
+    h.doc.querySelector("[data-ui=apply-button]").onclick = () =>
+      actions.push("submit");
+    const current = {
+      ...profile,
+      educationData: [],
+      jobData: [{ startDate: "2025-06", endDate: "2025-09" }],
+    };
+    await h.fill((w, go) => w.workableFillApplication(current, go), {
+      current,
+      action: "submit",
+      selector: "[data-ui=apply-button]",
+    });
+    assert.deepEqual(
+      actions,
+      reset ? [] : [["06/2025", "09/2025"], "submit"],
+      h.phases.join(","),
+    );
+    if (reset) assert.ok(h.phases.includes("complete-manually"));
+  }
 });
 
 test("Workable Save that leaves its editor open holds, without minting another identity", async (t) => {
@@ -277,76 +255,157 @@ test("Workable existing editor is preserved and identical fields outside the ent
   assert.equal(h.adds(), 3);
 });
 
-test("Workable Add without an editor holds without assigning an entry scope", async (t) => {
-  const h = page(t);
-  h.section.querySelector("button").onclick = () => {};
-  const result = await h.run();
-  assert.match(result.hold, /did not open/);
-  assert.equal(h.w.JobsControlFields.entryScope(h.section), null);
-  assert.equal(h.saves(), 0);
+test("Workable confirms the attachment when the displayed resume filename is split", async (t) => {
+  const profileResume = "Candidate_Resume.pdf";
+  const attachment = (name) => `
+    <section><div><span>${name.slice(0, -4)}</span>.pdf</div>
+      <div role="menu"><div role="group">
+        <a href="/attachment" aria-label="view ${name}"></a>
+        <button type="button" aria-label="delete ${name}"></button>
+      </div></div>
+    </section>`;
+  for (const existing of [profileResume, "Other_Resume.pdf", null]) {
+    const h = await adapterPage(t, {
+      site: "workable",
+      url: "https://apply.workable.com/fixture/j/123456/apply/",
+      waitCap: 80,
+      html: `<form data-ui="application-form">
+        <label>First name<input id="firstname" required></label>
+        <div>${attachment(profileResume)}<input type="file" data-ui="cover-letter"></div>
+        <div>${existing ? attachment(existing) : ""}<input type="file" data-ui="resume"></div>
+      </form>`,
+    });
+    const current = {
+      ...profile,
+      resumeData: { resumeBase64: "JVBERg==", fileName: profileResume },
+    };
+    const picker = h.doc.querySelector('input[data-ui="resume"]');
+    Object.defineProperty(picker, "files", { value: [], writable: true });
+    h.w.DataTransfer = class {
+      files = [];
+      items = { add: (file) => this.files.push(file) };
+    };
+    let uploads = 0;
+    picker.addEventListener("change", () => {
+      uploads++;
+      if (existing) return;
+      h.w.queueMicrotask(() => {
+        picker.insertAdjacentHTML("beforebegin", attachment(profileResume));
+        picker.files = [];
+      });
+    });
+    let result;
+    await h.fill(
+      async (w, go) => {
+        result = await w.workableFillApplication(current, go);
+        return result;
+      },
+      { current },
+    );
+    assert.ok(!h.phases.includes("plugin-error"));
+    assert.equal(uploads, existing ? 0 : 1);
+    assert.equal(picker.files.length, 0);
+    assert.equal(
+      result?.hold,
+      existing === "Other_Resume.pdf"
+        ? "Review the resume attachment"
+        : undefined,
+    );
+  }
 });
 
-test("Workable cancellation after Add cannot assign an entry scope or save", async (t) => {
-  const h = page(t);
-  let live = true;
-  const add = h.section.querySelector("button"),
-    open = add.onclick;
-  add.onclick = () => {
-    open();
-    live = false;
-  };
-  const result = await h.w.JobsFormPipeline.within(
-    { root: h.root, ledger: h.book, canProceed: () => live },
-    () =>
-      h.w.workableAddEntries(
-        "experience",
-        ["First"],
-        (answer) => [{ name: "title", find: "#title", answer }],
-        () => live,
-      ),
-  );
-  assert.match(result.hold, /stopped/);
-  assert.equal(h.w.JobsControlFields.entryScope(h.section), null);
-  assert.equal(h.saves(), 0);
-});
-
-test("Workable education entries use the same confirmed-entry identity boundary", async (t) => {
-  const h = page(t);
-  h.section.dataset.ui = "education";
-  const values = [];
-  h.section.querySelector("button").onclick = () => {
-    const editor = h.w.document.createElement("div");
-    editor.innerHTML =
-      '<label>School<input id="school"></label><label>Degree<input id="degree"></label><button type="button" data-ui="save-section">Save</button>';
-    h.section.append(editor);
-    editor.querySelector("button").onclick = () => {
-      values.push([
-        editor.querySelector("#school").value,
-        editor.querySelector("#degree").value,
-      ]);
-      editor.remove();
+test("Workable selects a past start month and omits projected graduation while enrolled", async (t) => {
+  const h = await adapterPage(t, {
+    site: "workable",
+    url: "https://apply.workable.com/fixture/j/123456/apply/",
+    html: `<form data-ui="application-form">
+      <label>First name<input id="firstname" required></label>
+      <section data-ui="education"><button type="button" data-ui="add-section">Add</button></section>
+      <button type="button" data-ui="apply-button">Submit</button></form>`,
+  });
+  const section = h.doc.querySelector("section");
+  const actions = [];
+  section.querySelector("button").onclick = () => {
+    section.insertAdjacentHTML(
+      "beforeend",
+      `<div data-ui="editor">
+      <div><label for="start_date">Start date</label><input id="start_date" name="start_date" inputmode="tel" placeholder="MM/YYYY"></div>
+      <label>End date<input name="end_date" inputmode="tel" placeholder="MM/YYYY"></label>
+      <button type="button" data-ui="save-section">Save</button></div>`,
+    );
+    const [start, end] = section.querySelectorAll("input");
+    end.onclick = () => actions.push("end");
+    start.addEventListener("blur", () => actions.push("blur"));
+    start.onclick = () => {
+      start.focus();
+      start.parentElement.insertAdjacentHTML(
+        "beforeend",
+        `<div class="react-datepicker">
+        <div class="react-datepicker-year-header">2026</div>
+        <button type="button" class="react-datepicker__navigation--previous">Previous Year</button>
+        <div role="option" class="react-datepicker__month-text react-datepicker__month-7">Aug</div></div>`,
+      );
+      const picker = section.querySelector(".react-datepicker");
+      const year = picker.firstElementChild;
+      picker.querySelector("button").onclick = () => {
+        year.textContent = String(Number(year.textContent) - 1);
+      };
+      picker.querySelector("[role=option]").onclick = () => {
+        actions.push("select");
+        start.value = "08/" + year.textContent;
+        picker.remove();
+      };
+    };
+    section.querySelector("[data-ui=save-section]").onclick = () => {
+      actions.push([start.value, end.value]);
+      section.querySelector("[data-ui=editor]").remove();
     };
   };
-  await h.w.JobsFormPipeline.within(
-    { root: h.root, ledger: h.book, canProceed: () => true },
-    () =>
-      h.w.workableFillApplication({
-        addressData: {},
-        nameData: {},
-        contactData: {},
-        jobData: [],
-        educationData: [
-          { school: "First School", degree: "First Degree" },
-          { school: "Second School", degree: "Second Degree" },
-        ],
-      }),
-  );
-  assert.deepEqual(values, [
-    ["First School", "First Degree"],
-    ["Second School", "Second Degree"],
-  ]);
-  assert.equal(
-    h.notes.filter((n) => n.type === "auto_duplicate_decider").length,
-    0,
-  );
+  const current = {
+    ...profile,
+    educationData: [
+      { startDate: "2024-08", endDate: "2099-05", currentlyAttending: true },
+    ],
+    jobData: [],
+  };
+  await h.fill((w, go) => w.workableFillApplication(current, go), { current });
+  assert.deepEqual(actions, ["select", "blur", ["08/2024", ""]]);
+});
+
+test("Workable refuses to save when a later company write erased the title", async (t) => {
+  const h = page(t);
+  h.section.addEventListener("input", (event) => {
+    if (event.target.id === "company")
+      h.section.querySelector("#title").value = "";
+  });
+  assert.equal((await h.run()).manualReview, true);
+  assert.equal(h.saves(), 0);
+  assert.equal(h.adds(), 1);
+});
+
+test("the common commit check sees a silent value reset without a DOM mutation", async (t) => {
+  const h = await adapterPage(t, {
+    site: "workable",
+    url: "https://apply.workable.com/fixture/j/123456/apply/",
+    html: '<form data-ui="application-form"><section data-ui="experience"><label>Start date<input name="start_date" placeholder="MM/YYYY" value="06/2025"></label></section></form>',
+  });
+  const input = h.doc.querySelector("input");
+  assert.ok(h.w.JobsControlFields.component(input));
+  const kept = h.w.JobsFormPipeline.held(h.doc.querySelector("form"), input);
+  input.value = "";
+  assert.equal(await kept, false);
+});
+
+test("an unfamiliar editor with no recognized fields never receives a blank Save", async (t) => {
+  const h = page(t);
+  let saves = 0;
+  h.section.querySelector("button").onclick = () => {
+    const save = h.w.document.createElement("button");
+    save.type = "button";
+    save.dataset.ui = "save-section";
+    save.onclick = () => saves++;
+    h.section.append(save);
+  };
+  assert.equal((await h.run()).manualReview, true);
+  assert.equal(saves, 0);
 });

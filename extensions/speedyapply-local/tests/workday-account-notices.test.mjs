@@ -1,77 +1,126 @@
+import { confirmedAnswer } from "./helpers/verified-answer.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   accountPage,
-  registration,
   login,
+  registration,
   until,
 } from "./helpers/account-flow.mjs";
-import { withFixtureClock } from "./helpers/fixture-clock.mjs";
 
 const verify =
   "Verify your account before you sign in or request a verification email.";
 const rejected =
   "You may have entered the wrong email address or password or your account might be locked.";
-const help = `<p>Still can't sign in? Be sure to check your spam folder, your account may need verification</p>
-  <button>Resend Account Verification</button>`;
 
-for (const [message, phase] of [
-  [verify, "account-verification"],
-  [rejected, "sign-in-denied"],
-]) {
-  test(`Workday answers on the same login form: ${phase}`, async (t) => {
-    const p = await accountPage(t, {
-      html: '<div id="notice"> </div>' + help + login,
-    });
-    await p.backend.act("submitted", { mode: "default" });
-    let clicks = 0;
-    p.doc.addEventListener("click", (event) => {
-      if (event.target !== p.select("click_filter")) return;
-      event.preventDefault();
-      clicks++;
-      p.w.setTimeout(() => {
-        p.doc.querySelector("#notice").firstChild.data = message;
-      }, 50);
-    });
-    await withFixtureClock(p.w, async () => {
-      await p.start();
-      await new Promise((resolve) => p.w.setTimeout(resolve, 35000));
-    });
-    assert.equal(p.phases.at(-1), phase);
-    assert.equal((await p.read()).flow.login, true);
-    assert(!p.notes.some((entry) => entry.type === "auto_wait_expired"));
-    assert.equal(clicks, 1);
-    assert(!p.messages.some((m) => m.automatic === "signup"));
+test("Workday checks plain signup consent mentioning password before registering once", async (t) => {
+  const p = await accountPage(t, {
+    html: registration.replace(
+      "</form>",
+      '<label><input type="checkbox" data-automation-id="createAccountCheckbox" aria-checked="false">I consent to give information and creation of the account with my email and password.</label></form>',
+    ),
   });
-}
-
-test("Workday registration followed by an email notice keeps the login attempt unused", async (t) => {
-  const p = await accountPage(t, { html: registration });
-  p.select("click_filter").onclick = (event) => {
-    event.preventDefault();
-    p.show(`<div role="alert">${verify}</div>` + help + login);
+  t.after(() => p.controller.abort());
+  const requests = [];
+  p.w.chrome.runtime.sendMessage = async (message) => {
+    if (message.type !== "jobs:account-consents") return p.send(message);
+    const [field] = message.fields;
+    requests.push(field);
+    const answer = confirmedAnswer(field, {
+      fieldId: field.fieldId,
+      value: true,
+      source: "ai",
+    });
+    return { data: { answers: [answer] } };
+  };
+  const presses = [];
+  p.select("click_filter").onclick = () => {
+    presses.push(p.select("createAccountCheckbox").checked);
+    p.show("<p>Check your email</p>");
   };
   await p.start();
-  await until(() => p.phases.includes("account-verification"));
-  assert.equal(p.select("password").value, "");
-  assert.equal((await p.read()).flow.login, false);
-  assert.equal((await p.read()).mode, "default");
-  let logins = 0;
-  p.select("click_filter").onclick = () => logins++;
-  p.doc.querySelector('[role="alert"]').remove();
-  await until(() => logins === 1);
+  await until(() => p.messages.some((m) => m.action === "pressed"));
+  assert.deepEqual(presses, [true]);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].question, /email and password/);
 });
 
-test("a hidden warning and resend help do not block login; a late visible warning corrects a timeout", async (t) => {
+test("Workday waits when a separate commitment is unresolved", async (t) => {
   const p = await accountPage(t, {
-    html: `<div hidden>${verify}</div>` + help + login,
+    html: registration.replace(
+      "</form>",
+      '<label><input type="checkbox" data-automation-id="createAccountCheckbox">I agree to create an account and pay a fee.</label></form>',
+    ),
   });
-  await p.backend.act("submitted", { mode: "default" });
-  await withFixtureClock(p.w, async () => {
-    await p.start();
-    await new Promise((resolve) => p.w.setTimeout(resolve, 35000));
-  });
-  assert.equal(p.phases.at(-1), "sign-in-attempted");
-  p.doc.querySelector("[hidden]").hidden = false;
-  await until(() => p.phases.at(-1) === "account-verification");
+  t.after(() => p.controller.abort());
+  await p.start();
+  const claimedRegistration = () =>
+    p.messages.some((m) => m.action === "claim" && m.automatic === "register");
+  await until(
+    () => p.phases.includes("review-registration-terms") || claimedRegistration(),
+  );
+  assert(p.phases.includes("review-registration-terms"));
+  assert.equal(claimedRegistration(), false);
+  assert.equal(p.select("createAccountCheckbox").checked, false);
 });
+
+test("Workday resumes exactly once on the same Sign In and unchanged verification notice", async (t) => {
+  const p = await accountPage(t, { html: '<p id="notice"></p>' + login });
+  await p.backend.act("submitted", { mode: "default" });
+  const warning = p.doc.querySelector("#notice");
+  let presses = 0;
+  p.select("click_filter").onclick = () => {
+    if (++presses === 1) warning.textContent = verify;
+  };
+  await p.start();
+  await until(() => p.phases.at(-1) === "account-verification");
+  await until(() => p.messages.some((m) => m.action === "pressed"));
+  p.w.dispatchEvent(new p.w.Event("jobs:account-recheck"));
+  assert.equal(presses, 1);
+  p.mailOpened();
+  await until(() => presses === 2);
+  assert.equal(warning.textContent, verify);
+  p.mailOpened();
+  warning.className = "repaint";
+  await until(
+    () => p.messages.filter((m) => m.action === "pressed").length === 2,
+  );
+  assert.equal(
+    p.messages.filter((m) => m.action === "claim" && m.automatic === "login")
+      .length,
+    2,
+  );
+  assert.equal(presses, 2);
+  assert((await p.read()).flow.loginAfterVerification);
+  assert(
+    !p.messages.some(
+      (m) => m.automatic === "signup" || m.automatic === "register",
+    ),
+  );
+  p.controller.abort();
+});
+
+for (const scenario of ["disabled", "own", "changed", "closed"]) {
+  test("Workday activation leaves login alone: " + scenario, async (t) => {
+    const p = await accountPage(t, {
+      html: '<p id="notice">' + verify + "</p>" + login,
+      autoNext: scenario !== "disabled",
+    });
+    await p.backend.act("submitted", {
+      mode: scenario === "own" ? "own" : "default",
+    });
+    let presses = 0;
+    p.select("click_filter").onclick = () => presses++;
+    await p.start();
+    await until(() => p.phases.at(-1) === "account-verification");
+    if (scenario === "changed")
+      p.doc.querySelector("#notice").textContent = rejected;
+    if (scenario === "closed") p.controller.abort();
+    p.mailOpened();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(presses, 0);
+    assert.equal(p.select("password").value, "");
+    assert(!p.messages.some((m) => m.action === "claim"));
+    p.controller.abort();
+  });
+}

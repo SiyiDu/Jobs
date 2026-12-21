@@ -1,6 +1,7 @@
 import { autoCloseApplication } from "../src/custom/auto-close-background.js";
 import { embeddedPosting } from "../src/custom/embedded-posting.js";
 import { applicationSender } from "../src/custom/application-sender.js";
+import { signInPlatform } from "../src/custom/sign-in-scope.js";
 import { avatureAccountPage } from "../src/custom/avature-site.js";
 import { icimsFormJobUrl } from "../src/custom/public-job-url.js";
 import { icimsIformStep } from "../src/custom/icims-progress.js";
@@ -20,12 +21,14 @@ import {
   recordSubmittedNotice,
 } from "./applied-status-background.js";
 import {
+  submitAttemptKey,
   forgetSubmitAttempt,
   readSubmitAttempt,
   submitAttemptMatchesPage,
   sameSubmitAttempt,
+  workdaySubmitDocument,
 } from "../src/custom/tab-submissions.js";
-import { canReadAccount } from "./account-access.js";
+import { canReadAccount, canReadAccountEmail } from "./account-access.js";
 import {
   ultiproHostedOrigin,
   ultiproHostedStep,
@@ -113,17 +116,23 @@ export async function handle(message, sender) {
         },
         sender,
       );
+    const activeTop =
+      sender.frameId === 0 &&
+      !!sender.documentId &&
+      sender.url === page.url &&
+      (!sender.documentLifecycle || sender.documentLifecycle === "active");
     const result = await applicationRun(
       id,
       page.url,
       message.action,
       message.entryTarget,
-      undefined,
-      (message.action === "enter" || message.form === true) &&
-        sender.frameId === 0 &&
-        !!sender.documentId &&
-        sender.url === page.url &&
-        (!sender.documentLifecycle || sender.documentLifecycle === "active"),
+      message.action === "read" &&
+        activeTop &&
+        typeof message.entryOrigin === "string"
+        ? { origin: message.entryOrigin }
+        : undefined,
+      (message.action === "enter" || message.form === true) && activeTop,
+      message.retryPosting === true,
     );
     return result;
   }
@@ -135,6 +144,16 @@ export async function handle(message, sender) {
     return recordAppliedStatus(message, sender, {
       queueOnly: !!(await autoCloseApplication(id, message.url)),
     });
+  if (message.type === "jobs:receipt-window" && sender.frameId === 0) {
+    const attempt = await readSubmitAttempt(id);
+    return {
+      key: submitAttemptKey(id),
+      attempt:
+        attempt?.id && !attempt.confirmed
+          ? { at: attempt.at, id: attempt.id }
+          : null,
+    };
+  }
   if (message.type === "jobs:submitted-notice-observed")
     return recordSubmittedNotice(message, sender);
   if (message.type === "jobs:job-title-observed")
@@ -154,29 +173,29 @@ export async function handle(message, sender) {
         : null;
     const hostedSource = run?.accountSource || "";
     let accountAllowed = canReadAccount(sender, hostedSource);
+    const emailOnlyAllowed = canReadAccountEmail(sender);
     const stored = await chrome.storage.local.get([
       "settings",
-      ...(accountAllowed ? ["autofillAccount"] : []),
+      ...(accountAllowed || emailOnlyAllowed ? ["autofillAccount"] : []),
       "autofillEnabled",
     ]);
     const data =
       /** @type {{settings?:{autofillSettings?:{autoStart?:boolean,autoClickNextPage?:boolean,autoSubmit?:boolean}},autofillAccount?:{accountEmail?:string,accountPassword?:string,useProfileEmail?:boolean},autofillEnabled?:boolean}} */ (
         stored
       );
-    const account = {
-      accountEmail: "",
-      accountPassword: "",
-      useProfileEmail: false,
-      ...(accountAllowed ? data.autofillAccount : {}),
-    };
+    const account =
+      accountAllowed || emailOnlyAllowed ? data.autofillAccount : undefined;
+    const useProfileEmail = account?.useProfileEmail === true;
     // Reading local settings must not prepare and synchronize a filling run.
     // Profile-derived email and the login/registration choice both need
     // the posting's Profile before the application form starts.
     const bound = hosted
       ? hostedSource &&
         (await JobsTabProfiles.ensure(sender, false, hostedSource))
-      : account.useProfileEmail ||
-          (accountAllowed && avatureAccountPage(sender.url))
+      : useProfileEmail ||
+          (accountAllowed &&
+            (avatureAccountPage(sender.url) ||
+              signInPlatform(sender.url) === "successfactors"))
         ? await JobsTabProfiles.ensure(sender, false)
         : await JobsTabProfiles.selected(id);
     if (hosted)
@@ -185,15 +204,18 @@ export async function handle(message, sender) {
         !!bound &&
         run?.state === "started" &&
         (await currentHostedDocument(sender));
-    if (account.useProfileEmail && bound?.profile)
-      account.accountEmail = bound.profile.contactData.email;
+    const emailAllowed = accountAllowed || emailOnlyAllowed;
+    const accountEmail =
+      useProfileEmail && bound?.profile
+        ? bound.profile.contactData.email
+        : account?.accountEmail || "";
     return {
       ...effectiveAutofillSettings(data),
       hasProfile: !!bound,
       ...(hosted ? { hostedContinuation: !!hostedSource } : {}),
       accountSettings: {
-        accountEmail: accountAllowed ? account.accountEmail : "",
-        useProfileEmail: accountAllowed && account.useProfileEmail,
+        accountEmail: emailAllowed ? accountEmail : "",
+        useProfileEmail: emailAllowed && useProfileEmail,
         canReadLocal: accountAllowed,
       },
     };
@@ -273,6 +295,10 @@ export async function handle(message, sender) {
         url: sender.url,
         tabId: id,
         proof: message.jobsSyncProof,
+        workdayDocument:
+          message.jobsSyncProof === "submit_attempt"
+            ? workdaySubmitDocument(sender, message.jobLink || sender.url)
+            : undefined,
         embeddedSourceUrl: embedded?.sourceUrl,
         profileId: bound?.id,
         profileVersion: bound?.lastSync,
@@ -289,12 +315,17 @@ export async function handle(message, sender) {
     // A full navigation loses the content script's terminal phase. Restore
     // only this tab's own recent attempt, including Workday Candidate Home.
     const localAttempt = submitAttemptMatchesPage(attempt, message.url);
-    if (localAttempt && isWorkdayReceipt(message.url))
+    const receiptAttempt =
+      localAttempt && isWorkdayReceipt(message.url)
+        ? { attemptedAt: attempt.at }
+        : {};
+    if (receiptAttempt.attemptedAt != null)
       void restoreReceiptJob(id, message.url, attempt).catch(() => {});
     // Login/registration pages can fill account settings without a posting.
     // No identity means unknown status, not permission to submit.
     if (!key)
       return {
+        ...receiptAttempt,
         applied: !!localAttempt,
         confirmed: !!localAttempt && attempt.confirmed === true,
         unknown: !localAttempt,
@@ -302,10 +333,33 @@ export async function handle(message, sender) {
     const epoch = JobsPrivateSession.epoch;
     const result = await JobsRequests.resolveJob(jobUrl);
     await JobsTabProfiles.rememberResolution?.(jobUrl, result, epoch);
+    // Workday JSON-LD often names a payroll entity. Keep the matched
+    // posting brand separate from page observations arriving in parallel.
+    if (
+      key.includes(',"workday",') &&
+      result?.state === "matched" &&
+      result.company
+    ) {
+      await JobsPrivateSession.commit(epoch, {
+        ["job_company_" + id]: {
+          key,
+          company: String(result.company).trim().slice(0, 200),
+        },
+      })
+        .then(() =>
+          chrome.runtime.sendMessage({ type: "jobs:panel-changed", tabId: id }),
+        )
+        .catch(() => {});
+    }
     if (result?.application?.submitted) {
       if (result.application.confirmed && !isWorkdayReceipt(message.url))
-        await endConfirmedApplication(id, message.url).catch(() => false);
+        await endConfirmedApplication(
+          id,
+          message.url,
+          result.identity_job_keys,
+        ).catch(() => false);
       return {
+        ...receiptAttempt,
         applied: true,
         confirmed:
           result.application.confirmed ||
@@ -328,6 +382,7 @@ export async function handle(message, sender) {
         JobsJobMatch.key(item.payload.job_url) === key,
     );
     return {
+      ...receiptAttempt,
       applied: !!localAttempt || !!pending?.length,
       confirmed:
         (!!localAttempt && attempt.confirmed === true) ||
@@ -395,6 +450,7 @@ const types = new Set([
   "jobs:receipt-link-observed",
   "jobs:applied-status-observed",
   "jobs:submitted-notice-observed",
+  "jobs:receipt-window",
   "jobs:job-title-observed",
   "jobs:icims-iform-step",
   "getAutofillConfig",

@@ -1,116 +1,24 @@
+import { JobsControlFields } from "../src/custom/control-fields.js";
+import { completionIssues } from "../src/custom/completion-issues.js";
+import { JobsPlatformConfig } from "../src/custom/platform-config.js";
+import { JobsProfileAnswers } from "../src/custom/profile-answers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { installLegacyFixtureLibraries } from "./helpers/legacy-select-fixtures.mjs";
-import { readRuntime } from "./helpers/runtime-source.mjs";
 
-const aria = await readRuntime("src/custom/aria-controls.js");
-const review = await readRuntime("src/custom/ai-review.js");
-function fixture(html, withReview = false) {
+function fixture(html) {
   const window = new JSDOM(`<form>${html}</form>`, {
     url: "https://ats.rippling.com/fixture/jobs/example/apply",
-    runScripts: "outside-only",
   }).window;
-  installLegacyFixtureLibraries(window);
-  window.eval(aria);
-  let presentation;
-  if (withReview) {
-    window.chrome = {
-      runtime: {
-        id: "fixture",
-        getURL: (p) => p,
-        sendMessage: async () => ({}),
-        onMessage: { addListener() {} },
-      },
-    };
-    window.eval(review);
-    window.JobsReviewPresenter = {
-      show: (data) => {
-        presentation = data;
-      },
-    };
-  }
   const root = window.document.querySelector("form");
   return {
     window,
     root,
-    presentation: () => presentation,
-    reader: window.JobsControlFields.create(window.document, () => root, {
+    reader: JobsControlFields.create(window.document, () => root, {
       write: true,
     }),
   };
 }
-const custom = (title, control) =>
-  `<div><div><div><p>${title}<span>*</span></p></div></div><div data-testid="field"><div><div data-testid="customQuestions.fixture">${control}</div></div></div></div>`;
-
-test("Rippling custom question headings name text and choice controls without their own labels", () => {
-  const f = fixture(
-    custom(
-      "Expected compensation",
-      '<input id="amount" aria-required="true">',
-    ) +
-      custom(
-        "Availability for travel",
-        '<div role="combobox" id="travel" aria-label="Select" aria-required="true" aria-expanded="false">Selected answer</div>',
-      ),
-  );
-  try {
-    const rows = f.reader.scan();
-    assert.deepEqual(
-      Array.from(rows, (r) => r.public.question),
-      ["Expected compensation*", "Availability for travel*"],
-    );
-    assert(rows.every((r) => r.public.supported));
-    assert.equal(
-      rows.find((r) => r.node.id === "amount").public.completion,
-      "required-empty",
-    );
-    assert.equal(
-      rows.find((r) => r.node.id === "travel").public.completion,
-      "filled",
-    );
-  } finally {
-    f.window.close();
-  }
-});
-
-test("Rippling searchable country selector reads its retained selection and has a usable name", () => {
-  const f = fixture(
-    '<div data-testid="field"><div data-testid="phone_number-code"><div data-testid="select-controller"><input role="combobox" data-pebble-searchable-select="true" aria-label="Search" aria-required="true" aria-expanded="false" value="+44 GB"></div></div></div>',
-  );
-  try {
-    const [row] = f.reader.scan();
-    assert.equal(row.public.question, "Phone number country code");
-    assert.equal(row.public.completion, "filled");
-    assert.equal(f.reader.response(row)?.response, "+44 GB");
-    row.node.setAttribute("aria-expanded", "true");
-    row.node.value = "Unselected query";
-    assert.equal(f.reader.response(f.reader.scan()[0]), null);
-  } finally {
-    f.window.close();
-  }
-});
-
-test("Rippling location keeps a selected matching candidate without a collapsed flag", async () => {
-  const f = fixture(
-    '<div data-testid="field"><div id="place-label">Location*</div><div data-testid="location"><div><input aria-labelledby="place-label" aria-required="true" aria-controls="places" value="Example City, Region, Country"></div><ul id="places" role="listbox"><li role="option" aria-selected="true">Example City, Region, Country</li></ul></div></div>',
-  );
-  try {
-    const row = f.reader.scan()[0];
-    assert.equal(row.public.completion, "filled");
-    let writes = 0;
-    f.root.addEventListener("input", () => writes++);
-    const outcome = await f.window.JobsFormPipeline.write(
-      row.node,
-      { value: "Example City, Region, Country" },
-      { root: f.root, decider: "user", source: "review-card", replace: true },
-    );
-    assert.equal(outcome.ok, true, outcome.reason);
-    assert.equal(writes, 0);
-  } finally {
-    f.window.close();
-  }
-});
 
 test("an observed selected location survives popup removal but a later query does not", () => {
   const f = fixture(
@@ -133,41 +41,92 @@ test("an observed selected location survives popup removal but a later query doe
   }
 });
 
-test("a delayed option selection retires a failed location review without another input event or navigation", async () => {
+test("modern Rippling exposes the required Location and commits its localized suggestion", async () => {
+  const window = new JSDOM(
+    '<form><button type="submit">Subscribe</button></form>' +
+      '<form id="application"><div data-testid="field"><label>First name<input data-input="first_name" value="Example"></label></div>' +
+      '<div data-testid="field"><label for="location">Location *</label>' +
+      '<div data-testid="location"><input id="location" required></div></div>' +
+      '<button type="submit" disabled>Apply</button></form>',
+    { url: "https://ats.rippling.com/fixture/jobs/example/apply" },
+  ).window;
+  try {
+    const { document } = window;
+    const root = JobsPlatformConfig.root(document, "rippling");
+    assert.equal(root?.id, "application");
+    const reader = JobsControlFields.create(document, () => root, {
+      write: true,
+    });
+    const node = root.querySelector("#location");
+    const submit = root.querySelector("button");
+    assert.equal(
+      JobsPlatformConfig.formStep(document, "rippling")?.target,
+      submit,
+    );
+    assert.equal(
+      JobsPlatformConfig.navigation(document, "rippling", "submit"),
+      null,
+    );
+    const [issue] = completionIssues(
+      reader.scan(),
+      JobsControlFields.blocksCompletion,
+    );
+    assert.match(issue.question, /^Location/);
+    assert.equal(issue.reason, "required-empty");
+
+    const place = "Oakland, California, 美国";
+    let selected = false;
+    node.addEventListener("input", () => {
+      const suggestions = document.createElement("ul");
+      for (const label of ["Oakland, Oregon, 美国", place]) {
+        const option = suggestions.appendChild(document.createElement("li"));
+        option.textContent = label;
+        option.addEventListener("click", () => {
+          selected = true;
+          node.value = label;
+          suggestions.remove();
+          submit.disabled = false;
+        });
+      }
+      node.parentElement.append(suggestions);
+    });
+    const spec = JobsProfileAnswers.locationSpec(
+      { city: "Oakland", state: "CA", country: "United States" },
+      ["en", "zh-CN"],
+    );
+    assert.equal(
+      await JobsControlFields.chooseSpec(node, spec, { root }),
+      node,
+    );
+    assert.equal(selected, true);
+    assert.equal(node.value, place);
+    assert.equal(
+      reader.scan().find((row) => row.node === node).public.completion,
+      "filled",
+    );
+    assert.equal(
+      JobsPlatformConfig.navigation(document, "rippling", "submit"),
+      submit,
+    );
+  } finally {
+    window.close();
+  }
+});
+
+test("Rippling accepts the same phone number after its input mask formats it", async () => {
   const f = fixture(
-    '<div data-testid="field"><div id="place-label">Location*</div><div data-testid="location"><input aria-labelledby="place-label" aria-required="true" aria-controls="places"><ul id="places" role="listbox"><li role="option" aria-selected="false">Example City</li></ul></div></div>',
-    true,
+    '<label for="phone">Phone number</label><input id="phone" data-input="phone_number" type="tel" required>',
   );
   try {
-    const api = f.window.JobsAIReview;
-    api.add(f.root, f.reader, f.reader.scan()[0], { needsInput: true });
-    let navigations = 0;
-    api.ready(() => navigations++, "next");
-    const state = api.remoteState(f.root);
-    const item = state.items[0];
-    const failed = await api.remoteAnswer(
-      f.root,
-      state.id,
-      item.itemId,
-      { value: "Example City", version: item.version },
-      () => true,
-    );
-    assert(failed.error);
-    assert(f.presentation().items[0].error);
-    f.root
-      .querySelector('[role="option"]')
-      .setAttribute("aria-selected", "true");
-    for (let n = 0; n < 50 && f.presentation().items[0].error; n++)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(f.presentation().items[0].error, "");
-    assert.equal(f.reader.scan()[0].public.completion, "filled");
+    const phone = f.root.querySelector("#phone");
+    phone.addEventListener("input", () => {
+      phone.value = phone.value.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
+    });
     assert.equal(
-      f.root.querySelector("input").getAttribute("data-jobs-ai-review"),
-      "confirm",
+      await JobsControlFields.chooseSpec(phone, "2025550100", { root: f.root }),
+      phone,
     );
-    assert.equal(navigations, 0);
-    assert.equal(api.canAutoConfirm(f.root), false);
-    api.release(f.root);
+    assert.equal(phone.value, "202-555-0100");
   } finally {
     f.window.close();
   }

@@ -10,6 +10,7 @@ export const pageSessionState = {
   profile: undefined,
   profileId: null,
   refill: undefined,
+  prepareFill: undefined,
   phase: "idle",
   busy: false,
   submitted: false,

@@ -1,5 +1,6 @@
-import { readWithDependencies } from "./runtime-source.mjs";
+import { formSource } from "./fixture.mjs";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource(["ats-choice-controls", "job-match"]);
 // The Paylocity, Eightfold and TikTok widgets the ATS choice component reads.
 export const kinds = [
   "paylocity-dropdown",
@@ -11,26 +12,7 @@ export const kinds = [
   "tiktok-dropdown",
   "tiktok-disclosure",
 ];
-const component = await readWithDependencies(
-  new URL("../../src/custom/ats-choice-controls.js", import.meta.url),
-  "utf8",
-);
-const domWait = await readWithDependencies(
-  new URL("../../src/custom/dom-wait.js", import.meta.url),
-  "utf8",
-);
-const fields = await readWithDependencies(
-  new URL("../../src/custom/control-fields.js", import.meta.url),
-  "utf8",
-);
-const rules = await Promise.all(
-  ["option-match", "profile-answers", "form-pipeline"].map((name) =>
-    readWithDependencies(
-      new URL("../../src/custom/" + name + ".js", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
+
 const ordinary = ["Daytime", "Nighttime"];
 const option = (tag, label, index, attrs = "") =>
   `<${tag} id="option-${index}" ${tag === "button" ? 'type="button"' : ""} ${attrs}>${label}</${tag}>`;
@@ -167,10 +149,8 @@ export async function fixture(
       return all(query);
     },
   });
-  w.eval(domWait);
-  w.eval(fields);
-  w.eval(component);
-  for (const code of rules) w.eval(code);
+  w.eval(pageSource);
+
   if (missing) {
     if (kind === "eightfold-choice")
       doc.querySelectorAll('[id^="choice-"]').forEach((node) => node.remove());

@@ -3,15 +3,20 @@ import {
   isConsole,
   isPanel,
   panelKey,
+  storePanelRecord,
   panelStatusLocation,
   readPanelRecord,
 } from "./panel-state.js";
+import { applicationRunKey } from "./application-run.js";
+import { issueHint, nextQuickPage } from "./console-model.js";
 import { readOperator } from "./operator-background.js";
 import { ultiproHostedOrigin } from "./ultipro-account.js";
 import { JobsBrand } from "./brand.js";
 import { JobsTabProfiles } from "./tab-profiles.js";
 import { submitAttemptKey, submissionJobForPage } from "./tab-submissions.js";
 import { withAvailabilityReceipt } from "./panel-availability.js";
+import { readBrowserErrorObservation } from "./panel-page-observation.js";
+import { careerPostingHint } from "../../source/configuration.js";
 
 // The answer console reads every open application tab through the same
 // per-tab status and review records as the side panel. Answers stay in their
@@ -28,32 +33,63 @@ const pickStatus = (status) =>
 
 export async function consoleSnapshot({
   reviews = true,
+  queueTabs = undefined,
   tabIds = undefined,
 } = {}) {
-  const tabs = (await chrome.tabs.query({})).filter(
+  const tabs = (queueTabs ?? (await chrome.tabs.query({}))).filter(
     (tab) =>
       /^https?:/.test(tab.url || "") && (!tabIds || tabIds.includes(tab.id)),
   );
   const keys = tabs.flatMap((tab) => [
     panelKey(tab.id, "review"),
     panelKey(tab.id, "status"),
-    "job_" + tab.id,
-    submitAttemptKey(tab.id),
+    panelKey(tab.id, "deferred"),
+    "jobsTabBinding:" + tab.id,
+    ...(queueTabs
+      ? []
+      : ["job_" + tab.id, "job_company_" + tab.id, submitAttemptKey(tab.id)]),
   ]);
-  const stored = /** @type {Record<string, any>} */ (
-    keys.length ? await chrome.storage.session.get(keys) : {}
-  );
+  if (!tabs.length) return [];
+  const [stored, runs] =
+    /** @type {[Record<string, any>, Record<string, any>]} */ (
+      await Promise.all([
+        chrome.storage.session.get(keys),
+        chrome.storage.local.get(
+          tabs.flatMap((tab) =>
+            queueTabs
+              ? [applicationRunKey(tab.id), "jobsOperator:" + tab.id]
+              : [applicationRunKey(tab.id)],
+          ),
+        ),
+      ])
+    );
   const rows = [];
   let cursor = 0;
   // At most four documents are read concurrently. A suspended/unresponsive
   // page cannot hold the entire console hostage.
   async function readTab(tab) {
     const route = stored[panelKey(tab.id, "review")],
-      status = stored[panelKey(tab.id, "status")];
-    const liveRoute = route?.url === tab.url ? route : null,
+      status = stored[panelKey(tab.id, "status")],
+      binding = stored["jobsTabBinding:" + tab.id],
+      run = runs[applicationRunKey(tab.id)];
+    // UI observations do not affect how many tabs the board keeps open.
+    const browserError =
+      !queueTabs &&
+      (route ||
+        status ||
+        binding ||
+        run ||
+        stored["job_" + tab.id] ||
+        /(^|\.)icims\.(?:com|eu)$/.test(new URL(tab.url).hostname) ||
+        careerPostingHint(tab.url))
+        ? await readBrowserErrorObservation(tab)
+        : null;
+    const liveRoute = !browserError && route?.url === tab.url ? route : null,
       liveStatus =
-        status?.url === (await panelStatusLocation(tab.url)) ? status : null;
-    if (!liveRoute && !liveStatus) return null;
+        !browserError && status?.url === (await panelStatusLocation(tab.url))
+          ? status
+          : null;
+    if (!liveRoute && !liveStatus && !browserError) return null;
     let review = null;
     if (liveRoute && reviews)
       try {
@@ -76,14 +112,37 @@ export async function consoleSnapshot({
             data: result.data,
           };
       } catch {}
+    const reported = await withAvailabilityReceipt(tab, liveStatus);
+    // A run spans redirects and reloads. Unbound pages fall back to the current document.
+    const queueId =
+      run?.id ||
+      binding?.websiteJobId ||
+      binding?.jobKey ||
+      liveRoute?.documentId ||
+      liveStatus?.documentId;
+    const row = {
+      tabId: tab.id,
+      queueId,
+      deferred: !!queueId && stored[panelKey(tab.id, "deferred")] === queueId,
+      pendingCount: liveRoute?.summary?.count,
+      issue: liveRoute?.summary?.issue || issueHint(reported?.blockers),
+      status: browserError || pickStatus(reported),
+      review,
+      reviewPending: !!liveRoute,
+      operator: queueTabs
+        ? runs["jobsOperator:" + tab.id]?.mode
+        : (await readOperator(tab.id)).mode,
+    };
+    if (queueTabs) return row;
     const job = submissionJobForPage(
       stored["job_" + tab.id],
       stored[submitAttemptKey(tab.id)],
       tab.url,
+      stored["job_company_" + tab.id],
     );
     const profile = await JobsTabProfiles?.selected?.(tab.id).catch(() => null);
     return {
-      tabId: tab.id,
+      ...row,
       windowId: tab.windowId,
       index: tab.index,
       active: tab.active === true,
@@ -92,10 +151,6 @@ export async function consoleSnapshot({
       favIconUrl: /^https:/.test(tab.favIconUrl || "") ? tab.favIconUrl : "",
       jobTitle: String(job?.title || "").slice(0, 300),
       company: String(job?.company || "").slice(0, 200),
-      status: pickStatus(await withAvailabilityReceipt(tab, liveStatus)),
-      review,
-      reviewPending: !!liveRoute,
-      operator: (await readOperator(tab.id)).mode,
       // Which Profile fills this page, so a wrong kind binding is visible and
       // a submit confirmation names it. Only its id and name leave the worker.
       profileName: String(profile?.profileName || "").slice(0, 120),
@@ -200,6 +255,7 @@ export function initializeConsoleBackground() {
       ![
         "jobs:console-read",
         "jobs:console-focus",
+        "jobs:console-defer",
         "jobs:console-open",
       ].includes(message?.type)
     )
@@ -209,6 +265,28 @@ export function initializeConsoleBackground() {
         if (!isPanel(sender) && !fromWebsite(sender))
           throw Error("Extension page required");
         return openConsole(sender.tab?.windowId);
+      }
+      if (message.type === "jobs:console-defer") {
+        const { tabId, queueId, deferred } = message;
+        if (
+          !isPanel(sender) ||
+          !Number.isInteger(tabId) ||
+          typeof deferred !== "boolean" ||
+          typeof queueId !== "string" ||
+          !queueId ||
+          queueId.length > 200
+        )
+          throw Error("Invalid queue action");
+        // Read the latest queue before jumping, even if the UI still shows a previous batch.
+        const rows = await consoleSnapshot({ reviews: false });
+        const row = rows.find((entry) => entry.tabId === tabId);
+        if (row?.queueId !== queueId) throw Error("投递页已变化，请重试");
+        await storePanelRecord(tabId, "deferred", deferred ? queueId : null);
+        const next = deferred && nextQuickPage(rows, tabId);
+        return {
+          ok: true,
+          next: next ? { tabId: next.tabId, windowId: next.windowId } : null,
+        };
       }
       if (message.type === "jobs:console-read") {
         if (!isPanel(sender)) throw Error("Extension page required");

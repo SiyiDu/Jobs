@@ -14,6 +14,10 @@ import { autoCloseReason } from "./status-catalog.js";
 import { validEmailVerificationCode } from "./email-verification.js";
 import { withAvailabilityReceipt } from "./panel-availability.js";
 import { validAvailabilityPosting } from "./availability-context.js";
+import {
+  readBrowserErrorObservation,
+  readPanelPageObservation,
+} from "./panel-page-observation.js";
 
 void chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
@@ -66,7 +70,7 @@ async function refreshReview(tabId) {
 }
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearedReviews.delete(tabId);
-  void clear(tabId);
+  void clear(tabId, ["review", "status", "mailResend", "deferred"]);
 });
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   // A same-document URL change (an SPA step) keeps the document's status; its
@@ -151,7 +155,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       const documentUrl = message.documentUrl || sender.url;
       const reason = autoCloseReason(phase, message.availabilityState);
       const posting = message.availabilityPosting;
-      const status = await storePanelStatus(sender.tab.id, {
+      const publication = {
         id: message.id,
         documentId: sender.documentId,
         url: await panelStatusLocation(tab.url),
@@ -159,6 +163,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         text: message.text,
         blockers: readCompletionIssues(message.blockers),
         phase,
+        ...(["email-verification", "account-verification"].includes(phase) &&
+        message.run === "started" &&
+        Number.isSafeInteger(message.mailSince)
+          ? {
+              mailSince: message.mailSince,
+              mailResentAt: message.mailResentAt,
+              mailStage: message.mailStage,
+            }
+          : {}),
         ...(phase === "job-unavailable" && sender.frameId === 0
           ? {
               availabilityState: message.availabilityState,
@@ -203,6 +216,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           : {}),
         canFill: message.canFill === true,
         canRetrySignIn: message.canRetrySignIn === true,
+        ...(message.run === "started" &&
+        Array.isArray(message.signInMethods) &&
+        !message.verification
+          ? {
+              signInMethods: ["email", "google", "apple", "linkedin"].filter(
+                (method) => message.signInMethods.includes(method),
+              ),
+            }
+          : {}),
         run: [
           "ready",
           "started",
@@ -215,6 +237,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           : "",
         canRestore: message.canRestore === true,
         dismissible: message.dismissible === true,
+      };
+      const status = await storePanelStatus(sender.tab.id, publication, {
+        ...sender,
+        tab,
+        url: documentUrl,
       });
       // Applications wait in background tabs while the person answers in the
       // console. Memory Saver must not discard (and reload) a live form; a
@@ -301,8 +328,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         { documentId: status.documentId },
       );
     }
+    const browserError =
+      message.type === "jobs:panel-read"
+        ? await readBrowserErrorObservation(tab)
+        : null;
     if (
       message.type === "jobs:panel-read" &&
+      !browserError &&
       tab.status !== "loading" &&
       (!status || status.url !== statusLocation)
     ) {
@@ -316,6 +348,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         status.id !== message.id ||
         ![
           ...pageActions,
+          ...(sender.tab
+            ? []
+            : (status.signInMethods || []).map(
+                (method) => "sign-in:" + method,
+              )),
           "restore",
           "dismiss",
           "locate",
@@ -342,7 +379,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         { documentId: status.documentId },
       );
     }
-    const route = await readPanelRecord(tab.id, "review");
+    const route = browserError ? null : await readPanelRecord(tab.id, "review");
     let review = null;
     if (route?.url === tab.url) {
       try {
@@ -355,19 +392,27 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           review = { ...route, data: result.data };
       } catch {}
     }
-    // The posting's own title and employer, recorded by the page; display only.
-    let job =
-      /** @type {{title?:string,company?:string,appUrl?:string}|undefined} */ (
-        (await chrome.storage.session.get("job_" + tab.id))["job_" + tab.id]
-      );
-    if (isWorkdayReceipt(tab.url)) {
-      job = submissionJobForPage(job, await readSubmitAttempt(tab.id), tab.url);
-    }
+    const saved = await chrome.storage.session.get([
+      "job_" + tab.id,
+      "job_company_" + tab.id,
+    ]);
+    const job = submissionJobForPage(
+      saved["job_" + tab.id],
+      isWorkdayReceipt(tab.url) ? await readSubmitAttempt(tab.id) : null,
+      tab.url,
+      saved["job_company_" + tab.id],
+    );
+    const current =
+      !browserError && status?.url === statusLocation ? status : null;
+    const observation =
+      browserError ||
+      (!review &&
+      (!current || ["idle", "ready-to-start"].includes(current.phase))
+        ? await readPanelPageObservation(tab)
+        : null);
     return {
-      status:
-        status?.url === statusLocation
-          ? await withAvailabilityReceipt(tab, status)
-          : null,
+      status: current ? await withAvailabilityReceipt(tab, current) : null,
+      observation,
       loading: tab.status === "loading",
       review,
       operator: await readOperator(tab.id),

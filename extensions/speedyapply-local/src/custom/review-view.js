@@ -1,5 +1,8 @@
 import {
+  canFillNA,
   pendingReviewItem,
+  pendingScope,
+  answerProgress,
   confirmLabels,
   reviewAnswer,
 } from "./completion-issues.js";
@@ -93,6 +96,33 @@ export function createReviewView({
       key = stableStringify([editor?.kind, editor?.inputType, editor?.options]);
     const previous = item.reviewRow?.editor;
     item.reviewRow = row;
+    function updateShortcut(control) {
+      const show = control && canFillNA(item.reviewRow, control.value);
+      if (show && !item.fillNA) {
+        const button = createReviewControl(
+          item.querySelector(".scope-choice"),
+          "button",
+        );
+        button.textContent = "N/A";
+        button.onclick = (event) => {
+          const current = item.reviewRow;
+          const input = box.querySelector(".answer-input");
+          if (
+            event.isTrusted &&
+            !item.pending &&
+            input &&
+            canFillNA(current, input.value)
+          )
+            void submit("N/A", input.draftVersion ?? current.editor.version);
+        };
+        item.fillNA = button;
+      }
+      if (item.fillNA) {
+        item.fillNA.hidden = !show;
+        item.fillNA.disabled =
+          !show || !!item.pending || !!item.reviewRow.editor.disabled;
+      }
+    }
     if (row.editor?.kind === "options") {
       if (item.editorKey !== "options") {
         item.editorKey = "options";
@@ -184,6 +214,17 @@ export function createReviewView({
               acceptCurrent,
               scopeOnly,
               globalScope: item.globalScope,
+              data: last.data,
+              advance: !owner.confirming,
+              hasDraft: (other) => {
+                const card = owner.items.get(other.id);
+                return (
+                  card?.querySelector("input,textarea,select")?.draftVersion !=
+                    null ||
+                  (card?.scopeToggled &&
+                    pendingScope(other.editor, card.globalScope))
+                );
+              },
             }),
           );
           if (
@@ -263,9 +304,7 @@ export function createReviewView({
       // 以后所有公司都这样答 changed on this card alone changes where the
       // page's current answer is saved; it does not accept that answer. A
       // choice made elsewhere (the console) is the page's, never resent.
-      return current?.valid === true &&
-        item.scopeToggled &&
-        !!item.globalScope !== (current.scope === "global")
+      return item.scopeToggled && pendingScope(current, item.globalScope)
         ? submit(value, current.version, true, true)
         : { ok: true };
     };
@@ -369,6 +408,7 @@ export function createReviewView({
             control.draftSchemaVersion = item.reviewRow.editor.schemaVersion;
             control.draftRevision = (control.draftRevision || 0) + 1;
             control.failedDraft = false;
+            updateShortcut(control);
           };
 
           control.onchange = (event) => {
@@ -378,8 +418,12 @@ export function createReviewView({
                 control.value,
                 control.draftVersion ?? item.reviewRow.editor.version,
               );
-            else void item.flush();
+            else if (editor.kind !== "multiple") void item.flush();
           };
+          if (editor.kind === "multiple")
+            control.onblur = (event) => {
+              if (event.isTrusted) void item.flush();
+            };
           if (control.tagName === "INPUT")
             control.onkeydown = (event) => {
               if (
@@ -424,6 +468,7 @@ export function createReviewView({
     box
       .querySelectorAll("button,input,select,textarea")
       .forEach((node) => (node.disabled = editor.disabled));
+    updateShortcut(control);
   }
   // 以后所有公司都这样答 is the person's explicit, default-off choice to save
   // this row's answer for every company: a toggle with the card's own trusted
@@ -522,16 +567,18 @@ export function createReviewView({
     };
     shadow.querySelector("h2").textContent = data.title;
     const status = shadow.querySelector("#status");
+    const progress = answerProgress(data);
     status.textContent = view.confirming
       ? "正在确认答案，请稍候…"
       : view.confirmError ||
-        (view.confirmed ? "已确认，正在继续…" : data.status || "");
+        (view.confirmed ? "已确认，正在继续…" : data.status || progress);
     status.hidden = !status.textContent;
     const confirm = /** @type {HTMLButtonElement} */ (
       shadow.querySelector("#confirm")
     );
     confirm.disabled =
       !!view.confirming || !!view.confirmed || !data.canConfirm;
+    confirm.hidden = !!progress && !view.confirmError;
     const label = confirmLabels[data.action] || "确认这些答案";
     if (confirm.textContent !== label) confirm.textContent = label;
     // Fields outside the card still hold the page; name them once, here.

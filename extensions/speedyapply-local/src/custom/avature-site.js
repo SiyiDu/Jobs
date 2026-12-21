@@ -1,70 +1,89 @@
-// Avature's folder-based portals keep the same requisition from JobDetail
-// through the account chooser and the application wizard.
-export const avatureFolderHosts = ["jobs.siemens.com"];
+// Hosted tenants share the portal routes. Custom domains must be known
+// independently of the form markup and are limited to their portal family.
+export const avatureCustomHosts = {
+  "jobs.siemens.com": "externaljobs",
+  "careers.mantech.com": "careers",
+};
 
-export function avatureFolderPage(value) {
+// Recruit Rooster identifies the posting by a GUID. Only its own Apply
+// redirect may connect the displayed Req ID to a localized Avature detail.
+export function siemensSoftwarePosting(value) {
   if (!URL.canParse(value)) return null;
-  const url = new URL(value);
+  const page = new URL(value);
   if (
-    !avatureFolderHosts.includes(url.hostname) ||
-    url.protocol !== "https:" ||
-    url.port ||
-    url.username ||
-    url.password
+    page.origin !== "https://jobs.sw.siemens.com" ||
+    page.username ||
+    page.password
   )
     return null;
+  return page.pathname.match(/^\/[^/]+\/[^/]+\/([a-f\d]{32})\/job\/?$/i)?.[1];
+}
+
+export function siemensSoftwareLink(source, target) {
+  const guid = siemensSoftwarePosting(source);
+  return !!guid && target === "https://rr.jobsyn.org/" + guid + "10";
+}
+
+export function siemensRequisition(doc) {
+  const rows = doc.querySelectorAll("#direct_jobListingTitle .job-details > p");
+  for (const row of rows) {
+    const id = row.textContent.trim().match(/^Req ID:\s*(\d+)$/i)?.[1];
+    if (id) return id;
+  }
+}
+
+const portalIds = {
+  careers: "jobId",
+  externalcareers: "pipelineId",
+  externaljobs: "folderId",
+};
+
+export function avaturePage(value) {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.port || url.username || url.password)
+    return null;
   const path = url.pathname.match(
-    /^(\/(?:[a-z]{2}_[a-z]{2}\/)?externaljobs\/)(?:JobDetail\/(?:[^/]+\/)?(\d+)|(Application\w*|JobApplication|Register))\/?$/i,
+    /^(\/(?:[a-z]{2}_[a-z]{2}\/)?(careers|externalCareers|externalJobs)\/)(?:JobDetail\/(?:[^/]+\/)?(\d+)|(Application\w*|JobApplication|Register|Login))\/?$/i,
   );
   if (!path) return null;
+  const family = path[2].toLowerCase();
+  const step = path[4]?.toLowerCase() || "detail";
+  if (step === "login" && family !== "careers") return null;
+  if (
+    !url.hostname.endsWith(".avature.net") &&
+    avatureCustomHosts[url.hostname] !== family
+  )
+    return null;
   const ids = [...url.searchParams].filter(([name]) =>
     /^(?:folderId|pipelineId|jobId)$/i.test(name),
   );
-  const id = path[2] || ids[0]?.[1];
+  const key = portalIds[family];
+  const id = path[3] || ids[0]?.[1];
   if (
     !/^\d+$/.test(id || "") ||
-    ids.length !== (path[2] ? 0 : 1) ||
-    (ids.length && ids[0][0] !== "folderId")
+    ids.length !== (path[3] ? 0 : 1) ||
+    (ids.length && ids[0][0] !== key)
   )
     return null;
+  const portal = url.origin + path[1];
   return {
+    key,
     id,
-    step: path[3]?.toLowerCase() || "detail",
-    jobUrl: url.origin + path[1] + "JobDetail/" + id,
+    portal,
+    step,
+    jobUrl: portal + "JobDetail/" + id,
   };
 }
 
-// A pipeline chooser can offer login and a separate upload-later link.
-// This is an entry route, independent of permission to use local credentials.
+export function avatureFolderPage(value) {
+  const page = avaturePage(value);
+  return page?.key === "folderId" ? page : null;
+}
+
 export function avaturePipelinePage(value) {
-  if (!URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    !url.hostname.endsWith(".avature.net") ||
-    url.port ||
-    url.username ||
-    url.password
-  )
-    return null;
-  const path = url.pathname.match(
-    /^(\/(?:[a-z]{2}_[a-z]{2}\/)?externalCareers\/)(JobApplication|Register)\/?$/i,
-  );
-  const ids = [...url.searchParams].filter(([name]) =>
-    /^(?:folderId|pipelineId|jobId)$/i.test(name),
-  );
-  if (
-    !path ||
-    ids.length !== 1 ||
-    ids[0][0] !== "pipelineId" ||
-    !/^\d+$/.test(ids[0][1])
-  )
-    return null;
-  return {
-    portal: url.origin + path[1],
-    step: path[2].toLowerCase(),
-    id: ids[0][1],
-  };
+  const page = avaturePage(value);
+  return page?.key === "pipelineId" ? page : null;
 }
 
 export function avaturePipelineRegisterLink(source, target) {
@@ -79,8 +98,11 @@ export function avaturePipelineRegisterLink(source, target) {
 }
 
 export function avatureAccountPage(value) {
-  const step = avatureFolderPage(value)?.step;
-  return step === "applicationmethods" || step === "register";
+  const page = avaturePage(value);
+  return (
+    page?.step === "register" ||
+    (page?.key === "folderId" && page.step === "applicationmethods")
+  );
 }
 
 // A portal link may carry the session in its query while the address bar

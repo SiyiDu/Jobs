@@ -1,8 +1,5 @@
 import { createSignInMemory } from "../../src/custom/sign-in-memory.js";
-import { initializeJobMatchRules } from "../../src/custom/job-match-rules.js";
-import { initializeJobMatch } from "../../src/custom/job-match.js";
-initializeJobMatchRules();
-initializeJobMatch();
+
 export const account = {
   accountEmail: "account@example.test",
   accountPassword: "synthetic-default-only",

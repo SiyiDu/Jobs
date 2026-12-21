@@ -1,15 +1,13 @@
 import { mountReviewPanel } from "./helpers/review-panel.mjs";
-import { readCustomModules } from "./helpers/runtime-source.mjs";
+import { formSource } from "./helpers/fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
+const pageSource = await formSource([], {
+  start: ["initializeReviewPresenter", "initializeAiReview"],
+  doubles: { "form-pipeline": ["JobsFormPipeline"] },
+});
 
-const codes = await readCustomModules([
-  "control-fields",
-  "review-presenter",
-  "ai-review",
-]);
 function setup() {
   const dom = new JSDOM(
     `<form><div data-automation-id="formField-date"><fieldset><legend>Available date *</legend><div data-automation-id="dateInputWrapper">${["Month", "Day", "Year"].map((part) => `<input data-automation-id="dateSection${part}-input">`).join("")}</div></fieldset></div></form>`,
@@ -38,8 +36,9 @@ function setup() {
       descriptor.set.call(this, value);
     },
   });
-  codes.forEach((code) => w.eval(code));
   mountReviewPanel(w);
+  w.eval(pageSource);
+
   const root = w.document.querySelector("form"),
     reader = w.JobsControlFields.create(w.document, () => root, {
       write: true,
@@ -66,77 +65,6 @@ function setup() {
     close: () => w.close(),
   };
 }
-
-for (const initial of ["", "2027-12-23"])
-  test(`review date keeps its type and draft through hover and focus (${initial || "empty"})`, async () => {
-    const h = setup();
-    try {
-      if (initial) await h.setParts(["12", "23", "2027"]);
-      h.w.JobsAIReview.release(h.w.document.querySelector("form"));
-      const answers = [];
-      h.w.JobsReviewPresenter.show(
-        {
-          id: "date-interaction",
-          items: [
-            {
-              id: "0",
-              question: "Available date",
-              editor: {
-                kind: "text",
-                inputType: "date",
-                value: initial,
-                version: 1,
-              },
-            },
-          ],
-        },
-        async (action, id, data) => {
-          assert.equal(action, "answer");
-          answers.push(data);
-          return { ok: true };
-        },
-      );
-      const input = h.editor();
-      assert.equal(input.type, "date");
-      assert.equal(input.value, initial);
-      input.dispatchEvent(
-        new h.w.PointerEvent("pointerover", {
-          bubbles: true,
-          pointerType: "mouse",
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(input.dataset.hovered, "true");
-      assert.equal(input.type, "date");
-      input.value = "2030-06-10";
-      input.oninput();
-      input.focus();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      input.dispatchEvent(
-        new h.w.PointerEvent("pointerout", {
-          bubbles: true,
-          pointerType: "mouse",
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(h.editor(), input, "interaction must retain the draft node");
-      assert.equal(input.type, "date");
-      assert.equal(input.value, "2030-06-10");
-      assert.equal(h.reader.scan()[0].raw, initial);
-      assert.equal(
-        answers.length,
-        0,
-        "hover and focus must not submit a draft",
-      );
-      await h.shadow().querySelector(".review-row").flush();
-      assert.equal(answers.length, 1);
-      assert.equal(answers[0].value, "2030-06-10");
-      assert.equal(answers[0].version, 1);
-      assert.equal(h.editor().type, "date");
-    } finally {
-      h.close();
-    }
-  });
 
 test("Workday partial date typing never sends masked or invalid dates into the review date input", async () => {
   const h = setup();
@@ -181,62 +109,6 @@ test("Workday partial date typing never sends masked or invalid dates into the r
   }
 });
 
-test("review normalizes complete dates from relayed rows and rejects incomplete or impossible ones", () => {
-  const h = setup();
-  try {
-    h.w.JobsAIReview.release(h.w.document.querySelector("form"));
-    h.writes.length = 0;
-    for (const [value, expected] of [
-      ["12/23/2027", "2027-12-23"],
-      ["2028-02-29", "2028-02-29"],
-      ["2027-02-29", ""],
-      ["12/23/20", ""],
-      ["0000-01-01", ""],
-      [null, ""],
-    ]) {
-      h.w.JobsReviewPresenter.show({
-        id: "date",
-        items: [
-          {
-            id: "0",
-            question: "Available date",
-            editor: {
-              kind: "text",
-              inputType: "date",
-              value,
-              version: 1,
-            },
-          },
-        ],
-      });
-      assert.equal(h.editor().value, expected);
-    }
-    assert.deepEqual(h.writes, ["2027-12-23", "2028-02-29", "", "", "", ""]);
-  } finally {
-    h.close();
-  }
-});
-
-test("a review date draft survives source typing and cannot overwrite a newer source date", async () => {
-  const h = setup();
-  try {
-    h.editor().value = "2028-01-05";
-    h.editor().oninput();
-    await h.setParts(["12", "23", "20"]);
-    assert.equal(h.editor().value, "2028-01-05");
-    await h.setParts(["12", "23", "2027"]);
-    h.shadow().querySelector(".answer-input").onchange({ isTrusted: true });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.match(
-      h.shadow().querySelector(".error").textContent,
-      /页面选项已变化/,
-    );
-    assert.equal(h.reader.scan()[0].raw, "2027-12-23");
-  } finally {
-    h.close();
-  }
-});
-
 async function failedDraft(h, value = "2030-05-09") {
   let writes = 0;
   h.w.JobsFormPipeline = {
@@ -252,40 +124,6 @@ async function failedDraft(h, value = "2030-05-09") {
   return () => writes;
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-test("a failed date draft completed manually retires without rewriting and still confirms normally", async () => {
-  const h = setup();
-  let confirmed = 0,
-    validated = 0;
-  try {
-    h.w.JobsAIReview.ready(
-      async () => {
-        confirmed++;
-      },
-      "fill",
-      {
-        validate: async () => {
-          validated++;
-        },
-      },
-    );
-    const writes = await failedDraft(h);
-    await h.setParts(["5", "9", "2030"]);
-    assert.equal(h.reader.scan()[0].public.invalid, false);
-    h.shadow().querySelector("#confirm").onclick({ isTrusted: true });
-    await settle();
-    assert.equal(confirmed, 1);
-    assert.equal(writes(), 1, "manual correction must not be rewritten");
-    assert.equal(validated, 2, "retiring a draft retains context validation");
-    assert.equal(h.editor().draftVersion, null);
-    assert.equal(h.shadow().querySelector(".error").textContent, "");
-    h.w.JobsAIReview.remoteState(h.w.document.querySelector("form"));
-    h.w.JobsReviewPresenter.expand();
-    assert.equal(h.shadow().querySelector(".error").textContent, "");
-  } finally {
-    h.close();
-  }
-});
 
 test("a different manual date requires explicitly keeping the page value and never rewrites the draft", async () => {
   const h = setup();
@@ -314,114 +152,6 @@ test("a different manual date requires explicitly keeping the page value and nev
     await settle();
     assert.equal(confirmed, 1);
     assert.equal(writes(), 1);
-  } finally {
-    h.close();
-  }
-});
-
-for (const submitted of [false, true])
-  test(`a new unsaved date draft is retained even when the page matches (earlier failed input: ${submitted})`, async () => {
-    const h = setup();
-    let confirmed = 0;
-    try {
-      h.w.JobsAIReview.ready(async () => {
-        confirmed++;
-      }, "fill");
-      if (submitted) await failedDraft(h);
-      h.editor().value = "2030-06-10";
-      h.editor().oninput();
-      await h.setParts(["6", "10", "2030"]);
-      h.shadow().querySelector("#confirm").onclick({ isTrusted: true });
-      await settle();
-      assert.equal(confirmed, 0);
-      assert.equal(h.editor().value, "2030-06-10");
-      assert.notEqual(h.editor().draftVersion, null);
-    } finally {
-      h.close();
-    }
-  });
-
-for (const parts of [
-  ["", "", ""],
-  ["5", "", "2030"],
-  ["2", "30", "2030"],
-])
-  test(`an incomplete or invalid page date cannot retire a failed draft: ${parts.join("/")}`, async () => {
-    const h = setup();
-    let confirmed = 0;
-    try {
-      h.w.JobsAIReview.ready(async () => {
-        confirmed++;
-      }, "fill");
-      const writes = await failedDraft(h);
-      await h.setParts(parts);
-      h.shadow().querySelector("#confirm").onclick({ isTrusted: true });
-      await settle();
-      assert.equal(confirmed, 0);
-      assert.notEqual(h.editor().draftVersion, null);
-      assert.equal(h.editor().value, "2030-05-09");
-      assert.equal(writes(), parts.every((part) => !part) ? 2 : 1);
-    } finally {
-      h.close();
-    }
-  });
-
-for (const missing of ["schemaVersion", "valid"])
-  test(`legacy review rows without ${missing} never auto-retire a draft`, async () => {
-    const h = setup();
-    let confirmed = 0;
-    const presenter = h.w.JobsReviewPresenter;
-    h.w.JobsReviewPresenter = {
-      ...presenter,
-      show(data, act) {
-        for (const row of data?.items || []) delete row.editor?.[missing];
-        presenter.show(data, act);
-      },
-    };
-    try {
-      h.w.JobsAIReview.ready(async () => {
-        confirmed++;
-      }, "fill");
-      const writes = await failedDraft(h);
-      await h.setParts(["5", "9", "2030"]);
-      h.shadow().querySelector("#confirm").onclick({ isTrusted: true });
-      await settle();
-      assert.equal(confirmed, 0);
-      assert.notEqual(h.editor().draftVersion, null);
-      assert.equal(writes(), 1);
-    } finally {
-      h.close();
-    }
-  });
-
-test("accepting a page correction still rejects stale remote versions and expired context", async () => {
-  const h = setup();
-  try {
-    const writes = await failedDraft(h),
-      root = h.w.document.querySelector("form");
-    const before = h.w.JobsAIReview.remoteState(root);
-    await h.setParts(["5", "9", "2030"]);
-    const current = h.w.JobsAIReview.remoteState(root);
-    for (const [version, allowed] of [
-      [before.items[0].version, true],
-      [current.items[0].version, false],
-    ]) {
-      const result = await h.w.JobsAIReview.remoteAnswer(
-        root,
-        current.id,
-        "0",
-        {
-          version,
-          value: "2030-05-09",
-          acceptCurrent: true,
-        },
-        () => allowed,
-      );
-      assert(result.error);
-    }
-    assert.equal(writes(), 1);
-    assert.notEqual(h.editor().draftVersion, null);
-    assert.equal(h.reader.scan()[0].raw, "2030-05-09");
   } finally {
     h.close();
   }

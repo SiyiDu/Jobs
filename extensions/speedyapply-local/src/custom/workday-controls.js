@@ -1,3 +1,6 @@
+import { platformStructure } from "./platform-structure.js";
+import { text } from "./field-context.js";
+import { waitForPopupClose } from "./option-popup.js";
 import { workdayDateParts as dateParts } from "./workday-date.js";
 import { catalogOptions } from "./option-catalog.js";
 import { writeText } from "./control-writes.js";
@@ -7,1542 +10,1494 @@ import { JobsPageActions } from "./page-actions.js";
 import { JobsDOMWait } from "./dom-wait.js";
 import { JobsOptionMatch } from "./option-match.js";
 import { controlNote } from "./control-observations.js";
-export var JobsWorkdayControls;
-let initialized = false;
-export function initializeWorkdayControls() {
-  if (initialized) return;
-  initialized = true;
-  // Workday's linked listbox and search-prompt components. Page adapters supply
-  // profile values/aliases; every caller uses these same readers and writers.
-  (() => {
-    const text = (value) =>
-      String(value ?? "")
-        .replace(/\s+/g, " ")
-        .trim();
-    const norm = (value) => text(value).toLowerCase();
-    const cache = new WeakMap(),
-      expectedSelections = new WeakMap();
-    const namedDropdowns = new WeakSet();
-    const pendingDropdowns = new WeakMap();
-    const visible = (node) =>
-      !!node && controlVisibility(node.ownerDocument).visible(node);
-    const field = (node) => node.closest('[data-automation-id^="formField-"]');
-    const resumeUpload = '[data-automation-id="attachments-FileUpload"]';
-    const uploadInput =
-      'input[type="file"][data-automation-id="file-upload-input-ref"]';
-    const uploadTrigger = 'button[data-automation-id="select-files"]';
-    const uploadItem = '[data-automation-id="file-upload-item"]';
-    const uploadName = '[data-automation-id="file-upload-item-name"]';
-    const deleteUpload = '[data-automation-id="delete-file"]';
-    const uploadProgress = '[role="progressbar"]';
-    function supplementalUpload(node) {
-      if (!node?.matches?.(uploadInput)) return null;
-      const widget = node.closest(
-        '[data-automation-id$="-FileUpload"][aria-labelledby]',
-      );
-      if (!widget || widget.matches(resumeUpload)) return null;
-      const inputs = widget.querySelectorAll(uploadInput);
-      return inputs.length === 1 && widget.querySelector(uploadTrigger)
-        ? widget
-        : null;
-    }
-    const isUpload = (node) =>
-      !!node?.matches?.(resumeUpload) || !!supplementalUpload(node);
-    const isPrompt = (node) =>
-      !!node?.matches('input[data-uxi-widget-type="selectinput"]') &&
-      !!node.closest('[data-automation-id="multiSelectContainer"]');
-    const isPaste = (node) =>
-      !!node?.matches?.(
-        'input[data-automation-id="company"],input[name="companyName"]',
-      ) &&
-      node.type === "text" &&
-      !node.matches('[role="combobox"],[aria-autocomplete],[list]') &&
-      !isPrompt(node);
-    const isDropdown = (node) =>
-      !!node &&
-      (namedDropdowns.has(node) ||
-        node.matches('button[aria-haspopup="listbox"]'));
-    const isControl = (node) =>
-      !!node &&
-      /\.(myworkdayjobs|myworkdaysite)\.com$/.test(
-        node.ownerDocument.location.hostname,
-      ) &&
-      (isPrompt(node) ||
-        isDropdown(node) ||
-        isUpload(node) ||
-        isMonth(node) ||
-        !!dateParts(node) ||
-        isCheckboxGroup(node) ||
-        isPaste(node));
-    const container = (node) =>
-      node.closest('[data-automation-id="multiSelectContainer"]');
-    const value = (node) =>
-      isPaste(node)
-        ? node.value
-        : isMonth(node)
-          ? readMonth(node)
-          : isCheckboxGroup(node)
-            ? readCheckboxGroup(node)
-            : isPrompt(node)
-              ? [
-                  ...container(node).querySelectorAll(
-                    '[data-automation-id="selectedItemList"] [data-automation-id="selectedItem"],li[data-automation-id="menuItem"]',
-                  ),
-                ]
-                  .filter(
-                    (item) =>
-                      !item.querySelector(
-                        '[data-automation-id="selectedItem"]',
-                      ),
-                  )
-                  .filter(visible)
-                  .map((item) =>
-                    text(
-                      item.querySelector(
-                        '[data-automation-id="promptOption"],p',
-                      )?.textContent || item.textContent,
-                    ),
-                  )
-                  .filter(Boolean)
-              : promptValue(node);
-    const title = (node) =>
-      text(
-        field(node)?.querySelector('[data-automation-id="richText"],label')
-          ?.textContent ||
-          node.getAttribute("aria-label") ||
-          node.getAttribute("aria-labelledby"),
-      );
-    const cachedOptions = (node) => {
-      if (roots(node).length && !loading(node))
-        return [...new Set(options(node).map((item) => item.label))].map(
-          (label) => ({ value: label, label }),
-        );
-      return cache.get(node)?.title === title(node)
-        ? cache.get(node).options
-        : undefined;
-    };
-    const press = (node, key) => {
-      for (const type of key === "Enter"
-        ? ["keydown", "keypress", "keyup"]
-        : ["keydown", "keyup"])
-        JobsPageActions.dispatch(
-          node,
-          new node.ownerDocument.defaultView.KeyboardEvent(type, {
-            key,
-            code: key,
-            keyCode: key === "Enter" ? 13 : 27,
-            which: key === "Enter" ? 13 : 27,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-    };
-    function popupHosts(node) {
-      if (!isPrompt(node)) {
-        const popup = node.ownerDocument.getElementById(
-          node.getAttribute("aria-controls"),
-        );
-        return popup && visible(popup) ? [popup] : [];
-      }
-      const id = node.getAttribute("data-uxi-multiselect-id");
-      if (!id) return [];
-      return [
-        ...node.ownerDocument.querySelectorAll(
-          "[data-uxi-popup-anchor],[data-associated-widget]",
-        ),
-      ].filter(
-        (root) =>
-          (root.getAttribute("data-uxi-popup-anchor") === id ||
-            root.getAttribute("data-associated-widget") === id) &&
-          visible(root),
-      );
-    }
-    function roots(node) {
-      return popupHosts(node).flatMap((host) => {
-        if (
-          host.matches('[aria-busy="true"]') ||
-          host.querySelector('[aria-busy="true"]')
-        )
-          return [];
-        // The responsive shell mounts before its active list. Keep the original
-        // Workday readiness boundary: the shell cannot yet receive Enter.
-        if (isPrompt(node) && host.hasAttribute("data-associated-widget"))
-          return [
-            ...host.querySelectorAll(
-              '[data-automation-id="activeListContainer"] [role="presentation"]',
-            ),
-          ].filter(visible);
-        return [host];
-      });
-    }
-    const loading = (node) =>
-      popupHosts(node).some(
-        (host) =>
-          host.matches('[aria-busy="true"]') ||
-          host.querySelector('[aria-busy="true"]'),
-      );
-    function options(node, { search = false } = {}) {
-      return [
-        ...new Set(
-          roots(node).flatMap((root) => [
-            ...root.querySelectorAll('[role="option"]'),
-          ]),
-        ),
-      ]
-        .filter(
-          (option) =>
-            visible(option) &&
-            option.id !== "select-one" &&
-            option.getAttribute("aria-disabled") !== "true" &&
-            (!search ||
-              option
-                .closest("[data-uxi-multiselectlist-issearch]")
-                ?.getAttribute("data-uxi-multiselectlist-issearch") !==
-                "false") &&
-            !option.querySelector("input:disabled"),
-        )
-        .map((option) => ({
-          node: option,
-          target:
-            option.querySelector(
-              'input[type="checkbox"],input[type="radio"]',
-            ) || option,
-          label: text(
-            option.querySelector('[data-automation-id="promptOption"]')
-              ?.textContent || option.textContent,
-          ),
-          searchMode:
-            option
-              .closest("[data-uxi-multiselectlist-issearch]")
-              ?.getAttribute("data-uxi-multiselectlist-issearch") ?? null,
-        }))
-        .filter((option) => option.label);
-    }
-    function guard(node, canProceed) {
-      canProceed = JobsPageActions.guard(canProceed);
-      const url = node.ownerDocument.location.href;
-      return () =>
-        JobsPageActions.live(canProceed) &&
-        visible(node) &&
-        node.ownerDocument.location.href === url &&
-        !node.disabled &&
-        !node.readOnly;
-    }
-    const wait = (read, node, timeout = 2500) =>
-      JobsDOMWait.until(read, { root: node.ownerDocument, timeout });
-    // Keep observing the SAME pending operation while a hidden page is slow.
-    // A foreground/resume event gets one fresh response window, without Enter
-    // or a selection click being replayed. Every extension is bounded.
-    async function promptWait(read, node, current, timeout = 2500) {
-      const doc = node.ownerDocument;
-      let wasHidden = doc.hidden;
-      const visibility = () => {
-        wasHidden ||= doc.hidden;
-      };
-      doc.addEventListener("visibilitychange", visibility);
-      const readCurrent = () => (!current() ? [] : read());
-      let result;
-      try {
-        result = await wait(readCurrent, node, timeout);
-      } finally {
-        doc.removeEventListener("visibilitychange", visibility);
-      }
-      if (result || !current()) return result;
-      if (!doc.hidden)
-        return wasHidden ? wait(readCurrent, node, timeout) : result;
-      controlNote(
-        "auto_prompt_background_wait",
-        node,
-        "Pending response while hidden",
-      );
-      const resumed = {};
-      result = await wait(
-        () => readCurrent() || (!node.ownerDocument.hidden ? resumed : null),
-        node,
-        30000,
-      );
-      return result === resumed ? wait(readCurrent, node, timeout) : result;
-    }
-    const close = (node) => {
-      if (popupHosts(node).length) press(node, "Escape");
-    };
-    async function open(node, current, activate = true) {
-      if (!current()) return false;
-      if (activate && !popupHosts(node).length) JobsPageActions.click(node);
-      const ready = await promptWait(
-        () => {
-          if (!current()) return { cancelled: true };
-          if (roots(node).length) return "list";
-          // Workday retains a zero-height automation node after Escape while
-          // the input stays focused. It accepts Enter now; its list only mounts
-          // after that key. A loading responsive shell still has to finish.
-          return isPrompt(node) &&
-            !loading(node) &&
-            popupHosts(node).some((host) =>
-              host.matches(
-                '[data-automation-id="responsiveMonikerPrompt"][data-automation-mode="reactminimized"]',
+// Workday's linked listbox and search-prompt components. Page adapters supply
+// profile values/aliases; every caller uses these same readers and writers.
+const norm = (value) => text(value).toLowerCase();
+const cache = new WeakMap(),
+  expectedSelections = new WeakMap();
+const namedDropdowns = new WeakSet();
+const pendingDropdowns = new WeakMap();
+const visible = (node) =>
+  !!node && controlVisibility(node.ownerDocument).visible(node);
+const field = (node) => node.closest('[data-automation-id^="formField-"]');
+const resumeUpload = '[data-automation-id="attachments-FileUpload"]';
+const uploadInput =
+  'input[type="file"][data-automation-id="file-upload-input-ref"]';
+const uploadTrigger = 'button[data-automation-id="select-files"]';
+const uploadItem = '[data-automation-id="file-upload-item"]';
+const uploadName = '[data-automation-id="file-upload-item-name"]';
+const deleteUpload = '[data-automation-id="delete-file"]';
+const uploadProgress = '[role="progressbar"]';
+function supplementalUpload(node) {
+  if (!node?.matches?.(uploadInput)) return null;
+  const widget = node.closest(
+    '[data-automation-id$="-FileUpload"][aria-labelledby]',
+  );
+  if (!widget || widget.matches(resumeUpload)) return null;
+  const inputs = widget.querySelectorAll(uploadInput);
+  return inputs.length === 1 && widget.querySelector(uploadTrigger)
+    ? widget
+    : null;
+}
+const isUpload = (node) =>
+  !!node?.matches?.(resumeUpload) || !!supplementalUpload(node);
+const isPrompt = (node) =>
+  !!node?.matches('input[data-uxi-widget-type="selectinput"]') &&
+  !!node.closest('[data-automation-id="multiSelectContainer"]');
+export const workdaySourcePrompt =
+  ':is(div[data-automation-id="formField-sourcePrompt"],div[data-automation-id="formField-source"]) input[data-uxi-widget-type="selectinput"]';
+const isPaste = (node) =>
+  !!node?.matches?.(
+    'input[data-automation-id="company"],input[name="companyName"]',
+  ) &&
+  node.type === "text" &&
+  !node.matches('[role="combobox"],[aria-autocomplete],[list]') &&
+  !isPrompt(node);
+const isDropdown = (node) =>
+  !!node &&
+  (namedDropdowns.has(node) || node.matches('button[aria-haspopup="listbox"]'));
+const isControl = (node) =>
+  !!node &&
+  /\.(myworkdayjobs|myworkdaysite)\.com$/.test(
+    node.ownerDocument.location.hostname,
+  ) &&
+  (isPrompt(node) ||
+    isDropdown(node) ||
+    isUpload(node) ||
+    isMonth(node) ||
+    !!dateParts(node) ||
+    isCheckboxGroup(node) ||
+    isPaste(node));
+const container = (node) =>
+  node.closest('[data-automation-id="multiSelectContainer"]');
+const value = (node) =>
+  isPaste(node)
+    ? node.value
+    : isMonth(node)
+      ? readMonth(node)
+      : isCheckboxGroup(node)
+        ? readCheckboxGroup(node)
+        : isPrompt(node)
+          ? [
+              ...container(node).querySelectorAll(
+                '[data-automation-id="selectedItemList"] [data-automation-id="selectedItem"],li[data-automation-id="menuItem"]',
               ),
-            )
-            ? "minimized"
-            : null;
-        },
-        node,
-        current,
-      );
-      if (!ready || !current()) return false;
-      // Search callers send their one Enter after checking the input value.
-      // An unqueried options request needs Enter here to open the actual list.
-      if (!activate || ready === "list") return true;
-      press(node, "Enter");
-      return (
-        !!(await promptWait(
-          () =>
-            !current() ? { cancelled: true } : roots(node).length ? true : null,
-          node,
-          current,
-        )) && current()
-      );
-    }
-    function matchingOptions(
-      found,
-      answer,
-      {
-        optionSpec,
-      } = /** @type {{optionSpec?:import('./control-types.js').ControlAnswerSpec}} */ ({}),
-    ) {
-      if (optionSpec) {
-        const picked = JobsOptionMatch.pick(
-          found.map((option) => option.label),
-          optionSpec,
-        );
-        return picked ? [found[picked.index]] : [];
-      }
-      return found.filter((option) => norm(option.label) === norm(answer));
-    }
-    function resultScroller(node, row) {
-      const hosts = popupHosts(node);
-      for (
-        let parent = row.parentElement;
-        parent;
-        parent = parent.parentElement
-      ) {
-        if (!hosts.some((host) => host.contains(parent))) break;
-        if (
-          parent.clientHeight > 0 &&
-          parent.scrollHeight > parent.clientHeight &&
-          (parent.matches('[data-automation-id="activeListContainer"]') ||
-            /^(auto|scroll|overlay)$/.test(
-              node.ownerDocument.defaultView.getComputedStyle(parent).overflowY,
-            ))
-        )
-          return parent;
-      }
-      return null;
-    }
-    // A fresh result may already contain offscreen rows. Only materialize
-    // another window when the answer is missing from the mounted options.
-    async function locateResult(node, rows, answer, policy, current) {
-      const observed = new Map();
-      let lastOffset = -1;
-      while (current() && rows.length) {
-        for (const row of rows) observed.set(row.label, row);
-        if (matchingOptions(rows, policy.target ?? answer, policy).length)
-          return rows;
-        const first = rows[0].node,
-          last = rows.at(-1).node;
-        const list = resultScroller(node, first);
-        if (!list || !list.contains(last)) break;
-        const top = list.scrollTop,
-          bottom = list.scrollHeight - list.clientHeight;
-        const firstPos = Number(first.getAttribute("aria-posinset"));
-        const lastPos = Number(last.getAttribute("aria-posinset"));
-        const size = Number(last.getAttribute("aria-setsize"));
-        const rewind = lastOffset < 0 && top > 0 && firstPos !== 1;
-        if (!rewind && ((size > 0 && lastPos === size) || top >= bottom - 1))
-          break;
-
-        // Move to the first uninspected row. A background popup can be
-        // shorter than a single row; moving a fraction of it makes no progress.
-        const renderedEnd =
-          last.getBoundingClientRect().bottom -
-          (list.getBoundingClientRect().top + list.clientTop);
-        const stride =
-          renderedEnd > 0 ? renderedEnd : Math.max(1, list.clientHeight * 0.8);
-        const offset = rewind ? 0 : Math.min(bottom, top + stride);
-        if (offset <= lastOffset) break;
-        lastOffset = offset;
-        list.scrollTop = offset;
-        JobsPageActions.dispatch(
-          list,
-          new node.ownerDocument.defaultView.Event("scroll", { bubbles: true }),
-        );
-        controlNote(
-          "auto_prompt_scroll",
-          node,
-          rewind
-            ? "Reset new search to first window"
-            : "Locating the next uninspected row",
-        );
-        const next = await promptWait(
-          () => {
-            if (loading(node)) return null;
-            const items = options(node, { search: true });
-            if (!items.length) return null;
-            if (firstPos > 0 && lastPos > 0) {
-              const advanced = rewind
-                ? Number(items[0].node.getAttribute("aria-posinset")) === 1
-                : Number(items.at(-1).node.getAttribute("aria-posinset")) >
-                  lastPos;
-              return advanced ||
-                matchingOptions(items, policy.target ?? answer, policy).length
-                ? items
-                : null;
-            }
-            return items.length !== rows.length ||
-              items.some(
-                (item, i) =>
-                  item.node !== rows[i]?.node || item.label !== rows[i]?.label,
+            ]
+              .filter(
+                (item) =>
+                  !item.querySelector('[data-automation-id="selectedItem"]'),
               )
-              ? items
-              : null;
-          },
-          node,
-          current,
-        );
-        if (!next) {
-          controlNote(
-            "auto_prompt_failed",
-            node,
-            "Virtual result window unavailable before deadline",
-          );
-          break;
+              .filter(visible)
+              .map((item) =>
+                text(
+                  item.querySelector('[data-automation-id="promptOption"],p')
+                    ?.textContent || item.textContent,
+                ),
+              )
+              .filter(Boolean)
+          : promptValue(node);
+const title = (node) =>
+  text(
+    field(node)?.querySelector('[data-automation-id="richText"],label')
+      ?.textContent ||
+      node.getAttribute("aria-label") ||
+      node.getAttribute("aria-labelledby"),
+  );
+const cachedOptions = (node) => {
+  if (roots(node).length && !loading(node))
+    return [...new Set(options(node).map((item) => item.label))].map(
+      (label) => ({ value: label, label }),
+    );
+  return cache.get(node)?.title === title(node)
+    ? cache.get(node).options
+    : undefined;
+};
+const press = (node, key) => {
+  for (const type of key === "Enter"
+    ? ["keydown", "keypress", "keyup"]
+    : ["keydown", "keyup"])
+    JobsPageActions.dispatch(
+      node,
+      new node.ownerDocument.defaultView.KeyboardEvent(type, {
+        key,
+        code: key,
+        keyCode: key === "Enter" ? 13 : 27,
+        which: key === "Enter" ? 13 : 27,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+};
+function popupHosts(node) {
+  if (!isPrompt(node)) {
+    const popup = node.ownerDocument.getElementById(
+      node.getAttribute("aria-controls"),
+    );
+    return popup && visible(popup) ? [popup] : [];
+  }
+  const id = node.getAttribute("data-uxi-multiselect-id");
+  if (!id) return [];
+  return [
+    ...node.ownerDocument.querySelectorAll(
+      "[data-uxi-popup-anchor],[data-associated-widget]",
+    ),
+  ].filter(
+    (root) =>
+      (root.getAttribute("data-uxi-popup-anchor") === id ||
+        root.getAttribute("data-associated-widget") === id) &&
+      visible(root),
+  );
+}
+function roots(node) {
+  return popupHosts(node).flatMap((host) => {
+    if (
+      host.matches('[aria-busy="true"]') ||
+      host.querySelector('[aria-busy="true"]')
+    )
+      return [];
+    // The responsive shell mounts before its active list. Keep the original
+    // Workday readiness boundary: the shell cannot yet receive Enter.
+    if (isPrompt(node) && host.hasAttribute("data-associated-widget"))
+      return [
+        ...host.querySelectorAll(
+          '[data-automation-id="activeListContainer"] [role="presentation"]',
+        ),
+      ].filter(visible);
+    return [host];
+  });
+}
+const loading = (node) =>
+  popupHosts(node).some(
+    (host) =>
+      host.matches('[aria-busy="true"]') ||
+      host.querySelector('[aria-busy="true"]'),
+  );
+function options(node, { search = false } = {}) {
+  return [
+    ...new Set(
+      roots(node).flatMap((root) => [
+        ...root.querySelectorAll('[role="option"]'),
+      ]),
+    ),
+  ]
+    .filter(
+      (option) =>
+        visible(option) &&
+        option.id !== "select-one" &&
+        option.getAttribute("aria-disabled") !== "true" &&
+        (!search ||
+          option
+            .closest("[data-uxi-multiselectlist-issearch]")
+            ?.getAttribute("data-uxi-multiselectlist-issearch") !== "false") &&
+        !option.querySelector("input:disabled"),
+    )
+    .map((option) => ({
+      node: option,
+      target:
+        option.querySelector('input[type="checkbox"],input[type="radio"]') ||
+        option,
+      label: text(
+        option.querySelector('[data-automation-id="promptOption"]')
+          ?.textContent || option.textContent,
+      ),
+      searchMode:
+        option
+          .closest("[data-uxi-multiselectlist-issearch]")
+          ?.getAttribute("data-uxi-multiselectlist-issearch") ?? null,
+    }))
+    .filter((option) => option.label);
+}
+function guard(node, canProceed) {
+  canProceed = JobsPageActions.guard(canProceed);
+  const url = node.ownerDocument.location.href;
+  return () =>
+    JobsPageActions.live(canProceed) &&
+    visible(node) &&
+    node.ownerDocument.location.href === url &&
+    !node.disabled &&
+    !node.readOnly;
+}
+const wait = (read, node, timeout = 2500) =>
+  JobsDOMWait.until(read, { root: node.ownerDocument, timeout });
+// Keep observing the SAME pending operation while a hidden page is slow.
+// A foreground/resume event gets one fresh response window, without Enter
+// or a selection click being replayed. Every extension is bounded.
+async function promptWait(read, node, current, timeout = 2500) {
+  const doc = node.ownerDocument;
+  let wasHidden = doc.hidden;
+  const visibility = () => {
+    wasHidden ||= doc.hidden;
+  };
+  doc.addEventListener("visibilitychange", visibility);
+  const readCurrent = () => (!current() ? [] : read());
+  let result;
+  try {
+    result = await wait(readCurrent, node, timeout);
+  } finally {
+    doc.removeEventListener("visibilitychange", visibility);
+  }
+  if (result || !current()) return result;
+  if (!doc.hidden) return wasHidden ? wait(readCurrent, node, timeout) : result;
+  controlNote(
+    "auto_prompt_background_wait",
+    node,
+    "Pending response while hidden",
+  );
+  const resumed = {};
+  result = await wait(
+    () => readCurrent() || (!node.ownerDocument.hidden ? resumed : null),
+    node,
+    30000,
+  );
+  return result === resumed ? wait(readCurrent, node, timeout) : result;
+}
+const close = (node) => {
+  if (popupHosts(node).length) press(node, "Escape");
+};
+async function open(node, current, activate = true) {
+  if (!current()) return false;
+  if (activate && !popupHosts(node).length) JobsPageActions.click(node);
+  const ready = await promptWait(
+    () => {
+      if (!current()) return { cancelled: true };
+      if (roots(node).length) return "list";
+      // Workday retains a zero-height automation node after Escape while
+      // the input stays focused. It accepts Enter now; its list only mounts
+      // after that key. A loading responsive shell still has to finish.
+      return isPrompt(node) &&
+        !loading(node) &&
+        popupHosts(node).some((host) =>
+          host.matches(
+            '[data-automation-id="responsiveMonikerPrompt"][data-automation-mode="reactminimized"]',
+          ),
+        )
+        ? "minimized"
+        : null;
+    },
+    node,
+    current,
+  );
+  if (!ready || !current()) return false;
+  // Search callers send their one Enter after checking the input value.
+  // An unqueried options request needs Enter here to open the actual list.
+  if (!activate || ready === "list") return true;
+  press(node, "Enter");
+  return (
+    !!(await promptWait(
+      () =>
+        !current() ? { cancelled: true } : roots(node).length ? true : null,
+      node,
+      current,
+    )) && current()
+  );
+}
+function matchingOptions(
+  found,
+  answer,
+  {
+    optionSpec,
+  } = /** @type {{optionSpec?:import('./control-types.js').ControlAnswerSpec}} */ ({}),
+) {
+  if (optionSpec) {
+    const picked = JobsOptionMatch.pick(
+      found.map((option) => option.label),
+      optionSpec,
+    );
+    return picked ? [found[picked.index]] : [];
+  }
+  return found.filter((option) => norm(option.label) === norm(answer));
+}
+function resultScroller(node, row) {
+  const hosts = popupHosts(node);
+  for (let parent = row.parentElement; parent; parent = parent.parentElement) {
+    if (!hosts.some((host) => host.contains(parent))) break;
+    if (
+      parent.clientHeight > 0 &&
+      parent.scrollHeight > parent.clientHeight &&
+      (parent.matches('[data-automation-id="activeListContainer"]') ||
+        /^(auto|scroll|overlay)$/.test(
+          node.ownerDocument.defaultView.getComputedStyle(parent).overflowY,
+        ))
+    )
+      return parent;
+  }
+  return null;
+}
+// A fresh result may already contain offscreen rows. Only materialize
+// another window when the answer is missing from the mounted options.
+async function locateResult(node, rows, answer, policy, current) {
+  const observed = new Map();
+  let lastOffset = -1;
+  while (current() && rows.length) {
+    for (const row of rows) observed.set(row.label, row);
+    if (matchingOptions(rows, policy.target ?? answer, policy).length)
+      return rows;
+    const first = rows[0].node,
+      last = rows.at(-1).node;
+    const list = resultScroller(node, first);
+    if (!list || !list.contains(last)) break;
+    const top = list.scrollTop,
+      bottom = list.scrollHeight - list.clientHeight;
+    const firstPos = Number(first.getAttribute("aria-posinset"));
+    const lastPos = Number(last.getAttribute("aria-posinset"));
+    const size = Number(last.getAttribute("aria-setsize"));
+    const rewind = lastOffset < 0 && top > 0 && firstPos !== 1;
+    if (!rewind && ((size > 0 && lastPos === size) || top >= bottom - 1)) break;
+
+    // Move to the first uninspected row. A background popup can be
+    // shorter than a single row; moving a fraction of it makes no progress.
+    const renderedEnd =
+      last.getBoundingClientRect().bottom -
+      (list.getBoundingClientRect().top + list.clientTop);
+    const stride =
+      renderedEnd > 0 ? renderedEnd : Math.max(1, list.clientHeight * 0.8);
+    const offset = rewind ? 0 : Math.min(bottom, top + stride);
+    if (offset <= lastOffset) break;
+    lastOffset = offset;
+    list.scrollTop = offset;
+    JobsPageActions.dispatch(
+      list,
+      new node.ownerDocument.defaultView.Event("scroll", { bubbles: true }),
+    );
+    controlNote(
+      "auto_prompt_scroll",
+      node,
+      rewind
+        ? "Reset new search to first window"
+        : "Locating the next uninspected row",
+    );
+    const next = await promptWait(
+      () => {
+        if (loading(node)) return null;
+        const items = options(node, { search: true });
+        if (!items.length) return null;
+        if (firstPos > 0 && lastPos > 0) {
+          const advanced = rewind
+            ? Number(items[0].node.getAttribute("aria-posinset")) === 1
+            : Number(items.at(-1).node.getAttribute("aria-posinset")) > lastPos;
+          return advanced ||
+            matchingOptions(items, policy.target ?? answer, policy).length
+            ? items
+            : null;
         }
-        rows = next;
-      }
-      // Detached rows are diagnostic evidence only. The writer rechecks the
-      // selected row's identity and label against the live popup before clicking.
-      return current() ? [...observed.values()] : [];
+        return items.length !== rows.length ||
+          items.some(
+            (item, i) =>
+              item.node !== rows[i]?.node || item.label !== rows[i]?.label,
+          )
+          ? items
+          : null;
+      },
+      node,
+      current,
+    );
+    if (!next) {
+      controlNote(
+        "auto_prompt_failed",
+        node,
+        "Virtual result window unavailable before deadline",
+      );
+      break;
     }
-    async function search(node, answer, current, policy = {}) {
-      if (!current()) return [];
-      cache.delete(node);
-      const note = (type, detail) => controlNote(type, node, detail);
-      if (!popupHosts(node).length) JobsPageActions.click(node);
-      // The search is a native input write without key events or blur, then one
-      // explicit Enter after the list is ready.
-      const written = await writeText(node, answer, {
+    rows = next;
+  }
+  // Detached rows are diagnostic evidence only. The writer rechecks the
+  // selected row's identity and label against the live popup before clicking.
+  return current() ? [...observed.values()] : [];
+}
+async function search(node, answer, current, policy = {}) {
+  if (!current()) return [];
+  cache.delete(node);
+  const note = (type, detail) => controlNote(type, node, detail);
+  if (!popupHosts(node).length) JobsPageActions.click(node);
+  // The search is a native input write without key events or blur, then one
+  // explicit Enter after the list is ready.
+  const written = await writeText(node, answer, {
+    blur: false,
+    waitForRender: false,
+    canProceed: current,
+  });
+  note("auto_prompt_wait", "Waiting for active list");
+  if (!(await open(node, current, false))) {
+    note("auto_prompt_failed", "Active list unavailable");
+    return [];
+  }
+  // Responsive prompts may reset their controlled search value when the
+  // initial list mounts. Enter must use the value accepted AFTER that mount.
+  // Keep the input-first path for variants that mount only after typing.
+  if (!written || node.value !== String(answer)) {
+    note(
+      "auto_prompt_input_retry",
+      "Search value reset while the active list mounted",
+    );
+    if (
+      !(await writeText(node, answer, {
         blur: false,
         waitForRender: false,
         canProceed: current,
-      });
-      note("auto_prompt_wait", "Waiting for active list");
-      if (!(await open(node, current, false))) {
-        note("auto_prompt_failed", "Active list unavailable");
-        return [];
-      }
-      // Responsive prompts may reset their controlled search value when the
-      // initial list mounts. Enter must use the value accepted AFTER that mount.
-      // Keep the input-first path for variants that mount only after typing.
-      if (!written || node.value !== String(answer)) {
-        note(
-          "auto_prompt_input_retry",
-          "Search value reset while the active list mounted",
-        );
-        if (
-          !(await writeText(node, answer, {
-            blur: false,
-            waitForRender: false,
-            canProceed: current,
-          }))
-        ) {
-          note(
-            "auto_prompt_failed",
-            "Search input did not retain the requested value",
-          );
-          return [];
-        }
-      }
-      const before = options(node),
-        beforeRoots = roots(node);
-      note("auto_prompt_search", "Enter");
-      press(node, "Enter");
-      // A matching option left over from the previous search is not a response.
-      // Preserve the old wait for list replacement, also accepting an in-place
-      // response whose options/search mode change. A list without search-mode
-      // markers is read as it stands.
-      let responseLoading = false;
-      const response = await promptWait(
-        () => {
-          if (!current()) return [];
-          if (value(node).some((label) => norm(label) === norm(answer)))
-            return [];
-          if (loading(node)) {
-            responseLoading = true;
-            return null;
-          }
-          const found = options(node, { search: true });
-          const fresh =
-            responseLoading ||
-            roots(node).some((root) => !beforeRoots.includes(root)) ||
-            found.some(
-              (option) =>
-                !before.some(
-                  (old) =>
-                    old.node === option.node &&
-                    old.label === option.label &&
-                    old.searchMode === option.searchMode,
-                ),
-            );
-          const unmarked = before.every((option) => option.searchMode === null);
-          if (!(fresh || unmarked)) return null;
-          // An unrelated unchanged window cannot conclude the new search.
-          if (
-            !fresh &&
-            !matchingOptions(found, policy.target ?? answer, policy).length
-          )
-            return null;
-          const empty =
-            fresh &&
-            roots(node).some((root) =>
-              /\bno (?:items|results)\b/i.test(root.textContent),
-            );
-          return found.length || empty ? found : null;
-        },
-        node,
-        current,
+      }))
+    ) {
+      note(
+        "auto_prompt_failed",
+        "Search input did not retain the requested value",
       );
-      if (!response || !current()) {
-        note(
-          "auto_prompt_failed",
-          "Search response unavailable before deadline",
-        );
-        return [];
-      }
-      note("auto_prompt_results", "Current search response observed");
-      return locateResult(node, response, answer, policy, current);
+      return [];
     }
-    // The education entry a field belongs to (its numbered section): page
-    // structure the rule layer uses to pick that entry's facts.
-    function educationIndex(node) {
-      const group = node.closest(
-        '[data-automation-id^="education-"],[aria-labelledby*="-panel"]',
-      );
-      const name =
-        group?.getAttribute("data-automation-id") ||
-        group?.getAttribute("aria-labelledby") ||
-        "";
-      if (!/^education-\d+$/.test(name) && !/education/i.test(name))
-        return undefined;
-      const number = Number(name.match(/(\d+)(?:-panel)?$/)?.[1]);
-      return number >= 1 ? number - 1 : undefined;
-    }
-    // Browsing for a decision and applying a decision must inspect the same
-    // live menu. Enter can itself select a pill, even before options appear.
-    async function candidates(
-      node,
-      current,
-      query,
-      optionSpec,
-      policy = undefined,
-    ) {
-      if (isPrompt(node)) {
-        if (optionSpec) expect(node, optionSpec);
-        if (query)
-          return (
-            (await search(node, query, current, policy ?? { optionSpec })) || []
-          );
-        return (await open(node, current)) ? options(node) : [];
-      }
-      if (!(await open(node, current))) return [];
-      return (
-        (await wait(() => {
-          if (!current()) return [];
-          const found = options(node);
-          return found.length ? found : null;
-        }, node)) || []
-      );
-    }
-    async function readOptions(
-      node,
-      canProceed = /** @type {() => boolean} */ (() => true),
-      {
-        answer,
-        optionSpec,
-      } = /** @type {{answer?: string, optionSpec?: import('./control-types.js').ControlAnswerSpec}} */ ({}),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (!isControl(node)) return [];
-      if (isMonth(node) || dateParts(node) || isPaste(node)) return [];
-      if (isCheckboxGroup(node))
-        return checkboxItems(node).map((item) => ({
-          value: item.label,
-          label: item.label,
-        }));
-      const current = guard(node, canProceed);
-      const query = isPrompt(node) ? text(answer) : "";
-      try {
-        const found = await candidates(node, current, query, optionSpec);
-        if (!current()) return [];
-        const labels = [
-          ...new Set((found || []).map((option) => option.label)),
-        ];
-        const result = catalogOptions(labels);
-        cache.set(node, { title: title(node), options: result });
-        return result;
-      } finally {
-        if (current()) {
-          close(node);
-          if (query && node.value === query)
-            await writeText(node, "", {
-              blur: false,
-              waitForRender: false,
-              canProceed: current,
-            });
-        }
-      }
-    }
-    async function chooseUntraced(
-      node,
-      answer,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        replace = false,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, kind?: string}} */ ({}),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (isPaste(node)) {
-        if (
-          !JobsPageActions.live(canProceed) ||
-          !visible(node) ||
-          node.disabled ||
-          node.readOnly ||
-          typeof answer !== "string" ||
-          (value(node) && !replace)
-        )
-          return null;
-        const written = await pasteValue(node, answer, true, canProceed);
-        return written &&
-          JobsPageActions.live(canProceed) &&
-          node.isConnected &&
-          value(node) === answer &&
-          !describe(node).invalid
-          ? node
-          : null;
-      }
-      if (isMonth(node))
-        return writeMonthParts(node, answer, { canProceed, replace });
-      return null;
-    }
-    // One operation for the shared semantic entrance: search (or open) once,
-    // let the caller's rule pick among the current results, commit that option.
-    // A search prompt is never searched a second time to commit.
-    async function chooseOptions(
-      node,
-      pickLabel,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        replace = false,
-        append = false,
-        query,
-        optionSpec,
-        search: policy,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, optionSpec?: import('./control-types.js').ControlAnswerSpec, search?: {target?: string,optionSpec?: import('./control-types.js').ControlAnswerSpec}}} */ ({}),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (!isControl(node) || isMonth(node) || isPaste(node)) return null;
-      if (isCheckboxGroup(node)) {
-        const label = pickLabel(checkboxItems(node).map((item) => item.label));
-        return label
-          ? selectCheckboxLabel(node, label, { canProceed, replace })
-          : null;
-      }
-      const current = guard(node, canProceed),
-        previous = value(node),
-        prompt = isPrompt(node);
-      if ((prompt ? previous.length : previous) && !replace && !append)
+  }
+  const before = options(node),
+    beforeRoots = roots(node);
+  note("auto_prompt_search", "Enter");
+  press(node, "Enter");
+  // A matching option left over from the previous search is not a response.
+  // Preserve the old wait for list replacement, also accepting an in-place
+  // response whose options/search mode change. A list without search-mode
+  // markers is read as it stands.
+  let responseLoading = false;
+  const response = await promptWait(
+    () => {
+      if (!current()) return [];
+      if (value(node).some((label) => norm(label) === norm(answer))) return [];
+      if (loading(node)) {
+        responseLoading = true;
         return null;
-      // Replacing one of several pills needs a separately identified remove control.
-      if (prompt && previous.length && replace && !append) return null;
-      if (!replace && pendingDropdown(node)) return null;
-      const typed = query;
-      try {
-        const found = await candidates(
-          node,
-          current,
-          typed,
-          optionSpec,
-          policy,
+      }
+      const found = options(node, { search: true });
+      const fresh =
+        responseLoading ||
+        roots(node).some((root) => !beforeRoots.includes(root)) ||
+        found.some(
+          (option) =>
+            !before.some(
+              (old) =>
+                old.node === option.node &&
+                old.label === option.label &&
+                old.searchMode === option.searchMode,
+            ),
         );
-        if (!current()) return null;
-        // Some prompts commit the searched value on Enter; the rule then judges
-        // the new pill instead of an option list.
-        const pills =
-          prompt && !found.length
-            ? value(node).filter((item) => !previous.includes(item))
-            : [];
-        if (pills.length) {
-          const picked = pickLabel(
-            pills,
-            pills.map((item) => ({ label: item })),
-          );
-          return picked ? node : null;
-        }
-        const labels = [...new Set(found.map((option) => option.label))];
-        cache.set(node, {
-          title: title(node),
-          options: catalogOptions(labels),
+      const unmarked = before.every((option) => option.searchMode === null);
+      if (!(fresh || unmarked)) return null;
+      // An unrelated unchanged window cannot conclude the new search.
+      if (
+        !fresh &&
+        !matchingOptions(found, policy.target ?? answer, policy).length
+      )
+        return null;
+      const empty =
+        fresh &&
+        roots(node).some((root) =>
+          /\bno (?:items|results)\b/i.test(root.textContent),
+        );
+      return found.length || empty ? found : null;
+    },
+    node,
+    current,
+  );
+  if (!response || !current()) {
+    note("auto_prompt_failed", "Search response unavailable before deadline");
+    return [];
+  }
+  note("auto_prompt_results", "Current search response observed");
+  return locateResult(node, response, answer, policy, current);
+}
+// The education entry a field belongs to (its numbered section): page
+// structure the rule layer uses to pick that entry's facts.
+function educationIndex(node) {
+  const group = node.closest(
+    '[data-automation-id^="education-"],[aria-labelledby*="-panel"]',
+  );
+  const name =
+    group?.getAttribute("data-automation-id") ||
+    group?.getAttribute("aria-labelledby") ||
+    "";
+  if (!/^education-\d+$/.test(name) && !/education/i.test(name))
+    return undefined;
+  const number = Number(name.match(/(\d+)(?:-panel)?$/)?.[1]);
+  return number >= 1 ? number - 1 : undefined;
+}
+// Browsing for a decision and applying a decision must inspect the same
+// live menu. Enter can itself select a pill, even before options appear.
+async function candidates(
+  node,
+  current,
+  query,
+  optionSpec,
+  policy = undefined,
+) {
+  if (isPrompt(node)) {
+    if (optionSpec) expect(node, optionSpec);
+    if (query)
+      return (
+        (await search(node, query, current, policy ?? { optionSpec })) || []
+      );
+    return (await open(node, current)) ? options(node) : [];
+  }
+  if (!(await open(node, current))) return [];
+  return (
+    (await wait(() => {
+      if (!current()) return [];
+      const found = options(node);
+      return found.length ? found : null;
+    }, node)) || []
+  );
+}
+async function readOptions(
+  node,
+  canProceed = /** @type {() => boolean} */ (() => true),
+  {
+    answer,
+    optionSpec,
+  } = /** @type {{answer?: string, optionSpec?: import('./control-types.js').ControlAnswerSpec}} */ ({}),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (!isControl(node)) return [];
+  if (isMonth(node) || dateParts(node) || isPaste(node)) return [];
+  if (isCheckboxGroup(node))
+    return checkboxItems(node).map((item) => ({
+      value: item.label,
+      label: item.label,
+    }));
+  const current = guard(node, canProceed);
+  const open = () =>
+    popupHosts(node).some(
+      (host) => !host.matches('[data-automation-mode="reactminimized"]'),
+    );
+  const wasOpen = open();
+  const query = isPrompt(node) ? text(answer) : "";
+  try {
+    const found = await candidates(node, current, query, optionSpec);
+    if (!current()) return [];
+    const labels = [...new Set((found || []).map((option) => option.label))];
+    const result = catalogOptions(labels);
+    cache.set(node, { title: title(node), options: result });
+    return result;
+  } finally {
+    if (current()) {
+      if (!wasOpen) close(node);
+      if (query && node.value === query)
+        await writeText(node, "", {
+          blur: false,
+          waitForRender: false,
+          canProceed: current,
         });
-        const label = pickLabel(labels, found);
-        if (!label) return null;
-        if (prompt && value(node).some((item) => norm(item) === norm(label)))
-          return node;
-        // A virtual row can be recycled, and distinct rows can share the
-        // same caption. Recheck both identity and uniqueness at click time.
-        const matches = options(node).filter(
-          (option) => option.label === label,
-        );
-        if (
-          matches.length !== 1 ||
-          !found.some(
-            (option) =>
-              option.label === label && option.target === matches[0].target,
-          )
-        )
-          return null;
-        const selected = matches[0];
-        if (prompt && !append) expect(node, optionSpec, label);
-        if (!selected.target.checked) JobsPageActions.click(selected.target);
-        const readAccepted = () => {
-          if (!current()) return { cancelled: true };
-          const actual = value(node);
-          return (
-            (prompt
-              ? actual.some((item) => norm(item) === norm(label))
-              : norm(actual) === norm(label)) &&
-            node.getAttribute("aria-invalid") !== "true"
-          );
-        };
-        const accepted = await (prompt
-          ? promptWait(readAccepted, node, current, 1500)
-          : wait(readAccepted, node, 1500));
-        if (!prompt && current()) {
-          if (accepted === true) pendingDropdowns.delete(node);
-          else
-            pendingDropdowns.set(node, {
-              raw: value(node),
-              title: title(node),
-              url: node.ownerDocument.location.href,
-            });
-        }
-        if (prompt)
-          controlNote(
-            accepted === true ? "auto_prompt_committed" : "auto_prompt_failed",
-            node,
-            accepted === true
-              ? "Selected pill verified"
-              : "Selection was not committed",
-          );
-        return accepted === true && current()
-          ? prompt
-            ? selected.target
-            : node
-          : null;
-      } finally {
-        if (current()) {
-          close(node);
-          if (prompt && typed && node.value === typed)
-            await writeText(node, "", {
-              blur: false,
-              waitForRender: false,
-              canProceed: current,
-            });
-        }
-      }
+      if (!wasOpen) await waitForPopupClose(node, current, open);
     }
-    function monthParts(node) {
-      if (
-        !node?.matches?.(
-          '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
-        )
-      )
-        return null;
-      // A calendar can temporarily lack its day segment while mounting.
-      // Require a month format or the known history widget in that case.
-      if (
-        !/^(?:MM[/-]YYYY|YYYY[/-]MM)$/i.test(
-          text(node.getAttribute("aria-label")),
-        ) &&
-        !node.closest(
-          '[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
-        )
-      )
-        return null;
-      if (
-        node.matches('[data-automation-id^="formField-"]') &&
-        node.querySelector('[data-automation-id="dateInputWrapper"]')
-      )
-        return null;
-      const year = [
-          ...node.querySelectorAll(
-            'input[data-automation-id="dateSectionYear-input"]',
-          ),
-        ],
-        month = [
-          ...node.querySelectorAll(
-            'input[data-automation-id="dateSectionMonth-input"]',
-          ),
-        ];
-      return year.length === 1 &&
-        month.length === 1 &&
-        !node.querySelector('input[data-automation-id="dateSectionDay-input"]')
-        ? { year: year[0], month: month[0] }
-        : null;
+  }
+}
+async function chooseUntraced(
+  node,
+  answer,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    replace = false,
+  } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, kind?: string}} */ ({}),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (isPaste(node)) {
+    if (
+      !JobsPageActions.live(canProceed) ||
+      !visible(node) ||
+      node.disabled ||
+      node.readOnly ||
+      typeof answer !== "string" ||
+      (value(node) && !replace)
+    )
+      return null;
+    const written = await pasteValue(node, answer, true, canProceed);
+    return written &&
+      JobsPageActions.live(canProceed) &&
+      node.isConnected &&
+      value(node) === answer &&
+      !describe(node).invalid
+      ? node
+      : null;
+  }
+  if (isMonth(node))
+    return writeMonthParts(node, answer, { canProceed, replace });
+  return null;
+}
+// One operation for the shared semantic entrance: search (or open) once,
+// let the caller's rule pick among the current results, commit that option.
+// A search prompt is never searched a second time to commit.
+async function chooseOptions(
+  node,
+  pickLabel,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    replace = false,
+    append = false,
+    query,
+    optionSpec,
+    search: policy,
+  } = /** @type {{canProceed?: () => boolean, replace?: boolean, append?: boolean, query?: string, optionSpec?: import('./control-types.js').ControlAnswerSpec, search?: {target?: string,optionSpec?: import('./control-types.js').ControlAnswerSpec}}} */ ({}),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (!isControl(node) || isMonth(node) || isPaste(node)) return null;
+  if (isCheckboxGroup(node)) {
+    const label = pickLabel(checkboxItems(node).map((item) => item.label));
+    return label
+      ? selectCheckboxLabel(node, label, { canProceed, replace })
+      : null;
+  }
+  const current = guard(node, canProceed),
+    previous = value(node),
+    prompt = isPrompt(node);
+  if ((prompt ? previous.length : previous) && !replace && !append) return null;
+  // Replacing one of several pills needs a separately identified remove control.
+  if (prompt && previous.length && replace && !append) return null;
+  if (!replace && pendingDropdown(node)) return null;
+  const typed = query;
+  try {
+    const found = await candidates(node, current, typed, optionSpec, policy);
+    if (!current()) return null;
+    // Some prompts commit the searched value on Enter; the rule then judges
+    // the new pill instead of an option list.
+    const pills =
+      prompt && !found.length
+        ? value(node).filter((item) => !previous.includes(item))
+        : [];
+    if (pills.length) {
+      const picked = pickLabel(
+        pills,
+        pills.map((item) => ({ label: item })),
+      );
+      return picked ? node : null;
     }
-    const isMonth = (node) => !!monthParts(node);
-    const parseMonth = (value) => {
-      const match = text(value).match(/^(\d{4})-(\d{2})$/);
-      return match && +match[1] > 0 && +match[2] >= 1 && +match[2] <= 12
-        ? match
-        : null;
-    };
-    function readMonth(node) {
-      const parts = monthParts(node);
-      if (!parts) return "";
-      const year = text(parts.year.value),
-        month = text(parts.month.value);
-      if (!year && !month) return "";
-      const normalized = `${year}-${month.padStart(2, "0")}`;
-      return parseMonth(normalized)
-        ? normalized
-        : `${year || "____"}-${month || "__"}`;
-    }
-    function checkboxItems(node) {
-      return [...node.querySelectorAll('[role="cell"]')]
-        .map((cell) => ({
-          input: cell.querySelector('input[type="checkbox"]'),
-          labelNode: cell.querySelector("label"),
-        }))
-        .filter((item) => item.input && item.labelNode)
-        .map((item) => ({ ...item, label: text(item.labelNode.textContent) }));
-    }
-    const declaredGroups =
-      '[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"]';
-    const choiceGrid = "fieldset[data-automation-id][aria-required]";
-    function isCheckboxGroup(node) {
-      if (node?.matches?.(declaredGroups))
-        return checkboxItems(node).length > 0;
-      // A group-level requirement, its own legend and one labelled checkbox
-      // per cell distinguish an answer grid from a table of separate consents.
-      if (
-        !node?.matches?.(choiceGrid) ||
-        !node.querySelector(":scope > legend") ||
-        node.querySelector(
-          "fieldset,input:not([type=checkbox]),select,textarea,input:required,input[aria-required=true]",
-        )
-      )
-        return false;
-      const items = checkboxItems(node);
+    const labels = [...new Set(found.map((option) => option.label))];
+    cache.set(node, {
+      title: title(node),
+      options: catalogOptions(labels),
+    });
+    const label = pickLabel(labels, found);
+    if (!label) return null;
+    if (prompt && value(node).some((item) => norm(item) === norm(label)))
+      return node;
+    // Recheck the live row and caption because a virtual row can be recycled.
+    // For recruiting sources, identical captions are interchangeable.
+    const matches = options(node).filter((option) => option.label === label);
+    if (matches.length > 1 && !node.matches(workdaySourcePrompt)) return null;
+    const selected = matches.find((option) =>
+      found.some(
+        (candidate) =>
+          candidate.label === label && candidate.target === option.target,
+      ),
+    );
+    if (!selected) return null;
+    if (prompt && !append) expect(node, optionSpec, label);
+    if (!selected.target.checked) JobsPageActions.click(selected.target);
+    const readAccepted = () => {
+      if (!current()) return { cancelled: true };
+      const actual = value(node);
       return (
-        items.length > 1 &&
-        items.length === node.querySelectorAll("input").length &&
-        items.every(({ input, labelNode }) => labelNode.control === input)
+        (prompt
+          ? actual.some((item) => norm(item) === norm(label))
+          : norm(actual) === norm(label)) &&
+        node.getAttribute("aria-invalid") !== "true"
       );
+    };
+    const accepted = await (prompt
+      ? promptWait(readAccepted, node, current, 1500)
+      : wait(readAccepted, node, 1500));
+    if (!prompt && current()) {
+      if (accepted === true) pendingDropdowns.delete(node);
+      else
+        pendingDropdowns.set(node, {
+          raw: value(node),
+          title: title(node),
+          url: node.ownerDocument.location.href,
+        });
     }
-    function checkboxTitle(node) {
-      let current = node;
-      while (current) {
-        const legend = text(
-          current.querySelector(":scope > legend")?.textContent,
-        );
-        if (legend) return legend;
-        current = current.parentElement?.closest("fieldset");
-      }
-      return title(node);
-    }
-    const multiple = (node) =>
-      isCheckboxGroup(node) &&
-      !/\b(?:check|choose|select) (?:only |exactly )?one\b/i.test(
-        checkboxTitle(node),
+    if (prompt)
+      controlNote(
+        accepted === true ? "auto_prompt_committed" : "auto_prompt_failed",
+        node,
+        accepted === true
+          ? "Selected pill verified"
+          : "Selection was not committed",
       );
-    function readCheckboxGroup(node) {
-      const labels = checkboxItems(node)
-        .filter((item) => item.input.checked)
-        .map((item) => item.label);
-      return multiple(node) ? labels : labels.length === 1 ? labels[0] : "";
+    return accepted === true && current()
+      ? prompt
+        ? selected.target
+        : node
+      : null;
+  } finally {
+    if (current()) {
+      close(node);
+      if (prompt && typed && node.value === typed)
+        await writeText(node, "", {
+          blur: false,
+          waitForRender: false,
+          canProceed: current,
+        });
     }
-    function find(scope) {
-      if (
-        !/\.(myworkdayjobs|myworkdaysite)\.com$/.test(
-          (scope.ownerDocument || scope).location?.hostname || "",
-        )
-      )
-        return [];
-      const candidates = [
-        scope,
-        ...scope.querySelectorAll(
-          [
-            declaredGroups,
-            choiceGrid,
-            resumeUpload,
-            '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
-            'input[data-automation-id="company"],input[name="companyName"]',
-          ].join(","),
-        ),
-      ];
-      return [
-        ...new Set(
-          candidates.filter(
-            (node) =>
-              isMonth(node) ||
-              isCheckboxGroup(node) ||
-              isPaste(node) ||
-              node.matches?.(resumeUpload),
-          ),
-        ),
-      ];
-    }
-    const uploaded = (item) => visible(item.querySelector(deleteUpload));
-    const uploading = (widget) =>
-      [...widget.querySelectorAll(uploadProgress)].some(visible);
-    function describeUpload(node) {
-      const widget = supplementalUpload(node) || node;
-      const input =
-        widget === node ? widget.querySelector('input[type="file"]') : node;
-      const trigger = widget.querySelector(uploadTrigger);
-      const label = widget.ownerDocument.getElementById(
-        widget.getAttribute("aria-labelledby") || "",
-      );
-      const question = text(label?.textContent);
-      // The native input is hidden, and a filename can appear before Workday
-      // finishes the upload. Only a removable file row acknowledges it.
-      const items = [...widget.querySelectorAll(uploadItem)].filter(visible);
-      const attached = items.some(uploaded);
-      const pending =
-        uploading(widget) ||
-        items.some((item) => !uploaded(item)) ||
-        (!attached && !!input?.files?.length);
-      const requiredDescription = trigger
-        ?.getAttribute("aria-describedby")
-        ?.split(/\s+/)
-        .some(
-          (id) =>
-            id.startsWith("required-description-") &&
-            !!widget.ownerDocument.getElementById(id),
-        );
-      return {
-        component: "workday-upload",
-        type: "file",
-        question,
-        group: [input, trigger].filter(Boolean),
-        visibleUpload: widget !== node && visible(widget) && visible(label),
-        value: attached ? "[attached]" : "",
-        required:
-          input?.required === true ||
-          widget.getAttribute("aria-required") === "true" ||
-          trigger?.getAttribute("aria-required") === "true" ||
-          requiredDescription ||
-          /\*\s*$/.test(question),
-        requiredKnown: true,
-        invalid: fieldHasError(widget),
-        readable: true,
-        supported: false,
-        ...(pending ? { commitState: "unconfirmed" } : {}),
-      };
-    }
-    function upload(node, run, { file, canProceed, signal }) {
-      const widget = supplementalUpload(node);
-      if (!widget) return run();
+  }
+}
+function monthParts(node) {
+  if (
+    !node?.matches?.(
+      '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
+    )
+  )
+    return null;
+  // A calendar can temporarily lack its day segment while mounting.
+  // Require a month format or the known history widget in that case.
+  if (
+    !/^(?:MM[/-]YYYY|YYYY[/-]MM)$/i.test(
+      text(node.getAttribute("aria-label")),
+    ) &&
+    !node.closest(
+      '[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
+    )
+  )
+    return null;
+  if (
+    node.matches('[data-automation-id^="formField-"]') &&
+    node.querySelector('[data-automation-id="dateInputWrapper"]')
+  )
+    return null;
+  const year = [
+      ...node.querySelectorAll(
+        'input[data-automation-id="dateSectionYear-input"]',
+      ),
+    ],
+    month = [
+      ...node.querySelectorAll(
+        'input[data-automation-id="dateSectionMonth-input"]',
+      ),
+    ];
+  return year.length === 1 &&
+    month.length === 1 &&
+    !node.querySelector('input[data-automation-id="dateSectionDay-input"]')
+    ? { year: year[0], month: month[0] }
+    : null;
+}
+const isMonth = (node) => !!monthParts(node);
+const parseMonth = (value) => {
+  const match = text(value).match(/^(\d{4})-(\d{2})$/);
+  return match && +match[1] > 0 && +match[2] >= 1 && +match[2] <= 12
+    ? match
+    : null;
+};
+function readMonth(node) {
+  const parts = monthParts(node);
+  if (!parts) return "";
+  const year = text(parts.year.value),
+    month = text(parts.month.value);
+  if (!year && !month) return "";
+  const normalized = `${year}-${month.padStart(2, "0")}`;
+  return parseMonth(normalized)
+    ? normalized
+    : `${year || "____"}-${month || "__"}`;
+}
+function checkboxItems(node) {
+  return [...node.querySelectorAll('[role="cell"]')]
+    .map((cell) => ({
+      input: cell.querySelector('input[type="checkbox"]'),
+      labelNode: cell.querySelector("label"),
+    }))
+    .filter((item) => item.input && item.labelNode)
+    .map((item) => ({ ...item, label: text(item.labelNode.textContent) }));
+}
+const declaredGroups =
+  '[data-automation-id="disability"],[data-automation-id="ethnicityPrompt"],[data-automation-id$="-CheckboxGroup"]';
+const choiceGrid = "fieldset[data-automation-id][aria-required]";
+function isCheckboxGroup(node) {
+  if (node?.matches?.(declaredGroups)) return checkboxItems(node).length > 0;
+  // A group-level requirement, its own legend and one labelled checkbox
+  // per cell distinguish an answer grid from a table of separate consents.
+  if (
+    !node?.matches?.(choiceGrid) ||
+    !node.querySelector(":scope > legend") ||
+    node.querySelector(
+      "fieldset,input:not([type=checkbox]),select,textarea,input:required,input[aria-required=true]",
+    )
+  )
+    return false;
+  const items = checkboxItems(node);
+  return (
+    items.length > 1 &&
+    items.length === node.querySelectorAll("input").length &&
+    items.every(({ input, labelNode }) => labelNode.control === input)
+  );
+}
+function checkboxTitle(node) {
+  let current = node;
+  while (current) {
+    const legend = text(current.querySelector(":scope > legend")?.textContent);
+    if (legend) return legend;
+    current = current.parentElement?.closest("fieldset");
+  }
+  return title(node);
+}
+const multiple = (node) =>
+  isCheckboxGroup(node) &&
+  !/\b(?:check|choose|select) (?:only |exactly )?one\b/i.test(
+    checkboxTitle(node),
+  );
+function readCheckboxGroup(node) {
+  const labels = checkboxItems(node)
+    .filter((item) => item.input.checked)
+    .map((item) => item.label);
+  return multiple(node) ? labels : labels.length === 1 ? labels[0] : "";
+}
+function find(scope) {
+  if (
+    !/\.(myworkdayjobs|myworkdaysite)\.com$/.test(
+      (scope.ownerDocument || scope).location?.hostname || "",
+    )
+  )
+    return [];
+  const candidates = [
+    scope,
+    ...scope.querySelectorAll(
+      [
+        declaredGroups,
+        choiceGrid,
+        resumeUpload,
+        '[data-automation-id="dateInputWrapper"],[data-automation-id="formField-startDate"],[data-automation-id="formField-endDate"]',
+        'input[data-automation-id="company"],input[name="companyName"]',
+      ].join(","),
+    ),
+  ];
+  return [
+    ...new Set(
+      candidates.filter(
+        (node) =>
+          isMonth(node) ||
+          isCheckboxGroup(node) ||
+          isPaste(node) ||
+          node.matches?.(resumeUpload),
+      ),
+    ),
+  ];
+}
+const uploaded = (item) => visible(item.querySelector(deleteUpload));
+const uploading = (widget) =>
+  [...widget.querySelectorAll(uploadProgress)].some(visible);
+function describeUpload(node) {
+  const widget = supplementalUpload(node) || node;
+  const input =
+    widget === node ? widget.querySelector('input[type="file"]') : node;
+  const trigger = widget.querySelector(uploadTrigger);
+  const label = widget.ownerDocument.getElementById(
+    widget.getAttribute("aria-labelledby") || "",
+  );
+  const question = text(label?.textContent);
+  // The native input is hidden, and a filename can appear before Workday
+  // finishes the upload. Only a removable file row acknowledges it.
+  const items = [...widget.querySelectorAll(uploadItem)].filter(visible);
+  const attached = items.some(uploaded);
+  const pending =
+    uploading(widget) ||
+    items.some((item) => !uploaded(item)) ||
+    (!attached && !!input?.files?.length);
+  const requiredDescription = trigger
+    ?.getAttribute("aria-describedby")
+    ?.split(/\s+/)
+    .some(
+      (id) =>
+        id.startsWith("required-description-") &&
+        !!widget.ownerDocument.getElementById(id),
+    );
+  return {
+    component: "workday-upload",
+    type: "file",
+    question,
+    group: [input, trigger].filter(Boolean),
+    visibleUpload: widget !== node && visible(widget) && visible(label),
+    value: attached ? "[attached]" : "",
+    required:
+      input?.required === true ||
+      widget.getAttribute("aria-required") === "true" ||
+      trigger?.getAttribute("aria-required") === "true" ||
+      requiredDescription ||
+      /\*\s*$/.test(question),
+    requiredKnown: true,
+    invalid: fieldHasError(widget),
+    readable: true,
+    supported: false,
+    ...(pending ? { commitState: "unconfirmed" } : {}),
+  };
+}
+function upload(node, run, { file, canProceed, signal }) {
+  const widget = supplementalUpload(node);
+  if (!widget) return run();
+  if (
+    !JobsPageActions.live(canProceed) ||
+    widget
+      .querySelector(uploadTrigger)
+      .matches(':disabled,[aria-disabled="true"]')
+  )
+    return { hold: "Attachment upload interrupted" };
+  const hadError = fieldHasError(widget);
+  if (!run()) return { hold: "Attachment upload interrupted" };
+  return JobsDOMWait.until(
+    () => {
       if (
         !JobsPageActions.live(canProceed) ||
-        widget
-          .querySelector(uploadTrigger)
-          .matches(':disabled,[aria-disabled="true"]')
+        !visible(widget) ||
+        (node.files?.length && node.files[0] !== file)
       )
         return { hold: "Attachment upload interrupted" };
-      const hadError = fieldHasError(widget);
-      if (!run()) return { hold: "Attachment upload interrupted" };
-      return JobsDOMWait.until(
-        () => {
-          if (
-            !JobsPageActions.live(canProceed) ||
-            !visible(widget) ||
-            (node.files?.length && node.files[0] !== file)
-          )
-            return { hold: "Attachment upload interrupted" };
-          const error = fieldHasError(widget);
-          if (error && !hadError) return { hold: "Attachment upload failed" };
-          if (error || uploading(widget)) return null;
-          const matchesFile = (item) =>
-            item.querySelector(uploadName)?.textContent?.trim() === file.name &&
-            uploaded(item);
-          const receipt = [...widget.querySelectorAll(uploadItem)].find(
-            matchesFile,
-          );
-          return receipt
-            ? {
-                attachmentCurrent: () =>
-                  widget.contains(receipt) && matchesFile(receipt),
-              }
-            : null;
-        },
-        { root: node.ownerDocument, timeout: 30000, signal },
-      ).then(
-        (outcome) => outcome || { hold: "Attachment upload not confirmed" },
+      const error = fieldHasError(widget);
+      if (error && !hadError) return { hold: "Attachment upload failed" };
+      if (error || uploading(widget)) return null;
+      const matchesFile = (item) =>
+        item.querySelector(uploadName)?.textContent?.trim() === file.name &&
+        uploaded(item);
+      const receipt = [...widget.querySelectorAll(uploadItem)].find(
+        matchesFile,
       );
-    }
-    function describe(node) {
-      if (isUpload(node)) return describeUpload(node);
-      const parts = monthParts(node),
-        choice = isCheckboxGroup(node),
-        paste = isPaste(node);
-      if (!parts && !choice && !paste) return null;
-      const group = parts
-        ? [node, parts.year, parts.month]
-        : choice
-          ? [
-              node,
-              ...checkboxItems(node).flatMap((item) => [
-                item.input,
-                item.labelNode,
-              ]),
-            ]
-          : [node];
-      const label = choice
-        ? checkboxTitle(node)
-        : title(node) ||
-          (paste
-            ? text(
-                [...(node.labels || [])]
-                  .map((label) => label.textContent)
-                  .join(" "),
-              )
-            : parts
-              ? /endDate/.test(field(node)?.getAttribute("data-automation-id"))
-                ? "End month"
-                : "Start month"
-              : "");
-      const raw = value(node),
-        required =
-          group.some(
-            (item) =>
-              item.required || item.getAttribute("aria-required") === "true",
-          ) ||
-          /\*\s*$/.test(label) ||
-          /\bRequired\b/.test(node.getAttribute("aria-label") || "");
-      const explicitOptional =
-        group.some((item) => item.getAttribute("aria-required") === "false") ||
-        /\boptional\b/i.test(label);
-      const isDisabled = (item) =>
-        item.disabled || item.getAttribute("aria-disabled") === "true";
-      // Exclusive groups disable the unselected peers after a choice. That
-      // does not disable the question or erase its selected answer.
-      const disabled = choice
-        ? isDisabled(node) ||
-          checkboxItems(node).every(({ input }) => isDisabled(input))
-        : group.some(isDisabled);
-      return {
-        component: paste
-          ? "workday-company-paste"
-          : parts
-            ? "workday-month"
-            : "workday-checkbox-group",
-        type: paste
-          ? "text"
-          : parts
-            ? "month"
-            : multiple(node)
-              ? "select-multiple"
-              : "custom-radio",
-        question: label,
-        value: raw,
-        group,
-        required,
-        // These groups expose their native checkbox required/aria-required state,
-        // as the pre-migration scanner did. Absence of a required marker must not
-        // turn an already selected native group into an unknown custom widget.
-        requiredKnown: required || explicitOptional || paste || choice,
-        disabled,
-        invalid:
-          !!(parts && (fieldHasError(node) || (raw && !parseMonth(raw)))) ||
-          !!(
-            parts &&
-            [parts.month, parts.year].some(
-              (part) => part.value && !renderedDatePart(part, part.value),
-            )
-          ) ||
-          group.some(
-            (item) =>
-              item.getAttribute("aria-invalid") === "true" ||
-              (item.willValidate && !item.validity.valid),
-          ),
-        readable: true,
-        supported:
-          !disabled &&
-          !!label &&
-          (!parts || (!parts.year.readOnly && !parts.month.readOnly)) &&
-          (!paste || !node.readOnly),
-        writable:
-          !disabled &&
-          (!parts || (!parts.year.readOnly && !parts.month.readOnly)) &&
-          (!paste || !node.readOnly),
-        options: choice
-          ? checkboxItems(node).map((item) => ({
-              value: item.label,
-              label: item.label,
-            }))
-          : cachedOptions(node),
-      };
-    }
-    // Both month/year and full dates are one transaction. Numeric segments
-    // normalize leading zeroes; the form saves only after the whole group exits.
-    const numericDatePart = (actual, expected) =>
-      /^\d+$/.test(actual) && Number(actual) === Number(expected);
-    const renderedDatePart = (part, expected) => {
-      const id = part.getAttribute("data-automation-id");
-      const display =
-        id &&
-        part
-          .closest('[data-automation-id="dateInputWrapper"]')
-          ?.querySelector(
-            `[data-automation-id="${id.replace(/-input$/, "-display")}"]`,
-          );
-      return (
-        numericDatePart(part.value, expected) &&
-        (!display || numericDatePart(text(display.textContent), expected)) &&
-        (!part.hasAttribute("aria-valuenow") ||
-          numericDatePart(part.getAttribute("aria-valuenow"), expected))
-      );
-    };
-    const fieldHasError = (node) =>
-      !!node.closest('[aria-invalid="true"]') ||
-      [
-        ...(field(node) || node).querySelectorAll(
-          '[data-automation-id="inputAlert"],[data-automation-id="inputError"]',
-        ),
-      ].some((error) => visible(error) && text(error.textContent));
-    async function writeDateSegments(node, group, values, current, accepted) {
-      const doc = node.ownerDocument,
-        view = doc.defaultView;
-      let edited = false,
-        writing = false,
-        committing = false;
-      const live = () => !edited && current();
-      const onEdit = () => {
-        if (!writing) edited = true;
-      };
-      const onEarlyExit = (event) => {
-        if (!committing && !node.contains(event.relatedTarget)) edited = true;
-      };
-      node.addEventListener("focusout", onEarlyExit);
-      for (const part of group)
-        for (const type of ["input", "change"])
-          part.addEventListener(type, onEdit);
-      try {
-        for (let index = 0; index < group.length; index++) {
-          if (!live()) return null;
-          let pending;
-          writing = true;
-          try {
-            pending = writeText(group[index], values[index], {
-              canProceed: live,
-              click: true,
-              blur: false,
-              matchesValue: numericDatePart,
-            });
-          } finally {
-            writing = false;
+      return receipt
+        ? {
+            attachmentCurrent: () =>
+              widget.contains(receipt) && matchesFile(receipt),
           }
-          if (!(await pending) || !live())
-            throw Error("日期控件已变化或未接受输入，请检查该题。");
-        }
-        const complete = () =>
-          live() &&
-          group.every((part, index) =>
-            numericDatePart(part.value, values[index]),
-          );
-        if (!complete()) return null;
-        committing = true;
-        // Focus may be redirected to a sibling spinner. Exit the actual active
-        // member, and fall back only if no group exit occurred after all writes.
-        let exited = false;
-        const onExit = (event) => {
-          if (!node.contains(event.relatedTarget)) exited = true;
-        };
-        node.addEventListener("focusout", onExit);
-        try {
-          const active = doc.activeElement;
-          if (node.contains(active) && complete())
-            JobsPageActions.when(() =>
-              /** @type {HTMLElement} */ (active).blur(),
-            );
-          if (!exited && complete()) {
-            const last = group.at(-1),
-              relatedTarget = node.contains(doc.activeElement)
-                ? null
-                : doc.activeElement;
-            for (const type of ["blur", "focusout"])
-              JobsPageActions.dispatch(
-                last,
-                new view.FocusEvent(type, {
-                  bubbles: type === "focusout",
-                  composed: true,
-                  relatedTarget,
-                }),
-              );
-          }
-        } finally {
-          node.removeEventListener("focusout", onExit);
-        }
-        if (!live()) return null;
-        const result = await JobsDOMWait.until(
-          () =>
-            !live()
-              ? { ok: false }
-              : accepted() &&
-                  group.every((part, index) =>
-                    renderedDatePart(part, values[index]),
-                  )
-                ? { ok: true }
-                : null,
-          { root: doc, timeout: 1500 },
-        );
-        return result?.ok ? node : null;
-      } finally {
-        node.removeEventListener("focusout", onEarlyExit);
-        for (const part of group)
-          for (const type of ["input", "change"])
-            part.removeEventListener(type, onEdit);
-      }
-    }
-    async function writeMonthParts(
-      node,
-      answer,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        replace = false,
-      } = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      const parts = monthParts(node);
-      if (!parts || !parseMonth(answer) || (value(node) && !replace))
-        return null;
-      const current = () =>
-        JobsPageActions.live(canProceed) &&
-        visible(node) &&
-        monthParts(node)?.year === parts.year &&
-        monthParts(node)?.month === parts.month &&
-        [parts.month, parts.year].every(
-          (part) =>
-            visible(part) &&
-            !part.disabled &&
-            !part.readOnly &&
-            part.getAttribute("aria-disabled") !== "true",
-        );
-      const [year, month] = answer.split("-");
-      return writeDateSegments(
-        node,
-        [parts.month, parts.year],
-        [month, year],
-        current,
-        () => value(node) === answer && !describe(node).invalid,
-      );
-    }
-    function clickCheckbox(item, doc) {
-      doc.querySelector('[data-automation-id="ApplyFlowPage"]')
-        ? item.labelNode?.click()
-        : JobsPageActions.click(item.input);
-    }
-    async function selectCheckboxLabel(
-      node,
-      answer,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        replace = false,
-      } = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !isCheckboxGroup(node) ||
-        !JobsPageActions.live(canProceed) ||
-        !visible(node) ||
-        typeof answer !== "string"
-      )
-        return null;
-      const items = checkboxItems(node),
-        matches = items.filter((item) => norm(item.label) === norm(answer));
-      if (matches.length !== 1) return null;
-      const item = matches[0];
-      if (
-        item.input.disabled ||
-        item.input.getAttribute("aria-disabled") === "true"
-      )
-        return null;
-      if (!replace && items.some((other) => other.input.checked))
-        return item.input.checked ? node : null;
-      if (!multiple(node))
-        for (const other of items)
-          if (other !== item && other.input.checked) {
-            if (!replace || other.input.disabled) return null;
-            clickCheckbox(other, node.ownerDocument);
-          }
-      if (!JobsPageActions.live(canProceed)) return null;
-      if (!item.input.checked) clickCheckbox(item, node.ownerDocument);
-      return JobsPageActions.live(canProceed) && item.input.checked
-        ? node
         : null;
-    }
-    async function chooseMultipleUntraced(
-      node,
-      answers,
-      {
-        canProceed = /** @type {() => boolean} */ (() => true),
-        replace = false,
-      } = /** @type {{canProceed?: () => boolean, replace?: boolean}} */ ({}),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (
-        !multiple(node) ||
-        !Array.isArray(answers) ||
-        new Set(answers.map(norm)).size !== answers.length
-      )
-        return null;
-      const items = checkboxItems(node),
-        wanted = new Set(answers.map(norm));
-      if (
-        answers.some(
-          (answer) =>
-            items.filter((item) => norm(item.label) === norm(answer)).length !==
-            1,
-        )
-      )
-        return null;
-      if (!replace && items.some((item) => item.input.checked))
-        return items.every(
-          (item) => item.input.checked === wanted.has(norm(item.label)),
-        )
-          ? node
-          : null;
-      for (const item of items) {
-        if (
-          !JobsPageActions.live(canProceed) ||
-          !visible(node) ||
-          !item.input.isConnected ||
-          (item.input.disabled &&
-            item.input.checked !== wanted.has(norm(item.label)))
-        )
-          return null;
-        if (item.input.checked !== wanted.has(norm(item.label)))
-          clickCheckbox(item, node.ownerDocument);
-      }
-      return JobsPageActions.live(canProceed) &&
-        items.every(
-          (item) => item.input.checked === wanted.has(norm(item.label)),
-        )
-        ? node
-        : null;
-    }
-    async function pasteValue(
-      node,
-      answer,
-      blurAfterWrite = true,
-      canProceed = /** @type {() => boolean} */ (() => true),
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      if (answer == null || !node || node.disabled || node.readOnly)
-        return node;
-      if (answer === "" && node.value !== "") return node;
-      const view = node.ownerDocument.defaultView;
-      // Retain paste notification, but await the shared input/focusout commit.
-      // Synthetic blur alone misses React onBlur when focus is redirected.
-      return writeText(node, answer, {
-        blur: blurAfterWrite,
-        click: true,
-        canProceed,
-        onWritten() {
-          const event = new view.ClipboardEvent("paste", {
-            bubbles: true,
-            cancelable: true,
-            clipboardData: new view.DataTransfer(),
-          });
-          event.clipboardData.setData("text/plain", String(answer));
-          JobsPageActions.dispatch(node, event);
-        },
-      });
-    }
-    async function chooseDate(
-      node,
-      answer,
-      { canProceed = /** @type {() => boolean} */ (() => true) } = {},
-    ) {
-      canProceed = JobsPageActions.guard(canProceed);
-      const date = calendarDate(answer),
-        group = dateParts(node);
-      if (!date || !group)
-        throw Error(
-          "请输入完整、有效的日期（年、月、日），不能只提供月份或年份。",
-        );
-      const current = () =>
-        JobsPageActions.live(canProceed) &&
-        visible(node) &&
-        group.every(
-          (part, index) =>
-            part === dateParts(node)?.[index] &&
-            visible(part) &&
-            !part.disabled &&
-            !part.readOnly &&
-            part.getAttribute("aria-disabled") !== "true",
-        );
-      const [year, month, day] = date.iso.split("-"),
-        values = [month, day, year];
-      const accepted = () =>
-        current() &&
-        calendarDate(`${group[0].value}/${group[1].value}/${group[2].value}`)
-          ?.iso === date.iso &&
-        !group.some(
-          (part) =>
-            part.getAttribute("aria-invalid") === "true" ||
-            (part.willValidate && !part.validity.valid),
-        ) &&
-        !fieldHasError(node);
-      if (!(await writeDateSegments(node, group, values, current, accepted)))
-        throw Error(
-          current()
-            ? "网页尚未接受完整日期，请检查该题。"
-            : "日期控件已变化或未接受输入，请检查该题。",
-        );
-      return node;
-    }
-    // Every entrance (a binding, a known answer, AI, remote review)
-    // ends here: record what was asked and what the control holds afterwards.
-
-    // Older Workday buttons acquire aria-controls only after opening and lack
-    // aria-haspopup. A reviewed page selector names them as a listbox.
-    function listbox(node) {
-      if (node?.matches?.("button")) {
-        namedDropdowns.add(node);
-        node.setAttribute("data-jobs-component", "workday-listbox");
-      }
-      return node;
-    }
-    function pendingDropdown(node) {
-      const attempt = pendingDropdowns.get(node);
-      if (!attempt) return false;
-      if (
-        attempt.url === node.ownerDocument.location.href &&
-        attempt.title === title(node) &&
-        attempt.raw === value(node)
-      )
-        return true;
-      // The site finally committed, or the person changed the selection.
-      pendingDropdowns.delete(node);
-      return false;
-    }
-    // Bind expectations to the prompt (its textbox may remount). Before the
-    // click the answer rule judges defaults. Afterwards verify the chosen pill.
-    function expect(node, spec, label = "") {
-      if (!isPrompt(node) || spec?.append) return;
-      expectedSelections.set(container(node), {
-        spec,
-        label,
-        title: title(node),
-        url: node.ownerDocument.location.href,
-      });
-    }
-    function selectionValid(node, values = value(node)) {
-      const expected = expectedSelections.get(container(node));
-      if (
-        !expected ||
-        expected.url !== node.ownerDocument.location.href ||
-        expected.title !== title(node)
-      )
-        return true;
-      if (values.length !== 1) return false;
-      if (expected.spec?.preferenceOnly) return true;
-      if (expected.label && norm(values[0]) !== norm(expected.label))
-        return false;
-      return !expected.spec || !!JobsOptionMatch.pick(values, expected.spec);
-    }
-    // Partial facts for the common scanner: listbox buttons and search prompts.
-    // The other Workday kinds own a full describe.
-    const promptValue = (node) =>
-      /^(?:select one|select|choose)(?:\s*[.…]*)?$/i.test(
-        text(node.textContent),
-      )
-        ? ""
-        : text(node.textContent);
-    function facts(node, ctx) {
-      const date = dateParts(node);
-      if (date)
-        return {
-          invalid: date.some(
-            (part) => part.value && !renderedDatePart(part, part.value),
-          ),
-        };
-      if (isPrompt(node)) {
-        // Workday clears the search input once a value becomes a selected pill.
-        // Search text is never evidence of a committed selection.
-        const selected = value(node);
-        // A failed search with no pill is unanswered, not an invalid selection.
-        const wrong = selected.length > 0 && !selectionValid(node, selected);
-        return {
-          type: "search-choice",
-          value: selected,
-          supported: true,
-          readable: true,
-          options: cachedOptions(node),
-          invalid: !!wrong,
-          educationIndex: educationIndex(node),
-        };
-      }
-      if (!isDropdown(node)) return null;
-      return {
-        type: "combobox",
-        value: promptValue(node),
-        ...(pendingDropdown(node) ? { commitState: "unconfirmed" } : {}),
-        supported: true,
-        options: cachedOptions(node),
-        required: /\bRequired\b/i.test(node.getAttribute("aria-label") || ""),
-        question: text(
-          node
-            .closest('[data-automation-id^="formField-"]')
-            ?.querySelector('[data-automation-id="richText"]')?.textContent ||
-            ctx.labelled(node),
-        ).slice(0, 2000),
-      };
-    }
-    // The only public component transaction. Selection belongs to the caller;
-    // this component exposes page facts, commits the selection and reads it back.
-    async function chooseFrom(node, pick, options = {}) {
-      if (dateParts(node)) return chooseDate(node, pick([]), options);
-      if (isMonth(node) || isPaste(node))
-        return chooseUntraced(node, pick([]), options);
-      if (multiple(node)) {
-        const selected = pick(checkboxItems(node).map((item) => item.label));
-        return selected == null
-          ? null
-          : chooseMultipleUntraced(node, [selected].flat(), options);
-      }
-      return chooseOptions(node, pick, options);
-    }
-    JobsWorkdayControls = Object.freeze({
-      facts,
-      upload,
-      chooseFrom,
-      listbox,
-      isControl,
-      isPrompt,
-      isDropdown,
-      isMonth,
-      isCheckboxGroup,
-      isPaste,
-      find,
-      describe,
-      value,
-      cachedOptions,
-      readOptions,
-      multiple,
-      expect,
-      selectionValid,
-    });
-  })();
+    },
+    { root: node.ownerDocument, timeout: 30000, signal },
+  ).then((outcome) => outcome || { hold: "Attachment upload not confirmed" });
 }
+function describe(node) {
+  if (isUpload(node)) return describeUpload(node);
+  const parts = monthParts(node),
+    choice = isCheckboxGroup(node),
+    paste = isPaste(node);
+  if (!parts && !choice && !paste) return null;
+  const group = parts
+    ? [node, parts.year, parts.month]
+    : choice
+      ? [
+          node,
+          ...checkboxItems(node).flatMap((item) => [
+            item.input,
+            item.labelNode,
+          ]),
+        ]
+      : [node];
+  const label = choice
+    ? checkboxTitle(node)
+    : title(node) ||
+      (paste
+        ? text(
+            [...(node.labels || [])]
+              .map((label) => label.textContent)
+              .join(" "),
+          )
+        : parts
+          ? /endDate/.test(field(node)?.getAttribute("data-automation-id"))
+            ? "End month"
+            : "Start month"
+          : "");
+  const raw = value(node),
+    required =
+      group.some(
+        (item) =>
+          item.required || item.getAttribute("aria-required") === "true",
+      ) ||
+      /\*\s*$/.test(label) ||
+      /\bRequired\b/.test(node.getAttribute("aria-label") || "");
+  const explicitOptional =
+    group.some((item) => item.getAttribute("aria-required") === "false") ||
+    /\boptional\b/i.test(label);
+  const isDisabled = (item) =>
+    item.disabled || item.getAttribute("aria-disabled") === "true";
+  // Exclusive groups disable the unselected peers after a choice. That
+  // does not disable the question or erase its selected answer.
+  const disabled = choice
+    ? isDisabled(node) ||
+      checkboxItems(node).every(({ input }) => isDisabled(input))
+    : group.some(isDisabled);
+  return {
+    component: paste
+      ? "workday-company-paste"
+      : parts
+        ? "workday-month"
+        : "workday-checkbox-group",
+    type: paste
+      ? "text"
+      : parts
+        ? "month"
+        : multiple(node)
+          ? "select-multiple"
+          : "custom-radio",
+    question: label,
+    value: raw,
+    group,
+    required,
+    // These groups expose their native checkbox required/aria-required state,
+    // as the pre-migration scanner did. Absence of a required marker must not
+    // turn an already selected native group into an unknown custom widget.
+    requiredKnown: required || explicitOptional || paste || choice,
+    disabled,
+    invalid:
+      !!(parts && (fieldHasError(node) || (raw && !parseMonth(raw)))) ||
+      !!(
+        parts &&
+        [parts.month, parts.year].some(
+          (part) => part.value && !renderedDatePart(part, part.value),
+        )
+      ) ||
+      group.some(
+        (item) =>
+          item.getAttribute("aria-invalid") === "true" ||
+          (item.willValidate && !item.validity.valid),
+      ),
+    readable: true,
+    supported:
+      !disabled &&
+      !!label &&
+      (!parts || (!parts.year.readOnly && !parts.month.readOnly)) &&
+      (!paste || !node.readOnly),
+    writable:
+      !disabled &&
+      (!parts || (!parts.year.readOnly && !parts.month.readOnly)) &&
+      (!paste || !node.readOnly),
+    options: choice
+      ? checkboxItems(node).map((item) => ({
+          value: item.label,
+          label: item.label,
+        }))
+      : cachedOptions(node),
+  };
+}
+// Both month/year and full dates are one transaction. Numeric segments
+// normalize leading zeroes; the form saves only after the whole group exits.
+const numericDatePart = (actual, expected) =>
+  /^\d+$/.test(actual) && Number(actual) === Number(expected);
+const renderedDatePart = (part, expected) => {
+  const id = part.getAttribute("data-automation-id");
+  const display =
+    id &&
+    part
+      .closest('[data-automation-id="dateInputWrapper"]')
+      ?.querySelector(
+        `[data-automation-id="${id.replace(/-input$/, "-display")}"]`,
+      );
+  return (
+    numericDatePart(part.value, expected) &&
+    (!display || numericDatePart(text(display.textContent), expected)) &&
+    (!part.hasAttribute("aria-valuenow") ||
+      numericDatePart(part.getAttribute("aria-valuenow"), expected))
+  );
+};
+const fieldHasError = (node) =>
+  !!node.closest('[aria-invalid="true"]') ||
+  [
+    ...(field(node) || node).querySelectorAll(
+      '[data-automation-id="inputAlert"],[data-automation-id="inputError"]',
+    ),
+  ].some((error) => visible(error) && text(error.textContent));
+async function writeDateSegments(node, group, values, current, accepted) {
+  const doc = node.ownerDocument,
+    view = doc.defaultView;
+  let edited = false,
+    writing = false,
+    committing = false;
+  const live = () => !edited && current();
+  const onEdit = () => {
+    if (!writing) edited = true;
+  };
+  const onEarlyExit = (event) => {
+    if (!committing && !node.contains(event.relatedTarget)) edited = true;
+  };
+  node.addEventListener("focusout", onEarlyExit);
+  for (const part of group)
+    for (const type of ["input", "change"]) part.addEventListener(type, onEdit);
+  try {
+    for (let index = 0; index < group.length; index++) {
+      if (!live()) return null;
+      let pending;
+      writing = true;
+      try {
+        pending = writeText(group[index], values[index], {
+          canProceed: live,
+          click: true,
+          blur: false,
+          matchesValue: numericDatePart,
+        });
+      } finally {
+        writing = false;
+      }
+      if (!(await pending) || !live())
+        throw Error("日期控件已变化或未接受输入，请检查该题。");
+    }
+    const complete = () =>
+      live() &&
+      group.every((part, index) => numericDatePart(part.value, values[index]));
+    if (!complete()) return null;
+    committing = true;
+    // Focus may be redirected to a sibling spinner. Exit the actual active
+    // member, and fall back only if no group exit occurred after all writes.
+    let exited = false;
+    const onExit = (event) => {
+      if (!node.contains(event.relatedTarget)) exited = true;
+    };
+    node.addEventListener("focusout", onExit);
+    try {
+      const active = doc.activeElement;
+      if (node.contains(active) && complete())
+        JobsPageActions.when(() => /** @type {HTMLElement} */ (active).blur());
+      if (!exited && complete()) {
+        const last = group.at(-1),
+          relatedTarget = node.contains(doc.activeElement)
+            ? null
+            : doc.activeElement;
+        for (const type of ["blur", "focusout"])
+          JobsPageActions.dispatch(
+            last,
+            new view.FocusEvent(type, {
+              bubbles: type === "focusout",
+              composed: true,
+              relatedTarget,
+            }),
+          );
+      }
+    } finally {
+      node.removeEventListener("focusout", onExit);
+    }
+    if (!live()) return null;
+    const result = await JobsDOMWait.until(
+      () =>
+        !live()
+          ? { ok: false }
+          : accepted() &&
+              group.every((part, index) =>
+                renderedDatePart(part, values[index]),
+              )
+            ? { ok: true }
+            : null,
+      { root: doc, timeout: 1500 },
+    );
+    return result?.ok ? node : null;
+  } finally {
+    node.removeEventListener("focusout", onEarlyExit);
+    for (const part of group)
+      for (const type of ["input", "change"])
+        part.removeEventListener(type, onEdit);
+  }
+}
+async function writeMonthParts(
+  node,
+  answer,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    replace = false,
+  } = {},
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  const parts = monthParts(node);
+  if (!parts || !parseMonth(answer) || (value(node) && !replace)) return null;
+  const current = () =>
+    JobsPageActions.live(canProceed) &&
+    visible(node) &&
+    monthParts(node)?.year === parts.year &&
+    monthParts(node)?.month === parts.month &&
+    [parts.month, parts.year].every(
+      (part) =>
+        visible(part) &&
+        !part.disabled &&
+        !part.readOnly &&
+        part.getAttribute("aria-disabled") !== "true",
+    );
+  const [year, month] = answer.split("-");
+  return writeDateSegments(
+    node,
+    [parts.month, parts.year],
+    [month, year],
+    current,
+    () => value(node) === answer && !describe(node).invalid,
+  );
+}
+function clickCheckbox(item, doc) {
+  doc.querySelector('[data-automation-id="ApplyFlowPage"]')
+    ? item.labelNode?.click()
+    : JobsPageActions.click(item.input);
+}
+async function selectCheckboxLabel(
+  node,
+  answer,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    replace = false,
+  } = {},
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (
+    !isCheckboxGroup(node) ||
+    !JobsPageActions.live(canProceed) ||
+    !visible(node) ||
+    typeof answer !== "string"
+  )
+    return null;
+  const items = checkboxItems(node),
+    matches = items.filter((item) => norm(item.label) === norm(answer));
+  if (matches.length !== 1) return null;
+  const item = matches[0];
+  if (
+    item.input.disabled ||
+    item.input.getAttribute("aria-disabled") === "true"
+  )
+    return null;
+  if (!replace && items.some((other) => other.input.checked))
+    return item.input.checked ? node : null;
+  if (!multiple(node))
+    for (const other of items)
+      if (other !== item && other.input.checked) {
+        if (!replace || other.input.disabled) return null;
+        clickCheckbox(other, node.ownerDocument);
+      }
+  if (!JobsPageActions.live(canProceed)) return null;
+  if (!item.input.checked) clickCheckbox(item, node.ownerDocument);
+  return JobsPageActions.live(canProceed) && item.input.checked ? node : null;
+}
+async function chooseMultipleUntraced(
+  node,
+  answers,
+  {
+    canProceed = /** @type {() => boolean} */ (() => true),
+    replace = false,
+  } = /** @type {{canProceed?: () => boolean, replace?: boolean}} */ ({}),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (
+    !multiple(node) ||
+    !Array.isArray(answers) ||
+    new Set(answers.map(norm)).size !== answers.length
+  )
+    return null;
+  const items = checkboxItems(node),
+    wanted = new Set(answers.map(norm));
+  if (
+    answers.some(
+      (answer) =>
+        items.filter((item) => norm(item.label) === norm(answer)).length !== 1,
+    )
+  )
+    return null;
+  if (!replace && items.some((item) => item.input.checked))
+    return items.every(
+      (item) => item.input.checked === wanted.has(norm(item.label)),
+    )
+      ? node
+      : null;
+  for (const item of items) {
+    if (
+      !JobsPageActions.live(canProceed) ||
+      !visible(node) ||
+      !item.input.isConnected ||
+      (item.input.disabled &&
+        item.input.checked !== wanted.has(norm(item.label)))
+    )
+      return null;
+    if (item.input.checked !== wanted.has(norm(item.label)))
+      clickCheckbox(item, node.ownerDocument);
+  }
+  return JobsPageActions.live(canProceed) &&
+    items.every((item) => item.input.checked === wanted.has(norm(item.label)))
+    ? node
+    : null;
+}
+async function pasteValue(
+  node,
+  answer,
+  blurAfterWrite = true,
+  canProceed = /** @type {() => boolean} */ (() => true),
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  if (answer == null || !node || node.disabled || node.readOnly) return node;
+  if (answer === "" && node.value !== "") return node;
+  const view = node.ownerDocument.defaultView;
+  // Retain paste notification, but await the shared input/focusout commit.
+  // Synthetic blur alone misses React onBlur when focus is redirected.
+  return writeText(node, answer, {
+    blur: blurAfterWrite,
+    click: true,
+    canProceed,
+    onWritten() {
+      const event = new view.ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: new view.DataTransfer(),
+      });
+      event.clipboardData.setData("text/plain", String(answer));
+      JobsPageActions.dispatch(node, event);
+    },
+  });
+}
+async function chooseDate(
+  node,
+  answer,
+  { canProceed = /** @type {() => boolean} */ (() => true) } = {},
+) {
+  canProceed = JobsPageActions.guard(canProceed);
+  const date = calendarDate(answer),
+    group = dateParts(node);
+  if (!date || !group)
+    throw Error("请输入完整、有效的日期（年、月、日），不能只提供月份或年份。");
+  const current = () =>
+    JobsPageActions.live(canProceed) &&
+    visible(node) &&
+    group.every(
+      (part, index) =>
+        part === dateParts(node)?.[index] &&
+        visible(part) &&
+        !part.disabled &&
+        !part.readOnly &&
+        part.getAttribute("aria-disabled") !== "true",
+    );
+  const [year, month, day] = date.iso.split("-"),
+    values = [month, day, year];
+  const accepted = () =>
+    current() &&
+    calendarDate(`${group[0].value}/${group[1].value}/${group[2].value}`)
+      ?.iso === date.iso &&
+    !group.some(
+      (part) =>
+        part.getAttribute("aria-invalid") === "true" ||
+        (part.willValidate && !part.validity.valid),
+    ) &&
+    !fieldHasError(node);
+  if (!(await writeDateSegments(node, group, values, current, accepted)))
+    throw Error(
+      current()
+        ? "网页尚未接受完整日期，请检查该题。"
+        : "日期控件已变化或未接受输入，请检查该题。",
+    );
+  return node;
+}
+// Every entrance (a binding, a known answer, AI, remote review)
+// ends here: record what was asked and what the control holds afterwards.
+
+// Older Workday buttons acquire aria-controls only after opening and lack
+// aria-haspopup. A reviewed page selector names them as a listbox.
+function listbox(node) {
+  if (node?.matches?.("button")) {
+    namedDropdowns.add(node);
+    node.setAttribute("data-jobs-component", "workday-listbox");
+  }
+  return node;
+}
+function pendingDropdown(node) {
+  const attempt = pendingDropdowns.get(node);
+  if (!attempt) return false;
+  if (
+    attempt.url === node.ownerDocument.location.href &&
+    attempt.title === title(node) &&
+    attempt.raw === value(node)
+  )
+    return true;
+  // The site finally committed, or the person changed the selection.
+  pendingDropdowns.delete(node);
+  return false;
+}
+// Bind expectations to the prompt (its textbox may remount). Before the
+// click the answer rule judges defaults. Afterwards verify the chosen pill.
+function expect(node, spec, label = "") {
+  if (!isPrompt(node) || spec?.append) return;
+  expectedSelections.set(container(node), {
+    spec,
+    label,
+    title: title(node),
+    url: node.ownerDocument.location.href,
+  });
+}
+function selectionValid(node, values = value(node)) {
+  const expected = expectedSelections.get(container(node));
+  if (
+    !expected ||
+    expected.url !== node.ownerDocument.location.href ||
+    expected.title !== title(node)
+  )
+    return true;
+  if (values.length !== 1) return false;
+  if (expected.spec?.preferenceOnly) return true;
+  if (expected.label && norm(values[0]) !== norm(expected.label)) return false;
+  return !expected.spec || !!JobsOptionMatch.pick(values, expected.spec);
+}
+// Partial facts for the common scanner: listbox buttons and search prompts.
+// The other Workday kinds own a full describe.
+const promptValue = (node) =>
+  /^(?:select one|select|choose)(?:\s*[.…]*)?$/i.test(text(node.textContent))
+    ? ""
+    : text(node.textContent);
+function facts(node, ctx) {
+  const date = dateParts(node);
+  if (date)
+    return {
+      invalid: date.some(
+        (part) => part.value && !renderedDatePart(part, part.value),
+      ),
+    };
+  if (isPrompt(node)) {
+    // Workday clears the search input once a value becomes a selected pill.
+    // Search text is never evidence of a committed selection.
+    const selected = value(node);
+    // A failed search with no pill is unanswered, not an invalid selection.
+    const wrong = selected.length > 0 && !selectionValid(node, selected);
+    return {
+      type: "search-choice",
+      value: selected,
+      supported: true,
+      readable: true,
+      options: cachedOptions(node),
+      invalid: !!wrong,
+      educationIndex: educationIndex(node),
+    };
+  }
+  if (!isDropdown(node)) return null;
+  return {
+    type: "combobox",
+    value: promptValue(node),
+    ...(pendingDropdown(node) ? { commitState: "unconfirmed" } : {}),
+    supported: true,
+    options: cachedOptions(node),
+    required: /\bRequired\b/i.test(node.getAttribute("aria-label") || ""),
+    question: text(
+      node
+        .closest('[data-automation-id^="formField-"]')
+        ?.querySelector('[data-automation-id="richText"]')?.textContent ||
+        ctx.labelled(node),
+    ).slice(0, 2000),
+  };
+}
+// The only public component transaction. Selection belongs to the caller;
+// this component exposes page facts, commits the selection and reads it back.
+async function chooseFrom(node, pick, options = {}) {
+  if (dateParts(node)) return chooseDate(node, pick([]), options);
+  if (isMonth(node) || isPaste(node))
+    return chooseUntraced(node, pick([]), options);
+  if (multiple(node)) {
+    const selected = pick(checkboxItems(node).map((item) => item.label));
+    return selected == null
+      ? null
+      : chooseMultipleUntraced(node, [selected].flat(), options);
+  }
+  return chooseOptions(node, pick, options);
+}
+export const JobsWorkdayControls = Object.freeze({
+  // A dependent question can restore an older form after the list closes.
+  // The observed rollback cleared two selections up to 614 ms after click.
+  settleMs: (node) =>
+    isDropdown(node) &&
+    node.closest(platformStructure.workday.questionnaireRoot)
+      ? 750
+      : undefined,
+  facts,
+  upload,
+  chooseFrom,
+  listbox,
+  isControl,
+  isPrompt,
+  isDropdown,
+  isMonth,
+  isCheckboxGroup,
+  isPaste,
+  find,
+  describe,
+  value,
+  cachedOptions,
+  readOptions,
+  multiple,
+  expect,
+  selectionValid,
+});

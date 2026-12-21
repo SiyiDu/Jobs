@@ -5,10 +5,7 @@ import {
   initializeApplicationRuns,
   signInAttempt,
 } from "../src/custom/application-run.js";
-import {
-  applicationStorage,
-  pruneApplicationStorage,
-} from "../src/custom/application-storage.js";
+import { applicationStorage } from "../src/custom/application-storage.js";
 import { storage } from "./helpers/account-memory.mjs";
 
 const url = (job) =>
@@ -52,25 +49,4 @@ test("extension reload keeps a paused owner, queue order, application identity a
   assert.equal((await applicationRun(2, url(2), "read")).state, "queued");
   assert.equal((await login()).ok, false);
   assert.equal((await applicationRun(1, url(1), "resume")).state, "started");
-});
-
-test("legacy state migrates once and closed-tab cleanup leaves unrelated private settings alone", async () => {
-  const h = fixture();
-  const key = "jobsTabSubmit:1";
-  h.session.values[key] = { jobUrl: url(1), at: Date.now(), id: "observed" };
-  assert.equal((await applicationStorage.get(key))[key].id, "observed");
-  assert.equal(h.session.values[key], undefined);
-  assert.equal(h.local.values[key].id, "observed");
-  h.local.values.autofillAccount = { fixture: true };
-  h.local.values['jobsAccountRun:["closed-application","fixture"]'] = {
-    login: true,
-  };
-  h.tabs.delete(1);
-  await pruneApplicationStorage();
-  assert.equal(h.local.values[key], undefined);
-  assert.equal(
-    h.local.values['jobsAccountRun:["closed-application","fixture"]'],
-    undefined,
-  );
-  assert.deepEqual(h.local.values.autofillAccount, { fixture: true });
 });

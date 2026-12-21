@@ -179,6 +179,7 @@ body {
 }
 
 /* Spacing between blocks belongs to the parent's gap. */
+.panel-sign-in,
 .panel-actions {
   display: flex;
   flex-wrap: wrap;
@@ -215,6 +216,7 @@ body {
 /* The badge keeps its line; the sentence wraps beside it. */
 .panel-status-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -316,7 +318,8 @@ body {
   padding-inline: 8px;
   margin-block-end: 2px;
 }
-.panel-pages .panel-pages-toggle {
+.panel-pages-toggle {
+  flex-shrink: 0;
   justify-content: space-between;
   padding-inline: 8px;
   font-variant-numeric: tabular-nums;
@@ -507,12 +510,16 @@ body {
 }
 /* 以后所有公司都这样答: a toggle drawn like the console's checkbox. */
 .scope-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-block-start: 8px;
 }
 .scope-choice[hidden] {
   display: none;
 }
-.scope-choice .button {
+.scope-choice .button[aria-pressed] {
   height: auto;
   min-height: 20px;
   gap: 8px;
@@ -528,7 +535,7 @@ body {
   --button-bg-pressed: transparent;
   --button-fg: var(--muted);
 }
-.scope-choice .button::before {
+.scope-choice .button[aria-pressed]::before {
   content: "";
   flex: none;
   width: 16px;
@@ -538,10 +545,10 @@ body {
   transition: background-color 200ms ease-out;
 }
 @media (hover: hover) {
-  .scope-choice .button:hover {
+  .scope-choice .button[aria-pressed]:hover {
     --button-fg: var(--foreground);
   }
-  .scope-choice .button:hover::before {
+  .scope-choice .button[aria-pressed]:hover::before {
     background-color: var(--default-hover);
   }
 }
@@ -730,15 +737,6 @@ select[multiple].answer-input {
   margin: -4px;
   padding: 4px;
 }
-.console-list-heading {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-  margin: 12px 12px 4px;
-}
-.console-list-heading:first-child {
-  margin-top: 0;
-}
 .console-list-item {
   display: flex;
   flex-direction: column;
@@ -806,7 +804,7 @@ select[multiple].answer-input {
   font-weight: 600;
 }
 .console-card-tools {
-  flex-shrink: 0;
+  flex-shrink: 1;
   justify-content: flex-end;
 }
 .console-card-body {
