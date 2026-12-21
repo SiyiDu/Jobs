@@ -5,6 +5,9 @@ import sqlite3
 import sys
 import tempfile
 
+# Match the public server's /app package and its sibling config directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from jobs_radar.database import require_current
 from jobs_radar.migrations import TABLES, apply_additions
 from migrate_release import check

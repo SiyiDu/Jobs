@@ -4,6 +4,9 @@ from pathlib import Path
 import sqlite3
 import sys
 
+# Match the public server's /app package and its sibling config directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from jobs_radar.board_index import VERSION, refresh
 
 PROJECTION = ('board_jobs', 'board_source_companies', 'board_source_titles', 'board_refresh')
