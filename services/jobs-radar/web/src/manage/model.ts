@@ -174,6 +174,7 @@ export const defaultSettings = {
     saveApplications: true,
     autoStart: true,
     autoClickNextPage: false,
+    autoSwitchQuickPage: false,
     autoApproveLongDrafts: false,
     autoSubmit: false,
     saveResponses: true,

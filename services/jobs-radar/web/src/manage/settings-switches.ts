@@ -44,6 +44,13 @@ export const flowSwitches: SettingSwitch[] = [
       "从 Jobs 打开的页面，确认投递成功、已投过或岗位失效后立即关闭。新记录先保存在本机，再由后台同步。",
     defaultOn: true,
   },
+  {
+    key: "autoSwitchQuickPage",
+    label: "答完自动切换申请",
+    description:
+      "本页通过校验后，按「快速处理」的顺序切到下一份申请。侧栏会切换浏览器标签，答题台只切换当前申请。",
+    defaultOn: false,
+  },
 ];
 
 // Switches that change behaviour on one recruiting platform only, such as a
